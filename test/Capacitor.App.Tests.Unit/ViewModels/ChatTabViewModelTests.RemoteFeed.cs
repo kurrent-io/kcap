@@ -77,7 +77,7 @@ public partial class ChatTabViewModelTests {
         var server = new FakeSessionEvents([.. events]);
         RemoteTranscriptFeed? feed = null;
         var chat = new ChatTabViewModel("a1", AgentOrigin.Remote, Observable.Return(Ended("s1")), Observable.Return<string[]?>(null),
-            new AcceptingChatInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }, prefetch: 0),
+            new AcceptingChatInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }) { ReadsAheadWithin = 0 },
             new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time));
         try {
             await WaitUntilAsync(() => chat.Items.Count > 0, what: "the seed");
@@ -110,7 +110,7 @@ public partial class ChatTabViewModelTests {
         var marks = new ChatMarks();
         RemoteTranscriptFeed? feed = null;
         ChatTabViewModel Open() => new("a1", AgentOrigin.Remote, Observable.Return(Ended("s1")), Observable.Return<string[]?>(null),
-            new AcceptingChatInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, new FakeServerLane(), time, _ => { }, prefetch: 0),
+            new AcceptingChatInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, new FakeServerLane(), time, _ => { }) { ReadsAheadWithin = 0 },
             new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time), chatMarks: marks);
         AssistantTextItem Row(ChatTabViewModel chat, string text) => chat.Items.OfType<AssistantTextItem>().Single(row => row.Text == text);
 
@@ -145,14 +145,18 @@ public partial class ChatTabViewModelTests {
     /// the chat lays out again and shows it: the seek must not end while that page is on its way.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Going_to_a_bookmark_on_an_unloaded_page_pages_back_to_it() => RunOnUiAsync(async () => {
+    [Arguments(true)]
+    [Arguments(false)]
+    public Task Going_to_a_bookmark_on_an_unloaded_page_pages_back_to_it(bool readsAhead) => RunOnUiAsync(async () => {
         using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
         var time = new FakeTimeProvider();
         var server = new FakeSessionEvents([.. Enumerable.Range(0, 700).Select(TextEvent)]);
         var marks = new ChatMarks();
         RemoteTranscriptFeed? feed = null;
         ChatTabViewModel Open() => new("a1", AgentOrigin.Remote, Observable.Return(Ended("s1")), Observable.Return<string[]?>(null),
-            new AcceptingChatInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, new FakeServerLane(), time, _ => { }, prefetch: 0),
+            new AcceptingChatInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, new FakeServerLane(), time, _ => { }) {
+                ReadsAheadWithin = readsAhead ? RemoteTranscriptFeed.MaxPage : 0,
+            },
             new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time), chatMarks: marks);
 
         var first = Open();
@@ -174,15 +178,50 @@ public partial class ChatTabViewModelTests {
         } finally { await second.TeardownAsync(); }
     });
 
+    /// A bookmark asked for while the read that follows the tail is on its way is revealed when that read lands.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Going_to_a_bookmark_while_the_rest_is_on_its_way_reveals_it_when_it_lands() => RunOnUiAsync(async () => {
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var time = new FakeTimeProvider();
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 700).Select(TextEvent)]);
+        var marks = new ChatMarks();
+        RemoteTranscriptFeed? feed = null;
+        ChatTabViewModel Open() => new("a1", AgentOrigin.Remote, Observable.Return(Ended("s1")), Observable.Return<string[]?>(null),
+            new AcceptingChatInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, new FakeServerLane(), time, _ => { }),
+            new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time), chatMarks: marks);
+
+        var first = Open();
+        try {
+            await WaitUntilAsync(() => first.Items.OfType<AssistantTextItem>().Any(static row => row.Text == "m5"), what: "the whole session");
+            first.Bookmarks.ToggleMessageCommand.Execute(first.Items.OfType<AssistantTextItem>().Single(static row => row.Text == "m5")).Subscribe();
+        } finally { await first.TeardownAsync(); }
+
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        server.Gate = () => Interlocked.Increment(ref reads) == 1 ? Task.CompletedTask : release.Task;
+        var second = Open();
+        try {
+            await WaitUntilAsync(() => second.Items.Count > 0 && feed!.IsLoadingOlder, what: "the tail, with the rest on its way");
+            second.Bookmarks.RevealCommand.Execute(second.Bookmarks.All.Single()).Subscribe();
+            await Assert.That(second.Topics.TakeReveal()).IsNull();
+            release.SetResult();
+            await WaitUntilAsync(() => second.Items.OfType<AssistantTextItem>().Any(static row => row.Text == "m5"), what: "the rest");
+            await Assert.That(second.Topics.TakeReveal()?.Row).IsSameReferenceAs(second.Items.OfType<AssistantTextItem>().Single(static row => row.Text == "m5"));
+        } finally { await second.TeardownAsync(); }
+    });
+
     static ChatSessionInfo Ended(string feedKey) => new("Ended", "Ended", "gemini", null, null, null, true, "", feedKey);
 
-    /// With no prefetch an ended session pages back only when asked, which is what most of these tests drive.
+    /// An ended session pages back only when asked, which is what most of these tests drive.
     static ChatTabViewModel RemoteChat(FakeSessionEvents server, Action<RemoteTranscriptFeed> opened, FakeTimeProvider time,
             BehaviorSubject<SessionAccessState> access, PlanActivity? planActivity = null, FakePermissionService? permissions = null, bool live = false,
-            string vendor = "gemini", int prefetch = 0, SessionRuns? runs = null) =>
+            string vendor = "gemini", SessionRuns? runs = null, bool readsAhead = true) =>
         new("a1", AgentOrigin.Remote, Observable.Return(live ? Session("s1") : Ended("s1")), Observable.Return<string[]?>(null),
             new AcceptingChatInput(), new NoAttachmentUploader(), key => {
-                var feed = new RemoteTranscriptFeed(key, vendor, access, server.Reader, new FakeServerLane(), time, _ => { }, prefetch: prefetch);
+                var feed = new RemoteTranscriptFeed(key, vendor, access, server.Reader, new FakeServerLane(), time, _ => { }) {
+                    ReadsAheadWithin = readsAhead ? RemoteTranscriptFeed.MaxPage : 0,
+                };
                 opened(feed);
                 return feed;
             },
@@ -221,7 +260,7 @@ public partial class ChatTabViewModelTests {
             _   => TextEvent(i),
         })]);
         RemoteTranscriptFeed? feed = null;
-        var chat = RemoteChat(server, f => feed = f, time, access);
+        var chat = RemoteChat(server, f => feed = f, time, access, readsAhead: false);
         try {
             await WaitUntilAsync(() => chat.Items.Count == 300, what: "the seed");
             await Assert.That(chat.RequestOlder()).IsTrue();
@@ -251,7 +290,7 @@ public partial class ChatTabViewModelTests {
         })]);
         RemoteTranscriptFeed? feed = null;
         var activity = new PlanActivity();
-        var chat = RemoteChat(server, f => feed = f, time, access, planActivity: activity);
+        var chat = RemoteChat(server, f => feed = f, time, access, readsAhead: false, planActivity: activity);
         try {
             await WaitUntilAsync(() => chat.Items.Count > 0, what: "the seed");
             await Assert.That(activity.PublishedPageIds).IsEmpty();
@@ -278,7 +317,7 @@ public partial class ChatTabViewModelTests {
             _   => TextEvent(i),
         })]);
         RemoteTranscriptFeed? feed = null;
-        var chat = RemoteChat(server, f => feed = f, time, access, permissions: permissions);
+        var chat = RemoteChat(server, f => feed = f, time, access, readsAhead: false, permissions: permissions);
         try {
             await WaitUntilAsync(() => chat.Items.OfType<AssistantTextItem>().Any(), what: "the seed");
             await Assert.That(permissions.Withdrawn).IsEmpty();
@@ -289,27 +328,49 @@ public partial class ChatTabViewModelTests {
         } finally { await chat.TeardownAsync(); }
     });
 
-    /// An ended session pages back by itself while fewer events than the prefetch are loaded, then waits
-    /// for the reader: the page that crosses it is the last one read unasked.
+    /// An ended session reads only its tail until the reader asks for more, and counts the events left
+    /// to load with the rows that replace them; a far reader's page is the server's largest.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task An_ended_session_pages_back_unasked_up_to_the_prefetch() => RunOnUiAsync(async () => {
+    public Task An_ended_session_reads_only_its_tail_until_asked() => RunOnUiAsync(async () => {
         using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
         var time = new FakeTimeProvider();
-        var server = new FakeSessionEvents([.. Enumerable.Range(0, 1500).Select(TextEvent)]);
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 2500).Select(TextEvent)]);
         RemoteTranscriptFeed? feed = null;
-        var chat = RemoteChat(server, f => feed = f, time, access, prefetch: 700);
+        var chat = RemoteChat(server, f => feed = f, time, access);
         try {
-            await WaitUntilAsync(() => chat.Items.Count == 900, what: "pages read up to the prefetch");
-            await feed!.PendingOlderForTesting!;
+            await WaitUntilAsync(() => chat.Items.Count == RemoteTranscriptFeed.Window, what: "the tail");
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
 
-            await Assert.That(chat.Items.Count).IsEqualTo(900);
-            await Assert.That((chat.Items[0] as AssistantTextItem)?.Text).IsEqualTo("m600");
-            await Assert.That(feed.PrefetchesOlder).IsFalse();
+            await Assert.That(chat.Items.Count).IsEqualTo(RemoteTranscriptFeed.Window);
+            await Assert.That(feed!.IsLoadingOlder).IsFalse();
+            await Assert.That(chat.UnloadedEvents).IsEqualTo(2500 - RemoteTranscriptFeed.Window);
+
             await Assert.That(chat.RequestOlder()).IsTrue();
             await feed.PendingOlderForTesting!;
-            await WaitUntilAsync(() => chat.Items.Count == 1200, what: "the page asked for");
+            await WaitUntilAsync(() => chat.Items.Count == 2 * RemoteTranscriptFeed.Window, what: "the page asked for");
+            await Assert.That(chat.UnloadedEvents).IsEqualTo(2500 - 2 * RemoteTranscriptFeed.Window);
+
+            await Assert.That(chat.RequestOlder(far: true)).IsTrue();
+            await feed.PendingOlderForTesting!;
+            await WaitUntilAsync(() => chat.Items.Count == 2 * RemoteTranscriptFeed.Window + 1000, what: "the far page");
+            await Assert.That(chat.UnloadedEvents).IsEqualTo(2500 - 2 * RemoteTranscriptFeed.Window - 1000);
+        } finally { await chat.TeardownAsync(); }
+    });
+
+    /// History that fits in one more read follows the tail at once, in a single read, so a short session opens whole.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task An_ended_session_whose_rest_fits_one_read_opens_whole() => RunOnUiAsync(async () => {
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var time = new FakeTimeProvider();
+        var events = RemoteTranscriptFeed.Window + RemoteTranscriptFeed.MaxPage;
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, events).Select(TextEvent)]);
+        var chat = RemoteChat(server, _ => { }, time, access);
+        try {
+            await WaitUntilAsync(() => chat.Items.Count == events, what: "the whole session");
+            await Assert.That(chat.UnloadedEvents).IsEqualTo(0);
+            await Assert.That(server.Requests.Count).IsEqualTo(2);
         } finally { await chat.TeardownAsync(); }
     });
 
@@ -442,7 +503,7 @@ public partial class ChatTabViewModelTests {
             _   => TextEvent(i),
         })]);
         RemoteTranscriptFeed? feed = null;
-        var chat = RemoteChat(server, f => feed = f, time, access, vendor: "claude");
+        var chat = RemoteChat(server, f => feed = f, time, access, readsAhead: false, vendor: "claude");
         try {
             await WaitUntilAsync(() => chat.Items.OfType<AssistantTextItem>().Any(), what: "the seed");
             await Assert.That(chat.Items[0] is ShellCommandItem { HasCommand: false }).IsTrue();
@@ -499,7 +560,7 @@ public partial class ChatTabViewModelTests {
         })]);
         var chat = new ChatTabViewModel("a1", AgentOrigin.Remote, Observable.Return(Session("s1")), Observable.Return<string[]?>(null),
             new AcceptingChatInput(), new NoAttachmentUploader(),
-            key => new RemoteTranscriptFeed(key, "claude", access, server.Reader, lane, time, _ => { }, prefetch: 0),
+            key => new RemoteTranscriptFeed(key, "claude", access, server.Reader, lane, time, _ => { }),
             new RecordingOpener(), time, permissions, new SessionRuns(time), sessionId: Observable.Return<string?>("s1"));
         try {
             await WaitUntilAsync(() => chat.Items.OfType<ShellCommandItem>().Any(), what: "the paged-in command");

@@ -198,7 +198,9 @@ internal sealed partial class ChatTurnNavigator : UserControl {
         var onPill = OnPill(point);
         TurnMap.Hovered = TurnOutline.IsVisible || onPill ? -1 : TurnMap.DestinationAt(point);
         TurnMap.InvalidateVisual();
-        ShowPeek(TurnMap.Hovered, point);
+        if (TurnMap.Hovered < 0 && !onPill && !TurnOutline.IsVisible && TurnMap.OverUnloaded(point))
+            ShowPeek("Earlier turns", null, _chat?.IsLoadingEarlierTurns == true ? "Loading…" : "Not loaded yet. Click to load them.", point);
+        else ShowPeek(TurnMap.Hovered, point);
         ToolTip.SetTip(TurnMap, onPill && !TurnOutline.IsVisible ? PillTip : null);
     }
 
@@ -218,16 +220,27 @@ internal sealed partial class ChatTurnNavigator : UserControl {
     }
 
     void ShowPeek(int at, Point point) {
-        if (at < 0 || at >= _index.Starts.Count || TurnMap.TranslatePoint(point, this) is not { } anchor) {
+        if (at < 0 || at >= _index.Starts.Count) {
             TurnPeek.IsVisible = false;
             return;
         }
         var destination = _index.Starts[at];
-        PeekTitle.Text = destination.Title;
-        PeekTime.Text = destination.Time;
-        PeekTime.IsVisible = destination.Time is not null;
-        PeekDetail.Text = destination.Detail;
-        PeekDetail.IsVisible = destination.Detail.Length > 0;
+        // In a long session one mark covers several turns; the outline lists the ones the map cannot.
+        var more = TurnMap.StartsInMark(at) - 1;
+        var title = more > 0 ? string.Create(CultureInfo.CurrentCulture, $"{destination.Title} · {more:N0} more here") : destination.Title;
+        ShowPeek(title, destination.Time, destination.Detail, point);
+    }
+
+    void ShowPeek(string title, string? time, string detail, Point point) {
+        if (TurnMap.TranslatePoint(point, this) is not { } anchor) {
+            TurnPeek.IsVisible = false;
+            return;
+        }
+        PeekTitle.Text = title;
+        PeekTime.Text = time;
+        PeekTime.IsVisible = time is not null;
+        PeekDetail.Text = detail;
+        PeekDetail.IsVisible = detail.Length > 0;
         TurnPeek.IsVisible = true;
         TurnPeek.Measure(Size.Infinity);
         // The desired size includes the margin, which still holds the previous placement.
@@ -472,7 +485,7 @@ internal sealed partial class ChatTurnNavigator : UserControl {
         };
         if (earlier) turns = turns.Length == 0 ? "" : $"Latest {turns} · ";
         else return turns.Length == 0 ? "No prompts yet" : turns;
-        return turns + (loading ? "Loading earlier history…" : "Earlier history not loaded");
+        return turns + (loading ? "Loading earlier turns…" : "Earlier turns not loaded");
     }
 
     void Select(int index, bool focus = true) {

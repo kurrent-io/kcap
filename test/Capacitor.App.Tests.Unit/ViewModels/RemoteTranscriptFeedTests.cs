@@ -592,13 +592,13 @@ public class RemoteTranscriptFeedTests {
         var lane = new FakeServerLane();
         using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
         using var cache = new RemoteTranscriptCache(new BehaviorSubject<string?>("u1"), new Subject<(string, SessionAccessState)>());
-        using (var first = new RemoteTranscriptFeed("s1", "gemini", access, server.Reader, lane, new FakeTimeProvider(), _ => { }, cache: cache, prefetch: 0)) {
+        using (var first = new RemoteTranscriptFeed("s1", "gemini", access, server.Reader, lane, new FakeTimeProvider(), _ => { }, cache: cache)) {
             await WaitUntilAsync(() => lane.Tails.Count == 1, what: "the first tail");
             first.ReadAppended();
         }
         server.Requests.Clear();
 
-        using var second = new RemoteTranscriptFeed("s1", "gemini", access, server.Reader, lane, new FakeTimeProvider(), _ => { }, cache: cache, prefetch: 0);
+        using var second = new RemoteTranscriptFeed("s1", "gemini", access, server.Reader, lane, new FakeTimeProvider(), _ => { }, cache: cache);
         await WaitUntilAsync(() => lane.Tails.Count == 2, what: "the second tail");
 
         await Assert.That(server.Requests).IsEquivalentTo(new[] { (699L, 1000) });
@@ -698,6 +698,77 @@ public class RemoteTranscriptFeedTests {
         await Assert.That(reread.Lines[^1].Offset).IsEqualTo(399);
         var live = feed.ReadAppended();
         await Assert.That(live.Lines.Select(l => l.Offset)).IsEquivalentTo(new long[] { 400 });
+    }
+
+    /// Each read counts the events still to load as of the lines it delivers: an older page committed
+    /// before the seed is taken goes out with the next read, and its events count until then.
+    [Test]
+    public async Task Each_read_counts_the_events_left_to_load_with_the_lines_it_delivers() {
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 700).Select(i => Text(i, $"m{i}"))]);
+        var lane = new FakeServerLane();
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        using var feed = Open(server, lane, access);
+        await WaitUntilAsync(() => lane.Tails.Count == 1, what: "the tail");
+        await Assert.That(feed.RequestOlder()).IsTrue();
+        await feed.PendingOlderForTesting!;
+
+        var seed = feed.ReadAppended();
+        await Assert.That(seed.Status).IsEqualTo(FeedStatus.Reset);
+        await Assert.That(seed.Earlier).IsEqualTo(400);
+        var older = feed.ReadAppended();
+        await Assert.That(older.Older.Count).IsEqualTo(300);
+        await Assert.That(older.Earlier).IsEqualTo(100);
+    }
+
+    /// Access refused and granted again leaves the events still to load counted, for the pages that follow.
+    [Test]
+    public async Task A_regrant_keeps_counting_the_events_left_to_load() {
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 700).Select(i => Text(i, $"m{i}"))]);
+        var lane = new FakeServerLane();
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        using var feed = Open(server, lane, access);
+        await WaitUntilAsync(() => lane.Tails.Count == 1, what: "the tail");
+        feed.ReadAppended();
+        access.OnNext(SessionAccessState.Denied);
+        access.OnNext(SessionAccessState.Established);
+        await WaitUntilAsync(() => lane.Tails.Count == 2, what: "the tail after the regrant");
+
+        await Assert.That(feed.ReadAppended().Earlier).IsEqualTo(400);
+        await Assert.That((await OlderAsync(feed)).Earlier).IsEqualTo(100);
+    }
+
+    /// A tail the hub fails for a reason other than access leaves earlier events on the server to page in;
+    /// a refusal leaves none.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_failed_tail_counts_earlier_events_only_while_access_stands(bool refused) {
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 700).Select(i => Text(i, $"m{i}"))]);
+        var lane = new FakeServerLane { TailHandler = (_, _) => new HubException(refused ? WireTokens.StreamNotAuthorized : "Method does not exist") };
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        using var feed = Open(server, lane, access);
+        await WaitUntilAsync(() => feed.PendingRunForTesting is { IsCompleted: true }, what: "the run");
+        feed.ReadAppended();
+
+        var read = feed.ReadAppended();
+        await Assert.That(read.Status).IsEqualTo(FeedStatus.Failed);
+        await Assert.That(read.Earlier).IsEqualTo(refused ? 0 : 400);
+        await Assert.That(feed.RequestOlder()).IsEqualTo(!refused);
+    }
+
+    /// Access denied after the seed leaves nothing to page in until it is granted again.
+    [Test]
+    public async Task Denied_access_withdraws_the_events_left_to_load() {
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 700).Select(i => Text(i, $"m{i}"))]);
+        var lane = new FakeServerLane();
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        using var feed = Open(server, lane, access);
+        await WaitUntilAsync(() => lane.Tails.Count == 1, what: "the tail");
+        await Assert.That(feed.ReadAppended().Earlier).IsEqualTo(400);
+        access.OnNext(SessionAccessState.Denied);
+
+        await Assert.That(feed.ReadAppended().Earlier).IsEqualTo(0);
+        await Assert.That(feed.RequestOlder()).IsFalse();
     }
 
     /// A whole-session seed longer than one page projects every page it reads.
@@ -1033,7 +1104,7 @@ public class RemoteTranscriptFeedTests {
         var lane = new FakeServerLane();
         using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
         using var cache = Cache();
-        using (var windowed = new RemoteTranscriptFeed("s1", "gemini", access, server.Reader, lane, new FakeTimeProvider(), _ => { }, cache: cache, prefetch: 0)) {
+        using (var windowed = new RemoteTranscriptFeed("s1", "gemini", access, server.Reader, lane, new FakeTimeProvider(), _ => { }, cache: cache)) {
             await WaitUntilAsync(() => lane.Tails.Count == 1, what: "the windowed tail");
             windowed.ReadAppended();
         }

@@ -3,10 +3,13 @@ using System.Text;
 
 namespace Capacitor.App.ViewModels;
 
-internal sealed record ChatTurnDestination(ChatItemViewModel Row, int ProjectedIndex, int Number, bool Folded, bool Partial) {
+/// A prompt's <paramref name="Number"/> counts from the first prompt loaded, so it names the turn only once
+/// the session's start is loaded (<paramref name="Numbered"/>); until then each older page would renumber it.
+internal sealed record ChatTurnDestination(ChatItemViewModel Row, int ProjectedIndex, int Number, bool Folded, bool Partial, bool Numbered = true) {
     public string Title => Row switch {
         UserTurnItem { IsUndelivered: true } => "Undelivered prompt",
-        UserTurnItem => string.Create(CultureInfo.CurrentCulture, $"Turn {Number}"),
+        UserTurnItem when Numbered => string.Create(CultureInfo.CurrentCulture, $"Turn {Number}"),
+        UserTurnItem => "Prompt",
         ShellCommandItem { HasCommand: true } => "Shell command",
         SystemNoteItem note => note.Label,
         _ when Partial => "Continued turn",

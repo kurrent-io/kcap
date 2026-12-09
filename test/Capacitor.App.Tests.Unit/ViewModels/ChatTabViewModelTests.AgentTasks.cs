@@ -66,7 +66,7 @@ public partial class ChatTabViewModelTests {
             _   => TextEvent(i),
         })]);
         RemoteTranscriptFeed? feed = null;
-        var chat = RemoteChat(server, f => feed = f, time, access);
+        var chat = RemoteChat(server, f => feed = f, time, access, readsAhead: false);
         try {
             await WaitUntilAsync(() => chat.Items.Count > 0, what: "the seed");
             await Assert.That(chat.AgentTasks.HasRows).IsFalse();

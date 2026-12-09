@@ -37,7 +37,7 @@ internal sealed class ChatTurnIndex {
             case ChatTopicItem or ChatTopicEndItem or PendingCardItem:
                 return;
             case UserTurnItem { IsUndelivered: false }:
-                _starts.Add(new(row, IndexedRows, ++_number, folded, Partial: false));
+                _starts.Add(new(row, IndexedRows, ++_number, folded, Partial: false, Numbered: !hasOlder));
                 _hasPrompt = _inOutput = true;
                 break;
             case ShellCommandItem { HasCommand: true } or UserTurnItem:

@@ -222,7 +222,10 @@ public partial class ChatTabViewSmokeTests {
             host.Settle();
             await Assert.That(peek.IsEffectivelyVisible).IsTrue();
             var hovered = map.Index!.Starts[map.Hovered];
-            await Assert.That(navigator.FindControl<TextBlock>("PeekTitle")!.Text).IsEqualTo(hovered.Title);
+            // A mark covering several turns says how many more it holds than the one it names.
+            var more = map.StartsInMark(map.Hovered) - 1;
+            await Assert.That(navigator.FindControl<TextBlock>("PeekTitle")!.Text)
+                .IsEqualTo(more > 0 ? $"{hovered.Title} · {more} more here" : hovered.Title);
             // The preview sits just left of the gutter, centred on the pointer wherever it moves.
             var gutter = navigator.FindControl<Border>("GutterChrome")!;
             foreach (var at in new[] { probe.WithY(probe.Y + 60), probe }) {
@@ -739,7 +742,7 @@ public partial class ChatTabViewSmokeTests {
         var chat = new ChatTabViewModel("remote", AgentOrigin.Remote,
             Observable.Return(new ChatSessionInfo("Ended", "Ended", "gemini", null, null, null, true, "", "s1")), Observable.Return<string[]?>(null),
             new ViewModels.AcceptingChatPromptInput(), new NoAttachmentUploader(),
-            key => new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }, prefetch: 0),
+            key => new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }) { ReadsAheadWithin = 0 },
             new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time));
         var view = new ChatTabView { DataContext = chat };
         var window = new Window { Content = view, Width = 800, Height = 600 };
@@ -756,7 +759,7 @@ public partial class ChatTabViewSmokeTests {
             var list = TurnOutline(navigator);
             await Assert.That(server.RequestCount).IsEqualTo(baseline);
             await Assert.That(list.Items.OfType<ChatTurnOutlineEntry>().First(entry => entry.Destination is not null).Title).IsEqualTo("Continued turn");
-            await Assert.That(navigator.FindControl<TextBlock>("HistoryStatus")!.Text).IsEqualTo("Latest 10 turns · Earlier history not loaded");
+            await Assert.That(navigator.FindControl<TextBlock>("HistoryStatus")!.Text).IsEqualTo("Latest 10 turns · Earlier turns not loaded");
             window.KeyPressQwerty(PhysicalKey.Home, RawInputModifiers.None);
             window.KeyPressQwerty(PhysicalKey.ArrowUp, RawInputModifiers.None);
             await Assert.That(((ChatTurnOutlineEntry)list.SelectedItem!).LoadsEarlier).IsTrue();
@@ -786,30 +789,54 @@ public partial class ChatTabViewSmokeTests {
         }
     });
 
+    /// A long session's first paint reads only its tail, and the map's stretch for the rest says so. Dragging
+    /// the pill to the top lands in the space held for that history: a loading band stands there while large
+    /// pages arrive, and the session's first prompt ends up at the top.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Dragging_the_navigator_to_the_top_loads_earlier_history_and_holding_it_there_loads_more() => RunOnUiAsync(async () => {
+    public Task Dragging_the_navigator_to_the_top_pages_back_to_the_first_event_behind_a_loading_band() => RunOnUiAsync(async () => {
         var time = new FakeTimeProvider();
         var lane = new FakeServerLane();
         using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
-        var server = new FakeSessionEvents([.. Enumerable.Range(0, 700).Select(i => i % 30 == 0
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 2500).Select(i => i % 30 == 0
             ? RemoteFixtures.Event(i, CanonicalEventTypes.UserMessageReceived, $$"""{"content":"Prompt {{i}}"}""")
             : RemoteFixtures.Event(i, CanonicalEventTypes.AssistantTextGenerated, $$"""{"content":"Reply {{i}}"}"""))]);
         var chat = new ChatTabViewModel("remote", AgentOrigin.Remote,
             Observable.Return(new ChatSessionInfo("Ended", "Ended", "gemini", null, null, null, true, "", "s1")), Observable.Return<string[]?>(null),
             new ViewModels.AcceptingChatPromptInput(), new NoAttachmentUploader(),
-            key => new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }, prefetch: 0),
+            key => new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }),
             new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time));
         var view = new ChatTabView { DataContext = chat };
         var window = new Window { Content = view, Width = 800, Height = 600 };
+        var list = view.FindControl<ItemsControl>("ChatItems")!;
+        ScrollViewer Scroll() => view.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "ChatScroll");
+        bool BandShown() => list.GetVisualDescendants().OfType<TextBlock>().Any(text => text is { Text: "Loading earlier messages…", IsEffectivelyVisible: true }
+            && text.TranslatePoint(default, Scroll()) is { } at && at.Y < Scroll().Viewport.Height && at.Y + text.Bounds.Height > 0);
+        void Frames(int count) {
+            for (var frame = 0; frame < count; frame++) {
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+            }
+        }
         window.Show();
         try {
-            await WaitUntilAsync(() => chat.Items.Count == 300, what: "the loaded tail");
-            var baseline = server.RequestCount;
+            await WaitUntilAsync(() => chat.Items.Count == RemoteTranscriptFeed.Window, what: "the loaded tail");
+            Frames(20);
+            await Assert.That(server.Requests.Count).IsEqualTo(1);
+            await Assert.That(BandShown()).IsFalse();
             TurnPreview(true);
             await WaitUntilAsync(() => view.GetVisualDescendants().OfType<ChatTurnNavigator>().Any(n => n.IsVisible), what: "the remote turn navigator");
-            var map = Navigator(view).FindControl<ChatTurnMap>("TurnMap")!;
+            var navigator = Navigator(view);
+            var map = navigator.FindControl<ChatTurnMap>("TurnMap")!;
             window.UpdateLayout();
+            window.MouseMove(map.TranslatePoint(new Point(map.Bounds.Width / 2, map.Bounds.Height * 0.2), window)!.Value);
+            Frames(2);
+            await Assert.That(navigator.FindControl<Border>("TurnPeek")!.IsEffectivelyVisible).IsTrue();
+            await Assert.That(navigator.FindControl<TextBlock>("PeekTitle")!.Text).IsEqualTo("Earlier turns");
+            await Assert.That(server.Requests.Count).IsEqualTo(1);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            server.Gate = () => release.Task;
             var pill = map.Viewport()!.Value;
             var from = map.TranslatePoint(new Point(map.Bounds.Width / 2, pill.Top + pill.Height / 2), window)!.Value;
             var top = map.TranslatePoint(new Point(map.Bounds.Width / 2, 0), window)!.Value;
@@ -820,16 +847,80 @@ public partial class ChatTabViewSmokeTests {
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
             }
-            await WaitUntilAsync(() => chat.Items.Count == 600, what: "the earlier page after dragging to the top");
-            await Assert.That(server.RequestCount).IsEqualTo(baseline + 1);
-            Dispatcher.UIThread.RunJobs();
-            window.UpdateLayout();
+            window.MouseUp(new Point(top.X, top.Y), MouseButton.Left);
+            Frames(5);
+            await Assert.That(Scroll().Offset.Y).IsLessThan(1);
+            await Assert.That(BandShown()).IsTrue();
 
-            // Held against the top, a further move upward asks for the page before that one.
-            window.MouseMove(new Point(top.X, top.Y - 4), RawInputModifiers.LeftMouseButton);
-            Dispatcher.UIThread.RunJobs();
-            window.MouseUp(new Point(top.X, top.Y - 4), MouseButton.Left);
-            await WaitUntilAsync(() => chat.Items.Count == 700, what: "the next earlier page while held at the top");
+            release.SetResult();
+            await WaitUntilAsync(() => {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                return chat.Items.Count > 0 && chat.Items[0] is UserTurnItem { Text: "Prompt 0" };
+            }, what: "the session's first prompt");
+            Frames(10);
+            // Far above the loaded rows, each page is the server's largest: 2,200 events in three reads.
+            await Assert.That(server.Requests.Count).IsEqualTo(4);
+            await Assert.That(BandShown()).IsFalse();
+            var first = list.ContainerFromIndex(0)?.TranslatePoint(default, Scroll())?.Y;
+            await Assert.That(first).IsNotNull();
+            await Assert.That(first!.Value).IsBetween(0, Scroll().Viewport.Height / 2);
+        } finally {
+            TurnPreview(false);
+            window.Close();
+            await chat.TeardownAsync();
+        }
+    });
+
+    /// While the map holds its geometry, a place in the space held for history not loaded yet stays put
+    /// however the first loaded row measures since.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_held_map_keeps_places_above_the_first_row_as_that_row_measures() => RunOnUiAsync(async () => {
+        var time = new FakeTimeProvider();
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var paragraph = string.Join(' ', Enumerable.Repeat("a reply long enough to wrap", 40));
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 2500).Select(i =>
+            RemoteFixtures.Event(i, CanonicalEventTypes.AssistantTextGenerated, $$"""{"content":"{{(i == 2200 ? paragraph : $"Reply {i}")}}"}"""))]);
+        var chat = new ChatTabViewModel("remote", AgentOrigin.Remote,
+            Observable.Return(new ChatSessionInfo("Ended", "Ended", "gemini", null, null, null, true, "", "s1")), Observable.Return<string[]?>(null),
+            new ViewModels.AcceptingChatPromptInput(), new NoAttachmentUploader(),
+            key => new RemoteTranscriptFeed(key, "gemini", access, server.Reader, new FakeServerLane(), time, _ => { }),
+            new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time));
+        var view = new ChatTabView { DataContext = chat };
+        var window = new Window { Content = view, Width = 800, Height = 600 };
+        var list = view.FindControl<ItemsControl>("ChatItems")!;
+        ScrollViewer Scroll() => view.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "ChatScroll");
+        ChatVirtualizingPanel Panel() => (ChatVirtualizingPanel)list.ItemsPanelRoot!;
+        void Settle() {
+            for (var frame = 0; frame < 5; frame++) {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+            }
+        }
+        window.Show();
+        try {
+            TurnPreview(true);
+            await WaitUntilAsync(() => chat.Items.Count == RemoteTranscriptFeed.Window, what: "the loaded tail");
+            Settle();
+            var map = Navigator(view).FindControl<ChatTurnMap>("TurnMap")!;
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            server.Gate = () => release.Task;
+            map.Frozen = true;
+            var heldFirst = Panel().ProjectedRowStart(1) - Panel().ProjectedRowStart(0);
+            window.MouseWheel(list.TranslatePoint(new Point(list.Bounds.Width / 2, list.Bounds.Height / 2), window)!.Value, new Vector(0, 1));
+            Settle();
+            Scroll().Offset = new Vector(0, Panel().TranslatePoint(new Point(0, Panel().Reserve), Scroll())!.Value.Y + Scroll().Offset.Y);
+            Settle();
+            window.Width = 500;
+            Settle();
+            await Assert.That(Math.Abs(Panel().ProjectedRowStart(1) - Panel().ProjectedRowStart(0) - heldFirst)).IsGreaterThan(1);
+
+            var inset = Panel().TranslatePoint(default, Scroll())!.Value.Y + Scroll().Offset.Y;
+            var place = inset + Panel().Reserve / 2;
+            await Assert.That(map.Translate(place, toHeld: false)).IsEqualTo(place).Within(0.5);
+            await Assert.That(map.Translate(place, toHeld: true)).IsEqualTo(place).Within(0.5);
+            release.SetResult();
         } finally {
             TurnPreview(false);
             window.Close();

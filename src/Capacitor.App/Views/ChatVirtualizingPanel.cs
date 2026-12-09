@@ -16,11 +16,14 @@ namespace Capacitor.App.Views;
 /// recycled, rather than estimating the whole history from the rows currently on screen.
 /// Unknown rows use a fixed estimate; discovering one never resizes other unknown rows.
 /// Rows inside a chat topic are indented by its rail, and clicking the rail folds the topic.
+/// Space for the events not loaded yet sits above the first row, so a page of older rows fills
+/// space the scroll range already holds instead of growing it under the reader.
 /// </summary>
 public sealed class ChatVirtualizingPanel : VirtualizingPanel {
     readonly record struct Row(object Item, Control Container, object? RecycleKey, bool OwnContainer);
     const double EstimatedHeight = 80;
     const double KeepAliveOverscan = 240;
+    const double BandHeight = 48;
     const int MessagePoolLimit = 12;
     internal const double RailWidth = 16;
     // Centres the rail under a topic header's 14px icon.
@@ -41,6 +44,11 @@ public sealed class ChatVirtualizingPanel : VirtualizingPanel {
     int _first = -1;
     int _last = -1;
     ChatTopicRailLayer? _rails;
+    TextBlock? _band;
+    /// The height each unloaded event holds, fixed while any remain: re-deriving it as rows measure
+    /// would move every loaded row by that change times the events still to load.
+    double? _perEvent;
+    bool _earlierCheckQueued;
     /// After rows go in above the ones on screen: the row the reader was at, how far into it the viewport's
     /// top was, the offset's distance from the viewport's top, and the offset when this was set. The offset
     /// follows that row once layout has measured it, since rows measured around it move it from where the
@@ -59,7 +67,19 @@ public sealed class ChatVirtualizingPanel : VirtualizingPanel {
     public static readonly StyledProperty<int> ReadingLayoutProperty =
         AvaloniaProperty.Register<ChatVirtualizingPanel, int>(nameof(ReadingLayout));
 
-    static ChatVirtualizingPanel() => AffectsMeasure<ChatVirtualizingPanel>(LaneWidthProperty, ReadingLayoutProperty);
+    public static readonly StyledProperty<long> UnloadedEventsProperty =
+        AvaloniaProperty.Register<ChatVirtualizingPanel, long>(nameof(UnloadedEvents));
+
+    static ChatVirtualizingPanel() => AffectsMeasure<ChatVirtualizingPanel>(LaneWidthProperty, ReadingLayoutProperty, UnloadedEventsProperty);
+
+    /// Events before the first row that can still be paged in.
+    public long UnloadedEvents {
+        get => GetValue(UnloadedEventsProperty);
+        set => SetValue(UnloadedEventsProperty, value);
+    }
+
+    /// How far the first loaded row sits below the top: the space held for history not loaded yet.
+    internal double Reserve => _starts[0];
 
     public int ReadingLayout {
         get => GetValue(ReadingLayoutProperty);
@@ -98,14 +118,64 @@ public sealed class ChatVirtualizingPanel : VirtualizingPanel {
         _viewport = e.EffectiveViewport;
         ReportTop();
         if (old.Size != _viewport.Size || _first < 0 || _last >= Items.Count
-            || Math.Max(0, _viewport.Top) < _starts[_first]
+            || ViewTop < _starts[_first]
             || Math.Min(_starts[^1], _viewport.Bottom) > _starts[_last + 1]) InvalidateMeasure();
+        if (_viewport.Top < _starts[0] + _viewport.Height) InvalidateArrange();
     }
 
-    void RebuildStarts() {
+    // The viewport's top, held to the rows: above them is only the space reserved for unloaded history.
+    double ViewTop => Math.Max(_starts[0], _viewport.Top);
+
+    void RebuildStarts(bool keepReserve = false) {
+        var kept = _starts[0];
         _starts = new double[Items.Count + 1];
         for (var i = 0; i < Items.Count; i++)
             _starts[i + 1] = _starts[i] + (Items[i] is { } item ? _measured.GetValueOrDefault(item, EstimatedHeight) : EstimatedHeight);
+        var reserve = keepReserve && Items.Count > 0 ? kept : ReserveFor(_starts[^1]);
+        if (reserve > 0)
+            for (var i = 0; i < _starts.Length; i++) _starts[i] += reserve;
+    }
+
+    double ReserveFor(double loaded) {
+        var unloaded = UnloadedEvents;
+        if (unloaded <= 0 || Items.Count == 0) {
+            _perEvent = null;
+            return 0;
+        }
+        _perEvent ??= PerEvent(loaded);
+        return _perEvent.Value * unloaded;
+    }
+
+    // The loaded rows' height over the events they span. An event shows at most about one row, so the
+    // estimate caps there: a window whose events mostly show nothing would otherwise inflate it.
+    double PerEvent(double loaded) {
+        long? first = null, last = null;
+        for (var i = 0; i < Items.Count && first is null; i++)
+            if (Items[i] is ChatItemViewModel { SelectionKey: { Line: >= 0 } key }) first = key.Line;
+        for (var i = Items.Count - 1; i >= 0 && last is null; i--)
+            if (Items[i] is ChatItemViewModel { SelectionKey: { Line: >= 0 } key }) last = key.Line;
+        var events = first is { } from && last is { } to ? to - from + 1 : 0;
+        return events > 0 ? Math.Min(EstimatedHeight, loaded / events) : EstimatedHeight;
+    }
+
+    /// Moves every row by a change in the reserve. A reader on loaded rows stays on the row they were reading;
+    /// one wholly inside the reserve keeps their offset, since there is no row there to hold.
+    void ShiftReserve(double reserve, ScrollViewer? scroll) {
+        var delta = reserve - _starts[0];
+        var onRows = _viewport.Bottom > _starts[0];
+        var reading = IndexAt(ViewTop);
+        var within = _viewport.Top - _starts[reading];
+        for (var i = 0; i < _starts.Length; i++) _starts[i] += delta;
+        _first = _last = -1;
+        if (onRows && scroll is not null && Items[reading] is { } item) HoldReadingRow(item, within, _starts[reading] + within, scroll);
+    }
+
+    void HoldReadingRow(object item, double within, double top, ScrollViewer scroll) {
+        var inset = _insertAnchor?.Inset ?? scroll.Offset.Y - _viewport.Top;
+        var offset = _insertAnchor?.Offset ?? scroll.Offset.Y;
+        _shiftInFlight += top - _viewport.Top;
+        _viewport = new Rect(_viewport.X, top, _viewport.Width, _viewport.Height);
+        _insertAnchor = (item, within, inset, offset);
     }
 
     int IndexAt(double y) {
@@ -137,15 +207,18 @@ public sealed class ChatVirtualizingPanel : VirtualizingPanel {
         if (Items.Count == 0) {
             if (reset) _measured.Clear();
             _first = _last = -1;
+            _starts = [0];
+            _perEvent = null;
             return default;
         }
         if (_starts.Length != Items.Count + 1) RebuildStarts();
+        else if (ReserveFor(_starts[^1] - _starts[0]) is var reserve && Math.Abs(reserve - _starts[0]) > 0.01) ShiftReserve(reserve, scroll);
         if (reset) ResetHeights(view, scroll);
-        var anchor = IndexAt(Math.Max(0, _viewport.Top));
+        var anchor = IndexAt(ViewTop);
         var buffered = _first >= 0 && _last < Items.Count
-            && Math.Max(0, _viewport.Top) >= _starts[_first]
+            && ViewTop >= _starts[_first]
             && Math.Min(_starts[^1], _viewport.Bottom) <= _starts[_last + 1];
-        var first = buffered ? _first : IndexAt(Math.Max(0, _viewport.Top));
+        var first = buffered ? _first : IndexAt(ViewTop);
         var end = Math.Max(_viewport.Bottom, _viewport.Top + 1);
         var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Visual;
         var captured = view?.CapturedTranscriptElement;
@@ -200,14 +273,17 @@ public sealed class ChatVirtualizingPanel : VirtualizingPanel {
     }
 
     void ResetHeights(ChatTabView? view, ScrollViewer? scroll) {
-        var reading = IndexAt(Math.Max(0, _viewport.Top));
-        var within = Math.Max(0, _viewport.Top - _starts[reading]);
+        var reading = IndexAt(ViewTop);
+        // A reader straddling the reserve's end holds the first row where it is, below the top.
+        var within = Math.Max(-_starts[0], _viewport.Top - _starts[reading]);
         var item = Items[reading];
         var pending = _insertAnchor;
+        // The reserve keeps its height, so a reader wholly inside it has no row to hold and stays put.
+        var onRows = _viewport.Bottom > _starts[0];
         _measured.Clear();
         RebuildStarts();
         _first = _last = -1;
-        if (scroll is null || item is null || view?.ShouldAnchorReadingLayout != true && pending is null) return;
+        if (scroll is null || item is null || !onRows && pending is null || view?.ShouldAnchorReadingLayout != true && pending is null) return;
 
         var inset = pending?.Inset ?? scroll.Offset.Y - _viewport.Top;
         _insertAnchor = pending ?? (item, within, inset, scroll.Offset.Y);
@@ -276,8 +352,63 @@ public sealed class ChatVirtualizingPanel : VirtualizingPanel {
         }
         _rails?.Arrange(new Rect(finalSize));
         _rails?.InvalidateVisual();
+        ArrangeBand(finalSize.Width);
         ReportTop();
+        QueueEarlierCheck();
         return finalSize;
+    }
+
+    // Stands in the visible part of the reserve, centred, and never below the first loaded row.
+    void ArrangeBand(double width) {
+        var reserve = _starts[0];
+        var shown = reserve >= BandHeight && _viewport.Height > 0 && _viewport.Top < reserve && _viewport.Bottom > 0;
+        if (!shown) {
+            if (_band is not null) _band.IsVisible = false;
+            return;
+        }
+        var band = EnsureBand();
+        band.IsVisible = true;
+        var middle = (Math.Max(0, _viewport.Top) + Math.Min(reserve, _viewport.Bottom)) / 2;
+        var top = Math.Clamp(middle - BandHeight / 2, 0, reserve - BandHeight);
+        band.Measure(new Size(width, BandHeight));
+        band.Arrange(new Rect(0, top, width, BandHeight));
+    }
+
+    TextBlock EnsureBand() {
+        if (_band is not null) return _band;
+        _band = new TextBlock {
+            Text = "Loading earlier messages…",
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextAlignment = TextAlignment.Center,
+            IsHitTestVisible = false,
+        };
+        _band.Bind(TextBlock.ForegroundProperty, _band.GetResourceObservable("KcapMutedBrush"));
+        _band.Bind(TextBlock.FontSizeProperty, _band.GetResourceObservable("KcapFontSizeBody"));
+        AddInternalChild(_band);
+        return _band;
+    }
+
+    /// Whether the reader is within a screen of the space held for history not loaded yet.
+    internal bool NearsUnloaded => _starts[0] > 0 && _viewport.Height > 0 && _viewport.Top < _starts[0] + _viewport.Height;
+
+    /// Whether the reader is more than a screen above the loaded rows, where pages are the largest.
+    internal bool FarAboveRows => _viewport.Bottom < _starts[0] - _viewport.Height;
+
+    // The reserve showing below the reading line pages in whatever brought it there. Nearing it is the
+    // reader's scroll to ask about, so a position restored onto the first loaded row reads nothing more.
+    // Checked once layout settles, so a view still on its way to the tail never pages in.
+    bool ShowsReserve(ChatTabView? view) =>
+        _starts[0] > 0 && _viewport.Height > 0 && _viewport.Top + (view?.NavigatorReadingLine ?? 0) < _starts[0] - 1;
+
+    void QueueEarlierCheck() {
+        if (_earlierCheckQueued || !ShowsReserve(null)) return;
+        _earlierCheckQueued = true;
+        Dispatcher.UIThread.Post(() => {
+            _earlierCheckQueued = false;
+            var view = this.FindAncestorOfType<ChatTabView>();
+            if (ShowsReserve(view)) view?.RequestEarlierRows(FarAboveRows);
+        }, DispatcherPriority.Background);
     }
 
     // A row whose top has just scrolled out of view is still the one being read.
@@ -285,7 +416,7 @@ public sealed class ChatVirtualizingPanel : VirtualizingPanel {
 
     void ReportTop() {
         if (Items.Count == 0 || _starts.Length != Items.Count + 1) return;
-        this.FindAncestorOfType<ChatTabView>()?.ShowingAtTop(Items[IndexAt(Math.Max(0, _viewport.Top + TopRowDepth))] as ChatItemViewModel);
+        this.FindAncestorOfType<ChatTabView>()?.ShowingAtTop(Items[IndexAt(Math.Max(_starts[0], _viewport.Top + TopRowDepth))] as ChatItemViewModel);
     }
 
     internal void DrawRails(DrawingContext context, ChatTopicItem? hovered) {
@@ -404,13 +535,16 @@ public sealed class ChatVirtualizingPanel : VirtualizingPanel {
     protected override void OnItemsChanged(IReadOnlyList<object?> items, NotifyCollectionChangedEventArgs e) {
         var inserted = e is { Action: NotifyCollectionChangedAction.Add, NewStartingIndex: 0, NewItems.Count: var count }
             && count < items.Count && _realized.Count > 0 ? count : 0;
-        var reading = inserted > 0 ? IndexAt(Math.Max(0, _viewport.Top)) : 0;
+        var reading = inserted > 0 ? IndexAt(ViewTop) : 0;
         var within = inserted > 0 ? _viewport.Top - _starts[reading] : 0;
+        // A reader wholly inside the reserve watches the rows fill it, with no row of theirs to hold.
+        var onRows = _viewport.Bottom > _starts[0];
         if (e.Action != NotifyCollectionChangedAction.Add || e.NewStartingIndex != _starts.Length - 1) {
             if (e.Action == NotifyCollectionChangedAction.Reset) {
                 foreach (var index in _realized.Keys.ToArray()) Unrealize(index, recycleMessage: false);
                 ClearMessagePool();
                 _measured.Clear();
+                _perEvent = null;
             } else {
                 var indices = new Dictionary<object, int>(ReferenceEqualityComparer.Instance);
                 for (var i = 0; i < items.Count; i++)
@@ -429,18 +563,14 @@ public sealed class ChatVirtualizingPanel : VirtualizingPanel {
             }
             _first = _last = -1;
         }
-        RebuildStarts();
+        // Only rows going in at the top take a new reserve here, where the reading row is held across both;
+        // otherwise measure shifts to it and holds the reading row itself.
+        RebuildStarts(keepReserve: e is not { Action: NotifyCollectionChangedAction.Reset } and not { Action: NotifyCollectionChangedAction.Add, NewStartingIndex: 0 });
         // Rows inserted above the ones on screen move the viewport with them, so the reader keeps
         // reading the same row rather than whatever now sits at the old offset.
-        if (inserted > 0 && reading + inserted < items.Count && this.FindAncestorOfType<ScrollViewer>() is { } scroll
-            && items[reading + inserted] is { } readingItem) {
-            var inset = _insertAnchor?.Inset ?? scroll.Offset.Y - _viewport.Top;
-            var offset = _insertAnchor?.Offset ?? scroll.Offset.Y;
-            var top = _starts[reading + inserted] + within;
-            _shiftInFlight += top - _viewport.Top;
-            _viewport = new Rect(_viewport.X, top, _viewport.Width, _viewport.Height);
-            _insertAnchor = (readingItem, within, inset, offset);
-        }
+        if (inserted > 0 && onRows && reading + inserted < items.Count && this.FindAncestorOfType<ScrollViewer>() is { } scroll
+            && items[reading + inserted] is { } readingItem)
+            HoldReadingRow(readingItem, within, _starts[reading + inserted] + within, scroll);
         InvalidateMeasure();
     }
 
@@ -456,7 +586,7 @@ public sealed class ChatVirtualizingPanel : VirtualizingPanel {
 
     internal (ChatItemViewModel Row, ChatMessageKey Key, double Within)? GetReadingAnchor() {
         if (_viewport.Height <= 0 || _starts.Length != Items.Count + 1 || Items.Count == 0) return null;
-        var top = Math.Max(0, _viewport.Top);
+        var top = ViewTop;
         for (var index = IndexAt(top); index < Items.Count && _starts[index] < _viewport.Bottom; index++)
             if (Items[index] is ChatItemViewModel { SelectionKey: { Line: >= 0 } key } row && _realized.ContainsKey(index)
                 && _starts[index + 1] > _starts[index])
