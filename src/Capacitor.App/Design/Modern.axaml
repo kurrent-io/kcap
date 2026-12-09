@@ -24,7 +24,9 @@
                     <BoxShadows x:Key="KcapModernComposerShadow">0 4 12 -2 #16171320, 0 16 36 -8 #24171320</BoxShadows>
                     <BoxShadows x:Key="KcapModernLauncherGlowShadow">0 4 14 -2 #14171320, 0 20 48 -8 #1E171320, 0 0 38 -4 #146D1E40</BoxShadows>
                     <BoxShadows x:Key="KcapModernLauncherHoverGlowShadow">0 6 18 -2 #18171320, 0 24 54 -8 #24171320, 0 0 46 -2 #1F6D1E40</BoxShadows>
-                    <BoxShadows x:Key="KcapModernComposerFocusShadow">0 0 0 2 #24484154, 0 22 52 -8 #26171320, 0 0 48 0 #226D1E40</BoxShadows>
+                    <BoxShadows x:Key="KcapModernComposerHoverShadow">0 6 18 -2 #18171320, 0 24 54 -8 #24171320</BoxShadows>
+                    <BoxShadows x:Key="KcapModernComposerFocusShadow">0 0 0 2 #24484154, 0 22 52 -8 #26171320</BoxShadows>
+                    <BoxShadows x:Key="KcapModernLauncherFocusGlowShadow">0 0 0 2 #24484154, 0 22 52 -8 #26171320, 0 0 48 0 #226D1E40</BoxShadows>
                     <BoxShadows x:Key="KcapModernFieldShadow">0 1 2 0 #0B171320</BoxShadows>
                     <BoxShadows x:Key="KcapModernFieldFocusShadow">0 0 0 2 #28484154, 0 2 6 0 #14171320</BoxShadows>
                     <BoxShadows x:Key="KcapModernFocusRing">0 0 0 2 #FF484154</BoxShadows>
@@ -49,7 +51,9 @@
                     <BoxShadows x:Key="KcapModernComposerShadow">0 6 16 -2 #88000000, 0 22 44 -8 #B8000000</BoxShadows>
                     <BoxShadows x:Key="KcapModernLauncherGlowShadow">0 8 22 -4 #96000000, 0 26 56 -10 #C4000000, 0 0 42 -4 #14E2E2E0</BoxShadows>
                     <BoxShadows x:Key="KcapModernLauncherHoverGlowShadow">0 10 26 -4 #A6000000, 0 28 60 -10 #D0000000, 0 0 52 -2 #1FE2E2E0</BoxShadows>
-                    <BoxShadows x:Key="KcapModernComposerFocusShadow">0 0 0 1 #38E2E2E0, 0 24 54 -8 #D8000000, 0 0 58 0 #26E2E2E0</BoxShadows>
+                    <BoxShadows x:Key="KcapModernComposerHoverShadow">0 10 26 -4 #A6000000, 0 28 60 -10 #D0000000</BoxShadows>
+                    <BoxShadows x:Key="KcapModernComposerFocusShadow">0 0 0 1 #38E2E2E0, 0 24 54 -8 #D8000000</BoxShadows>
+                    <BoxShadows x:Key="KcapModernLauncherFocusGlowShadow">0 0 0 1 #38E2E2E0, 0 24 54 -8 #D8000000, 0 0 58 0 #26E2E2E0</BoxShadows>
                     <BoxShadows x:Key="KcapModernFieldShadow">0 1 2 0 #50000000</BoxShadows>
                     <BoxShadows x:Key="KcapModernFieldFocusShadow">0 0 0 2 #389A9DA6, 0 2 8 0 #38000000</BoxShadows>
                     <BoxShadows x:Key="KcapModernFocusRing">0 0 0 2 #FFBDBEBD</BoxShadows>
@@ -363,7 +367,7 @@
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
 
-    <!-- Floating Composer: concentric outer/inner radii + atmospheric composer glow. -->
+    <!-- Floating Composer: concentric outer/inner radii; only the launcher's goal card glows. -->
     <Style Selector=":is(TopLevel).modernGlass Border.composerBand">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
@@ -382,11 +386,17 @@
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.composerCard:not(.dragOver):pointerover">
         <Setter Property="BorderBrush" Value="{StaticResource KcapInputHoverRimBrush}" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerHoverShadow}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass Border.composerCard.launcherGoalCard:not(.dragOver):pointerover">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernLauncherHoverGlowShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.composerCard:not(.dragOver):focus-within">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerFocusShadow}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass Border.composerCard.launcherGoalCard:not(.dragOver):focus-within">
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernLauncherFocusGlowShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.endedComposerCard">
         <Setter Property="CornerRadius" Value="{DynamicResource KcapModernComposerRadius}" />
