@@ -49,7 +49,7 @@ internal sealed class AcpPermissionSurface(
         var serverId = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         // Register before the server leg so the server id can correlate onto a live entry.
         var localTask  = broker.Register(pending);
-        var serverTask = requestServer(request, id => { serverId.TrySetResult(id); broker.TryCorrelate(localId, id); }, linked.Token);
+        var serverTask = requestServer(request with { RequestId = localId }, id => { serverId.TrySetResult(id); broker.TryCorrelate(localId, id); }, linked.Token);
 
         var winner = await Task.WhenAny(serverTask, localTask).ConfigureAwait(false);
 

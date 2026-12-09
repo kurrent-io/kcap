@@ -457,6 +457,35 @@ public class PermissionServiceTests {
         await Assert.That(h.View.Count).IsEqualTo(1);
     }
 
+    /// <summary>A server names a local prompt's copy by the daemon's id, so the two are one card before the
+    /// daemon's mapping arrives, whichever lands first.</summary>
+    [Test]
+    public async Task A_server_copy_named_by_the_local_id_is_one_card_before_the_mapping() {
+        using var h = new Harness();
+        await h.StartAsync();
+        var local = await h.EmitAsync(Dto("l1"));
+        h.Service.UpsertServer(ServerPermission("l1"));
+        await Assert.That(h.View.Count).IsEqualTo(1);
+        await Assert.That(ReferenceEquals(h.View.Lookup("local:l1").Value, local)).IsTrue();
+
+        h.Service.UpsertServer(ServerPermission("l2"));
+        var later = await h.EmitAsync(Dto("l2"));
+        await WaitUntilAsync(() => h.View.Count == 2, what: "earlier server copy shadowed");
+        await Assert.That(h.View.Lookup("server:l2").HasValue).IsFalse();
+        await Assert.That(ReferenceEquals(h.View.Lookup("local:l2").Value, later)).IsTrue();
+    }
+
+    [Test]
+    public async Task Server_settlement_by_the_shared_id_clears_the_local_item_before_the_mapping() {
+        using var h = new Harness();
+        await h.StartAsync();
+        await h.EmitAsync(Dto("l1"));
+
+        h.Service.SettleServer("s1", "l1");
+
+        await WaitUntilAsync(() => h.View.Count == 0, what: "local item concluded");
+    }
+
     [Test]
     public async Task A_local_question_shadows_a_server_elicitation_with_the_same_prompt() {
         using var h = new Harness();

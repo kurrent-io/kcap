@@ -258,6 +258,25 @@ public class AcpPermissionSurfaceTests {
         await Assert.That(resolutions).IsEmpty();
     }
 
+    /// <summary>The server is asked to name the interaction by the local card's id, so both lanes carry one id.</summary>
+    [Test]
+    public async Task The_server_leg_sends_the_local_cards_id() {
+        var broker = new PermissionPromptBroker();
+        var (_, reader) = broker.Subscribe();
+        var sent = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blocking = BlockingServer();
+        var surface = new AcpPermissionSurface(broker, "copilot", (request, onId, ct) => { sent.TrySetResult(request.RequestId); return blocking(request, onId, ct); },
+            TimeProvider.System);
+
+        var task = surface.RequestAsync(Request(), CancellationToken.None);
+
+        var pending = await NextPending(reader, until: _ => true);
+        await Assert.That(await sent.Task.WaitAsync(TimeSpan.FromSeconds(5))).IsEqualTo(pending.RequestId);
+
+        broker.TrySettle(pending.RequestId, new PermissionDecision("allow", null, null), "allow", PermissionSettlements.SourceApp);
+        await task;
+    }
+
     [Test]
     public async Task ServerRequestId_IsCorrelatedOntoTheLocalCard() {
         var broker = new PermissionPromptBroker();

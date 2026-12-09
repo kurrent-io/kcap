@@ -914,7 +914,7 @@ internal sealed partial class LocalPermissionBridge(
             string serverRequestId;
             try {
                 serverRequestId = await server.BeginPermissionRequestAsync(
-                    pending.SessionId, toolName, toolInput, suggestions, cts.Token, () => settlement.IsCompleted);
+                    pending.SessionId, toolName, toolInput, suggestions, cts.Token, () => settlement.IsCompleted, pending.RequestId);
             } catch (OperationCanceledException) {
                 return; // shutdown, or the settlement woke the readiness wait: no server request exists
             } catch (PermissionRequestAbandonedException) {

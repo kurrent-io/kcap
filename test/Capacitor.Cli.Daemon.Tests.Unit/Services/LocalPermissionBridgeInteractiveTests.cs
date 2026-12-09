@@ -144,6 +144,24 @@ public class LocalPermissionBridgeInteractiveTests {
         await Assert.That(await Harness.BehaviorOf(await response)).IsEqualTo("deny");
     }
 
+    /// <summary>The server is asked to name the request by the local card's id, so both lanes carry one id.</summary>
+    [Test, NotInParallel(nameof(LocalPermissionBridgeInteractiveTests))]
+    public async Task The_server_leg_sends_the_local_cards_id() {
+        await using var h = new Harness();
+        h.Server.AwaitScript = (_, ct) => new TaskCompletionSource<PermissionDecision>().Task.WaitAsync(ct);
+        await h.StartAsync();
+        var (_, reader) = h.Broker.Subscribe();
+
+        var response = h.PostAsync();
+        var pending = await h.WaitPendingAsync(response);
+        _ = await reader.ReadAsync(new CancellationTokenSource(5000).Token); // Pending
+        _ = await reader.ReadAsync(new CancellationTokenSource(5000).Token); // correlated
+
+        await Assert.That(h.Server.BegunWithIds.Single()).IsEqualTo(pending.RequestId);
+        h.Broker.TrySettle(pending.RequestId, Allow, "allow", "app");
+        await response;
+    }
+
     [Test, NotInParallel(nameof(LocalPermissionBridgeInteractiveTests))]
     public async Task Server_claim_first_answers_the_hook_pushes_resolved_server_and_a_later_app_claim_loses() {
         await using var h = new Harness();
