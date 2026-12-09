@@ -18,8 +18,8 @@ public class AgentDirectoryPinTests {
         return (local, remote, sessions, dir);
     }
 
-    static RepoSessionDto Listed(string id, string status = "ended", string owner = "me", string ownerName = "Alexey", string access = "full") => new() {
-        SessionId = id, Status = status, AccessLevel = access, Vendor = "claude", Title = id,
+    static RepoSessionDto Listed(string id, string status = "ended", string owner = "me", string ownerName = "Alexey") => new() {
+        SessionId = id, Status = status, Vendor = "claude", Title = id,
         Owner = new() { UserId = owner, DisplayName = ownerName, AvatarUrl = $"https://avatars.example/{owner}" },
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
         EndedAt = status == "ended" ? DateTimeOffset.UnixEpoch : null,
@@ -57,7 +57,7 @@ public class AgentDirectoryPinTests {
         using var _d = dir;
         using var _s = sessions;
         sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { "me" });
-        Pin(sessions, Listed("S", owner: "other", ownerName: "Tony Young", access: ""), "S");
+        Pin(sessions, Listed("S", owner: "other", ownerName: "Tony Young"), "S");
 
         var row = dir.Rows.Lookup("server:S");
         await Assert.That(row.HasValue).IsTrue();
@@ -74,7 +74,7 @@ public class AgentDirectoryPinTests {
         remote.Cache.AddOrUpdate(Remote("b1", daemon: "home-pc", owner: "other", sessionId: "S"));
         await Assert.That(dir.Rows.Lookup("remote:b1").HasValue).IsFalse();
 
-        Pin(sessions, Listed("S", "active", owner: "other", ownerName: "Tony Young", access: ""), "S");
+        Pin(sessions, Listed("S", "active", owner: "other", ownerName: "Tony Young"), "S");
 
         await Assert.That(dir.Rows.Lookup("remote:b1").HasValue).IsTrue();
         await Assert.That(dir.Rows.Lookup("server:S").HasValue).IsFalse();
@@ -224,7 +224,7 @@ public class AgentDirectoryPinTests {
                 break;
             case "hosted-remote":
                 remote.Cache.AddOrUpdate(Remote("b1", daemon: "home-pc", owner: "other", sessionId: "S"));
-                dto = Listed("S", "active", owner: "other", ownerName: "Tony Young", access: "");
+                dto = Listed("S", "active", owner: "other", ownerName: "Tony Young");
                 viewerOwns = false;
                 break;
             case "failed-local":
@@ -241,11 +241,11 @@ public class AgentDirectoryPinTests {
                 dto = Listed("S", "active");
                 break;
             case "session-only":
-                dto = Listed("S", owner: "other", ownerName: "Tony Young", access: "");
+                dto = Listed("S", owner: "other", ownerName: "Tony Young");
                 viewerOwns = false;
                 break;
             case "teammate-live-only":
-                dto = Listed("S", "active", owner: "other", ownerName: "Tony Young", access: "");
+                dto = Listed("S", "active", owner: "other", ownerName: "Tony Young");
                 viewerOwns = false;
                 break;
             default:

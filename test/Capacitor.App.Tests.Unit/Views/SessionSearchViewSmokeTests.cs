@@ -248,7 +248,7 @@ public class SessionSearchViewSmokeTests {
     public Task Owner_avatars_speak_the_owners_name_not_their_initials() => AvaloniaSession.RunOnUiAsync(async () => {
         using var host = new SearchWindowHost();
         host.Directory.Rows.AddOrUpdate(AgentRow.FromServer(new RepoSessionDto {
-            SessionId = "S2", Status = "active", AccessLevel = "full", Vendor = "claude", Title = "Tidy the rail",
+            SessionId = "S2", Status = "active", Vendor = "claude", Title = "Tidy the rail",
             Owner = new() { UserId = "u2", DisplayName = "Yuki Tanaka" },
             StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
             Repo = new() { Hash = "h", Owner = "kurrent-io", Name = "kcap-cli" },

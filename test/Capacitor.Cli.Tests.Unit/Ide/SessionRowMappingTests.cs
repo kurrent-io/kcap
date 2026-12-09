@@ -130,7 +130,7 @@ public class SessionRowMappingTests {
     [Test]
     public async Task A_server_row_names_the_daemon_machine_and_account_it_was_recorded_by() {
         var row = Map(AgentRow.FromServer(new RepoSessionDto {
-            SessionId = "session-1", Status = "active", AccessLevel = "full", StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
+            SessionId = "session-1", Status = "active", StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
             Recording = new RepoSessionRecordingDto { MachineId = "recorded-machine-1", DaemonName = "recorded-daemon-1", AccountId = "recorded-account-1" },
         }, hostedPresentation: false));
 

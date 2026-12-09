@@ -641,7 +641,7 @@ public class SessionRailViewModelTests {
 
     static AgentRow Server(string id, string status = "ended", DateTime? lastActivity = null, string? title = null, string? repoName = "kcap-cli") =>
         AgentRow.FromServer(new RepoSessionDto {
-            SessionId = id, Status = status, AccessLevel = "full", Vendor = "claude", Title = title ?? id,
+            SessionId = id, Status = status, Vendor = "claude", Title = title ?? id,
             Owner = new() { UserId = "me", DisplayName = "Alexey" },
             StartedAt = new DateTimeOffset((lastActivity ?? Noon).AddHours(-1)),
             LastActivityAt = new DateTimeOffset(lastActivity ?? Noon),

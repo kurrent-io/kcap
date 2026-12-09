@@ -157,8 +157,7 @@ partial class SessionsCommand(
     /// whole, as for redirected output.</param>
     internal static string Render(
             RepoSessionsResponse page, string repoLabel, SessionsOptions options, bool encodable = true, int? width = null) {
-        var sb         = new StringBuilder();
-        var showAccess = true;
+        var sb = new StringBuilder();
 
         if (page.Items.Count == 0) {
             sb.AppendLine(Empty(repoLabel, options));
@@ -166,7 +165,6 @@ partial class SessionsCommand(
             var rows = page.Items.Select(string?[] (row) => [
                     SessionIds.Display(row.SessionId),
                     row is { Status: "active", Stale: true } ? "stale" : row.Status,
-                    row.AccessLevel,
                     row.Owner?.Username ?? row.Owner?.UserId ?? "",
                     row.Vendor ?? "",
                     options.AllRepos ? Repository(row.Repo) : null,
@@ -176,9 +174,9 @@ partial class SessionsCommand(
                 ])
                 .ToList();
 
-            string?[] heads = ["SESSION", "STATUS", "ACCESS", "OWNER", "VENDOR", options.AllRepos ? "REPO" : null, "BRANCH",
+            string?[] heads = ["SESSION", "STATUS", "OWNER", "VENDOR", options.AllRepos ? "REPO" : null, "BRANCH",
                 options.Windowed ? "STARTED" : null, "LAST ACTIVITY"];
-            int[] caps = [36, 7, 9, 14, 8, 24, 24, 16, 16];
+            int[] caps = [36, 7, 14, 8, 24, 24, 16, 16];
 
             var widths = heads.Select((head, i) => head is null
                     ? 0
@@ -186,7 +184,6 @@ partial class SessionsCommand(
                 .ToArray();
 
             var titleOwnLine = Narrow(widths, heads, width);
-            showAccess = heads.Contains("ACCESS");
 
             string Lead(IReadOnlyList<string?> cells) {
                 var line = new StringBuilder();
@@ -220,8 +217,7 @@ partial class SessionsCommand(
 
         if (page.Items.Count > 0) {
             sb.AppendLine();
-            if (showAccess) sb.AppendLine("ACCESS is what you may read of a session: overview, activity or full.");
-            sb.AppendLine("Details (full access): kcap recap --full <session-id>");
+            sb.AppendLine("Details: kcap recap --full <session-id>");
         }
 
         if (page.NextCursor is { } next) sb.AppendLine(NextPage(options, repoLabel, next));
@@ -273,7 +269,7 @@ partial class SessionsCommand(
 
         Shrink(widths, heads, ["OWNER", "REPO", "BRANCH"], 10, () => Excess(FewestTitleColumns));
 
-        foreach (var spare in new[] { "ACCESS", "OWNER", "VENDOR", "STARTED" }) {
+        foreach (var spare in new[] { "OWNER", "VENDOR", "STARTED" }) {
             if (Excess(FewestTitleColumns) <= 0) return false;
 
             var i = Array.IndexOf(heads, spare);

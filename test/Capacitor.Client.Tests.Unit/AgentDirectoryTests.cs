@@ -529,7 +529,7 @@ public class AgentDirectoryTests {
     }
 
     static RepoSessionDto Listed(string id, string status = "ended", string owner = "me", string ownerName = "Alexey") => new() {
-        SessionId = id, Status = status, AccessLevel = "full", Vendor = "claude", Title = id,
+        SessionId = id, Status = status, Vendor = "claude", Title = id,
         Owner = new() { UserId = owner, DisplayName = ownerName, AvatarUrl = $"https://avatars.example/{owner}" },
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
         EndedAt = status == "ended" ? DateTimeOffset.UnixEpoch : null,
@@ -1033,27 +1033,6 @@ public class AgentDirectoryTests {
         time.Advance(AgentDirectory.FinishedHold * 3);
 
         await Assert.That(dir.Rows.Lookup("server:S").Value.IsEndedSession).IsTrue();
-    }
-
-    /// The daemon's paths are protected session content like the listing's own branch: a viewer the
-    /// server now lists below full access gets none of them.
-    [Test]
-    public async Task The_kept_checkout_is_withheld_below_full_access() {
-        var (local, _, sessions, _, dir) = BuildWithSessions();
-        using var _d = dir;
-        using var _s = sessions;
-        LocalConnected(local);
-        local.Agents.AddOrUpdate(LocalAgent("a1", sessionId: "S") with { WorktreePath = "/r/wt/agent-1", Branch = "kcap/agent-1" });
-        MineLive(sessions, "S");
-
-        local.Agents.RemoveKey("a1");
-        sessions.LiveCache.RemoveKey("S");
-        sessions.MineLiveCache.RemoveKey("S");
-        sessions.EndedCache.AddOrUpdate(Listed("S") with { AccessLevel = "overview" });
-
-        var server = dir.Rows.Lookup("server:S").Value;
-        await Assert.That(server.WorktreePath).IsNull();
-        await Assert.That(server.Branch).IsNull();
     }
 
     [Test]

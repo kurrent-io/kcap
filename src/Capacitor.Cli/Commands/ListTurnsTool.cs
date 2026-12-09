@@ -32,7 +32,7 @@ static class ListTurnsTool {
         "Pass last: N for the N most recent turns, or offset and limit to page from the start. " +
         "Each turn carries turn_index, prose (1-3 sentence summary; may be null for trivial/older turns), user_prompt, assistant_text (the assistant's final reply in that turn), plan, tools, files, start_event_number and end_event_number, and token counts. " +
         $"user_prompt, assistant_text and plan are cut at {TextLimit} characters unless full_text is true; get_turn returns one turn in full. " +
-        "Below full access user_prompt, assistant_text and plan are blank. Call get_turn(session_id, turn_index) for one turn's full transcript, or get_session_summary for the whole-session narrative.",
+        "Call get_turn(session_id, turn_index) for one turn's full transcript, or get_session_summary for the whole-session narrative.",
         new(
             "object",
             new() {
