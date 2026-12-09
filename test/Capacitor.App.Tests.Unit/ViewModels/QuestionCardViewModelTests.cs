@@ -1,6 +1,5 @@
 using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
-using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using TUnit.Assertions.Enums;
 using static Capacitor.App.Tests.Unit.WorkspaceFixtures;

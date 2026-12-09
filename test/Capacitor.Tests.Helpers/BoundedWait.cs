@@ -69,4 +69,13 @@ public static class BoundedWait {
             await Task.Delay(10);
         }
     }
+
+    /// <inheritdoc cref="UntilAsync(Func{bool}, string)"/>
+    public static async Task UntilAsync(Func<Task<bool>> condition, string step) {
+        var deadline = DateTime.UtcNow + Deadline;
+        while (!await condition()) {
+            if (DateTime.UtcNow > deadline) throw new TimeoutException($"Timed out waiting for: {step}");
+            await Task.Delay(10);
+        }
+    }
 }

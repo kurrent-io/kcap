@@ -1,6 +1,5 @@
 using System.Reactive.Subjects;
 using System.Text.Json;
-using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core;
 using Capacitor.Remote.Models;

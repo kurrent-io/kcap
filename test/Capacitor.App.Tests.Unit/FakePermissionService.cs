@@ -1,5 +1,4 @@
 using System.Reactive.Linq;
-using Capacitor.App.Services;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
 using DynamicData;
