@@ -1,5 +1,4 @@
 using System.Reactive.Subjects;
-using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Models.Transcripts.UserMessages;
 

@@ -67,7 +67,7 @@ public class IdeHostTests {
         /// <param name="origin">The origin remote of every git root the host resolves.</param>
         public Host(string? origin = null) {
             Ide = new IdeHost(
-                Daemon, Lane, Sessions, Directory, WakeUps, new RepoIdentityResolver(_ => origin),
+                Daemon, Lane, Sessions, Directory, WakeUps, Permissions, new RepoIdentityResolver(_ => origin),
                 root => { OnResolveRoot?.Invoke(); return root; }, MachineHere, ServerUrl, () => Reconnect(), Time, CliVersion);
             _loop = new IdeRpcLoop(Input, Output);
             Ide.Attach(_loop);
@@ -78,6 +78,7 @@ public class IdeHostTests {
         public FakeServerLane Lane { get; } = new();
         public FakeServerSessionsService Sessions { get; } = new();
         public FakeAgentDirectory Directory { get; } = new();
+        public FakePermissionService Permissions { get; } = new();
         public BehaviorSubject<IReadOnlyDictionary<string, SessionWakeUps>> WakeUps { get; } = new(FrozenDictionary<string, SessionWakeUps>.Empty);
         public FakeTimeProvider Time { get; } = new();
         public Requests Input { get; } = new();
@@ -162,6 +163,7 @@ public class IdeHostTests {
             Directory.Dispose();
             Sessions.Dispose();
             WakeUps.Dispose();
+            Permissions.Dispose();
         }
     }
 
@@ -844,6 +846,203 @@ public class IdeHostTests {
         await Assert.That(upserts[0]!["wake_ups"]![0]!["prompt"]!.GetValue<string>()).IsEqualTo("Check CI");
         await Assert.That(seen.Where(m => Method(m) == "sessions/changed")).IsEmpty();
     }
+
+    [Test]
+    public async Task An_agents_question_arrives_as_an_upsert_and_asks_for_an_answer() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App));
+        await host.InitializeAsync();
+        var snapshot = await host.SubscribeAgentsAsync("agents-1", App);
+
+        host.Permissions.Add(PermissionEntries.Question(requestId: "q1", agentId: "a1"));
+        host.Time.Advance(TimeSpan.FromMilliseconds(200));
+        var upsert = AgentChanges(await host.SettleAsync(), "agents-1").SelectMany(c => c["params"]!["upserts"]!.AsArray()).Single()!;
+        var interrupt = upsert["interrupts"]![0]!;
+
+        await Assert.That(snapshot["params"]!["agents"]![0]!.AsObject().ContainsKey("interrupts")).IsFalse();
+        await Assert.That(upsert["attention"]!.GetValue<string>()).IsEqualTo("answer");
+        await Assert.That(interrupt["id"]!.GetValue<string>()).IsEqualTo("q1");
+        await Assert.That(interrupt["lane"]!.GetValue<string>()).IsEqualTo("local");
+        await Assert.That(interrupt["kind"]!.GetValue<string>()).IsEqualTo("question");
+        await Assert.That(interrupt["questions"]![0]!["options"]![1]!["label"]!.GetValue<string>()).IsEqualTo("B");
+    }
+
+    /// <summary>Each kind names what its answer takes: a tool permission its input, an ACP question or permission its
+    /// options.</summary>
+    [Test]
+    public async Task Each_interrupt_kind_carries_what_its_answer_takes() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App));
+        host.Permissions.Add(PermissionEntries.Entry(requestId: "p1", agentId: "a1", vendor: "codex"));
+        host.Permissions.Add(PermissionEntries.AcpQuestion(requestId: "q1", isMultiSelect: true).OnAgent("a1"));
+        host.Permissions.Add(PermissionEntries.AcpPermission(requestId: "o1").OnAgent("a1"));
+        await host.InitializeAsync();
+
+        var interrupts = (await host.SubscribeAgentsAsync("agents-1", App))["params"]!["agents"]![0]!["interrupts"]!.AsArray()
+            .ToDictionary(i => i!["id"]!.GetValue<string>());
+
+        await Assert.That(interrupts["p1"]!["kind"]!.GetValue<string>()).IsEqualTo("permission");
+        await Assert.That(interrupts["p1"]!["tool_input"]!["command"]!.GetValue<string>()).IsEqualTo("ls");
+        await Assert.That(interrupts["p1"]!["can_allow_always"]!.GetValue<bool>()).IsFalse();
+        await Assert.That(interrupts["q1"]!["kind"]!.GetValue<string>()).IsEqualTo("acp_question");
+        await Assert.That(interrupts["q1"]!["lane"]!.GetValue<string>()).IsEqualTo("server");
+        await Assert.That(interrupts["q1"]!["multi_select"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(interrupts["q1"]!["options"]![0]!["option_id"]!.GetValue<string>()).IsEqualTo("a");
+        await Assert.That(interrupts["o1"]!["kind"]!.GetValue<string>()).IsEqualTo("acp_permission");
+        await Assert.That(interrupts["o1"]!["options"]![0]!["kind"]!.GetValue<string>()).IsEqualTo("allow_once");
+    }
+
+    [Test]
+    [Arguments(PermissionResolveKind.Applied, "applied")]
+    [Arguments(PermissionResolveKind.AlreadyDecided, "already_decided")]
+    public async Task Allowing_a_permission_resolves_it_on_its_lane(PermissionResolveKind kind, string outcome) {
+        using var host = new Host();
+        host.Permissions.Add(PermissionEntries.Entry(requestId: "p1", agentId: "a1"));
+        host.Permissions.Queue(kind);
+        await host.InitializeAsync();
+
+        var reply = await host.CallAsync("interrupts/answer", Answer("a1", "p1", "allow"));
+
+        await Assert.That(reply["result"]!["outcome"]!.GetValue<string>()).IsEqualTo(outcome);
+        await Assert.That(host.Permissions.Resolved).IsEquivalentTo([("p1", PermissionAnswer.Allow)]);
+    }
+
+    [Test]
+    public async Task An_answer_that_fails_to_send_says_why() {
+        using var host = new Host();
+        host.Permissions.Add(PermissionEntries.Entry(requestId: "p1", agentId: "a1"));
+        host.Permissions.Queue(PermissionResolveKind.TransportFailure, "daemon_down");
+        await host.InitializeAsync();
+
+        var error = (await host.CallAsync("interrupts/answer", Answer("a1", "p1", "deny")))["error"]!;
+
+        await Assert.That(error["code"]!.GetValue<int>()).IsEqualTo(IdeErrorCodes.AnswerFailed);
+        await Assert.That(error["data"]!["reason"]!.GetValue<string>()).IsEqualTo("daemon_down");
+    }
+
+    /// <summary>An interrupt is named by its agent too: the same id on another agent is not the one answered.</summary>
+    [Test]
+    public async Task An_interrupt_the_agent_is_not_waiting_on_is_not_found() {
+        using var host = new Host();
+        host.Permissions.Add(PermissionEntries.Entry(requestId: "p1", agentId: "a1"));
+        await host.InitializeAsync();
+
+        var error = (await host.CallAsync("interrupts/answer", Answer("a2", "p1", "allow")))["error"]!;
+
+        await Assert.That(error["code"]!.GetValue<int>()).IsEqualTo(IdeErrorCodes.InterruptNotFound);
+        await Assert.That(host.Permissions.Resolved).IsEmpty();
+    }
+
+    [Test]
+    [Arguments("allow")]
+    [Arguments("allow_always")]
+    [Arguments("choose")]
+    public async Task An_action_a_question_does_not_take_is_refused(string action) {
+        using var host = new Host();
+        host.Permissions.Add(PermissionEntries.Question(requestId: "q1", agentId: "a1"));
+        await host.InitializeAsync();
+
+        var error = (await host.CallAsync("interrupts/answer", Answer("a1", "q1", action)))["error"]!;
+
+        await Assert.That(error["code"]!.GetValue<int>()).IsEqualTo(IdeErrorCodes.InvalidParams);
+        await Assert.That(host.Permissions.Resolved).IsEmpty();
+    }
+
+    [Test]
+    public async Task Allow_always_is_refused_where_the_permission_does_not_offer_it() {
+        using var host = new Host();
+        host.Permissions.Add(PermissionEntries.Entry(requestId: "p1", agentId: "a1", vendor: "codex"));
+        await host.InitializeAsync();
+
+        var error = (await host.CallAsync("interrupts/answer", Answer("a1", "p1", "allow_always")))["error"]!;
+
+        await Assert.That(error["code"]!.GetValue<int>()).IsEqualTo(IdeErrorCodes.InvalidParams);
+    }
+
+    [Test]
+    public async Task A_question_is_answered_by_its_text_and_labels() {
+        using var host = new Host();
+        host.Permissions.Add(PermissionEntries.Question(requestId: "q1", agentId: "a1"));
+        host.Permissions.Queue(PermissionResolveKind.Applied);
+        await host.InitializeAsync();
+        var parameters = Answer("a1", "q1", "answer");
+        parameters["answers"] = new JsonArray(new JsonObject { ["question"] = "Pick", ["selected"] = new JsonArray("B") });
+
+        await host.CallAsync("interrupts/answer", parameters);
+
+        var (id, answers) = host.Permissions.Answered.Single();
+        await Assert.That(id).IsEqualTo("q1");
+        await Assert.That(answers.Single().SelectedLabels).IsEquivalentTo(["B"]);
+    }
+
+    [Test]
+    public async Task An_acp_question_is_answered_by_option_ids_and_an_acp_permission_by_its_choice() {
+        using var host = new Host();
+        host.Permissions.Add(PermissionEntries.AcpQuestion(requestId: "q1").OnAgent("a1"));
+        host.Permissions.Add(PermissionEntries.AcpPermission(requestId: "o1").OnAgent("a1"));
+        host.Permissions.Queue(PermissionResolveKind.Applied);
+        host.Permissions.Queue(PermissionResolveKind.Applied);
+        await host.InitializeAsync();
+        var answer = Answer("a1", "q1", "answer");
+        answer["option_ids"] = new JsonArray("b");
+        var choice = Answer("a1", "o1", "choose");
+        choice["option_id"] = "allow";
+
+        await host.CallAsync("interrupts/answer", answer);
+        await host.CallAsync("interrupts/answer", choice);
+
+        await Assert.That(host.Permissions.AcpAnswered.Single().Answer.SelectedOptionIds).IsEquivalentTo(["b"]);
+        await Assert.That(host.Permissions.Picked).IsEquivalentTo([("o1", "allow")]);
+    }
+
+    [Test]
+    public async Task An_acp_answer_the_question_does_not_take_is_refused_before_it_is_sent() {
+        using var host = new Host();
+        host.Permissions.Add(PermissionEntries.AcpQuestion(requestId: "q1").OnAgent("a1"));
+        await host.InitializeAsync();
+        var answer = Answer("a1", "q1", "answer");
+        answer["option_ids"] = new JsonArray("a", "b");
+
+        var error = (await host.CallAsync("interrupts/answer", answer))["error"]!;
+
+        await Assert.That(error["code"]!.GetValue<int>()).IsEqualTo(IdeErrorCodes.InvalidParams);
+        await Assert.That(host.Permissions.AcpAnswered).IsEmpty();
+    }
+
+    [Test]
+    public async Task An_offered_option_with_an_empty_id_can_be_chosen() {
+        using var host = new Host();
+        host.Permissions.Add(PermissionEntries.AcpPermission(requestId: "o1", options: [new() { OptionId = "", Label = "Allow" }]).OnAgent("a1"));
+        host.Permissions.Queue(PermissionResolveKind.Applied);
+        await host.InitializeAsync();
+        var choice = Answer("a1", "o1", "choose");
+        choice["option_id"] = "";
+
+        var reply = await host.CallAsync("interrupts/answer", choice);
+
+        await Assert.That(reply["result"]!["outcome"]!.GetValue<string>()).IsEqualTo("applied");
+        await Assert.That(host.Permissions.Picked).IsEquivalentTo([("o1", "")]);
+    }
+
+    /// <summary>Only the live agents a subscription shows are worth joining on the server, and none once it ends.</summary>
+    [Test]
+    public async Task The_watched_agents_are_the_live_ones_a_subscription_shows() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate([Row("a1", App), Row("a2", App) with { Status = "Completed" }, Row("a3", "/src/other")]);
+        IReadOnlySet<string> watched = new HashSet<string>();
+        using var _ = host.Ide.WatchedAgents.Subscribe(set => Volatile.Write(ref watched, set));
+        await host.InitializeAsync();
+
+        await host.SubscribeAgentsAsync("agents-1", App);
+        await BoundedWait.UntilAsync(() => Volatile.Read(ref watched).Count > 0, "the shown agents");
+        await Assert.That(Volatile.Read(ref watched)).IsEquivalentTo(["a1"]);
+
+        await host.CallAsync("agents/unsubscribe", new JsonObject { ["subscription_id"] = "agents-1" });
+        await BoundedWait.UntilAsync(() => Volatile.Read(ref watched).Count == 0, "none once unsubscribed");
+    }
+
+    static JsonObject Answer(string agentId, string interruptId, string action) =>
+        new() { ["agent_id"] = agentId, ["interrupt_id"] = interruptId, ["action"] = action };
 
     [Test]
     public async Task An_updated_agent_arrives_as_an_upsert_and_an_unchanged_one_not_at_all() {

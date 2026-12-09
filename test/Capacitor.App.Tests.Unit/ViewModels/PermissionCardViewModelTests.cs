@@ -1,6 +1,5 @@
 using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
-using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using static Capacitor.App.Tests.Unit.WorkspaceFixtures;
 

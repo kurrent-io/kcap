@@ -12,7 +12,7 @@
         "kind": "agent",
         "vendor": "claude",
         "status": "running",
-        "attention": "needs_you",
+        "attention": "answer",
         "title": "Fix the flaky upload test",
         "model": "claude-opus-5-5",
         "branch": "dev/fix-upload",
@@ -52,6 +52,35 @@
             "fire_at": "2026-01-01T04:00:00Z",
             "prompt": "Check whether CI passed",
             "claimed": false
+          }
+        ],
+        "interrupts": [
+          {
+            "id": "5e2b7c1d9a4f4e6b8c0d2f3a1b5c7e9d",
+            "lane": "local",
+            "kind": "permission",
+            "requested_at": "2026-01-01T03:13:05Z",
+            "tool_name": "Bash",
+            "tool_input": { "command": "npm test" },
+            "can_allow_once": true,
+            "can_allow_always": true
+          },
+          {
+            "id": "8a1c3e5f7b9d4f2a6c8e0b2d4f6a8c1e",
+            "lane": "server",
+            "kind": "question",
+            "requested_at": "2026-01-01T03:14:00Z",
+            "questions": [
+              {
+                "question": "Which test runner should I use?",
+                "header": "Runner",
+                "multi_select": false,
+                "options": [
+                  { "label": "Vitest", "description": "Already in the repo" },
+                  { "label": "Jest" }
+                ]
+              }
+            ]
           }
         ]
       }
