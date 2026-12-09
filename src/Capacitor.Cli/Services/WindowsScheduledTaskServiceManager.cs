@@ -268,22 +268,7 @@ sealed class WindowsScheduledTaskServiceManager(
             return false;
         }
 
-        var owned = TaskOwnedDaemon(serviceId);
-        var (endCode, _, endErr) = _schtasks(WindowsTaskUnit.EndArgs(serviceId));
-        // /End fails for a task that is not running. Going ahead takes a query that succeeds and shows it
-        // stopped: one still running, or one that cannot be read, keeps its registration and wrapper.
-        if (endCode != 0) {
-            var (stateCode, state, _) = _schtasks(WindowsTaskUnit.QueryArgs(serviceId));
-            if (stateCode != 0 || WindowsTaskUnit.StatusFromQuery(stateCode, state) == ServiceState.Running) {
-                error = $"schtasks /End failed (exit {endCode}): {endErr.Trim()}";
-                return false;
-            }
-        }
-
-        if (owned is { } pid && _killTree(pid) is { } killError) {
-            error = killError;
-            return false;
-        }
+        if (!EndDaemon(serviceId, out error)) return false;
 
         var (code, _, err) = _schtasks(WindowsTaskUnit.DeleteArgs(serviceId));
         // A failed delete counts as done only when a listing shows the task gone; one that cannot be read
@@ -296,6 +281,77 @@ sealed class WindowsScheduledTaskServiceManager(
         if (File.Exists(wrapper)) File.Delete(wrapper);
         error = null;
         return true;
+    }
+
+    /// <summary>
+    /// Ends the task and the daemon it owns; a task that is not running is already ended. The owned daemon is
+    /// read before <c>/End</c>, because nothing ties it to the task afterwards.
+    /// </summary>
+    bool EndDaemon(string serviceId, out string? error) {
+        var owned = TaskOwnedDaemon(serviceId);
+
+        var (endCode, _, endErr) = _schtasks(WindowsTaskUnit.EndArgs(serviceId));
+        // /End fails for a task that is not running. Going ahead takes a query that succeeds and shows it
+        // stopped: one still running, or one that cannot be read, keeps its registration and wrapper.
+        if (endCode != 0) {
+            var (stateCode, state, _) = _schtasks(WindowsTaskUnit.QueryArgs(serviceId));
+            if (stateCode != 0 || WindowsTaskUnit.StatusFromQuery(stateCode, state) == ServiceState.Running) {
+                error = $"schtasks /End failed (exit {endCode}): {endErr.Trim()}";
+                return false;
+            }
+        }
+
+        error = owned is { } pid ? _killTree(pid) : null;
+        return error is null;
+    }
+
+    /// <summary>
+    /// The task as an install over the same id found it: the wrapper its own definition runs, and that
+    /// definition. Null when there is no such task, or its action is not one kcap wrote — there is then
+    /// nothing kcap may put back.
+    /// </summary>
+    public IUnitCapture? CaptureUnit(string serviceId) {
+        var (code, _, _) = _schtasks(WindowsTaskUnit.QueryArgs(serviceId));
+        if (code != 0) return null;
+
+        try {
+            var wrapper = WrapperOf(serviceId, taskExists: true);
+            if (!File.Exists(wrapper)) return null;
+
+            var (xmlCode, xml, _) = _schtasks(WindowsTaskUnit.QueryXmlArgs(serviceId));
+            return xmlCode == 0 && !string.IsNullOrWhiteSpace(xml)
+                ? new WindowsTaskUnitSnapshot(wrapper, File.ReadAllText(wrapper), xml)
+                : null;
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Puts a captured task back: the failed install's daemon is ended first, since its wrapper relaunches
+    /// whatever it started, then the predecessor's wrapper and registration return. It is left stopped — a
+    /// task whose daemon is not running is not started by writing it.
+    /// </summary>
+    public bool PutBackUnit(string serviceId, IUnitCapture capture, out string? error) {
+        if (capture is not WindowsTaskUnitSnapshot snapshot) {
+            error = "the unit was not captured by a Scheduled Task";
+            return false;
+        }
+
+        if (!EndDaemon(serviceId, out error)) return false;
+
+        var xmlPath = TaskXmlTempPath(config, serviceId);
+        try {
+            _writeUnit(snapshot.WrapperPath, snapshot.Wrapper, WrapperEncoding);
+            _writeUnit(xmlPath, snapshot.TaskXml, Encoding.Unicode);
+            error = Schtasks(WindowsTaskUnit.CreateArgs(serviceId, xmlPath));
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            error = ex.Message;
+        } finally {
+            if (File.Exists(xmlPath)) File.Delete(xmlPath);
+        }
+
+        return error is null;
     }
 
     // The task runs one instance at a time and drops a /Run that arrives while one is live, reporting success all

@@ -53,7 +53,7 @@ public sealed class DaemonLifecycleController : IAsyncDisposable {
 
     /// Every unit rewrite the app offers carries this disclosure.
     internal const string TakeoverDisclosure =
-        "kcap reinstalls the daemon service. Custom settings, including agent limits, reset. If installation fails, the service stays uninstalled.";
+        "kcap reinstalls the daemon service. Custom settings, including agent limits, reset. If installation fails, the service is left stopped — put back as it was, or removed.";
 
     /// Status when Start finds a live service and only kicks reattach. MainWindow replaces this
     /// (and its own Retry reconnect copy) if attach lands Unreachable again.

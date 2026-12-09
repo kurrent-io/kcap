@@ -34,7 +34,8 @@ public static class VerifyExit {
     public const string StopUnconfirmedToken = "verify_stop_unconfirmed";
 
     /// <summary>Forward cutoff hit and rollback restored the verified-safe state (start: unloaded,
-    /// plist retained; install: label absent AND unit file removed).</summary>
+    /// plist retained; install: label absent and the unit file removed, or — over a <c>--replace</c> of an
+    /// existing unit — that unit back, stopped).</summary>
     public const int ReadinessTimeout = 24;
     public const string ReadinessTimeoutToken = "verify_readiness_timeout";
 

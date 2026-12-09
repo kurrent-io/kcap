@@ -129,6 +129,10 @@ sealed class PollingServiceVerify(
         if (!replace && (pre.Probe == LabelProbe.Loaded || pre.UnitPresent))
             return Fail(VerifyExit.Contended, VerifyExit.ContendedToken);
 
+        // Read before anything replaces it: a `--replace` over the same id is a take-over of the unit the
+        // user already had, and a rollback that deletes what it wrote would leave them with no unit at all.
+        var displaced = replace && (pre.Probe == LabelProbe.Loaded || pre.UnitPresent) ? CaptureUnit(id) : null;
+
         if (replace && pre.Probe == LabelProbe.Loaded && !await StopConfirmedAsync(id))
             return Fail(VerifyExit.StopUnconfirmed, VerifyExit.StopUnconfirmedToken);
 
@@ -152,11 +156,11 @@ sealed class PollingServiceVerify(
 
         if (installError is not null) {
             Say($"install: {installError}");
-            return RollBackInstall(id, VerifyExit.ReadinessTimeout, VerifyExit.ReadinessTimeoutToken);
+            return RollBackInstall(id, displaced, VerifyExit.ReadinessTimeout, VerifyExit.ReadinessTimeoutToken);
         }
 
         if (!await WaitReadyAsync(id, expectedVersion)) {
-            var exit = RollBackInstall(id, VerifyExit.ReadinessTimeout, VerifyExit.ReadinessTimeoutToken);
+            var exit = RollBackInstall(id, displaced, VerifyExit.ReadinessTimeout, VerifyExit.ReadinessTimeoutToken);
             if (exit == VerifyExit.ReadinessTimeout) NoteEnded(id, "install");
             return exit;
         }
@@ -311,12 +315,14 @@ sealed class PollingServiceVerify(
         }
     }
 
-    // Nothing has answered while the unit still runs: the daemon is booting, or its supervisor is
-    // relaunching it. A daemon that answers wrongly is up, so it gets no extra time.
+    // Nothing has answered while the daemon is still there: it is booting, or its supervisor is relaunching
+    // it. The supervisor's own state is the weaker of the two readings — a task whose action runs a wrapper
+    // reports Stopped while the wrapper is between relaunches — so a live validated pid counts too. A daemon
+    // that answers wrongly is up, so it gets no extra time.
     bool StillStarting(string id) {
         if (_notReadyLeg != ReadinessLeg.NoAnswer) return false;
         try {
-            return manager.Query(id).State == ServiceState.Running;
+            return manager.Query(id).State == ServiceState.Running || validatedDaemonPid(id) is not null;
         } catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException) {
             return false;
         }
@@ -384,12 +390,39 @@ sealed class PollingServiceVerify(
         return true;
     }
 
-    int RollBackInstall(string id, int reasonExit, string reasonToken) {
+    /// <summary>
+    /// Undoes the install: the unit it displaced goes back, stopped, and otherwise what it wrote is removed.
+    /// The sentence naming which arrives before the coded token, so the line reads as an outcome and not only
+    /// as a reason code; a restore that fails is the one outcome that means the machine is not as it was.
+    /// </summary>
+    int RollBackInstall(string id, IUnitCapture? displaced, int reasonExit, string reasonToken) {
+        if (displaced is not null) {
+            if (!manager.PutBackUnit(id, displaced, out var restoreError)) {
+                Say($"The service unit this install replaced could not be put back: {restoreError}");
+                return Fail(VerifyExit.RestoreVerification, VerifyExit.RestoreVerificationToken);
+            }
+
+            Say($"{manager.Describe()} '{id}' is back as it was before this run, its daemon stopped; the daemon this install started never answered.");
+            return Fail(reasonExit, reasonToken);
+        }
+
         if (!manager.Uninstall(id, out var error)) {
             Say($"uninstall: {error}");
             return Fail(VerifyExit.RestoreVerification, VerifyExit.RestoreVerificationToken);
         }
+        Say($"{manager.Describe()} '{id}' is removed again; the daemon this install started never answered.");
         return Fail(reasonExit, reasonToken);
+    }
+
+    /// <summary>A unit a rollback can put back. A manager that cannot read one, or a query that fails, means
+    /// the rollback removes what it wrote, as before.</summary>
+    IUnitCapture? CaptureUnit(string id) {
+        try {
+            return manager.CaptureUnit(id);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) {
+            Say($"capture: {ex.Message}");
+            return null;
+        }
     }
 
     static bool PinnedTo(IReadOnlyDictionary<string, string> retired, string? profile) =>
