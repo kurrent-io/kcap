@@ -8,7 +8,7 @@ internal static class SessionRowMapping {
     /// <param name="localDaemonName">The local daemon's name, which hosts local and pending rows.</param>
     /// <param name="viewerIds">Every id the signed-in user goes by, empty until the server has said.</param>
     public static SessionRow From(AgentRow row, string? localMachineId, string? localDaemonName, IReadOnlySet<string> viewerIds) => new(
-        Id: row.KcapSessionId ?? KcapSessionIds.Derive(row.SessionId) ?? row.Key,
+        Id: KcapId(row) ?? row.Key,
         Origin: Origin(row.Origin),
         AgentId: row.Origin == AgentOrigin.Server ? null : row.Id,
         SessionId: row.ListedSessionId ?? SessionIds.Canonical(row.SessionId),
@@ -33,8 +33,7 @@ internal static class SessionRowMapping {
         IsTerminalSession: row.IsTerminalSession,
         OwnerUserId: row.OwnerUserId,
         OwnerName: row.OwnerName,
-        // A remote row the server has not listed names its owner but not whether that is the viewer.
-        OwnerIsViewer: row.OwnerIsViewer ?? (row.OwnerUserId is { } owner && viewerIds.Count > 0 ? viewerIds.Contains(owner) : null),
+        OwnerIsViewer: OwnerIsViewer(row, viewerIds),
         DaemonName: IsLocal(row) ? localDaemonName : row.DaemonName,
         MachineId: IsLocal(row) ? localMachineId : row.Recording?.MachineId,
         AccountId: row.AccountId ?? row.Recording?.AccountId,
@@ -43,12 +42,19 @@ internal static class SessionRowMapping {
             ? [.. pulls.Select(pull => new SessionPullRequest(pull.Owner, pull.RepoName, pull.Number, pull.Url))]
             : null);
 
-    static bool IsLocal(AgentRow row) => row.Origin is AgentOrigin.Local or AgentOrigin.Pending;
+    /// <summary>The session's kcap id, once a daemon or the listing names it or its vendor id derives it.</summary>
+    public static string? KcapId(AgentRow row) => row.KcapSessionId ?? KcapSessionIds.Derive(row.SessionId);
+
+    /// <summary>A remote row the server has not listed names its owner but not whether that is the viewer.</summary>
+    public static bool? OwnerIsViewer(AgentRow row, IReadOnlySet<string> viewerIds) =>
+        row.OwnerIsViewer ?? (row.OwnerUserId is { } owner && viewerIds.Count > 0 ? viewerIds.Contains(owner) : null);
+
+    public static bool IsLocal(AgentRow row) => row.Origin is AgentOrigin.Local or AgentOrigin.Pending;
 
     // A kind or status added later goes out as the services' own word.
-    static string Kind(string kind) => kind == "review-flow" ? "review_flow" : kind;
+    public static string Kind(string kind) => kind == "review-flow" ? "review_flow" : kind;
 
-    static string Status(string status) => status switch {
+    public static string Status(string status) => status switch {
         "Starting"                 => "starting",
         "Running"                  => "running",
         "Idle"                     => "idle",
@@ -61,7 +67,7 @@ internal static class SessionRowMapping {
         _                          => status,
     };
 
-    static string Origin(AgentOrigin origin) => origin switch {
+    public static string Origin(AgentOrigin origin) => origin switch {
         AgentOrigin.Local   => "local",
         AgentOrigin.Remote  => "remote",
         AgentOrigin.Pending => "pending",
@@ -70,6 +76,6 @@ internal static class SessionRowMapping {
     };
 
     // The services keep UTC instants in DateTime; an unspecified kind is read as UTC, not as local time.
-    static DateTimeOffset Utc(DateTime value) =>
+    public static DateTimeOffset Utc(DateTime value) =>
         new(value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : DateTime.SpecifyKind(value, DateTimeKind.Utc));
 }

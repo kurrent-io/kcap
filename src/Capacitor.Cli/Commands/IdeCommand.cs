@@ -1,3 +1,5 @@
+using System.Reactive;
+using System.Reactive.Linq;
 using System.Text;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Auth;
@@ -5,6 +7,7 @@ using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.Plans;
+using Capacitor.Cli.Core.WakeUps;
 using Capacitor.Cli.Core.WorkItems;
 using Capacitor.Cli.Ide;
 using Capacitor.Client;
@@ -50,11 +53,12 @@ public sealed class IdeCommand(
         var directory = new AgentDirectory(
             daemon, remoteAgents, lane, repoIdentity, GitRepository.ResolveMainRepoRoot,
             () => machineId, profiles.Resolution.ServerUrl, time, sessions);
+        var wakeUpSource = new ServerWakeUpSource(config, profiles, ClientsFrom<SessionWakeUpsClient>(http));
+        var wakeUps = new PendingWakeUps(directory, wakeUpSource, time, SignIns(lane.Status, wakeUpSource));
         var reconnect = new HostReconnect(daemon.Status, daemon.RestartLoopAsync, lane.Status, () => lane.RestartAsync(), Console.Error);
         var host = new IdeHost(
-            daemon, lane, sessions, directory, repoIdentity, GitRepository.ResolveMainRepoRoot, machineId, profiles.Resolution.ServerUrl,
-            reconnect.ReconnectAsync, time,
-            CapacitorVersion.Current());
+            daemon, lane, sessions, directory, wakeUps.Changes, repoIdentity, GitRepository.ResolveMainRepoRoot, machineId,
+            profiles.Resolution.ServerUrl, reconnect.ReconnectAsync, time, CapacitorVersion.Current());
         var workContext = new ServerWorkContextSource(config, profiles, ClientsFrom<WorkContextClient>(http), time);
         var plans = new ServerPlanSource(config, profiles, ClientsFrom<SessionPlansClient>(http));
         var context = new ContextHost(workContext, plans, lane.Status, profiles.Resolution.ServerUrl, time, host.Outbox, () => host.IsInitialized);
@@ -72,6 +76,8 @@ public sealed class IdeCommand(
                 ("host", () => Close(host)),
                 ("work item reads", workContext.DisposeAsync),
                 ("plan reads", plans.DisposeAsync),
+                ("wake-ups", () => Close(wakeUps)),
+                ("wake-up reads", wakeUpSource.DisposeAsync),
                 ("agent directory", () => Close(directory)),
                 ("server sessions", () => Close(sessions)),
                 ("remote agents", () => Close(remoteAgents)),
@@ -94,6 +100,19 @@ public sealed class IdeCommand(
 
             return (client, status);
         };
+
+    /// <summary>A connect after a sign-out: the store reads again, under the new credential, the wake-ups it stopped
+    /// reading while signed out or while the server had them switched off.</summary>
+    static IObservable<Unit> SignIns(IObservable<ServerLaneStatus> lane, ServerWakeUpSource source) =>
+        lane.Select(status => status.State)
+            .DistinctUntilChanged()
+            .Buffer(2, 1)
+            .Where(states => states is [ServerLaneState.SignedOut, ServerLaneState.Connected])
+            .Select(_ => {
+                source.InvalidateAuthentication();
+
+                return Unit.Default;
+            });
 
     static ValueTask Close(IDisposable disposable) {
         disposable.Dispose();
