@@ -65,15 +65,29 @@ public class RefreshCommandTests {
     }
 
     [Test]
-    public async Task App_migration_refresh_reports_errors_without_restarting_daemon_services() {
+    public async Task App_migration_refresh_reports_errors_without_reloading_a_daemon_service() {
         var runner = new RecordingRunner(args => args.Contains("--mistral-vibe")
             ? new ProcessResult(1, "", "MCP write failed", false) : new ProcessResult(0, "", "", false));
         var stderr = new StringWriter();
         var exit = await new RefreshCommand(runner).RunAsync("/app/kcap", InstallKind.Unknown, () => null,
             TextWriter.Null, stderr, appMigration: true);
         await Assert.That(exit).IsEqualTo(1);
-        await Assert.That(runner.Calls.All(c => c.Args.Contains("--strict-refresh") && c.Args[0] == "plugin")).IsTrue();
+        await Assert.That(runner.Calls.Where(c => c.Args[0] == "plugin").All(c => c.Args.Contains("--strict-refresh"))).IsTrue();
         await Assert.That(stderr.ToString()).Contains("MCP write failed");
+    }
+
+    /// <summary>A Windows unit refresh reloads nothing and is the only repair of a task an update moved, so
+    /// the app's migration pass runs it; every other platform's daemon waits for the app's own lane.</summary>
+    [Test]
+    public async Task App_migration_refresh_runs_the_daemon_step_only_on_windows() {
+        var runner = new RecordingRunner();
+
+        await new RefreshCommand(runner).RunAsync("/app/kcap", InstallKind.Unknown, () => null,
+            TextWriter.Null, TextWriter.Null, appMigration: true);
+
+        var expected = OperatingSystem.IsWindows() ? new[] { "daemon service refresh" } : Array.Empty<string>();
+        var daemon = runner.Calls.Where(c => c.Args[0] == "daemon").Select(c => string.Join(' ', c.Args)).ToArray();
+        await Assert.That(daemon).IsEquivalentTo(expected);
     }
 
     [Test]

@@ -389,6 +389,9 @@ sealed class DaemonServiceCommands(
     /// <summary>Whether the daemon of a service id hosts this process. Test seam; production asks <see cref="HostedCaller"/>.</summary>
     internal Func<string, bool>? HostsCaller { get; init; }
 
+    /// <summary>This install's daemon binary. Test seam; production resolves the one shipped beside this CLI.</summary>
+    internal Func<string?>? DaemonBinary { get; init; }
+
     /// <summary>Moves a profile's legacy credential into its own file; <c>--activate</c> is refused without one.</summary>
     internal Func<string, Task>? MigrateLegacy { get; init; }
 
@@ -490,8 +493,81 @@ sealed class DaemonServiceCommands(
             return unwritten == 0 ? 0 : 1;
         }
 
+        if (manager is WindowsScheduledTaskServiceManager tasks) return await RefreshWindowsAsync(tasks);
+
         if (manager is not LaunchdServiceManager launchd) return 0;
         return force ? await RefreshForcedAsync(launchd, stabilize) : await RefreshAllAsync(launchd, stabilize);
+    }
+
+    /// <summary>
+    /// The unattended pass over this user's Scheduled Tasks: a wrapper naming a daemon path this install no
+    /// longer ships is repointed at the one it does. An update that moved the layout leaves the task running
+    /// a path that is gone — and looping on it, since the wrapper relaunches a failed daemon — and nothing
+    /// else reads that wrapper again. A task running another install's daemon is that install's, and stays.
+    /// </summary>
+    async Task<int> RefreshWindowsAsync(WindowsScheduledTaskServiceManager tasks) {
+        var units = tasks.TryListInstalled();
+        if (units is not { Count: > 0 }) return 0;
+
+        var daemonPath = (DaemonBinary ?? UnitIdentity.ResolveDaemonBinary)();
+        if (daemonPath is null) {
+            await Console.Error.WriteLineAsync(DaemonCommands.DaemonNotFoundMessage());
+            return 1;
+        }
+
+        var install = InstallDirectory(daemonPath);
+        var failed  = 0;
+
+        foreach (var unit in units) {
+            try {
+                if (tasks.Status(unit).BinaryPath is not { } binary || File.Exists(binary) || !IsUnder(binary, install, ignoreCase: true)) continue;
+
+                using var txn = await ServiceTxnLock.TryAcquireAsync(store, unit, TimeSpan.Zero, time);
+                if (txn is null) {
+                    await Console.Out.WriteLineAsync($"Daemon '{unit}': another service operation is in progress, so its service unit change waits for the next update.");
+                    continue;
+                }
+
+                var outcome = tasks.RepointDaemon(unit, daemonPath, () => Proceeds(StopForReload(unit, "now", whenIdle: true)), out var error);
+                switch (outcome) {
+                    case UnitRefresh.Reloaded:
+                        await Console.Out.WriteLineAsync($"Daemon '{unit}': now runs {daemonPath}; it restarted and resumes its agents.");
+                        break;
+                    case UnitRefresh.NotLoaded or UnitRefresh.Current:
+                        await Console.Out.WriteLineAsync($"Daemon '{unit}': runs {daemonPath} from its next start.");
+                        break;
+                    case UnitRefresh.Deferred:
+                        await Console.Error.WriteLineAsync($"Daemon '{unit}' is busy, so it still runs {binary}, which this update removed; it is repointed on the next update.");
+                        failed++;
+                        break;
+                    default:
+                        await Console.Error.WriteLineAsync($"Daemon '{unit}': could not be repointed ({error ?? RefreshToken(outcome)}).");
+                        failed++;
+                        break;
+                }
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) {
+                await Console.Error.WriteLineAsync($"Daemon '{unit}': could not update its unit ({ex.Message}).");
+                failed++;
+            }
+        }
+
+        return failed == 0 ? 0 : 1;
+    }
+
+    /// <summary>
+    /// The directory an update replaces in place, this install's <c>current</c>: a wrapper naming a daemon a
+    /// previous layout kept there is this install's to repair, and one naming another install's is not.
+    /// </summary>
+    internal static string InstallDirectory(string daemonBinary) {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(daemonBinary));
+        if (dir is null) return daemonBinary;
+
+        var parent = Path.GetDirectoryName(dir);
+        return parent is not null
+            && string.Equals(Path.GetFileName(dir), "bin", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFileName(parent), "current", StringComparison.OrdinalIgnoreCase)
+                ? parent
+                : dir;
     }
 
     /// <summary>The unattended post-update pass: every installed unit, never a reload of a daemon that did not accept the stop.</summary>

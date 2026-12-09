@@ -62,10 +62,10 @@ public sealed class RefreshCommand(IProcessRunner runner) {
 
         var failed = new List<string>();
 
-        foreach (var step in Steps.Where(step => !appMigration || step[0] != "daemon")) {
+        foreach (var step in Steps.Where(step => !appMigration || RunsInAppMigration(step))) {
             ProcessResult result;
             try {
-                var stepArgs = appMigration ? [.. step, "--strict-refresh"] : step;
+                var stepArgs = appMigration && step[0] != "daemon" ? [.. step, "--strict-refresh"] : step;
                 result = await runner.RunAsync(binaryPath, stepArgs,
                     new RunOptions(Timeout: TimeoutFor(step)), CancellationToken.None);
             } catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) {
@@ -89,6 +89,13 @@ public sealed class RefreshCommand(IProcessRunner runner) {
 
         return 1;
     }
+
+    /// <summary>
+    /// The app's own migration pass leaves daemon units to its lifecycle lane, which reloads a daemon with
+    /// the app's timing. A Windows refresh reloads nothing: it repoints a task whose daemon an update moved
+    /// and is the only place that repair happens, so it runs there too.
+    /// </summary>
+    static bool RunsInAppMigration(string[] step) => step[0] != "daemon" || OperatingSystem.IsWindows();
 
     static string LastLine(string text) {
         var last = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault();
