@@ -168,7 +168,8 @@ public class ClaudeLauncherWriteMcpConfigTests {
         var settings = JsonNode.Parse(File.ReadAllText(Path.Combine(worktree, ".claude", "settings.local.json")))!;
         var disabled = settings["disabledMcpjsonServers"]!.AsArray().Select(n => n!.GetValue<string>());
         var enabled  = settings["enabledMcpjsonServers"]!.AsArray().Select(n => n!.GetValue<string>());
-        await Assert.That(disabled).IsEquivalentTo(["parent", "avalonia-docs", "nested"]);
+        // Folders above the temp root may hold servers of their own, so only the fixture's names are compared.
+        await Assert.That(disabled.Where(n => n is "parent" or "avalonia-docs" or "nested" or "mine")).IsEquivalentTo(["parent", "avalonia-docs", "nested"]);
         await Assert.That(enabled).IsEquivalentTo(["mine"]);
     }
 
