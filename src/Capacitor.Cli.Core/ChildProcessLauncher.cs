@@ -19,24 +19,27 @@ public static class ChildProcessLauncher {
 
             try {
                 child = Process.Start(psi);
-                started.SetResult(child);
             } catch (Exception ex) {
                 started.SetException(ex);
 
                 return;
             }
 
-            if (child is null) return;
-
-            // A handle of its own, so a caller disposing its Process does not end this thread while the child runs.
-            try {
-                using var held = Process.GetProcessById(child.Id);
-                held.WaitForExit();
-            } catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) {
-                // The child has already exited.
-            }
+            // A handle of its own, taken before the caller has its Process to dispose, holds this thread until the
+            // child exits.
+            using var held = child is null ? null : HandleOf(child.Id);
+            started.SetResult(child);
+            held?.WaitForExit();
         }, maxStackSize: 256 * 1024) { IsBackground = true, Name = "kcap-child-parent" }.Start();
 
         return started.Task.GetAwaiter().GetResult();
+    }
+
+    static Process? HandleOf(int pid) {
+        try {
+            return Process.GetProcessById(pid);
+        } catch (ArgumentException) {
+            return null; // already exited
+        }
     }
 }
