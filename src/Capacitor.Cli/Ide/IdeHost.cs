@@ -19,7 +19,7 @@ namespace Capacitor.Cli.Ide;
 /// </summary>
 internal sealed class IdeHost : IDisposable {
     const int ProtocolVersion = 1;
-    static readonly string[] Capabilities = ["sessions/1", "context/1", "agents/1", "interrupts/1"];
+    static readonly string[] Capabilities = ["sessions/1", "context/1", "agents/1", "interrupts/1", "start/1"];
     static readonly TimeSpan BatchWindow = TimeSpan.FromMilliseconds(100);
 
     readonly IDaemonClientService _daemon;
@@ -42,6 +42,7 @@ internal sealed class IdeHost : IDisposable {
     readonly IdeOutbox _outbox;
     readonly CompositeDisposable _feeds = new();
     readonly Dictionary<string, PendingPermissionRequest> _pending = new(StringComparer.Ordinal);
+    readonly Dictionary<string, FailedLaunch> _failedLaunches = new(StringComparer.Ordinal);
     readonly BehaviorSubject<IReadOnlySet<string>> _watched = new(FrozenSet<string>.Empty);
     readonly Lock _publishLock = new();
     long _watchedVersion, _publishedVersion;
@@ -78,6 +79,25 @@ internal sealed class IdeHost : IDisposable {
     /// <summary>The ids of the live agents some agents subscription shows: the agents whose interrupts are worth fetching.
     /// Published outside the lock, distinct, and completed when the host is disposed.</summary>
     public IObservable<IReadOnlySet<string>> WatchedAgents => _watched.DistinctUntilChanged(SetEquality.Instance);
+
+    /// <summary>Shows a launch as failed under its id, in place of its stand-in, until the process ends. Call before the
+    /// stand-in is dropped, so the failed entry keeps what it showed.</summary>
+    /// <param name="fallback">What the entry shows when no stand-in has reached the host.</param>
+    public void FailLaunch(string agentId, AgentLaunchFailure failure, AgentRow fallback) {
+        if (AgentIds.Normalize(agentId) is not { } id) return;
+
+        lock (_lock) {
+            if (_disposed) return;
+
+            var row = _failedLaunches.TryGetValue(id, out var held)
+                ? held.Row
+                : (_rows.Values.FirstOrDefault(candidate => IsStandIn(candidate) && SessionRowMapping.AgentId(candidate) == id) ?? fallback)
+                    with { Status = "Failed", LaunchStage = null };
+            _failedLaunches[id] = new FailedLaunch(row, failure);
+            _changed |= _agentSubscriptions.Count > 0;
+            Arm();
+        }
+    }
 
     /// <summary>Whether the client has completed <c>initialize</c>. Read on the request loop, where it is set.</summary>
     public bool IsInitialized => _initialized;
@@ -384,9 +404,15 @@ internal sealed class IdeHost : IDisposable {
     List<(AgentEntry Agent, JsonNode Node)> ShownAgents(IdeSubscription<JsonNode> subscription) {
         var interrupts = PendingByAgent();
 
-        return [.. _rows.Values
+        // A failed launch's stand-ins give way to the failed entry; a row the lanes list for it still wins by the rules below.
+        var rows = _rows.Values
+            .Where(row => !(IsStandIn(row) && _failedLaunches.ContainsKey(SessionRowMapping.AgentId(row))))
+            .Concat(_failedLaunches.Values.Select(failed => failed.Row));
+
+        return [.. rows
             .Where(row => AgentEntryMapping.IsAgent(row) && subscription.Selects(row))
             .Select(row => AgentEntryMapping.From(row, _localMachineId, _daemon.DaemonName, _viewerIds, _wakeUps, interrupts))
+            .Select(agent => _failedLaunches.TryGetValue(agent.Id, out var failed) ? agent with { LaunchFailure = failed.Failure } : agent)
             .GroupBy(agent => agent.Id, StringComparer.Ordinal)
             .Select(claims => claims
                 .OrderBy(agent => Liveness(agent.Status))
@@ -462,6 +488,11 @@ internal sealed class IdeHost : IDisposable {
         static JsonNode Result(string outcome) =>
             JsonSerializer.SerializeToNode(new AnswerInterruptResult(outcome), IdeJsonContext.Default.AnswerInterruptResult)!;
     }
+
+    /// <summary>A row standing in for a launch until a lane lists its agent.</summary>
+    static bool IsStandIn(AgentRow row) => row.Origin == AgentOrigin.Pending || row.IsPlaceholder;
+
+    sealed record FailedLaunch(AgentRow Row, AgentLaunchFailure Failure);
 
     static int Liveness(string status) => status switch {
         "starting" or "running" or "idle" or "resuming" => 0,

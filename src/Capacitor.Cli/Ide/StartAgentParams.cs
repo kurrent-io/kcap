@@ -1,0 +1,39 @@
+namespace Capacitor.Cli.Ide;
+
+/// <param name="Runner">A runner's name from <c>agents/prepare_start</c>.</param>
+/// <param name="Repository">The checkout to start in, on the runner.</param>
+/// <param name="BaseRef">A branch, tag or commit to start the worktree from; absent starts from the checkout's HEAD.</param>
+/// <param name="Model">Absent or empty starts the vendor's default.</param>
+/// <param name="CodexSandbox">For <c>codex</c>, with <c>CodexApproval</c>; both absent take the daemon's default.</param>
+/// <param name="Attachments">Paths of files on this machine, uploaded before the launch.</param>
+/// <param name="Visibility"><c>none</c> or <c>org</c>; absent leaves the agent to its owner.</param>
+internal sealed record StartAgentParams(
+    string? Runner,
+    string? Repository,
+    string? Vendor,
+    string? BaseRef,
+    string? Model,
+    string? Effort,
+    string? PermissionMode,
+    string? CodexSandbox,
+    string? CodexApproval,
+    string? AccountId,
+    string? Prompt,
+    string[]? Attachments,
+    string? Visibility);
+
+/// <param name="AgentId">The launch's id from here on: its entry on the agents stream, pending until the agent exists or
+/// failed with the reason.</param>
+internal sealed record StartAgentResult(string AgentId);
+
+/// <summary>The data of a <c>start_refused</c> error: nothing was launched.</summary>
+/// <param name="Code"><c>runner_not_found</c>, <c>not_signed_in</c>, <c>attachments_unsupported</c>, <c>attachment_unreadable</c>,
+/// <c>upload_failed</c>, or a launch failure's code: <c>denied_by_owner</c>, <c>at_capacity</c>, <c>missing_base_ref</c> or
+/// <c>other</c>.</param>
+/// <param name="Reason">kcap's own words, for <c>upload_failed</c> and the launch failures.</param>
+internal sealed record StartRefusal(string Code, string? Reason);
+
+/// <param name="Code"><c>denied_by_owner</c>, <c>at_capacity</c>, <c>missing_base_ref</c> or <c>other</c>.</param>
+/// <param name="Reason">The daemon's or the server's own words.</param>
+/// <param name="Details">The engine's error and log tail, redacted, where the server keeps them.</param>
+internal sealed record AgentLaunchFailure(string Code, string Reason, string? Details);

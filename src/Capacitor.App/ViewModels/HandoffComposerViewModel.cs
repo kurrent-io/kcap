@@ -700,8 +700,8 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
             var draft = _choices.Capture(Text, []);
             var request = new LaunchRequest(
                 _daemon.DaemonName, directory, vendor, draft.Text,
-                PermissionMode: HomeViewModel.PermissionModeFor(vendor, HomeViewModel.DefaultPermissionMode),
-                CodexPosture: HomeViewModel.CodexPostureFor(vendor, HostedHarnessCatalog.DefaultCodexSandbox, HostedHarnessCatalog.DefaultCodexApproval),
+                PermissionMode: HostedHarnessCatalog.PermissionModeFor(vendor, HomeViewModel.DefaultPermissionMode),
+                CodexPosture: HostedHarnessCatalog.CodexPostureFor(vendor, HostedHarnessCatalog.DefaultCodexSandbox, HostedHarnessCatalog.DefaultCodexApproval),
                 Resume: new ResumeLaunchPayload(sourceId, directory));
             var launchEpoch = _laneEpoch;
             var outcome = await _launch.StartAsync(request, _shutdown);
@@ -814,8 +814,8 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
 
             var request = new LaunchRequest(
                 _daemon.DaemonName, checkout, draft.Vendor, draft.Text, draft.Model, draft.Effort,
-                HomeViewModel.PermissionModeFor(draft.Vendor, draft.PermissionMode!), attachmentIds,
-                HomeViewModel.CodexPostureFor(draft.Vendor, draft.CodexPosture!.Sandbox, draft.CodexPosture.Approval),
+                HostedHarnessCatalog.PermissionModeFor(draft.Vendor, draft.PermissionMode!), attachmentIds,
+                HostedHarnessCatalog.CodexPostureFor(draft.Vendor, draft.CodexPosture!.Sandbox, draft.CodexPosture.Approval),
                 Handoff: start with { SourceSessionId = _session.SessionId }, AccountId: draft.Account?.Id);
             // Captured before the call: a navigation while it is in flight must keep the launch from opening.
             var generation = _navigationGeneration();

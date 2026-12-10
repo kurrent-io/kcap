@@ -1,0 +1,142 @@
+{
+  "jsonrpc": "2.0",
+  "id": 8,
+  "result": {
+    "runners": [
+      {
+        "name": "laptop",
+        "local": true,
+        "connected": true,
+        "repositories": [
+          "/home/dev/src/app"
+        ],
+        "vendors": [
+          {
+            "id": "claude",
+            "label": "Claude Code",
+            "family": "pty",
+            "models": [
+              {
+                "id": "",
+                "label": "Default",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              {
+                "id": "opus",
+                "label": "Opus",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              }
+            ],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "permission_modes": [
+              {
+                "id": "default",
+                "label": "Ask"
+              },
+              {
+                "id": "acceptEdits",
+                "label": "Accept edits"
+              }
+            ]
+          },
+          {
+            "id": "codex",
+            "label": "Codex",
+            "family": "rpc",
+            "models": [
+              {
+                "id": "",
+                "label": "Default",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              }
+            ],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "codex_sandboxes": [
+              {
+                "id": "workspace-write",
+                "label": "Workspace"
+              }
+            ],
+            "codex_approvals": [
+              {
+                "id": "on-request",
+                "label": "On request"
+              }
+            ]
+          }
+        ],
+        "accounts": [
+          {
+            "id": "acct-1",
+            "vendor": "claude",
+            "label": "Work",
+            "email": "dev@example.com"
+          }
+        ],
+        "attachments": true
+      },
+      {
+        "name": "build-box",
+        "local": false,
+        "connected": true,
+        "platform": "linux",
+        "repositories": [
+          "/w/app"
+        ],
+        "vendors": [
+          {
+            "id": "claude",
+            "label": "Claude Code",
+            "family": "pty",
+            "models": [
+              {
+                "id": "",
+                "label": "Default",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              }
+            ],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ],
+        "attachments": false
+      }
+    ],
+    "base_ref": true
+  }
+}

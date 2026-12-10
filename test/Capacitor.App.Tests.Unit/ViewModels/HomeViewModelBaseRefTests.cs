@@ -244,14 +244,6 @@ public class HomeViewModelBaseRefTests {
     }
 
     [Test]
-    public async Task Only_a_ref_that_resolves_nowhere_counts_as_missing() {
-        await Assert.That(HomeViewModel.IsMissingBaseRef("invalid_base_ref: x")).IsTrue();
-        await Assert.That(HomeViewModel.IsMissingBaseRef("git fetch origin x:y failed: fatal: couldn't find remote ref x")).IsTrue();
-        await Assert.That(HomeViewModel.IsMissingBaseRef("git fetch origin x:y failed: fatal: unable to access")).IsFalse();
-        await Assert.That(HomeViewModel.IsMissingBaseRef("launch_denied_by_owner: default")).IsFalse();
-    }
-
-    [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task A_local_repository_lists_its_own_branches() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {

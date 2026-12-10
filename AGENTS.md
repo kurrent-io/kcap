@@ -193,6 +193,10 @@ running notes file that every PR edits.
 - **What a `kcap ide` client chooses or sets belongs to its connection.** Subscription ids and the
   scope are per connection: a host that ever serves several keeps them per connection, and the wire
   carries no connection handle.
+- **What happened to a thing the `kcap ide` wire names is state on that thing, not a notification.**
+  A launch that fails stays on the agents stream under its id, marked failed with kcap's reason,
+  until something removes it. A client that subscribes later reads it in the snapshot; a
+  notification it was not there to hear would be lost.
 
 ## Tech stack
 
