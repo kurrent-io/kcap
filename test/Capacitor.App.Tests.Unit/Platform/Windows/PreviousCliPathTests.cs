@@ -1,9 +1,11 @@
 using Capacitor.App.Platform.Windows;
+using TUnit.Core.Enums;
 
 namespace Capacitor.App.Tests.Unit.Platform.Windows;
 
 /// <summary>An install whose CLI sits in <c>bin</c> keeps <c>current\kcap.exe</c> standing as a link to it, and
 /// leaves a file that is there for any other reason alone.</summary>
+[RunOn(OS.Windows)]
 public class PreviousCliPathTests {
     [TempDir] public required TempDir Tmp { get; init; }
 
@@ -63,7 +65,6 @@ public class PreviousCliPathTests {
     /// <summary>The real hard link, so the interop takes the argument order Windows does.</summary>
     [Test]
     public async Task The_old_path_is_the_same_file_on_windows() {
-        Skip.When(!OperatingSystem.IsWindows(), "CreateHardLinkW is Win32");
         var app  = Tmp.CreateDir("app").Path;
         var real = Tmp.CreateFile("app/bin/kcap.exe", "cli");
 
