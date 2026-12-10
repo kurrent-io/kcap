@@ -578,7 +578,7 @@ public class PollingServiceVerifyTests {
     /// A `--replace` over the same id is a take-over of the unit the user already had. A rollback that
     /// deleted what it wrote would leave them with no unit at all, so the displaced one comes back, stopped,
     /// and the sentence naming it arrives before the coded token.
-    [Test]
+    [Test, NotInParallel]
     public async Task A_rolled_back_replace_puts_the_unit_it_displaced_back_stopped() {
         var manager = new FakeManager { Registered = true, UnitPresent = true, JobPidOnStart = null };
         using var console = ConsoleOutput.StartFullCapture();
@@ -595,7 +595,7 @@ public class PollingServiceVerifyTests {
             .IsLessThan(stderr.IndexOf(VerifyExit.ReadinessTimeoutToken, StringComparison.Ordinal));
     }
 
-    [Test]
+    [Test, NotInParallel]
     public async Task A_replace_whose_unit_cannot_be_put_back_reports_the_restore_failure() {
         var manager = new FakeManager { Registered = true, UnitPresent = true, JobPidOnStart = null, PutBackFails = true };
         using var console = ConsoleOutput.StartFullCapture();
