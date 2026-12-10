@@ -3,14 +3,8 @@ using Capacitor.Cli.Core.Telemetry;
 namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
 
 /// <summary>
-/// Tests for <see cref="TelemetryDeviceId"/> — the anonymous device id, split out of
-/// <c>telemetry.json</c> into its own lock-free file (see that type's doc comment for why). Mirrors
-/// <c>MachineIdFileTests</c>' shape, since the on-disk pattern is lifted from <see cref="Capacitor.Cli.Core.MachineId"/>.
-///
-/// A few tests here (the SetEnabled/re-enable ones) are inherently cross-cutting: they exercise
-/// <see cref="TelemetryState.SetEnabled"/>'s documented side effect of deleting the device id file,
-/// so state and device id have to share one root — which is what they share in production too. See
-/// TelemetryStateTests for the sibling half of that split.
+/// Tests for <see cref="TelemetryDeviceId"/>, the anonymous device id in its own lock-free file. The
+/// <see cref="TelemetryState.SetEnabled"/> cases share one root with <c>telemetry.json</c>, as production does.
 /// </summary>
 public class TelemetryDeviceIdTests {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
@@ -81,30 +75,17 @@ public class TelemetryDeviceIdTests {
         await Assert.That(id).IsNotNull();
     }
 
-    // The device id lives in its own file so that opt-out can delete it outright, not merely stop minting new ones.
+    /// <summary>Usage data switched off and on again reports as the same device.</summary>
     [Test]
-    public async Task Set_enabled_false_deletes_an_existing_device_id() {
+    public async Task Switching_usage_data_off_and_on_keeps_the_device_id() {
         var id = TelemetryDeviceId.GetOrCreate(Config.Root);
         await Assert.That(id).IsNotNull();
 
         TelemetryState.SetEnabled(false, Config.Root);
+        await Assert.That(TelemetryDeviceId.ReadPersisted(Config.Root)).IsEqualTo(id);
 
-        await Assert.That(TelemetryDeviceId.ReadPersisted(Config.Root)).IsNull();
-        await Assert.That(TelemetryState.PersistedEnabled(Config.Root)).IsFalse();
-    }
-
-    // Re-enabling must not resurrect the discarded id — GetOrCreate mints a fresh one, the more
-    // private behaviour.
-    [Test]
-    public async Task Re_enabling_after_disable_mints_a_fresh_device_id() {
-        var original = TelemetryDeviceId.GetOrCreate(Config.Root);
-
-        TelemetryState.SetEnabled(false, Config.Root);
         TelemetryState.SetEnabled(true, Config.Root);
-        var fresh = TelemetryDeviceId.GetOrCreate(Config.Root);
-
-        await Assert.That(fresh).IsNotNull();
-        await Assert.That(fresh).IsNotEqualTo(original);
+        await Assert.That(TelemetryDeviceId.GetOrCreate(Config.Root)).IsEqualTo(id);
     }
 
     [Test]

@@ -1,0 +1,89 @@
+{
+  "jsonrpc": "2.0",
+  "method": "agents/snapshot",
+  "params": {
+    "subscription_id": "agents-1",
+    "agents": [
+      {
+        "id": "agent-7f3c",
+        "session": "0193a8c4-5e1d-7c2a-9b3f-4d6e8a1c2b3d",
+        "origin": "local",
+        "session_id": "4f1d2c3b-5a6e-4f70-8a9b-0c1d2e3f4a5b",
+        "kind": "agent",
+        "vendor": "claude",
+        "status": "running",
+        "attention": "answer",
+        "title": "Fix the flaky upload test",
+        "model": "claude-opus-5-5",
+        "branch": "dev/fix-upload",
+        "repo_key": "repo:acme/app",
+        "repo_label": "acme/app",
+        "worktree_path": "/home/dev/src/app/.kcap/worktrees/fix-upload",
+        "created_at": "2026-01-01T03:04:05Z",
+        "last_activity_at": "2026-01-01T03:14:05Z",
+        "awaiting_input": false,
+        "live_subagents": 1,
+        "usage_limit": {
+          "kind": "blocked",
+          "summary": "Usage limit reached",
+          "prompt": "What do you want to do?",
+          "options": [
+            { "index": 1, "label": "Wait for the limit to reset" },
+            { "index": 2, "label": "Switch to extra usage" }
+          ]
+        },
+        "terminal_input": true,
+        "owner_is_viewer": true,
+        "daemon_name": "dev-laptop",
+        "machine_id": "machine-dev-laptop",
+        "account_id": "acct-1",
+        "account_label": "Work",
+        "viewer_rights": {
+          "is_owner": true,
+          "reaches": true,
+          "answer_questions": true,
+          "approve_tool_use": true,
+          "send_without_approval": true,
+          "hold_messages": true
+        },
+        "wake_ups": [
+          {
+            "id": "6c0f3b9e-2d4a-4e8b-9f1a-3b5c7d9e1f20",
+            "fire_at": "2026-01-01T04:00:00Z",
+            "prompt": "Check whether CI passed",
+            "claimed": false
+          }
+        ],
+        "interrupts": [
+          {
+            "id": "5e2b7c1d9a4f4e6b8c0d2f3a1b5c7e9d",
+            "lane": "local",
+            "kind": "permission",
+            "requested_at": "2026-01-01T03:13:05Z",
+            "tool_name": "Bash",
+            "tool_input": { "command": "npm test" },
+            "can_allow_once": true,
+            "can_allow_always": true
+          },
+          {
+            "id": "8a1c3e5f7b9d4f2a6c8e0b2d4f6a8c1e",
+            "lane": "server",
+            "kind": "question",
+            "requested_at": "2026-01-01T03:14:00Z",
+            "questions": [
+              {
+                "question": "Which test runner should I use?",
+                "header": "Runner",
+                "multi_select": false,
+                "options": [
+                  { "label": "Vitest", "description": "Already in the repo" },
+                  { "label": "Jest" }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

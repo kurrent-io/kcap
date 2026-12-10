@@ -312,7 +312,7 @@ public class WorkContextViewModelTests {
         });
     }
 
-    /// Below full access the server blanks every branch; a read it refuses leaves nothing stored.
+    /// A read the server refuses leaves nothing stored.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task A_stored_branch_does_not_outlive_a_refused_read() {
@@ -596,7 +596,7 @@ public class WorkContextViewModelTests {
             TokenUsageByModel = [new SessionModelTokensDto { Model = "opus", InputTokens = 1_000_000, OutputTokens = 200_000, CacheReadTokens = 300_000 }],
             PeakContextTokens = 142_000, ContextWindow = 200_000, EstimatedCostUsd = 3.456,
         },
-        DefaultVisibility = "org_public", DetailLevel = "activity", AgentVisibility = "scoped",
+        DefaultVisibility = "org_public", AgentVisibility = "scoped",
         StartedAt = new DateTimeOffset(2026, 11, 3, 9, 5, 0, TimeSpan.Zero),
         LastEventAt = new DateTimeOffset(2026, 11, 10, 14, 32, 0, TimeSpan.Zero),
     };
@@ -613,7 +613,7 @@ public class WorkContextViewModelTests {
             await Assert.That(h.Vm.Tokens).IsEqualTo("1M in · 200k out");
             await Assert.That(h.Vm.Cost).IsEqualTo("≈ $3.46");
             await Assert.That(h.Vm.ContextUse).IsEqualTo("142k / 200k (71%)");
-            await Assert.That(h.Vm.SessionSharing).IsEqualTo("Org members · Activity");
+            await Assert.That(h.Vm.SessionSharing).IsEqualTo("Org members");
             await Assert.That(h.Vm.AgentSharing).IsEqualTo("People & teams");
             await Assert.That(h.Vm.Created).IsEqualTo("3 Nov 2026, 09:05");
             await Assert.That(h.Vm.Updated).IsEqualTo("10 Nov 2026, 14:32");

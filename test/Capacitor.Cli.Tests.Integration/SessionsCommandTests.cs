@@ -19,7 +19,7 @@ public class SessionsCommandTests : IDisposable {
     public void Dispose() => _server.Stop();
 
     const string Page =
-        """{"items":[{"session_id":"s-1","slug":null,"title":"Fix the widget","owner":{"user_id":"github:1","username":"alice","display_name":"Alice","avatar_url":null},"vendor":"claude","status":"active","access_level":"full","stale":false,"started_at":"2026-09-02T09:00:00+00:00","ended_at":null,"last_activity_at":"2026-09-02T10:00:00+00:00","primary_repo_hash":"x","is_primary":true,"branch":"main","cwd":"/w","last_prompt":null,"write_attempt_paths":[],"write_attempt_count":0}],"total":1,"limit":20,"offset":0}""";
+        """{"items":[{"session_id":"s-1","slug":null,"title":"Fix the widget","owner":{"user_id":"github:1","username":"alice","display_name":"Alice","avatar_url":null},"vendor":"claude","status":"active","stale":false,"started_at":"2026-09-02T09:00:00+00:00","ended_at":null,"last_activity_at":"2026-09-02T10:00:00+00:00","primary_repo_hash":"x","is_primary":true,"branch":"main","cwd":"/w","last_prompt":null,"write_attempt_paths":[],"write_attempt_count":0}],"total":1,"limit":20,"offset":0}""";
 
     async Task<(int ExitCode, string StdOut, string StdErr)> RunAsync(string workingDirectory, params string[] args) {
         _server.Given(Request.Create().WithPath("/auth/config").UsingGet())
@@ -96,10 +96,10 @@ public class SessionsCommandTests : IDisposable {
     }
 
     const string PeriodPage =
-        """{"items":[{"session_id":"s-9","slug":null,"title":"Ship the window","owner":{"user_id":"github:1","username":"alice","display_name":"Alice","avatar_url":null},"vendor":"claude","status":"ended","access_level":"full","stale":false,"started_at":"2026-09-20T09:00:00+00:00","ended_at":"2026-09-20T11:00:00+00:00","last_activity_at":"2026-09-20T11:00:00+00:00","primary_repo_hash":"x","is_primary":true,"branch":"main","cwd":"/w","last_prompt":null,"write_attempt_paths":[],"write_attempt_count":0,"repo":{"hash":"x","owner":"acme","name":"widgets"}}],"total":2,"limit":20,"offset":0,"since":"2026-09-14T00:00:00+00:00","until":null,"next_cursor":"eyJ2IjoxfQ"}""";
+        """{"items":[{"session_id":"s-9","slug":null,"title":"Ship the window","owner":{"user_id":"github:1","username":"alice","display_name":"Alice","avatar_url":null},"vendor":"claude","status":"ended","stale":false,"started_at":"2026-09-20T09:00:00+00:00","ended_at":"2026-09-20T11:00:00+00:00","last_activity_at":"2026-09-20T11:00:00+00:00","primary_repo_hash":"x","is_primary":true,"branch":"main","cwd":"/w","last_prompt":null,"write_attempt_paths":[],"write_attempt_count":0,"repo":{"hash":"x","owner":"acme","name":"widgets"}}],"total":2,"limit":20,"offset":0,"since":"2026-09-14T00:00:00+00:00","until":null,"next_cursor":"eyJ2IjoxfQ"}""";
 
     const string LastPage =
-        """{"items":[{"session_id":"s-8","slug":null,"title":"Earlier work","owner":null,"vendor":"claude","status":"ended","access_level":"full","stale":false,"started_at":"2026-09-15T09:00:00+00:00","ended_at":"2026-09-15T11:00:00+00:00","last_activity_at":"2026-09-15T11:00:00+00:00","primary_repo_hash":null,"is_primary":false,"branch":null,"cwd":null,"last_prompt":null,"write_attempt_paths":[],"write_attempt_count":0,"repo":null}],"total":2,"limit":20,"offset":0,"since":"2026-09-14T00:00:00+00:00","until":null,"next_cursor":null}""";
+        """{"items":[{"session_id":"s-8","slug":null,"title":"Earlier work","owner":null,"vendor":"claude","status":"ended","stale":false,"started_at":"2026-09-15T09:00:00+00:00","ended_at":"2026-09-15T11:00:00+00:00","last_activity_at":"2026-09-15T11:00:00+00:00","primary_repo_hash":null,"is_primary":false,"branch":null,"cwd":null,"last_prompt":null,"write_attempt_paths":[],"write_attempt_count":0,"repo":null}],"total":2,"limit":20,"offset":0,"since":"2026-09-14T00:00:00+00:00","until":null,"next_cursor":null}""";
 
     /// <summary>The working directory is no checkout at all, so reaching the server proves that
     /// listing every repository never looked for an origin remote.</summary>

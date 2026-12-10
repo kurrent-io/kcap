@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Config;
 
 namespace Capacitor.Tests.Helpers.Guards;
@@ -27,6 +28,7 @@ public class HostedSessionEnvGlobalSetup {
         ProfileOverrides.UrlVar,
         ProfileOverrides.ProfileVar,
         "KCAP_SESSION_ID",
+        ReviewLaunchBuilder.BoundPrEnvVar,
     ];
 
     [BeforeEvery(Assembly)]

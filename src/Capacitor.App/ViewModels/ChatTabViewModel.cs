@@ -73,6 +73,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     readonly AvaloniaList<ChatItemViewModel> _items = new();
     ChatFindViewModel? _find;
     readonly ChatFindMemory? _findMemory;
+    readonly DesktopUsage _usage;
     readonly AvaloniaList<QueuedChatMessage> _queuedMessages = new();
     // Keep retired sends eligible for late echoes without letting them consume a later send's receipt.
     readonly List<(QueuedChatMessage Old, QueuedChatMessage Replacement)> _superseded = new();
@@ -132,6 +133,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     int _inputGeneration;
     int _baselineVersion;
     int _readInFlight;
+    /// An older page taken from the feed that has not gone above the rows shown yet.
+    bool _preparingOlder;
     string? _feedKey;
     bool _feedReleased;
     long _feedLines;
@@ -166,6 +169,19 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     internal bool CanNavigateTranscript => CanUseTranscript;
     internal bool HasEarlierTurns => _lease?.Feed is RemoteTranscriptFeed { HasOlder: true };
     internal bool IsLoadingEarlierTurns => _lease?.Feed is RemoteTranscriptFeed { IsLoadingOlder: true };
+
+    long _unloadedEvents;
+    /// Events before the oldest row shown that the reader can still page in. It changes with the rows
+    /// that take their place, so the transcript can hold their space without its range jumping.
+    public long UnloadedEvents {
+        get => _unloadedEvents;
+        private set {
+            if (_unloadedEvents == value) return;
+            this.RaisePropertyChanging();
+            Volatile.Write(ref _unloadedEvents, value);
+            this.RaisePropertyChanged();
+        }
+    }
 
     ChatSelection? _selection;
     object? _selectionFeed;
@@ -236,7 +252,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     public ChatFindViewModel Find => _find ??= CreateFind();
 
     ChatFindViewModel CreateFind() {
-        var find = new ChatFindViewModel(_items, state => _findMemory?.Set(_origin, _agentId, state));
+        var find = new ChatFindViewModel(_items, state => _findMemory?.Set(_origin, _agentId, state), _usage);
         if (_findMemory?.Get(_origin, _agentId) is { } state) find.Restore(state);
         return find;
     }
@@ -766,7 +782,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// the box leaves rather than sitting empty and greyed under the card.
     public bool ShowsComposerInput => ShowsComposer && !HasTerminalMenu;
 
-    /// A terminal session the daemon steers.
+    /// A session the daemon steers.
     public bool IsAttached {
         get;
         private set {
@@ -787,9 +803,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
     }
 
-    public string InterruptTip => IsAttached && !ModInterrupts ? AttachedAgentCopy.InterruptAtTerminal : "Interrupt the current turn without ending the session";
+    public string InterruptTip => IsAttached && !ModInterrupts ? AttachedAgentCopy.InterruptWhereItRuns : "Interrupt the current turn without ending the session";
 
-    /// An attached agent that has gone ended nothing in its terminal, so it never reads as a finished session.
+    /// An attached agent that has gone ended nothing in its session, so it never reads as a finished one.
     static readonly AgentStatusPresentation SteeringEnded = new(AgentStatusKind.Done, AttachedAgentCopy.SteeringEnded,
         AttachedAgentCopy.SteeringEnded, false, [new(AttachedAgentCopy.SteeringEnded, "Status")]) { Ended = true };
 
@@ -912,7 +928,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     bool _turnBaselined;
 
     void RefreshActivityNote() {
-        var inTurn = SessionStatusDots.IsWorking(_status, _awaitingInput, _liveSubagents);
+        var inTurn = AgentAttention.IsWorking(_status, _awaitingInput);
         var working = inTurn && !HasPendingCards && !HasTerminalMenu;
         if (!inTurn) {
             _workingSince = null;
@@ -954,8 +970,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// mid-turn send does not count, and neither does working without attestation: the submit alone
     /// clears the wait, even when its Enter only became a newline.
     void NoteTurnStarts() {
-        var working = !_ended && SessionStatusDots.IsWorking(_status, _awaitingInput, _liveSubagents);
-        var idle = !working || AgentPromptWaits;
+        var working = !_ended && AgentAttention.IsWorking(_status, _awaitingInput);
+        var idle = !working;
         var attested = working && _turnAttested;
         foreach (var queued in Tracked) {
             if (queued.IsForeign || queued.Acknowledged) continue;
@@ -964,10 +980,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
     }
 
-    /// The agent's own prompt waits for input; a live subagent does not make it busy.
-    bool AgentPromptWaits => !_ended && _awaitingInput == true;
-
-    bool AgentIsIdle => !_ended && !SessionStatusDots.IsWorking(_status, _awaitingInput, _liveSubagents);
+    bool AgentIsIdle => !_ended && !AgentAttention.IsWorking(_status, _awaitingInput);
 
     /// Idle, and the channel will take text: a queued prompt is not waiting on a step.
     /// A send still uploading keeps CanAcceptText true, so the busy flag closes that window too.
@@ -979,8 +992,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     bool CanSendBeforeSeed => HasSeed || _origin != AgentOrigin.Remote;
 
     void RefreshQueuedSend() {
-        bool? idle = _status == "Running" && _awaitingInput is null && !SessionStatusDots.IsWorking(_status, _awaitingInput, _liveSubagents)
-            ? null : AgentIsIdle;
+        bool? idle = _status == "Running" && _awaitingInput is null ? null : AgentIsIdle;
         // A discard in flight keeps its row from being sent again under it.
         var can = AgentCanTakeQueuedNow && !_discardBusy;
         var discard = !_discardBusy && !IsReadOnlyParticipant;
@@ -1066,7 +1078,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// attach-time ProtectionReason so the chat banner and the terminal banner name the same block
     /// identically.
     internal static string ParticipantNotice(AgentStatusDto dto) {
-        if (AgentActionService.AcceptsTypedInput(dto.Kind)) return "";
+        if (AgentAttention.AcceptsTypedInput(dto.Kind)) return "";
         var role = string.IsNullOrEmpty(dto.FlowRole) ? "" : $", role {dto.FlowRole}";
         var flow = string.IsNullOrEmpty(dto.FlowRunId) ? "" : $" (flow {dto.FlowRunId}{role})";
         return $"{dto.Kind} agent{flow}";
@@ -1123,14 +1135,14 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<AgentViewerAccess>? viewerAccess = null, ChatFindMemory? findMemory = null,
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null,
             ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null,
-            ChatReadingPositions? readingPositions = null)
+            ChatReadingPositions? readingPositions = null, DesktopUsage? usage = null)
         : this(agentId, AgentOrigin.Local, LocalSession(agentId, daemon), daemon.Snapshots.Select(s => s.Daemon.SupportedVendors),
                input, uploader, projection is null ? null : LocalFeed(agentId, projection, time, transcripts, readingPositions), opener, time, permissions,
                runs, unavailableNote, null, sessionId, localDaemonOnAppServer, planActivity: planActivity, openCard: openCard,
                drafts: drafts, senders: senders, accountReadings: accountReadings, usageClock: usageClock,
                signInCompleted: signInCompleted, handoffOutcome: handoffOutcome, openLink: openLink, viewerAccess: viewerAccess,
                findMemory: findMemory, models: models, wakeUps: wakeUps, chatMarks: chatMarks, promptImages: promptImages,
-               readingPositions: readingPositions) { }
+               readingPositions: readingPositions, usage: usage) { }
 
     public ChatTabViewModel(
             string agentId, AgentOrigin origin, IObservable<ChatSessionInfo> session, IObservable<string[]?> supportedVendors,
@@ -1145,11 +1157,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             HeldMessagesViewModel? heldMessages = null, ChatFindMemory? findMemory = null,
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null,
             ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null,
-            ChatReadingPositions? readingPositions = null) {
+            ChatReadingPositions? readingPositions = null, DesktopUsage? usage = null) {
         ReadingPositions = readingPositions;
         Topics = new(_items, chatMarks);
         _promptImages = promptImages ?? PromptImageFiles.Local;
-        Bookmarks = new(Topics, chatMarks) { LoadOlder = LoadOlderForBookmark };
+        _usage = usage ?? DesktopUsage.Off;
+        Bookmarks = new(Topics, chatMarks, _usage) { LoadOlder = LoadOlderForBookmark };
         ShowsMarks = chatMarks is not null;
         _tracksAccountReadings = accountReadings is not null;
         _drafts = drafts;
@@ -1249,13 +1262,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                     switch (change.Reason) {
                         case ChangeReason.Add or ChangeReason.Update:
                             _requests[change.Key] = change.Current;
-                            if (_intakeNotice.Value == AttachedAgentCopy.AnsweredAtTerminal) Notice(null);
+                            if (_intakeNotice.Value == AttachedAgentCopy.AnsweredInSession) Notice(null);
                             break;
                         case ChangeReason.Remove:
                             _requests.Remove(change.Key);
                             _withdrawing.Remove(change.Key);
                             _withdrawFailures.Remove(change.Key);
-                            if (IsAttached && change.Current.AnsweredAtTerminal) Notice(AttachedAgentCopy.AnsweredAtTerminal);
+                            if (IsAttached && change.Current.AnsweredAtTerminal) Notice(AttachedAgentCopy.AnsweredInSession);
                             break;
                     }
                 }
@@ -1313,7 +1326,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                     && (AgentStatus.Kind == AgentStatusKind.Working || AgentStatus.IsRunningUnknownTurn))
             .DisposeWith(_disposables);
 
-        // An attached session shows the button without its input being able to send the key, to point at the terminal.
+        // An attached session shows the button without its input being able to send the key, to point at the session.
         var canInterrupt = Observable.CombineLatest(
                 this.WhenAnyValue(x => x.ShowsInterrupt, x => x.IsAttached, x => x.ModInterrupts,
                     (shows, attached, mod) => shows && (!attached || mod)),
@@ -1882,6 +1895,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         previous?.Dispose();
         Reclaimer?.Released(_feedLines);
         _feedLines = 0;
+        UnloadedEvents = 0;
         RebaseQueuedMessages(CurrentOffset);
         _failureNote = null;
         var wasWaiting = _phase == ChatTabPhase.Waiting;
@@ -2120,7 +2134,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         var queued = new QueuedChatMessage(snapshot, ownsDraft ? edits : -1, _inputGeneration, CurrentOffset, chipIds) {
             SendOrder = ++_nextSendOrder,
             SentIdle = AgentIsIdle && _awaitingInput == true && !HasTerminalMenu,
-            SawIdle = AgentIsIdle || AgentPromptWaits,
+            SawIdle = AgentIsIdle,
             SenderIdentity = sender is null ? null : sender with { Ids = sender.Ids.ToArray() },
             Files = files,
         };
@@ -2177,7 +2191,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// queued behind a turn waits for that turn first. A row a turn has started after is left
     /// waiting: its Enter landed, and another would submit whatever is typed in the terminal.
     void CheckPickup() {
-        var idle = !_ended && _status == "Running" && !SessionStatusDots.IsWorking(_status, _awaitingInput, _liveSubagents)
+        var idle = !_ended && _status == "Running" && !AgentAttention.IsWorking(_status, _awaitingInput)
             && !HasTerminalMenu && !IsReadOnlyParticipant && _input.CanResubmit && _sending is null;
         var now = _time.GetTimestamp();
         var resubmit = false;
@@ -2287,9 +2301,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             var read = lease.Feed is RemoteTranscriptFeed
                 ? lease.Feed.ReadAppended()
                 : await Task.Run(lease.Feed.ReadAppended).ConfigureAwait(false);
+            if (read.Older.Count > 0) Volatile.Write(ref _preparingOlder, true);
             if (read.Status != FeedStatus.Failed) Volatile.Write(ref _settledEpoch, settleEpoch);
             if (canSkipEmpty && read is { Status: FeedStatus.Ok, Lines.Count: 0, Runs.Count: 0, Older.Count: 0 }
                 && (read.CopyRevision is not { } access || access == Volatile.Read(ref _selectionAccess))
+                && (read.Earlier ?? 0) == Volatile.Read(ref _unloadedEvents)
                 && (ReadingPositions is null
                     || !ReadingAccessRevoked && !_readingInvalidated && (read.SourceStamp is null || read.SourceStamp == ReadingSourceStamp))
                 && baselineVersion == Volatile.Read(ref _baselineVersion) && inputGeneration == Volatile.Read(ref _inputGeneration)) {
@@ -2301,6 +2317,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         } catch (Exception ex) {
             LogOnce($"read: {ex.Message}");
         } finally {
+            Volatile.Write(ref _preparingOlder, false);
             Volatile.Write(ref _readInFlight, 0);
             if (_lease is { } current && (Volatile.Read(ref current.Pending) != 0
                 || current.Feed is RemoteTranscriptFeed { HasPendingChanges: true }))
@@ -2326,7 +2343,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             var history = new HashSet<(long Offset, string Text)>(_literalInputHistory);
             var older = await Task.Run(() => ProjectLines(read with { Lines = read.Older }, LineCursor.Empty(), matchSends: false, history));
             if (generation != Volatile.Read(ref _generation)) return;
-            InsertOlder(older, candidates);
+            // Cleared as the rows go in, so a bookmark they do not reach asks for the next page.
+            Volatile.Write(ref _preparingOlder, false);
+            InsertOlder(older, candidates, read.Earlier ?? 0);
         }
         if (read.Lines.Count == 0) {
             Finish(read, cursor: null, candidates);
@@ -2370,12 +2389,14 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 _hasSelectionFeed = true;
                 break;
             case FeedStatus.Missing:
+                UnloadedEvents = 0;
                 InvalidateReadingPosition();
                 ResetSelectionFeed();
                 Phase = ChatTabPhase.Missing;
                 return false;
             case FeedStatus.Failed:
                 var reason = read.Failure ?? "read failed";
+                UnloadedEvents = read.Earlier ?? 0;
                 LogOnce(reason);
                 var changed = !string.Equals(_failureNote, reason, StringComparison.Ordinal);
                 _failureNote = reason;
@@ -2404,6 +2425,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 Topics.Reset(_feedKey);
                 Bookmarks.Reset(_feedKey);
                 _items.Clear();
+                UnloadedEvents = read.Earlier ?? 0;
                 _history.ClearForReplay();
                 _pendingTools.Clear();
                 _settledTools.Clear();
@@ -2565,12 +2587,14 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     }
 
     /// Asks the feed for the lines before the oldest one shown; false when it has none or cannot page.
-    public bool RequestOlder() => _lease?.Feed is RemoteTranscriptFeed remote && remote.RequestOlder();
+    /// A <paramref name="far"/> reader, well above the rows shown, takes larger pages.
+    public bool RequestOlder(bool far = false) => _lease?.Feed is RemoteTranscriptFeed remote && remote.RequestOlder(far);
 
     // A page already on its way counts as asked for, fetched but not yet shown included: its rows come back
     // through the bookmarks' outline.
     bool LoadOlderForBookmark() {
         if (_lease?.Feed is not RemoteTranscriptFeed remote) return false;
+        if (Volatile.Read(ref _preparingOlder)) return true;
         if (!remote.HasOlder) return remote.HasUndrainedOlder;
         remote.RequestOlder();
         return true;
@@ -2579,9 +2603,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// Older rows go above the ones on screen. A call they leave open is settled by a result already
     /// shown, and the runs fold again from the start of what is loaded.
     /// A page that adds no rows asks for the next one at once: no scroll would ask for it. A live session
-    /// pages all the way back, so a run started before the window still shows as running, and any
-    /// session pages back while the feed prefetches.
-    void InsertOlder(LineCursor older, ReceiptCandidates candidates) {
+    /// pages all the way back, so a run started before the window still shows as running.
+    void InsertOlder(LineCursor older, ReceiptCandidates candidates, long unloaded) {
         var matched = new List<AcpEventEnvelope>();
         foreach (var (id, call) in older.Pending) {
             if (_orphanResults.Remove(id, out var result)) {
@@ -2597,7 +2620,6 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         // read has not applied yet still holds the calls these results settle.
         foreach (var (id, result) in older.Orphans) _orphanResults.TryAdd(id, result);
         var hasOlder = _lease?.Feed is RemoteTranscriptFeed { HasOlder: true };
-        var prefetch = _lease?.Feed is RemoteTranscriptFeed { PrefetchesOlder: true };
         _settledTools.UnionWith(older.Settled);
         _questionAsks.InsertRange(0, older.Questions);
         var earlier = older.Restored.Append(new ChatProjectionResult(matched, [], [])).ToList();
@@ -2616,6 +2638,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             _openGroup = older.OpenGroup;
             _openShell = older.OpenShell;
         }
+        // Before the rows go in, so the space held for them shrinks in the same layout pass.
+        UnloadedEvents = unloaded;
         if (older.Fresh.Count > 0) {
             foreach (var call in older.Fresh.OfType<ToolGroupItem>().SelectMany(static group => group.Calls))
                 call.SessionOver = _ended;
@@ -2625,7 +2649,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         Reconcile();
         SyncPendingCardItems();
         Topics.Restore();
-        if (hasOlder && (older.Fresh.Count == 0 || !_ended || prefetch)) RequestOlder();
+        if (hasOlder && (older.Fresh.Count == 0 || !_ended)) RequestOlder();
     }
 
     bool ReadingAccessRevoked => _lease?.Feed switch {
@@ -2667,6 +2691,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     void Finish(FeedRead read, LineCursor? cursor, ReceiptCandidates candidates) {
         ReadingSourceStamp = read.SourceStamp ?? ReadingSourceStamp;
+        // A page whose events show no rows still shrinks what remains to load.
+        if (read.Earlier is { } earlier) UnloadedEvents = earlier;
         if (cursor is not null) {
             _openGroup = cursor.OpenGroup;
             _openShell = cursor.OpenShell;
@@ -2724,10 +2750,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         if (read.Status == FeedStatus.Reset) RequestOlderUnasked();
     }
 
-    /// A seed whose events show no rows leaves nothing to scroll, so older pages are read until one does;
-    /// a live session's are read regardless, for the runs they start, and any session's while the feed prefetches.
+    /// History that fits in one more read is read at once, so a short session opens whole. A seed whose
+    /// events show no rows leaves nothing to scroll, so older pages are read until one does; a live
+    /// session's are read regardless, for the runs they start.
     void RequestOlderUnasked() {
-        if (ShowsNoTranscriptRows() || !_ended || _lease?.Feed is RemoteTranscriptFeed { PrefetchesOlder: true }) RequestOlder();
+        if (_lease?.Feed is RemoteTranscriptFeed { ReadsAheadWithin: var ahead } && UnloadedEvents > 0 && UnloadedEvents <= ahead) RequestOlder(far: true);
+        else if (ShowsNoTranscriptRows() || !_ended) RequestOlder();
     }
 
     /// A remote seed holds only the latest window, and a run started before it is learned only from

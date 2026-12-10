@@ -1,3 +1,4 @@
+using System.Reactive.Linq;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Plans;
 using Capacitor.Cli.Core.WorkItems;
@@ -101,7 +102,8 @@ public class ContextHostTests {
 
         public Host() {
             Ide = new IdeHost(
-                Daemon, Lane, Sessions, Directory, new RepoIdentityResolver(_ => null), root => root, "mach-here", "https://kcap.example.test/",
+                Daemon, Lane, Sessions, Directory, Observable.Never<IReadOnlyDictionary<string, SessionWakeUps>>(), Permissions,
+                new RepoIdentityResolver(_ => null), root => root, "mach-here", "https://kcap.example.test/",
                 () => Task.CompletedTask, Time, "9.8.7");
             Context = new ContextHost(Work, Plans, Lane.Status, "https://kcap.example.test/", Time, Ide.Outbox, () => Ide.IsInitialized);
             _loop = new IdeRpcLoop(Input, Output);
@@ -114,6 +116,7 @@ public class ContextHostTests {
         public FakeServerLane Lane { get; } = new();
         public FakeServerSessionsService Sessions { get; } = new();
         public FakeAgentDirectory Directory { get; } = new();
+        public FakePermissionService Permissions { get; } = new();
         public FakeTimeProvider Time { get; } = new();
         public FakeWork Work { get; } = new();
         public FakePlans Plans { get; } = new();
@@ -187,6 +190,7 @@ public class ContextHostTests {
             _loop.Dispose();
             Directory.Dispose();
             Sessions.Dispose();
+            Permissions.Dispose();
         }
     }
 

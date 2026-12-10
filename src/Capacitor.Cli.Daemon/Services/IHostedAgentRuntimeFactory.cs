@@ -55,8 +55,8 @@ internal interface IHostedAgentRuntimeFactory {
     /// <see cref="CliPath"/>; a factory whose binary is not a CLI answers without running it.</summary>
     string? AdvertisedCliVersion(Func<string, string?> probeCli) => CliPath is { Length: > 0 } path ? probeCli(path) : null;
 
-    /// <summary>Whether a <see cref="LaunchKind.Review"/> launch gets the <c>kcap mcp review</c> tools and
-    /// review prompt here. A runtime without them would host a PR reviewer with no review surface.</summary>
+    /// <summary>Whether a <see cref="LaunchKind.Review"/> launch gets the <c>kcap mcp review</c> tools here.
+    /// A runtime without them would host a PR reviewer with no review surface.</summary>
     bool SupportsPrReview => false;
 
     /// <summary>Whether this runtime has a certified containment strategy for review flows that

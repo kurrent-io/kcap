@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Http;
@@ -49,13 +51,28 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         "shape", "drive", "segments"
     };
 
-    internal static void Redact(JsonNode root, IReadOnlyList<string> values) {
+    /// Keys the exporter writes under a trajectory's <c>extra.kcap</c> only. They keep their names there and nowhere
+    /// else, because recorded data can carry the same names.
+    static readonly string[] GeneratedKcapKeys = ["parent_session_id"];
+
+    /// Deliberately not the `[REDACTED]` marker automatic secret redaction writes: replacing a supplied
+    /// value is a different act, and a reader must be able to tell them apart.
+    internal const string SuppliedValueMarker = "[REDACTED-VALUE]";
+
+    /// Replaces every occurrence of a supplied value and returns how many it replaced.
+    internal static int Redact(JsonNode root, IReadOnlyList<string> values) {
+        var replaced = 0;
+        // An empty value would match at every offset and never advance; a repeated one adds no coverage.
+        var supplied = values.Where(value => value.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
         var protocol = new HashSet<(JsonObject, string)>();
+        var named    = new HashSet<(JsonObject, string)>();
         if (root is JsonObject top) KeepProtocol(top);
         RedactNode(root, false);
 
         void KeepProtocol(JsonObject trajectory) {
             protocol.Add((trajectory, "schema_version"));
+            if (trajectory["extra"]?["kcap"] is JsonObject kcap)
+                foreach (var key in GeneratedKcapKeys) named.Add((kcap, key));
             if (trajectory["steps"] is JsonArray steps)
                 foreach (var step in steps.OfType<JsonObject>()) protocol.Add((step, "source"));
             if (trajectory["subagent_trajectories"] is JsonArray children)
@@ -80,7 +97,7 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         }
 
         (string Original, string Key)[] RenameKeys(JsonObject obj) {
-            var renamed = obj.Select(pair => (Original: pair.Key, Key: StructuralKeys.Contains(pair.Key) ? pair.Key : Literal(pair.Key), pair.Value)).ToArray();
+            var renamed = obj.Select(pair => (Original: pair.Key, Key: StructuralKeys.Contains(pair.Key) || named.Contains((obj, pair.Key)) ? pair.Key : Literal(pair.Key), pair.Value)).ToArray();
             if (renamed.All(pair => pair.Key == pair.Original)) return [.. renamed.Select(pair => (pair.Original, pair.Key))];
             if (renamed.Select(pair => pair.Key).Distinct(StringComparer.Ordinal).Count() != renamed.Length)
                 throw new JsonException("Redaction made two recorded property names identical; the export was not written.");
@@ -89,11 +106,53 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
             return [.. renamed.Select(pair => (pair.Original, pair.Key))];
         }
 
-        string RedactText(string text, bool secret) => Literal(SecretRedactor.RedactValue(text, secret) ?? text);
+        // Automatic secret redaction sees the text as recorded: masking a supplied value over a
+        // credential's label ("password") first would hide what its pattern keys on. Its output is then
+        // read for supplied values, which a secret-named field skips because automatic redaction masks
+        // that value whole; a listed value spelling part of a marker relabels it, and it stays masked.
+        string RedactText(string text, bool secret) {
+            var automatic = SecretRedactor.RedactValue(text, secret);
+            if (secret) return automatic ?? text;
+            return Literal(automatic ?? text);
+        }
 
         string Literal(string text) {
-            foreach (var value in values) text = text.Replace(value, "[REDACTED]", StringComparison.Ordinal);
-            return text;
+            if (supplied.Length == 0 || !supplied.Any(value => text.Contains(value, StringComparison.Ordinal))) return text;
+            // Coverage of the text itself, so a listed value is never published in part because another
+            // one overlapped it, and the bookkeeping cannot outgrow the string being redacted.
+            var covered = ArrayPool<byte>.Shared.Rent(text.Length);
+            try {
+                covered.AsSpan(0, text.Length).Clear();
+                foreach (var value in supplied) {
+                    // A hit that cannot reach past the coverage so far changes nothing, so the search skips
+                    // to the first start that could; and each hit costs its own length once, not per offset.
+                    var filled = 0;
+                    for (var at = text.IndexOf(value, StringComparison.Ordinal); at >= 0; at = Search(at)) {
+                        var end = at + value.Length;
+                        var from = Math.Max(at, filled);
+                        covered.AsSpan(from, end - from).Fill(1);
+                        filled = end;
+                    }
+
+                    int Search(int found) => text.IndexOf(value, Math.Max(found + 1, filled - value.Length + 1), StringComparison.Ordinal);
+                }
+                var builder = new StringBuilder(text.Length);
+                var index = 0;
+                while (index < text.Length) {
+                    if (covered[index] == 0) {
+                        builder.Append(text[index++]);
+                        continue;
+                    }
+                    while (index < text.Length && covered[index] != 0) index++;
+                    builder.Append(SuppliedValueMarker);
+                    replaced++;
+                }
+                return builder.ToString();
+            } finally {
+                ArrayPool<byte>.Shared.Return(covered);
+            }
         }
+
+        return replaced;
     }
 }

@@ -72,6 +72,8 @@ sealed class LocalStatusReader(LocalStack stack, string cliVersion, Func<int, Po
                 ? $"by meaning through Ollama with {model} while it answers, and by keyword"
                 : unit.Embedding is { Provider: LocalEmbeddingProvider.Builtin }
                 ? "by meaning with the built-in model, and by keyword"
+                : unit.Embedding is { Provider: LocalEmbeddingProvider.Cohere }
+                ? "by meaning through the Cohere connection while it answers, and by keyword"
                 : "by keyword only; kcap setup --local --builtin-embeddings adds search by meaning")
               + pending),
         };

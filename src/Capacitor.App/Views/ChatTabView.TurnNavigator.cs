@@ -136,7 +136,7 @@ public partial class ChatTabView {
     }
 
     internal void FocusAfterNavigator() {
-        if (HasTranscriptSelection && ChatItems.Focus(NavigationMethod.Tab)) return;
+        if (HasTranscriptSelection && ChatItems.Focus(InputModality.Method())) return;
         var index = NavigatorPanel?.GetReadingAnchor() is { } anchor ? ChatItems.Items.IndexOf(anchor.Row) : 0;
         FocusReadingAction(index);
     }

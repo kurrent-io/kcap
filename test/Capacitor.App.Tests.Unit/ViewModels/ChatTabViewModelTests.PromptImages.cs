@@ -68,7 +68,7 @@ public partial class ChatTabViewModelTests {
             var server = new FakeSessionEvents(RemoteFixtures.Event(0, CanonicalEventTypes.UserMessageReceived, payload));
             var chat = new ChatTabViewModel("a1", AgentOrigin.Remote, Observable.Return(Ended("s1")), Observable.Return<string[]?>(null),
                 new AcceptingChatInput(), new NoAttachmentUploader(),
-                key => new RemoteTranscriptFeed(key, "claude", access, server.Reader, new FakeServerLane(), time, _ => { }, prefetch: 0),
+                key => new RemoteTranscriptFeed(key, "claude", access, server.Reader, new FakeServerLane(), time, _ => { }),
                 new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time), promptImages: images);
             try {
                 await WaitUntilAsync(() => chat.Items.Count > 0, what: "the prompt");

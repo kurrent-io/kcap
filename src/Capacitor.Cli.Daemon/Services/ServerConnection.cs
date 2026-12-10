@@ -1565,15 +1565,17 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     /// immediately before every hub invoke: a token cancelled from a task continuation is not
     /// synchronous with the settlement that requested it, so the predicate is what keeps a settled
     /// request's invoke off the wire when readiness returns.
+    /// <param name="requestId">This daemon's own id for the request; the id returned is the server's name for it,
+    /// which an older server mints for itself.</param>
     public virtual Task<string> BeginPermissionRequestAsync(
             string sessionId, string? toolName, JsonElement? toolInput, JsonElement? suggestions,
-            CancellationToken ct, Func<bool> abandoned) =>
+            CancellationToken ct, Func<bool> abandoned, string? requestId = null) =>
         ConnectionRetry.InvokeWithConnectionRetryAsync(
             () => {
                 if (abandoned()) throw new PermissionRequestAbandonedException();
                 return _hub.InvokeAsync<string>(
                     "RequestPermission2",
-                    new HostedPermissionRequest(sessionId, toolName, toolInput, suggestions),
+                    new HostedPermissionRequest(sessionId, toolName, toolInput, suggestions, requestId),
                     ct
                 );
             },

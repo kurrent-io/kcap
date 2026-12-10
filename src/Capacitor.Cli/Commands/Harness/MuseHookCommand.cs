@@ -174,7 +174,7 @@ sealed class MuseHookCommand(
             guidelinesDisabled: activeProfile?.DisableSessionGuidelines is true,
             flowsDisabled: SessionStartMemoryHookSupport.FlowsLaneDisabled(HarnessId.Muse, harnesses, audience: audience),
             source,
-            wakeUpsWanted: audience.IsHosted,
+            wakeUpsWanted: audience.GetsWakeUps,
             budget.Remaining);
 
         // Posted with or without a log: Stop starts a missing watcher but never posts the start.

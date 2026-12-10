@@ -234,7 +234,8 @@ public class InstallStepViewModelTests {
         await Assert.That(refusal).Contains("\"work\"");
         await Assert.That(tryAgain).IsFalse();
         await Assert.That(cli.SetupLocalCallCount).IsEqualTo(0);
-        await Assert.That(probe.Only("cli_setup_local_install_failed").Properties["code"]!.GetValue<string>()).IsEqualTo("profile_mismatch");
+        // The app's own refusal code is not one of the installer's, so it is sent as other.
+        await Assert.That(probe.Only("setup_local_install_finished").Properties["error_kind"]!.GetValue<string>()).IsEqualTo("other");
     }
 
     /// The app always passes both answers, so the installer's request for them names flags the user never typed.
@@ -278,11 +279,8 @@ public class InstallStepViewModelTests {
         await Assert.That(locked).IsFalse();
         await Assert.That(canBack).IsTrue();
         await Assert.That(runs).IsEqualTo(2);
-        await Assert.That(probe.Names).IsEquivalentTo([
-            "cli_setup_local_install_started", "cli_setup_local_install_failed",
-            "cli_setup_local_install_retried",
-            "cli_setup_local_install_started", "cli_setup_local_install_failed",
-        ], CollectionOrdering.Matching);
+        await Assert.That(probe.Captured("setup_local_install_finished").Select(e => e.Properties["attempt"]!.GetValue<string>()))
+            .IsEquivalentTo(["1", "2"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -478,20 +476,25 @@ public class InstallStepViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_pending_setup_resumes_with_its_recorded_answer() {
+    [Arguments(LocalEmbeddingProvider.None)]
+    [Arguments(LocalEmbeddingProvider.Cohere)]
+    public async Task A_pending_setup_resumes_with_its_recorded_answer(LocalEmbeddingProvider provider) {
         var cli = new FakeKcapCli { SetupLocalBehavior = LocalSetupScript.Prints(0, LocalSetupScript.Committed) };
+        var (recorded, expected) = provider == LocalEmbeddingProvider.Cohere
+            ? (LocalEmbeddingSetting.Cohere, LocalEmbeddingChoice.Cohere)
+            : (LocalEmbeddingSetting.Declined, LocalEmbeddingChoice.KeywordOnly);
 
         var choice = await AvaloniaSession.DispatchAsync(async () => {
             var install = new InstallStepViewModel(
                 Controller(cli, LocalSetupScript.PendingSetup(Config), Probe()), () => "default", () => "default",
-                () => true, Offering(Offered), () => LocalEmbeddingSetting.Declined, resuming: () => true);
+                () => true, Offering(Offered), () => recorded, resuming: () => true);
             await install.OnEnterAsync(CancellationToken.None);
 
             return install.ChoiceVisible;
         });
 
         await Assert.That(choice).IsFalse();
-        await Assert.That(cli.SetupLocalEmbeddings).IsEquivalentTo([LocalEmbeddingChoice.KeywordOnly], CollectionOrdering.Matching);
+        await Assert.That(cli.SetupLocalEmbeddings).IsEquivalentTo([expected], CollectionOrdering.Matching);
     }
 
     /// The shell's headline binds the step's Title, so each change of the choice has to be announced.

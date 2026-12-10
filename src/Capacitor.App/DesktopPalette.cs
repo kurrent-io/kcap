@@ -59,7 +59,7 @@ internal sealed class DesktopPalette(Application application) {
         // Selection stays a step short of focus, so a focused selected item still shows focus.
         "KcapSelectionRimBrush" => Between(color, (Color)palette["KcapTextBrush"]!),
         "KcapChoiceBorderBrush" or "KcapFieldBorderBrush" or "KcapTopicRailBrush"
-            or "KcapSideRimBrush" or "KcapInputRimBrush" or "KcapChipHoverRimBrush" or "KcapFocusRimBrush"
+            or "KcapSideRimBrush" or "KcapInputRimBrush" or "KcapInputHoverRimBrush" or "KcapChipHoverRimBrush" or "KcapFocusRimBrush"
             => (Color)palette["KcapTextBrush"]!,
         "ProgressiveDisclosureDetailCodeFadeBrush" or "ProgressiveDisclosureFootnoteCodeFadeBrush"
             => (Color)palette["KcapSurfaceRaisedBrush"]!,

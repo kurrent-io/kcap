@@ -47,7 +47,6 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     readonly BehaviorSubject<RailState> _stateChanges;
     HashSet<string> _hiddenHarnesses;
     readonly Subject<Unit> _regroup = new();
-    IReadOnlyDictionary<string, RunningWork> _work = FrozenDictionary<string, RunningWork>.Empty;
     readonly BehaviorSubject<IComparer<RailSessionViewModel>> _rowComparer;
     readonly BehaviorSubject<IComparer<RailGroupViewModel>> _groupComparer;
     readonly BehaviorSubject<RailGrouping> _groupingChanges;
@@ -415,7 +414,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         var answering = (agentsAwaitingAnswer ?? Observable.Return<IReadOnlySet<string>>(FrozenSet<string>.Empty))
             .ObserveOn(RxSchedulers.MainThreadScheduler).Replay(1).RefCount();
         var attentionFilter = pending.CombineLatest(answering, (permissions, answers) =>
-            (Func<AgentRow, bool>)(row => SessionStatusDots.NeedsAttention(row) || permissions.Contains(row.Id) || answers.Contains(row.Id)));
+            (Func<AgentRow, bool>)(row => AgentAttention.NeedsAttention(row) || permissions.Contains(row.Id) || answers.Contains(row.Id)));
         _attention = directory.Rows.Connect()
             .Filter(attentionFilter)
             .QueryWhenChanged(rows => (rows.Count, Failed: rows.Items.Count(row => row.Status == "Failed")))
@@ -503,10 +502,6 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
                 foreach (var option in Harnesses) option.Count = counts.GetValueOrDefault(option.Vendor);
             })
             .DisposeWith(_disposables);
-        work.Subscribe(next => {
-            _work = next;
-            if (_grouping == RailGrouping.Status) _regroup.OnNext(Unit.Default);
-        }).DisposeWith(_disposables);
         // The groups, not the directory: a state filter that leaves nothing is an empty rail too.
         _isEmpty = Observable.FromEventPattern<NotifyCollectionChangedEventHandler, NotifyCollectionChangedEventArgs>(
                 handler => _groupsSource.CollectionChanged += handler, handler => _groupsSource.CollectionChanged -= handler)
@@ -648,24 +643,22 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         _ => true,
     };
 
-    string GroupKeyOf(AgentRow row) => GroupKey(row, _grouping, _time.LocalTimeZone, _work.GetValueOrDefault(row.Key));
+    string GroupKeyOf(AgentRow row) => GroupKey(row, _grouping, _time.LocalTimeZone);
 
-    internal static string GroupKey(AgentRow row, RailGrouping grouping, TimeZoneInfo zone, RunningWork work = default) => grouping switch {
+    internal static string GroupKey(AgentRow row, RailGrouping grouping, TimeZoneInfo zone) => grouping switch {
         RailGrouping.Repository => row.RepoGroupKey,
         // Invariant: a Buddhist or Hijri culture would write its own year into a key the label parses
         // back as Gregorian and the preferences persist.
         RailGrouping.Date => $"day:{LocalDay(row.LastActivityAt ?? row.CreatedAt, zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}",
-        RailGrouping.Status => $"status:{StatusBucket(row, work)}",
+        RailGrouping.Status => $"status:{StatusBucket(row)}",
         _ => "all",
     };
 
-    /// Waiting on you, Running, Failed, Ended: the order the status groups keep. A row whose chip
-    /// says Working is Running even when its parent turn is waiting, or the group contradicts the chip.
-    static int StatusBucket(AgentRow row, RunningWork work) {
+    /// Waiting on you, Running, Failed, Ended: the order the status groups keep.
+    static int StatusBucket(AgentRow row) {
         if (row.IsEndedSession) return 3;
         if (row.Status == "Failed") return 2;
-        if (SessionStatusDots.ForRow(row, pending: false, work: work).Kind == AgentStatusKind.Working) return 1;
-        return SessionStatusDots.NeedsAttention(row) ? 0 : 1;
+        return AgentAttention.NeedsAttention(row) ? 0 : 1;
     }
 
     string LabelFor(string key, RailGrouping grouping, IGroup<AgentRow, string, string>? group = null) => grouping switch {
@@ -733,7 +726,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     /// so only a live Idle or Working row's wait counts.
     internal static int AttentionRank(RailSessionViewModel row) => row.Status.Kind switch {
         AgentStatusKind.NeedsYou or AgentStatusKind.Answer => 0,
-        AgentStatusKind.Idle or AgentStatusKind.Working when SessionStatusDots.WaitsOnUser(row.Row) => 0,
+        AgentStatusKind.Idle or AgentStatusKind.Working when AgentAttention.WaitsOnUser(row.Row) => 0,
         AgentStatusKind.Failed or AgentStatusKind.DaemonDown or AgentStatusKind.Interrupted => 1,
         _ => 2,
     };

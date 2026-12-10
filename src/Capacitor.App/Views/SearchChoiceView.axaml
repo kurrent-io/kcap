@@ -106,5 +106,13 @@
             </RadioButton>
             <TextBlock Classes="detail" Text="{x:Static vm:SearchChoiceViewModel.ModelChangeDetail}" IsVisible="{Binding Reconfiguring}" />
         </StackPanel>
+        <RadioButton x:Name="SearchCohereOption" Classes="onboardingOption" AutomationProperties.Name="Search by meaning with Cohere"
+                     AutomationProperties.HelpText="{x:Static vm:SearchChoiceViewModel.CohereDetail}"
+                     IsChecked="{Binding UseCohere, Mode=TwoWay}" IsVisible="{Binding CohereEnabled}">
+            <StackPanel Spacing="3">
+                <TextBlock Text="Search by meaning with Cohere" TextWrapping="Wrap" />
+                <TextBlock Classes="detail" Text="{x:Static vm:SearchChoiceViewModel.CohereDetail}" />
+            </StackPanel>
+        </RadioButton>
     </StackPanel>
 </UserControl>

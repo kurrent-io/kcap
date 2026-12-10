@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.Core.Telemetry;
 using Microsoft.Extensions.Time.Testing;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
@@ -21,6 +22,20 @@ public class McpPassServerTests {
     const string SendingSession = "0f8fad5bd9cb469fa165708677289a3c";
 
     static McpPassServer Server(IPassesApi api, string url = Url) => new(api, url, TimeProvider.System, () => SendingSession);
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Telemetry_events_carry_logged_in(bool loggedIn) {
+        var sink      = new RecordingTelemetrySink();
+        var startup   = new TelemetryStartup("mcp", Url, "https://signup.example", Suppressed: false, Debug: false);
+        var telemetry = McpPassServer.StartTelemetry(startup, Config.Root, TimeProvider.System, loggedIn, () => sink);
+        TelemetryTestGuards.AssertEnabled("mcp-server", Config.Root, telemetry);
+
+        telemetry.Funnel.EditionOffered();
+
+        await Assert.That(sink.Events[^1].Properties["logged_in"]!.GetValue<bool>()).IsEqualTo(loggedIn);
+    }
 
     static string Request(int id, string method, JsonObject? parameters = null) {
         var request = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method };

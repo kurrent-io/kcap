@@ -70,7 +70,7 @@ public abstract class PendingCardViewModel : ReactiveObject, IDisposable {
         }
     } = true;
 
-    /// A steered session's terminal shows the same prompt, and whichever answers first decides it.
+    /// A steered session shows the same prompt itself, and whichever answers first decides it.
     public bool AlsoAtTerminal {
         get;
         private set {

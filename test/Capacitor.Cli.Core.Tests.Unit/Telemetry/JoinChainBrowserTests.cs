@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Auth;
 using Duende.IdentityModel.OidcClient.Browser;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
 
@@ -125,7 +126,7 @@ public class JoinChainBrowserTests {
 
         while (DateTimeOffset.UtcNow < deadline) {
             probe.Sink.Discard();
-            probe.Telemetry.Capture("cli_browser_e2e_probe", new JsonObject());
+            probe.Telemetry.Capture(new FirstRunEvent());
 
             if (probe.Events.Count > 0 && probe.Events[^1].Properties["web_device_id_capacitor"] is not null)
                 return probe.Events[^1].Properties;

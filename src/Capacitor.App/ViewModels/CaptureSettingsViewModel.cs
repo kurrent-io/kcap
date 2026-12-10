@@ -5,6 +5,7 @@ using Capacitor.App.Services;
 using Capacitor.App.ViewModels.Onboarding;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Setup;
+using Capacitor.Telemetry.Catalog;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
@@ -13,6 +14,7 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
     readonly SettingsProfileStore _store;
     readonly CancellationTokenSource _lifetime;
     readonly Func<CancellationToken, Task<VisibilityOptionsRead?>>? _visibilityOptions;
+    readonly DesktopUsage _usage;
     string _storedVisibility;
     // What the page last selected on its own; a selection differing from it is the user's unsaved choice.
     string? _shownVisibility;
@@ -32,8 +34,10 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
     readonly FrozenSet<string> _locked;
 
     public CaptureSettingsViewModel(SettingsProfileStore store, CancellationToken appLifetime = default,
-            bool isLocal = false, Func<CancellationToken, Task<VisibilityOptionsRead?>>? visibilityOptions = null) {
+            bool isLocal = false, Func<CancellationToken, Task<VisibilityOptionsRead?>>? visibilityOptions = null,
+            DesktopUsage? usage = null) {
         _store = store;
+        _usage = usage ?? DesktopUsage.Off;
         VisibilityVisible = !isLocal;
         _visibilityOptions = visibilityOptions;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(appLifetime);
@@ -224,6 +228,7 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
                 DefaultVisibility = visibility, AllowedRepos = allowedRepos, ExcludedRepos = excludedRepos,
                 AllowedPaths = allowedPaths, ExcludedPaths = excludedPaths,
             }, _lifetime.Token, keepVisibility, _locked);
+            Report(keepVisibility ? null : visibility, [allowedRepos, excludedRepos, allowedPaths, excludedPaths]);
             if (!keepVisibility) {
                 _storedVisibility = visibility;
                 _shownVisibility = visibility;
@@ -239,6 +244,14 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
             Console.Error.WriteLine($"kcap: could not save capture settings: {ex.Message}");
             Message = SettingsProfileStore.SaveFailureText(ex, "Could not save capture settings. Try again.");
         } finally { Busy = false; }
+    }
+
+    /// What a save changed, against the profile as it stood before it.
+    void Report(string? visibility, string[][] lists) {
+        if (visibility is not null && visibility != _storedVisibility)
+            _usage.SettingChanged(SettingId.DefaultVisibility, SettingValues.Visibility(visibility));
+        if (!lists[0].SequenceEqual(_savedLists[0]) || !lists[1].SequenceEqual(_savedLists[1])) _usage.SettingChanged(SettingId.CaptureRepos);
+        if (!lists[2].SequenceEqual(_savedLists[2]) || !lists[3].SequenceEqual(_savedLists[3])) _usage.SettingChanged(SettingId.CapturePaths);
     }
 
     // The forms the CLI's path normaliser expands: ~/ everywhere, and ~\ where that is the separator.

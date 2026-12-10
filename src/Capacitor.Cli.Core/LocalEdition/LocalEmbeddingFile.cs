@@ -12,6 +12,7 @@ namespace Capacitor.Cli.Core.LocalEdition;
 /// </summary>
 public static partial class LocalEmbeddingFile {
     const string OllamaProvider = "ollama";
+    const string CohereProvider = "cohere";
     const string NoProvider     = "none";
 
     const UnixFileMode OwnerOnly      = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
@@ -24,12 +25,14 @@ public static partial class LocalEmbeddingFile {
     // Compatibility constraint: CLIs that predate the built-in provider read any provider they do not know as no setting
     // and then overwrite it with Ollama, and their writer drops fields they do not know. Built-in is therefore recorded
     // as "provider": "none" (an explicit, non-pending decline to them) plus a "builtin" object only this reader
-    // understands, whose own "pending" stands in for the top-level flag those CLIs would act on.
+    // understands, whose own "pending" stands in for the top-level flag those CLIs would act on. Cohere goes under its own
+    // name: every CLI that knows the built-in provider keeps a provider it does not know as it is.
     public static LocalEmbeddingSetting? Read(LocalRoot root) {
         try {
             return JsonSerializer.Deserialize(File.ReadAllBytes(PathFor(root)), FileJsonContext.Default.Wire) switch {
                 { Provider: OllamaProvider, Model: { Length: > 0 } model } wire => LocalEmbeddingSetting.Ollama(model) with { Pending = wire.Pending },
                 { Provider: OllamaProvider }                                    => null,
+                { Provider: CohereProvider } wire                               => LocalEmbeddingSetting.Cohere with { Pending = wire.Pending },
                 { Provider: NoProvider, Builtin: { ModelSet: { Length: > 0 } set } builtin } => LocalEmbeddingSetting.Builtin(set) with { Pending = builtin.Pending },
                 { Provider: NoProvider } wire                                   => LocalEmbeddingSetting.Declined with { Pending = wire.Pending },
                 { Provider.Length: > 0 }                                         => LocalEmbeddingSetting.Unknown,
@@ -52,6 +55,7 @@ public static partial class LocalEmbeddingFile {
         var wire = setting.Provider switch {
             LocalEmbeddingProvider.Ollama  => new Wire { Provider = OllamaProvider, Model = setting.Model, Pending = setting.Pending },
             LocalEmbeddingProvider.Builtin => new Wire { Provider = NoProvider, Builtin = new() { ModelSet = setting.ModelSetId, Pending = setting.Pending } },
+            LocalEmbeddingProvider.Cohere  => new Wire { Provider = CohereProvider, Pending = setting.Pending },
             _                              => new Wire { Provider = NoProvider, Pending = setting.Pending },
         };
         var bytes = JsonSerializer.SerializeToUtf8Bytes(wire, FileJsonContext.Default.Wire);

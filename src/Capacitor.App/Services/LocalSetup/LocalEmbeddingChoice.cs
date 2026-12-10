@@ -2,7 +2,7 @@ using Capacitor.Cli.Core.LocalEdition;
 
 namespace Capacitor.App.Services.LocalSetup;
 
-/// What a setup run is told about search by meaning: an Ollama model, the built-in model, or keyword search only. The
+/// What a setup run is told about search by meaning: an Ollama model, the built-in model, Cohere, or keyword search only. The
 /// model fixes the width of the stored vectors, so a different one later means embedding everything again.
 public sealed record LocalEmbeddingChoice(string? Model) {
     public const string DefaultModel = "mxbai-embed-large";
@@ -12,6 +12,8 @@ public sealed record LocalEmbeddingChoice(string? Model) {
     public static readonly LocalEmbeddingChoice Default = new(DefaultModel);
 
     public static readonly LocalEmbeddingChoice Builtin = new((string?)null) { Provider = LocalEmbeddingProvider.Builtin };
+
+    public static readonly LocalEmbeddingChoice Cohere = new((string?)null) { Provider = LocalEmbeddingProvider.Cohere };
 
     /// Nobody chose, so the run passes no flag and setup decides: Ollama when it runs, else the built-in model when the
     /// stack offers it, else keyword search, recording nothing. <paramref name="expected"/> is what this side expects.
@@ -26,6 +28,7 @@ public sealed record LocalEmbeddingChoice(string? Model) {
     public string[] Args =>
         Unchosen ? []
       : Provider == LocalEmbeddingProvider.Builtin ? ["--builtin-embeddings"]
+      : Provider == LocalEmbeddingProvider.Cohere ? ["--cohere-embeddings"]
       : Model is { } model ? ["--embedding-model", model]
       : ["--no-embeddings"];
 }

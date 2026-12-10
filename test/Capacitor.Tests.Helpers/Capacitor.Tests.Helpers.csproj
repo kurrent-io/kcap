@@ -19,6 +19,7 @@
         <PackageReference Include="TUnit.Core" />
         <!-- AuthFixtures substitutes the façade's tenant picker. -->
         <PackageReference Include="NSubstitute" />
+        <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
         <PackageReference Include="WireMock.Net" />
         <!-- CursorStateDb and AntigravitySummaryDb write vendor stores. No provider and no native: each suite brings
              the engine its production code runs. -->

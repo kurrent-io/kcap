@@ -27,7 +27,7 @@ public sealed record AgentViewerAccess(
             HasRights: true);
     }
 
-    /// A terminal session the daemon steers: its terminal shows every prompt too.
+    /// A session the daemon steers: the session itself shows every prompt too.
     public bool AtTerminal { get; init; }
 
     /// The viewer's messages wait for the owner, and they may neither press keys, stop nor resize the agent.
@@ -47,7 +47,7 @@ public sealed record AgentViewerAccess(
         _ => "Your messages wait for the owner's approval",
     };
 
-    /// Only the steered session's terminal can answer the prompt: a question, or a permission no hook waits on kcap to
+    /// Only the steered session itself can answer the prompt: a question, or a permission no hook waits on kcap to
     /// answer. The server takes an answer to no other prompt of such a session.
     public bool WaitsAtTerminal(PendingPermissionRequest request) =>
         AtTerminal && (request.IsQuestion || !request.Answerable);

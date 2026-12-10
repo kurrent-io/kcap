@@ -329,7 +329,7 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
         ApplyChildEnv(psi.Environment, env, removeEnv);
         WindowsLaunchCommand.Apply(psi, BinaryProbe.FromEnvironment());
 
-        var process = Process.Start(psi)
+        var process = ChildProcessLauncher.Start(psi)
             ?? throw new InvalidOperationException($"Failed to start '{cliPath} {string.Join(' ', argv)}'.");
         var child = new AcpChildProcess(
             process, loggerFactory.CreateLogger<AcpChildProcess>(), time, config.DebugFrames, "codex");

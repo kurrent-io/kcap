@@ -394,7 +394,6 @@ record RepoSessionDto(
         RepoSessionOwnerDto?      Owner,
         string?                   Vendor,
         string                    Status,
-        string                    AccessLevel,
         bool                      Stale,
         DateTimeOffset            StartedAt,
         DateTimeOffset?           EndedAt,
@@ -1404,12 +1403,15 @@ public readonly record struct RespondToPermissionRequest(
 /// binds hub-method arguments by count, so a record keeps the arity fixed at 1 and lets the wire
 /// contract gain fields without breaking mixed-version servers. Mirrors the server-side record of
 /// the same name in Capacitor.Server; property names must stay in sync (snake_case on the wire).
+/// <see cref="RequestId"/> is this daemon's own id for the request, which a server names it by so both
+/// lanes carry one id. An older server ignores it and returns an id of its own.
 /// </summary>
 public readonly record struct HostedPermissionRequest(
         string       SessionId,
         string?      ToolName,
         JsonElement? ToolInput,
-        JsonElement? Suggestions
+        JsonElement? Suggestions,
+        string?      RequestId = null
     );
 
 /// <summary>
@@ -1430,6 +1432,7 @@ public readonly record struct PermissionResolution(
 /// <see cref="RequestedSchema"/> is an OPTIONAL trailing field mirroring the server-side
 /// <c>AcpInteractionRequest.RequestedSchema</c> exactly (same name, position, and nullability); the
 /// server's <c>record</c> and this <c>readonly record struct</c> must keep the same JSON shape.
+/// <see cref="RequestId"/> is this daemon's own id for the interaction, as on <see cref="HostedPermissionRequest"/>.
 /// </summary>
 public readonly record struct AcpInteractionRequest(
         string                 AgentId,
@@ -1446,7 +1449,8 @@ public readonly record struct AcpInteractionRequest(
         // clamped daemon-side) — trailing additive nullables so every pre-existing construction
         // site and JSON payload stays valid; null means "no bound advertised".
         int?                   MinSelections = null,
-        int?                   MaxSelections = null
+        int?                   MaxSelections = null,
+        string?                RequestId = null
     );
 
 /// <summary>

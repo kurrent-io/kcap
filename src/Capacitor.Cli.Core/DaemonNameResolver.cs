@@ -58,6 +58,12 @@ public static class DaemonNameResolver {
         if (!string.IsNullOrEmpty(profileName))
             return profileName;
 
+        return Default();
+    }
+
+    /// <summary>The name a daemon runs under when nothing names it: the OS username, else the machine
+    /// name, lowercased.</summary>
+    public static string Default() {
         var userName = Environment.UserName;
         if (!string.IsNullOrEmpty(userName)) return userName.ToLowerInvariant();
 

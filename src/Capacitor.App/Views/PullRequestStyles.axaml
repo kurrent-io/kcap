@@ -151,6 +151,68 @@
         <Setter Property="Padding" Value="12" />
         <Setter Property="Margin" Value="0,0,0,12" />
     </Style>
+    <!-- The unified pull request page's headings, jump links and disclosure toggles. -->
+    <Style Selector="TextBlock.readerHeading">
+        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeLarge}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        <Setter Property="Focusable" Value="True" />
+        <Setter Property="KeyboardNavigation.IsTabStop" Value="False" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+    <Style Selector="TextBlock.readerGroupHeading">
+        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeHeading}" />
+    </Style>
+    <Style Selector="TextBlock.readerHeading:focus-visible">
+        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+    </Style>
+    <Style Selector="Button.readerJump">
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="Padding" Value="8,4" />
+    </Style>
+    <Style Selector="ToggleButton.readerDisclosure">
+        <Setter Property="Padding" Value="8,3" />
+        <Setter Property="MinHeight" Value="26" />
+        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
+    </Style>
+    <Style Selector="ToggleButton.readerDisclosure /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.readerDisclosure:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.readerDisclosure:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapControlPressedBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.readerDisclosure:checked /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.readerDisclosure:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapTextBrush}" />
+        <Setter Property="BorderThickness" Value="2" />
+    </Style>
+    <!-- One section of the unified pull request page. Its last row needs no divider: the card's edge ends it. -->
+    <Style Selector="Border.prSection">
+        <Setter Property="Background" Value="{StaticResource KcapCardBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Padding" Value="16,14" />
+    </Style>
+    <Style Selector="Border.prSection ContentPresenter:nth-last-child(1) > Border.prRow:not(.thread)">
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0,12,0,0" />
+    </Style>
+    <Style Selector="Border.prSection ContentPresenter:nth-last-child(1) > Border.prDiscussion.thread">
+        <Setter Property="Margin" Value="0,6,0,0" />
+    </Style>
     <Style Selector="views|AppIcon.prExternal">
         <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />

@@ -370,7 +370,7 @@ public partial class ChatTabViewSmokeTests {
         var chat = new ChatTabViewModel("a1", AgentOrigin.Remote,
             Observable.Return(new ChatSessionInfo("Ended", "Ended", "gemini", null, null, null, true, "", "s1")), Observable.Return<string[]?>(null),
             new ViewModels.AcceptingChatPromptInput(), new NoAttachmentUploader(),
-            key => new RemoteTranscriptFeed(key, "gemini", access, events.Reader, lane, time, _ => { }, prefetch: 0),
+            key => new RemoteTranscriptFeed(key, "gemini", access, events.Reader, lane, time, _ => { }),
             new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time));
         var reading = new DesktopReadingResources(Application.Current!);
         var view = new ChatTabView { DataContext = chat };
@@ -430,7 +430,7 @@ public partial class ChatTabViewSmokeTests {
         var chat = new ChatTabViewModel("a1", AgentOrigin.Remote,
             Observable.Return(new ChatSessionInfo("Ended", "Ended", "gemini", null, null, null, true, "", "s1")), Observable.Return<string[]?>(null),
             new ViewModels.AcceptingChatPromptInput(), new NoAttachmentUploader(),
-            key => new RemoteTranscriptFeed(key, "gemini", access, events.Reader, lane, time, _ => { }, prefetch: 0),
+            key => new RemoteTranscriptFeed(key, "gemini", access, events.Reader, lane, time, _ => { }),
             new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time));
         var view = new ChatTabView { DataContext = chat };
         var window = new Window { Content = view, Width = 800, Height = 600 };
@@ -502,7 +502,7 @@ public partial class ChatTabViewSmokeTests {
         var chat = new ChatTabViewModel("a1", AgentOrigin.Remote,
             Observable.Return(new ChatSessionInfo("Ended", "Ended", "gemini", null, null, null, true, "", "s1")), Observable.Return<string[]?>(null),
             new ViewModels.AcceptingChatPromptInput(), new NoAttachmentUploader(),
-            key => new RemoteTranscriptFeed(key, "gemini", access, events.Reader, lane, time, _ => { }, cache: cache, prefetch: 0),
+            key => new RemoteTranscriptFeed(key, "gemini", access, events.Reader, lane, time, _ => { }, cache: cache),
             new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time));
         var view = new ChatTabView { DataContext = chat };
         var window = new Window { Content = view, Width = 800, Height = 600 };

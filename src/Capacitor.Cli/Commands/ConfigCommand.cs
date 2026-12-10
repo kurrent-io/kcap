@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Telemetry.Catalog;
 using Capacitor.Cli.Core;
 using ProfileConfigJsonContextIndented = Capacitor.Cli.Core.Config.ProfileConfigJsonContextIndented;
 
@@ -186,17 +187,29 @@ public sealed class ConfigCommand(
         var enabled = TryParseTelemetryToggle(value)
             ?? throw new ArgumentException($"Invalid value for telemetry: '{value}'. Must be on or off.");
 
-        TelemetryState.SetEnabled(enabled, config);
-
-        // Belt-and-braces, not the primary defence: Program.cs's pre-Initialize check (see
-        // Program.cs, right before the facade starts) already stops telemetry from ever
-        // activating for a plain `config set telemetry off`, so there is normally nothing left to
-        // discard by the time this runs. But KCAP_TELEMETRY=1 legitimately overrides a persisted
-        // "off" (finding: env outranks config), so Initialize can still have come up live despite
-        // the value being applied here — tear it down in that case too.
-        if (!enabled) telemetry.DiscardAndDisable();
+        // SwitchOff saves the opt-out itself, after stopping this process and before reporting the switch.
+        if (enabled) TelemetryState.SetEnabled(true, config);
+        else telemetry.SwitchOff(config, UsageDataVia.CliConfig);
 
         return true;
+    }
+
+    /// <summary>
+    /// Saves a <c>telemetry</c> toggle before the facade starts, where the facade must start under it: an off on a
+    /// device not yet sending, so this run mints no id, shows no notice and queues no <c>first_run</c>; an on that ends
+    /// a saved opt-out, so this run can report it. An off on a device already sending is left to
+    /// <see cref="TryApplyTelemetry"/>, which saves it and then reports it.
+    /// </summary>
+    /// <returns>Whether it ended a saved opt-out.</returns>
+    internal static bool PreApplyTelemetry(bool enabled, ConfigRoot config) {
+        var saved = TelemetryState.TryRead(config);
+        if (!enabled) {
+            var sending = saved is { Enabled: not false, NoticeShown: true } && TelemetryDeviceId.ReadPersisted(config) is not null;
+            if (!sending) TelemetryState.SetEnabled(false, config);
+            return false;
+        }
+
+        return saved is { Enabled: false } && TelemetryState.SetEnabled(true, config);
     }
 
     /// <summary>

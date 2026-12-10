@@ -57,11 +57,12 @@ public class MuseHostedAgentRuntimeFactoryTests {
             string?      prompt           = "do work",
             string[]?    allowlist        = null,
             string?      model            = null,
-            string?      resume           = null) => new(
+            string?      resume           = null,
+            ReviewLaunchInfo? review       = null) => new(
         AgentId: "agent-1", Vendor: "muse", SourceRepoPath: "/repo",
         Worktree: new WorktreeInfo(Path: "/abs/wt", Branch: "b", SourceRepo: "/repo"), Prompt: prompt,
         Model: model, Effort: null, Tools: null,
-        IsReview: isReview, IsReviewFlow: isReviewFlow, Review: null,
+        IsReview: isReview, IsReviewFlow: isReviewFlow, Review: review,
         Cols: 80, Rows: 24,
         ServerUrl: "http://kcap.test", DaemonBridgeUrl: null, CapacitorPath: kcap,
         McpAllowlist: allowlist, Work: work, DaemonId: "daemon-1", DaemonEpoch: "epoch-1",
@@ -160,7 +161,7 @@ public class MuseHostedAgentRuntimeFactoryTests {
         await Assert.That(factory.SupportsBorrowedReviewFlow).IsTrue();
         await Assert.That(factory.BorrowedReviewContainment).IsEqualTo("independent-snapshot");
         await Assert.That(factory.BorrowedReviewRequiresIndependentSnapshot).IsTrue();
-        await Assert.That(factory.SupportsPrReview).IsFalse();
+        await Assert.That(factory.SupportsPrReview).IsTrue();
         await Assert.That(factory.SupportsModelSelection).IsTrue();
         await Assert.That(await factory.ProbeModelsAsync(CancellationToken.None)).IsNull();
         await Assert.That(factory.CatalogFingerprintPaths).IsEquivalentTo(new[] {
@@ -181,6 +182,29 @@ public class MuseHostedAgentRuntimeFactoryTests {
 
         await Assert.That(models.Select(m => m.Value)).IsEquivalentTo(["muse-spark-1.3", "muse-spark-1.2"], CollectionOrdering.Matching);
         await Assert.That(factory.CatalogFingerprintPaths).Contains(file);
+    }
+
+    /// <summary>A PR review is an interactive launch the person answers, with kcap-review bound to its PR under a key
+    /// Muse does not refuse as a clash with the user's own kcap-review.</summary>
+    [Test]
+    public async Task Pr_review_asks_me_with_a_pr_bound_kcap_review() {
+        var rig = NewRig();
+
+        var start = await StartAsync(rig, Ctx(isReview: true, review: new ReviewLaunchInfo("acme", "widgets", 42)));
+        await using var _ = start.Runtime;
+
+        var session = Params(await rig.Host.WaitForWriteAsync("session/start"));
+        await Assert.That((string?)session["permissionProfile"]).IsEqualTo(":ask-me");
+        await Assert.That((string?)session["approvalMode"]).IsEqualTo("onRequest");
+
+        var servers = session["config"]!["mcpServers"]!.AsObject();
+        await Assert.That(servers.Select(s => s.Key)).IsEquivalentTo(["kcap_review"]);
+
+        var server = servers["kcap_review"]!;
+        await Assert.That((string?)server["command"]).IsEqualTo(kcap);
+        await Assert.That(string.Join(" ", server["args"]!.AsArray().Select(a => (string?)a)))
+            .IsEqualTo("mcp review --owner acme --repo widgets --pr 42");
+        await Assert.That((string?)server["mode"]).IsEqualTo("optional");
     }
 
     [Test]
@@ -549,16 +573,6 @@ public class MuseHostedAgentRuntimeFactoryTests {
         await start.Runtime.DisposeAsync().AsTask().WaitAsync(HangGuard);
 
         await Assert.That(rig.Relays.Count).IsEqualTo(2);
-    }
-
-    [Test]
-    public async Task Pr_review_is_refused() {
-        var rig = NewRig();
-
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => rig.Factory.StartAsync(Ctx(isReview: true), CancellationToken.None));
-
-        await Assert.That(ex!.Message).StartsWith("muse_pr_review_unsupported");
-        await Assert.That(rig.Spawned).IsEmpty();
     }
 
     [Test]

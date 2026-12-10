@@ -10,8 +10,9 @@ internal sealed record ChatTurnOutlineEntry(ChatTurnDestination? Destination, bo
     public string Title => Destination?.Title ?? "Load earlier history";
     public string Detail => Destination?.Detail ?? "";
 
-    /// A prompt's number, which the row shows beside its words; other destinations show none.
-    public string Number => Destination is { Row: UserTurnItem { IsUndelivered: false }, Number: > 0 } destination
+    /// A prompt's number, which the row shows beside its words; other destinations, and prompts while earlier
+    /// history is not loaded, show none.
+    public string Number => Destination is { Row: UserTurnItem { IsUndelivered: false }, Number: > 0, Numbered: true } destination
         ? destination.Number.ToString(CultureInfo.CurrentCulture) : "";
 
     /// A prompt's own words lead its row; any other destination is named by its kind first.

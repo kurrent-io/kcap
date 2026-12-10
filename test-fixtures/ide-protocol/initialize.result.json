@@ -6,7 +6,9 @@
     "cli_version": "1.2.3",
     "capabilities": [
       "sessions/1",
-      "context/1"
+      "context/1",
+      "agents/1",
+      "interrupts/1"
     ],
     "scope": "mine"
   }

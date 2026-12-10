@@ -17,12 +17,14 @@ internal sealed class ModAttachedAgentRuntime(ModAttachmentRecord attachment, Fu
     ModAttachmentRecord _attachment = attachment;
     long _lastBeat = time.GetTimestamp();
     int _handingOver;
-    bool? _idle;
+    int _idle = Unpolled;
     string? _turn;
     long? _interruptedAt;
     string? _interruptedTurn;
     bool _handedOut;
     string? _handedOutTurn;
+
+    const int Unpolled = -1, Busy = 0, Idle = 1;
 
     public ModAttachmentRecord Attachment { get { lock (_gate) return _attachment; } }
 
@@ -97,11 +99,10 @@ internal sealed class ModAttachedAgentRuntime(ModAttachmentRecord attachment, Fu
 
     public void Beat() => Volatile.Write(ref _lastBeat, time.GetTimestamp());
 
-    /// <summary>What the mod's poll said of its turn, and which one it runs; a mod too old to say names none. With none
-    /// running, a queued interrupt has nothing left to stop.</summary>
+    /// <summary>Which turn the mod's poll runs; a mod too old to say names none. With none running, a queued interrupt
+    /// has nothing left to stop.</summary>
     public void Polled(bool idle, string? turnId = null) {
         lock (_gate) {
-            _idle = idle;
             _turn = idle ? null : turnId;
             if (idle) _interruptedAt = null;
         }
@@ -110,7 +111,7 @@ internal sealed class ModAttachedAgentRuntime(ModAttachmentRecord attachment, Fu
     /// <summary>Queues an interrupt for the turn the mod's last poll ran; dropped, and false, when that poll ran none.</summary>
     public bool QueueInterrupt() {
         lock (_gate) {
-            if (_idle == true) return false;
+            if (AwaitingInput == true) return false;
 
             _interruptedAt   = time.GetTimestamp();
             _interruptedTurn = _turn;
@@ -148,6 +149,16 @@ internal sealed class ModAttachedAgentRuntime(ModAttachmentRecord attachment, Fu
     }
 
     public TimeSpan SilentFor => time.GetElapsedTime(Volatile.Read(ref _lastBeat));
+
+    /// <summary>Whether the session is between turns, as its mod last polled; null before its first poll.</summary>
+    public bool? AwaitingInput => Volatile.Read(ref _idle) switch { Idle => true, Busy => false, _ => null };
+
+    /// <returns>Whether the poll changed it.</returns>
+    public bool NotePolled(bool idle) {
+        var now = idle ? Idle : Busy;
+
+        return Interlocked.Exchange(ref _idle, now) != now;
+    }
 
     /// <summary>The oldest dispatch held on <paramref name="current"/>; any held from another connection is dropped
     /// first, since the server rejected it with that connection.</summary>

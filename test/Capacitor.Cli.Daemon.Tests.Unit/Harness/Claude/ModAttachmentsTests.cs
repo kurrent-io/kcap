@@ -1302,6 +1302,37 @@ public class ModAttachmentsTests {
             .IsEqualTo((agentId, "attached", "claude", (bool?)false, SessionIds.Canonical(Session)));
     }
 
+    /// <summary>The mod's poll says whether a turn runs, and the status row says so: unknown until the first poll, then
+    /// each change pushed to status subscribers once. A poll from a process the attachment is not, changes nothing.</summary>
+    [Test]
+    public async Task An_attached_agents_status_row_follows_its_mods_turn() {
+        var server   = new CaptureServerConnection();
+        var notifier = new DaemonStatusNotifier();
+        await using var attachments = new ModAttachments(
+            server, new ModAttachmentStore(StatePath, NullLogger.Instance), static () => true, _time, NullLogger.Instance, notifier, offered: true);
+        await using var orch = Orchestrator(server, attachments);
+        var agentId = await AttachAsync(attachments);
+        bool? Waiting() => orch.SnapshotAgentsForStatus().Single().AwaitingInput;
+
+        await Assert.That(Waiting()).IsNull();
+
+        var seen = notifier.Version;
+        await attachments.NextAsync(agentId, Key, idle: false, outstanding: null);
+        await attachments.NextAsync(agentId, Key, idle: false, outstanding: null);
+
+        await Assert.That(Waiting()).IsFalse();
+        await Assert.That(notifier.Version).IsEqualTo(seen + 1);
+
+        await attachments.NextAsync(agentId, OtherKey, idle: true, outstanding: null);
+
+        await Assert.That(Waiting()).IsFalse();
+
+        await IdleAsync(attachments, agentId);
+
+        await Assert.That(Waiting()).IsTrue();
+        await Assert.That(notifier.Version).IsEqualTo(seen + 2);
+    }
+
     static TaskCompletionSource Gate() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     static Task Within(Task task) => task.WaitAsync(TimeSpan.FromSeconds(10));

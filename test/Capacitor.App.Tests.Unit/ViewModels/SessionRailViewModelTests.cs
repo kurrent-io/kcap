@@ -156,7 +156,7 @@ public class SessionRailViewModelTests {
             await Assert.That(ReferenceEquals(command, session.OpenCommand)).IsTrue();
             await Assert.That(session.Primary).IsEqualTo("Updated");
             await Assert.That(session.Model).IsEqualTo("new model");
-            await Assert.That(session.Meta).EndsWith("2 subagents");
+            await Assert.That(session.RunningSubagentsTip).IsEqualTo("2 subagents running");
             await Assert.That(session.Status.Kind).IsEqualTo(AgentStatusKind.Working);
             await Assert.That(session.IsSelected).IsTrue();
             await Assert.That(session.PullRequestLabel).IsEqualTo("PR #42");
@@ -641,7 +641,7 @@ public class SessionRailViewModelTests {
 
     static AgentRow Server(string id, string status = "ended", DateTime? lastActivity = null, string? title = null, string? repoName = "kcap-cli") =>
         AgentRow.FromServer(new RepoSessionDto {
-            SessionId = id, Status = status, AccessLevel = "full", Vendor = "claude", Title = title ?? id,
+            SessionId = id, Status = status, Vendor = "claude", Title = title ?? id,
             Owner = new() { UserId = "me", DisplayName = "Alexey" },
             StartedAt = new DateTimeOffset((lastActivity ?? Noon).AddHours(-1)),
             LastActivityAt = new DateTimeOffset(lastActivity ?? Noon),
@@ -859,39 +859,14 @@ public class SessionRailViewModelTests {
         });
     }
 
-    /// The chip reads Working for a subagent the daemon has lost to a pause, so the group must say
-    /// Running too, and the row goes back once the subagent ends.
+    /// A parent waiting on input reads Idle while a subagent still runs, and the group agrees with it.
     [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task Status_grouping_follows_work_only_the_transcript_sees() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            using var directory = new FakeAgentDirectory();
-            using var sessions = new FakeServerSessionsService();
-            var work = new BehaviorSubject<IReadOnlyDictionary<string, RunningWork>>(FrozenDictionary<string, RunningWork>.Empty);
-            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { },
-                new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(Noon)),
-                agentsRunningWork: work, openServerSession: _ => { }, sessions: sessions);
-            directory.Rows.AddOrUpdate(Local("paused", awaiting: true));
-            rail.Grouping = RailGrouping.Status;
-            await Assert.That(Labels(rail)).IsEquivalentTo(["Waiting on you"], CollectionOrdering.Matching);
-
-            work.OnNext(new Dictionary<string, RunningWork> { ["local:paused"] = new(0, 1) });
-            await Assert.That(Labels(rail)).IsEquivalentTo(["Running"], CollectionOrdering.Matching);
-
-            work.OnNext(FrozenDictionary<string, RunningWork>.Empty);
-            await Assert.That(Labels(rail)).IsEquivalentTo(["Waiting on you"], CollectionOrdering.Matching);
-        });
-    }
-
-    /// The chip reads Working for a parent waiting on input with a subagent still running, so the
-    /// group must say Running too.
-    [Test]
-    public async Task Status_grouping_puts_a_waiting_parent_with_a_live_subagent_under_running() {
+    public async Task Status_grouping_keeps_a_waiting_parent_with_a_live_subagent_waiting_on_you() {
         var row = Local("parent", awaiting: true) with { LiveSubagents = 1 };
 
-        await Assert.That(SessionStatusDots.Label(row)).IsEqualTo("Working");
+        await Assert.That(SessionStatusDots.Label(row)).IsEqualTo("Idle");
         await Assert.That(SessionRailViewModel.GroupKey(row, RailGrouping.Status, TimeZoneInfo.Utc))
-            .IsEqualTo("status:1");
+            .IsEqualTo("status:0");
     }
 
     [Test]

@@ -1,124 +1,132 @@
-using System.Text.Json.Nodes;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Telemetry;
 
 /// <summary>
-/// The signup funnel: `kcap setup` -> sign-in -> "no tenant" -> workspace offer -> outcome ->
-/// setup success. Every event flushes eagerly via <see cref="CliTelemetry.CaptureNow"/> EXCEPT
-/// the provisioning/poll outcomes (<see cref="WorkspaceProvisioned"/>, <see cref="WorkspaceFailed"/>):
-/// abandonment happens before commitment, and the population this exists to measure abandons
-/// setup there and never runs kcap again, so a deferred event at that point is a lost event, not
-/// a delayed one.
-///
-/// The two outcome events are the exception: neither can be reached by walking away from a prompt,
-/// so both arrive at the process's normal exit flush. They use the batched
-/// <see cref="CliTelemetry.Capture"/> path instead — they don't need the eager flush, and eager
-/// flushing would block synchronously inside SpectreTenantProvisioner's interactive prompts and
-/// (for the poll outcomes) inside a Spectre live-display callback, neither of which tolerates
-/// blocking work without garbling what it is drawing.
-///
-/// <see cref="WorkspaceFailed"/> does NOT imply a preceding <see cref="WorkspaceRequested"/>: the
-/// flag-driven create rejects a bad or taken slug before asking the server for anything. Those
-/// carry the reason the check produced (<c>invalid</c>, <c>blocked</c>, <c>reserved</c>,
-/// <c>taken</c>, <c>unavailable</c>, <c>availability_unreachable</c>), so a funnel query can tell
-/// them from a failure that had a workspace on the way.
-///
-/// Names deliberately avoid `cli_setup_completed`, which the SERVER already emits — a second
-/// producer of that name would double-count across two different persons (the CLI user and
-/// whoever the server attributes the event to).
+/// The setup funnel of <c>kcap setup</c>, <c>kcap login</c> and the desktop wizard. Every event flushes at once,
+/// because the people it measures quit setup and never run kcap again, except the two outcomes inside workspace
+/// creation: they cannot be reached by walking away, and an eager flush would block inside Spectre prompts and
+/// live displays.
 /// </summary>
-public sealed class SetupFunnel(CliTelemetry telemetry) {
+public sealed class SetupFunnel(CliTelemetry telemetry, TimeProvider time) {
+    readonly object _gate = new();
+    long? _setupStartedAt;
+    long? _signinStartedAt;
+    SigninProvider _signinProvider;
+    long? _workspaceRequestedAt;
+
+    /// <summary>The desktop wizard opened.</summary>
+    public void Started() => Start(new SetupStartedEvent(null, null, null));
+
     public void Started(bool hasExistingProfile, bool serverUrlProvided, bool noPrompt) =>
-        Emit("cli_setup_started", new JsonObject {
-            ["has_existing_profile"] = hasExistingProfile,
-            ["server_url_provided"]  = serverUrlProvided,
-            ["no_prompt"]            = noPrompt,
-        });
+        Start(new SetupStartedEvent(hasExistingProfile, serverUrlProvided, noPrompt));
 
-    /// <summary>The edition choice came up, as the app wizard's first screen or in a bare interactive
-    /// <c>kcap setup</c>; the denominator for the edition branch.</summary>
-    public void EditionOffered() => Emit("cli_setup_edition_offered", new JsonObject());
+    public void StepViewed(SetupStep step, StepEntry entry, StepDirection direction) =>
+        telemetry.CaptureNow(new SetupStepViewedEvent(step, entry, direction));
 
-    /// <summary>
-    /// The funnel's first branch: <c>local</c>, <c>cloud</c> or <c>existing_workspace</c>. A run that
-    /// goes Back and picks again emits again, so a breakdown reads the last choice before each later step.
-    /// </summary>
-    public void EditionChosen(string edition) =>
-        Emit("cli_setup_edition_chosen", new JsonObject { ["edition"] = edition });
+    public void EditionOffered() => telemetry.CaptureNow(new SetupEditionOfferedEvent());
 
-    /// <summary>The app is about to spawn <c>kcap setup --local</c>; one per attempt, Try again included,
-    /// so an attempt whose spawn fails still counts.</summary>
-    public void LocalInstallStarted() => Emit("cli_setup_local_install_started", new JsonObject());
+    public void EditionChosen(SetupEditionChoice edition) => telemetry.CaptureNow(new SetupEditionChosenEvent(edition));
 
-    /// <summary>A run settled installed: <c>fresh</c>, <c>reused</c> or <c>recovered</c>.</summary>
-    public void LocalInstallCommitted(string plan) =>
-        Emit("cli_setup_local_install_committed", new JsonObject { ["plan"] = plan });
+    public void LocalInstallFinished(
+            EventResult result, LocalInstallPlan? plan, LocalInstallErrorKind? errorKind, bool locked, int attempt,
+            TimeSpan duration) =>
+        telemetry.CaptureNow(new SetupLocalInstallFinishedEvent(
+            result, plan, errorKind, locked, attempt, DurationBuckets.From(duration)));
 
-    /// <summary>A run settled failed, other than by the app quitting. <paramref name="code"/> is the CLI's
-    /// failure code, else <c>cli_missing</c>, <c>spawn_failed</c> or <c>no_failure_line</c>;
-    /// <paramref name="locked"/> means the wizard can no longer go back to the edition choice.</summary>
-    public void LocalInstallFailed(string code, bool locked) =>
-        Emit("cli_setup_local_install_failed", new JsonObject { ["code"] = code, ["locked"] = locked });
+    public void SigninStarted(SigninMode mode, SigninProvider provider) {
+        lock (_gate) {
+            _signinStartedAt = time.GetTimestamp();
+            _signinProvider  = provider;
+        }
+        telemetry.CaptureNow(new SetupSigninStartedEvent(mode, provider));
+    }
 
-    public void LocalInstallRetried() => Emit("cli_setup_local_install_retried", new JsonObject());
+    /// <summary>A sign-in has started and nothing has reported how it ended.</summary>
+    public bool SigninPending {
+        get {
+            lock (_gate) return _signinStartedAt is not null;
+        }
+    }
 
-    /// <summary>The desktop wizard put a page on screen; one per entry, Back included, so a drop-off reads
-    /// as the last page shown.</summary>
-    public void StepShown(string step) => Emit("cli_setup_step_shown", new JsonObject { ["step"] = step });
+    /// <summary>The provider of the sign-in still open, or null when none is.</summary>
+    public SigninProvider? OpenSigninProvider {
+        get {
+            lock (_gate) return _signinStartedAt is null ? null : _signinProvider;
+        }
+    }
 
-    /// <summary>The desktop wizard's daemon came up enabled, the first time it did in that run;
-    /// <paramref name="alreadyRunning"/> when it was enabled before the run and setup changed nothing.</summary>
-    public void DaemonEnabled(bool alreadyRunning) =>
-        Emit("cli_setup_daemon_enabled", new JsonObject { ["already_running"] = alreadyRunning });
+    /// <summary>Ends the open sign-in; only the first call after a start sends anything.</summary>
+    /// <param name="hasWorkspace">Null when sign-in worked but listing the account's workspaces failed.</param>
+    public void SigninFinished(EventResult result, SigninProvider provider, SigninErrorKind? errorKind, bool? hasWorkspace) {
+        if (Since(ref _signinStartedAt) is { } duration)
+            telemetry.CaptureNow(new SetupSigninFinishedEvent(result, provider, errorKind, hasWorkspace, duration));
+    }
 
-    /// <summary>The desktop wizard closed, on <paramref name="step"/>; <paramref name="finished"/> when it
-    /// closed from its last page.</summary>
-    public void WizardClosed(string step, bool finished) =>
-        Emit("cli_setup_wizard_closed", new JsonObject { ["step"] = step, ["finished"] = finished });
+    public void WorkspaceOffered() => telemetry.CaptureNow(new SetupWorkspaceOfferedEvent());
 
-    public void SigninOpened(string mode, string provider) =>
-        Emit("cli_setup_signin_opened", new JsonObject { ["mode"] = mode, ["provider"] = provider });
+    public void WorkspaceAnswered(WorkspaceChoice choice) {
+        if (choice == WorkspaceChoice.Create) lock (_gate) _workspaceRequestedAt = time.GetTimestamp();
+        telemetry.CaptureNow(new SetupWorkspaceAnsweredEvent(choice));
+    }
 
-    public void SigninCompleted(string provider) =>
-        Emit("cli_setup_signin_completed", new JsonObject { ["provider"] = provider });
+    /// <summary>Queued for the exit flush rather than sent at once; see the class summary.</summary>
+    public void WorkspaceFinished(EventResult result, WorkspaceErrorKind? errorKind) =>
+        telemetry.Capture(new SetupWorkspaceFinishedEvent(result, errorKind, Since(ref _workspaceRequestedAt)));
 
-    public void SigninFailed(string reason) =>
-        Emit("cli_setup_signin_failed", new JsonObject { ["reason"] = reason });
+    public void DaemonFinished(EventResult result, bool alreadyRunning, DaemonErrorKind? errorKind) =>
+        telemetry.CaptureNow(new SetupDaemonFinishedEvent(result, alreadyRunning, errorKind));
 
-    /// <summary>
-    /// The denominator for "reached signup": the user authenticated but has no tenant. The single
-    /// most important event in the feature.
-    /// </summary>
-    public void TenantNone(string provider) =>
-        Emit("cli_setup_tenant_none", new JsonObject { ["provider"] = provider });
-
-    public void WorkspaceOffered()   => Emit("cli_setup_workspace_offered", new JsonObject());
-    public void WorkspaceDeclined()  => Emit("cli_setup_workspace_declined", new JsonObject());
-    public void WorkspaceRequested() => Emit("cli_setup_workspace_requested", new JsonObject());
+    /// <summary>The run that <see cref="Started()"/> opened ended. Only the first call after a start sends anything.</summary>
+    /// <param name="agentsConfigured">A count, never vendor names.</param>
+    public void Finished(EventResult result, TelemetryEdition edition, SetupStep? step, int agentsConfigured) {
+        if (Close() is { } duration)
+            telemetry.CaptureNow(new SetupFinishedEvent(result, edition, step, agentsConfigured, duration));
+    }
 
     /// <summary>
-    /// Terminal event for the "I already have a workspace" branch: the user was offered a new
-    /// workspace and instead redirected setup at one they already have. Deliberately distinct
-    /// from <see cref="WorkspaceDeclined"/> — this is not abandonment, setup continues against a
-    /// different server (see <c>AuthResult.Retarget</c>) and may still
-    /// reach <see cref="Succeeded"/>. Fires before any commitment to THIS offer (no
-    /// <see cref="WorkspaceRequested"/> ever follows it), so it stays on the eager path.
+    /// The process is exiting with a run still open: an interrupt ends <c>kcap setup</c> through
+    /// <see cref="Environment.Exit"/>, which runs no <c>finally</c>. Queued for the exit flush that follows.
     /// </summary>
-    public void WorkspaceRedirected() => Emit("cli_setup_workspace_redirected", new JsonObject());
+    public void Interrupted(int exitCode) {
+        // A sign-in still open at a clean exit or an interrupt is one the user walked away from; any other exit failed it.
+        var walkedAway = exitCode is 0 or 130;
+        SigninProvider provider;
+        DurationBucket? signin;
+        lock (_gate) {
+            provider = _signinProvider;
+            signin   = Since(ref _signinStartedAt);
+        }
+        if (signin is { } waited)
+            telemetry.Capture(walkedAway
+                ? new SetupSigninFinishedEvent(EventResult.Cancelled, provider, null, null, waited)
+                : new SetupSigninFinishedEvent(EventResult.Error, provider, SigninErrorKind.Failed, null, waited));
 
-    public void WorkspaceProvisioned() => EmitDeferred("cli_setup_workspace_provisioned", new JsonObject());
+        if (Close() is { } duration)
+            telemetry.Capture(new SetupFinishedEvent(
+                exitCode == 130 ? EventResult.Cancelled : EventResult.Error, null, null, 0, duration));
+    }
 
-    public void WorkspaceFailed(string reason) =>
-        EmitDeferred("cli_setup_workspace_failed", new JsonObject { ["reason"] = reason });
+    void Start(SetupStartedEvent e) {
+        lock (_gate) _setupStartedAt = time.GetTimestamp();
+        telemetry.CaptureNow(e);
+    }
 
-    /// <param name="agentsConfigured">
-    /// A count, not vendor names — how many coding-agent integrations were installed, not which
-    /// ones. Keeping vendor identity out of this event avoids a growing set of per-vendor
-    /// properties every time a new agent is supported.
-    /// </param>
-    public void Succeeded(int agentsConfigured) =>
-        Emit("cli_setup_succeeded", new JsonObject { ["agents_configured"] = agentsConfigured });
+    DurationBucket? Close() {
+        lock (_gate) {
+            if (_setupStartedAt is not { } started) return null;
 
-    void Emit(string name, JsonObject props)         => telemetry.CaptureNow(name, props);
-    void EmitDeferred(string name, JsonObject props) => telemetry.Capture(name, props);
+            _setupStartedAt = null;
+            return DurationBuckets.From(time.GetElapsedTime(started));
+        }
+    }
+
+    DurationBucket? Since(ref long? startedAt) {
+        lock (_gate) {
+            if (startedAt is not { } started) return null;
+
+            startedAt = null;
+            return DurationBuckets.From(time.GetElapsedTime(started));
+        }
+    }
 }

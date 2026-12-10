@@ -6,7 +6,7 @@ public class AgentRowTests {
     static RepoSessionDto Listed(
             string id = "s1", string status = "ended", string? repoOwner = "kurrent-io", string? repoName = "kcap-cli",
             string? cwd = "/Users/alexey/dev/kcap-cli", bool stale = false) => new() {
-        SessionId = id, Status = status, AccessLevel = "full", Vendor = "claude", Title = "Desktop app RAM growth",
+        SessionId = id, Status = status, Vendor = "claude", Title = "Desktop app RAM growth",
         Owner = new() { UserId = "user_01", Username = "alexey", DisplayName = "Alexey Zimarev", AvatarUrl = "https://avatars.example/user_01" },
         StartedAt = new DateTimeOffset(2026, 10, 22, 13, 4, 24, TimeSpan.Zero),
         EndedAt = status == "ended" ? new DateTimeOffset(2026, 10, 22, 16, 56, 41, TimeSpan.Zero) : null,

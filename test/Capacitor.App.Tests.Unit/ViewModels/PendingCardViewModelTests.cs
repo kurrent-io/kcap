@@ -88,8 +88,8 @@ public class PendingCardViewModelTests {
     };
 
     /// A steered session's card offers answers where a hook waits on kcap's: anything this machine's daemon holds, and a
-    /// permission the server pushes live or marks. It says the terminal shows the prompt too. A question, and a permission
-    /// the session only recorded, wait at the terminal. Another agent's card says nothing of a terminal.
+    /// permission the server pushes live or marks. It says the session shows the prompt too. A question, and a permission
+    /// the session only recorded, wait in the session. Another agent's card says neither.
     [Test]
     [Arguments(Prompt.HeldHere, true)]
     [Arguments(Prompt.LivePermission, true)]
@@ -101,7 +101,7 @@ public class PendingCardViewModelTests {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             using var permissions = new FakePermissionService();
             var entry = Entry(prompt);
-            var waiting = entry.IsQuestion ? "Waiting for an answer at the terminal" : "Waiting for approval at the terminal";
+            var waiting = entry.IsQuestion ? "Waiting for an answer in the session" : "Waiting for approval in the session";
             foreach (var attached in new[] { true, false }) {
                 var access = Observable.Return(AgentViewerAccess.Unrestricted with { AtTerminal = attached });
                 using PendingCardViewModel card = entry.IsQuestion

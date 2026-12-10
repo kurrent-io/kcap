@@ -11,6 +11,7 @@ using Capacitor.Cli.Recording.PrDetection;
 using Capacitor.Cli.Recording;
 using Capacitor.Cli.Workspace;
 using Capacitor.Cli.Core.Workspace;
+using Capacitor.Models.Transcripts.Harness.Pi;
 
 namespace Capacitor.Cli.Commands.Harness;
 
@@ -260,10 +261,7 @@ sealed class PiHookCommand(
         if (headerUuid is { Length: > 0 } h && Guid.TryParse(h, out _))
             return h.Replace("-", "");
 
-        var stem      = Path.GetFileNameWithoutExtension(file);
-        var candidate = stem.Contains('_') ? stem[(stem.LastIndexOf('_') + 1)..] : stem;
-
-        return Guid.TryParse(candidate, out _) ? candidate.Replace("-", "") : null;
+        return PiSessionFile.SessionIdOf(file);
     }
 
     static async Task<PiHeader?> TryReadHeaderAsync(string path) {
@@ -353,7 +351,7 @@ sealed class PiHookCommand(
             return await new SessionStartMemoryOrchestrator(store, provider, clock.Time).GetFragmentAsync(
                 LifecycleFor(file, reason),
                 new SessionStartMemoryContextRequest(Url, scopeRoot, disabled, budget, CancellationToken.None,
-                    GuidelinesDisabled: guidelinesDisabled, Vendor: HarnessId.Pi.VendorId, WakeUpsWanted: hosted.IsHosted, FlowsDisabled: flowsDisabled));
+                    GuidelinesDisabled: guidelinesDisabled, Vendor: HarnessId.Pi.VendorId, WakeUpsWanted: audience.GetsWakeUps, FlowsDisabled: flowsDisabled));
         } catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException) {
             return null;
         }

@@ -105,8 +105,12 @@ internal sealed partial class LocalPermissionBridge(
     /// Assigned by the orchestrator like <see cref="AttributeHandler"/>: receives the attributed
     /// agent id and whether a PTY vendor's hook just reported its turn ended (true) or a new one
     /// began (false). Null = relays are acknowledged and dropped.
-    /// <summary>The attributed agent, the verdict, and whether a child's hook gave it rather than the agent's own.</summary>
-    internal Action<string, bool, bool>? InputWaitHandler { get; set; }
+    internal Action<string, bool>? InputWaitHandler { get; set; }
+
+    /// Assigned by the orchestrator like <see cref="AttributeHandler"/>: receives the attributed
+    /// agent id when a subagent's hook, which names the subagent, reports a tool call or prompt.
+    /// Null = relays are acknowledged and dropped.
+    internal Action<string>? SubagentWorkHandler { get; set; }
 
     /// Assigned by the orchestrator like <see cref="AttributeHandler"/>: receives the attributed
     /// agent id when its hook reports the session started. Null = relays are acknowledged and dropped.
@@ -964,7 +968,7 @@ internal sealed partial class LocalPermissionBridge(
             string serverRequestId;
             try {
                 serverRequestId = await server.BeginPermissionRequestAsync(
-                    pending.SessionId, toolName, toolInput, suggestions, cts.Token, () => settlement.IsCompleted);
+                    pending.SessionId, toolName, toolInput, suggestions, cts.Token, () => settlement.IsCompleted, pending.RequestId);
             } catch (OperationCanceledException) {
                 return; // shutdown, or the settlement woke the readiness wait: no server request exists
             } catch (PermissionRequestAbandonedException) {
@@ -1232,8 +1236,14 @@ internal sealed partial class LocalPermissionBridge(
             return;
         }
 
+        // A Codex child's hooks name it in subagent_id. They are no turn of the agent's: a background child must not make a
+        // waiting agent read busy, and its stop is not the agent's turn end.
+        var child      = Str(node, "subagent_id") is { Length: > 0 };
         var attributed = AttributeHandler?.Invoke(new PermissionAttribution(Str(node, "agent_id"), sessionId, Str(node, "cwd")));
-        if (attributed is { } agent) InputWaitHandler?.Invoke(agent.AgentId, waiting.Value, Str(node, "subagent_id") is { Length: > 0 });
+        if (attributed is { } agent) {
+            if (!child) InputWaitHandler?.Invoke(agent.AgentId, waiting.Value);
+            else if (!waiting.Value) SubagentWorkHandler?.Invoke(agent.AgentId);
+        }
 
         Close(context, 204);
     }

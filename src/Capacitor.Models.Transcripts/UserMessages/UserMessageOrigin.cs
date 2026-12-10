@@ -1,5 +1,6 @@
 using Capacitor.Models.Transcripts.Harness.Claude;
 using Capacitor.Models.Transcripts.Harness.Codex;
+using Capacitor.Models.Transcripts.Harness.Pi;
 using Google.Protobuf.WellKnownTypes;
 using Kurrent.Agent.Schema.Events;
 
@@ -26,12 +27,17 @@ public sealed record UserMessageOrigin {
     /// Codex's content item kinds (0.155+). A part whose kind is not `user.*` is Codex's own context.
     public IReadOnlyList<string>? ContentItemKinds { get; init; }
 
-    /// The Claude Code fields stored on the message's `claude_code` extension and the content item kinds on
-    /// its `codex` one, or null when it carries neither.
+    /// Pi's `customType`: a message a Pi extension sent, which Pi hands the model on the user channel.
+    public string? PiCustomType { get; init; }
+
+    /// The Claude Code fields stored on the message's `claude_code` extension, the content item kinds on its
+    /// `codex` one and the custom type on its `pi` one, or null when it carries none of them.
     public static UserMessageOrigin? Of(UserMessageReceived message) {
-        var kinds = ContentItemKindsOf(message);
-        var slug  = SchemaExtensions.Slug(message, ClaudeCodeExtension.Slug);
-        if (slug is null) return kinds is null ? null : new UserMessageOrigin { ContentItemKinds = kinds };
+        var kinds  = ContentItemKindsOf(message);
+        var custom = SchemaExtensions.Text(SchemaExtensions.Slug(message, PiExtension.Slug), PiExtension.CustomType);
+        var slug   = SchemaExtensions.Slug(message, ClaudeCodeExtension.Slug);
+        if (slug is null)
+            return kinds is null && custom is null ? null : new UserMessageOrigin { ContentItemKinds = kinds, PiCustomType = custom };
 
         return new UserMessageOrigin {
             IsMeta           = SchemaExtensions.Flag(slug, ClaudeCodeExtension.IsMeta),
@@ -40,6 +46,7 @@ public sealed record UserMessageOrigin {
             IsCompactSummary = SchemaExtensions.Flag(slug, ClaudeCodeExtension.IsCompactSummary),
             LocalCommand     = SchemaExtensions.Text(slug, ClaudeCodeExtension.LocalCommand),
             ContentItemKinds = kinds,
+            PiCustomType     = custom,
         };
     }
 

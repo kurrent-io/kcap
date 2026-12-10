@@ -118,8 +118,6 @@ internal sealed partial class ClaudeLauncher(
 
             args.Add("--mcp-config");
             args.Add(launch.McpConfigPath!);
-            args.Add("--system-prompt");
-            args.Add(launch.SystemPrompt);
             args.Add("--permission-mode");
             args.Add(ClaudePermissionModes.Auto);
             args.Add("--allowedTools");
@@ -131,6 +129,11 @@ internal sealed partial class ClaudeLauncher(
             if (!string.IsNullOrEmpty(ctx.Model) && !string.Equals(ctx.Model, "default", StringComparison.OrdinalIgnoreCase)) {
                 args.Add("--model");
                 args.Add(ctx.Model);
+            }
+
+            if (!string.IsNullOrEmpty(ctx.Prompt)) {
+                args.Add("--");
+                args.Add(ctx.Prompt);
             }
         } else {
             // Review-flow reviewers (LaunchKind.ReviewFlow) run unattended in auto mode, with only
@@ -472,14 +475,14 @@ internal sealed partial class ClaudeLauncher(
                 WriteJsonAtomic(claudeJsonPath, root);
             }
 
-            // MCP server approval (the "New MCP server found in .mcp.json" dialog)
-            // is stored per-project in {worktree}/.claude/settings.local.json, NOT in
-            // .claude.json. Claude requires BOTH fields: the blanket flag AND each
-            // server listed by name (the blanket flag alone still shows a per-server
-            // discovery prompt on first encounter).
+            // Claude asks about every .mcp.json server not approved or rejected by name, in this
+            // per-worktree settings file. Its own .mcp.json holds what WriteMcpConfig copied in, so it is
+            // approved; Claude also reads every .mcp.json above its cwd up to the filesystem root (the
+            // source repository's and beyond), which a hosted agent must not run.
             var serverNames = ReadMcpJsonServerNames(worktreePath);
+            var rejected    = AncestorMcpJsonServerNames(worktreePath).Except(serverNames).ToList();
 
-            if (serverNames.Count == 0) return;
+            if (serverNames.Count == 0 && rejected.Count == 0) return;
 
             var settingsDir  = Path.Combine(worktreePath, ".claude");
             var settingsPath = Path.Combine(settingsDir, "settings.local.json");
@@ -489,40 +492,60 @@ internal sealed partial class ClaudeLauncher(
             var settings = LoadJsonObject(settingsPath);
             var sDirty   = false;
 
-            var allEnabled = settings["enableAllProjectMcpServers"] is JsonValue ev
-             && ev.TryGetValue<bool>(out var eb)
-             && eb;
+            if (serverNames.Count > 0) {
+                var allEnabled = settings["enableAllProjectMcpServers"] is JsonValue ev
+                 && ev.TryGetValue<bool>(out var eb)
+                 && eb;
 
-            if (!allEnabled) {
-                settings["enableAllProjectMcpServers"] = true;
-                sDirty                                 = true;
-            }
-
-            var known = new HashSet<string>();
-
-            if (settings["enabledMcpjsonServers"] is JsonArray arr) {
-                foreach (var item in arr) {
-                    if (item is JsonValue jv && jv.TryGetValue<string>(out var s)) {
-                        known.Add(s);
-                    }
+                if (!allEnabled) {
+                    settings["enableAllProjectMcpServers"] = true;
+                    sDirty                                 = true;
                 }
             }
 
-            var before = known.Count;
-            known.UnionWith(serverNames);
-
-            if (known.Count > before) {
-                // Rebuild the array via JSON parsing to avoid AOT issues with
-                // JsonArray.Add(string) / JsonValue.Create<string>.
-                var json = "[" + string.Join(",", known.Select(n => $"\"{JsonEncodedText.Encode(n)}\"")) + "]";
-                settings["enabledMcpjsonServers"] = JsonNode.Parse(json);
-                sDirty                            = true;
-            }
+            sDirty |= AddServerNames(settings, "enabledMcpjsonServers", serverNames);
+            sDirty |= AddServerNames(settings, "disabledMcpjsonServers", rejected);
 
             if (sDirty) {
                 WriteJsonAtomic(settingsPath, settings);
             }
         }
+    }
+
+    /// <summary>Adds <paramref name="names"/> to the string array <paramref name="key"/>; true when it grew.</summary>
+    static bool AddServerNames(JsonObject settings, string key, IEnumerable<string> names) {
+        var known = new HashSet<string>();
+
+        if (settings[key] is JsonArray arr) {
+            foreach (var item in arr) {
+                if (item is JsonValue jv && jv.TryGetValue<string>(out var s)) {
+                    known.Add(s);
+                }
+            }
+        }
+
+        var before = known.Count;
+        known.UnionWith(names);
+
+        if (known.Count == before) return false;
+
+        // Parsed rather than built: JsonArray.Add(string) / JsonValue.Create<string> need dynamic code under AOT.
+        settings[key] = JsonNode.Parse("[" + string.Join(",", known.Select(n => $"\"{JsonEncodedText.Encode(n)}\"")) + "]");
+
+        return true;
+    }
+
+    /// <summary>Servers declared by the <c>.mcp.json</c> in every directory above the worktree, up to and
+    /// including the filesystem root: Claude's lookup does not stop at the repository root.</summary>
+    static List<string> AncestorMcpJsonServerNames(string worktreePath) {
+        List<string> names = [];
+
+        for (var dir = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(worktreePath)));
+             dir is not null;
+             dir = Path.GetDirectoryName(dir))
+            names.AddRange(ReadMcpJsonServerNames(dir));
+
+        return names;
     }
 
     /// <summary>
@@ -605,8 +628,8 @@ internal sealed partial class ClaudeLauncher(
         }
     }
 
-    static List<string> ReadMcpJsonServerNames(string worktreePath) {
-        var mcpJsonPath = Path.Combine(worktreePath, ".mcp.json");
+    static List<string> ReadMcpJsonServerNames(string directory) {
+        var mcpJsonPath = Path.Combine(directory, ".mcp.json");
 
         if (!File.Exists(mcpJsonPath)) return [];
 

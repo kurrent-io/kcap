@@ -6,6 +6,7 @@ using System.Reactive.Disposables.Fluent;
 using System.Reactive.Linq;
 using Capacitor.App.Services.LocalSetup;
 using Capacitor.Cli.Core.LocalEdition;
+using Capacitor.Cli.Core.Setup.Intelligence;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
@@ -33,12 +34,14 @@ public sealed class LocalSearchViewModel : ReactiveObject, IDisposable {
     readonly Func<CancellationToken, Task<LocalEmbeddingModelManifest?>> _builtinOffer;
     readonly Func<Task> _reconnect;
     readonly Func<CancellationToken, Task<EmbeddingHealthAnswer?>>? _readHealth;
+    readonly Func<CancellationToken, Task<string?>>? _readIntelligenceVendor;
     readonly CancellationToken _shutdown;
     readonly IScheduler _readScheduler;
     readonly CompositeDisposable _disposables = new();
     readonly SerialDisposable _read = new();
     readonly SerialDisposable _offer = new();
     readonly SerialDisposable _health = new();
+    readonly SerialDisposable _vendor = new();
     LocalEmbeddingSetting? _current;
     // The setting the last run started from, which a run that records nothing leaves as it was.
     LocalEmbeddingSetting? _beforeRun;
@@ -58,12 +61,15 @@ public sealed class LocalSearchViewModel : ReactiveObject, IDisposable {
     /// <param name="builtinModelReady">Validates installed model files off the UI thread. Pending or failed setup still needs a retry.</param>
     /// <param name="readHealth">The server's own embeddings report, asked again on every reconnect and whenever the
     /// search controls are shown; null leaves the state of its session vectors unknown.</param>
+    /// <param name="readIntelligenceVendor">The vendor the server's background intelligence runs on, or null for none; Cohere
+    /// is offered only when it is Cohere. Asked whenever the built-in offer is.</param>
     public LocalSearchViewModel(
             Func<LocalEmbeddingSetting?> readSetting, Func<CancellationToken, Task<LocalEmbeddingModelManifest?>> builtinOffer,
             IObservable<ServerLaneStatus> status, LocalSearchController search,
             LocalUpgradeController upgrade, Func<Task> reconnect, CancellationToken shutdown, IScheduler? readScheduler = null,
             IObservable<Action?>? openSettings = null, Func<bool>? builtinModelReady = null,
-            Func<CancellationToken, Task<EmbeddingHealthAnswer?>>? readHealth = null) {
+            Func<CancellationToken, Task<EmbeddingHealthAnswer?>>? readHealth = null,
+            Func<CancellationToken, Task<string?>>? readIntelligenceVendor = null) {
         _search        = search;
         _upgrade       = upgrade;
         _readSetting   = readSetting;
@@ -71,11 +77,13 @@ public sealed class LocalSearchViewModel : ReactiveObject, IDisposable {
         _builtinOffer  = builtinOffer;
         _reconnect     = reconnect;
         _readHealth    = readHealth;
+        _readIntelligenceVendor = readIntelligenceVendor;
         _shutdown      = shutdown;
         _readScheduler = readScheduler ?? RxSchedulers.TaskpoolScheduler;
         _read.DisposeWith(_disposables);
         _offer.DisposeWith(_disposables);
         _health.DisposeWith(_disposables);
+        _vendor.DisposeWith(_disposables);
 
         Choice = new SearchChoiceViewModel { Reconfiguring = true };
         ReadSetting();
@@ -139,6 +147,7 @@ public sealed class LocalSearchViewModel : ReactiveObject, IDisposable {
         : _current switch {
             { Model: { } model }                         => $"Searches by meaning with {model}.",
             { Provider: LocalEmbeddingProvider.Builtin } => "Searches by meaning with the built-in model.",
+            { Provider: LocalEmbeddingProvider.Cohere }  => "Searches by meaning with Cohere.",
             _                                            => "Searches by keyword unless the server's own settings choose a model.",
         };
 
@@ -154,7 +163,7 @@ public sealed class LocalSearchViewModel : ReactiveObject, IDisposable {
     public string? ReembedNote => RunDescribesSetting ? Embeddings.ReembedNote : null;
 
     internal bool SettingApplied => _loaded && !Running && !_upgrade.Running && !BuiltinNeedsRetry
-        && _current is { Pending: false, Provider: LocalEmbeddingProvider.None or LocalEmbeddingProvider.Ollama or LocalEmbeddingProvider.Builtin };
+        && _current is { Pending: false, Provider: LocalEmbeddingProvider.None or LocalEmbeddingProvider.Ollama or LocalEmbeddingProvider.Builtin or LocalEmbeddingProvider.Cohere };
 
     public string? FailureText => !Running && _search.Outcome is LocalInstallOutcome.Failed failed
         ? failed.Affordance == LocalInstallAffordance.Busy ? BusyText : LocalFailureText.For(failed.Code, "Could not finish setting up search. Try again.")
@@ -182,11 +191,12 @@ public sealed class LocalSearchViewModel : ReactiveObject, IDisposable {
     /// Without a profile, the support menu offers the search controls directly.
     public bool ShowsInlineSettings => StateText is not null && !_canOpenSettings;
 
-    bool CurrentByMeaning => _current is { Model: not null } or { Provider: LocalEmbeddingProvider.Builtin };
+    bool CurrentByMeaning => _current is { Model: not null } or { Provider: LocalEmbeddingProvider.Builtin or LocalEmbeddingProvider.Cohere };
 
     // A setup run from a terminal can change the setting after this app's last run, which then no longer describes it.
     bool RunDescribesSetting => Running || _settling || Embeddings switch {
         { Configured: true, Builtin: true } => _current is { Provider: LocalEmbeddingProvider.Builtin },
+        { Configured: true, Cohere: true }  => _current is { Provider: LocalEmbeddingProvider.Cohere },
         { ConfiguredModel: { } model }      => _current is { Provider: LocalEmbeddingProvider.Ollama } && _current.Model == model,
         { SkipCode: "declined" }            => _current is null or { Provider: LocalEmbeddingProvider.None },
         _                                   => _current?.Provider == _beforeRun?.Provider && _current?.Model == _beforeRun?.Model,
@@ -196,6 +206,7 @@ public sealed class LocalSearchViewModel : ReactiveObject, IDisposable {
 
     bool Differs(LocalEmbeddingChoice choice) => choice.Provider switch {
         LocalEmbeddingProvider.Builtin => _current?.Provider != LocalEmbeddingProvider.Builtin,
+        LocalEmbeddingProvider.Cohere  => _current?.Provider != LocalEmbeddingProvider.Cohere,
         LocalEmbeddingProvider.Ollama  => _current?.Model != choice.Model,
         _                              => CurrentByMeaning,
     };
@@ -251,13 +262,23 @@ public sealed class LocalSearchViewModel : ReactiveObject, IDisposable {
             }, ex => Console.Error.WriteLine($"kcap app: reading the local search setting failed: {ex.Message}"));
     }
 
-    void LookUpOffer() =>
+    void LookUpOffer() {
         _offer.Disposable = Observable.FromAsync(_builtinOffer)
             .ObserveOn(RxSchedulers.MainThreadScheduler)
             .Subscribe(Choice.OfferBuiltin, ex => {
                 Console.Error.WriteLine($"kcap app: looking up the built-in search model failed: {ex.Message}");
                 Choice.OfferBuiltin(null);
             });
+
+        if (_readIntelligenceVendor is not { } read) return;
+
+        _vendor.Disposable = Observable.FromAsync(read)
+            .ObserveOn(RxSchedulers.MainThreadScheduler)
+            .Subscribe(vendor => Choice.OfferCohere(vendor == IntelligenceVendor.Cohere.Id), ex => {
+                Console.Error.WriteLine($"kcap app: reading the local server's background intelligence failed: {ex.Message}");
+                Choice.OfferCohere(false);
+            });
+    }
 
     /// <summary>The search controls are on screen: the built-in offer is looked up and the server's report asked again.</summary>
     public void Shown() {

@@ -17,7 +17,7 @@ public class EditionStepViewModelTests {
 
     TelemetryProbe Probe() => TelemetryProbe.Live("setup", Config.Root);
 
-    static string Edition(TelemetryEvent e) => e.Properties["edition"]!.GetValue<string>();
+    static string Edition(TelemetryEvent e) => e.Properties["edition_choice"]!.GetValue<string>();
 
     [Test]
     [NotInParallel("AvaloniaSession")]
@@ -40,8 +40,10 @@ public class EditionStepViewModelTests {
 
         await Assert.That(current).IsEqualTo(WizardStepId.SignIn);
         await Assert.That(probe.Names).IsEquivalentTo(
-            ["cli_setup_edition_offered", "cli_setup_edition_chosen"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(Edition(probe.Only("cli_setup_edition_chosen"))).IsEqualTo(wire);
+            ["setup_edition_offered", "setup_edition_chosen"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(Edition(probe.Only("setup_edition_chosen"))).IsEqualTo(wire);
+        // The server's edition still goes out beside the choice.
+        await Assert.That(probe.Only("setup_edition_chosen").Properties["edition"]!.GetValue<string>()).IsEqualTo("none");
     }
 
     [Test]
@@ -63,7 +65,7 @@ public class EditionStepViewModelTests {
         });
 
         await Assert.That(current).IsEqualTo(WizardStepId.Install);
-        await Assert.That(Edition(probe.Only("cli_setup_edition_chosen"))).IsEqualTo("local");
+        await Assert.That(Edition(probe.Only("setup_edition_chosen"))).IsEqualTo("local");
     }
 
     [Test]
@@ -128,8 +130,8 @@ public class EditionStepViewModelTests {
         });
 
         await Assert.That(current).IsEqualTo(WizardStepId.SignIn);
-        await Assert.That(probe.Captured("cli_setup_edition_offered").Count).IsEqualTo(1);
-        await Assert.That(probe.Captured("cli_setup_edition_chosen").Select(Edition).ToList())
+        await Assert.That(probe.Captured("setup_edition_offered").Count).IsEqualTo(1);
+        await Assert.That(probe.Captured("setup_edition_chosen").Select(Edition).ToList())
             .IsEquivalentTo(["cloud", "existing_workspace"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 

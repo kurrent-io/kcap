@@ -124,20 +124,4 @@ public static class TelemetryDeviceId {
             Thread.Sleep(PeerReadDelayMs);
         }
     }
-
-    /// <summary>
-    /// Deletes the device id file, if present. Called when telemetry is disabled: the spec's
-    /// rationale for keeping the analytics id out of <c>machine.json</c> is that opt-out can delete
-    /// it outright, not merely stop minting new ones. No lock needed — a delete racing a concurrent
-    /// create just means the next reader either sees the survivor or mints a fresh id, both
-    /// acceptable outcomes for a value with no consistency requirement.
-    /// </summary>
-    public static void Delete(ConfigRoot config) {
-        try {
-            var path = DevicePath(config);
-            if (File.Exists(path)) File.Delete(path);
-        } catch {
-            // Best effort. Telemetry must never throw to the NativeAOT runtime.
-        }
-    }
 }

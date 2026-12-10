@@ -1,5 +1,7 @@
 using System.Reactive;
 using Avalonia.Collections;
+using Capacitor.App.Services;
+using Capacitor.Telemetry.Catalog;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
@@ -11,19 +13,21 @@ public sealed class ChatBookmarks : ReactiveObject {
 
     readonly ChatTopics _topics;
     readonly ChatMarks? _store;
+    readonly DesktopUsage _usage;
     // The row each bookmark came from, while this chat shows it. Per chat: the bookmarks are shared
     // by every tab showing the transcript, each with rows of its own.
     readonly Dictionary<ChatBookmark, ChatItemViewModel> _sources = new(ReferenceEqualityComparer.Instance);
 
-    public ChatBookmarks(ChatTopics topics, ChatMarks? store = null) {
+    public ChatBookmarks(ChatTopics topics, ChatMarks? store = null, DesktopUsage? usage = null) {
         _topics = topics;
         _store = store;
+        _usage = usage ?? DesktopUsage.Off;
         _topics.Laid += Outline;
         _all = [];
         _all.CollectionChanged += OnChanged;
         RemoveCommand = ReactiveCommand.Create<ChatBookmark>(bookmark => All.Remove(bookmark));
         RevealCommand = ReactiveCommand.Create<ChatBookmark>(Reveal);
-        ToggleMessageCommand = ReactiveCommand.Create<ChatItemViewModel>(ToggleMessage);
+        ToggleMessageCommand = ReactiveCommand.Create<ChatItemViewModel>(source => ToggleMessage(source, ActionVia.Button));
     }
 
     /// Bookmarks a whole message, or takes its bookmark away.
@@ -80,16 +84,22 @@ public sealed class ChatBookmarks : ReactiveObject {
 
     string? _feed;
 
-    /// Bookmarks each piece of text, in order, as taken from <paramref name="source"/>. Blank text is skipped.
+    /// Bookmarks each piece of text, in order, as taken from <paramref name="source"/> from its context menu. Blank text is skipped.
     public void Add(IEnumerable<string> texts, ChatItemViewModel source) {
         var anchor = ChatTopics.AnchorOf(source);
         var added = texts.Select(quote => (Text: Tidy(quote), Quote: quote)).Where(static b => b.Text.Length > 0)
             .Select(b => new ChatBookmark(b.Text, source.Key, b.Quote, anchor)).ToList();
         foreach (var bookmark in added) _sources[bookmark] = source;
         All.AddRange(added);
+        if (added.Count > 0) _usage.BookmarkAdded(ActionVia.Menu);
     }
 
-    void ToggleMessage(ChatItemViewModel source) {
+    /// Bookmarks a whole message from its context menu.
+    public void BookmarkMessage(ChatItemViewModel source) {
+        if (source.Bookmark is null) ToggleMessage(source, ActionVia.Menu);
+    }
+
+    void ToggleMessage(ChatItemViewModel source, ActionVia via) {
         if (source.Bookmark is { } taken) {
             All.Remove(taken);
             return;
@@ -98,6 +108,7 @@ public sealed class ChatBookmarks : ReactiveObject {
         var bookmark = new ChatBookmark(text.Length > 0 ? text : "Message", source.Key, anchor: ChatTopics.AnchorOf(source));
         _sources[bookmark] = source;
         All.Add(bookmark);
+        _usage.BookmarkAdded(via);
     }
 
     void Reveal(ChatBookmark bookmark) {
