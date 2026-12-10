@@ -20,6 +20,7 @@ public class KcapCliTests {
         }
 
         public IReadOnlyList<StreamedLine> ScriptedStreamLines = [];
+        public int ScriptedStreamExit;
         public CancellationToken SeenStreamingToken;
 
         public Task<StreamingResult> RunStreamingAsync(string fileName, string[] args, RunOptions options,
@@ -29,9 +30,18 @@ public class KcapCliTests {
             SeenArgs     = args;
             SeenOptions  = options;
             foreach (var line in ScriptedStreamLines) onLine(line);
-            return Task.FromResult(new StreamingResult(0, false, ScriptedStreamLines));
+            return Task.FromResult(new StreamingResult(ScriptedStreamExit, false, ScriptedStreamLines));
         }
     }
+
+    /// <summary>A child that prints <paramref name="stdout"/> and <paramref name="stderr"/> as streamed lines and exits.</summary>
+    static FakeProcessRunner Streaming(int exit, string stdout, string stderr = "") => new() {
+        ScriptedStreamExit  = exit,
+        ScriptedStreamLines = [
+            new StreamedLine(ProcessStreamKind.Stdout, stdout),
+            .. stderr.Length > 0 ? [new StreamedLine(ProcessStreamKind.Stderr, stderr)] : Array.Empty<StreamedLine>(),
+        ],
+    };
 
     const string CanonicalServer = "https://cap.example.com:443";
 
@@ -1024,11 +1034,8 @@ public class KcapCliTests {
     /// could read it.</summary>
     [Test]
     public async Task Local_intelligence_carries_the_key_in_the_environment_only() {
-        var runner = new FakeProcessRunner {
-            Behavior = _ => Task.FromResult(new ProcessResult(0,
-                """{"ok":true,"mode":"provider","vendor":"anthropic","import_outcomes":true,"backlog_session_touches_per_day":200,"resolving":["titles"]}""",
-                "", false)),
-        };
+        var runner = Streaming(0,
+            """{"ok":true,"mode":"provider","vendor":"anthropic","import_outcomes":true,"backlog_session_touches_per_day":200,"resolving":["titles"]}""");
 
         var outcome = await MakeCli(runner).LocalIntelligenceAsync(
             Cli.Core.Setup.Intelligence.IntelligenceAnswer.Parse("anthropic")!, "claude-haiku-4-5", "sk-ant-secret", null, false, CancellationToken.None);
@@ -1043,11 +1050,8 @@ public class KcapCliTests {
 
     [Test]
     public async Task Local_intelligence_names_cohere_s_own_endpoint_and_sends_no_blank_key() {
-        var runner = new FakeProcessRunner {
-            Behavior = _ => Task.FromResult(new ProcessResult(0,
-                """{"ok":true,"mode":"provider","vendor":"cohere","import_outcomes":true,"backlog_session_touches_per_day":200,"resolving":["titles"]}""",
-                "", false)),
-        };
+        var runner = Streaming(0,
+            """{"ok":true,"mode":"provider","vendor":"cohere","import_outcomes":true,"backlog_session_touches_per_day":200,"resolving":["titles"]}""");
 
         await MakeCli(runner).LocalIntelligenceAsync(
             Cli.Core.Setup.Intelligence.IntelligenceAnswer.Parse("cohere")!, null, "", " https://cohere.internal ", null, CancellationToken.None);
@@ -1060,9 +1064,9 @@ public class KcapCliTests {
 
     [Test]
     public async Task Local_intelligence_reads_a_refusal_and_a_failure() {
-        var refused = new FakeProcessRunner { Behavior = _ => Task.FromResult(new ProcessResult(2, """{"ok":false,"error":"not_offered"}""", "", false)) };
-        var failed  = new FakeProcessRunner { Behavior = _ => Task.FromResult(new ProcessResult(1, """{"ok":false,"error":"Could not reach"}""", "", false)) };
-        var garbled = new FakeProcessRunner { Behavior = _ => Task.FromResult(new ProcessResult(0, "not json", "boom", false)) };
+        var refused = Streaming(2, """{"ok":false,"error":"not_offered"}""");
+        var failed  = Streaming(1, """{"ok":false,"error":"Could not reach"}""");
+        var garbled = Streaming(0, "not json", "boom");
         var none    = Cli.Core.Setup.Intelligence.IntelligenceAnswer.None;
 
         await Assert.That(await MakeCli(refused).LocalIntelligenceAsync(none, null, null, null, null, CancellationToken.None))
@@ -1072,6 +1076,35 @@ public class KcapCliTests {
         await Assert.That(await MakeCli(garbled).LocalIntelligenceAsync(none, null, null, null, null, CancellationToken.None))
             .IsTypeOf<Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome.Failed>();
         await Assert.That(refused.SeenArgs!).DoesNotContain("--model");
+    }
+
+    /// <summary>Moving search off Cohere can download the built-in model and restart the server, so the call has no
+    /// deadline: it stops only when the caller asks, with the grace setup has to finish</summary>
+    [Test]
+    public async Task Local_intelligence_has_no_deadline_and_stops_only_when_asked() {
+        var runner = Streaming(0, """{"ok":true,"mode":"none","import_outcomes":true,"backlog_session_touches_per_day":200,"resolving":[]}""");
+        using var stop = new CancellationTokenSource();
+
+        await MakeCli(runner).LocalIntelligenceAsync(Cli.Core.Setup.Intelligence.IntelligenceAnswer.None, null, null, null, null, stop.Token);
+
+        await Assert.That(runner.SeenOptions!.Timeout).IsNull();
+        await Assert.That(runner.SeenOptions!.Interrupt).IsEqualTo(stop.Token);
+        await Assert.That(runner.SeenOptions!.InterruptGrace).IsGreaterThan(TimeSpan.Zero);
+    }
+
+    /// <summary>An answer stored while search could not move off Cohere still reads as applied, carrying the kind of
+    /// failure; the detail stays out of the outcome the UI words its message from</summary>
+    [Test]
+    public async Task Local_intelligence_reads_a_search_that_could_not_be_reset() {
+        var runner = Streaming(3,
+            """{"ok":true,"mode":"none","import_outcomes":true,"backlog_session_touches_per_day":200,"resolving":[],"search_error":"Could not read https://bundles.test/x: down","search_error_kind":"lookup_failed"}""");
+
+        var outcome = await MakeCli(runner).LocalIntelligenceAsync(
+            Cli.Core.Setup.Intelligence.IntelligenceAnswer.None, null, null, null, null, CancellationToken.None);
+
+        await Assert.That(outcome).IsTypeOf<Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome.Applied>();
+        await Assert.That(((Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome.Applied)outcome).SearchNotReset)
+            .IsEqualTo(Cli.Core.Setup.Intelligence.SearchResetFailure.LookupFailed);
     }
 
     /// <summary>The settings travel as the command writes them, through the same serializer, into the outcome the tab

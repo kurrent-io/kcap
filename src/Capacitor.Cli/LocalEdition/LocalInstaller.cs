@@ -332,9 +332,14 @@ sealed class LocalInstaller(
     /// <summary>The built-in model set <paramref name="version"/>'s signed manifest names. No lease, no writes.</summary>
     /// <returns>Null when the manifest names none, or cannot be fetched or verified: built-in is then not offered.</returns>
     /// <exception cref="LocalInstallFailure"><paramref name="version"/> is not a release version, as the install refuses it.</exception>
-    public async Task<LocalEmbeddingModelManifest?> FetchEmbeddingManifestAsync(string version, CancellationToken ct) {
+    public async Task<LocalEmbeddingModelManifest?> FetchEmbeddingManifestAsync(string version, CancellationToken ct) =>
+        (await ReadEmbeddingOfferAsync(version, ct)).Model;
+
+    /// <summary>Like <see cref="FetchEmbeddingManifestAsync"/>, but says when the manifest could not be read.</summary>
+    /// <exception cref="LocalInstallFailure"><paramref name="version"/> is not a release version, as the install refuses it.</exception>
+    public async Task<LocalEmbeddingOfferLookup> ReadEmbeddingOfferAsync(string version, CancellationToken ct) {
         try {
-            return await new LocalEmbeddingOffer(bundles, manifestKey, platform.Rid).LookupAsync(version, ct);
+            return await new LocalEmbeddingOffer(bundles, manifestKey, platform.Rid).ReadAsync(version, ct);
         } catch (ArgumentException ex) {
             throw new LocalInstallFailure(LocalInstallFailureCode.InvalidArguments, ex.Message);
         }

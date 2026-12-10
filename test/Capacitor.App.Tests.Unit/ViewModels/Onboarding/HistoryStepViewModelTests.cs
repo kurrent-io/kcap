@@ -50,6 +50,7 @@ public class HistoryStepViewModelTests {
         public Cli.Core.Setup.Intelligence.IntelligenceSetupResponse? Applied { get; set; }
         public readonly List<bool> Reposted = [];
         public Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome? Refusal;
+        public Cli.Core.Setup.Intelligence.SearchResetFailure? SearchNotReset;
         public TaskCompletionSource? Gate;
 
         public async Task<Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome?> ApplyImportOutcomesAsync(bool importOutcomes, CancellationToken ct) {
@@ -58,7 +59,7 @@ public class HistoryStepViewModelTests {
             if (Refusal is { } refusal) return refusal;
             Applied = Applied! with { ImportOutcomes = importOutcomes };
 
-            return new Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome.Applied(Applied);
+            return new Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome.Applied(Applied, SearchNotReset);
         }
     }
 
@@ -1022,6 +1023,24 @@ public class HistoryStepViewModelTests {
         h.Vm.SummariseOutcomes = true;
         await Assert.That(h.Vm.SummariseError).IsNull();
         await Assert.That(await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsEqualTo(refused);
+    }
+
+    /// <summary>A stored choice that left search on Cohere shows why once, then imports without sending it again</summary>
+    [Test]
+    public async Task A_stored_choice_that_left_search_on_cohere_says_why_then_imports() {
+        var h = new Harness(Report(), onLocalPath: true);
+        h.Intelligence.Applied        = Took("local_agent", harness: "codex");
+        h.Intelligence.SearchNotReset = Cli.Core.Setup.Intelligence.SearchResetFailure.NotMoved;
+        await h.EnterAsync();
+        h.Vm.SummariseOutcomes = false;
+
+        await Assert.That(await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsFalse();
+        await Assert.That(h.Vm.SummariseError).IsEqualTo(Capacitor.App.ViewModels.SearchNotResetText.For(Cli.Core.Setup.Intelligence.SearchResetFailure.NotMoved));
+        await Assert.That(h.Cli.ImportRequests).IsEmpty();
+
+        await Assert.That(await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsTrue();
+        await Assert.That(h.Intelligence.Reposted).IsEquivalentTo([false]);
+        await Assert.That(h.Cli.ImportRequests).IsNotEmpty();
     }
 
     /// A send that failed may still have been stored, so the server's choice is unknown until one is confirmed.

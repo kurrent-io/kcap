@@ -324,6 +324,22 @@ public class BackgroundIntelligenceSettingsViewModelTests {
         await Assert.That(rig.Vm.CanEditLimit).IsFalse();
     });
 
+    /// <summary>A saved mode whose move off Cohere left search behind shows the saved mode and why search was not moved</summary>
+    [Test]
+    public Task A_saved_mode_that_could_not_reset_search_says_why() => Run(async rig => {
+        await rig.Vm.ShownAsync();
+        rig.Cli.IntelligenceBehavior = _ => {
+            rig.Server = Settings(IntelligenceModes.None);
+            return Task.FromResult<IntelligenceSetupOutcome>(new IntelligenceSetupOutcome.Applied(new("none", null, null, true, 300, []), SearchResetFailure.NotMoved));
+        };
+
+        rig.Option("none").IsSelected = true;
+        await rig.Vm.SaveModeAsync();
+
+        await Assert.That(rig.SelectedToken).IsEqualTo("none");
+        await Assert.That(rig.Vm.ModeError).IsEqualTo(SearchNotResetText.For(SearchResetFailure.NotMoved));
+    });
+
     [Test]
     public Task A_refocus_read_keeps_a_draft_and_flags_a_changed_value_under_it() => Run(async rig => {
         await rig.Vm.ShownAsync();

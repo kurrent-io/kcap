@@ -336,7 +336,7 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
             }
 
             switch (await _cli.LocalIntelligenceAsync(answer, model, key, url, null, ct).ConfigureAwait(true)) {
-                case IntelligenceSetupOutcome.Applied { Response: var applied }:
+                case IntelligenceSetupOutcome.Applied { Response: var applied, SearchNotReset: var searchNotReset }:
                     if (answer.Mode != shown.Mode) _usage.SettingChanged(SettingId.BackgroundMode, answer.Mode switch {
                         IntelligenceModes.LocalAgent => SettingValue.LocalAgent,
                         IntelligenceModes.Provider   => SettingValue.Provider,
@@ -355,6 +355,7 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
                         _fresh     = false;
                         _readError = ReadBackFailed;
                     }
+                    if (searchNotReset is { } failure) _modeError = SearchNotResetText.For(failure);
                     break;
                 case IntelligenceSetupOutcome.Refused { Error: var code }:
                     _modeError = Line(IntelligenceRefusals.Describe(code));

@@ -29,6 +29,8 @@ public sealed class IntelligenceStepViewModel : ReactiveObject, IWizardStep, IIm
     readonly Func<CancellationToken, Task<string[]>>     _headless;
 
     (IntelligenceAnswer Answer, string? Model, string? Key, string? BaseUrl)? _sent;
+
+    (IntelligenceAnswer Answer, string? Model, string? Key, string? BaseUrl)? _noted;
     string[]?                         _headlessRead;
     string                            _offeredFor = "";
 
@@ -229,6 +231,12 @@ public sealed class IntelligenceStepViewModel : ReactiveObject, IWizardStep, IIm
         var key    = answer.Vendor is null ? null : ApiKey.Trim();
         var url    = answer.Vendor is { OnPremises: true } && BaseUrl.Trim() is { Length: > 0 } given ? given : null;
 
+        // The answer shown with a search note is already stored, so the next Next goes on without sending it again.
+        if (_noted is { } noted && noted == (answer, model, key, url)) {
+            _noted = null;
+            return true;
+        }
+
         return await SendAsync(answer, model, key, url, null, ct).ConfigureAwait(true);
     }
 
@@ -242,15 +250,20 @@ public sealed class IntelligenceStepViewModel : ReactiveObject, IWizardStep, IIm
     }
 
     async Task<bool> SendAsync(IntelligenceAnswer answer, string? model, string? key, string? baseUrl, bool? importOutcomes, CancellationToken ct) {
-        Busy  = true;
-        Error = null;
+        Busy   = true;
+        Error  = null;
+        _noted = null;
 
         try {
             switch (await _cli.LocalIntelligenceAsync(answer, model, key, baseUrl, importOutcomes, ct).ConfigureAwait(true)) {
-                case IntelligenceSetupOutcome.Applied { Response: var applied }:
+                case IntelligenceSetupOutcome.Applied { Response: var applied, SearchNotReset: var failure }:
                     _sent   = (answer, model, key, baseUrl);
                     Applied = applied;
-                    return true;
+                    if (failure is null) return true;
+
+                    Error  = SearchNotResetText.For(failure.Value);
+                    _noted = _sent;
+                    return false;
                 case IntelligenceSetupOutcome.Refused { Error: var code }:
                     Error = IntelligenceRefusals.Describe(code);
                     return false;
