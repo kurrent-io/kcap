@@ -106,18 +106,12 @@ public class PiHostedLaunchTests {
 
     /// <summary>kcap's Pi bridge runs the user's own kcap-review, which takes its PR from this variable; any other launch
     /// drops one it would inherit.</summary>
-    [Test]
+    [Test, NotInParallel]
     public async Task BuildPsi_binds_a_pr_review_to_its_pr_and_nothing_else() {
         var review = PiRpcHostedAgentRuntimeFactory.BuildPsi(
             new DaemonConfig(), Ctx(isReview: true, review: new ReviewLaunchInfo("acme", "widgets", 42)));
-        Environment.SetEnvironmentVariable(ReviewLaunchBuilder.BoundPrEnvVar, "other/repo#7");
-
-        ProcessStartInfo plain;
-        try {
-            plain = PiRpcHostedAgentRuntimeFactory.BuildPsi(new DaemonConfig(), Ctx());
-        } finally {
-            Environment.SetEnvironmentVariable(ReviewLaunchBuilder.BoundPrEnvVar, null);
-        }
+        using var inherited = EnvScope.Exclusive(ReviewLaunchBuilder.BoundPrEnvVar, "other/repo#7");
+        var plain = PiRpcHostedAgentRuntimeFactory.BuildPsi(new DaemonConfig(), Ctx());
 
         await Assert.That(review.Environment[ReviewLaunchBuilder.BoundPrEnvVar]).IsEqualTo("acme/widgets#42");
         await Assert.That(plain.Environment.ContainsKey(ReviewLaunchBuilder.BoundPrEnvVar)).IsFalse();
