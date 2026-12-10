@@ -599,8 +599,29 @@ public class PermissionPromptBrokerTests {
         await Assert.That(settled.Outcome).IsEqualTo("withdrawn");
         await Assert.That(settled.Source).IsEqualTo("agent_gone");
         await Assert.That(other.IsCompleted).IsFalse();
-        await Assert.That(broker.OwedCountForTesting).IsEqualTo(0);
         await Assert.That(broker.Register(Dto("r3", "a1")).IsCompleted).IsFalse();
+    }
+
+    /// The terminal still shows a prompt whose attachment ended, and may allow it: that call's notice, and one owed
+    /// from before, are their own and leave an identical prompt held after them waiting. The turn's end frees both.
+    [Test]
+    public async Task An_ended_attachment_keeps_what_its_calls_are_owed_until_the_turn_ends() {
+        var broker = new PermissionPromptBroker();
+        _ = broker.Register(Dto("r1", "a1", input: """{"command":"ls"}"""));
+        broker.TrySettle("r1", PermissionSettlements.DenyDecision, "deny", PermissionSettlements.SourceServer);
+        _ = broker.Register(Dto("r2", "a1", input: """{"command":"ls"}"""));
+
+        broker.WithdrawAttachment("a1");
+        var later = broker.Register(Dto("r3", "a1", input: """{"command":"ls"}"""));
+
+        await Assert.That(broker.OwedCountForTesting).IsEqualTo(2);
+        await Assert.That(broker.TryWithdrawTool("a1", "s1", "toolu_1", toolName: "Bash", toolInput: Json("""{"command":"ls"}"""))).IsFalse();
+        await Assert.That(broker.TryWithdrawTool("a1", "s1", "toolu_2", toolName: "Bash", toolInput: Json("""{"command":"ls"}"""))).IsFalse();
+        await Assert.That(later.IsCompleted).IsFalse();
+
+        broker.TrySettle("r3", PermissionSettlements.DenyDecision, "deny", PermissionSettlements.SourceServer);
+        broker.WithdrawTurn("a1", "s1", subagentId: null);
+        await Assert.That(broker.OwedCountForTesting).IsEqualTo(0);
     }
 
     /// An interrupt refuses every prompt the agent holds, a subagent's as well, since the turn they hold up ends; the

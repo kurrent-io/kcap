@@ -211,16 +211,15 @@ internal sealed class PermissionPromptBroker {
         else WithdrawTurn(agentId, notice.SessionId, notice.SubagentId, notice.SentAt);
     }
 
-    /// <summary>A steered session's attachment ended, so nothing can answer what it held. Unlike
+    /// <summary>A steered session's attachment ended, so nothing in kcap can answer what it held. Unlike
     /// <see cref="WithdrawForAgent"/>, the agent may register prompts again: an attached agent's id is its session's,
-    /// and the session attaches again under it.</summary>
+    /// and the session attaches again under it. Its terminal still shows those prompts and may allow them, so their
+    /// calls are owed like those already settled, until their notices or the turn's end.</summary>
     public int WithdrawAttachment(string agentId) {
         lock (_gate) {
-            _allowedCalls.RemoveAll(c => c.AgentId == agentId);
-            foreach (var scope in _overflowed.Keys.Where(s => s.AgentId == agentId).ToList()) _overflowed.Remove(scope);
             var settled = 0;
             foreach (var e in _pending.Values.Where(e => e.Dto.AgentId == agentId).ToList())
-                if (SettleLocked(e.Dto.RequestId, PermissionSettlements.DenyDecision, PermissionSettlements.Withdrawn, PermissionSettlements.SourceAgentGone, owesCall: false)) settled++;
+                if (SettleLocked(e.Dto.RequestId, PermissionSettlements.DenyDecision, PermissionSettlements.Withdrawn, PermissionSettlements.SourceAgentGone)) settled++;
             return settled;
         }
     }

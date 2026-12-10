@@ -208,6 +208,35 @@ public class SteeringPermissionRouteTests {
         await Assert.That(rig.Server.Responds[0].Decision.Behavior).IsEqualTo(ServerConnection.AbandonedInteractionOutcome);
     }
 
+    /// <summary>The terminal may still allow a prompt left to it, so once remote answers are back that call's notice is
+    /// its own, and an identical prompt held since keeps waiting.</summary>
+    [Test]
+    public async Task A_prompt_left_to_its_terminal_owns_its_calls_notice_after_remote_answers_return() {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using var rig = NewRig();
+        rig.Server.AwaitScript = (_, ct) => Never(ct);
+        await rig.AttachAsync();
+
+        using (var left = await rig.SendAsync(Prompt, cts.Token)) {
+            await rig.WaitHeldAsync();
+            rig.Hub.AttachedRegistrationAnswer = _ => AgentRegisteredResponse.Accepted;
+            await rig.Attachments.ReRegisterAsync();
+            await Assert.That(await AnswerOf(left, cts.Token)).IsEqualTo(("200", """{"taken":true}"""));
+        }
+
+        rig.Hub.AttachedRegistrationAnswer = _ => new AgentRegisteredResponse(true, RemoteApprovals: true);
+        await rig.Attachments.ReRegisterAsync();
+        using var hook = await rig.SendAsync(Prompt, cts.Token);
+        await rig.WaitHeldAsync();
+        using var settled = await rig.SendAsync(
+            $$$"""{"session_id":"{{{Canonical}}}","tool_use_id":"toolu_1","tool_name":"Bash","tool_input":{"command":"ls"},"sent_at":{{{SentNow()}}}}""",
+            cts.Token, "/settled");
+
+        await Assert.That(await AnswerOf(settled, cts.Token)).IsEqualTo(("200", "{}"));
+        await Assert.That(rig.Broker.PendingSnapshot().Count).IsEqualTo(1);
+        await Assert.That(rig.Server.TerminalAnswers).IsEmpty();
+    }
+
     const string Interrupted =
         """{"taken":true,"output":{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Interrupted in kcap","interrupt":true}}}}""";
 
