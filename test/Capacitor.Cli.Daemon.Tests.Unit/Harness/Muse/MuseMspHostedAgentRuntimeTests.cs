@@ -745,6 +745,8 @@ public class MuseMspHostedAgentRuntimeTests {
         });
 
         rig.Process.Push(MuseMspWire.ApprovalRequested);
+        await rig.Host.SyncAsync();
+        // The handler runs off the pump with no signal at the gate; a slow one can only make this pass, never fail.
         await Task.Delay(TimeSpan.FromMilliseconds(300));
         Volatile.Write(ref settled, true);
         rig.Runtime.ServerBindSettled(bound);
