@@ -71,7 +71,7 @@ public partial class MainWindow {
     }
 
     internal void OpenCommandPalette() {
-        if (!CanOpenCommandPalette || !IsVisible || IsCommandPaletteOpen() || ViewModel is not { } vm) return;
+        if (!CanOpenCommandPalette || !IsVisible || _commandPalette is not null || ViewModel is not { } vm) return;
         _focusBeforeCommandPalette = FocusManager?.GetFocusedElement() as Control;
         var palette = new CommandPalette(CommandPaletteEntries(vm)) { DataContext = null };
         _commandPalette = palette;
@@ -89,7 +89,7 @@ public partial class MainWindow {
             CloseCommandPalette();
     }
 
-    partial void CloseCommandPalette() {
+    void CloseCommandPalette() {
         if (_commandPalette is not { } palette) return;
         _commandPalette = null;
         if (_commandPaletteOwner is { } owner) owner.PropertyChanged -= OnCommandPaletteContextChanged;
@@ -97,17 +97,23 @@ public partial class MainWindow {
         palette.Closed -= CloseCommandPalette;
         palette.Dispose();
         ScaledSurface.Children.Remove(palette);
-        RestoreWorkspaceFocus(_focusBeforeCommandPalette);
+        var previous = _focusBeforeCommandPalette;
         _focusBeforeCommandPalette = null;
+        if (previous is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true } && TopLevel.GetTopLevel(previous) == this && previous.Focus()) return;
+        if (!PaneCycle.Move(this, 1)) Focus();
     }
-
-    partial void CheckCommandPaletteOpen(ref bool open) => open = _commandPalette is not null;
 
     IEnumerable<CommandPaletteEntry> CommandPaletteEntries(MainWindowViewModel vm) {
         yield return new("Navigation", "Search sessions", vm.OpenSearchCommand, ShortcutLabels.Search);
         yield return new("Navigation", "New session", vm.NewSessionCommand, ShortcutLabels.NewSession);
+        if (vm.Rail is { } rail) {
+            yield return new("Navigation", "Next session", rail.OpenNextSessionCommand, ShortcutLabels.UsesCommandKey ? "⌃PgDn" : "Ctrl+PgDn");
+            yield return new("Navigation", "Previous session", rail.OpenPreviousSessionCommand, ShortcutLabels.UsesCommandKey ? "⌃PgUp" : "Ctrl+PgUp");
+        }
         yield return new("Navigation", "Back", vm.GoBackCommand, HistoryShortcuts.Back.ToString("p", null));
         yield return new("Navigation", "Forward", vm.GoForwardCommand, HistoryShortcuts.Forward.ToString("p", null));
+        yield return new("Navigation", Panes.RailCollapsed ? "Show sidebar" : "Hide sidebar",
+            new CommandPaletteAction(ToggleRail, () => RailToggleButton.IsEffectivelyVisible), ShortcutLabels.ToggleSidebar);
         yield return new("Navigation", "Refresh", vm.RefreshWorkCommand, RefreshShortcut.Label);
 
         var workspace = WorkspaceHost.Presenter?.Child;
@@ -117,10 +123,19 @@ public partial class MainWindow {
                     yield return new("Session", label, command, Source: button);
             }
         }
+        // Taken before the palette takes focus: the chat the reader was in, else the first one showing.
+        if (FindTarget() is { } chat) {
+            yield return new("Session", "Find in chat", new CommandPaletteAction(chat.OpenFind, () => Findable(chat)),
+                ShortcutLabels.For("F", ShortcutLabels.UsesCommandKey));
+            yield return new("Session", "Show turn outline",
+                new CommandPaletteAction(chat.OpenTurnOutline, () => Findable(chat) && chat.CanOpenTurnOutline), ShortcutLabels.TurnOutline);
+        }
 
         yield return new("Settings", "Settings", vm.OpenSettingsCommand,
             ShortcutLabels.UsesCommandKey ? "⌘," : OperatingSystem.IsWindows() ? "Ctrl+," : null);
         yield return new("Settings", "Launch approvals", vm.OpenLaunchApprovalsCommand);
+        yield return new("Help", "Documentation", vm.OpenDocsCommand);
+        yield return new("Help", "Changelog", vm.OpenChangelogCommand);
     }
 
     static readonly (string Name, string? Label)[] SessionPaletteButtons = [

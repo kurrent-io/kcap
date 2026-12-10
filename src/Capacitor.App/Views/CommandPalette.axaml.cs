@@ -5,11 +5,14 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 
 namespace Capacitor.App.Views;
 
+/// Lists the window's commands that can run now, filtered by what is typed. Focus never leaves the
+/// query box: the rows are not focusable, and the arrow keys move a highlight that is announced.
 public sealed partial class CommandPalette : UserControl, IDisposable {
     readonly CommandPaletteEntry[] _entries = [];
     readonly CompositeDisposable _watch = new();
@@ -27,14 +30,13 @@ public sealed partial class CommandPalette : UserControl, IDisposable {
             entry.Command.CanExecuteChanged += OnCanExecuteChanged;
             _watch.Add(Disposable.Create(() => entry.Command.CanExecuteChanged -= OnCanExecuteChanged));
         }
-        var sources = _entries.Select(entry => entry.Source).OfType<Button>();
-        foreach (var visual in sources.SelectMany(button => button.GetSelfAndVisualAncestors()).Distinct()) {
+        var sources = _entries.Select(entry => entry.Source).OfType<Visual>();
+        foreach (var visual in sources.SelectMany(source => source.GetSelfAndVisualAncestors()).Distinct()) {
             visual.PropertyChanged += OnSourceChanged;
             _watch.Add(Disposable.Create(() => visual.PropertyChanged -= OnSourceChanged));
         }
-        AddHandler(KeyDownEvent, (_, e) => {
-            if (e.Key != Key.Tab) e.Handled = true;
-        }, RoutingStrategies.Bubble);
+        // The window's own shortcuts stay quiet under the palette, and Tab cannot walk out of it.
+        AddHandler(KeyDownEvent, (_, e) => e.Handled = true, RoutingStrategies.Bubble);
     }
 
     internal TextBox QueryField => Query;
@@ -66,29 +68,32 @@ public sealed partial class CommandPalette : UserControl, IDisposable {
     void Refresh(bool resetSelection = false) {
         var terms = (Query.Text ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var matches = _entries.Where(entry => entry.IsAvailable)
-            .Select(entry => (Entry: entry, Title: entry.Title))
+            .Select(entry => (Entry: entry, entry.Title))
             .Where(match => terms.All(term => match.Title.Contains(term, StringComparison.OrdinalIgnoreCase)
                 || match.Entry.Scope.Contains(term, StringComparison.OrdinalIgnoreCase)))
             .ToArray();
         if (_results is not null && matches.SequenceEqual(_results) && !resetSelection) return;
 
-        var previous = resetSelection ? null : _selected?.DataContext;
-        var rowFocused = _rows.Any(row => row.IsFocused);
+        var before = _selected?.DataContext;
+        var previous = resetSelection ? null : before;
         _results = matches;
         _selected = null;
         _rows.Clear();
         Results.Children.Clear();
         foreach (var group in matches.GroupBy(match => match.Entry.Scope)) {
-            var heading = SecondaryLabel(group.Key);
-            heading.Margin = new Thickness(8, 6, 8, 2);
+            var heading = MetaLabel(group.Key);
+            heading.Margin = new Thickness(10, Results.Children.Count == 0 ? 2 : 8, 10, 2);
             AutomationProperties.SetHeadingLevel(heading, 2);
             Results.Children.Add(heading);
             foreach (var match in group) AddRow(match.Entry, match.Title);
         }
 
-        var selected = _rows.FirstOrDefault(row => ReferenceEquals(row.DataContext, previous)) ?? _rows.FirstOrDefault();
-        if (selected is not null) Select(selected);
-        if (rowFocused && selected?.Focus(NavigationMethod.Tab) != true) Query.Focus();
+        if ((_rows.FirstOrDefault(row => ReferenceEquals(row.DataContext, previous)) ?? _rows.FirstOrDefault()) is { } selected) {
+            Select(selected);
+            // Typing can change what Enter runs; say so, but not on every keystroke that keeps it.
+            if (before is not null && !ReferenceEquals(selected.DataContext, before))
+                LiveAnnouncer.Polite(this, AutomationProperties.GetName(selected)!);
+        }
         var empty = matches.Length == 0;
         if (empty && !EmptyResults.IsVisible) LiveAnnouncer.Polite(this, EmptyResults.Text!);
         EmptyResults.IsVisible = empty;
@@ -96,40 +101,40 @@ public sealed partial class CommandPalette : UserControl, IDisposable {
 
     void AddRow(CommandPaletteEntry entry, string title) {
         var content = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 16 };
-        content.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center });
+        var label = new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+        label.Classes.Add("paletteTitle");
+        content.Children.Add(label);
         if (entry.Shortcut is { } shortcut) {
-            var hint = SecondaryLabel(shortcut);
+            var hint = MetaLabel(shortcut);
             Grid.SetColumn(hint, 1);
             content.Children.Add(hint);
         }
-        var row = new Button {
-            Content = content, DataContext = entry, Padding = new Thickness(8, 6), MinHeight = 28,
-            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
-        };
+        var row = new Button { Content = content, DataContext = entry };
         row.Classes.Add("kcapGhost");
         row.Classes.Add("paletteResult");
         AutomationProperties.SetName(row, title);
         if (entry.Shortcut is { } key) AutomationProperties.SetAcceleratorKey(row, key);
-        row.GotFocus += (_, _) => Select(row);
+        row.PointerMoved += (_, _) => Select(row);
         row.Click += (_, _) => Run(entry);
         _rows.Add(row);
         Results.Children.Add(row);
     }
 
-    static TextBlock SecondaryLabel(string text) {
-        var label = new TextBlock { Text = text, FontSize = TypeScale.Small, VerticalAlignment = VerticalAlignment.Center };
-        label.Bind(TextBlock.ForegroundProperty, label.GetResourceObservable("KcapMutedBrush"));
+    static TextBlock MetaLabel(string text) {
+        var label = new TextBlock { Text = text };
+        label.Classes.Add("paletteMeta");
         return label;
     }
 
     void Select(Button row) {
+        if (ReferenceEquals(_selected, row)) return;
         _selected?.Classes.Remove("highlighted");
         _selected = row;
         row.Classes.Add("highlighted");
     }
 
     internal void HandleKey(KeyEventArgs e) {
-        if (e.KeyModifiers != KeyModifiers.None || Query.IsFocused && !string.IsNullOrEmpty(TextBoxPresenters.Of(Query)?.PreeditText)) return;
+        if (e.KeyModifiers != KeyModifiers.None || !string.IsNullOrEmpty(TextBoxPresenters.Of(Query)?.PreeditText)) return;
         switch (e.Key) {
             case Key.Escape:
                 Closed?.Invoke();
@@ -137,7 +142,7 @@ public sealed partial class CommandPalette : UserControl, IDisposable {
             case Key.Up or Key.Down:
                 MoveSelection(e.Key == Key.Down ? 1 : -1);
                 break;
-            case Key.Enter when Query.IsFocused:
+            case Key.Enter:
                 if (_selected?.DataContext is CommandPaletteEntry entry) Run(entry);
                 break;
             default:
@@ -152,8 +157,7 @@ public sealed partial class CommandPalette : UserControl, IDisposable {
         var row = _rows[index];
         Select(row);
         row.BringIntoView();
-        if (Query.IsFocused) LiveAnnouncer.Polite(this, AutomationProperties.GetName(row)!);
-        else row.Focus(NavigationMethod.Tab);
+        LiveAnnouncer.Polite(this, AutomationProperties.GetName(row)!);
     }
 
     void Run(CommandPaletteEntry entry) {

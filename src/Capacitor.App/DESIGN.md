@@ -118,4 +118,6 @@ Reviews, comments and checks load as their headings come into view. File replies
 
 ## Command palette
 
-PLACEHOLDER
+Enable **Command palette** in Settings → Experimental. Open it from the Window menu or with ⌘⇧P (Ctrl+Shift+P elsewhere) outside terminal input; ⌘K still opens session search, from the palette too. It uses session search's modal: the blurred card over the backdrop scrim, a search glyph and borderless query box, an `esc` chip and a hint line. The query box keeps focus. Rows are not focusable; Up and Down move the selection fill, which is announced, and the pointer moves it on hover. Enter or a click runs the row, and Escape, the chip or a click on the backdrop closes the palette and returns focus to where it was.
+
+Results are grouped under Navigation, Session, Settings and Help, each row showing its shortcut where one exists. The palette lists only what can run now: each row reuses an existing command and its availability check, session actions follow the visible header control, and Find in chat and Show turn outline follow the chat that had focus. A row is checked again when it runs.

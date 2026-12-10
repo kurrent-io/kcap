@@ -54,6 +54,8 @@ public partial class ChatTabView {
         ShowNavigator(false);
     }
 
+    internal bool CanOpenTurnOutline => _turnNavigator is { IsVisible: true };
+
     /// Opens the turn navigator's outline when the navigator is showing.
     public void OpenTurnOutline() {
         if (_turnNavigator is { IsVisible: true } navigator) navigator.OpenOutline();
