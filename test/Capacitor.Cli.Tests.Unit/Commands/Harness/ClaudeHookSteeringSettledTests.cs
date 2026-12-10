@@ -14,8 +14,8 @@ using TUnit.Core.Enums;
 namespace Capacitor.Cli.Tests.Unit.Commands.Harness;
 
 /// <summary>
-/// A terminal session's finished tool reported to its daemon's steering socket, which answers at the terminal a prompt
-/// the daemon holds for the call: which hooks send it, with what, and how long a wedged daemon can hold the hook.
+/// A terminal session's finished tool or turn reported to its daemon's steering socket, which answers at the terminal a
+/// prompt the daemon holds for it: which hooks send it, with what, and how long a wedged daemon can hold the hook.
 /// </summary>
 [ExcludeOn(OS.Windows)] // steering isn't offered there
 public class ClaudeHookSteeringSettledTests {
@@ -73,12 +73,34 @@ public class ClaudeHookSteeringSettledTests {
         await Assert.That(sent["agent_id"]).IsNull();
     }
 
+    /// <summary>A finished turn names no call, so it settles what the turn held, the session's own or one subagent's;
+    /// a subagent's own Stop is not its parent's turn ending.</summary>
+    [Test]
+    public async Task A_finished_turn_is_reported_to_the_steering_daemon() {
+        await using var daemon = FakeSteeringSocket.Replying(SocketPath, 200, "{}");
+
+        await RunAsync(HostedAgent.Terminal, "Stop");
+        await RunAsync(HostedAgent.Terminal, "SubagentStop", extraFields: $$""","agent_id":"{{Sub}}" """);
+        await RunAsync(HostedAgent.Terminal, "Stop", extraFields: $$""","agent_id":"{{Sub}}" """);
+
+        var sent = daemon.Requests.ToArray();
+        await Assert.That(sent.Select(r => r.Path)).IsEquivalentTo(["/settled", "/settled"]);
+        var (turn, subagent) = (JsonNode.Parse(sent[0].Body)!, JsonNode.Parse(sent[1].Body)!);
+        await Assert.That(turn["session_id"]!.GetValue<string>()).IsEqualTo(Sid);
+        await Assert.That(turn["tool_use_id"]).IsNull();
+        await Assert.That(turn["subagent_id"]).IsNull();
+        await Assert.That(turn["sent_at"]!.GetValue<long>()).IsGreaterThan(0);
+        await Assert.That(subagent["tool_use_id"]).IsNull();
+        await Assert.That(subagent["subagent_id"]!.GetValue<string>()).IsEqualTo(Sub);
+    }
+
     /// <summary>A hosted session reports to the daemon hosting it, and a call with no id names nothing to settle.</summary>
     [Test]
     public async Task A_hosted_session_or_a_call_without_an_id_sends_nothing() {
         await using var daemon = FakeSteeringSocket.Replying(SocketPath, 200, "{}");
 
         await RunAsync(new HostedAgent("agent-1", IsRendered: false, DaemonBridge.None), "PostToolUse", extraFields: ""","tool_use_id":"toolu_01X" """);
+        await RunAsync(new HostedAgent("agent-1", IsRendered: false, DaemonBridge.None), "Stop");
         await RunAsync(HostedAgent.Terminal, "PostToolUse");
 
         await Assert.That(daemon.Requests).IsEmpty();

@@ -502,24 +502,25 @@ public sealed class ClaudeHookCommand(
         // its own expiry. A finished tool names itself, with its name and input as well, since
         // Claude's permission prompt carries no tool id; a finished turn covers a terminal deny,
         // which runs no tool; a finished subagent covers its own prompts, since the parent's turn
-        // ending says nothing about a background subagent's.
-        if (command is "post-tool-use" or "post-tool-use-failure" && toolUseId is not null && agentsCall) {
-            var sentAt = clock.Time.GetUtcNow().ToUnixTimeMilliseconds();
-
-            if (hosted.IsHosted)
-                await DaemonBridgeRelay.NotifyToolSettledAsync(hosted, "claude", sessionId, cwd, toolUseId, subagentId, budget, toolName, toolInput, sentAt);
-            else if (steering is not null)
-                await steering.NotifySettledAsync(
-                    DaemonBridgeRelay.ToolSettledBody(sessionId, cwd, toolUseId, subagentId, toolName, toolInput, sentAt), budget);
-        }
+        // ending says nothing about a background subagent's. A turn's end also frees what the
+        // daemon keeps of calls it is still owed, so a steered session sends it too.
+        if (command is "post-tool-use" or "post-tool-use-failure" && toolUseId is not null && agentsCall)
+            await NotifySettledAsync(toolUseId, subagentId, toolName, toolInput);
 
         if (command == "stop" && agentId is null)
-            await DaemonBridgeRelay.NotifyToolSettledAsync(hosted, "claude", sessionId, cwd, toolUseId: null, subagentId: null, budget,
-                sentAtMs: clock.Time.GetUtcNow().ToUnixTimeMilliseconds());
+            await NotifySettledAsync(callId: null, subagent: null);
 
         if (command == "subagent-stop" && subagentId is not null)
-            await DaemonBridgeRelay.NotifyToolSettledAsync(hosted, "claude", sessionId, cwd, toolUseId: null, subagentId: subagentId, budget,
-                sentAtMs: clock.Time.GetUtcNow().ToUnixTimeMilliseconds());
+            await NotifySettledAsync(callId: null, subagentId);
+
+        Task NotifySettledAsync(string? callId, string? subagent, string? name = null, JsonNode? input = null) {
+            var sentAt = clock.Time.GetUtcNow().ToUnixTimeMilliseconds();
+
+            return hosted.IsHosted
+                ? DaemonBridgeRelay.NotifyToolSettledAsync(hosted, "claude", sessionId, cwd, callId, subagent, budget, name, input, sentAt)
+                : steering?.NotifySettledAsync(DaemonBridgeRelay.ToolSettledBody(sessionId, cwd, callId, subagent, name, input, sentAt), budget)
+                  ?? Task.CompletedTask;
+        }
 
         // A subagent's hook (agent_id set) runs with the parent's environment but is not the
         // parent's turn: it reports the subagent alive or gone and never touches the parent's
