@@ -178,6 +178,12 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
         lock (_gate) return _live.TryGetValue(agentId, out var runtime) && runtime.ProcessKey == processKey;
     }
 
+    /// <summary>Whether <paramref name="processKey"/> is still the process attached as the agent, and its owner may still
+    /// answer its prompts remotely.</summary>
+    public bool SteersAs(string agentId, string processKey) {
+        lock (_gate) return _live.TryGetValue(agentId, out var runtime) && runtime.ProcessKey == processKey && runtime.RemoteApprovals;
+    }
+
     bool SteeringOn => _offered && _steeringOn();
 
     /// <summary>The attached agent's id: derived from the session alone, so the same session gets the same id from any

@@ -178,9 +178,12 @@ public class ModAttachmentsTests {
         var agentId   = await AttachAsync(attachments);
 
         await Assert.That(attachments.SteeredBy(canonical)).IsEqualTo((agentId, Key));
+        await Assert.That(attachments.SteersAs(agentId, Key)).IsTrue();
+        await Assert.That(attachments.SteersAs(agentId, OtherKey)).IsFalse();
 
         server.RaiseConnectionLost();
         await Assert.That(attachments.SteeredBy(canonical)).IsNull();
+        await Assert.That(attachments.SteersAs(agentId, Key)).IsFalse();
 
         await attachments.ReRegisterAsync();
         await Assert.That(attachments.SteeredBy(canonical)).IsEqualTo((agentId, Key));
@@ -188,6 +191,7 @@ public class ModAttachmentsTests {
         server.AttachedRegistrationAnswer = _ => AgentRegisteredResponse.Accepted;
         await attachments.ReRegisterAsync();
         await Assert.That(attachments.SteeredBy(canonical)).IsNull();
+        await Assert.That(attachments.SteersAs(agentId, Key)).IsFalse();
         await Assert.That(attachments.HoldsAs(agentId, Key)).IsTrue();
     }
 

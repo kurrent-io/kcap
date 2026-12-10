@@ -317,15 +317,19 @@ public class SteeringPermissionRouteTests {
         await Assert.That(rig.Server.TerminalAnswers).IsEmpty();
     }
 
-    /// <summary>An attachment that ends between the route's check and the prompt's registration leaves the prompt nothing
-    /// to withdraw it, so it goes back to the terminal without reaching the server.</summary>
+    /// <summary>An attachment, or the owner's leave to answer remotely, that ends between the route's check and the
+    /// prompt's registration leaves the prompt nothing to withdraw it, so it goes back to the terminal without reaching
+    /// the server.</summary>
     [Test]
-    public async Task A_prompt_registered_after_its_attachment_ended_is_handed_back() {
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_prompt_registered_after_its_attachment_or_grant_ended_is_handed_back(bool stillAttached) {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         await using var rig = NewRig();
         rig.Server.AwaitScript = (_, ct) => Never(ct);
 
-        var answer = await rig.Bridge.HoldSteeredAsync(AgentId, Canonical, JsonNode.Parse(Prompt)!, () => false, CancellationToken.None, CancellationToken.None)
+        var answer = await rig.Bridge.HoldSteeredAsync(AgentId, Canonical, JsonNode.Parse(Prompt)!, () => false, () => stillAttached,
+                CancellationToken.None, CancellationToken.None)
             .WaitAsync(cts.Token);
 
         await Assert.That(answer).IsEqualTo((false, (string?)null));

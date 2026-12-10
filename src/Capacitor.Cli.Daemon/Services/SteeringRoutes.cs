@@ -144,8 +144,8 @@ internal sealed class SteeringRoutes(ModAttachments attachments, LocalPermission
         }
 
         try {
-            var (taken, output) = await permissions.HoldSteeredAsync(
-                agentId, canonical, body, () => attachments.HoldsAs(agentId, processKey), request.Closed, ct);
+            var (taken, output) = await permissions.HoldSteeredAsync(agentId, canonical, body,
+                () => attachments.SteersAs(agentId, processKey), () => attachments.HoldsAs(agentId, processKey), request.Closed, ct);
 
             return Json(new SteeringPermissionReply(taken, output is null ? null : JsonElement.Parse(output)),
                 SteeringJsonContext.Default.SteeringPermissionReply);
