@@ -53,7 +53,7 @@ static class McpServerNudgeAvailability {
                 HarnessId.OpenCode    => JsonBlockHasServer(harnesses.Of<OpenCodeHarness>().Paths.McpConfigJson, "mcp", serverName),
                 HarnessId.Antigravity => JsonBlockHasServer(harnesses.Of<AntigravityHarness>().Paths.McpConfigJson, "mcpServers", serverName),
                 HarnessId.Pi          => PiHas(harnesses, PiToken(serverName)),
-                HarnessId.Muse        => JsonBlockHasServer(harnesses.Of<MuseHarness>().Paths.SettingsJson, "mcp_servers", serverName),
+                HarnessId.Muse        => MuseHas(harnesses.Of<MuseHarness>().Paths.SettingsJson, serverName),
                 _ => false
             };
         } catch {
@@ -128,30 +128,43 @@ static class McpServerNudgeAvailability {
         return sb.ToString();
     }
 
+    /// <summary>Muse reads `mcpServers` or `mcp_servers`, and loads no server at all from a file holding both.</summary>
+    static bool MuseHas(string path, string serverName) {
+        if (!File.Exists(path) || JsonNode.Parse(File.ReadAllText(path)) is not JsonObject root) return false;
+
+        return (root.ContainsKey("mcpServers"), root.ContainsKey("mcp_servers")) switch {
+            (true, false) => BlockHasServer(root, "mcpServers", serverName),
+            (false, true) => BlockHasServer(root, "mcp_servers", serverName),
+            _             => false
+        };
+    }
+
     static bool JsonBlockHasServer(string path, string blockKey, string serverName) {
         try {
-            if (!File.Exists(path)) return false;
-            if (JsonNode.Parse(File.ReadAllText(path)) is not JsonObject root) return false;
-            if (root[blockKey] is not JsonObject block) return false;
-
-            foreach (var (name, entry) in block) {
-                if (!string.Equals(name, serverName, StringComparison.OrdinalIgnoreCase)) continue;
-                // A materialized MCP entry is always an object (command/args or type/enabled). Anything
-                // else — null, a string, an array — is malformed and fails closed.
-                if (entry is not JsonObject o) return false;
-                // Honor the harness's own switch STRICTLY: OpenCode's `enabled` counts only as a
-                // Boolean true, Kiro's `disabled` only as a Boolean false; a non-Boolean or any other
-                // shape suppresses. An absent switch means enabled.
-                var enabled = !o.TryGetPropertyValue("enabled", out var enNode)
-                           || (enNode is JsonValue enVal && enVal.TryGetValue<bool>(out var on) && on);
-                var live    = !o.TryGetPropertyValue("disabled", out var disNode)
-                           || (disNode is JsonValue disVal && disVal.TryGetValue<bool>(out var off) && !off);
-
-                return enabled && live;
-            }
-            return false;
+            return File.Exists(path) && JsonNode.Parse(File.ReadAllText(path)) is JsonObject root && BlockHasServer(root, blockKey, serverName);
         } catch {
             return false;
         }
+    }
+
+    static bool BlockHasServer(JsonObject root, string blockKey, string serverName) {
+        if (root[blockKey] is not JsonObject block) return false;
+
+        foreach (var (name, entry) in block) {
+            if (!string.Equals(name, serverName, StringComparison.OrdinalIgnoreCase)) continue;
+            // A materialized MCP entry is always an object (command/args or type/enabled). Anything
+            // else — null, a string, an array — is malformed and fails closed.
+            if (entry is not JsonObject o) return false;
+            // Honor the harness's own switch STRICTLY: OpenCode's `enabled` counts only as a
+            // Boolean true, Kiro's `disabled` only as a Boolean false; a non-Boolean or any other
+            // shape suppresses. An absent switch means enabled.
+            var enabled = !o.TryGetPropertyValue("enabled", out var enNode)
+                       || (enNode is JsonValue enVal && enVal.TryGetValue<bool>(out var on) && on);
+            var live    = !o.TryGetPropertyValue("disabled", out var disNode)
+                       || (disNode is JsonValue disVal && disVal.TryGetValue<bool>(out var off) && !off);
+
+            return enabled && live;
+        }
+        return false;
     }
 }

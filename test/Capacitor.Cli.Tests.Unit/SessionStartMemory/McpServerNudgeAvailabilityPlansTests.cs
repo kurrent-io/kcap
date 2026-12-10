@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Kiro;
+using Capacitor.Cli.Core.Harness.Muse;
 using Capacitor.Cli.Core.Harness.Pi;
 
 namespace Capacitor.Cli.Tests.Unit.SessionStartMemory;
@@ -36,6 +37,25 @@ public class McpServerNudgeAvailabilityPlansTests {
 
         Home.CreateFile(settings, """{"mcpServers":{"kcap-plans":{"command":"kcap","args":["mcp","plans"],"disabled":false}}}""");
         await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Kiro, Harnesses, "kcap-plans")).IsTrue();
+    }
+
+    [Test]
+    [Arguments("mcpServers")]
+    [Arguments("mcp_servers")]
+    public async Task Muse_reads_either_spelling_of_its_server_block(string blockKey) {
+        Home.CreateFile(Path.GetRelativePath(Home.Path, Harnesses.Of<MuseHarness>().Paths.SettingsJson),
+            $$"""{"schema_version":1,"{{blockKey}}":{"kcap-plans":{"command":"kcap","args":["mcp","plans"]} } }""");
+
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Muse, Harnesses, "kcap-plans")).IsTrue();
+    }
+
+    /// <summary>Muse loads no server from a settings file holding both spellings of its block.</summary>
+    [Test]
+    public async Task Muse_reports_nothing_from_a_file_holding_both_spellings() {
+        Home.CreateFile(Path.GetRelativePath(Home.Path, Harnesses.Of<MuseHarness>().Paths.SettingsJson),
+            """{"schema_version":1,"mcpServers":{"kcap-plans":{"command":"kcap","args":["mcp","plans"]}},"mcp_servers":{}}""");
+
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Muse, Harnesses, "kcap-plans")).IsFalse();
     }
 
     /// <summary>An enabled plugin whose materialized .mcp.json predates kcap-plans must not nudge
