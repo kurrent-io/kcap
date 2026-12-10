@@ -21,12 +21,12 @@ public sealed class UnifiedPullRequestPage : ReactiveObject {
 
     internal UnifiedPullRequestPage(PullRequestContextViewModel context) {
         Context = context;
+        Checks = new(this, "checks", "Checks");
         Reviewers = new(this, "reviewers", "Reviewers");
         Reviews = new(this, "reviews", "Submitted reviews");
         Threads = new(this, "threads", "File discussions");
         Conversation = new(this, "conversation", "General comments");
-        Checks = new(this, "checks", "Checks");
-        _groups = [Reviewers, Reviews, Threads, Conversation, Checks];
+        _groups = [Checks, Reviewers, Reviews, Threads, Conversation];
     }
 
     public PullRequestContextViewModel Context { get; }

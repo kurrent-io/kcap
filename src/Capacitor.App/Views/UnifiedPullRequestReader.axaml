@@ -96,12 +96,6 @@
                 <!-- Each section is its own card, so where one ends and the next begins never rests on a rule
                      that looks like the dividers between rows. -->
                 <StackPanel Spacing="28" IsVisible="{Binding ShowContent}">
-                    <Border x:Name="Conflicts" Classes="prSection" IsVisible="{Binding ShowConflictDetails}">
-                        <StackPanel Spacing="6">
-                            <TextBlock x:Name="ConflictsHeading" Text="{Binding Mergeability.Text}" Classes="readerHeading" AutomationProperties.HeadingLevel="2" />
-                            <TextBlock Text="{Binding Context.ConflictsNote}" Classes="prNote" />
-                        </StackPanel>
-                    </Border>
                     <Border x:Name="DescriptionSection" Classes="prSection">
                     <StackPanel Spacing="10">
                         <TextBlock x:Name="DescriptionHeading" Text="Description" Classes="readerHeading" AutomationProperties.HeadingLevel="2" />
@@ -114,6 +108,7 @@
                                    IsVisible="{Binding DescriptionTruncated}" Classes="prNote" />
                     </StackPanel>
                     </Border>
+                    <views:UnifiedPullRequestGroupView x:Name="Checks" DataContext="{Binding Checks}" />
                     <StackPanel Spacing="12">
                         <TextBlock Text="Reviews &amp; discussion" Classes="readerHeading readerGroupHeading" AutomationProperties.HeadingLevel="2" />
                         <views:UnifiedPullRequestGroupView x:Name="Reviewers" DataContext="{Binding Reviewers}" />
@@ -121,7 +116,12 @@
                         <views:UnifiedPullRequestGroupView x:Name="FileThreads" DataContext="{Binding Threads}" />
                         <views:UnifiedPullRequestGroupView x:Name="GeneralComments" DataContext="{Binding Conversation}" />
                     </StackPanel>
-                    <views:UnifiedPullRequestGroupView x:Name="Checks" DataContext="{Binding Checks}" />
+                    <Border x:Name="Conflicts" Classes="prSection" IsVisible="{Binding ShowConflictDetails}">
+                        <StackPanel Spacing="6">
+                            <TextBlock x:Name="ConflictsHeading" Text="{Binding Mergeability.Text}" Classes="readerHeading" AutomationProperties.HeadingLevel="2" />
+                            <TextBlock Text="{Binding Context.ConflictsNote}" Classes="prNote" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>

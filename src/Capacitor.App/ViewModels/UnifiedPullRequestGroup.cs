@@ -48,6 +48,7 @@ public sealed class UnifiedPullRequestGroup : ReactiveObject {
     internal string Key => PullRequestContextViewModel.PageKey(Section, Filter, Thread);
     public bool IsThreads => Section == "threads";
     public bool IsReplies => Thread is not null;
+    public int HeadingLevel => Section == "checks" ? 2 : 3;
     public IReadOnlyList<UnifiedPullRequestItem> Rows => _rows;
     public IReadOnlyList<UnifiedPullRequestItem> PassingRows => _passing;
     public string Note => _note;

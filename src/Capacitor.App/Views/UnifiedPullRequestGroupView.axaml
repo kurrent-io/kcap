@@ -73,7 +73,7 @@
     <Border Classes.prSection="{Binding !IsReplies}" Grid.IsSharedSizeScope="True">
     <StackPanel Spacing="6">
         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding !IsReplies}">
-            <TextBlock x:Name="GroupHeading" Text="{Binding Title}" Classes="readerHeading" AutomationProperties.HeadingLevel="3" />
+            <TextBlock x:Name="GroupHeading" Text="{Binding Title}" Classes="readerHeading" AutomationProperties.HeadingLevel="{Binding HeadingLevel}" />
             <ToggleButton Grid.Column="1" Content="Show resolved" Classes="readerDisclosure" IsVisible="{Binding IsThreads}"
                       IsEnabled="{Binding CanFilter}" IsChecked="{Binding Page.IncludeResolved, Mode=TwoWay}"
                       AutomationProperties.Name="Show resolved threads" />

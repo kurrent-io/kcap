@@ -188,7 +188,7 @@ public class UnifiedPullRequestReaderTests {
         AppearanceScope.Pump(h.Window);
         await Assert.That(Math.Abs(scroll.Offset.Y - beforeDetails)).IsLessThanOrEqualTo(2);
 
-        // Jump to Checks near the bottom (clamped above HeaderOverlap) and expand Passing checks: the toggle stays under the pointer,
+        // Jump to Checks and expand Passing checks: the toggle stays under the pointer,
         // flips its chevron, and aligns status labels and external-link actions across skipped and passing rows.
         page.Jump("checks");
         await h.SettleAsync();
@@ -223,6 +223,26 @@ public class UnifiedPullRequestReaderTests {
         var statusCentreY = rowStatus.TranslatePoint(new Point(0, rowStatus.Bounds.Height / 2), skippedRow)!.Value.Y;
         var openCentreY = rowOpen.TranslatePoint(new Point(0, rowOpen.Bounds.Height / 2), skippedRow)!.Value.Y;
         await Assert.That(Math.Abs(openCentreY - statusCentreY)).IsLessThanOrEqualTo(1);
+        var groupRows = checks.FindControl<ItemsControl>("GroupRows")!;
+        var openLeftInRows = rowOpen.TranslatePoint(default, groupRows)!.Value.X;
+        await Assert.That(openLeftInRows).IsGreaterThanOrEqualTo(0);
+        await Assert.That(openLeftInRows + rowOpen.Bounds.Width).IsLessThanOrEqualTo(groupRows.Bounds.Width + 0.5);
+
+        // Page sections follow the same order as the Merge status summary items.
+        var pageContent = reader.FindControl<StackPanel>("PageContent")!;
+        double SectionTop(Control control) => control.TranslatePoint(default, pageContent)!.Value.Y;
+        var orderedSections = new Control[] {
+            reader.FindControl<Border>("DescriptionSection")!,
+            checks,
+            reader.FindControl<UnifiedPullRequestGroupView>("Reviewers")!,
+            reader.FindControl<UnifiedPullRequestGroupView>("SubmittedReviews")!,
+            reader.FindControl<UnifiedPullRequestGroupView>("FileThreads")!,
+            reader.FindControl<UnifiedPullRequestGroupView>("GeneralComments")!,
+        };
+        for (var i = 1; i < orderedSections.Length; i++)
+            await Assert.That(SectionTop(orderedSections[i])).IsGreaterThan(SectionTop(orderedSections[i - 1]));
+        await Assert.That(AutomationProperties.GetHeadingLevel(checks.Heading)).IsEqualTo(2);
+        await Assert.That(AutomationProperties.GetHeadingLevel(reader.FindControl<UnifiedPullRequestGroupView>("Reviewers")!.Heading)).IsEqualTo(3);
     });
 
     [Test]

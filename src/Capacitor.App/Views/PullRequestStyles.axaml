@@ -293,7 +293,7 @@
     </Style>
     <Style Selector="Button.prRowOpen">
         <Setter Property="VerticalAlignment" Value="Top" />
-        <Setter Property="Margin" Value="8,0,-8,0" />
+        <Setter Property="Margin" Value="8,0,0,0" />
     </Style>
     <Style Selector="Button.prRowOpen.rowCenter">
         <Setter Property="VerticalAlignment" Value="Center" />

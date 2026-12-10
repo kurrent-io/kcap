@@ -42,16 +42,16 @@ public sealed partial class UnifiedPullRequestReader : UserControl {
 
     public UnifiedPullRequestReader() {
         InitializeComponent();
-        _groups = [Reviewers, SubmittedReviews, FileThreads, GeneralComments, Checks];
+        _groups = [Checks, Reviewers, SubmittedReviews, FileThreads, GeneralComments];
         _sections = [
             ("overview", Overview, OverviewHeading),
-            ("conflicts", Conflicts, ConflictsHeading),
             ("description", DescriptionSection, DescriptionHeading),
+            ("checks", Checks, Checks.Heading),
             ("reviewers", Reviewers, Reviewers.Heading),
             ("reviews", SubmittedReviews, SubmittedReviews.Heading),
             ("threads", FileThreads, FileThreads.Heading),
             ("conversation", GeneralComments, GeneralComments.Heading),
-            ("checks", Checks, Checks.Heading),
+            ("conflicts", Conflicts, ConflictsHeading),
         ];
         DataContextChanged += (_, _) => SetPage(DataContext as UnifiedPullRequestPage);
         PageScroll.TemplateApplied += (_, _) => {
