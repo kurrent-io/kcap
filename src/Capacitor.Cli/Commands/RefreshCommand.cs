@@ -87,11 +87,12 @@ public sealed class RefreshCommand(IProcessRunner runner, Func<CodexHooksTrust>?
                 failed.Add($"kcap {string.Join(' ', step)}: exit {result.ExitCode}{LastLine(result.Stderr)}");
         }
 
-        if (failed.Count == 0) {
-            await stdout.WriteLineAsync("Refreshed agent integrations.");
-        } else {
+        if (failed.Count > 0) {
             await stderr.WriteLineAsync("Some agent integrations were not refreshed:");
             foreach (var f in failed) await stderr.WriteLineAsync($"  {f}");
+        } else if (!appMigration) {
+            // The app's own run reads stdout as the notices it shows, so its success is the exit code alone.
+            await stdout.WriteLineAsync("Refreshed agent integrations.");
         }
 
         // A refresh that rewrote Codex's hooks leaves them untrusted, which Codex reports as nothing being

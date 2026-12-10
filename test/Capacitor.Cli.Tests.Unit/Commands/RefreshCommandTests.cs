@@ -110,6 +110,20 @@ public class RefreshCommandTests {
         await Assert.That(stdout.ToString().StartsWith("Refreshed agent integrations.")).IsTrue();
     }
 
+    /// <summary>The app's own run shows what the refresh wrote to stdout, so the human success line is not
+    /// among it: the notices are.</summary>
+    [Test]
+    public async Task App_migration_stdout_carries_only_the_notices_the_app_shows() {
+        var stdout = new StringWriter();
+
+        var exit = await new RefreshCommand(new RecordingRunner(), () => CodexHooksTrust.Untrusted)
+            .RunAsync("/app/kcap", InstallKind.Unknown, () => null, stdout, TextWriter.Null, appMigration: true);
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(stdout.ToString()).DoesNotContain("Refreshed agent integrations.");
+        await Assert.That(stdout.ToString()).Contains("kcap plugin install --codex");
+    }
+
     [Test]
     public async Task A_script_install_points_the_plugin_config_at_its_binary() {
         Tmp.CreateFile("plugin/.mcp.json", """{"mcpServers":{"kcap-review":{"command":"kcap","args":["mcp","review"]}}}""");

@@ -31,6 +31,7 @@ internal sealed class ApplicationIntegrationRefresh(ConfigRoot config, IProcessR
 
     /// <param name="bundleRoot">What <see cref="Schedule"/> named: the macOS app bundle, or the Velopack install's root.</param>
     /// <param name="cli">The kcap that install ships.</param>
+    /// <returns>The notice the refresh wants shown, else the failure's own; null when there is nothing to say.</returns>
     public async Task<string?> RunPendingAsync(string? bundleRoot, string? cli, CancellationToken ct) {
         try {
             if (bundleRoot is null || cli is null || !File.Exists(config.Path(FileName))) return null;
@@ -38,7 +39,9 @@ internal sealed class ApplicationIntegrationRefresh(ConfigRoot config, IProcessR
             if (result is null) return null;
             if (result.TimedOut || result.ExitCode != 0)
                 throw new IOException(result.TimedOut ? "The integration refresh timed out." : result.Stderr.Trim());
-            return null;
+            // The refresh's app-migration stdout is the notices it wrote for the app to show: today the one
+            // naming Codex hooks it left untrusted, which Codex then refuses to run.
+            return result.StdOut.Trim() is { Length: > 0 } notices ? notices : null;
         } catch (Exception ex) when (ex is not OperationCanceledException) {
             Console.Error.WriteLine($"kcap: integration refresh failed: {ex}");
             return "Some agent integrations could not be refreshed. kcap will retry the next time it opens.";

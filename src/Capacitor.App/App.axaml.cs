@@ -574,16 +574,16 @@ public partial class App : Application {
             if (OperatingSystem.IsMacOS() && !_shutdown.IsCancellationRequested) {
                 // Let Loaded attach the notification overlay before an immediate repair failure.
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                var warning = await new ApplicationIntegrationRefresh(_config, new ProcessRunner(_time))
+                var notice = await new ApplicationIntegrationRefresh(_config, new ProcessRunner(_time))
                     .RunPendingAsync(InstallLocation.BundleRoot(Environment.ProcessPath), _shutdown.Token);
-                if (warning is not null) _coordinator?.Window?.Notifier?.Notify(warning);
+                if (notice is not null) _coordinator?.Window?.Notifier?.Notify(notice);
                 _ = RetirePreviousBundleAsync(InstallLocation.BundleRoot(Environment.ProcessPath));
             }
             if (OperatingSystem.IsWindows() && !_shutdown.IsCancellationRequested
              && Platform.Windows.VelopackInstall.Current(Environment.ProcessPath, Program.Host.CliDirectory) is { } install) {
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                var warning = await RefreshIntegrationsAfterUpdateAsync(install);
-                if (warning is not null) _coordinator?.Window?.Notifier?.Notify(warning);
+                var notice = await RefreshIntegrationsAfterUpdateAsync(install);
+                if (notice is not null) _coordinator?.Window?.Notifier?.Notify(notice);
             }
             if (_legacyRetirement is { } retirement && !_shutdown.IsCancellationRequested)
                 _coordinator?.Window?.Notifier?.Notify(retirement.Message);

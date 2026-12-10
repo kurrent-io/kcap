@@ -115,6 +115,21 @@ public class ApplicationIntegrationRefreshTests {
         await Assert.That(File.Exists(Tmp.PathTo("home/.codex/hooks.json"))).IsFalse();
     }
 
+    /// The refresh's app-migration stdout is the notices the app shows, so the line naming the Codex hooks it
+    /// left untrusted reaches a launch that finishes an update, not only a terminal.
+    [Test]
+    public async Task A_Windows_refresh_returns_the_notice_the_refresh_wrote_for_the_app() {
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
+        var root = Tmp.CreateDir("kcap");
+        var line = "Codex: kcap's hooks are installed, not trusted - Codex records nothing until you trust them.";
+        var refresh = new ApplicationIntegrationRefresh(config, new Runner((_, _) => new ProcessResult(0, line + "\n", "", false)));
+        refresh.Schedule(root);
+
+        var notice = await refresh.RunPendingAsync(root, Path.Combine(root, "current", "bin", "kcap.exe"), CancellationToken.None);
+
+        await Assert.That(notice).IsEqualTo(line);
+    }
+
     /// A Velopack install names its root in the marker and ships its CLI under current\bin, two levels below it.
     [Test]
     public async Task A_Windows_install_is_refreshed_by_its_bundled_cli_and_the_marker_cleared() {
