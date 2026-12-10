@@ -999,6 +999,14 @@ public partial class ChatTabView : UserControl, IHeaderOverlapHost {
 
     public void FocusComposer() => ComposerInput.Focus();
 
+    /// Focuses the composer, or the transcript when the session takes no input; false if neither took focus.
+    internal bool FocusChat() {
+        if (ComposerInput is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true }) return ComposerInput.Focus();
+        // A reading action can take the transcript out of the tab order once a row holds focus.
+        ChatItems.Focusable = true;
+        return ChatItems.Focus();
+    }
+
     void ObserveTopics() {
         if (_topics is not null) _topics.Revealing -= OnTopicRevealing;
         _topics = (DataContext as ChatTabViewModel)?.Topics;
