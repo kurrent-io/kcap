@@ -43,7 +43,7 @@ internal static class Program
             if (OperatingSystem.IsWindows())
                 velopack = velopack
                     .OnFirstRun(_ => {
-                        InstallPathEntry.Add(AppContext.BaseDirectory);
+                        if (OperatingSystem.IsWindows()) InstallPathEntry.Add(AppContext.BaseDirectory);
                         PreviousCliPath.Restore(AppContext.BaseDirectory);
                     })
                     .OnBeforeUninstallFastCallback(_ => {
