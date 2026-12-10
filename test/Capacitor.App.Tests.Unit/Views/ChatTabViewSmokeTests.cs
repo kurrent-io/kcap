@@ -56,8 +56,8 @@ public partial class ChatTabViewSmokeTests {
     const string AgentLaunchLine = """{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_A","content":[{"type":"text","text":"Async agent launched successfully."}]}]},"toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"a9f262478e032f427","description":"Map desktop chat UI surfaces","prompt":"go"}}""";
     const string AgentFinishLine = """{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>a9f262478e032f427</task-id>\n<tool-use-id>toolu_A</tool-use-id>\n<output-file>/tmp/x.output</output-file>\n<status>completed</status>\n<summary>Agent \"Map desktop chat UI surfaces\" finished</summary>\n</task-notification>"}}""";
 
-    // A full-width column still leaves a handle strip either side of it.
-    const double HandleStrips = 40;
+    // A full-width column still leaves a gutter either side of it.
+    const double Gutters = 2 * ChatReadingColumn.Gutter;
 
     static string CallLine(int n) => ToolCallLine.Replace("\"t1\"", $"\"t{n}\"");
     static string ResultLine(int n) => ToolResultLine.Replace("\"t1\"", $"\"t{n}\"");
@@ -998,18 +998,11 @@ public partial class ChatTabViewSmokeTests {
     });
 
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
     [NotInParallel("AvaloniaSession")]
-    public Task Resizing_uneven_history_preserves_the_readers_visible_row(bool lane) => RunOnUiAsync(async () => {
+    public Task Resizing_uneven_history_preserves_the_readers_visible_row() => RunOnUiAsync(async () => {
         var host = new Host();
         try {
-            // Room for the lane to narrow above the message minimum, and paragraphs that rewrap when it does.
-            if (lane) {
-                host.Window.Width = 1600;
-                host.View.ColumnSizing.UseLayout(PaneLayout.ChatColumnDefaultFraction, 1100);
-            }
-            var lines = UnevenHistory(lane ? 4 : 1);
+            var lines = UnevenHistory();
             var path = Tmp.CreateFile("resize-scroll.jsonl", lines);
             await host.LoadAsync(path);
             var items = host.View.FindControl<ItemsControl>("ChatItems")!;
@@ -1030,8 +1023,7 @@ public partial class ChatTabViewSmokeTests {
             var item = row.DataContext!;
             var beforeY = row.TranslatePoint(default, host.Scroll)!.Value.Y;
             var heights = items.GetRealizedContainers().ToDictionary(container => container.DataContext!, container => container.Bounds.Height);
-            if (lane) host.View.ColumnSizing.UseLayout(PaneLayout.ChatColumnDefaultFraction, PaneLayout.ChatMessageMinWidth);
-            else host.Window.Width = 360;
+            host.Window.Width = 360;
             host.Settle();
             await Assert.That(heights.Any(entry => items.ContainerFromItem(entry.Key) is { } container && Math.Abs(container.Bounds.Height - entry.Value) > 20)).IsTrue();
             var ordered = items.Items.Cast<object>().Select(items.ContainerFromItem).OfType<Control>().ToArray();
@@ -1046,16 +1038,25 @@ public partial class ChatTabViewSmokeTests {
         } finally { await host.CloseAsync(); }
     });
 
-    /// The column keeps its share of the window and the agent's lane its width. The edge handles drag
-    /// the column about the centre, the lane handle the lane's right edge; the composer follows the
-    /// column, a user turn keeps to its right edge, and an agent's row starts past the topic rail's gutter.
+    /// The chat fills a narrow pane less its gutters; on a wide one it stops at a measure of the agent's
+    /// prose in characters, whichever reading font is chosen, and centres. The composer shares
+    /// the column, a user turn keeps to its right edge, and an agent's row starts past the topic rail.
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
     [NotInParallel("AvaloniaSession")]
-    public Task Dragging_the_chat_handles_resizes_the_column_and_the_agents_lane() => RunOnUiAsync(async () => {
+    public Task The_chat_fills_a_narrow_pane_and_centres_a_measured_line_on_a_wide_one(bool monospace) => RunOnUiAsync(async () => {
+        var resources = Application.Current!.Resources;
+        if (monospace) {
+            resources["KcapReadingFamily"] = new FontFamily(DesktopReadingResources.MonospaceReadingFamily);
+            resources["KcapUseMonospaceReading"] = true;
+        }
         var host = new Host();
         try {
-            host.Window.Width = 1400;
-            await host.LoadAsync(Tmp.CreateFile("column.jsonl", [UserLine, AssistantLinkLine]));
+            host.Window.Width = 1600;
+            var prose = string.Join(" ", Enumerable.Repeat("The agent read the failing test, traced the error to a missing check, and fixed it.", 16));
+            var reply = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"" + prose + "\"}]}}";
+            await host.LoadAsync(Tmp.CreateFile("column.jsonl", [UserLine, reply]));
             var items = host.View.FindControl<ItemsControl>("ChatItems")!;
             var presenter = host.View.GetVisualDescendants().OfType<ItemsPresenter>().Single(p => p.Name == "PART_ItemsPresenter");
             var composer = host.View.FindControl<Grid>("ComposerColumn")!;
@@ -1064,114 +1065,46 @@ public partial class ChatTabViewSmokeTests {
             double Left(Control c) => c.TranslatePoint(default, host.View)!.Value.X;
             double Right(Control c) => Left(c) + c.Bounds.Width;
             double Centre(Control c) => Left(c) + c.Bounds.Width / 2;
-            async Task LaidOut(double column, double lane, double window) {
+            int[] LineLengths() {
+                var paragraph = AgentRow().GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("markdown-paragraph"));
+                var text = paragraph.Inlines is { Count: > 0 } inlines ? string.Concat(inlines.OfType<Run>().Select(r => r.Text)) : paragraph.Text!;
+                return paragraph.TextLayout.TextLines
+                    .Select(line => text.Substring(line.FirstTextSourceIndex, Math.Min(line.Length, text.Length - line.FirstTextSourceIndex)).TrimEnd().Length)
+                    .ToArray();
+            }
+            async Task LaidOut(double column, double window) {
                 await Assert.That(presenter.Bounds.Width).IsEqualTo(column).Within(1);
                 await Assert.That(composer.Bounds.Width).IsEqualTo(column).Within(1);
                 await Assert.That(Centre(presenter)).IsEqualTo(window / 2).Within(1);
                 await Assert.That(Right(bubble)).IsEqualTo(Right(presenter)).Within(1);
                 await Assert.That(Left(AgentRow())).IsEqualTo(Left(presenter) + ChatVirtualizingPanel.RailWidth).Within(1);
-                await Assert.That(Right(AgentRow())).IsEqualTo(Left(presenter) + lane).Within(1);
+                await Assert.That(Right(AgentRow())).IsEqualTo(Right(presenter)).Within(1);
             }
-            void Drag(string name, double dx) {
-                var start = PresentAndLocate(host, host.View.FindControl<Border>(name)!);
-                host.Window.MouseMove(start);
-                host.Window.MouseDown(start, MouseButton.Left);
-                host.Window.MouseMove(start + new Point(dx, 0));
-                host.Window.MouseUp(start + new Point(dx, 0), MouseButton.Left);
-                host.Settle();
-            }
-            const double message = PaneLayout.ChatMessageMinWidth;
-            var column = 1400 * PaneLayout.ChatColumnDefaultFraction;
-            await LaidOut(column, message, 1400);
-
-            Drag("ChatLaneHandle", 200);
-            const double lane = message + 200;
-            await LaidOut(column, lane, 1400);
-
-            Drag("ChatColumnRightHandle", 100);
-            column += 200;
-            await LaidOut(column, lane, 1400);
-
-            // The lane keeps its width as the window changes, giving way only to a narrower column.
-            host.Window.Width = 1000;
             host.Settle();
-            await LaidOut(column / 1400 * 1000, lane, 1000);
-            host.Window.Width = 700;
+
+            var measure = host.View.ReadingColumn.Measure;
+            await Assert.That(measure).IsLessThan(1600 - 2 * ChatReadingColumn.Gutter);
+            await LaidOut(measure, 1600);
+            var lines = LineLengths();
+            await Assert.That(lines.Length).IsGreaterThan(3);
+            await Assert.That(lines.Max()).IsLessThanOrEqualTo(ChatReadingColumn.MeasureCharacters * 11 / 10);
+            // Not so narrow that the eye has to jump lines more than it needs to.
+            await Assert.That(lines.Max()).IsGreaterThanOrEqualTo(ChatReadingColumn.MeasureCharacters - 10);
+
+            // A pane narrower than the measure gives the chat all of itself but the gutters.
+            host.Window.Width = 500;
             host.Settle();
-            await LaidOut(700 - PaneLayout.ChatMessageGutters, 700 - PaneLayout.ChatMessageGutters, 700);
-            host.Window.Width = 1400;
+            await LaidOut(500 - 2 * ChatReadingColumn.Gutter, 500);
+            await Assert.That(LineLengths().Max()).IsLessThan(ChatReadingColumn.MeasureCharacters - 10);
+
+            host.Window.Width = 1600;
             host.Settle();
-            await LaidOut(column, lane, 1400);
-
-            // A full-width lane leaves the column's right edge to the column's handle.
-            var wide = column;
-            Drag("ChatLaneHandle", 5000);
-            await LaidOut(wide, wide, 1400);
-            Drag("ChatColumnRightHandle", -50);
-            wide -= 100;
-            await LaidOut(wide, wide, 1400);
-
-            // Neither drags narrower than an agent's message was before the column.
-            Drag("ChatLaneHandle", -5000);
-            await LaidOut(wide, message, 1400);
-            Drag("ChatColumnLeftHandle", 5000);
-            await LaidOut(message, message, 1400);
-
-            // Nor does a narrow window shrink them below that: the column takes the chat less its gutters.
-            host.Window.Width = 600;
-            host.Settle();
-            await LaidOut(600 - PaneLayout.ChatMessageGutters, 600 - PaneLayout.ChatMessageGutters, 600);
-        } finally { await host.CloseAsync(); }
-    });
-
-    /// The lane handle takes the pointer beside the agent's messages but yields it to a user message
-    /// it crosses, so the message's text stays selectable.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task The_lane_handle_lets_the_pointer_through_to_a_user_message() => RunOnUiAsync(async () => {
-        var host = new Host();
-        try {
-            host.Window.Width = 1400;
-            await host.LoadAsync(Tmp.CreateFile("lane-yield.jsonl", [UserLine, AssistantLinkLine]));
-            var handle = host.View.FindControl<Border>("ChatLaneHandle")!;
-            var start = PresentAndLocate(host, handle);
-            // At full width the lane's handle sits inside the column's right edge, where a user turn ends.
-            host.Window.MouseMove(start);
-            host.Window.MouseDown(start, MouseButton.Left);
-            host.Window.MouseMove(start + new Point(5000, 0));
-            host.Window.MouseUp(start + new Point(5000, 0), MouseButton.Left);
-            var x = PresentAndLocate(host, handle).X;
-            var bubble = host.View.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("userTurn"));
-            var items = host.View.FindControl<ItemsControl>("ChatItems")!;
-            var agentRow = items.ContainerFromItem(host.Chat.Items.OfType<AssistantTextItem>().Single())!;
-            double MiddleY(Control c) => c.TranslatePoint(new Point(0, c.Bounds.Height / 2), host.Window)!.Value.Y;
-            await Assert.That(bubble.TranslatePoint(new Point(bubble.Bounds.Width, 0), host.Window)!.Value.X).IsGreaterThan(x);
-
-            var overBubble = host.Window.InputHitTest(new Point(x, MiddleY(bubble))) as Visual;
-            await Assert.That(overBubble).IsNotNull();
-            await Assert.That(overBubble!.GetSelfAndVisualAncestors().Contains(bubble)).IsTrue();
-            await Assert.That(host.Window.InputHitTest(new Point(x, MiddleY(agentRow)))).IsSameReferenceAs(handle);
-        } finally { await host.CloseAsync(); }
-    });
-
-    [Test]
-    [Arguments("ChatColumnLeftHandle")]
-    [Arguments("ChatColumnRightHandle")]
-    [Arguments("ChatLaneHandle")]
-    [NotInParallel("AvaloniaSession")]
-    public Task A_wheel_over_a_resize_handle_scrolls_the_chat(string name) => RunOnUiAsync(async () => {
-        var host = new Host();
-        try {
-            await host.LoadAsync(Tmp.CreateFile("handle-wheel.jsonl", Enumerable.Repeat(UserLine, 40).ToArray()));
-            var at = PresentAndLocate(host, host.View.FindControl<Border>(name)!);
-            var before = host.Scroll.Offset.Y;
-            host.Window.MouseWheel(at, new Vector(0, 1));
-            for (var frame = 0; frame < 30; frame++) {
-                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-                host.Settle();
-            }
-            await Assert.That(host.Scroll.Offset.Y).IsLessThan(before - 5);
-        } finally { await host.CloseAsync(); }
+            await LaidOut(measure, 1600);
+        } finally {
+            await host.CloseAsync();
+            resources.Remove("KcapReadingFamily");
+            resources.Remove("KcapUseMonospaceReading");
+        }
     });
 
     [Test]
@@ -2088,10 +2021,10 @@ public partial class ChatTabViewSmokeTests {
                     .Replace("\"/repo/x/src/a.cs\"", encoded);
                 if (name == "get_file_context") call = call.Replace("file_path", "path");
                 await host.LoadAsync(Tmp.CreateFile("paths.jsonl", [call, ReadResultLine]));
-                host.View.ColumnSizing.UseLayout(1, double.PositiveInfinity);
+                host.View.ReadingColumn.UseMeasure(double.PositiveInfinity);
 
                 foreach (var width in new[] { 320, 460, 640, 700, 460 }) {
-                    host.Window.Width = width + HandleStrips;
+                    host.Window.Width = width + Gutters;
                     host.Settle();
                     var detail = host.View.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "ToolRowDetail");
                     var rendered = string.Concat(detail.TextLayout.TextLines.Single().TextRuns.Select(run => run.Text.ToString()));
@@ -2122,10 +2055,10 @@ public partial class ChatTabViewSmokeTests {
                 var input          = new System.Text.Json.Nodes.JsonObject { ["input"] = patch }.ToJsonString();
                 var call = ToolCallLine.Replace("\"Bash\"", "\"apply_patch\"").Replace("""{"command":"ls -la"}""", input);
                 await host.LoadAsync(Tmp.CreateFile("patch-paths.jsonl", [call, ToolResultLine]));
-                host.View.ColumnSizing.UseLayout(1, double.PositiveInfinity);
+                host.View.ReadingColumn.UseMeasure(double.PositiveInfinity);
 
                 foreach (var width in new[] { 460, 640, 700, 460 }) {
-                    host.Window.Width = width + HandleStrips;
+                    host.Window.Width = width + Gutters;
                     host.Settle();
                     var detail = host.View.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "ToolRowDetail");
                     var rendered = string.Concat(detail.TextLayout.TextLines.Single().TextRuns.Select(run => run.Text.ToString()));

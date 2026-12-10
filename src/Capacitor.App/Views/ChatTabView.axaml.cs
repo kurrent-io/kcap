@@ -99,12 +99,7 @@ public partial class ChatTabView : UserControl, IHeaderOverlapHost {
         ChatItems.AddHandler(Thumb.DragDeltaEvent, OnChatThumbDrag, RoutingStrategies.Bubble, handledEventsToo: true);
         ChatItems.AddHandler(Thumb.DragCompletedEvent, OnChatThumbDrag, RoutingStrategies.Bubble, handledEventsToo: true);
         ChatTranscriptKeyboard.Attach(ChatItems);
-        ColumnSizing = ChatColumnSizing.Attach(this, ChatItems, ComposerColumn, ChatColumnLeftHandle, ChatColumnRightHandle, ChatLaneHandle);
-        // The handles overlay the list rather than sit inside it, so a wheel over one needs its own route.
-        foreach (var handle in new Control[] { ChatColumnLeftHandle, ChatColumnRightHandle, ChatLaneHandle }) {
-            handle.AddHandler(PointerWheelChangedEvent, OnReaderGesture, RoutingStrategies.Tunnel, handledEventsToo: true);
-            handle.AddHandler(PointerWheelChangedEvent, OnChatWheelChanged, RoutingStrategies.Tunnel);
-        }
+        ReadingColumn = ChatReadingColumn.Attach(this, ChatItems, ComposerColumn);
         ComposerBand.AddHandler(PointerWheelChangedEvent, OnReaderGesture, RoutingStrategies.Tunnel, handledEventsToo: true);
         ComposerBand.AddHandler(PointerWheelChangedEvent, OnChatWheelChanged, RoutingStrategies.Tunnel);
         ComposerBand.SizeChanged += (_, _) => UpdateModernScrollInsets();
@@ -176,7 +171,7 @@ public partial class ChatTabView : UserControl, IHeaderOverlapHost {
         }
     }
 
-    internal ChatColumnSizing ColumnSizing { get; }
+    internal ChatReadingColumn ReadingColumn { get; }
 
     public static readonly StyledProperty<double> HeaderOverlapProperty =
         AvaloniaProperty.Register<ChatTabView, double>(nameof(HeaderOverlap));
@@ -185,15 +180,6 @@ public partial class ChatTabView : UserControl, IHeaderOverlapHost {
     public double HeaderOverlap {
         get => GetValue(HeaderOverlapProperty);
         set => SetValue(HeaderOverlapProperty, value);
-    }
-
-    public static readonly StyledProperty<double> LaneWidthProperty =
-        AvaloniaProperty.Register<ChatTabView, double>(nameof(LaneWidth), double.PositiveInfinity);
-
-    /// How wide the agent's rows may be, within the chat column.
-    public double LaneWidth {
-        get => GetValue(LaneWidthProperty);
-        set => SetValue(LaneWidthProperty, value);
     }
 
     /// Where a message's text bookmarks to, when it can.

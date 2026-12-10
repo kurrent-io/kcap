@@ -1002,7 +1002,7 @@ public partial class ChatTabViewSmokeTests {
     public Task The_composer_holds_still_under_the_transcript_column_when_the_navigator_appears() => RunOnUiAsync(async () => {
         var host = new Host(marks: false);
         try {
-            // Wide enough that the column is its share of the transcript rather than its minimum width.
+            // Wide enough that the column is its reading measure rather than the pane less its gutters.
             host.Window.Width = 1400;
             host.Settle();
             var find = host.View.FindControl<Control>("FindBar")!;
@@ -1017,14 +1017,14 @@ public partial class ChatTabViewSmokeTests {
             var composer = host.View.FindControl<Grid>("ComposerColumn")!;
             Rect Placed(Control control) => new(control.TranslatePoint(default, host.Window)!.Value, control.Bounds.Size);
             var before = Placed(composer);
-            var laneBefore = host.View.LaneWidth;
+            var columnBefore = host.View.FindControl<Grid>("ComposerColumn")!.Bounds.Width;
 
             await host.AppendLinesAndTickAsync(path, UserLine.Replace("hello", "First"), AssistantLinkLine,
                 UserLine.Replace("hello", "Second"), AssistantLinkLine);
             host.Settle();
             await Assert.That(navigator.IsVisible).IsTrue();
             await Assert.That(Placed(composer)).IsEqualTo(before);
-            await Assert.That(host.View.LaneWidth).IsEqualTo(laneBefore);
+            await Assert.That(composer.Bounds.Width).IsEqualTo(columnBefore);
             // The composer is centred under the transcript column, which the navigator's gutter narrows.
             var items = Placed(host.View.FindControl<ItemsControl>("ChatItems")!);
             await Assert.That(Placed(composer).Center.X).IsEqualTo(items.Center.X).Within(1);
