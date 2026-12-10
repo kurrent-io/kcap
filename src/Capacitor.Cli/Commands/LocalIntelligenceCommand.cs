@@ -28,8 +28,8 @@ sealed class LocalIntelligenceCommand(ICapacitorHttpClient http, LocalRoot root,
 
     internal Func<string, string?> Variable { get; init; } = Environment.GetEnvironmentVariable;
 
-    internal Func<IProgress<LocalInstallEvent>, Task<CohereSearchResetOutcome>> ResetSearch { get; init; } =
-        progress => new CohereSearchReset(installers).RunAsync(progress, CancellationToken.None);
+    internal Func<IProgress<LocalInstallEvent>, CancellationToken, Task<CohereSearchResetOutcome>> ResetSearch { get; init; } =
+        (progress, ct) => new CohereSearchReset(installers, root).RunAsync(progress, ct);
 
     public async Task<int> HandleAsync(string[] args) {
         var json = args.Contains(LocalIntelligenceArgs.JsonFlag);
@@ -92,8 +92,11 @@ sealed class LocalIntelligenceCommand(ICapacitorHttpClient http, LocalRoot root,
     async Task<int> PrintAsync(bool json, IntelligenceSetupResponse r, string? baseUrl, string version) {
         var resetting = CohereSearchReset.IsNeeded(LocalEmbeddingFile.Read(root), r);
 
+        // The reset replaces the server's unit, so an interrupt waits for it, and for its result line, as setup's does.
+        using var deferral = resetting ? InteractiveLifetime.Defer() : null;
+
         if (json) {
-            var reset = resetting ? await ResetSearch(new SyncProgress<LocalInstallEvent>(_ => { })) : null;
+            var reset = resetting ? await ResetSearch(new SyncProgress<LocalInstallEvent>(_ => { }), deferral!.Token) : null;
 
             Write(IntelligenceCliLine.From(r) with {
                 Search      = reset switch { CohereSearchResetOutcome.Builtin => "builtin", CohereSearchResetOutcome.Keyword => "keyword", _ => null },
@@ -110,7 +113,7 @@ sealed class LocalIntelligenceCommand(ICapacitorHttpClient http, LocalRoot root,
 
         var outcome = await ResetSearch(new SyncProgress<LocalInstallEvent>(e => {
             if (LocalSetupTerminal.Line(e, version) is { } line) Console.Out.WriteLine($"  {line}");
-        }));
+        }), deferral!.Token);
 
         switch (outcome) {
             case CohereSearchResetOutcome.Builtin: Console.Out.WriteLine($"  {SearchBuiltinLine}"); break;

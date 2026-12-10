@@ -52,7 +52,7 @@ public class CohereSearchResetTests {
         await Installer(bundle, ollama).InstallAsync(new(true, true, new LocalEmbeddingAnswer.Cohere()), _events, CancellationToken.None);
         bundle.ManifestMissing = manifestLost;
 
-        return await new CohereSearchReset(new FakeLocalInstallerFactory(() => Installer(bundle, ollama))).RunAsync(_events, CancellationToken.None);
+        return await new CohereSearchReset(new FakeLocalInstallerFactory(() => Installer(bundle, ollama)), Root).RunAsync(_events, CancellationToken.None);
     }
 
     string? ServedProvider() =>
@@ -119,7 +119,7 @@ public class CohereSearchResetTests {
     }
 
     /// <summary>A failure after the new setting is recorded must not claim search still uses Cohere: the setting moved,
-    /// and only setup's later steps did not finish</summary>
+    /// and only setup's later steps did not finish, so it is left pending for the next setup or Search save to finish</summary>
     [Test]
     public async Task A_failure_after_the_setting_moved_says_setup_did_not_finish() {
         using var bundle = new FakeBundle(Tmp.PathTo("bundle.tar.gz"), Version);
@@ -127,9 +127,9 @@ public class CohereSearchResetTests {
         await Installer(bundle, ollama).InstallAsync(new(true, true, new LocalEmbeddingAnswer.Cohere()), _events, CancellationToken.None);
         Server.WhileAllowed = FakeAuthConfig.Forbidden;
 
-        var outcome = await new CohereSearchReset(new FakeLocalInstallerFactory(() => Installer(bundle, ollama))).RunAsync(_events, CancellationToken.None);
+        var outcome = await new CohereSearchReset(new FakeLocalInstallerFactory(() => Installer(bundle, ollama)), Root).RunAsync(_events, CancellationToken.None);
 
-        await Assert.That(LocalEmbeddingFile.Read(Root)).IsEqualTo(LocalEmbeddingSetting.Declined);
+        await Assert.That(LocalEmbeddingFile.Read(Root)).IsEqualTo(LocalEmbeddingSetting.Declined with { Pending = true });
         await Assert.That(outcome).IsTypeOf<CohereSearchResetOutcome.Failed>();
         await Assert.That(((CohereSearchResetOutcome.Failed)outcome).Kind).IsEqualTo(SearchResetFailure.Unfinished);
     }

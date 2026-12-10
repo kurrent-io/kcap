@@ -93,7 +93,8 @@ published for this version yet. fetch exits 0 when the
 bundle is in the cache, 1 when it failed, 3 when the installation already runs this version, and 4 when no
 bundle is published for it yet. intelligence exits 0 when the server took the answer or answered the read, 1 when
 it could not be asked, 2 when the arguments or the server refused it, storing nothing, and 3 when the server took
-the answer but search by meaning could not be moved off Cohere, so it works by keyword only.
+the answer but search was not moved off Cohere: either search by meaning still uses Cohere and works by keyword
+only, or the search setting changed but setup did not finish, so run kcap setup --local again.
 
 The installation lives in ~/.config/kcap/local (%USERPROFILE%\.config\kcap\local on Windows), or in
 KCAP_LOCAL_ROOT when it is set; its logs are in the logs directory under it. The root must leave room

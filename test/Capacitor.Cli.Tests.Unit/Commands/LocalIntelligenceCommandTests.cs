@@ -23,11 +23,11 @@ public class LocalIntelligenceCommandTests {
         """{"mode":"local_agent","harness":"claude","vendor":null,"import_outcomes":true,"backlog_session_touches_per_day":200,"resolving":["titles","outcomes"]}""";
 
     LocalIntelligenceCommand Command(string? server, Func<string, string?>? env = null, LocalRoot? root = null,
-        Func<IProgress<LocalInstallEvent>, Task<CohereSearchResetOutcome>>? resetSearch = null) =>
+        Func<IProgress<LocalInstallEvent>, CancellationToken, Task<CohereSearchResetOutcome>>? resetSearch = null) =>
         new(new FixedCapacitorHttpClient(), root ?? new LocalRoot("/no-local-root"), Config.Root, FakeLocalInstallerFactory.Unused) {
             Installation = () => server is null ? null : new LocalInstallation(InstallationId, new Uri(server).Port, server, "1.0.0"),
             Variable     = env ?? (_ => null),
-            ResetSearch  = resetSearch ?? (_ => throw new InvalidOperationException("This test never resets search.")),
+            ResetSearch  = resetSearch ?? ((_, _) => throw new InvalidOperationException("This test never resets search.")),
         };
 
     const string Settings =
@@ -255,7 +255,7 @@ public class LocalIntelligenceCommandTests {
         using var stdout = ConsoleOutput.StartCapture();
         var resets = 0;
 
-        var exit = await Command(server.Url, root: root, resetSearch: _ => {
+        var exit = await Command(server.Url, root: root, resetSearch: (_, _) => {
             resets++;
             return Task.FromResult<CohereSearchResetOutcome>(to == ResetTo.Builtin ? new CohereSearchResetOutcome.Builtin() : new CohereSearchResetOutcome.Keyword());
         }).HandleAsync(["local", "intelligence", "none", .. json ? new[] { "--json" } : []]);
@@ -279,7 +279,7 @@ public class LocalIntelligenceCommandTests {
         using var console = ConsoleOutput.StartFullCapture();
 
         var exit = await Command(server.Url, root: root,
-                resetSearch: _ => Task.FromResult<CohereSearchResetOutcome>(new CohereSearchResetOutcome.Failed(kind, "the model could not be downloaded")))
+                resetSearch: (_, _) => Task.FromResult<CohereSearchResetOutcome>(new CohereSearchResetOutcome.Failed(kind, "the model could not be downloaded")))
             .HandleAsync(["local", "intelligence", "none", .. json ? new[] { "--json" } : []]);
 
         await Assert.That(exit).IsEqualTo(LocalIntelligenceCommand.SearchNotReset);

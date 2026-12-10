@@ -7,7 +7,7 @@ namespace Capacitor.Cli.Commands;
 /// <summary>Search by meaning with Cohere embeds through the Cohere background-intelligence connection, so moving
 /// background intelligence off Cohere puts search back to its default: the built-in model, or keyword search when this
 /// version offers none. It runs the reuse <c>kcap setup --local</c> runs, which restarts the server.</summary>
-sealed class CohereSearchReset(ILocalInstallerFactory installers) {
+sealed class CohereSearchReset(ILocalInstallerFactory installers, LocalRoot root) {
     public static bool IsNeeded(LocalEmbeddingSetting? recorded, IntelligenceSetupResponse applied) =>
         recorded is { Provider: LocalEmbeddingProvider.Cohere }
      && !(applied.Mode == IntelligenceModes.Provider && applied.Vendor == IntelligenceVendor.Cohere.Id);
@@ -41,7 +41,11 @@ sealed class CohereSearchReset(ILocalInstallerFactory installers) {
             };
         } catch (Exception ex) {
             // Setup records the new setting before it restarts and checks the server, so a later step can fail after it.
-            var moved = installer?.EmbeddingSetting is not null and not { Provider: LocalEmbeddingProvider.Cohere };
+            var recorded = installer?.EmbeddingSetting;
+            var moved    = recorded is not null and not { Provider: LocalEmbeddingProvider.Cohere };
+
+            // Pending makes the next setup, or a Search save in the app, rewrite the unit with the choice unchanged.
+            if (moved) LocalEmbeddingStep.Record(root, recorded! with { Pending = true }, progress);
 
             return new CohereSearchResetOutcome.Failed(moved ? SearchResetFailure.Unfinished : SearchResetFailure.NotMoved,
                 LocalSetupJsonLines.Classify(ex).Message);
