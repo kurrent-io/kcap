@@ -1570,6 +1570,7 @@ public partial class App : Application {
             agentId => _coordinator?.Window?.DataContext is MainWindowViewModel vm
                 && vm.OpenSession(AgentLinkLabels.HeldIdOf(directory.Rows, agentId) ?? agentId));
         var pageLinks = new PageLinkRouter(() => profiles?.Resolution.ServerUrl);
+        WatchDesktopExperiment(ExperimentalFeatures.UnifiedPullRequestReader, profiles?.Resolution.ProfileName, PullRequestReaderHost.UnifiedReaderResource);
         var webView = new WebViewAvailability();
         // Desktop-only switches used to be saved per profile; the profile the app opened on sets them for all.
         if (profiles?.Resolution.ProfileName is { Length: > 0 } openedProfile) _ = AdoptAppWideExperimentsAsync(openedProfile);

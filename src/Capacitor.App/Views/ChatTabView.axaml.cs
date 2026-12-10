@@ -17,7 +17,7 @@ namespace Capacitor.App.Views;
 
 /// Follow-tail follows layout changes until the reader scrolls away, and resumes when they
 /// return to the bottom. Gestures distinguish deliberate scrolling from layout adjustments.
-public partial class ChatTabView : UserControl {
+public partial class ChatTabView : UserControl, IHeaderOverlapHost {
     const double BottomTolerance = 2;
     const double WheelStep = 50;
     const double SmoothHalfLifeSeconds = 0.032;

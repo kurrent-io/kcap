@@ -1487,6 +1487,377 @@ public class PullRequestContextViewModelTests {
         await h.Dispose();
     });
 
+    [Test]
+    public Task Unified_pagers_keep_independent_cursors_and_order_checks_for_the_current_head() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        try {
+            h.Source.TotalPages = 3;
+            h.Source.PageItems = (section, cursor, _) => section == "checks" ? [.. CheckPage(cursor)] : null;
+            static PullRequestCheckDto[] CheckPage(string? cursor) => [new() {
+                Id = cursor ?? "first", Name = cursor is null ? "Compile" : cursor.EndsWith('1') ? "Integration" : "Formatting",
+                Outcome = cursor is null ? "success" : cursor.EndsWith('1') ? "pending" : "failure",
+                Status = cursor?.EndsWith('1') == true ? "in_progress" : "completed", Availability = "available",
+            }];
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            await Assert.That(h.Source.Pages).IsEqualTo(0);
+            page.Checks.FirstCommand.Execute(null);
+            page.Reviews.FirstCommand.Execute(null);
+            await h.Show();
+            page.Checks.MoreCommand.Execute(null);
+            await h.Show();
+            page.Checks.MoreCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Checks.Rows.Select(row => row.Row.Title).ToArray()).IsEquivalentTo(
+                new[] { "Formatting", "Integration" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            await Assert.That(page.Checks.PassingRows).IsEmpty();
+            page.Checks.PassingExpanded = true;
+            await Assert.That(page.Checks.PassingRows.Single().Row.Title).IsEqualTo("Compile");
+            await Assert.That(page.Reviews.Rows.Count).IsEqualTo(1);
+            await Assert.That(page.Reviews.HasMore).IsTrue();
+            page.Reviews.MoreCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Reviews.Rows.Count).IsEqualTo(2);
+            await Assert.That(h.Source.PageReads.Count(call => call.Section == "checks")).IsEqualTo(3);
+            await Assert.That(h.Source.PageReads.Count(call => call.Section == "reviews")).IsEqualTo(2);
+        } finally { await h.Dispose(); }
+    });
+
+    [Test]
+    public Task Unified_discussion_polls_refresh_single_pages_and_keep_paginated_rows() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        try {
+            var body = "Initial discussion";
+            var review = new PullRequestReviewDto { Id = "review", State = "commented", Availability = "available" };
+            var comment = new PullRequestCommentDto { Id = "comment", Availability = "available" };
+            var resolved = false;
+            var decision = "commented";
+            var outcome = "failure";
+            var root = new PullRequestCommentDto { Id = "root", Body = "Root", Availability = "available" };
+            var thread = new PullRequestThreadDto { Id = "thread", Path = "src/retry.cs", Availability = "available", RootComment = root };
+            var reviewer = new PullRequestReviewerDto { Id = "reviewer", Availability = "available" };
+            var check = new PullRequestCheckDto { Id = "check", Name = "Integration", Status = "completed", Availability = "available" };
+            h.Source.PageItems = (section, cursor, _) => section switch {
+                "reviews" => [review with { Body = body }],
+                "conversation" => [comment with { Id = cursor ?? comment.Id, Body = body }],
+                "threads" => [thread with { IsResolved = resolved }],
+                "thread_comments" => [root, comment with { Id = "reply", Body = body }],
+                "reviewers" => [reviewer with { ReviewState = decision }],
+                // The overview's rollup stays the same while one check's outcome changes.
+                "checks" => [check with { Outcome = outcome }],
+                _ => null,
+            };
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            page.Reviews.FirstCommand.Execute(null);
+            page.Conversation.FirstCommand.Execute(null);
+            page.Threads.FirstCommand.Execute(null);
+            page.Reviewers.FirstCommand.Execute(null);
+            page.Checks.FirstCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Reviews.Rows.Single().Row.Body).IsEqualTo(body);
+            await Assert.That(page.Conversation.Rows.Single().Row.Body).IsEqualTo(body);
+            page.IncludeResolved = true;
+            await h.Show();
+            await Assert.That(page.Threads.Rows.Single().Row.Detail).StartsWith("Unresolved");
+            await Assert.That(page.Reviewers.Rows.Single().Row.Status!.Text).IsEqualTo("Commented");
+            await Assert.That(page.Checks.Rows.Single().Row.Title).IsEqualTo("Integration");
+            page.Threads.Rows.Single().RepliesExpanded = true;
+            await h.Show();
+            await Assert.That(page.Threads.Rows.Single().Replies!.Rows.Single().Row.Body).IsEqualTo(body);
+
+            body = "Discussion updated on the same commit";
+            resolved = true;
+            decision = "approved";
+            outcome = "success";
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            await WaitUntilAsync(() => h.Source.Overviews == 2 && !h.Vm.IsReading);
+            await Assert.That(page.Reviews.Rows.Single().Row.Body).IsEqualTo(body);
+            await Assert.That(page.Conversation.Rows.Single().Row.Body).IsEqualTo(body);
+            await Assert.That(page.Threads.Rows.Single().Row.Detail).StartsWith("Resolved");
+            await Assert.That(page.Threads.Rows.Single().Replies!.Rows.Single().Row.Body).IsEqualTo(body);
+            await Assert.That(page.Reviewers.Rows.Single().Row.Status!.Text).IsEqualTo("Approved");
+            await Assert.That(page.Checks.Rows).IsEmpty();
+            await Assert.That(page.Checks.PassingRows.Count).IsEqualTo(0);
+            page.Checks.PassingExpanded = true;
+            await Assert.That(page.Checks.PassingRows.Single().Row.Title).IsEqualTo("Integration");
+
+            page.Conversation.MoreCommand.Execute(null);
+            await h.Show();
+            body = "Another update on the same commit";
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            await WaitUntilAsync(() => h.Source.Overviews == 3 && !h.Vm.IsReading);
+            await Assert.That(page.Reviews.Rows.Single().Row.Body).IsEqualTo(body);
+            await Assert.That(page.Conversation.Rows.Count).IsEqualTo(2);
+            await Assert.That(page.Conversation.HasMore).IsTrue();
+            await Assert.That(h.Source.PageReads.Count(call => call.Section == "conversation")).IsEqualTo(3);
+        } finally { await h.Dispose(); }
+    });
+
+    [Test]
+    public Task A_unified_checks_read_for_an_old_commit_cannot_fill_the_tabbed_reader_after_switching_back() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var gate = new TaskCompletionSource();
+        try {
+            var check = new PullRequestCheckDto { Id = "check", Outcome = "failure", Availability = "available" };
+            h.Source.PageItems = (section, _, _) => section == "checks" ? [check with { Name = "Built " + h.Source.HeadSha[..1] }] : null;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            h.Source.PageGate = gate;
+            page.Checks.FirstCommand.Execute(null);
+            await WaitUntilAsync(() => h.Source.Pages == 1, what: "checks read for the first commit started");
+            h.Source.PageGate = null;
+
+            h.Source.HeadSha = new string('b', 40);
+            h.Source.OverviewTitle = "Second commit";
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            // The first commit's checks read is still in flight, so the reader never settles here.
+            await WaitUntilAsync(() => h.Vm.Title == "Second commit", what: "overview moved to the second commit");
+            h.Vm.SetUnifiedReader(false);
+            await h.Vm.ShowSectionCommand.Execute("checks");
+            gate.SetResult();
+
+            await WaitUntilAsync(() => h.Vm.CheckRows.Count == 1 && !h.Vm.IsReading, what: "checks for the current commit");
+            await Assert.That(h.Vm.CheckRows.Single().Title).IsEqualTo("Built b");
+        } finally {
+            gate.TrySetResult();
+            await h.Dispose();
+        }
+    });
+
+    [Test]
+    public Task Restored_unified_pages_are_dropped_when_the_reader_switches_to_tabs_before_the_overview_checks_them() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var overview = new TaskCompletionSource<PullRequestRead<PullRequestOverviewDto>>();
+        try {
+            var check = new PullRequestCheckDto { Id = "first", Outcome = "failure", Status = "completed", Availability = "available" };
+            h.Source.TotalPages = 2;
+            h.Source.PageItems = (section, cursor, _) => section == "checks"
+                ? [check with { Id = cursor ?? "first", Name = "Built " + h.Source.HeadSha[..1] }] : null;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            page.Checks.FirstCommand.Execute(null);
+            await h.Show();
+            page.Checks.MoreCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Checks.Rows.Count).IsEqualTo(2);
+
+            var first = h.Vm.Selected!;
+            h.Vm.Selected = h.Vm.Choices.First(choice => choice.Subject != first.Subject);
+            await WaitUntilAsync(() => h.Vm is { CanReveal: true, IsReading: false }, what: "another pull request");
+            // Coming back restores the first pull request's checks while its overview is still on the way.
+            h.Source.HeadSha = new string('b', 40);
+            h.Source.OverviewResponses.Enqueue((_, _) => overview.Task);
+            h.Vm.Selected = first;
+            h.Vm.SetUnifiedReader(false);
+            overview.SetResult(h.Source.Overview(first.Subject));
+            await WaitUntilAsync(() => h.Vm is { CanReveal: true, IsReading: false }, what: "overview for the new commit");
+
+            await h.Vm.ShowSectionCommand.Execute("checks");
+            await WaitUntilAsync(() => h.Vm is { CheckRows.Count: > 0, IsReading: false }, what: "checks in the tabbed reader");
+            await Assert.That(h.Vm.CheckRows.Select(row => row.Title).Distinct().ToArray()).IsEquivalentTo(new[] { "Built b" });
+        } finally {
+            overview.TrySetResult(h.Source.Overview(h.Vm.Selected!.Subject));
+            await h.Dispose();
+        }
+    });
+
+    [Test]
+    public Task An_expired_unified_read_landing_after_switching_to_tabs_keeps_the_renewed_access() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var gate = new TaskCompletionSource();
+        try {
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            h.Source.AccessSeconds = 10;
+            h.Source.PageGate = gate;
+            page.Conversation.FirstCommand.Execute(null);
+            await WaitUntilAsync(() => h.Source.Pages == 1, what: "conversation read started");
+
+            h.Source.AccessSeconds = 30;
+            h.Source.PageGate = null;
+            h.Source.OverviewTitle = "Renewed access";
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            await WaitUntilAsync(() => h.Vm is { Title: "Renewed access", CanReveal: true }, what: "access renewed");
+            h.Vm.SetUnifiedReader(false);
+            await h.Vm.ShowSectionCommand.Execute("conversation");
+            gate.SetResult();
+
+            await WaitUntilAsync(() => h.Vm.Rows.Count == 1 && !h.Vm.IsReading, what: "conversation read under the renewed access");
+            await Assert.That(h.Vm.CanReveal).IsTrue();
+            await Assert.That(h.Vm.HasStaleOverview).IsFalse();
+        } finally {
+            gate.TrySetResult();
+            await h.Dispose();
+        }
+    });
+
+    [Test]
+    public Task A_valid_unified_read_landing_after_switching_to_tabs_keeps_the_newer_grant() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var gate = new TaskCompletionSource();
+        var slowRenewal = new TaskCompletionSource<PullRequestRead<PullRequestOverviewDto>>();
+        try {
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            // The page's lease runs to 40s, the renewal's to 86s.
+            h.Source.AccessSeconds = 40;
+            h.Source.PageGate = gate;
+            page.Conversation.FirstCommand.Execute(null);
+            await WaitUntilAsync(() => h.Source.Pages == 1, what: "conversation read started");
+            h.Source.PageGate = null;
+
+            h.Source.AccessSeconds = 60;
+            h.Source.OverviewTitle = "Renewed access";
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            await WaitUntilAsync(() => h.Vm is { Title: "Renewed access", CanReveal: true }, what: "access renewed");
+            h.Source.OverviewResponses.Enqueue((_, _) => slowRenewal.Task);
+            // Back on the tabbed reader's overview, nothing else reads while the earlier page lands.
+            h.Vm.SetUnifiedReader(false);
+            gate.SetResult();
+            await WaitUntilAsync(() => !h.Vm.IsReading, what: "the earlier read landed");
+            await Assert.That(h.Source.Pages).IsEqualTo(1);
+
+            // Past the page's lease, inside the renewed grant.
+            h.Time.Advance(TimeSpan.FromSeconds(15));
+            await Assert.That(h.Vm.CanReveal).IsTrue();
+        } finally {
+            gate.TrySetResult();
+            slowRenewal.TrySetResult(h.Source.Overview(h.Vm.Selected!.Subject));
+            await h.Dispose();
+        }
+    });
+
+    [Test]
+    public Task Unified_late_expired_page_leaves_the_current_pager_usable() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var gate = new TaskCompletionSource();
+        try {
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            page.Conversation.FirstCommand.Execute(null);
+            await h.Show();
+            var first = page.Conversation.Rows.Single().Row;
+            h.Source.AccessSeconds = 10;
+            h.Source.PageGate = gate;
+            page.Conversation.MoreCommand.Execute(null);
+            await Assert.That(page.Conversation.IsLoading).IsTrue();
+
+            h.Source.AccessSeconds = 30;
+            h.Source.PageGate = null;
+            h.Source.OverviewTitle = "Renewed access";
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            await WaitUntilAsync(() => h.Vm is { Title: "Renewed access", CanReveal: true });
+            gate.SetResult();
+            await h.Show();
+            await Assert.That(page.Conversation.Rows.Single().Row).IsEqualTo(first);
+            await Assert.That(page.Conversation.Note).IsEmpty();
+            await Assert.That(page.Conversation.HasMore).IsTrue();
+
+            page.Conversation.MoreCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Conversation.Rows.Count).IsEqualTo(2);
+            await Assert.That(h.Source.PageReads[2].Cursor).IsEqualTo(h.Source.PageReads[1].Cursor);
+        } finally {
+            gate.TrySetResult();
+            await h.Dispose();
+        }
+    });
+
+    [Test]
+    public Task Unified_restores_expanded_replies_when_evicted_threads_reload() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        try {
+            h.Source.TotalPages = 1;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            page.Threads.FirstCommand.Execute(null);
+            await h.Show();
+            var original = h.Vm.Selected!;
+            var thread = page.Threads.Rows.Single();
+            thread.RepliesExpanded = true;
+            await h.Show();
+            var reply = thread.Replies!.Rows.Single().Row;
+
+            h.Vm.Selected = h.Vm.Choices.Single(choice => choice != original);
+            await h.Show();
+            h.Vm.TrimUnifiedPageCache(PullRequestContextViewModel.PageCacheBudget);
+            h.Vm.Selected = original;
+            await h.Show();
+            var restored = page.Threads.Rows.Single();
+            await Assert.That(restored.HasReplies).IsTrue();
+            await Assert.That(restored.Replies!.Rows.Single().Row).IsEqualTo(reply);
+            await Assert.That(h.Source.PageReads.Count(call => call.Section == "threads" && call.Number == original.Subject.Number)).IsEqualTo(2);
+            await Assert.That(h.Source.PageReads.Count(call => call.Section == "thread_comments" && call.Thread == thread.Row.Id)).IsEqualTo(2);
+        } finally { await h.Dispose(); }
+    });
+
+    [Test]
+    public Task Unified_rejects_a_late_old_head_and_masks_all_groups_on_access_denial() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var gate = new TaskCompletionSource();
+        var replacement = new TaskCompletionSource();
+        try {
+            h.Source.TotalPages = 1;
+            h.Source.RollupFor = _ => "success";
+            h.Source.PageItem = section => section == "checks" ? new PullRequestCheckDto {
+                Id = h.Source.HeadSha, Name = h.Source.OverviewTitle, Outcome = "failure", Availability = "available",
+            } : null;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            page.Threads.FirstCommand.Execute(null);
+            await h.Show();
+            h.Time.Advance(TimeSpan.FromSeconds(20));
+            h.Source.PageGate = gate;
+            page.Checks.FirstCommand.Execute(null);
+            await Assert.That(page.Checks.IsLoading).IsTrue();
+            h.Source.HeadSha = new string('b', 40);
+            h.Source.OverviewTitle = "Replacement head";
+            h.Source.PageGate = replacement;
+            h.Time.Advance(TimeSpan.FromSeconds(6));
+            await WaitUntilAsync(() => h.Vm.Title == "Replacement head");
+            gate.SetResult();
+            await WaitUntilAsync(() => h.Source.PageReads.Count(call => call.Section == "checks") == 2);
+            await Assert.That(page.Checks.Rows).IsEmpty();
+            replacement.SetResult();
+            await h.Show();
+            await Assert.That(page.Checks.Rows.Single().Row.Title).IsEqualTo("Replacement head");
+            await Assert.That(h.Vm.UnifiedSection("checks")!.Head).IsEqualTo(h.Source.HeadSha);
+            await Assert.That(h.Source.PageReads.Count(call => call.Section == "checks")).IsEqualTo(2);
+
+            h.Source.Failure = "denied";
+            h.Time.Advance(TimeSpan.FromSeconds(30));
+            await WaitUntilAsync(() => !h.Vm.IsReading && h.Vm.Notice.Contains("cannot read", StringComparison.Ordinal));
+            await Assert.That(page.ShowContent).IsFalse();
+            await Assert.That(page.Description).IsNull();
+            await Assert.That(page.Checks.Rows).IsEmpty();
+            await Assert.That(page.Threads.Rows).IsEmpty();
+            await Assert.That(h.Vm.ShowsFix).IsFalse();
+        } finally {
+            gate.TrySetResult();
+            replacement.TrySetResult();
+            await h.Dispose();
+        }
+    });
+
     static PullRequestLinkDto Link(int number, string? lifecycle = null) => FakePullRequestSource.Link(number) with { Lifecycle = lifecycle };
 
     sealed class Harness {
