@@ -49,7 +49,7 @@ public class MuseSettingsJsonTests {
         var path = Tmp.CreateFile("settings.json", """
             {"schema_version":1,
              "mcpServers":{"camel":{"command":"a"},"shared":{"command":"from-camel"}},
-             "mcp_servers":{"snake":{"command":"b"},"shared":{"command":"from-snake"},"kcap-sessions":{"transport":"stdio","command":"/gone/kcap","args":["mcp","sessions"],"mode":"optional"}}}
+             "mcp_servers":{"snake":{"command":"b"},"shared":{"command":"from-camel"},"kcap-sessions":{"transport":"stdio","command":"/gone/kcap","args":["mcp","sessions"],"mode":"optional"}}}
             """);
 
         await Assert.That(MuseSettingsJson.RegisterKcapMcpServers(path, home, () => "/opt/kcap")).IsEqualTo(JsonMcpConfigWriter.Change.Updated);
@@ -61,6 +61,18 @@ public class MuseSettingsJsonTests {
         await Assert.That(servers["snake"]!["command"]!.GetValue<string>()).IsEqualTo("b");
         await Assert.That(servers["shared"]!["command"]!.GetValue<string>()).IsEqualTo("from-camel");
         await Assert.That(servers["kcap-sessions"]!["command"]!.GetValue<string>()).IsEqualTo("/opt/kcap");
+    }
+
+    /// <summary>Muse loads neither spelling of a file holding both, so one name defined differently in each is left for
+    /// the user to settle rather than one definition being dropped.</summary>
+    [Test]
+    public async Task Register_leaves_a_file_whose_two_spellings_define_one_server_differently() {
+        var home = new UserHome(Tmp.Path);
+        const string settings = """{"schema_version":1,"mcpServers":{"shared":{"command":"a"}},"mcp_servers":{"shared":{"command":"b"}}}""";
+        var path = Tmp.CreateFile("settings.json", settings);
+
+        await Assert.That(MuseSettingsJson.RegisterKcapMcpServers(path, home, () => "/opt/kcap")).IsEqualTo(JsonMcpConfigWriter.Change.Failed);
+        await Assert.That(File.ReadAllText(path)).IsEqualTo(settings);
     }
 
     [Test]

@@ -215,7 +215,8 @@ public static class JsonMcpConfigWriter {
 
     /// <summary>Picks the block kcap's servers go in: the alternate spelling when the file has only that,
     /// otherwise the shape's own. A file with both has the alternate's entries folded into the shape's
-    /// own block, which wins on a shared name; returns whether that fold changed the file.</summary>
+    /// own block, and is refused untouched when the two define one name differently; returns whether the
+    /// fold changed the file.</summary>
     static bool UseOneBlock(JsonObject root, McpConfigShape shape, out string blockKey) {
         blockKey = shape.BlockKey;
         if (shape.AlternateBlockKey is not { } alternate || !root.ContainsKey(alternate)) return false;
@@ -226,6 +227,9 @@ public static class JsonMcpConfigWriter {
 
         if (root[alternate] is not JsonObject from || root[shape.BlockKey] is not JsonObject into)
             throw new InvalidOperationException($"`{shape.BlockKey}` and `{alternate}` are both present and one is not an object.");
+
+        if (from.FirstOrDefault(kv => into[kv.Key] is { } kept && !JsonNode.DeepEquals(kept, kv.Value)).Key is { } clash)
+            throw new InvalidOperationException($"`{shape.BlockKey}` and `{alternate}` both define `{clash}`, differently.");
 
         foreach (var (name, entry) in from.ToArray()) {
             from.Remove(name);
