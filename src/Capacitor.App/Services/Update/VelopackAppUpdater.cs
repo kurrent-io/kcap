@@ -7,18 +7,19 @@ namespace Capacitor.App.Services.Update;
 /// nothing recorded, when the running version is itself a prerelease.
 public sealed class VelopackAppUpdater : IAppUpdater {
     readonly UpdateManager _manager;
-    readonly Func<bool?> _betaChoice;
+    readonly Func<bool?> _followsBeta;
     UpdateInfo? _lastCheck;
 
-    public VelopackAppUpdater(string feed, Func<bool?> betaChoice) {
-        _betaChoice = betaChoice;
+    /// <param name="followsBeta">The user's beta choice, else what this install recorded for itself.</param>
+    public VelopackAppUpdater(string feed, Func<bool?> followsBeta) {
+        _followsBeta = followsBeta;
         var source = new PrereleaseFilteringSource(new SimpleWebSource(feed), () => AllowsPrerelease);
         _manager = new UpdateManager(source);
     }
 
     public bool IsAvailable => _manager.IsInstalled;
     public string? InstalledVersion => _manager.CurrentVersion?.ToString();
-    public bool AllowsPrerelease => _betaChoice() ?? _manager.CurrentVersion?.IsPrerelease == true;
+    public bool AllowsPrerelease => _followsBeta() ?? _manager.CurrentVersion?.IsPrerelease == true;
 
     public UpdateCandidate? PendingRestart =>
         _manager.UpdatePendingRestart is { } asset ? new UpdateCandidate(asset.Version.ToString(), asset.Version.IsPrerelease) : null;

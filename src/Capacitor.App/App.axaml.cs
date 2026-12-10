@@ -385,7 +385,7 @@ public partial class App : Application {
         if (SnapLayout.OfRunningBinary() is not null) return InertAppUpdater.Instance;
 
         try {
-            return new VelopackAppUpdater(settings.Read().EffectiveFeed, () => betaUpdates.Choice);
+            return new VelopackAppUpdater(settings.Read().EffectiveFeed, () => betaUpdates.FollowsBeta);
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap app: updater unavailable: {ex.Message}");
             return InertAppUpdater.Instance;
@@ -514,6 +514,8 @@ public partial class App : Application {
                 if (await RunLegacyInstallGuardAsync(desktop)) return;
             }
             _updater = CreateUpdater(_betaUpdates, UpdateSettings);
+            // Every launch: the build that applies an update is the last one that knows it is a beta, since the
+            // update replaces the version this reads.
             await _betaUpdates.RecordDerivedAsync(_updater.AllowsPrerelease);
             if (UpdateCoordinator.TryApplyPendingAtStartup(_updater, Program.Host.UpdateRelaunch,
                     HandOver(AppUpdateTransition.PendingAtStartup), LifecycleLog)) return; // the process is being replaced
