@@ -355,7 +355,7 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
                         _fresh     = false;
                         _readError = ReadBackFailed;
                     }
-                    if (searchNotReset is not null) _modeError = SearchNotResetLine(searchNotReset);
+                    if (searchNotReset is not null) _modeError = SearchNotResetText.For(searchNotReset);
                     break;
                 case IntelligenceSetupOutcome.Refused { Error: var code }:
                     _modeError = Line(IntelligenceRefusals.Describe(code));
@@ -540,10 +540,6 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
 
     /// The CLI's sentences end in a full stop, which a line on this tab never does.
     static string Line(string sentence) => sentence.TrimEnd().TrimEnd('.');
-
-    public static string SearchNotResetLine(string reason) =>
-        Line($"Saved. Search by meaning still uses Cohere, so search works by keyword only: {Line(reason)}. "
-           + "Choose how search works again to search by meaning");
 
     int Begin(bool write) {
         _running++;

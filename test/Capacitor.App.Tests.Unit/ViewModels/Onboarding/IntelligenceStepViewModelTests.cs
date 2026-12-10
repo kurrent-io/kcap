@@ -199,6 +199,23 @@ public class IntelligenceStepViewModelTests {
         await Assert.That(h.Vm.Error).Contains("connection refused");
     }
 
+    /// <summary>The answer is stored, so the page shows why search was not moved off Cohere once, then lets the wizard
+    /// go on without sending it again</summary>
+    [Test]
+    public async Task A_saved_answer_that_left_search_on_cohere_says_why_then_goes_on() {
+        var h = new Harness();
+        h.Cli.IntelligenceBehavior = _ => Task.FromResult<IntelligenceSetupOutcome>(
+            new IntelligenceSetupOutcome.Applied(new("local_agent", "claude", null, true, 200, ["titles"]), "no model"));
+        await h.EnterAsync();
+
+        await Assert.That(await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsFalse();
+        await Assert.That(h.Vm.Error).IsEqualTo(Capacitor.App.ViewModels.SearchNotResetText.For("no model"));
+        await Assert.That(h.Vm.Applied).IsNotNull();
+
+        await Assert.That(await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsTrue();
+        await Assert.That(h.Cli.IntelligenceCalls.Count).IsEqualTo(1);
+    }
+
     [Test]
     public async Task Not_now_and_skip_store_nothing() {
         var h = new Harness();

@@ -337,7 +337,7 @@ public class BackgroundIntelligenceSettingsViewModelTests {
         await rig.Vm.SaveModeAsync();
 
         await Assert.That(rig.SelectedToken).IsEqualTo("none");
-        await Assert.That(rig.Vm.ModeError).IsEqualTo(BackgroundIntelligenceSettingsViewModel.SearchNotResetLine("no model"));
+        await Assert.That(rig.Vm.ModeError).IsEqualTo(SearchNotResetText.For("no model"));
     });
 
     [Test]
