@@ -61,16 +61,13 @@ public sealed class ChatVirtualizingPanel : VirtualizingPanel {
 
     internal bool MeasuredAtEstimatedEnd { get; private set; }
 
-    public static readonly StyledProperty<double> LaneWidthProperty =
-        AvaloniaProperty.Register<ChatVirtualizingPanel, double>(nameof(LaneWidth), double.PositiveInfinity);
-
     public static readonly StyledProperty<int> ReadingLayoutProperty =
         AvaloniaProperty.Register<ChatVirtualizingPanel, int>(nameof(ReadingLayout));
 
     public static readonly StyledProperty<long> UnloadedEventsProperty =
         AvaloniaProperty.Register<ChatVirtualizingPanel, long>(nameof(UnloadedEvents));
 
-    static ChatVirtualizingPanel() => AffectsMeasure<ChatVirtualizingPanel>(LaneWidthProperty, ReadingLayoutProperty, UnloadedEventsProperty);
+    static ChatVirtualizingPanel() => AffectsMeasure<ChatVirtualizingPanel>(ReadingLayoutProperty, UnloadedEventsProperty);
 
     /// Events before the first row that can still be paged in.
     public long UnloadedEvents {
@@ -90,12 +87,6 @@ public sealed class ChatVirtualizingPanel : VirtualizingPanel {
         if (ReadingLayout == 0) return;
         _resetReadingMeasurements = true;
         InvalidateMeasure();
-    }
-
-    /// How wide the agent's rows may be.
-    public double LaneWidth {
-        get => GetValue(LaneWidthProperty);
-        set => SetValue(LaneWidthProperty, value);
     }
 
     public ChatVirtualizingPanel() => EffectiveViewportChanged += OnViewportChanged;
@@ -183,17 +174,11 @@ public sealed class ChatVirtualizingPanel : VirtualizingPanel {
         return Math.Clamp(index >= 0 ? index : ~index - 1, 0, Math.Max(0, Items.Count - 1));
     }
 
-    /// A user's turn spans the column to sit at its right edge; the agent's rows keep to the lane.
-    static bool SpansColumn(object item) => item is UserTurnItem or ShellCommandItem or ChatTopicItem or ChatTopicEndItem;
-
     // Every row keeps the rail's space, so marking a topic never shifts its messages sideways; a
     // topic's header and end sit out over the rail.
     static double Indent(object item) => item is ChatTopicItem or ChatTopicEndItem ? 0 : RailWidth;
 
-    double RowWidth(object item, double width) {
-        var inner = Math.Max(0, width - Indent(item));
-        return SpansColumn(item) ? inner : Math.Min(inner, Math.Max(0, LaneWidth - Indent(item)));
-    }
+    static double RowWidth(object item, double width) => Math.Max(0, width - Indent(item));
 
     protected override Size MeasureOverride(Size availableSize) {
         var scroll = this.FindAncestorOfType<ScrollViewer>();
