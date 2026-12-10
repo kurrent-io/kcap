@@ -13,18 +13,17 @@ public class WindowsScheduledTaskCaptureTests {
     const string New = @"C:\Users\u\AppData\Local\kcap\current\bin\kcap-daemon.exe";
 
     readonly List<string> _log = [];
-    string _taskXml = "";
 
     string Wrapper => WindowsTaskUnit.WrapperPath(Config.Root, "laptop");
 
-    void Install(string binary) {
+    void Install(string binary) =>
         File.WriteAllText(Wrapper, WindowsTaskUnit.Wrapper(new ServiceSpec("laptop", binary, @"C:\logs\daemon.log",
             new Dictionary<string, string> { ["KCAP_PROFILE"] = "work" }, [])));
 
-        _taskXml = WindowsTaskUnit.TaskXml(new ServiceSpec("laptop", "d", "l", new Dictionary<string, string>(), []), Wrapper, @"PC\u");
-    }
+    string TaskXml() =>
+        WindowsTaskUnit.TaskXml(new ServiceSpec("laptop", "d", "l", new Dictionary<string, string>(), []), Wrapper, @"PC\u");
 
-    WindowsScheduledTaskServiceManager Manager() => new(
+    WindowsScheduledTaskServiceManager Manager(string taskXml) => new(
         Config.Root,
         writeUnit: (path, content, encoding) => {
             _log.Add("write");
@@ -34,7 +33,7 @@ public class WindowsScheduledTaskCaptureTests {
         schtasks: args => {
             _log.Add(args[0] == "/Query" && args.Contains("/XML") ? "/Query /XML" : args[0]);
             return args switch {
-                ["/Query", .., "/XML"] => (0, _taskXml, ""),
+                ["/Query", .., "/XML"] => (0, taskXml, ""),
                 ["/Query", ..]         => (0, "Status: Ready", ""),
                 _                      => (0, "", ""),
             };
@@ -43,7 +42,7 @@ public class WindowsScheduledTaskCaptureTests {
     [Test]
     public async Task A_captured_task_comes_back_byte_for_byte_with_its_daemon_ended_first() {
         Install(Old);
-        var manager  = Manager();
+        var manager  = Manager(TaskXml());
         var captured = manager.CaptureUnit("laptop");
         await Assert.That(captured).IsNotNull();
 
@@ -64,13 +63,14 @@ public class WindowsScheduledTaskCaptureTests {
     [Test]
     public async Task A_task_kcap_did_not_write_is_not_captured() {
         Install(Old);
-        _taskXml = """<Task><Actions><Exec><Command>other.exe</Command><Arguments>/x</Arguments></Exec></Actions></Task>""";
 
-        await Assert.That(Manager().CaptureUnit("laptop")).IsNull();
+        var manager = Manager("""<Task><Actions><Exec><Command>other.exe</Command><Arguments>/x</Arguments></Exec></Actions></Task>""");
+
+        await Assert.That(manager.CaptureUnit("laptop")).IsNull();
     }
 
     [Test]
     public async Task A_task_that_is_not_installed_is_not_captured() {
-        await Assert.That(Manager().CaptureUnit("laptop")).IsNull();
+        await Assert.That(Manager("").CaptureUnit("laptop")).IsNull();
     }
 }
