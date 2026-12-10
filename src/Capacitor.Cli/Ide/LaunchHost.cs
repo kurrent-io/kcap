@@ -40,11 +40,11 @@ internal sealed class LaunchHost : IDisposable {
     readonly Dictionary<string, (DateTimeOffset At, string Reason)> _early = new(StringComparer.Ordinal);
     readonly CompositeDisposable _feeds = new();
     readonly CancellationTokenSource _shutdown = new();
-    IReadOnlySet<string> _viewerIds = FrozenSet<string>.Empty, _signedIn = FrozenSet<string>.Empty;
+    IReadOnlySet<string> _viewerIds = FrozenSet<string>.Empty;
     DaemonStatusDto? _local;
     bool _localAttached, _disposed;
-    /// <summary>Moves on each account switch, so work begun for one account never lands for the next.</summary>
-    int _account;
+    /// <summary>The server lane's account, so work begun for one account never lands for the next.</summary>
+    int? _account;
 
     /// <param name="knownRepositories">This machine's remembered repositories, most recent first.</param>
     public LaunchHost(
@@ -71,7 +71,8 @@ internal sealed class LaunchHost : IDisposable {
         loop.Handle("agents/start", StartAsync);
 
         _feeds.Add(_lane.LaunchFailures.Subscribe(OnFailure));
-        _feeds.Add(_sessions.ViewerIds.Subscribe(OnViewer));
+        _feeds.Add(_sessions.ViewerIds.Subscribe(ids => { lock (_lock) _viewerIds = ids; }));
+        _feeds.Add(_sessions.Identity.Subscribe(OnIdentity));
         _feeds.Add(_daemon.Snapshots.Subscribe(snapshot => { lock (_lock) _local = snapshot; }));
         _feeds.Add(_daemon.Status.Subscribe(status => { lock (_lock) _localAttached = status.State == AttachState.Connected; }));
     }
@@ -129,7 +130,7 @@ internal sealed class LaunchHost : IDisposable {
             throw IdeHost.InvalidParams("codex_sandbox and codex_approval go together");
 
         if (local && !string.Equals(request.Runner, _daemon.DaemonName, StringComparison.Ordinal)) throw Refused("runner_not_found");
-        int account;
+        int? account;
         lock (_lock) account = _account;
 
         var files = request.Attachments ?? [];
@@ -161,17 +162,15 @@ internal sealed class LaunchHost : IDisposable {
             throw new IdeRpcException(IdeErrorCodes.InternalError, "the server accepted the launch under no usable id");
 
         var title = AgentRow.TitleFromPrompt(request.Prompt);
-        lock (_lock)
-            if (_account != account) return JsonSerializer.SerializeToNode(new StartAgentResult(agentId), IdeJsonContext.Default.StartAgentResult);
-        if (remote is { } daemon)
-            _directory.AddRemotePlaceholder(outcome.AgentId!, daemon.Name, daemon.OwnerUserId, request.Vendor, request.Repository, title, request.Model);
-        else
-            _directory.AddPlaceholder(agentId, request.Vendor, request.Repository, title, request.Model);
-
         var standIn = StandIn(agentId, request, title, remote);
         string? early = null;
+        // Shown under the lock a switch takes, so a switch either comes first and nothing shows, or after and takes it down.
         lock (_lock) {
             if (_account != account) return JsonSerializer.SerializeToNode(new StartAgentResult(agentId), IdeJsonContext.Default.StartAgentResult);
+            if (remote is { } daemon)
+                _directory.AddRemotePlaceholder(outcome.AgentId!, daemon.Name, daemon.OwnerUserId, request.Vendor, request.Repository, title, request.Model);
+            else
+                _directory.AddPlaceholder(agentId, request.Vendor, request.Repository, title, request.Model);
             // The id is one the server just minted, so a failure already held for it is this launch's, however long the
             // answer took.
             if (_early.Remove(agentId, out var failure)) early = failure.Reason;
@@ -253,30 +252,27 @@ internal sealed class LaunchHost : IDisposable {
         };
     }
 
-    /// <summary>A viewer who shares no id with the last signed-in one is another account, which must not read the last
-    /// one's failures or their engine details. A sign-out in between, or a reconnect's empty moment, is not a switch.</summary>
-    void OnViewer(IReadOnlySet<string> ids) {
+    /// <summary>Another account must not read the last one's launches, their failures or their engine details.</summary>
+    void OnIdentity(SessionIdentity identity) {
         lock (_lock) {
-            _viewerIds = ids;
-            if (ids.Count == 0) return;
+            if (_account == identity.Account) return;
 
-            var switched = _signedIn.Count > 0 && !_signedIn.Overlaps(ids);
-            _signedIn = ids;
+            var switched = _account is not null;
+            _account = identity.Account;
             if (!switched) return;
 
-            _account++;
+            foreach (var agentId in _launched.Keys) _directory.RemovePlaceholder(agentId);
             _launched.Clear();
             _early.Clear();
+            _host.ForgetFailedLaunches();
         }
-
-        _host.ForgetFailedLaunches();
     }
 
     void OnFailure(LaunchFailure failure) {
         if (AgentIds.Normalize(failure.AgentId) is not { } agentId) return;
 
         AgentRow? standIn;
-        int account;
+        int? account;
 
         lock (_lock) {
             if (_disposed) return;
@@ -294,7 +290,7 @@ internal sealed class LaunchHost : IDisposable {
 
     /// <summary>The failed entry takes the stand-in's place before the stand-in goes, so it keeps what the stand-in showed.
     /// Details follow when the server has them.</summary>
-    void Fail(string agentId, string reason, AgentRow standIn, int account) {
+    void Fail(string agentId, string reason, AgentRow standIn, int? account) {
         reason = LaunchFailureReasons.WithoutHubLead(reason);
         var failure = new AgentLaunchFailure(LaunchFailureReasons.Code(reason), reason, Details: null);
         if (!FailFor(account, agentId, failure, standIn)) return;
@@ -304,7 +300,7 @@ internal sealed class LaunchHost : IDisposable {
 
     /// <summary>Stored under the lock an account switch takes, so a switch either comes first and refuses it or comes
     /// after and forgets it.</summary>
-    bool FailFor(int account, string agentId, AgentLaunchFailure failure, AgentRow standIn) {
+    bool FailFor(int? account, string agentId, AgentLaunchFailure failure, AgentRow standIn) {
         lock (_lock) {
             if (_disposed || _account != account) return false;
 
@@ -313,7 +309,7 @@ internal sealed class LaunchHost : IDisposable {
         }
     }
 
-    async Task AddDetailsAsync(string agentId, AgentLaunchFailure failure, AgentRow standIn, int account) {
+    async Task AddDetailsAsync(string agentId, AgentLaunchFailure failure, AgentRow standIn, int? account) {
         CancellationToken ct;
         lock (_lock) {
             if (_disposed) return;

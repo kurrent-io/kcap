@@ -544,9 +544,9 @@ public partial class IdeHostTests {
         await host.CallAsync("agents/start", Start(host.Daemon.DaemonName));
         host.Lane.LaunchFailuresSubject.OnNext(new LaunchFailure(LaunchedId, "boom"));
 
-        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal));
+        host.Sessions.IdentitySubject.OnNext(new(0, 2, false));
         var afterSignOut = (await host.SubscribeAgentsToEveryRootAsync("agents-1"))["params"]!["agents"]!.AsArray();
-        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { "user-next" });
+        host.Sessions.IdentitySubject.OnNext(new(1, 3, true));
         var afterSwitch = (await host.SubscribeAgentsToEveryRootAsync("agents-2"))["params"]!["agents"]!.AsArray();
 
         await Assert.That(afterSignOut.Count).IsEqualTo(1);
@@ -561,7 +561,7 @@ public partial class IdeHostTests {
         using var host = new Host();
         host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { Viewer });
         host.Uploader.Handler = files => {
-            host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { "user-next" });
+            host.Sessions.IdentitySubject.OnNext(new(1, 2, true));
             return new UploadOutcome(UploadKind.Uploaded, ["att-0"], null);
         };
         await host.InitializeAsync();
@@ -578,18 +578,30 @@ public partial class IdeHostTests {
     public async Task Failure_details_that_arrive_after_an_account_switch_are_dropped() {
         using var host = new Host();
         host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { Viewer });
-        var details = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Continuations run inline, so the details land inside SetResult and before the subscription reads.
+        var details = new TaskCompletionSource<string?>();
         host.Lane.LaunchFailureDetailsHandler = _ => details.Task;
         await host.InitializeAsync();
         await host.CallAsync("agents/start", Start(host.Daemon.DaemonName));
         host.Lane.LaunchFailuresSubject.OnNext(new LaunchFailure(LaunchedId, "boom"));
 
-        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { "user-next" });
+        host.Sessions.IdentitySubject.OnNext(new(1, 2, true));
         details.SetResult("engine log tail");
         await host.SettleAsync();
         var agents = (await host.SubscribeAgentsToEveryRootAsync("agents-1"))["params"]!["agents"]!.AsArray();
 
         await Assert.That(agents).IsEmpty();
+    }
+
+    [Test]
+    public async Task Another_account_signing_in_takes_down_the_last_ones_launch_stand_ins() {
+        using var host = new Host();
+        await host.InitializeAsync();
+        await host.CallAsync("agents/start", Start(host.Daemon.DaemonName));
+
+        host.Sessions.IdentitySubject.OnNext(new(1, 2, true));
+
+        await Assert.That(host.Directory.RemovedPlaceholders).Contains(LaunchedId);
     }
 
     [Test]
