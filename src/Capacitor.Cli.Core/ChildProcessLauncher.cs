@@ -25,9 +25,9 @@ public static class ChildProcessLauncher {
                 return;
             }
 
-            // A handle of its own, taken before the caller has its Process to dispose, holds this thread until the
-            // child exits.
-            using var held = child is null ? null : HandleOf(child.Id);
+            // Only Linux ties a child to its forking thread. There a handle of its own, taken before the caller has its
+            // Process to dispose, holds this thread until the child exits.
+            using var held = child is null || !OperatingSystem.IsLinux() ? null : HandleOf(child.Id);
             started.SetResult(child);
             held?.WaitForExit();
         }, maxStackSize: 256 * 1024) { IsBackground = true, Name = "kcap-child-parent" }.Start();
