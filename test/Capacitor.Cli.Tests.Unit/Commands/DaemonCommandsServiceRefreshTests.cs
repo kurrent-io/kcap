@@ -323,15 +323,21 @@ public class DaemonCommandsServiceRefreshTests {
         File.WriteAllText(Wrapper(id), WindowsTaskUnit.Wrapper(new ServiceSpec(id, binary, Config.Root.Path($"daemon-{id}.log"),
             new Dictionary<string, string>(), [])), WrapperEncoding);
 
-    WindowsScheduledTaskServiceManager Tasks(params string[] ids) => new(
+    WindowsScheduledTaskServiceManager Tasks(params string[] ids) => ScheduledTasks("Status: Ready", daemon: null, ids);
+
+    /// <param name="status">What schtasks answers for the task's own state: the wrapper of a removed daemon
+    /// loops on the missing file, so the task reads Running with nothing in it.</param>
+    /// <param name="daemon">The live daemon the pid probe names, or null when the task runs none.</param>
+    WindowsScheduledTaskServiceManager ScheduledTasks(string status, int? daemon, params string[] ids) => new(
         Config.Root,
         writeUnit: (path, content, encoding) => File.WriteAllText(path, content, encoding ?? WrapperEncoding),
-        daemonPid: _ => null,
+        daemonPid: _ => daemon,
+        killTree: _ => null,
         schtasks: args => args switch {
             ["/Query", "/FO", "LIST"] => (0, string.Concat(ids.Select(id => $"TaskName: \\{WindowsTaskUnit.TaskName(id)}\n")), ""),
             ["/Query", "/TN", var task, "/XML"] => (0, WindowsTaskUnit.TaskXml(
                 new ServiceSpec("x", "d", "l", new Dictionary<string, string>(), []), Wrapper(WindowsTaskUnit.IdFromTaskName(task)!), @"PC\u"), ""),
-            ["/Query", ..] => (0, "Status: Ready", ""),
+            ["/Query", ..] => (0, status, ""),
             _ => (0, "", ""),
         });
 
@@ -362,6 +368,23 @@ public class DaemonCommandsServiceRefreshTests {
         await Assert.That(WindowsTaskUnit.BinaryFromWrapper(File.ReadAllText(Wrapper("npm")))).IsEqualTo(other);
         await Assert.That(console.GetCapturedOutput()).Contains($"Daemon 'own': runs {daemon} from its next start.");
         await Assert.That(console.GetCapturedOutput()).DoesNotContain("npm");
+    }
+
+    /// <summary>A wrapper relooping a daemon binary the update removed reads Running with no daemon in it, so
+    /// the stop it can never acknowledge is not asked and the repair still finishes the run.</summary>
+    [Test]
+    public async Task A_task_running_with_no_daemon_of_its_own_is_repointed_and_the_run_succeeds() {
+        var daemon = Home.PathTo(AppRoot, "current", "bin", "kcap-daemon.exe");
+        var moved  = Home.PathTo(AppRoot, "current", "kcap-daemon.exe");
+        Install("own", moved);
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var exit = await WindowsCommands(ScheduledTasks("Status: Running", daemon: null, "own"), daemon).Refresh();
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(WindowsTaskUnit.BinaryFromWrapper(File.ReadAllText(Wrapper("own")))).IsEqualTo(daemon);
+        await Assert.That(console.GetCapturedOutput()).Contains($"Daemon 'own': now runs {daemon}");
+        await Assert.That(console.GetCapturedError()).IsEmpty();
     }
 
     [Test]

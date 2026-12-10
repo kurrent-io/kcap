@@ -193,6 +193,12 @@ sealed class WindowsScheduledTaskServiceManager(
                 : WindowsTaskUnit.WithDaemonBinary(previous, daemonBinary)
                   ?? throw new InvalidOperationException($"{wrapper} names no daemon binary, so it was left unchanged"));
 
+    /// <summary>
+    /// Rewrites a task's wrapper, ending and running the task again when it is running: cmd reads a running
+    /// batch file by byte offset, so the loop has to be gone before the text changes. Only a live daemon is
+    /// asked to stop first — a task still running with no daemon in it is its wrapper relooping on a binary an
+    /// update has already deleted, and nothing inside it could acknowledge the stop.
+    /// </summary>
     /// <param name="amend">The wrapper's new text from its path and current text; the same text when it is current.</param>
     UnitRefresh RewriteWrapper(string serviceId, Func<bool> stopDaemon, out string? error, Func<string, string, string> amend) {
         error = null;
@@ -216,7 +222,7 @@ sealed class WindowsScheduledTaskServiceManager(
             return UnitRefresh.NotLoaded;
         }
 
-        if (!stopDaemon()) return UnitRefresh.Deferred;
+        if (_daemonPid(serviceId) is not null && !stopDaemon()) return UnitRefresh.Deferred;
 
         var (endCode, _, endErr) = _schtasks(WindowsTaskUnit.EndArgs(serviceId));
         if (endCode != 0) {

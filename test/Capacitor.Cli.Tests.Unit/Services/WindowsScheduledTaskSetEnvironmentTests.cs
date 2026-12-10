@@ -10,18 +10,22 @@ public class WindowsScheduledTaskSetEnvironmentTests {
 
     readonly List<string> _log = [];
 
+    /// <summary>A daemon the task's wrapper started, as the pid probe reports it.</summary>
+    const int LiveDaemon = 4242;
+
     string Wrapper => WindowsTaskUnit.WrapperPath(Config.Root, "laptop");
 
     void Install(Dictionary<string, string> env) =>
         File.WriteAllText(Wrapper, WindowsTaskUnit.Wrapper(new ServiceSpec("laptop", @"C:\kcap\kcap-daemon.exe", @"C:\logs\daemon.log", env, [])));
 
-    WindowsScheduledTaskServiceManager Manager(bool running) => new(
+    WindowsScheduledTaskServiceManager Manager(bool running, int? daemon = LiveDaemon) => new(
         Config.Root,
         writeUnit: (path, content, encoding) => {
             _log.Add("write");
             File.WriteAllText(path, content, encoding ?? Encoding.UTF8);
         },
-        daemonPid: _ => null,
+        daemonPid: _ => daemon,
+        killTree: _ => null,
         schtasks: args => {
             _log.Add(args[0] == "/Query" && args.Contains("/XML") ? "/Query /XML" : args[0]);
             return args switch {
@@ -54,6 +58,21 @@ public class WindowsScheduledTaskSetEnvironmentTests {
         await Assert.That(File.ReadAllText(Wrapper)).IsEqualTo(before);
         await Assert.That(_log).DoesNotContain("/End");
         await Assert.That(_log).DoesNotContain("/Run");
+    }
+
+    /// <summary>The wrapper a removed daemon binary left relooping reads Running with no daemon inside it, so
+    /// there is none to stop and the byte-offset read still needs the loop ended first.</summary>
+    [Test]
+    public async Task A_running_task_with_no_daemon_of_its_own_takes_the_variable_without_a_stop() {
+        Install(new() { ["PATH"] = @"C:\bin" });
+
+        var outcome = Manager(running: true, daemon: null).SetEnvironment("laptop", "PATH", @"C:\bin;C:\npm",
+            () => throw new InvalidOperationException("no daemon to stop, so none may be asked"), out var error);
+
+        await Assert.That(outcome).IsEqualTo(UnitRefresh.Reloaded);
+        await Assert.That(error).IsNull();
+        await Assert.That(_log.SkipWhile(e => e != "/End")).IsEquivalentTo(["/End", "write", "/Run"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(WindowsTaskUnit.EnvFromWrapper(File.ReadAllText(Wrapper))["PATH"]).IsEqualTo(@"C:\bin;C:\npm");
     }
 
     /// <summary>A unit installed before the search path was captured on Windows has none; it gets one.</summary>
