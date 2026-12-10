@@ -22,6 +22,9 @@ public partial class MainWindow {
         var content = (Control)menu.Content!;
         menu.Opening += (_, _) => {
             _focusBeforeAppMenu = FocusManager?.GetFocusedElement();
+            if (ReferenceEquals(_focusBeforeAppMenu, AppMenuButton) && _focusBeforeMenuPress is { } pressedFrom && pressedFrom.IsAttachedToVisualTree())
+                _focusBeforeAppMenu = pressedFrom;
+            _focusBeforeMenuPress = null;
             // Choosing an item such as Toggle Focus Mode hands focus back to the composer with its selection.
             if (_focusBeforeAppMenu is TextBox editor)
                 _appMenuTextSelection = editor.SetValue(TextBox.ClearSelectionOnLostFocusProperty, false, BindingPriority.Animation);

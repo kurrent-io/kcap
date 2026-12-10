@@ -10,7 +10,7 @@ namespace Capacitor.App.Views;
 /// column hides the pane until it is wide again (<see cref="ContextPaneFit"/>).
 public static class ContextPaneSizing {
     public static void Attach(Control view, ColumnDefinition column, Control pane, WorkContextView content,
-            GridSplitter splitter, Button showButton, ChatReadingColumn? chat = null) {
+            GridSplitter splitter, Button showButton) {
         PaneLayout? panes = null;
         MainWindow? subscribed = null;
         var fit = new ContextPaneFit();
@@ -28,7 +28,7 @@ public static class ContextPaneSizing {
             splitter.IsVisible = !collapsed;
             showButton.IsVisible = collapsed && !inFocusMode;
             content.HideButton.IsVisible = panes is not null;
-            if (chat is not null) chat.ContextHidden = collapsed;
+            view.SetValue(ChatReadingColumn.ContextHiddenProperty, collapsed);
             // Hiding a focused control drops focus, so hand it to the control that stays visible.
             if (focusShow && showButton.IsEffectivelyVisible) showButton.Focus(NavigationMethod.Tab);
             if (focusHide) content.HideButton.Focus(NavigationMethod.Tab);
@@ -47,6 +47,10 @@ public static class ContextPaneSizing {
             panes = subscribed?.Panes;
             if (subscribed is not null) subscribed.FocusModeChanged += OnFocusModeChanged;
             if (panes is not null) panes.Changed += OnChanged;
+            // A view kept while another session showed can come back at the width it last had, which raises no
+            // SizeChanged, though its fit may be from before Focus mode ended while it was away. Its own bounds
+            // may still be from Focus mode, so the fit reads the width the window gives a session now.
+            if (subscribed is { IsInFocusMode: false } window) fit.Resize(window.WorkspaceWidthWithRail);
             Apply();
         };
         view.DetachedFromVisualTree += (_, _) => {

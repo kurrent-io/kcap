@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
@@ -36,7 +37,6 @@ public sealed class ChatReadingColumn {
     ChatTailPanel? _tail;
     IDisposable? _readingFamily;
     MainWindow? _window;
-    bool _contextHidden;
     double _character = double.NaN;
     double? _measureOverride;
 
@@ -64,6 +64,9 @@ public sealed class ChatReadingColumn {
             _window = null;
         };
         items.SizeChanged += (_, _) => Apply();
+        view.PropertyChanged += (_, e) => {
+            if (e.Property == ContextHiddenProperty) Apply();
+        };
         Apply();
     }
 
@@ -76,16 +79,12 @@ public sealed class ChatReadingColumn {
         Apply();
     }
 
-    /// Whether the session's work context is hidden; set by its <see cref="ContextPaneSizing"/>.
-    internal bool ContextHidden {
-        set {
-            if (_contextHidden == value) return;
-            _contextHidden = value;
-            Apply();
-        }
-    }
+    /// Whether a session view's work context is hidden. <see cref="ContextPaneSizing"/> sets it on the
+    /// session view and every chat inside inherits it, a subagent's chat opened later included.
+    internal static readonly AttachedProperty<bool> ContextHiddenProperty =
+        AvaloniaProperty.RegisterAttached<ChatReadingColumn, Control, bool>("ContextHidden", inherits: true);
 
-    bool HasWindowToItself => _contextHidden && _window is { IsRailHidden: true };
+    bool HasWindowToItself => _view.GetValue(ContextHiddenProperty) && _window is { IsRailHidden: true };
 
     /// The widest the column grows: <see cref="MeasureCharacters"/> of the reading font's average
     /// character, or <see cref="WideMeasureCharacters"/> while the rail and work context are hidden, plus

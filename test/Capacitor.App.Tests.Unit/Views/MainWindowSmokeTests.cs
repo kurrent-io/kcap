@@ -757,8 +757,13 @@ public class MainWindowSmokeTests {
             composer.SelectionEnd = 9;
 
             var appMenu = window.FindControl<Button>("AppMenuButton")!;
+            // Pressed with the pointer, as a reader does: the button takes focus before its menu opens.
             void ToggleFromMenu() {
-                appMenu.Flyout!.ShowAt(appMenu);
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                var middle = appMenu.TranslatePoint(new Point(appMenu.Bounds.Width / 2, appMenu.Bounds.Height / 2), window)!.Value;
+                window.MouseDown(middle, MouseButton.Left);
+                window.MouseUp(middle, MouseButton.Left);
                 Settle();
                 ClickFlyoutButton(window.FindControl<StackPanel>("AppMenuRows")!.Children.OfType<Button>()
                     .Single(row => AutomationProperties.GetName(row) == "Toggle Focus Mode"));
@@ -870,6 +875,16 @@ public class MainWindowSmokeTests {
             await Assert.That(chat.ReadingColumn.Measure).IsEqualTo(normalMeasure);
             await Assert.That(composer.IsFocused).IsTrue();
 
+            // The palette takes focus from the composer, which keeps its selection for when focus returns.
+            ((WorkspaceViewModel)vm.CurrentWorkspace!).Chat!.ComposerText = "Keep this draft";
+            composer.SelectionStart = 5;
+            composer.SelectionEnd = 9;
+            await Assert.That(RunFromPalette("focus mode")).IsEqualTo("Enter focus mode");
+            await Assert.That(composer.IsFocused).IsTrue();
+            await Assert.That(composer.SelectionStart).IsEqualTo(5);
+            await Assert.That(composer.SelectionEnd).IsEqualTo(9);
+            await Assert.That(RunFromPalette("focus mode")).IsEqualTo("Exit focus mode");
+
             // Hiding both panes with their own toggles widens the chat too, without entering Focus mode.
             window.Panes.RailCollapsed = true;
             Settle();
@@ -887,6 +902,116 @@ public class MainWindowSmokeTests {
             Dispatcher.UIThread.RunJobs();
         }
     });
+
+    /// A subagent's chat, opened while Focus mode is on, reads at the wide measure too, and entering Focus mode
+    /// puts focus in its transcript, the subagent taking no input.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_subagent_opened_in_focus_mode_reads_wide_and_takes_focus() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var tmp = new TempDir();
+        var path = tmp.CreateFile("t.jsonl", [SubagentCallLine]);
+        tmp.CreateFile(["t", "subagents", "agent-s1.meta.json"], """{"toolUseId":"toolu_A","requestShape":"foreground"}""");
+        tmp.CreateFile(["t", "subagents", "agent-s1.jsonl"],
+            """{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"Found the chat surfaces"}]}}""" + "\n");
+        var service = new FakeDaemonClientService();
+        service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, null));
+        var time = new FakeTimeProvider();
+        var (actions, _) = NewActions(service);
+        var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System,
+            workspaceFactory: key => new WorkspaceViewModel(key, service, actions, new FakeTerminalAttachClientFactory().Factory,
+                () => new FakeTerminalSurface(), time, new RecordingOpener(), new FakePermissionService(),
+                new FakeWorkContextSource(), new ScriptedLocalControlOps(), new NoAttachmentUploader()));
+        var window = new MainWindow { DataContext = vm, Width = 1600, Height = 720 };
+        void Settle() {
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        try {
+            window.Show();
+            vm.OpenSession("a1");
+            var workspace = (WorkspaceViewModel)vm.CurrentWorkspace!;
+            service.Agents.AddOrUpdate(WorkspaceFixtures.Agent("a1", "claude", hasTerminal: true) with { TranscriptPath = path });
+            await (workspace.Terminal.PendingResolveWorkForTesting ?? Task.CompletedTask);
+            await (workspace.Chat!.PendingReadForTesting ?? Task.CompletedTask);
+            Settle();
+            var normalMeasure = window.FindDescendantOfType<WorkspaceView>()!.FindControl<ChatTabView>("ChatHost")!.ReadingColumn.Measure;
+
+            window.ToggleFocusMode();
+            Settle();
+            workspace.WorkContext.OpenRunCommand.Execute(workspace.WorkContext.Subagents.Single()).Subscribe();
+            time.Advance(ChatTabViewModel.PollInterval);
+            await (workspace.Subagent!.Chat.PendingReadForTesting ?? Task.CompletedTask);
+            Settle();
+            var subagent = window.FindDescendantOfType<SubagentPaneView>()!.FindControl<ChatTabView>("SubagentChat")!;
+            await Assert.That(subagent.IsEffectivelyVisible).IsTrue();
+            await Assert.That(subagent.ReadingColumn.Measure).IsGreaterThan(normalMeasure);
+
+            window.ToggleFocusMode();
+            Settle();
+            await Assert.That(subagent.ReadingColumn.Measure).IsEqualTo(normalMeasure);
+            window.FindControl<Button>("RailToggleButton")!.Focus();
+            window.ToggleFocusMode();
+            Settle();
+            await Assert.That(subagent.IsKeyboardFocusWithin).IsTrue();
+        } finally {
+            window.Close();
+            vm.CloseWorkspace();
+            Dispatcher.UIThread.RunJobs();
+        }
+    });
+
+    const string SubagentCallLine = """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_A","name":"Agent","input":{"description":"Map desktop chat UI surfaces","prompt":"go","subagent_type":"Explore"}}]}}""";
+
+    /// A session view kept aside while another session shows fits its work context to the width it comes back
+    /// at, though Focus mode ended while it was away and its width did not change.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_session_shown_again_after_focus_mode_ended_elsewhere_fits_its_work_context() {
+        using var host = new RemoteHost();
+        await AvaloniaSession.RunOnUiAsync(async () => {
+            var service = new FakeDaemonClientService();
+            var (actions, _) = NewActions(service);
+            var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System,
+                workspaceFactory: agentId => NewWorkspace(service, actions, agentId), remoteWorkspaceFactory: host.New);
+            var window = new MainWindow { DataContext = vm, Width = 1200, Height = 720 };
+            void Settle() {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            try {
+                window.Show();
+                vm.OpenSession("local-1", AgentOrigin.Local);
+                Settle();
+                var local = window.FindDescendantOfType<WorkspaceView>()!;
+                var inspector = local.FindControl<WorkContextView>("WorkContextHost")!;
+                // Beside the rail, 1200 leaves the session too narrow for its work context.
+                await Assert.That(inspector.IsEffectivelyVisible).IsFalse();
+
+                window.ToggleFocusMode();
+                Settle();
+                vm.OpenSession("remote-1", AgentOrigin.Remote);
+                Settle();
+                window.Width = 1200 + PaneLayout.RailMinWidth;
+                Settle();
+                window.ToggleFocusMode();
+                Settle();
+                await Assert.That(window.IsInFocusMode).IsFalse();
+
+                vm.OpenSession("local-1", AgentOrigin.Local);
+                Settle();
+                await Assert.That(local.IsEffectivelyVisible).IsTrue();
+                await Assert.That(inspector.IsEffectivelyVisible).IsTrue();
+            } finally {
+                window.Close();
+                vm.CloseWorkspace();
+                Dispatcher.UIThread.RunJobs();
+            }
+        });
+    }
 
     /// The window's name is what Windows lists in the taskbar and Alt+Tab and what a screen reader announces,
     /// so it stays set even though the title bar prints no title text.

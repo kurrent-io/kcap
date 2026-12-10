@@ -1,7 +1,11 @@
 using System.Reactive.Linq;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
+using Avalonia.Data;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
@@ -15,6 +19,7 @@ namespace Capacitor.App.Views;
 /// button takes the rail toggle's place, stays in the F6 pane cycle and carries the rail's attention.
 public partial class MainWindow {
     Button? _focusModeExit;
+    Control? _focusBeforeMenuPress;
     Control? _focusBeforeFocusMode;
     ISessionWorkspace? _workspaceBeforeFocusMode;
 
@@ -33,7 +38,22 @@ public partial class MainWindow {
                 : vm.WhenAnyValue(x => x.CurrentWorkspace, x => x.IsSearchOpen, (workspace, search) => workspace is not null && !search)))
             .Subscribe(_ => UpdateFocusModeAvailability());
         Closed += (_, _) => context.Dispose();
+        KeepFocusAcrossMenus();
     }
+
+    // Pressing the menu button focuses it before its menu opens, and opening the command palette focuses its
+    // query. The menu hands focus back to where it was before the press rather than to its own button, and a
+    // text box focus leaves keeps its selection, so an item such as Toggle Focus Mode finds both as they were.
+    // Once that box has lost focus, its selection stays.
+    void KeepFocusAcrossMenus() =>
+        AddHandler(LosingFocusEvent, (_, e) => {
+            if (e.NewFocusedElement is not Visual next || e.Source is not Control from) return;
+            var menuPress = ReferenceEquals(next, AppMenuButton) && e.NavigationMethod == NavigationMethod.Pointer;
+            if (menuPress) _focusBeforeMenuPress = from;
+            if (from is not TextBox editor || (!menuPress && next.FindAncestorOfType<CommandPalette>(includeSelf: true) is null)) return;
+            var kept = editor.SetValue(TextBox.ClearSelectionOnLostFocusProperty, false, BindingPriority.Animation);
+            Dispatcher.UIThread.Post(() => kept?.Dispose());
+        }, RoutingStrategies.Bubble, handledEventsToo: true);
 
     void UpdateFocusModeAvailability() {
         if (IsInFocusMode && (Onboarding is not null || ViewModel?.CurrentWorkspace is null)) ExitFocusMode();
