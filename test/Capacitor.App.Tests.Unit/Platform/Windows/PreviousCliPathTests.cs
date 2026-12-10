@@ -7,7 +7,7 @@ namespace Capacitor.App.Tests.Unit.Platform.Windows;
 public class PreviousCliPathTests {
     [TempDir] public required TempDir Tmp { get; init; }
 
-    string Previous(string app) => Path.Combine(app, "kcap.exe");
+    static string Previous(string app) => Path.Combine(app, "kcap.exe");
 
     static Func<string, string, bool> Copies => (existing, link) => {
         File.Copy(existing, link);
