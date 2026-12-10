@@ -74,10 +74,10 @@ public class LocalSetupProgressTests {
         var p = new LocalSetupProgress();
         await Assert.That(p.DownloadText).IsNull();
 
-        p.Apply(LocalSetupLine.Parse("{\"v\":1,\"event\":\"downloading\",\"url\":\"u\",\"bytes\":322000000}"));
+        p.Apply(LocalSetupLine.Parse("{\"v\":1,\"event\":\"downloading\",\"url\":\"u\",\"bytes\":322000000}")!);
         await Assert.That(p.DownloadText).IsEqualTo("Downloading the local server (307 MB)… 0%");
 
-        p.Apply(LocalSetupLine.Parse("{\"v\":1,\"event\":\"download_progress\",\"received\":161000000,\"bytes\":322000000}"));
+        p.Apply(LocalSetupLine.Parse("{\"v\":1,\"event\":\"download_progress\",\"received\":161000000,\"bytes\":322000000}")!);
         await Assert.That(p.DownloadText).IsEqualTo("Downloading the local server (307 MB)… 50%");
 
         p.Halt();
@@ -92,7 +92,7 @@ public class LocalSetupProgressTests {
         p.AnnounceDownload(null);
         await Assert.That(p.DownloadText).IsEqualTo("Downloading the local server…");
 
-        p.Apply(LocalSetupLine.Parse("{\"v\":1,\"event\":\"downloading\",\"url\":\"u\"}"));
+        p.Apply(LocalSetupLine.Parse("{\"v\":1,\"event\":\"downloading\",\"url\":\"u\"}")!);
         await Assert.That(p.DownloadText).IsEqualTo("Downloading the local server…");
     }
 
