@@ -40,15 +40,19 @@ public class DaemonLockTests {
         await Assert.That(reacquired!.InstanceId).IsNotEqualTo(expected);
     }
 
+    /// <summary>A contended acquire is not a successor, so it must leave the live daemon's queued restart alone:
+    /// the clear belongs to the holder that wins the name, not to an attempt that fails.</summary>
     [Test]
     public async Task TryAcquire_OnSameName_WhileHeld_Fails() {
         using var daemons = new TempDaemonStore();
 
         using var first = DaemonLock.TryAcquire(daemons.Store, "alpha");
         await Assert.That(first).IsNotNull();
+        DaemonRestartMarker.Write(daemons.Store, "alpha", new DaemonRestartMarker("0.4.11", DaemonRestartMarker.Requested, DateTimeOffset.UnixEpoch));
 
         var second = DaemonLock.TryAcquire(daemons.Store, "alpha");
         await Assert.That(second).IsNull();
+        await Assert.That(DaemonRestartMarker.TryRead(daemons.Store, "alpha")).IsNotNull();
     }
 
     [Test]
