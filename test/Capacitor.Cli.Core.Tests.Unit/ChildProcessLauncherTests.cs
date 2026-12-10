@@ -41,14 +41,15 @@ public class ChildProcessLauncherTests {
         caller.Start();
         caller.Join();
 
-        var pid = child!.Id;
+        var pid      = child!.Id;
+        var identity = PidIdentity.Capture(pid);
         child.Dispose();
 
         try {
             await Task.Delay(TimeSpan.FromSeconds(1));
-            await Assert.That(IsRunning(pid)).IsTrue();
+            await Assert.That(!PidIdentity.IsGone(pid, identity) && IsRunning(pid)).IsTrue();
         } finally {
-            if (IsRunning(pid)) Process.GetProcessById(pid).Kill();
+            if (!PidIdentity.IsGone(pid, identity)) Process.GetProcessById(pid).Kill();
         }
     }
 
