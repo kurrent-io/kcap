@@ -309,17 +309,19 @@ public partial class IdeHostTests {
     }
 
     [Test]
-    public async Task A_local_and_a_remote_runner_sharing_a_name_are_told_apart_by_local() {
+    public async Task A_remote_daemon_named_like_this_machines_is_neither_offered_nor_launched_on() {
         using var host = new Host();
         host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { Viewer });
         host.Lane.DaemonsHandler = () => Task.FromResult<IReadOnlyList<DaemonInfo>?>([Daemon(host.Daemon.DaemonName, Viewer)]);
         await host.InitializeAsync();
 
-        await host.CallAsync("agents/start", Start(host.Daemon.DaemonName, "/w/app", local: false));
-        await host.CallAsync("agents/start", Start(host.Daemon.DaemonName));
+        var runners = (await host.CallAsync("agents/prepare_start", new JsonObject()))["result"]!["runners"]!.AsArray();
+        var refusal = await RefusedAsync(await host.CallAsync("agents/start", Start(host.Daemon.DaemonName, "/w/app", local: false)));
 
-        await Assert.That(host.Directory.RemotePlaceholders.Single().Machine).IsEqualTo(host.Daemon.DaemonName);
-        await Assert.That(host.Directory.Placeholders.Count).IsEqualTo(1);
+        await Assert.That(runners.Count).IsEqualTo(1);
+        await Assert.That(runners[0]!["local"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo("runner_not_found");
+        await Assert.That(host.Launch.Requests).IsEmpty();
     }
 
     [Test]

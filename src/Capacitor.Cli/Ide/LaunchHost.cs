@@ -108,7 +108,7 @@ internal sealed class LaunchHost : IDisposable {
                 Vendors(local?.Daemon.SupportedVendors, VendorModelMaps.FromStatus(local?.Daemon.VendorModels)),
                 Accounts(accounts, _daemon.DaemonName, localEntry?.SupportsAccountLaunches == true), Attachments: true),
         ];
-        foreach (var daemon in LaunchTargets.OwnRemote(daemons, owner => owner is not null && viewers.Contains(owner), _localMachineId, _daemon.DaemonName))
+        foreach (var daemon in AddressableRemote(daemons, viewers))
             runners.Add(new(daemon.Name, Local: false, daemon.Connected, daemon.Platform, daemon.RepoPaths ?? [],
                 Vendors(daemon.SupportedVendors, VendorModelMaps.FromRegistry(daemon.VendorModels)),
                 Accounts(accounts, daemon.Name, daemon.SupportsAccountLaunches), LaunchAttachments.IsCapable(daemon.Version)));
@@ -200,11 +200,17 @@ internal sealed class LaunchHost : IDisposable {
 
     /// <summary>Ownership is checked here against the server's listing now, since the one <c>agents/prepare_start</c> read
     /// may be stale.</summary>
+    /// <summary>The viewer's own remote daemons, less any named like this machine's: a launch names its daemon only by
+    /// name, so the server could start such a launch on either machine.</summary>
+    IEnumerable<DaemonInfo> AddressableRemote(IEnumerable<DaemonInfo> daemons, IReadOnlySet<string> viewers) =>
+        LaunchTargets.OwnRemote(daemons, owner => owner is not null && viewers.Contains(owner), _localMachineId, _daemon.DaemonName)
+            .Where(daemon => !string.Equals(daemon.Name, _daemon.DaemonName, StringComparison.Ordinal));
+
     async Task<DaemonInfo> RemoteRunnerAsync(string runner, bool needsAttachments, CancellationToken ct) {
         IReadOnlySet<string> viewers;
         lock (_lock) viewers = _viewerIds;
         var daemons = await _lane.GetConnectedDaemonsAsync(ct) ?? [];
-        var daemon = LaunchTargets.OwnRemote(daemons, owner => owner is not null && viewers.Contains(owner), _localMachineId, _daemon.DaemonName)
+        var daemon = AddressableRemote(daemons, viewers)
                 .FirstOrDefault(daemon => daemon.Connected && string.Equals(daemon.Name, runner, StringComparison.Ordinal))
             ?? throw Refused("runner_not_found");
 
