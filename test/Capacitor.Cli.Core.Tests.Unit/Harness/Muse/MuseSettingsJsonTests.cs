@@ -66,9 +66,11 @@ public class MuseSettingsJsonTests {
     /// <summary>Muse loads neither spelling of a file holding both, so one name defined differently in each is left for
     /// the user to settle rather than one definition being dropped.</summary>
     [Test]
-    public async Task Register_leaves_a_file_whose_two_spellings_define_one_server_differently() {
+    [Arguments("""{"command":"a"}""")]
+    [Arguments("null")]
+    public async Task Register_leaves_a_file_whose_two_spellings_define_one_server_differently(string camel) {
         var home = new UserHome(Tmp.Path);
-        const string settings = """{"schema_version":1,"mcpServers":{"shared":{"command":"a"}},"mcp_servers":{"shared":{"command":"b"}}}""";
+        var settings = """{"schema_version":1,"mcpServers":{"shared":""" + camel + """},"mcp_servers":{"shared":{"command":"b"}}}""";
         var path = Tmp.CreateFile("settings.json", settings);
 
         await Assert.That(MuseSettingsJson.RegisterKcapMcpServers(path, home, () => "/opt/kcap")).IsEqualTo(JsonMcpConfigWriter.Change.Failed);

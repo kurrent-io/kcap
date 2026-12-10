@@ -228,7 +228,7 @@ public static class JsonMcpConfigWriter {
         if (root[alternate] is not JsonObject from || root[shape.BlockKey] is not JsonObject into)
             throw new InvalidOperationException($"`{shape.BlockKey}` and `{alternate}` are both present and one is not an object.");
 
-        if (from.FirstOrDefault(kv => into[kv.Key] is { } kept && !JsonNode.DeepEquals(kept, kv.Value)).Key is { } clash)
+        if (from.FirstOrDefault(kv => into.TryGetPropertyValue(kv.Key, out var kept) && !JsonNode.DeepEquals(kept, kv.Value)).Key is { } clash)
             throw new InvalidOperationException($"`{shape.BlockKey}` and `{alternate}` both define `{clash}`, differently.");
 
         foreach (var (name, entry) in from.ToArray()) {
