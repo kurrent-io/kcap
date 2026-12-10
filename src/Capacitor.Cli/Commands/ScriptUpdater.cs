@@ -166,8 +166,9 @@ public sealed partial class ScriptUpdater(KcapReleaseClient releases) {
     /// <summary>
     /// Deletes the version directories and moved-aside copies an update leaves behind, keeping
     /// <paramref name="keep"/>: the new version and the one it replaced, which a daemon or agent started
-    /// before the switch is likely still running. Anything else in use stays too. Returns the versions that went,
-    /// each named as a release rather than by the directory that held it.
+    /// before the switch is likely still running. Anything else in use stays too. Returns one name per version that
+    /// went, in order: the version, or the version marked as a replaced copy when only a copy kcap moved aside was
+    /// removed and the version's own directory was not.
     ///
     /// <para>Only an installed version is deleted: one holding kcap's binary, under the install root's real
     /// <c>versions</c>, and reached through no link. What a link reaches is not kcap's to empty, however
@@ -178,7 +179,7 @@ public sealed partial class ScriptUpdater(KcapReleaseClient releases) {
     /// finishes it.</para>
     /// </summary>
     internal IReadOnlyList<string> PruneVersions(ScriptInstallLayout layout, IEnumerable<string?> keep, TextWriter stderr) {
-        var pruned = new List<string>();
+        var pruned = new List<(string Version, bool MovedAside)>();
 
         string[] candidates;
         string root;
@@ -214,31 +215,40 @@ public sealed partial class ScriptUpdater(KcapReleaseClient releases) {
                 }
 
                 LocalTree.Remove(pruning);
-                if (VersionOf(name) is { } version) pruned.Add(version);
+                if (EntryOf(name) is { } entry) pruned.Add(entry);
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
                 stderr.WriteLine($"Could not remove the unused kcap version {name}: {ex.Message} The next update tries again.");
             }
         }
 
-        return pruned.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+        return pruned
+            .GroupBy(e => e.Version, StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            // A version whose own directory went is named plainly, whatever copies of it went too: naming the copy
+            // apart would read as the version still being installed.
+            .Select(g => g.Any(e => !e.MovedAside) ? g.Key : $"{g.Key} (a replaced copy)")
+            .ToArray();
     }
 
-    /// <summary>The version an entry's directory name carries: a name kcap moved a version aside to wraps the version
-    /// it held. Null when what is left is not a release version, so no such entry is named.</summary>
-    static string? VersionOf(string name) {
+    /// <summary>The version an entry's directory name carries, and whether the entry is a copy kcap moved a version
+    /// aside to rather than the version's own directory: a pruning name and a replaced-copy name each wrap the name
+    /// they were made from. Null when what is left is not a release version, so no such entry is named.</summary>
+    static (string Version, bool MovedAside)? EntryOf(string name) {
         const int idLength = 32;
-        var version = name;
+        var version    = name;
+        var movedAside = false;
 
         while (true) {
             if (IsPruning(version)) {
                 version = version[PruningPrefix.Length..^(idLength + 1)];
             } else if (version.StartsWith(ReplacedPrefix, StringComparison.Ordinal)) {
+                movedAside = true;
                 var rest = version[ReplacedPrefix.Length..];
                 version = rest.Length > idLength + 1 && rest[^(idLength + 1)] == '-' ? rest[..^(idLength + 1)] : rest;
             } else break;
         }
 
-        return ReleaseManifest.IsValidVersion(version) ? version : null;
+        return ReleaseManifest.IsValidVersion(version) ? (version, movedAside) : null;
     }
 
     const string ReplacedPrefix = ".replaced-";

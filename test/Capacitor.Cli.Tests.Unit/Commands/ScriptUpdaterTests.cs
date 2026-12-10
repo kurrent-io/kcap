@@ -162,6 +162,23 @@ public class ScriptUpdaterTests {
         await Assert.That(File.ReadAllText(Path.Combine(aside, "bin", "kcap"))).IsEqualTo("leftover");
     }
 
+    /// <summary>Pruning the leftover directory it just moved aside names that copy, not the version it has only
+    /// now installed: one update cannot both install and remove the same version.</summary>
+    [Test]
+    public async Task An_update_names_a_replaced_copy_rather_than_the_version_it_installed() {
+        Skip.When(Unsupported, "the fixture's current is a symlink");
+        using var f = new ScriptReleaseFixture();
+        f.LeaveVersion("1.5.0", "leftover");
+        f.Publish("1.5.0");
+
+        var (ok, output, _) = await Install(f, "1.5.0");
+
+        await Assert.That(ok).IsTrue();
+        await Assert.That(output).Contains("Installed kcap 1.5.0");
+        await Assert.That(output).Contains("Removed unused kcap 1.5.0 (a replaced copy).");
+        await Assert.That(output).DoesNotContain("Removed unused kcap 1.5.0.");
+    }
+
     [Test]
     public async Task A_stalled_download_fails_within_its_deadline_and_installs_nothing() {
         Skip.When(Unsupported, "the fixture's current is a symlink");
@@ -363,8 +380,8 @@ public class ScriptUpdaterTests {
         await Assert.That(Directory.EnumerateFileSystemEntries(layout.Versions).ToArray()).IsEmpty();
     }
 
-    /// <summary>A pruned entry is named by the version it held rather than by the directory kcap moved it to, and
-    /// each version once, in order.</summary>
+    /// <summary>A pruned entry is named by the version it held rather than by the directory kcap moved it to, each
+    /// version once and in order, and a moved-aside copy is named as a copy rather than as the version.</summary>
     [Test]
     public async Task Pruning_names_each_version_it_removed_once() {
         using var tmp = new TempDir();
@@ -377,7 +394,7 @@ public class ScriptUpdaterTests {
 
         var pruned = updater.PruneVersions(layout, keep: [], TextWriter.Null);
 
-        await Assert.That(string.Join(", ", pruned)).IsEqualTo("0.9.0, 1.0.0, 1.1.0");
+        await Assert.That(string.Join(", ", pruned)).IsEqualTo("0.9.0, 1.0.0 (a replaced copy), 1.1.0");
         await Assert.That(Directory.EnumerateFileSystemEntries(layout.Versions).ToArray()).IsEmpty();
     }
 
