@@ -1074,6 +1074,22 @@ public class KcapCliTests {
         await Assert.That(refused.SeenArgs!).DoesNotContain("--model");
     }
 
+    /// <summary>An answer stored while search could not move off Cohere still reads as applied, carrying why</summary>
+    [Test]
+    public async Task Local_intelligence_reads_a_search_that_could_not_be_reset() {
+        var runner = new FakeProcessRunner {
+            Behavior = _ => Task.FromResult(new ProcessResult(3,
+                """{"ok":true,"mode":"none","import_outcomes":true,"backlog_session_touches_per_day":200,"resolving":[],"search_error":"no model"}""",
+                "", false)),
+        };
+
+        var outcome = await MakeCli(runner).LocalIntelligenceAsync(
+            Cli.Core.Setup.Intelligence.IntelligenceAnswer.None, null, null, null, null, CancellationToken.None);
+
+        await Assert.That(outcome).IsTypeOf<Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome.Applied>();
+        await Assert.That(((Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome.Applied)outcome).SearchNotReset).IsEqualTo("no model");
+    }
+
     /// <summary>The settings travel as the command writes them, through the same serializer, into the outcome the tab
     /// reads; an applied answer's line still reads as applied.</summary>
     [Test]

@@ -21,6 +21,9 @@ sealed class LocalIntelligenceCommand(ICapacitorHttpClient http, LocalRoot root,
     /// <summary>Nothing was stored: the arguments or the server refused the answer.</summary>
     public const int Refused = 2;
 
+    /// <summary>The answer was stored, but search by meaning still embeds through Cohere, which it left.</summary>
+    public const int SearchNotReset = 3;
+
     internal Func<LocalInstallation?> Installation { get; init; } = () => LocalEndpoints.Read(root).Active;
 
     internal Func<string, string?> Variable { get; init; } = Environment.GetEnvironmentVariable;
@@ -97,7 +100,7 @@ sealed class LocalIntelligenceCommand(ICapacitorHttpClient http, LocalRoot root,
                 SearchError = (reset as CohereSearchResetOutcome.Failed)?.Message,
             });
 
-            return Applied;
+            return reset is CohereSearchResetOutcome.Failed ? SearchNotReset : Applied;
         }
 
         foreach (var line in Summary(r, baseUrl)) Console.Out.WriteLine($"  {line}");
@@ -114,7 +117,7 @@ sealed class LocalIntelligenceCommand(ICapacitorHttpClient http, LocalRoot root,
             case CohereSearchResetOutcome.Failed { Message: var message }:
                 Console.Error.WriteLine($"  ! Search by meaning still uses Cohere, so search works by keyword only: {message} "
                                       + "Run kcap setup --local --builtin-embeddings to search by meaning again.");
-                break;
+                return SearchNotReset;
         }
 
         return Applied;

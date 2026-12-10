@@ -45,9 +45,10 @@ public class CohereSearchResetTests {
         };
 
     /// <summary>Installs with search by meaning through Cohere, then moves search off it.</summary>
-    async Task<CohereSearchResetOutcome> ResetFromCohere(FakeBundle bundle) {
+    async Task<CohereSearchResetOutcome> ResetFromCohere(FakeBundle bundle, bool manifestLost = false) {
         using var ollama = new FakeOllama();
         await Installer(bundle, ollama).InstallAsync(new(true, true, new LocalEmbeddingAnswer.Cohere()), _events, CancellationToken.None);
+        bundle.ManifestMissing = manifestLost;
 
         return await new CohereSearchReset(new FakeLocalInstallerFactory(() => Installer(bundle, ollama))).RunAsync(_events, CancellationToken.None);
     }
@@ -99,5 +100,19 @@ public class CohereSearchResetTests {
         await Assert.That(outcome).IsEqualTo(new CohereSearchResetOutcome.Keyword());
         await Assert.That(LocalEmbeddingFile.Read(Root)).IsEqualTo(LocalEmbeddingSetting.Declined);
         await Assert.That(ServedProvider()).IsNull();
+    }
+
+    /// <summary>A manifest that cannot be read says nothing about the built-in model, so search keeps Cohere and the
+    /// reset fails instead of dropping to keyword search for good</summary>
+    [Test]
+    public async Task A_manifest_that_cannot_be_read_fails_the_reset_and_keeps_cohere() {
+        using var bundle = new FakeBundle(Tmp.PathTo("bundle.tar.gz"), Version);
+
+        var outcome = await ResetFromCohere(bundle, manifestLost: true);
+
+        await Assert.That(outcome).IsTypeOf<CohereSearchResetOutcome.Failed>();
+        await Assert.That(((CohereSearchResetOutcome.Failed)outcome).Message).Contains("could not be looked up");
+        await Assert.That(LocalEmbeddingFile.Read(Root)).IsEqualTo(LocalEmbeddingSetting.Cohere);
+        await Assert.That(ServedProvider()).IsEqualTo("cohere");
     }
 }

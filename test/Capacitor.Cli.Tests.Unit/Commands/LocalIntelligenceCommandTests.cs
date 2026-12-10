@@ -263,4 +263,28 @@ public class LocalIntelligenceCommandTests {
         await Assert.That(resets).IsEqualTo(1);
         await Assert.That(stdout.GetCapturedOutput()).Contains(said);
     }
+
+    /// <summary>A reset that fails keeps the stored answer but exits with its own code and says why, so neither a script
+    /// nor the desktop app reads it as a clean apply</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_failed_reset_keeps_the_answer_and_exits_with_its_own_code(bool json) {
+        var root = new LocalRoot(Tmp.Path);
+        LocalEmbeddingFile.Write(root, LocalEmbeddingSetting.Cohere);
+        using var server  = Serve(200, Applied.Replace("\"local_agent\"", "\"none\""));
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var exit = await Command(server.Url, root: root,
+                resetSearch: _ => Task.FromResult<CohereSearchResetOutcome>(new CohereSearchResetOutcome.Failed("the model could not be downloaded")))
+            .HandleAsync(["local", "intelligence", "none", .. json ? new[] { "--json" } : []]);
+
+        await Assert.That(exit).IsEqualTo(LocalIntelligenceCommand.SearchNotReset);
+        await Assert.That(LocalIntelligenceRecord.For(Config.Root, InstallationId).Mode).IsEqualTo("none");
+        if (json)
+            await Assert.That(console.GetCapturedOutput()).Contains("\"ok\":true,\"mode\":\"none\"")
+                .And.Contains("\"search_error\":\"the model could not be downloaded\"");
+        else
+            await Assert.That(console.GetCapturedError()).Contains("the model could not be downloaded");
+    }
 }

@@ -536,7 +536,7 @@ public sealed class KcapCli : IKcapCli {
         var result = await Run(cliPath, [.. args], new RunOptions(EnvOverlay: env, Timeout: LocalStartTimeout), ct).ConfigureAwait(false);
 
         return IntelligenceLine(result) switch {
-            { Applied: { } applied }            => new IntelligenceSetupOutcome.Applied(applied),
+            { Applied: { } applied } line       => new IntelligenceSetupOutcome.Applied(applied, line.SearchError),
             { Ok: false, Error: { } error } when result.ExitCode == 2 => new IntelligenceSetupOutcome.Refused(error),
             { Ok: false, Error: { } error }     => new IntelligenceSetupOutcome.Failed(error),
             _                                   => new IntelligenceSetupOutcome.Failed(Unanswered(result)),

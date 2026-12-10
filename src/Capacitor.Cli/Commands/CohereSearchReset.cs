@@ -17,7 +17,14 @@ sealed class CohereSearchReset(ILocalInstallerFactory installers) {
 
         try {
             var installer = installers.Create();
-            var builtin   = await LocalSetupTerminal.BuiltinModelAsync(installer, installer.Preflight(), new LocalEmbeddingAnswer.Builtin(), ct);
+            var plan      = installer.Preflight();
+            var offer     = await installer.ReadEmbeddingOfferAsync(plan.Existing?.Version ?? plan.Version, ct);
+
+            // Only a manifest that names no model means keyword search; one that cannot be read says nothing.
+            if (offer.Failure is { } failure)
+                return new CohereSearchResetOutcome.Failed($"The built-in search model could not be looked up ({failure}).");
+
+            var builtin = offer.Model;
             LocalEmbeddingAnswer answer = builtin is null ? new LocalEmbeddingAnswer.Skip() : new LocalEmbeddingAnswer.Builtin();
 
             await installer.InstallAsync(new(SingleUser: false, Confirmed: false, answer, builtin), new SyncProgress<LocalInstallEvent>(e => {
