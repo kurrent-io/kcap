@@ -581,6 +581,8 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
         _watched = next;
         next.PropertyChanged          += OnProgressChanged;
         next.Download.PropertyChanged += OnProgressChanged;
+        // A retry runs against a new progress object, and the view reads its lines through this one.
+        this.RaisePropertyChanged(nameof(Progress));
         Rows = [
             new("Downloading kcap", next.Download),
             new("Verifying the signature", next.Verify),

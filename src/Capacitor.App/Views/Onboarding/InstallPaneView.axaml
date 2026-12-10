@@ -101,6 +101,9 @@
                              Background="{StaticResource OnboardingDividerBrush}" Foreground="{StaticResource OnboardingAccentBrush}"
                              IsVisible="{Binding DownloadBarVisible}" />
 
+                <TextBlock x:Name="DownloadText" Classes="onboardingDetail" TextWrapping="Wrap" Text="{Binding Progress.DownloadText}"
+                           IsVisible="{Binding Progress.DownloadText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
                 <StackPanel Spacing="6" DataContext="{Binding Progress.Embeddings}" x:DataType="services:LocalEmbeddingProgress">
                     <StackPanel Spacing="4" IsVisible="{Binding Pulling}">
                         <TextBlock x:Name="EmbeddingPullText" Classes="onboardingDetail" Text="{Binding PullText}" />
