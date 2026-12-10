@@ -752,8 +752,11 @@ public partial class ChatTabViewSmokeTests {
             var baseline = server.RequestCount;
             TurnPreview(true);
             await WaitUntilAsync(() => view.GetVisualDescendants().OfType<ChatTurnNavigator>().Any(n => n.IsVisible), what: "the remote turn navigator");
+            // The poll resumes above Render priority, so the navigator's first layout pass, which puts the toggle
+            // in the tree where it can take focus, may still be queued.
+            window.UpdateLayout();
             var navigator = Navigator(view);
-            OutlineToggle(navigator).Focus(NavigationMethod.Tab);
+            await Assert.That(OutlineToggle(navigator).Focus(NavigationMethod.Tab)).IsTrue();
             window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             Dispatcher.UIThread.RunJobs();
             var list = TurnOutline(navigator);
