@@ -18,7 +18,8 @@ public sealed class UnifiedPullRequestGroup : ReactiveObject {
     bool _canFilter;
     bool _loading;
     bool _passingExpanded;
-    int _passingCount;
+    bool _hasPassing;
+    string _passingLabel = "";
 
     internal UnifiedPullRequestGroup(UnifiedPullRequestPage page, string section, string title, string? thread = null, string? rootComment = null) {
         Page = page;
@@ -62,8 +63,8 @@ public sealed class UnifiedPullRequestGroup : ReactiveObject {
     public string MoreAccessibleName => "Load more " + Title.ToLowerInvariant();
     public string EarlierAccessibleName => "Reload earlier " + Title.ToLowerInvariant();
     public bool CanLoad => _canLoad;
-    public bool HasPassing => _passingCount > 0;
-    public string PassingLabel => $"Passing checks ({_passingCount} loaded)";
+    public bool HasPassing => _hasPassing;
+    public string PassingLabel => _passingLabel;
     public bool PassingExpanded {
         get => _passingExpanded;
         set {
@@ -90,11 +91,12 @@ public sealed class UnifiedPullRequestGroup : ReactiveObject {
         var passingExpanded = checks && Page.PassingExpanded;
         Reconcile(_rows, checks ? items.Where(row => row.Outcome != "success") : items);
         Reconcile(_passing, passingExpanded ? items.Where(row => row.Outcome == "success") : []);
-        if (_passingCount != passing) {
-            _passingCount = passing;
-            this.RaisePropertyChanged(nameof(HasPassing));
-            this.RaisePropertyChanged(nameof(PassingLabel));
-        }
+        var partial = _state is not { Coverage: "complete", Next: null, Evicted: null };
+        var passingLabel = passing > 0
+            ? partial ? $"Passing checks ({passing} loaded)" : $"Passing checks ({passing})"
+            : "";
+        this.RaiseAndSetIfChanged(ref _hasPassing, passing > 0, nameof(HasPassing));
+        this.RaiseAndSetIfChanged(ref _passingLabel, passingLabel, nameof(PassingLabel));
         this.RaiseAndSetIfChanged(ref _passingExpanded, passingExpanded, nameof(PassingExpanded));
         this.RaiseAndSetIfChanged(ref _loading, pending, nameof(IsLoading));
         this.RaiseAndSetIfChanged(ref _canPage, canPage, nameof(CanPage));

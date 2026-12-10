@@ -3,7 +3,8 @@ namespace Capacitor.App.ViewModels;
 public sealed record PullRequestRow(string Id, string Title, string Detail, string? Body, string? Hunk, string? Url,
     string Availability, bool Truncated = false, bool IsThread = false, bool IsCheck = false, string? Outcome = null,
     bool IsReviewer = false, string? ActorKind = null, PullRequestStatus? Status = null, bool ReRequested = false,
-    string? AvatarUrl = null, string? RootCommentId = null, bool IsRunning = false) {
+    string? AvatarUrl = null, string? RootCommentId = null, bool IsRunning = false,
+    int? ReplyCount = null, bool ReplyCountExact = true) {
     public bool HasBody => Availability == "available" && Body is { Length: > 0 };
     public bool HasHunk => Availability == "available" && Hunk is { Length: > 0 };
     public bool HasLink => Url is not null;

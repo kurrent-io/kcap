@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
@@ -145,5 +146,167 @@ public class UnifiedPullRequestReaderTests {
         await Assert.That(on).IsNotEqualTo(rest);
         await Assert.That(on).IsNotEqualTo(hover);
         await Assert.That(onUnderPointer).IsNotEqualTo(hover);
+    });
+
+    [Test]
+    public Task Disclosing_checks_or_markdown_details_after_a_clamped_jump_keeps_the_control_under_the_pointer() => RunOnUiAsync(async () => {
+        await using var h = new PullRequestViewTestHost(unified: true);
+        h.Window.Height = 760;
+        var longDescription = string.Join("\n\n", Enumerable.Range(1, 18).Select(i => $"Paragraph {i} of the pull request description."))
+            + "\n\n<details>\n<summary>Benchmark table</summary>\n\n| Case | Latency |\n| --- | --- |\n| Warm | 4 ms |\n\n</details>";
+        h.Source.OverviewResponses.Enqueue((subject, _) => {
+            var read = h.Source.Overview(subject);
+            return Task.FromResult(read with { Data = read.Data! with { Description = longDescription } });
+        });
+        h.Source.PageItems = (section, _, _) => section == "checks"
+            ? Enumerable.Range(1, 6).Select(object (i) => new PullRequestCheckDto {
+                Id = $"pass-{i}", Name = $"Check {i}", Outcome = "success", Status = "completed", Availability = "available",
+            }).ToArray()
+            : null;
+        await h.ShowAsync();
+        var reader = (UnifiedPullRequestReader)h.ReaderHost!.Content!;
+        var page = (UnifiedPullRequestPage)reader.DataContext!;
+        var scroll = reader.FindControl<ScrollViewer>("PageScroll")!;
+
+        // Scroll partway through the tall description and click <details><summary>: PageScroll must not jump to the top of MarkdownView.
+        scroll.Offset = new Vector(0, 180);
+        AppearanceScope.Pump(h.Window);
+        AppearanceScope.Pump(h.Window);
+        var beforeDetails = scroll.Offset.Y;
+        var summary = reader.FindControl<Border>("DescriptionSection")!.GetVisualDescendants()
+            .OfType<ToggleButton>().First(button => AutomationProperties.GetName(button) == "Benchmark table");
+        var summaryPoint = summary.TranslatePoint(new Point(12, summary.Bounds.Height / 2), h.Window)!.Value;
+        h.Window.MouseDown(summaryPoint, MouseButton.Left);
+        h.Window.MouseUp(summaryPoint, MouseButton.Left);
+        AppearanceScope.Pump(h.Window);
+        AppearanceScope.Pump(h.Window);
+        await Assert.That(Math.Abs(scroll.Offset.Y - beforeDetails)).IsLessThanOrEqualTo(2);
+
+        // Jump to Checks near the bottom (clamped above HeaderOverlap) and expand Passing checks: the toggle stays under the pointer.
+        page.Jump("checks");
+        await h.SettleAsync();
+        AppearanceScope.Pump(h.Window);
+        AppearanceScope.Pump(h.Window);
+        var checks = reader.FindControl<UnifiedPullRequestGroupView>("Checks")!;
+        var passing = checks.GetVisualDescendants().OfType<ToggleButton>()
+            .Single(item => item.Content?.ToString()?.StartsWith("Passing checks", StringComparison.Ordinal) == true);
+        var passingTopBefore = passing.TranslatePoint(default, scroll)!.Value.Y;
+        var passingCentre = passing.TranslatePoint(new Point(passing.Bounds.Width / 2, passing.Bounds.Height / 2), h.Window)!.Value;
+        h.Window.MouseDown(passingCentre, MouseButton.Left);
+        h.Window.MouseUp(passingCentre, MouseButton.Left);
+        AppearanceScope.Pump(h.Window);
+        AppearanceScope.Pump(h.Window);
+        await Assert.That(passing.IsChecked).IsTrue();
+        var passingTopAfter = passing.TranslatePoint(default, scroll)!.Value.Y;
+        await Assert.That(Math.Abs(passingTopAfter - passingTopBefore)).IsLessThanOrEqualTo(2);
+    });
+
+    [Test]
+    public Task Keyboard_tab_in_Modern_glass_scrolls_focused_controls_clear_of_the_session_header() => RunOnUiAsync(async () => {
+        using var appearance = new AppearanceScope();
+        appearance.Apply(DesktopTheme.Dark, DesktopLookAndFeel.Modern);
+        Application.Current!.Resources[PullRequestReaderHost.UnifiedReaderResource] = true;
+        try {
+            await using var scene = await DocsShotScenes.MainWindowAsync(arrange: vm => {
+                vm.OpenSessionPullRequest("a1", AgentOrigin.Local, PullRequestWire.Subject(NorthwindPullRequestSource.Link));
+                return Task.CompletedTask;
+            });
+            var window = scene.Window;
+            window.Height = 620;
+            window.Show();
+            UnifiedPullRequestReader? reader = null;
+            await WorkspaceFixtures.WaitUntilAsync(() => {
+                AppearanceScope.Pump(window);
+                reader = window.GetVisualDescendants().OfType<UnifiedPullRequestReader>().FirstOrDefault();
+                return reader?.DataContext is UnifiedPullRequestPage { ShowContent: true };
+            }, what: "unified reader in Modern glass");
+            var unified = reader!;
+            var scroll = unified.FindControl<ScrollViewer>("PageScroll")!;
+            var header = window.GetVisualDescendants().OfType<Border>().First(border => border.Name == "SessionHeader");
+            double HeaderBottom() => header.TranslatePoint(new Point(0, header.Bounds.Height), window)!.Value.Y;
+
+            // Scroll down so the top jump buttons sit hidden behind the blurred Modern session header.
+            scroll.Offset = new Vector(0, 260);
+            AppearanceScope.Pump(window);
+            AppearanceScope.Pump(window);
+            var checksJump = unified.GetVisualDescendants().OfType<Button>().First(button => Equals(button.Tag, "checks"));
+            await Assert.That(checksJump.TranslatePoint(default, window)!.Value.Y).IsLessThan(HeaderBottom());
+
+            await Assert.That(checksJump.Focus(NavigationMethod.Tab)).IsTrue();
+            AppearanceScope.Pump(window);
+            await Assert.That(checksJump.TranslatePoint(default, window)!.Value.Y).IsGreaterThanOrEqualTo(HeaderBottom() - 0.5);
+
+            // Bringing a far-below control into view must land inside the viewport rather than double-counting Offset,
+            // and bringing an above-viewport control into view must clear the Modern session header.
+            var checks = unified.FindControl<UnifiedPullRequestGroupView>("Checks")!;
+            checks.Heading.BringIntoView();
+            window.UpdateLayout();
+            var headingTop = checks.Heading.TranslatePoint(default, window)!.Value.Y;
+            var windowBottom = scroll.TranslatePoint(new Point(0, scroll.Viewport.Height), window)!.Value.Y;
+            await Assert.That(headingTop).IsGreaterThanOrEqualTo(HeaderBottom() - 0.5);
+            await Assert.That(headingTop + checks.Heading.Bounds.Height).IsLessThanOrEqualTo(windowBottom + 0.5);
+
+            var overviewHeading = unified.FindControl<TextBlock>("OverviewHeading")!;
+            overviewHeading.BringIntoView();
+            window.UpdateLayout();
+            await Assert.That(overviewHeading.TranslatePoint(default, window)!.Value.Y).IsGreaterThanOrEqualTo(HeaderBottom() - 0.5);
+        } finally {
+            Application.Current.Resources.Remove(PullRequestReaderHost.UnifiedReaderResource);
+        }
+    });
+
+    [Test]
+    public Task Unloaded_visible_groups_reveal_when_cooldown_clears_and_reader_notes_offer_recheck() => RunOnUiAsync(async () => {
+        await using var h = new PullRequestViewTestHost(unified: true);
+        h.Window.Height = 980;
+        var retryAt = h.Time.GetUtcNow().UtcDateTime.AddSeconds(15);
+        h.Source.ReaderNote = new("GitHub CLI is signed out.", "https://cli.github.com", "Open GitHub CLI");
+        h.Source.OverviewResponses.Enqueue((subject, _) => {
+            var read = h.Source.Overview(subject);
+            return Task.FromResult(read with {
+                Data = read.Data! with {
+                    Conversation = new() {
+                        Availability = new() { Status = "ready", FetchedAt = h.Time.GetUtcNow().UtcDateTime },
+                        Count = new() { Kind = "exact", Value = 3 },
+                    },
+                },
+            });
+        });
+        await h.ShowAsync();
+        var reader = (UnifiedPullRequestReader)h.ReaderHost!.Content!;
+        var page = (UnifiedPullRequestPage)reader.DataContext!;
+
+        // General comments jump is visible when the overview reports conversation comments, and jumps to GeneralComments.
+        var conversationJump = reader.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Tag, "conversation"));
+        await Assert.That(conversationJump.IsEffectivelyVisible).IsTrue();
+        conversationJump.Focus(NavigationMethod.Tab);
+        AppearanceScope.Press(h.Window, PhysicalKey.Enter);
+        await h.SettleAsync();
+        AppearanceScope.Pump(h.Window);
+        await Assert.That(reader.FindControl<UnifiedPullRequestGroupView>("GeneralComments")!.Heading.IsFocused).IsTrue();
+
+        // ReaderNote exposes Recheck, which triggers a refresh.
+        var listsBefore = h.Source.Lists;
+        h.Time.Advance(TimeSpan.FromSeconds(16));
+        var recheck = reader.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Recheck"));
+        recheck.Command!.Execute(null);
+        await h.SettleAsync();
+        await Assert.That(h.Source.Lists).IsGreaterThan(listsBefore);
+
+        // Switch to PR 1, enter a short cooldown before its visible groups can reveal, and verify they reveal once cooldown expires.
+        retryAt = h.Time.GetUtcNow().UtcDateTime.AddSeconds(15);
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(
+            h.Source.Overview(subject) with { Kind = PullRequestReadKind.Stale, Reason = "rate_limited", RetryAt = retryAt }));
+        h.Model.Selected = h.Model.Choices.Single(choice => choice.Subject.Number == 1);
+        await WorkspaceFixtures.WaitUntilAsync(() => page.CoolingDown && !h.Model.IsReading, what: "cooldown entered on PR 1");
+        AppearanceScope.Pump(h.Window);
+        await Assert.That(h.Source.PageReads.Any(call => call.Number == 1)).IsFalse();
+
+        h.Time.Advance(TimeSpan.FromSeconds(16));
+        AppearanceScope.Pump(h.Window);
+        await WorkspaceFixtures.WaitUntilAsync(() => {
+            AppearanceScope.Pump(h.Window);
+            return h.Source.PageReads.Any(call => call.Number == 1 && call.Section == "reviewers") && !h.Model.IsReading;
+        }, what: "visible groups revealed after cooldown");
     });
 }

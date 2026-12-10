@@ -186,17 +186,41 @@
     </Style>
     <Style Selector="ToggleButton.readerDisclosure:pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector="ToggleButton.readerDisclosure:pressed /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapControlPressedBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
-    <Style Selector="ToggleButton.readerDisclosure:checked /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="ToggleButton.readerDisclosure:checked /template/ ContentPresenter#PART_ContentPresenter,
+                     ToggleButton.readerDisclosure:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.readerDisclosure:checked:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapControlPressedBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.readerDisclosure:disabled /template/ ContentPresenter#PART_ContentPresenter,
+                     ToggleButton.readerDisclosure:checked:disabled /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource KcapFaintBrush}" />
+        <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />
     </Style>
     <Style Selector="ToggleButton.readerDisclosure:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapTextBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         <Setter Property="BorderThickness" Value="2" />
+    </Style>
+    <Style Selector="TextBlock.readerItemHeading">
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.rowCenter">
+        <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
     <!-- One section of the unified pull request page. Its last row needs no divider: the card's edge ends it. -->
     <Style Selector="Border.prSection">

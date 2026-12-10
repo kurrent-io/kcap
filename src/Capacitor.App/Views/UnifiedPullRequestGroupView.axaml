@@ -7,16 +7,31 @@
         <DataTemplate x:Key="ReaderItem" x:DataType="vm:UnifiedPullRequestItem">
             <Border Classes="prRow" Classes.prDiscussion="{Binding Row.IsThread}" Classes.thread="{Binding Row.IsThread}">
                 <StackPanel Spacing="7">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                        <StackPanel Spacing="4">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                        <Border Width="30" Height="30" Margin="0,0,10,0" CornerRadius="7"
+                                Background="{StaticResource KcapSurfaceRaisedBrush}" VerticalAlignment="Center"
+                                ClipToBounds="True" IsVisible="{Binding Row.IsReviewer}">
+                            <Panel>
+                                <TextBlock Text="{Binding Row.Initial}" IsVisible="{Binding !Row.IsBot}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{StaticResource KcapMutedBrush}" FontSize="{StaticResource KcapFontSizeSmall}" />
+                                <views:AppIcon Kind="Bot" Size="16" IsVisible="{Binding Row.IsBot}"
+                                               Foreground="{StaticResource KcapMutedBrush}" />
+                                <views:RemoteAvatar Url="{Binding Row.AvatarUrl}" />
+                            </Panel>
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
                             <TextBlock Text="{Binding Row.Title}" Foreground="{StaticResource KcapTextBrush}"
-                                       FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                       FontSize="{StaticResource KcapFontSizeBody}" Classes.readerItemHeading="{Binding EmphasizeTitle}"
+                                       TextWrapping="Wrap" />
                             <TextBlock Text="{Binding Row.Detail}" Classes="prNote" IsVisible="{Binding ShowDetail}" />
                             <TextBlock Text="Review re-requested" Classes="prNote" IsVisible="{Binding Row.ReRequested}" />
-                            <views:PullRequestStatusLabel DataContext="{Binding Row.Status}"
-                                IsVisible="{Binding $parent[StackPanel].((vm:UnifiedPullRequestItem)DataContext).HasStatus}" />
                         </StackPanel>
-                        <Button Grid.Column="1" Classes="kcapGhost kcapIcon" IsVisible="{Binding Row.HasLink}" VerticalAlignment="Top"
+                        <views:PullRequestStatusLabel Grid.Column="2" Margin="10,0,0,0" VerticalAlignment="Center"
+                                                      DataContext="{Binding Row.Status}"
+                                                      IsVisible="{Binding $parent[Grid].((vm:UnifiedPullRequestItem)DataContext).HasStatus}" />
+                        <Button Grid.Column="3" Margin="8,0,0,0" Classes="kcapGhost kcapIcon opens"
+                                Classes.rowCenter="{Binding HasStatus}" IsVisible="{Binding Row.HasLink}" VerticalAlignment="Top"
                                 Command="{Binding Group.Page.Context.OpenRowCommand}" CommandParameter="{Binding Row}"
                                 AutomationProperties.Name="{Binding Row.Title, StringFormat='Open {0} in browser'}" ToolTip.Tip="Open in browser">
                             <views:AppIcon Kind="ExternalLink" Size="14" Classes="prExternal" />
@@ -31,7 +46,7 @@
                                         CanOpenSource="{Binding Row.HasLink}" ReferenceBase="{Binding Group.Page.Context.ReferenceBase}"
                                         OpenLink="{Binding Group.Page.Context.OpenBodyLinkCommand}" />
                     <TextBlock Text="{Binding Row.ItemNote}" IsVisible="{Binding Row.HasItemNote}" Classes="prNote" />
-                    <ToggleButton Classes="readerDisclosure" Content="{Binding RepliesLabel}" IsVisible="{Binding Row.IsThread}"
+                    <ToggleButton Classes="readerDisclosure" Content="{Binding RepliesLabel}" IsVisible="{Binding ShowsRepliesToggle}"
                                   IsEnabled="{Binding CanToggleReplies}" IsChecked="{Binding RepliesExpanded, Mode=TwoWay}"
                                   AutomationProperties.Name="{Binding RepliesAccessibleName}" />
                     <ContentControl Content="{Binding Replies}" IsVisible="{Binding HasReplies}">

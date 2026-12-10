@@ -224,8 +224,10 @@ public sealed partial class PullRequestContextViewModel {
         null when requested => new("Awaiting review", Detail: "Review requested; this reviewer has not submitted one yet."),
         _ => new("Unknown", Detail: "GitHub did not report this reviewer's state."),
     };
-    PullRequestRow ToRow(PullRequestThreadDto item, PullRequestSubjectDto subject) => item.Availability == "available"
-        ? new(item.Id, (item.Path ?? "Unknown file") + (item.Line is { } line ? ":" + line.ToString(CultureInfo.InvariantCulture) : ""),
+    PullRequestRow ToRow(PullRequestThreadDto item, PullRequestSubjectDto subject) {
+        if (item.Availability != "available") return Unavailable(item.Id, "Thread", PrLink(item.Url, subject), item.Availability);
+        int? replyCount = item.Comments?.Value is { } total ? Math.Max(0, total - (item.RootComment is not null ? 1 : 0)) : null;
+        return new(item.Id, (item.Path ?? "Unknown file") + (item.Line is { } line ? ":" + line.ToString(CultureInfo.InvariantCulture) : ""),
             Joined(item.IsResolved switch { true => "Resolved", false => "Unresolved", _ => null }, item.IsOutdated == true ? "Outdated" : null,
                 item.RootComment is { Availability: "available", Author: { } author } ? Author(author) : null),
             item.RootComment?.Availability == "available"
@@ -234,6 +236,7 @@ public sealed partial class PullRequestContextViewModel {
                     item.OriginalLine ?? item.Line, item.OriginalLine is null ? item.StartLine : item.OriginalStartLine)
                 : null,
             item.DiffHunk, PrLink(item.Url, subject),
-            "available", item.HunkTruncated || item.RootComment?.BodyTruncated == true, IsThread: true, RootCommentId: item.RootComment?.Id)
-        : Unavailable(item.Id, "Thread", PrLink(item.Url, subject), item.Availability);
+            "available", item.HunkTruncated || item.RootComment?.BodyTruncated == true, IsThread: true, RootCommentId: item.RootComment?.Id,
+            ReplyCount: replyCount, ReplyCountExact: item.Comments?.Kind == "exact");
+    }
 }

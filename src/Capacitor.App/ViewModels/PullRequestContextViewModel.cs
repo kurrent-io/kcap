@@ -325,7 +325,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         _readerVisible = visible;
         Notify();
         if (visible && CanReveal && ReadsRows && !_usesUnifiedReader) LoadOrRefreshSection();
-        if (visible && _usesUnifiedReader) _unifiedPage?.LoadVisited();
+        if (visible && _usesUnifiedReader) ReloadUnifiedVisited(renewStaleSinglePages: true);
     }
     public void SelectSubject(PullRequestSubjectDto subject) {
         if (_disposed) return;
@@ -413,20 +413,23 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         if (_disposed) return;
         var next = double.PositiveInfinity;
         if (_foreground && _session is not null) {
+            var now = _time.GetUtcNow().UtcDateTime;
             if (!_stopped && !_refreshing) {
                 var pollGap = _queuedRefresh ? 3 : Math.Max(30, _pollAfter);
                 next = _lastRefresh is { } last ? pollGap - _time.GetElapsedTime(last).TotalSeconds : 1;
-                if (HostRateLimitRetryAt is { } retry && retry > _time.GetUtcNow().UtcDateTime)
-                    next = Math.Max(next, (retry - _time.GetUtcNow().UtcDateTime).TotalSeconds);
-                if (_listRetryAt is { } listRetry && listRetry > _time.GetUtcNow().UtcDateTime)
-                    next = Math.Max(next, (listRetry - _time.GetUtcNow().UtcDateTime).TotalSeconds);
+                if (HostRateLimitRetryAt is { } retry && retry > now)
+                    next = Math.Max(next, (retry - now).TotalSeconds);
+                if (_listRetryAt is { } listRetry && listRetry > now)
+                    next = Math.Max(next, (listRetry - now).TotalSeconds);
             }
+            if (ReadRetryAt is { } readRetry && readRetry > now)
+                next = Math.Min(next, (readRetry - now).TotalSeconds);
             if (!_masked && _accessSeconds > 0)
                 next = Math.Min(next, _grace ? SnapshotDisplayRemaining : Remaining > 0 ? Remaining : RenewingSnapshot ? SnapshotDisplayRemaining : 0);
             if (!_masked && !_grace && _accessSeconds > 0 && !_legacy && !_stopped && !_overviewPending && _selected is { IsAvailable: true }) {
                 var overviewGap = _lastOverview is { } last ? 15 - _time.GetElapsedTime(last).TotalSeconds : 0;
                 var overviewDue = Math.Max(Remaining - 5, overviewGap);
-                if (ReadRetryAt is { } retry) overviewDue = Math.Max(overviewDue, (retry - _time.GetUtcNow().UtcDateTime).TotalSeconds);
+                if (ReadRetryAt is { } retry) overviewDue = Math.Max(overviewDue, (retry - now).TotalSeconds);
                 next = Math.Min(next, overviewDue);
             }
         }
@@ -441,6 +444,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
 
     void TickCore() {
         if (_disposed || !_foreground) return;
+        var wasUnifiedCoolingDown = _usesUnifiedReader && _unifiedPage is { CoolingDown: true };
         if (!_masked && _accessSeconds > 0 && SnapshotDisplayRemaining <= 0) {
             _masked = true; _grace = false; StaleReason = null; Notify();
         }
@@ -451,6 +455,10 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         if (!_masked && _accessSeconds > 0 && Remaining <= 0 && !_grace) {
             if (!RenewingSnapshot) EnterGrace();
             else Notify();
+        }
+        if (wasUnifiedCoolingDown && !UnifiedCoolingDown) {
+            if (_unifiedPage is { CoolingDown: true }) Notify();
+            ReloadUnifiedVisited(renewStaleSinglePages: true);
         }
     }
     void EnterGrace(string? reason = null) {
@@ -489,6 +497,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     }
     void ClearProtected() {
         _overview = null; _overviewRead = null; _sections.Clear(); _restoredUnchecked = false; _accessSeconds = 0;
+        ClearUnifiedPending();
         _reviewerRows.Clear(); _checkRows.Clear(); _discussionRows.Clear();
         _masked = true; _grace = false; StaleReason = null; _hasDisplayed = false;
         Notify();
