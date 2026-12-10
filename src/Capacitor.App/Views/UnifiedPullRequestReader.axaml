@@ -126,9 +126,9 @@
             </StackPanel>
         </ScrollViewer>
         <Border Grid.Row="1" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,1,0,0" Padding="24,6">
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" MinHeight="26">
                 <TextBlock Text="{Binding Context.OverviewFreshnessLabel}" IsVisible="{Binding HasFreshness}"
-                           Classes="prNote" VerticalAlignment="Center" HorizontalAlignment="Left">
+                           Classes="prNote" VerticalAlignment="Center">
                     <ToolTip.Tip>
                         <StackPanel Spacing="2" MaxWidth="280">
                             <TextBlock Text="{Binding Context.AccessLabel}" TextWrapping="Wrap" />
@@ -136,16 +136,17 @@
                         </StackPanel>
                     </ToolTip.Tip>
                 </TextBlock>
-                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center"
+                <Button Content="Refresh" Classes="kcapGhost kcapQuiet" Classes.prFlushLeft="{Binding !HasFreshness}"
+                        FontSize="{StaticResource KcapFontSizeBody}" Command="{Binding Context.RefreshCommand}"
+                        IsVisible="{Binding !Context.ShowsRefreshing}" IsEnabled="{Binding !CoolingDown}"
+                        VerticalAlignment="Center" />
+                <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center"
                             IsVisible="{Binding Context.ShowsRefreshing}">
-                    <views:AppIcon Kind="LoaderCircle" Size="12" VerticalAlignment="Center" Margin="0,0,0,3"
+                    <views:AppIcon Kind="LoaderCircle" Size="12"
                                    views:BusyIndicator.IsBusy="{Binding Context.ShowsRefreshing}" Foreground="{StaticResource KcapMutedBrush}" />
                     <TextBlock Text="Refreshing…" Classes="prNote" AutomationProperties.LiveSetting="Polite" />
                 </StackPanel>
-                <Button Grid.Column="1" Content="Overview" Classes="kcapGhost kcapQuiet" Tag="overview" Click="OnJump" IsVisible="{Binding ShowContent}" />
-                <Button Grid.Column="2" Content="Refresh" Classes="kcapGhost kcapQuiet" Command="{Binding Context.RefreshCommand}"
-                        IsEnabled="{Binding !CoolingDown}" />
-            </Grid>
+            </StackPanel>
         </Border>
     </Grid>
 </UserControl>
