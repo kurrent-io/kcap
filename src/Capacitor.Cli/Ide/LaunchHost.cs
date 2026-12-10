@@ -46,6 +46,9 @@ internal sealed class LaunchHost : IDisposable {
     /// <summary>The server lane's account, so work begun for one account never lands for the next.</summary>
     int? _account;
 
+    /// <summary>The latest failure's details read, which nothing else awaits.</summary>
+    internal Task DetailsRead { get; private set; } = Task.CompletedTask;
+
     /// <param name="knownRepositories">This machine's remembered repositories, most recent first.</param>
     public LaunchHost(
             IdeHost host, IDaemonClientService daemon, IServerLane lane, ILaunchClient launch, IAttachmentUploader uploader,
@@ -295,7 +298,7 @@ internal sealed class LaunchHost : IDisposable {
         var failure = new AgentLaunchFailure(LaunchFailureReasons.Code(reason), reason, Details: null);
         if (!FailFor(account, agentId, failure, standIn)) return;
         _directory.RemovePlaceholder(agentId);
-        _ = AddDetailsAsync(agentId, failure, standIn, account);
+        DetailsRead = AddDetailsAsync(agentId, failure, standIn, account);
     }
 
     /// <summary>Stored under the lock an account switch takes, so a switch either comes first and refuses it or comes

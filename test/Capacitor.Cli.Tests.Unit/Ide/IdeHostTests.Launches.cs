@@ -575,18 +575,20 @@ public partial class IdeHostTests {
     }
 
     [Test]
-    public async Task Failure_details_that_arrive_after_an_account_switch_are_dropped() {
+    public async Task Failure_details_that_arrive_while_the_next_accounts_owner_lookup_runs_are_dropped() {
         using var host = new Host();
         host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { Viewer });
-        // Continuations run inline, so the details land inside SetResult and before the subscription reads.
-        var details = new TaskCompletionSource<string?>();
+        var details = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         host.Lane.LaunchFailureDetailsHandler = _ => details.Task;
         await host.InitializeAsync();
         await host.CallAsync("agents/start", Start(host.Daemon.DaemonName));
         host.Lane.LaunchFailuresSubject.OnNext(new LaunchFailure(LaunchedId, "boom"));
 
+        // As the lane does: the next account's owner lookup is still running, so no viewer ids yet.
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal));
         host.Sessions.IdentitySubject.OnNext(new(1, 2, true));
         details.SetResult("engine log tail");
+        await host.Launches.DetailsRead;
         await host.SettleAsync();
         var agents = (await host.SubscribeAgentsToEveryRootAsync("agents-1"))["params"]!["agents"]!.AsArray();
 
