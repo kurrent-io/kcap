@@ -6,14 +6,19 @@ namespace Capacitor.App.Services.Update;
 /// IAppUpdater over Velopack's UpdateManager. Prereleases are offered when the user opted in, or, with no
 /// choice made, when the install came from another channel or the running version is itself a prerelease.
 public sealed class VelopackAppUpdater : IAppUpdater {
-    readonly UpdateManager _manager;
+    readonly ChannelReadableUpdateManager _manager;
     readonly Func<bool?> _betaChoice;
     UpdateInfo? _lastCheck;
 
     public VelopackAppUpdater(string feed, Func<bool?> betaChoice) {
         _betaChoice = betaChoice;
         var source = new PrereleaseFilteringSource(new SimpleWebSource(feed), () => AllowsPrerelease);
-        _manager = new UpdateManager(source);
+        _manager = new ChannelReadableUpdateManager(source);
+    }
+
+    /// UpdateManager keeps the channel it searches, and the install's, for its subclasses only.
+    sealed class ChannelReadableUpdateManager(IUpdateSource source) : UpdateManager(source) {
+        internal bool HasNonDefaultChannel => IsNonDefaultChannel;
     }
 
     public bool IsAvailable => _manager.IsInstalled;
@@ -26,7 +31,7 @@ public sealed class VelopackAppUpdater : IAppUpdater {
     /// survives it — <see cref="BetaUpdatesSetting.RecordDerivedAsync"/> writes this answer down once so a
     /// beta user is never moved to stable by the update itself.
     /// </summary>
-    internal bool InstallFollowsBeta => FollowsBeta(_manager.IsNonDefaultChannel, _manager.CurrentVersion?.IsPrerelease == true);
+    internal bool InstallFollowsBeta => FollowsBeta(_manager.HasNonDefaultChannel, _manager.CurrentVersion?.IsPrerelease == true);
 
     internal static bool FollowsBeta(bool nonDefaultChannel, bool prerelease) => nonDefaultChannel || prerelease;
 
