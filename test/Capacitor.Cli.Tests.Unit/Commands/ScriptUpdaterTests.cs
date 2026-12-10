@@ -381,7 +381,8 @@ public class ScriptUpdaterTests {
     }
 
     /// <summary>A pruned entry is named by the version it held rather than by the directory kcap moved it to, each
-    /// version once and in order, and a moved-aside copy is named as a copy rather than as the version.</summary>
+    /// version once and in order, and a moved-aside copy is named as a copy rather than as the version. A copy whose
+    /// prune failed partway carries both wrappers, which are unwrapped together.</summary>
     [Test]
     public async Task Pruning_names_each_version_it_removed_once() {
         using var tmp = new TempDir();
@@ -389,12 +390,13 @@ public class ScriptUpdaterTests {
         tmp.CreateFile($"root/versions/.replaced-1.0.0-{Guid.NewGuid():N}/bin/kcap");
         tmp.CreateFile($"root/versions/.replaced-1.0.0-{Guid.NewGuid():N}/bin/kcap");
         tmp.CreateFile($"root/versions/.pruning-1.1.0-{Guid.NewGuid():N}/bin/kcap");
+        tmp.CreateFile($"root/versions/.pruning-.replaced-1.2.0-{Guid.NewGuid():N}-{Guid.NewGuid():N}/bin/kcap");
         var layout  = new ScriptInstallLayout(tmp.PathTo("root"));
         var updater = new ScriptUpdater(null!) { InUse = _ => false };
 
         var pruned = updater.PruneVersions(layout, keep: [], TextWriter.Null);
 
-        await Assert.That(string.Join(", ", pruned)).IsEqualTo("0.9.0, 1.0.0 (a replaced copy), 1.1.0");
+        await Assert.That(string.Join(", ", pruned)).IsEqualTo("0.9.0, 1.0.0 (a replaced copy), 1.1.0, 1.2.0 (a replaced copy)");
         await Assert.That(Directory.EnumerateFileSystemEntries(layout.Versions).ToArray()).IsEmpty();
     }
 
