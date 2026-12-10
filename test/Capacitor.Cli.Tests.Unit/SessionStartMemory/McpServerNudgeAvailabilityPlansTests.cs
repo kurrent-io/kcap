@@ -49,6 +49,15 @@ public class McpServerNudgeAvailabilityPlansTests {
         await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Muse, Harnesses, "kcap-plans")).IsTrue();
     }
 
+    /// <summary>Muse loads no server from a settings file holding both spellings of its block.</summary>
+    [Test]
+    public async Task Muse_reports_nothing_from_a_file_holding_both_spellings() {
+        Home.CreateFile(Path.GetRelativePath(Home.Path, Harnesses.Of<MuseHarness>().Paths.SettingsJson),
+            """{"schema_version":1,"mcpServers":{"kcap-plans":{"command":"kcap","args":["mcp","plans"]}},"mcp_servers":{}}""");
+
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Muse, Harnesses, "kcap-plans")).IsFalse();
+    }
+
     /// <summary>An enabled plugin whose materialized .mcp.json predates kcap-plans must not nudge
     /// toward it, while the server it does carry stays available.</summary>
     [Test]

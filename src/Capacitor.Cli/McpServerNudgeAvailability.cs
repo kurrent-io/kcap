@@ -53,8 +53,7 @@ static class McpServerNudgeAvailability {
                 HarnessId.OpenCode    => JsonBlockHasServer(harnesses.Of<OpenCodeHarness>().Paths.McpConfigJson, "mcp", serverName),
                 HarnessId.Antigravity => JsonBlockHasServer(harnesses.Of<AntigravityHarness>().Paths.McpConfigJson, "mcpServers", serverName),
                 HarnessId.Pi          => PiHas(harnesses, PiToken(serverName)),
-                HarnessId.Muse        => JsonBlockHasServer(harnesses.Of<MuseHarness>().Paths.SettingsJson, "mcpServers", serverName)
-                                      || JsonBlockHasServer(harnesses.Of<MuseHarness>().Paths.SettingsJson, "mcp_servers", serverName),
+                HarnessId.Muse        => MuseHas(harnesses.Of<MuseHarness>().Paths.SettingsJson, serverName),
                 _ => false
             };
         } catch {
@@ -127,6 +126,17 @@ static class McpServerNudgeAvailability {
             }
         }
         return sb.ToString();
+    }
+
+    /// <summary>Muse reads `mcpServers` or `mcp_servers`, and loads no server at all from a file holding both.</summary>
+    static bool MuseHas(string path, string serverName) {
+        if (!File.Exists(path) || JsonNode.Parse(File.ReadAllText(path)) is not JsonObject root) return false;
+
+        return (root.ContainsKey("mcpServers"), root.ContainsKey("mcp_servers")) switch {
+            (true, false) => JsonBlockHasServer(path, "mcpServers", serverName),
+            (false, true) => JsonBlockHasServer(path, "mcp_servers", serverName),
+            _             => false
+        };
     }
 
     static bool JsonBlockHasServer(string path, string blockKey, string serverName) {
