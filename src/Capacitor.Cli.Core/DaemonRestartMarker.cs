@@ -47,7 +47,9 @@ public sealed record DaemonRestartMarker(string RunningVersion, string Reason, D
         var path = store.RestartPendingPath(daemonName);
         if (!File.Exists(path)) return null;
         try {
-            var node = JsonNode.Parse(File.ReadAllText(path));
+            // Shared sharing so a reader never denies the successor's clear (or a writer's atomic replace) on
+            // Windows, where an open FileShare.Read handle makes File.Delete fail with a sharing violation.
+            var node = JsonNode.Parse(File.ReadAllTextShared(path));
             var ver  = node?["running_version"]?.GetValue<string>();
             var why  = node?["reason"]?.GetValue<string>() ?? Requested;
             var when = node?["queued_at"]?.GetValue<DateTimeOffset>() ?? DateTimeOffset.UnixEpoch;
