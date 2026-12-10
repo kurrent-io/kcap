@@ -80,6 +80,16 @@ internal sealed class IdeHost : IDisposable {
     /// Published outside the lock, distinct, and completed when the host is disposed.</summary>
     public IObservable<IReadOnlySet<string>> WatchedAgents => _watched.DistinctUntilChanged(SetEquality.Instance);
 
+    public void ForgetFailedLaunches() {
+        lock (_lock) {
+            if (_disposed || _failedLaunches.Count == 0) return;
+
+            _failedLaunches.Clear();
+            _changed |= _agentSubscriptions.Count > 0;
+            Arm();
+        }
+    }
+
     /// <summary>Shows a launch as failed under its id, in place of its stand-in, until the process ends. Call before the
     /// stand-in is dropped, so the failed entry keeps what it showed.</summary>
     /// <param name="fallback">What the entry shows when no stand-in has reached the host.</param>

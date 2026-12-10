@@ -522,6 +522,36 @@ public partial class IdeHostTests {
     }
 
     [Test]
+    public async Task A_blank_mode_starts_claude_in_manual() {
+        using var host = new Host();
+        await host.InitializeAsync();
+        var parameters = Start(host.Daemon.DaemonName);
+        parameters["permission_mode"] = " ";
+
+        await host.CallAsync("agents/start", parameters);
+        host.Launch.Requests.TryDequeue(out var sent);
+
+        await Assert.That(sent!.PermissionMode).IsEqualTo(ClaudePermissionModes.Manual);
+    }
+
+    [Test]
+    public async Task Another_account_signing_in_forgets_the_last_ones_failed_launches() {
+        using var host = new Host();
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { Viewer });
+        await host.InitializeAsync();
+        await host.CallAsync("agents/start", Start(host.Daemon.DaemonName));
+        host.Lane.LaunchFailuresSubject.OnNext(new LaunchFailure(LaunchedId, "boom"));
+
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal));
+        var afterSignOut = (await host.SubscribeAgentsToEveryRootAsync("agents-1"))["params"]!["agents"]!.AsArray();
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { "user-next" });
+        var afterSwitch = (await host.SubscribeAgentsToEveryRootAsync("agents-2"))["params"]!["agents"]!.AsArray();
+
+        await Assert.That(afterSignOut.Count).IsEqualTo(1);
+        await Assert.That(afterSwitch).IsEmpty();
+    }
+
+    [Test]
     public async Task A_start_without_a_runner_repository_or_vendor_is_invalid() {
         using var host = new Host();
         await host.InitializeAsync();

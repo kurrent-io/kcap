@@ -40,7 +40,7 @@ internal sealed class LaunchHost : IDisposable {
     readonly Dictionary<string, (DateTimeOffset At, string Reason)> _early = new(StringComparer.Ordinal);
     readonly CompositeDisposable _feeds = new();
     readonly CancellationTokenSource _shutdown = new();
-    IReadOnlySet<string> _viewerIds = FrozenSet<string>.Empty;
+    IReadOnlySet<string> _viewerIds = FrozenSet<string>.Empty, _signedIn = FrozenSet<string>.Empty;
     DaemonStatusDto? _local;
     bool _localAttached, _disposed;
 
@@ -69,7 +69,7 @@ internal sealed class LaunchHost : IDisposable {
         loop.Handle("agents/start", StartAsync);
 
         _feeds.Add(_lane.LaunchFailures.Subscribe(OnFailure));
-        _feeds.Add(_sessions.ViewerIds.Subscribe(ids => { lock (_lock) _viewerIds = ids; }));
+        _feeds.Add(_sessions.ViewerIds.Subscribe(OnViewer));
         _feeds.Add(_daemon.Snapshots.Subscribe(snapshot => { lock (_lock) _local = snapshot; }));
         _feeds.Add(_daemon.Status.Subscribe(status => { lock (_lock) _localAttached = status.State == AttachState.Connected; }));
     }
@@ -139,7 +139,8 @@ internal sealed class LaunchHost : IDisposable {
         if (!local && files.Length > 0) remote = await RemoteRunnerAsync(request.Runner, needsAttachments: true, ct);
         var launch = new LaunchRequest(
             request.Runner, request.Repository, request.Vendor, request.Prompt, request.Model ?? "", request.Effort,
-            HostedHarnessCatalog.PermissionModeFor(request.Vendor, request.PermissionMode ?? HostedHarnessCatalog.DefaultPermissionMode),
+            HostedHarnessCatalog.PermissionModeFor(
+                request.Vendor, string.IsNullOrWhiteSpace(request.PermissionMode) ? HostedHarnessCatalog.DefaultPermissionMode : request.PermissionMode),
             attachmentIds,
             request.CodexSandbox is { } sandbox ? HostedHarnessCatalog.CodexPostureFor(request.Vendor, sandbox, request.CodexApproval!) : null,
             BaseRef: request.BaseRef, AccountId: request.AccountId, Visibility: request.Visibility);
@@ -234,6 +235,24 @@ internal sealed class LaunchHost : IDisposable {
             UploadKind.Unauthorized => throw Refused("not_signed_in"),
             _                       => throw Refused("upload_failed", upload.Reason),
         };
+    }
+
+    /// <summary>A viewer who shares no id with the last signed-in one is another account, which must not read the last
+    /// one's failures or their engine details. A sign-out in between, or a reconnect's empty moment, is not a switch.</summary>
+    void OnViewer(IReadOnlySet<string> ids) {
+        lock (_lock) {
+            _viewerIds = ids;
+            if (ids.Count == 0) return;
+
+            var switched = _signedIn.Count > 0 && !_signedIn.Overlaps(ids);
+            _signedIn = ids;
+            if (!switched) return;
+
+            _launched.Clear();
+            _early.Clear();
+        }
+
+        _host.ForgetFailedLaunches();
     }
 
     void OnFailure(LaunchFailure failure) {

@@ -6,7 +6,7 @@ namespace Capacitor.Cli.Ide;
 /// <param name="Repository">The checkout to start in, on the runner.</param>
 /// <param name="BaseRef">A branch, tag or commit to start the worktree from; absent starts from the checkout's HEAD.</param>
 /// <param name="Model">Absent or empty starts the vendor's default.</param>
-/// <param name="PermissionMode">For <c>claude</c>; absent starts in <c>manual</c>, as the desktop does.</param>
+/// <param name="PermissionMode">For <c>claude</c>; absent or blank starts in <c>manual</c>, as the desktop does.</param>
 /// <param name="CodexSandbox">For <c>codex</c>, with <c>CodexApproval</c>; both absent take the daemon's default.</param>
 /// <param name="Attachments">Paths of files on this machine, uploaded before the launch.</param>
 /// <param name="Visibility"><c>none</c> or <c>org</c>; absent leaves the agent to its owner.</param>
