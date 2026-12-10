@@ -186,6 +186,7 @@ public class UnifiedPullRequestReaderTests {
         h.Window.MouseUp(summaryPoint, MouseButton.Left);
         AppearanceScope.Pump(h.Window);
         AppearanceScope.Pump(h.Window);
+        await Assert.That(summary.IsChecked).IsTrue();
         await Assert.That(Math.Abs(scroll.Offset.Y - beforeDetails)).IsLessThanOrEqualTo(2);
 
         // Jump to Checks and expand Passing checks: the toggle stays under the pointer,
@@ -344,6 +345,8 @@ public class UnifiedPullRequestReaderTests {
         h.Model.Selected = h.Model.Choices.Single(choice => choice.Subject.Number == 1);
         await WorkspaceFixtures.WaitUntilAsync(() => page.CoolingDown && !h.Model.IsReading, what: "cooldown entered on PR 1");
         AppearanceScope.Pump(h.Window);
+        await Assert.That(page.StaleNote).IsEqualTo(PullRequestContextViewModel.CooldownNote);
+        await Assert.That(page.ShowsCooldownNote).IsFalse();
         await Assert.That(h.Source.PageReads.Any(call => call.Number == 1)).IsFalse();
 
         h.Time.Advance(TimeSpan.FromSeconds(16));
@@ -352,5 +355,20 @@ public class UnifiedPullRequestReaderTests {
             AppearanceScope.Pump(h.Window);
             return h.Source.PageReads.Any(call => call.Number == 1 && call.Section == "reviewers") && !h.Model.IsReading;
         }, what: "visible groups revealed after cooldown");
+
+        // When a ready snapshot enters grace during a section rate-limit cooldown, both the stale snapshot and cooldown notes show.
+        recheck.Command!.Execute(null);
+        await h.SettleAsync();
+        await Assert.That(page.StaleNote).IsNull();
+        var sectionCooldownUntil = h.Time.GetUtcNow().UtcDateTime.AddSeconds(60);
+        h.Source.PageFailure = section => section == "threads"
+            ? (PullRequestReadKind.TransportFailure, "transient", "rate_limited", sectionCooldownUntil) : null;
+        page.IncludeResolved = true;
+        await h.SettleAsync();
+        await Assert.That(page.CoolingDown).IsTrue();
+        h.Time.Advance(TimeSpan.FromSeconds(31));
+        AppearanceScope.Pump(h.Window);
+        await Assert.That(page.StaleNote).IsEqualTo("Showing an earlier snapshot.");
+        await Assert.That(page.ShowsCooldownNote).IsTrue();
     });
 }

@@ -176,14 +176,14 @@
         <Setter Property="MinHeight" Value="26" />
         <Setter Property="CornerRadius" Value="6" />
         <Setter Property="VerticalAlignment" Value="Center" />
-        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
+        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
         <Setter Property="FontWeight" Value="Medium" />
     </Style>
     <Style Selector="ToggleButton.readerDisclosure /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapChipBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapChipRimBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector="ToggleButton.readerDisclosure:pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />

@@ -152,6 +152,7 @@ public sealed partial class PullRequestContextViewModel {
         while (target.Count > rows.Length) target.RemoveAt(target.Count - 1);
         for (var i = target.Count; i < rows.Length; i++) target.Add(rows[i]);
     }
+    internal const string CooldownNote = "GitHub reads are paused temporarily. Retry after the cooldown.";
     static string Reason<T>(PullRequestRead<T> read) where T : class => read.Kind switch {
         PullRequestReadKind.SignedOut => "Sign in to see pull requests.",
         PullRequestReadKind.SubjectUnavailable => "This pull request is no longer linked or visible.",
@@ -161,7 +162,7 @@ public sealed partial class PullRequestContextViewModel {
             var tool => $"{tool} returned a response the app could not read. Update {tool} and refresh.",
         },
         PullRequestReadKind.Ready or PullRequestReadKind.Stale => read.Reason switch {
-            "rate_limited" or "budget_exhausted" => "GitHub reads are paused temporarily. Retry after the cooldown.",
+            "rate_limited" or "budget_exhausted" => CooldownNote,
             _ => "Showing an earlier snapshot while GitHub is unavailable."
         },
         _ => read.Reason switch {
@@ -170,7 +171,7 @@ public sealed partial class PullRequestContextViewModel {
             "disabled" => "PR reading is disabled for this workspace.",
             "not_configured" => "PR reading is not configured for this workspace.",
             "integration_capability_unavailable" => "The GitHub integration cannot read this PR. An operator can check its permissions.",
-            "rate_limited" or "budget_exhausted" => "GitHub reads are paused temporarily. Retry after the cooldown.",
+            "rate_limited" or "budget_exhausted" => CooldownNote,
             "identity_changed" or "integration_changed" => "Access changed. Refresh to reload this pull request.",
             "no_reader" => "No reader is available for this pull request's host.",
             "not_found" => "This pull request could not be found.",
