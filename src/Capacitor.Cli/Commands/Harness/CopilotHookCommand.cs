@@ -25,7 +25,7 @@ namespace Capacitor.Cli.Commands.Harness;
 ///   sessionStart → post, then spawn the watcher on <c>session-state/{sid}/events.jsonl</c>. A resume
 ///                  re-fires on the same id; lifecycle ids make the re-post idempotent.
 ///   sessionEnd   → spawn the detached copilot-finalize first, since Copilot can kill this hook within
-///                  seconds, then kill the watcher, drain, and post.
+///                  seconds, then kill the watcher, drain, and post. Ignored in a hosted Copilot.
 ///   agentStop    → no post; revives a crashed watcher.
 ///   notification → forwarded to /hooks/notification.
 /// VS Code's Local harness runs these hooks with snake_case fields and fires no sessionEnd: its watcher
@@ -350,6 +350,10 @@ sealed class CopilotHookCommand(
             string   sessionId,
             string?  cwd
         ) {
+        // A hosted Copilot runs over ACP, where Copilot fires sessionEnd after every prompt while its process lives on.
+        // The daemon ends the session when the agent stops, and the watcher when the process exits.
+        if (hosted.IsHosted) return 0;
+
         var transcriptPath = GivenTranscriptPath(node) ?? TranscriptPathFor(dashedSessionId);
 
         // The run this end closes: the one the transcript names now, or, unreadable, the spans opened by now.

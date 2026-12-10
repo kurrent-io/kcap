@@ -23,9 +23,9 @@ public class CopilotSessionEndHookTests : IDisposable {
 
     public void Dispose() => _server.Stop();
 
-    CopilotHookCommand Hook(WatcherManager watchers, FixedCapacitorHttpClient client) =>
+    CopilotHookCommand Hook(WatcherManager watchers, FixedCapacitorHttpClient client, HostedAgent? hosted = null) =>
         new(Config.Root, Resolutions.At(_server.Url!, Config.Root), new HookClock(TimeProvider.System), Home, TestHarnesses.Under(Home),
-            HostedAgent.Terminal, client, watchers, new GitProviderRouter(), new WorkingDirectory(AppContext.BaseDirectory));
+            hosted ?? HostedAgent.Terminal, client, watchers, new GitProviderRouter(), new WorkingDirectory(AppContext.BaseDirectory));
 
     WatcherManager Watchers(FakeProcessStarter starter, FixedCapacitorHttpClient client) =>
         new(Config.Root, Resolutions.At(_server.Url!, Config.Root), client, starter, WatcherPaths.FromEnvironment(Config.Root), new FakeWatcherSpawner(), TimeProvider.System);
@@ -58,6 +58,22 @@ public class CopilotSessionEndHookTests : IDisposable {
         await Assert.That(SpooledEnds()).Contains("user_exit");
         await Assert.That(CopilotSpanClose.Pending(WatcherPaths.FromEnvironment(Config.Root), _server.Url)).Contains(Session.Replace("-", ""));
         await Assert.That(starter.Seen!.ArgumentList.Count).IsEqualTo(3);
+    }
+
+    /// <summary>Over ACP Copilot fires sessionEnd after every prompt while the agent lives on, so a hosted Copilot's end
+    /// is left to its daemon and watcher: the hook neither sends, spools nor finalizes it.</summary>
+    [Test]
+    public async Task a_hosted_copilots_end_is_left_to_its_daemon() {
+        var client  = new FixedCapacitorHttpClient();
+        var starter = FakeProcessStarter.Running(_ => Process.GetCurrentProcess());
+        var hosted  = HostedAgent.Terminal with { Kind = HostedSessionKind.HostedAgent };
+
+        var exit = await Hook(Watchers(starter, client), client, hosted).Handle(EndPayload(), ["--event", "sessionEnd"]);
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(_server.LogEntries).IsEmpty();
+        await Assert.That(SpooledEnds()).IsEmpty();
+        await Assert.That(starter.Seen).IsNull();
     }
 
     [Test]
