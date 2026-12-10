@@ -1233,8 +1233,8 @@ public class DaemonRecorderTests {
 
         var log = recorder.InputLogForNewProcess(source);
 
-        await Assert.That(log.Compares(1)).IsFalse();
-        await Assert.That(log.Compares(2)).IsTrue();
+        await Assert.That(log.Covers(1)).IsFalse();
+        await Assert.That(log.Covers(2)).IsTrue();
     }
 
     [Test]

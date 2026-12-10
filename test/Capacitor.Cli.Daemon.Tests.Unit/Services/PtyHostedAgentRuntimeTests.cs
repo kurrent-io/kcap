@@ -2065,7 +2065,7 @@ public class PtyHostedAgentRuntimeTests {
 
         await Assert.That(Stored(tmp.PathTo("log.json"))!.Entries).IsEmpty();
         log.ResetForNewProcess(0);
-        await Assert.That(log.Match(0, "line 0", "run the tests")).IsNull();
+        await Assert.That(log.Match(0, "line 0", "run the tests")).IsEqualTo(Core.LineStamp.Unplaced(0));
     }
 
     [Test]
