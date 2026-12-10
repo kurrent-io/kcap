@@ -42,12 +42,13 @@ public partial class MainWindow {
 
     internal void ToggleFocusMode() {
         if (!CanToggleFocusMode || !IsVisible) return;
+        CloseCommandPalette();
         if (IsInFocusMode) ExitFocusMode();
         else EnterFocusMode();
     }
 
     void EnterFocusMode() {
-        _focusBeforeFocusMode = FocusManager?.GetFocusedElement() as Control;
+        _focusBeforeFocusMode = FocusManager.GetFocusedElement() as Control;
         _workspaceBeforeFocusMode = ViewModel?.CurrentWorkspace;
         var slot = (Panel)RailToggleButton.Parent!;
         var exit = _focusModeExit = CreateFocusModeExit();
@@ -56,7 +57,7 @@ public partial class MainWindow {
         ApplyFocusMode();
         // After layout, so the chat is measured at its new width and the composer is visible.
         Dispatcher.UIThread.Post(() => {
-            if (!ReferenceEquals(_focusModeExit, exit)) return;
+            if (!ReferenceEquals(_focusModeExit, exit) || _commandPalette is not null) return;
             if (VisibleChat() is { } chat && chat.FocusChat()) return;
             if (_focusBeforeFocusMode is not { IsEffectivelyVisible: true }) exit.Focus();
         }, DispatcherPriority.Loaded);
@@ -84,7 +85,7 @@ public partial class MainWindow {
         if (_focusModeExit is not { } exit) return;
         var workspace = ViewModel?.CurrentWorkspace;
         var previous = ReferenceEquals(workspace, _workspaceBeforeFocusMode) ? _focusBeforeFocusMode : null;
-        var current = FocusManager?.GetFocusedElement() as Control;
+        var current = FocusManager.GetFocusedElement() as Control;
         var exitHadFocus = exit.IsFocused;
         _focusBeforeFocusMode = null;
         _workspaceBeforeFocusMode = null;
@@ -95,17 +96,17 @@ public partial class MainWindow {
 
         // The inspector fits again after the rail has taken its share of the current width.
         Dispatcher.UIThread.Post(() => {
-            if (IsInFocusMode || !IsVisible || Onboarding is not null) return;
+            if (IsInFocusMode || !IsVisible || Onboarding is not null || _commandPalette is not null) return;
             if (!ReferenceEquals(workspace, ViewModel?.CurrentWorkspace)) return;
             // Focus still in the chat stays there; focus on the removed button goes back to where it was.
-            if (!exitHadFocus && current is { IsEffectivelyVisible: true } && current.IsFocused) return;
+            if (!exitHadFocus && current is { IsEffectivelyVisible: true, IsFocused: true }) return;
             RestoreWorkspaceFocus(previous is { IsEffectivelyVisible: true } ? previous : current);
         }, DispatcherPriority.Loaded);
     }
 
     void RestoreWorkspaceFocus(Control? previous) {
         if (previous is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true }
-            && TopLevel.GetTopLevel(previous) == this && previous.Focus()) return;
+            && GetTopLevel(previous) == this && previous.Focus()) return;
         if (!PaneCycle.Move(this, 1)) Focus();
     }
 

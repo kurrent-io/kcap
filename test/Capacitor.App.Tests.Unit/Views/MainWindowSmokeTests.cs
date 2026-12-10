@@ -757,12 +757,14 @@ public class MainWindowSmokeTests {
             composer.SelectionEnd = 9;
 
             var appMenu = window.FindControl<Button>("AppMenuButton")!;
-            appMenu.Flyout!.ShowAt(appMenu);
-            Settle();
-            var focusRow = window.FindControl<StackPanel>("AppMenuRows")!.Children.OfType<Button>()
-                .Single(row => AutomationProperties.GetName(row) == "Toggle Focus Mode");
-            ClickFlyoutButton(focusRow);
-            Settle();
+            void ToggleFromMenu() {
+                appMenu.Flyout!.ShowAt(appMenu);
+                Settle();
+                ClickFlyoutButton(window.FindControl<StackPanel>("AppMenuRows")!.Children.OfType<Button>()
+                    .Single(row => AutomationProperties.GetName(row) == "Toggle Focus Mode"));
+                Settle();
+            }
+            ToggleFromMenu();
             var exit = window.GetVisualDescendants().OfType<Button>()
                 .Single(b => AutomationProperties.GetName(b)?.StartsWith("Exit Focus mode", StringComparison.Ordinal) == true);
             await Assert.That(exit.IsEffectivelyVisible).IsTrue();
@@ -802,11 +804,9 @@ public class MainWindowSmokeTests {
             await Assert.That(inspector.IsEffectivelyVisible).IsTrue();
             window.Panes.RailCollapsed = true;
             window.Panes.ContextCollapsed = true;
-            ((INativeMenuItemExporterEventsImplBridge)menu).RaiseClicked();
-            Settle();
+            ToggleFromMenu();
             await Assert.That(window.IsInFocusMode).IsTrue();
-            ((INativeMenuItemExporterEventsImplBridge)menu).RaiseClicked();
-            Settle();
+            ToggleFromMenu();
             await Assert.That(window.IsInFocusMode).IsFalse();
             await Assert.That(window.Panes.RailCollapsed && window.Panes.ContextCollapsed).IsTrue();
             await Assert.That(composer.IsFocused).IsTrue();
@@ -819,7 +819,7 @@ public class MainWindowSmokeTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Focus_mode_moves_focus_into_the_chat_and_hiding_both_panes_widens_its_reading_column() => AvaloniaSession.RunOnUiAsync(async () => {
+    public Task The_command_palette_toggles_focus_mode_into_the_chat_and_hiding_both_panes_widens_it() => AvaloniaSession.RunOnUiAsync(async () => {
         const string id = "a1";
         var service = new FakeDaemonClientService();
         service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, null));
@@ -831,11 +831,22 @@ public class MainWindowSmokeTests {
                 () => new FakeTerminalSurface(), TimeProvider.System, new RecordingOpener(), new FakePermissionService(),
                 new FakeWorkContextSource(), new ScriptedLocalControlOps(), new NoAttachmentUploader()));
         var window = new MainWindow { DataContext = vm, Width = 1600, Height = 720 };
-        new AppMenuBar(new RecordingOpener(), () => [window], () => null).Attach(window);
         void Settle() {
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
             Dispatcher.UIThread.RunJobs();
+        }
+        var paletteModifier = ShortcutLabels.UsesCommandKey ? RawInputModifiers.Meta : RawInputModifiers.Control;
+        string RunFromPalette(string query) {
+            window.KeyPressQwerty(PhysicalKey.P, paletteModifier | RawInputModifiers.Shift);
+            Settle();
+            window.KeyTextInput(query);
+            Settle();
+            var row = window.FindDescendantOfType<CommandPalette>()!.GetVisualDescendants().OfType<Button>()
+                .Select(button => AutomationProperties.GetName(button) ?? "").Single(name => name != "Close command palette");
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Settle();
+            return row;
         }
 
         try {
@@ -845,19 +856,16 @@ public class MainWindowSmokeTests {
             var view = window.FindDescendantOfType<WorkspaceView>()!;
             var chat = view.FindControl<ChatTabView>("ChatHost")!;
             var composer = chat.FindControl<TextBox>("ComposerInput")!;
-            var menu = AppMenuFlyout.MenusFor(window).SelectMany(m => m.Items).OfType<NativeMenuItem>()
-                .Single(item => item.Header == "Toggle Focus Mode");
             var normalMeasure = chat.ReadingColumn.Measure;
             await Assert.That(window.FindControl<Button>("RailToggleButton")!.Focus()).IsTrue();
 
-            ((INativeMenuItemExporterEventsImplBridge)menu).RaiseClicked();
-            Settle();
+            await Assert.That(RunFromPalette("focus mode")).IsEqualTo("Enter focus mode");
+            await Assert.That(window.FindDescendantOfType<CommandPalette>()).IsNull();
             await Assert.That(window.IsInFocusMode).IsTrue();
             await Assert.That(composer.IsFocused).IsTrue();
             await Assert.That(chat.ReadingColumn.Measure).IsGreaterThan(normalMeasure);
 
-            ((INativeMenuItemExporterEventsImplBridge)menu).RaiseClicked();
-            Settle();
+            await Assert.That(RunFromPalette("focus mode")).IsEqualTo("Exit focus mode");
             await Assert.That(window.IsInFocusMode).IsFalse();
             await Assert.That(chat.ReadingColumn.Measure).IsEqualTo(normalMeasure);
             await Assert.That(composer.IsFocused).IsTrue();

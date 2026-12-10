@@ -12,11 +12,13 @@ public static class ContextPaneSizing {
     public static void Attach(Control view, ColumnDefinition column, Control pane, WorkContextView content,
             GridSplitter splitter, Button showButton, ChatReadingColumn? chat = null) {
         PaneLayout? panes = null;
-        MainWindow? window = null;
+        MainWindow? subscribed = null;
         var fit = new ContextPaneFit();
 
+        bool InFocusMode() => TopLevel.GetTopLevel(view) is MainWindow { IsInFocusMode: true };
+
         void Apply() {
-            var inFocusMode = window?.IsInFocusMode == true;
+            var inFocusMode = InFocusMode();
             var collapsed = inFocusMode || panes is not null && (panes.ContextCollapsed || fit.HidesPane);
             var focusShow = collapsed && (pane.IsKeyboardFocusWithin || splitter.IsFocused);
             var focusHide = !collapsed && showButton.IsFocused;
@@ -34,27 +36,28 @@ public static class ContextPaneSizing {
 
         void OnChanged(object? sender, EventArgs e) => Apply();
 
+        // Leaving Focus mode, the pane fits the width the session gets back once the rail returns.
         void OnFocusModeChanged(object? sender, EventArgs e) {
-            if (window is { IsInFocusMode: false }) fit.Resize(window.WorkspaceWidthWithRail);
+            if (sender is MainWindow { IsInFocusMode: false } window) fit.Resize(window.WorkspaceWidthWithRail);
             Apply();
         }
 
         view.AttachedToVisualTree += (_, _) => {
-            window = TopLevel.GetTopLevel(view) as MainWindow;
-            panes = window?.Panes;
-            if (window is not null) window.FocusModeChanged += OnFocusModeChanged;
+            subscribed = TopLevel.GetTopLevel(view) as MainWindow;
+            panes = subscribed?.Panes;
+            if (subscribed is not null) subscribed.FocusModeChanged += OnFocusModeChanged;
             if (panes is not null) panes.Changed += OnChanged;
             Apply();
         };
         view.DetachedFromVisualTree += (_, _) => {
             if (panes is not null) panes.Changed -= OnChanged;
-            if (window is not null) window.FocusModeChanged -= OnFocusModeChanged;
+            if (subscribed is not null) subscribed.FocusModeChanged -= OnFocusModeChanged;
             panes = null;
-            window = null;
+            subscribed = null;
         };
         view.SizeChanged += (_, e) => {
             column.MaxWidth = PaneLayout.MaxWidth(e.NewSize.Width, PaneLayout.ContextMinWidth, PaneLayout.SessionMinWidth);
-            if (window?.IsInFocusMode != true && fit.Resize(e.NewSize.Width)) Apply();
+            if (!InFocusMode() && fit.Resize(e.NewSize.Width)) Apply();
         };
         splitter.DragDelta += (_, _) =>
             pane.Opacity = panes is not null && PaneLayout.HidesAt(column.ActualWidth, PaneLayout.ContextMinWidth)

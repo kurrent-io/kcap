@@ -114,6 +114,8 @@ public partial class MainWindow {
         yield return new(GeneralScope, collapsed ? "Show sidebar" : "Hide sidebar",
             collapsed ? LucideIconKind.PanelLeftOpen : LucideIconKind.PanelLeftClose,
             new CommandPaletteAction(ToggleRail, () => RailToggleButton.IsEffectivelyVisible), ShortcutLabels.ToggleSidebar);
+        yield return new(GeneralScope, IsInFocusMode ? "Exit focus mode" : "Enter focus mode", LucideIconKind.Focus,
+            new CommandPaletteAction(ToggleFocusMode, () => CanToggleFocusMode));
         yield return new(GeneralScope, "Refresh", LucideIconKind.RefreshCw, vm.RefreshWorkCommand, RefreshShortcut.Label);
 
         var workspace = WorkspaceHost.Presenter?.Child;
