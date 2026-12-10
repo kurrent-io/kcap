@@ -1,6 +1,4 @@
-using Capacitor.App.Services;
-
-namespace Capacitor.App.Tests.Unit.Services;
+namespace Capacitor.Client.Tests.Unit;
 
 /// The remote daemon gate: a launch only carries attachment ids to a daemon whose build fails the
 /// launch closed when an id cannot be fetched.

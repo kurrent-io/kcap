@@ -1,7 +1,7 @@
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Claude;
 
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 public sealed record HarnessOption(string Vendor, string Label, string TransportFamily, bool Available);
 

@@ -1,5 +1,3 @@
-using Capacitor.App.Services;
-using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
@@ -10,7 +8,7 @@ using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
 
-namespace Capacitor.App.Tests.Unit.Services;
+namespace Capacitor.Client.Tests.Unit;
 
 public class ServerAttachmentUploaderTests {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }

@@ -1,5 +1,4 @@
 using System.Globalization;
-using Capacitor.App.Services;
 using Capacitor.App.Views;
 
 namespace Capacitor.App.Tests.Unit.Views;

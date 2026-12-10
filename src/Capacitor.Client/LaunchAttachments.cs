@@ -1,4 +1,4 @@
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 /// The remote gate for attaching files to a launch: a daemon older than this fetches nothing and
 /// would start the session without the files, so the launcher refuses to send ids there.

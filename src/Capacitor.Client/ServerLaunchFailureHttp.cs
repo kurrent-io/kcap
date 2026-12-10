@@ -5,7 +5,7 @@ using Capacitor.Cli.Recording;
 using Capacitor.Cli.Recording.Capture;
 using Capacitor.Remote.Models;
 
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 public static class ServerLaunchFailureHttp {
     /// Null for every answer but a body with details: a 404 is how the server says there are none, or
