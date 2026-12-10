@@ -127,7 +127,10 @@ public sealed class EditionStepViewModel : ReactiveObject, IWizardStep {
     public Task<bool> CanLeaveAsync(WizardNavigation direction, CancellationToken ct) => Task.FromResult(true);
 
     void Choose(EditionChoice choice) {
-        if (choice != EditionChoice.Local) _prefetch?.Cancel();
+        // The fetch belongs to the local edition however it is chosen: OnEnterAsync starts it for a card nobody
+        // has picked yet, and picking the card here must start it too, or the install page opens unannounced.
+        if (choice == EditionChoice.Local) _prefetch?.Start();
+        else _prefetch?.Cancel();
         Notice = null;
         Choice = choice;
         _funnel.EditionChosen(choice.Telemetry());

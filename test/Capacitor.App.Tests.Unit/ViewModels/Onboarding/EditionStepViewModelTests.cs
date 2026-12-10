@@ -1,3 +1,5 @@
+using Capacitor.App.Services.LocalSetup;
+using Capacitor.App.Tests.Unit.Services;
 using Capacitor.App.Tests.Unit.Services.Onboarding;
 using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
@@ -66,6 +68,25 @@ public class EditionStepViewModelTests {
 
         await Assert.That(current).IsEqualTo(WizardStepId.Install);
         await Assert.That(Edition(probe.Only("setup_edition_chosen"))).IsEqualTo("local");
+    }
+
+    /// <summary>The fetch belongs to the local edition however it is chosen, not only to a card nobody has picked
+    /// yet: picking it starts the download the install page's first row then shows.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Choosing_local_starts_the_bundle_fetch() {
+        var cli      = new FakeKcapCli();
+        var prefetch = new LocalBundlePrefetch(() => cli, CancellationToken.None);
+
+        var started = await AvaloniaSession.DispatchAsync(async () => {
+            var edition = new EditionStepViewModel(Probe().Funnel, () => null, prefetch: prefetch);
+            await edition.ChooseLocalCommand.Execute().ToTask();
+            return prefetch.Started;
+        });
+        await prefetch.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+
+        await Assert.That(started).IsTrue();
+        await Assert.That(cli.LocalFetchCallCount).IsEqualTo(1);
     }
 
     [Test]
