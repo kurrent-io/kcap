@@ -39,6 +39,28 @@ public class LocalBundlePrefetchTests {
         };
     }
 
+    /// <summary>Another edition cancels the fetch, and the edition page can be returned to: choosing Local again has
+    /// to start a fresh fetch, or the install page shows a spinning row with no announced size.</summary>
+    [Test]
+    public async Task A_cancelled_fetch_is_started_again() {
+        var fetch    = new HeldFetch();
+        var cli      = fetch.Cli();
+        var prefetch = new LocalBundlePrefetch(() => cli, CancellationToken.None);
+
+        prefetch.Start();
+        await fetch.Spawned.Task.WaitAsync(Wait);
+        prefetch.Cancel();
+        await fetch.Interrupted.Task.WaitAsync(Wait);
+        await prefetch.Completion.WaitAsync(Wait);
+
+        prefetch.Start();
+        fetch.Release.TrySetResult();
+        await prefetch.Completion.WaitAsync(Wait);
+
+        await Assert.That(prefetch.Started).IsTrue();
+        await Assert.That(cli.LocalFetchCallCount).IsEqualTo(2);
+    }
+
     [Test]
     public async Task Start_runs_one_fetch_however_often_it_is_called() {
         var cli = new FakeKcapCli();

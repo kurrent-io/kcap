@@ -4,9 +4,10 @@ using Capacitor.Cli.Core.LocalEdition;
 namespace Capacitor.App.Services.LocalSetup;
 
 /// <summary>
-/// One `kcap local fetch --json` per app lifetime, started while the edition page offers the local edition so the
-/// install finds the bundle already in the CLI's cache. A cancelled or failed fetch is not retried: the install
-/// downloads whatever the cache lacks.
+/// One `kcap local fetch --json` at a time, started while the edition page offers the local edition so the install
+/// finds the bundle already in the CLI's cache. Another edition cancels it and choosing local again starts it over,
+/// because the edition page can be returned to. A failed fetch is not retried: the install downloads whatever the
+/// cache lacks.
 /// </summary>
 public sealed class LocalBundlePrefetch(Func<IKcapCli> cli, CancellationToken lifetime) {
     /// What `kcap local fetch` exits with when the bundle's manifest answered 404.
@@ -42,10 +43,16 @@ public sealed class LocalBundlePrefetch(Func<IKcapCli> cli, CancellationToken li
     /// Completes once the fetch has exited, however it ended; never faults.
     public Task Completion { get; private set; } = Task.CompletedTask;
 
-    /// Spawns the fetch the first time it is called; every later call does nothing.
+    /// Spawns the fetch the first time it is called, and again after a cancel; every other call does nothing.
     public void Start() {
         lock (_lock) {
-            if (_started) return;
+            var cancelled = _interrupt is { IsCancellationRequested: true };
+            if (_started && !cancelled) return;
+            if (cancelled) {
+                // Only the announcement the cancelled run made is stale: the new fetch announces its own.
+                Volatile.Write(ref _announcedDownload, null);
+                _notPublished = false;
+            }
             _started = true;
             var interrupt = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
             _interrupt  = interrupt;
@@ -53,7 +60,7 @@ public sealed class LocalBundlePrefetch(Func<IKcapCli> cli, CancellationToken li
         }
     }
 
-    /// Asks a running fetch to stop.
+    /// Asks a running fetch to stop. <see cref="Start"/> starts a fresh one when the local edition is chosen back.
     public void Cancel() {
         lock (_lock) {
             if (_interrupt is { IsCancellationRequested: false } interrupt) interrupt.Cancel();
@@ -64,6 +71,8 @@ public sealed class LocalBundlePrefetch(Func<IKcapCli> cli, CancellationToken li
         var notPublished = false;
         try {
             var result = await cli().LocalFetchAsync(line => {
+                // A run being cancelled must not announce over a fresh one started for the choice that replaced it.
+                if (interrupt.IsCancellationRequested) return;
                 if (line.Kind != ProcessStreamKind.Stdout || LocalSetupLine.Parse(line.Text) is not { } parsed) return;
 
                 if (parsed.Event == "failed" && parsed.Root.Str("code") == LocalInstallFailureCode.BundleNotPublished.Wire()) notPublished = true;

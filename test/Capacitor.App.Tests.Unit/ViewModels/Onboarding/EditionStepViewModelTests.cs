@@ -89,6 +89,27 @@ public class EditionStepViewModelTests {
         await Assert.That(cli.LocalFetchCallCount).IsEqualTo(1);
     }
 
+    /// <summary>Another edition cancels the fetch, and the wizard can come back to Local, so choosing it again has
+    /// to fetch again: a one-shot fetch would leave the install page with a spinning row and no announced size.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Choosing_local_again_after_another_edition_fetches_again() {
+        var cli      = new FakeKcapCli();
+        var prefetch = new LocalBundlePrefetch(() => cli, CancellationToken.None);
+
+        await AvaloniaSession.DispatchAsync(async () => {
+            var edition = new EditionStepViewModel(Probe().Funnel, () => null, prefetch: prefetch);
+            await edition.ChooseLocalCommand.Execute().ToTask();
+            await prefetch.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+            await edition.ChooseCloudCommand.Execute().ToTask();
+            await edition.ChooseLocalCommand.Execute().ToTask();
+            await prefetch.Completion.WaitAsync(TimeSpan.FromSeconds(5));
+            return true;
+        });
+
+        await Assert.That(cli.LocalFetchCallCount).IsEqualTo(2);
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Local_is_unavailable_on_a_machine_with_no_bundle() {
