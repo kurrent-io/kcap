@@ -16,6 +16,19 @@ public class ServerConnectionServiceLaunchFeaturesTests {
     }
 
     [Test]
+    public async Task A_launch_the_server_refuses_is_a_confirmed_refusal() {
+        await using var host = await HubTestHost.StartAsync();
+        HubTestHost.LaunchHandler = _ => throw new HubException("launch_denied_by_owner: default");
+        await using var lane = await ConnectedAsync(host);
+
+        var outcome = await lane.StartAsync(new LaunchRequest("daemon-a", "/repo", "claude", "go"), CancellationToken.None);
+
+        await Assert.That(outcome.Started).IsFalse();
+        await Assert.That(outcome.Unconfirmed).IsFalse();
+        await Assert.That(outcome.Error).Contains("launch_denied_by_owner");
+    }
+
+    [Test]
     public async Task Features_the_server_lists_are_returned() {
         await using var host = await HubTestHost.StartAsync();
         HubTestHost.LaunchFeaturesHandler = () => ["handoff/1"];

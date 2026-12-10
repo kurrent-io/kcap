@@ -1,13 +1,13 @@
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 public sealed record UploadOutcome(UploadKind Kind, IReadOnlyList<string> Ids, string? Reason) {
-    internal const string TooLarge = "payload_too_large";
-    internal const string UnsupportedType = "unsupported_media_type";
-    internal const string Forbidden = "upload_forbidden";
-    internal const string RateLimited = "upload_rate_limited";
-    internal const string ServerFailed = "upload_server_failed";
+    public const string TooLarge = "payload_too_large";
+    public const string UnsupportedType = "unsupported_media_type";
+    public const string Forbidden = "upload_forbidden";
+    public const string RateLimited = "upload_rate_limited";
+    public const string ServerFailed = "upload_server_failed";
 
-    internal string FailureText => Reason switch {
+    public string FailureText => Reason switch {
         TooLarge => "The files are too large to upload together. Try fewer or smaller files.",
         UnsupportedType => "The server doesn’t accept one of these file types. Remove it or try a different format.",
         Forbidden => "The server didn’t allow this upload. Check your workspace permissions or ask an administrator.",

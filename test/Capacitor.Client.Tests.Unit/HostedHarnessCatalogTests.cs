@@ -1,8 +1,7 @@
-using Capacitor.App.Services;
 using Capacitor.Cli.Core.Harness;
 using TUnit.Assertions.Enums;
 
-namespace Capacitor.App.Tests.Unit.Services;
+namespace Capacitor.Client.Tests.Unit;
 
 public class HostedHarnessCatalogTests {
     [Test]

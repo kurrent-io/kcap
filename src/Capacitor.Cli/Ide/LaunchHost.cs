@@ -1,0 +1,367 @@
+using System.Collections.Frozen;
+using System.Reactive.Disposables;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Client;
+using Capacitor.Remote.Models;
+
+namespace Capacitor.Cli.Ide;
+
+/// <summary>
+/// Starts agents for the client. <c>agents/prepare_start</c> says where an agent can start and with what;
+/// <c>agents/start</c> launches through the server and answers with the agent's id as soon as the server accepts it. The
+/// launch then stands on the agents stream under that id until a lane lists its agent, or shows there as failed.
+/// </summary>
+internal sealed class LaunchHost : IDisposable {
+    /// <summary>How long a failure for an id no launch has returned yet is kept: the server can report it before the launch's
+    /// own answer arrives.</summary>
+    static readonly TimeSpan EarlyFailureWindow = TimeSpan.FromMinutes(2);
+
+    /// <summary>How long a launch is watched for a failure. A launch only ever leaves the watch by failing, so without a
+    /// limit every one that started would stay.</summary>
+    static readonly TimeSpan FailureWatch = TimeSpan.FromHours(1);
+
+    readonly IdeHost _host;
+    readonly IDaemonClientService _daemon;
+    readonly IServerLane _lane;
+    readonly ILaunchClient _launch;
+    readonly IAttachmentUploader _uploader;
+    readonly IAgentDirectory _directory;
+    readonly IServerSessionsService _sessions;
+    readonly Func<Task<string[]>> _knownRepositories;
+    readonly Func<string, string> _resolveMainRoot;
+    readonly RepoIdentityResolver _repoIdentity;
+    readonly string? _localMachineId;
+    readonly TimeProvider _time;
+    readonly Lock _lock = new();
+    readonly Dictionary<string, AgentRow> _launched = new(StringComparer.Ordinal);
+    readonly Dictionary<string, (DateTimeOffset At, string Reason)> _early = new(StringComparer.Ordinal);
+    readonly CompositeDisposable _feeds = new();
+    readonly CancellationTokenSource _shutdown = new();
+    IReadOnlySet<string> _viewerIds = FrozenSet<string>.Empty;
+    DaemonStatusDto? _local;
+    bool _localAttached, _disposed;
+    /// <summary>The server lane's account, so work begun for one account never lands for the next.</summary>
+    int? _account;
+
+    /// <summary>The latest failure's details read, which nothing else awaits.</summary>
+    internal Task DetailsRead { get; private set; } = Task.CompletedTask;
+
+    /// <param name="knownRepositories">This machine's remembered repositories, most recent first.</param>
+    public LaunchHost(
+            IdeHost host, IDaemonClientService daemon, IServerLane lane, ILaunchClient launch, IAttachmentUploader uploader,
+            IAgentDirectory directory, IServerSessionsService sessions, Func<Task<string[]>> knownRepositories,
+            Func<string, string> resolveMainRoot, RepoIdentityResolver repoIdentity, string? localMachineId, TimeProvider time) {
+        _host = host;
+        _daemon = daemon;
+        _lane = lane;
+        _launch = launch;
+        _uploader = uploader;
+        _directory = directory;
+        _sessions = sessions;
+        _knownRepositories = knownRepositories;
+        _resolveMainRoot = resolveMainRoot;
+        _repoIdentity = repoIdentity;
+        _localMachineId = localMachineId;
+        _time = time;
+    }
+
+    /// <summary>Registers the handlers and starts the feeds; call once, before the loop runs.</summary>
+    public void Attach(IdeRpcLoop loop) {
+        loop.Handle("agents/prepare_start", PrepareAsync);
+        loop.Handle("agents/start", StartAsync);
+
+        _feeds.Add(_lane.LaunchFailures.Subscribe(OnFailure));
+        _feeds.Add(_sessions.ViewerIds.Subscribe(ids => { lock (_lock) _viewerIds = ids; }));
+        _feeds.Add(_sessions.Identity.Subscribe(OnIdentity));
+        _feeds.Add(_daemon.Snapshots.Subscribe(snapshot => { lock (_lock) _local = snapshot; }));
+        _feeds.Add(_daemon.Status.Subscribe(status => { lock (_lock) _localAttached = status.State == AttachState.Connected; }));
+    }
+
+    public void Dispose() {
+        lock (_lock) {
+            if (_disposed) return;
+
+            _disposed = true;
+        }
+
+        _feeds.Dispose();
+        _shutdown.Cancel();
+        _shutdown.Dispose();
+    }
+
+    async Task<JsonNode?> PrepareAsync(JsonObject? parameters, CancellationToken ct) {
+        RequireInitialized();
+        int? account;
+        lock (_lock) account = _account;
+
+        var daemons = await _lane.GetConnectedDaemonsAsync(ct) ?? [];
+        var accounts = await _lane.GetDaemonAccountsAsync(ct);
+        var features = await _launch.GetLaunchFeaturesAsync(ct);
+        var agentRepositories = _daemon.Agents.Items.Select(agent => agent.RepoPath).OfType<string>().Where(path => path.Length > 0).ToList();
+        var repositories = await LaunchTargets.ExistingRepositoriesAsync(
+            (await _knownRepositories()).Concat(agentRepositories.Select(_resolveMainRoot)));
+
+        DaemonStatusDto? local;
+        IReadOnlySet<string> viewers;
+        bool attached;
+        bool switched;
+        lock (_lock) (local, viewers, attached, switched) = (_local, _viewerIds, _localAttached, _account != account);
+        // Reads that straddle an account switch would mix the two accounts' runners and vendor accounts.
+        if (switched) return await PrepareAsync(parameters, ct);
+
+        Func<string?, bool>? isViewer = viewers.Count == 0 ? null : owner => owner is not null && viewers.Contains(owner);
+        var localEntry = LaunchTargets.LocalEntry(daemons, _localMachineId, _daemon.DaemonName, isViewer);
+        List<StartRunner> runners = [
+            new(_daemon.DaemonName, Local: true, attached, Platform: null, [.. repositories],
+                Vendors(local?.Daemon.SupportedVendors, VendorModelMaps.FromStatus(local?.Daemon.VendorModels)),
+                Accounts(accounts, _daemon.DaemonName, localEntry?.SupportsAccountLaunches == true), Attachments: true),
+        ];
+        foreach (var daemon in AddressableRemote(daemons, viewers))
+            runners.Add(new(daemon.Name, Local: false, daemon.Connected, daemon.Platform, daemon.RepoPaths ?? [],
+                Vendors(daemon.SupportedVendors, VendorModelMaps.FromRegistry(daemon.VendorModels)),
+                Accounts(accounts, daemon.Name, daemon.SupportsAccountLaunches), LaunchAttachments.IsCapable(daemon.Version)));
+
+        return JsonSerializer.SerializeToNode(
+            new PrepareStartResult([.. runners], features?.Contains(ILaunchClient.BaseRefFeature)), IdeJsonContext.Default.PrepareStartResult);
+    }
+
+    async Task<JsonNode?> StartAsync(JsonObject? parameters, CancellationToken ct) {
+        RequireInitialized();
+        var request = IdeHost.Read(parameters, IdeJsonContext.Default.StartAgentParams);
+        if (string.IsNullOrEmpty(request.Runner) || request.Local is not { } local || string.IsNullOrEmpty(request.Repository)
+         || string.IsNullOrEmpty(request.Vendor))
+            throw IdeHost.InvalidParams("runner, local, repository and vendor are required");
+        if (request.CodexSandbox is null != request.CodexApproval is null)
+            throw IdeHost.InvalidParams("codex_sandbox and codex_approval go together");
+
+        if (local && !string.Equals(request.Runner, _daemon.DaemonName, StringComparison.Ordinal)) throw Refused("runner_not_found");
+        int? account;
+        lock (_lock) account = _account;
+
+        var files = request.Attachments ?? [];
+        var remote = local ? null : await RemoteRunnerAsync(request.Runner, files.Length > 0, ct);
+        // A server without the feature drops the field and starts from HEAD, which is not what was asked for.
+        if (!string.IsNullOrEmpty(request.BaseRef) && (await _launch.GetLaunchFeaturesAsync(ct))?.Contains(ILaunchClient.BaseRefFeature) != true)
+            throw Refused("base_ref_unsupported");
+
+        var attachmentIds = files.Length > 0 ? await UploadAsync(files, account, ct) : null;
+        // The upload takes long enough for the target to be revoked or downgraded under it.
+        if (!local && files.Length > 0) remote = await RemoteRunnerAsync(request.Runner, needsAttachments: true, ct);
+        var launch = new LaunchRequest(
+            request.Runner, request.Repository, request.Vendor, request.Prompt, request.Model ?? "", request.Effort,
+            HostedHarnessCatalog.PermissionModeFor(
+                request.Vendor, string.IsNullOrWhiteSpace(request.PermissionMode) ? HostedHarnessCatalog.DefaultPermissionMode : request.PermissionMode),
+            attachmentIds,
+            request.CodexSandbox is { } sandbox ? HostedHarnessCatalog.CodexPostureFor(request.Vendor, sandbox, request.CodexApproval!) : null,
+            BaseRef: request.BaseRef, AccountId: request.AccountId, Visibility: request.Visibility);
+
+        // The checks and the upload were the last account's; the next one must prepare again.
+        lock (_lock)
+            if (_account != account) throw Refused("account_changed");
+        var outcome = await _launch.StartAsync(launch, ct);
+        if (!outcome.Started)
+            throw outcome.Unauthorized ? Refused("not_signed_in")
+                : outcome.Unconfirmed ? Refused("unconfirmed", outcome.Error)
+                : Refused(LaunchFailureReasons.Code(outcome.Error ?? ""), outcome.Error is { } error ? LaunchFailureReasons.WithoutHubLead(error) : null);
+        if (AgentIds.Normalize(outcome.AgentId) is not { } agentId)
+            throw new IdeRpcException(IdeErrorCodes.InternalError, "the server accepted the launch under no usable id");
+
+        var title = AgentRow.TitleFromPrompt(request.Prompt);
+        var standIn = StandIn(agentId, request, title, remote);
+        string? early = null;
+        // Shown under the lock a switch takes, so a switch either comes first and nothing shows, or after and takes it down.
+        lock (_lock) {
+            if (_account != account) return JsonSerializer.SerializeToNode(new StartAgentResult(agentId), IdeJsonContext.Default.StartAgentResult);
+            if (remote is { } daemon)
+                _directory.AddRemotePlaceholder(outcome.AgentId!, daemon.Name, daemon.OwnerUserId, request.Vendor, request.Repository, title, request.Model);
+            else
+                _directory.AddPlaceholder(agentId, request.Vendor, request.Repository, title, request.Model);
+            // The id is one the server just minted, so a failure already held for it is this launch's, however long the
+            // answer took.
+            if (_early.Remove(agentId, out var failure)) early = failure.Reason;
+            else {
+                foreach (var stale in _launched.Where(launch => _time.GetUtcNow().UtcDateTime - launch.Value.CreatedAt > FailureWatch).Select(launch => launch.Key).ToList())
+                    _launched.Remove(stale);
+                _launched[agentId] = standIn;
+            }
+        }
+
+        if (early is not null) Fail(agentId, early, standIn, account);
+
+        return JsonSerializer.SerializeToNode(new StartAgentResult(agentId), IdeJsonContext.Default.StartAgentResult);
+    }
+
+    /// <summary>What the launch's entry shows when it fails after the directory has let its stand-in go, built as the
+    /// directory builds one.</summary>
+    AgentRow StandIn(string agentId, StartAgentParams request, string? title, DaemonInfo? remote) {
+        var model = string.IsNullOrEmpty(request.Model) ? null : request.Model;
+        var createdAt = _time.GetUtcNow().UtcDateTime;
+        if (remote is { } daemon) {
+            var daemonKey = $"{daemon.OwnerUserId}/{daemon.Name}";
+            // The repository as the directory names it: a row already listed for the same checkout knows its remote.
+            var sibling = _directory.Rows.Items.FirstOrDefault(row => row is { Origin: AgentOrigin.Remote, IsPlaceholder: false }
+             && row.DaemonName == daemon.Name && row.OwnerUserId == daemon.OwnerUserId && row.RepoPath == request.Repository);
+            var repo = sibling is null
+                ? RepoIdentityResolver.ForRemote(null, null, request.Repository!, daemonKey)
+                : new RepoIdentity(sibling.RepoGroupKey, sibling.RepoGroupLabel);
+            return AgentRow.RemotePlaceholder(agentId, daemon.Name, request.Vendor!, request.Repository!, title, model, createdAt, repo, daemonKey);
+        }
+
+        return AgentRow.FromPending(
+            new PendingLaunchDto(agentId, request.Vendor!, request.Repository, title, createdAt, Stage: null),
+            _repoIdentity.ForLocalRoot(PlatformPaths.Normalize(_resolveMainRoot(request.Repository!)))) with { Model = model };
+    }
+
+    /// <summary>Ownership is checked here against the server's listing now, since the one <c>agents/prepare_start</c> read
+    /// may be stale.</summary>
+    /// <summary>The viewer's own remote daemons, less any named like this machine's: a launch names its daemon only by
+    /// name, so the server could start such a launch on either machine.</summary>
+    IEnumerable<DaemonInfo> AddressableRemote(IEnumerable<DaemonInfo> daemons, IReadOnlySet<string> viewers) =>
+        LaunchTargets.OwnRemote(daemons, owner => owner is not null && viewers.Contains(owner), _localMachineId, _daemon.DaemonName)
+            .Where(daemon => !string.Equals(daemon.Name, _daemon.DaemonName, StringComparison.Ordinal));
+
+    async Task<DaemonInfo> RemoteRunnerAsync(string runner, bool needsAttachments, CancellationToken ct) {
+        IReadOnlySet<string> viewers;
+        lock (_lock) viewers = _viewerIds;
+        var daemons = await _lane.GetConnectedDaemonsAsync(ct) ?? [];
+        var daemon = AddressableRemote(daemons, viewers)
+                .FirstOrDefault(daemon => daemon.Connected && string.Equals(daemon.Name, runner, StringComparison.Ordinal))
+            ?? throw Refused("runner_not_found");
+
+        return needsAttachments && !LaunchAttachments.IsCapable(daemon.Version) ? throw Refused("attachments_unsupported") : daemon;
+    }
+
+    async Task<IReadOnlyList<string>> UploadAsync(string[] paths, int? account, CancellationToken ct) {
+        if (paths.Length > InputWire.MaxAttachmentsPerPrompt) throw Refused("attachment_unreadable", $"only {InputWire.MaxAttachmentsPerPrompt} files per launch");
+
+        List<StagedAttachment> files = [];
+        foreach (var path in paths) {
+            byte[]? bytes;
+            try {
+                // Shared, since the file can be one an agent is writing.
+                await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                bytes = await AttachmentFiles.ReadCappedAsync(stream, ct);
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
+                throw Refused("attachment_unreadable", path);
+            }
+
+            if (bytes is null) throw Refused("attachment_unreadable", $"{path} is over {InputWire.MaxAttachmentBytes / (1024 * 1024)} MB");
+            files.Add(new StagedAttachment(Path.GetFileName(path), AttachmentFiles.ContentTypeFor(path), bytes));
+        }
+
+        // Checked last, after the reads, since the uploader sends under whichever account is signed in.
+        lock (_lock)
+            if (_account != account) throw Refused("account_changed");
+        var upload = await _uploader.UploadAsync(files, ct);
+        return upload.Kind switch {
+            UploadKind.Uploaded     => upload.Ids,
+            UploadKind.Unauthorized => throw Refused("not_signed_in"),
+            _                       => throw Refused("upload_failed", upload.Reason),
+        };
+    }
+
+    /// <summary>Another account must not read the last one's launches, their failures or their engine details.</summary>
+    void OnIdentity(SessionIdentity identity) {
+        lock (_lock) {
+            if (_account == identity.Account) return;
+
+            var switched = _account is not null;
+            _account = identity.Account;
+            if (!switched) return;
+
+            foreach (var agentId in _launched.Keys) _directory.RemovePlaceholder(agentId);
+            _launched.Clear();
+            _early.Clear();
+            _host.ForgetFailedLaunches();
+        }
+    }
+
+    void OnFailure(LaunchFailure failure) {
+        if (AgentIds.Normalize(failure.AgentId) is not { } agentId) return;
+
+        AgentRow? standIn;
+        int? account;
+
+        lock (_lock) {
+            if (_disposed) return;
+            account = _account;
+            if (!_launched.Remove(agentId, out standIn)) {
+                foreach (var stale in _early.Where(early => _time.GetUtcNow() - early.Value.At > EarlyFailureWindow).Select(early => early.Key).ToList())
+                    _early.Remove(stale);
+                _early[agentId] = (_time.GetUtcNow(), failure.Reason);
+                return;
+            }
+        }
+
+        Fail(agentId, failure.Reason, standIn, account);
+    }
+
+    /// <summary>The failed entry takes the stand-in's place before the stand-in goes, so it keeps what the stand-in showed.
+    /// Details follow when the server has them.</summary>
+    void Fail(string agentId, string reason, AgentRow standIn, int? account) {
+        reason = LaunchFailureReasons.WithoutHubLead(reason);
+        var failure = new AgentLaunchFailure(LaunchFailureReasons.Code(reason), reason, Details: null);
+        // Taken down either way: the server mints each launch its own id, so no other account's stand-in has it.
+        var stored = FailFor(account, agentId, failure, standIn);
+        _directory.RemovePlaceholder(agentId);
+        if (stored) DetailsRead = AddDetailsAsync(agentId, failure, standIn, account);
+    }
+
+    /// <summary>Stored under the lock an account switch takes, so a switch either comes first and refuses it or comes
+    /// after and forgets it.</summary>
+    bool FailFor(int? account, string agentId, AgentLaunchFailure failure, AgentRow standIn) {
+        lock (_lock) {
+            if (_disposed || _account != account) return false;
+
+            _host.FailLaunch(agentId, failure, standIn);
+            return true;
+        }
+    }
+
+    async Task AddDetailsAsync(string agentId, AgentLaunchFailure failure, AgentRow standIn, int? account) {
+        CancellationToken ct;
+        lock (_lock) {
+            if (_disposed) return;
+            ct = _shutdown.Token;
+        }
+
+        try {
+            if (await _lane.GetLaunchFailureDetailsAsync(agentId, ct) is { Length: > 0 } details)
+                FailFor(account, agentId, failure with { Details = details }, standIn);
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+            // Shutting down; the failure already shows without its details.
+        }
+    }
+
+    void RequireInitialized() {
+        if (!_host.IsInitialized) throw new IdeRpcException(IdeErrorCodes.NotInitialized, "not_initialized");
+    }
+
+    static IdeRpcException Refused(string code, string? reason = null) =>
+        new(IdeErrorCodes.StartRefused, "start_refused",
+            JsonSerializer.SerializeToNode(new StartRefusal(code, reason), IdeJsonContext.Default.StartRefusal));
+
+    /// <summary>The vendors a runner hosts, each with the runner's own model list where it advertises one.</summary>
+    static StartVendor[] Vendors(string[]? supported, IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>? catalog) =>
+        [.. HostedHarnessCatalog.Build(supported).Where(option => option.Available).Select(option => {
+            var models = catalog?.GetValueOrDefault(option.Vendor) ?? HostedHarnessCatalog.ModelChoicesFor(option.Vendor);
+            return new StartVendor(
+                option.Vendor, option.Label, option.TransportFamily,
+                [.. models.Select(model => new StartModel(model.Slug, model.Label, [.. HostedHarnessCatalog.EffortsFor(models, model.Slug)]))],
+                [.. HostedHarnessCatalog.EffortLadder],
+                HostedHarnessCatalog.SupportsPermissionMode(option.Vendor) ? Choices(HostedHarnessCatalog.PermissionModes) : null,
+                HostedHarnessCatalog.SupportsCodexPosture(option.Vendor) ? Choices(HostedHarnessCatalog.CodexSandboxes) : null,
+                HostedHarnessCatalog.SupportsCodexPosture(option.Vendor) ? Choices(HostedHarnessCatalog.CodexApprovals) : null);
+        })];
+
+    static StartChoice[] Choices(IReadOnlyList<PermissionModeChoice> choices) =>
+        [.. choices.Select(choice => new StartChoice(choice.Token, choice.Label))];
+
+    static StartAccount[]? Accounts(IReadOnlyList<DaemonAccountsDto>? listed, string daemonName, bool supported) =>
+        !supported || listed?.FirstOrDefault(row => string.Equals(row.DaemonName, daemonName, StringComparison.Ordinal)) is not { } row
+            ? null
+            : [.. (row.Accounts ?? []).Select(account => new StartAccount(account.Id, account.Vendor, account.Label, account.Email))];
+}

@@ -1,5 +1,3 @@
-using Capacitor.App.ViewModels;
-
 namespace Capacitor.App.Services;
 
 /// Stands in for <see cref="ServerAttachmentUploader"/> when the app has no server profile.

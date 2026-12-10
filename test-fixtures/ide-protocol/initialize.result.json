@@ -8,7 +8,8 @@
       "sessions/1",
       "context/1",
       "agents/1",
-      "interrupts/1"
+      "interrupts/1",
+      "start/1"
     ],
     "scope": "mine"
   }

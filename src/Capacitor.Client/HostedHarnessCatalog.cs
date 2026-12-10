@@ -1,7 +1,9 @@
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Claude;
+using Capacitor.Cli.Core.Harness.Codex;
 
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 public sealed record HarnessOption(string Vendor, string Label, string TransportFamily, bool Available);
 
@@ -152,6 +154,10 @@ public static class HostedHarnessCatalog {
         new(ClaudePermissionModes.BypassPermissions, "Bypass permissions"),
     ];
 
+    /// What a launch that names no mode sends. An absent flag lets the user's own Claude <c>permissions.defaultMode</c>
+    /// decide, and that can be <c>auto</c>.
+    public const string DefaultPermissionMode = ClaudePermissionModes.Manual;
+
     public static string PermissionModeLabelFor(string token) => LabelIn(PermissionModes, token);
 
     /// The daemon rejects a mode for any other vendor, so the chip is withheld rather than sent
@@ -192,6 +198,23 @@ public static class HostedHarnessCatalog {
     /// The daemon rejects a posture for any other vendor.
     public static bool SupportsCodexPosture(string vendor) =>
         string.Equals(vendor, "codex", StringComparison.OrdinalIgnoreCase);
+
+    /// Null for any vendor that takes no mode. Manual is sent like any other mode: an absent flag
+    /// lets the user's own Claude <c>permissions.defaultMode</c> decide, and that can be <c>auto</c>.
+    public static string? PermissionModeFor(string vendor, string mode) =>
+        SupportsPermissionMode(vendor) ? mode : null;
+
+    /// Null for any vendor but codex, and for the daemon's own default pair, so an untouched
+    /// launcher sends no posture and a daemon without posture support still accepts the launch.
+    /// Both halves go together once either differs — the daemon rejects a partial posture.
+    public static CodexLaunchPosture? CodexPostureFor(string vendor, string sandbox, string approval) =>
+        !SupportsCodexPosture(vendor) ? null
+      : string.Equals(approval, CodexAutoApproval, StringComparison.Ordinal)
+            ? new CodexLaunchPosture(sandbox, DefaultCodexApproval, CodexApprovalsReviewers.AutoReview)
+      : string.Equals(sandbox, DefaultCodexSandbox, StringComparison.Ordinal)
+     && string.Equals(approval, DefaultCodexApproval, StringComparison.Ordinal)
+            ? null
+            : new CodexLaunchPosture(sandbox, approval);
 
     // Monograms and palette keys for vendor identity; status and selection colors stay off identity.
     static readonly Dictionary<string, (string Glyph, string BrushKey)> VendorTiles = new(StringComparer.OrdinalIgnoreCase) {

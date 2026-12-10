@@ -164,6 +164,12 @@ public class LaunchRequestTests {
     }
 
     [Test]
+    public async Task A_chosen_visibility_is_sent_and_an_unchosen_one_stays_null() {
+        await Assert.That(Payload(new LaunchRequest("kcap-dev", "/repo", "claude", "go", Visibility: "org")).GetProperty("visibility").GetString()).IsEqualTo("org");
+        await Assert.That(Payload(new LaunchRequest("kcap-dev", "/repo", "claude", "go", Visibility: " ")).GetProperty("visibility").ValueKind).IsEqualTo(JsonValueKind.Null);
+    }
+
+    [Test]
     public async Task A_resume_carries_its_block_snake_case() {
         var json = Payload(new LaunchRequest("kcap-dev", "/repo", "claude", "go", Resume: new ResumeLaunchPayload("s-1", "/repo")));
 

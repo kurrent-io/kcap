@@ -1,6 +1,6 @@
 using System.Globalization;
 
-namespace Capacitor.App.ViewModels;
+namespace Capacitor.Client;
 
 /// Identity is the Id, minted at staging: two pastes of the same bytes are two chips, and a send
 /// clears the chips it sent, not every chip that looks like them. The send keeps this object, so a
@@ -17,7 +17,7 @@ public sealed class StagedAttachment(string fileName, string contentType, ReadOn
         _ => string.Create(CultureInfo.InvariantCulture, $"{Bytes.Length / (1024.0 * 1024.0):0.#} MB"),
     };
 
-    internal StagedAttachment Renamed(string fileName) => new(fileName, ContentType, Bytes, Id);
+    public StagedAttachment Renamed(string fileName) => new(fileName, ContentType, Bytes, Id);
 
     StagedAttachment(string fileName, string contentType, ReadOnlyMemory<byte> bytes, Guid id) : this(fileName, contentType, bytes) => Id = id;
 }

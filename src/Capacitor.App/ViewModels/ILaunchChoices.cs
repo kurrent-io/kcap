@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Reactive;
-using Capacitor.App.Services;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;

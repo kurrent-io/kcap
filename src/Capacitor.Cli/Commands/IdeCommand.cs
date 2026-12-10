@@ -19,8 +19,8 @@ namespace Capacitor.Cli.Commands;
 
 /// <summary>
 /// Serves the session services, and a session's work item and plan, to one client over stdin and stdout until the client
-/// closes stdin. It reads the local daemon and the server, and changes them only to answer an agent's permission request or
-/// question: a daemon that is not running is reported, never started.
+/// closes stdin. It reads the local daemon and the server, and changes them only to start an agent or to answer an agent's
+/// permission request or question: a daemon that is not running is reported, never started.
 /// </summary>
 public sealed class IdeCommand(
         DaemonStore daemons, ProfileContext profiles, ICredentialSource credentials, ICapacitorHttpClient http,
@@ -44,7 +44,9 @@ public sealed class IdeCommand(
         using var loop = new IdeRpcLoop(reader, writer);
 
         var daemon = DaemonClientService.CreateResolved(daemons, profiles.Resolution, time, (_, _) => Refused);
-        var lane = new ServerConnectionService(profiles, credentials, time, localRoot);
+        var lane = new ServerConnectionService(profiles, credentials, time, localRoot) {
+            LaunchFailureDetailsFetch = ServerLaunchFailureHttp.Details(http, profiles),
+        };
         var sessions = new ServerSessionsService(
             lane, ServerSessionsService.HttpFetch(http, profiles), ServerSessionsService.HttpOwners(http, profiles), time,
             onUnauthorized: lane.ParkSignedOut);
@@ -78,10 +80,14 @@ public sealed class IdeCommand(
             directory.SessionAgents.CombineLatest(host.WatchedAgents, Watched), access.Acquire, TaskPoolScheduler.Default);
         using var showing = host.WatchedAgents.Subscribe(agents => shown.OnNext(agents.Count > 0));
         var context = new ContextHost(workContext, plans, lane.Status, profiles.Resolution.ServerUrl, time, host.Outbox, () => host.IsInitialized);
+        var launches = new LaunchHost(
+            host, daemon, lane, lane, new ServerAttachmentUploader(http, profiles), directory, sessions,
+            new RepoPathStore(config, time).GetSortedPathsAsync, GitRepository.ResolveMainRepoRoot, repoIdentity, machineId, time);
 
         try {
             host.Attach(loop);
             context.Attach(loop);
+            launches.Attach(loop);
             daemon.Start();
             lane.Start();
 
@@ -89,6 +95,7 @@ public sealed class IdeCommand(
         } finally {
             await shutdown.CancelAsync();
             await CloseSteps.RunAsync([
+                ("launches", () => Close(launches)),
                 ("work context", () => Close(context)),
                 ("host", () => Close(host)),
                 ("session joins", () => Close(joins)),

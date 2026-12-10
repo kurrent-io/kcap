@@ -16,8 +16,6 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Commands;
-using Capacitor.Cli.Core.Harness.Claude;
-using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Remote.Models;
 using DynamicData;
@@ -58,8 +56,6 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// A repository with no remembered choice falls back to this — never to whatever vendor was
     /// selected for a DIFFERENT repository, which would leak a preference across repositories.
     public const string DefaultVendor = "claude";
-
-    public const string DefaultPermissionMode = ClaudePermissionModes.Manual;
 
     /// Reserved key for the not-yet-in-a-repository target. It is a normal AppState.HarnessByRepo
     /// key, so it round-trips and keeps its own remembered harness like any real repo path —
@@ -270,7 +266,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     public string SelectedPermissionMode {
         get;
         set => this.RaiseAndSetIfChanged(ref field, value);
-    } = DefaultPermissionMode;
+    } = HostedHarnessCatalog.DefaultPermissionMode;
 
     /// Kept across vendor changes; CodexPostureFor decides whether it rides a given launch.
     public string SelectedCodexSandbox {
@@ -1694,7 +1690,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
 
     static string KnownPermissionMode(string? token) =>
         HostedHarnessCatalog.PermissionModes.Any(m => string.Equals(m.Token, token, StringComparison.Ordinal))
-            ? token! : DefaultPermissionMode;
+            ? token! : HostedHarnessCatalog.DefaultPermissionMode;
 
     /// Points the launcher at the repository of the session the user had open. A row on a machine
     /// the viewer cannot launch on, or a server row whose path is not on this machine, changes nothing.
@@ -1823,26 +1819,10 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         var agentPaths = AgentRepoPaths();
         var selected = SelectedRepoPath;
 
-        var paths = await Task.Run(() => {
-            var seen = new HashSet<string>(PathComparer);
-            var found = new List<string>();
-            void Add(string? path) {
-                if (string.IsNullOrEmpty(path)) return;
-                var normalized = PlatformPaths.Normalize(path);
-                if (seen.Add(normalized) && Directory.Exists(normalized)) found.Add(normalized);
-            }
-
-            foreach (var key in byRepo?.Keys ?? [])
-                Add(key);
-            // An agent's RepoPath can be a worktree checkout (review flows launch into the
-            // requester's worktree) — the menu offers the repository, never the checkout.
-            foreach (var path in agentPaths)
-                Add(GitRepository.ResolveMainRepoRoot(path));
-            foreach (var repo in known)
-                Add(repo);
-            Add(selected);
-            return found;
-        });
+        // An agent's RepoPath can be a worktree checkout (review flows launch into the requester's worktree): the menu
+        // offers the repository, never the checkout.
+        var paths = await LaunchTargets.ExistingRepositoriesAsync(
+            (byRepo?.Keys ?? []).Concat(agentPaths.Select(GitRepository.ResolveMainRepoRoot)).Concat(known).Append(selected));
 
         return (byRepo, paths);
     }
@@ -1944,9 +1924,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// A daemon with the local machine id and the local daemon's own name is this same daemon's
     /// registry entry, not a distinct remote target. Without a machine id a name collision is never
     /// a twin, as in LocalDaemonTwin.
-    bool IsLocalTwin(DaemonInfo d) =>
-        _localMachineId?.Invoke() is { } machine && d.MachineId == machine
-        && string.Equals(d.Name, _daemon.DaemonName, StringComparison.Ordinal);
+    bool IsLocalTwin(DaemonInfo d) => LaunchTargets.IsLocalTwin(d, _localMachineId?.Invoke(), _daemon.DaemonName);
 
     /// The one ownership filter: every remote daemon this ViewModel ever offers or resolves by
     /// name goes through this, so "the viewer's own daemons" has exactly one definition. Also
@@ -1957,7 +1935,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         _lastViewerId = viewer;
         _viewerIds.OnNext((true, viewer));
         if (viewer is null) return [];
-        return all.Where(d => d.OwnerUserId == viewer && !IsLocalTwin(d)).ToList();
+        return LaunchTargets.OwnRemote(all, owner => owner == viewer, _localMachineId?.Invoke(), _daemon.DaemonName);
     }
 
     async Task<IReadOnlyList<DaemonInfo>> OwnRemoteDaemonsAsync() => await OwnDaemonsAsync(await _daemons.FirstAsync());
@@ -1969,46 +1947,22 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// trusting a filter that only ran once, at selection time. A null viewerId (never resolved,
     /// or resolved to signed-out) means no remote daemon is ever treated as owned.
     static MachineOption? FindMachine(IReadOnlyList<DaemonInfo> daemons, string name, string? viewerId) =>
-        FindDaemon(daemons, name, viewerId) is { } d
+        LaunchTargets.OwnEntry(daemons, name, viewerId is null ? null : owner => owner == viewerId) is { } d
             ? new MachineOption(d.Name, false, d.Connected, d.Platform, d.RepoPaths ?? [], d.SupportedVendors, true, d.Version,
                 VendorModelMaps.FromRegistry(d.VendorModels), VendorModelMaps.FromRegistry(d.VendorModelsByAccount))
             : null;
 
-    static DaemonInfo? FindDaemon(IReadOnlyList<DaemonInfo> daemons, string name, string? viewerId) {
-        if (viewerId is null) return null;
-        foreach (var d in daemons) {
-            if (string.Equals(d.Name, name, StringComparison.Ordinal) && d.OwnerUserId == viewerId)
-                return d;
-        }
-        return null;
-    }
-
     /// Unknown until this connection's listing has answered for the daemon: a listing that answered
-    /// without it is still Unknown, never Unsupported. The local daemon is its twin row whatever owner
-    /// that row carries, since the viewer's listing includes a daemon still registered under a
-    /// claimed legacy id. Without a twin (a daemon that predates machine ids lists none) it is
-    /// matched by name and owner, or, on a server without sign-in, as the one row carrying its name.
+    /// without it is still Unknown, never Unsupported.
     AccountSupport SupportFor(DaemonListing listing, string machine, string? viewerId, bool remote) {
         if (listing.Daemons is not { } daemons) return AccountSupport.Unknown;
 
-        var daemon = remote ? FindDaemon(daemons, machine, viewerId)
-            : OnlyRow(daemons, IsLocalTwin) ?? (viewerId is null
-                ? OnlyRow(daemons, d => string.Equals(d.Name, machine, StringComparison.Ordinal))
-                : FindDaemon(daemons, machine, viewerId));
+        Func<string?, bool>? isViewer = viewerId is null ? null : owner => owner == viewerId;
+        var daemon = remote ? LaunchTargets.OwnEntry(daemons, machine, isViewer)
+            : LaunchTargets.LocalEntry(daemons, _localMachineId?.Invoke(), machine, isViewer);
         return daemon is null ? AccountSupport.Unknown
             : daemon.SupportsAccountLaunches ? AccountSupport.Supported
             : AccountSupport.Unsupported;
-    }
-
-    /// Two matching rows cannot be told apart, so they match nothing.
-    static DaemonInfo? OnlyRow(IReadOnlyList<DaemonInfo> daemons, Func<DaemonInfo, bool> matches) {
-        DaemonInfo? match = null;
-        foreach (var d in daemons) {
-            if (!matches(d)) continue;
-            if (match is not null) return null;
-            match = d;
-        }
-        return match;
     }
 
     /// A remote launch is Ready only with the app's OWN server lane connected AND the selected
@@ -2257,8 +2211,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         }
         var draft = new LaunchDraft(
             SelectedMachine, RemoteMachineSelected, SelectedRepoPath, SelectedVendor, GoalToSend(), _goalEdits,
-            SelectedModel, SelectedEffort, PermissionModeFor(SelectedVendor, SelectedPermissionMode),
-            CodexPostureFor(SelectedVendor, SelectedCodexSandbox, SelectedCodexApproval),
+            SelectedModel, SelectedEffort, HostedHarnessCatalog.PermissionModeFor(SelectedVendor, SelectedPermissionMode),
+            HostedHarnessCatalog.CodexPostureFor(SelectedVendor, SelectedCodexSandbox, SelectedCodexApproval),
             Tray.Snapshot(), Tray.Generation, SelectedBaseRef,
             _accountChooser.State == AccountSelectionState.ExplicitValid ? _accountChooser.SelectedAccountId : null,
             ComposerGoal: Goal, Picked: picked);
@@ -2284,7 +2238,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             IReadOnlySet<string>? features;
             try { features = await _launch.GetLaunchFeaturesAsync(_shutdown); }
             catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { return; }
-            if (features is null || !features.Contains(BaseRefLaunchFeature)) {
+            if (features is null || !features.Contains(ILaunchClient.BaseRefFeature)) {
                 StartError = features is null ? BaseRefSupportUnknown : BaseRefUnsupportedByServer;
                 return;
             }
@@ -2473,7 +2427,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         if (baseRef is null) return;
         var remote = lane == AgentOrigin.Remote;
         if (failure is null) _ = RememberBaseRefAsync(machine, remote, repoPath, baseRef);
-        else if (IsMissingBaseRef(failure)) _ = ForgetBaseRefAsync(machine, remote, repoPath, baseRef);
+        else if (LaunchFailureReasons.IsMissingBaseRef(failure)) _ = ForgetBaseRefAsync(machine, remote, repoPath, baseRef);
     }
 
     void ForgetLaunch(string agentId) {
@@ -2639,10 +2593,10 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         "Couldn't start the session because kcap's terminal component couldn't load. Update or reinstall kcap on the machine running the agent, then try again.";
     internal static string FriendlyLaunchFailure(string? reason, string fallback = GenericLaunchFailure, string? machine = null) {
         if (string.IsNullOrWhiteSpace(reason)) return fallback;
-        reason = WithoutHubLead(reason);
-        if (DaemonFull().Match(reason) is { Success: true } full)
+        reason = LaunchFailureReasons.WithoutHubLead(reason);
+        if (LaunchFailureReasons.DaemonFull().Match(reason) is { Success: true } full)
             return $"{full.Groups["name"].Value} is already running {full.Groups["used"].Value} of {full.Groups["max"].Value} agents. {AtCapacityAdvice}";
-        if (DaemonAtCapacity().Match(reason) is { Success: true } capacity)
+        if (LaunchFailureReasons.DaemonAtCapacity().Match(reason) is { Success: true } capacity)
             return $"Daemon '{capacity.Groups["name"].Value}' is at capacity. {AtCapacityAdvice}";
         if (reason.StartsWith("At max capacity (", StringComparison.Ordinal))
             return $"The machine is at capacity. {AtCapacityAdvice}";
@@ -2664,7 +2618,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             return "The selected coding tool isn’t available on that machine. Choose another tool or install it there, then try again.";
         if (reason.StartsWith(AccountResolution.Unavailable + ":", StringComparison.Ordinal))
             return "The selected coding account isn’t available on that machine. Choose the default account or pick another.";
-        if (MissingRemoteRef(reason) is { } missing && IsSingleLineRef(missing))
+        if (LaunchFailureReasons.MissingRemoteRef(reason) is { } missing && IsSingleLineRef(missing))
             return $"There's no branch, tag or commit “{missing}” on that machine or its origin. Choose another starting point or push the ref to origin.";
         if (reason.StartsWith("invalid_base_ref:", StringComparison.Ordinal)
          || reason.StartsWith("base_ref_invalid:", StringComparison.Ordinal)) {
@@ -2703,32 +2657,11 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         return "That machine's consent policy denied the launch. Ask its owner to review the launch rules with kcap consent.";
     }
 
-    /// The launch feature a server lists once it forwards a base ref to the daemon.
-    internal const string BaseRefLaunchFeature = "base-ref/1";
-
     internal const string BaseRefSupportUnknown =
         "Couldn't check whether the server can start a session from a chosen branch. Try again.";
 
     internal const string BaseRefUnsupportedByServer =
         "This server can't start a session from a chosen branch yet. Start from the current HEAD instead.";
-
-    /// A launch that failed because its base ref resolves nowhere, so the ref is not worth offering again.
-    internal static bool IsMissingBaseRef(string reason) =>
-        reason.StartsWith("invalid_base_ref:", StringComparison.Ordinal) || MissingRemoteRef(reason) is not null;
-
-    /// The ref named by a fetch origin could not serve: a branch it lacks, or a sha it will not hand out.
-    static string? MissingRemoteRef(string reason) {
-        if (!reason.StartsWith("git fetch ", StringComparison.Ordinal)) return null;
-
-        const string notFound = "couldn't find remote ref ";
-        var at = reason.IndexOf(notFound, StringComparison.OrdinalIgnoreCase);
-        if (at >= 0) return reason[(at + notFound.Length)..].Split('\n', 2)[0].Trim();
-
-        if (!reason.Contains("not our ref", StringComparison.Ordinal)) return null;
-        // "git fetch origin <ref>:<fetched-ref> failed: …" — the ref is the refspec's source.
-        var refspec = reason.Split(' ').FirstOrDefault(word => word.Contains(':') && !word.EndsWith(':'));
-        return refspec?.Split(':')[0];
-    }
 
     internal const string AtCapacityAdvice = "Stop one, or wait for one to finish, to start another.";
 
@@ -2736,25 +2669,10 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     internal static bool IsAtCapacityNotice(string? text) =>
         text?.Contains(AtCapacityAdvice, StringComparison.Ordinal) == true;
 
-    /// SignalR prefixes a hub's refusal with transport wording the user has no use for.
-    static string WithoutHubLead(string reason) {
-        const string lead = "HubException: ";
-        var at = reason.IndexOf(lead, StringComparison.Ordinal);
-        return at >= 0 && reason.StartsWith("An unexpected error occurred invoking '", StringComparison.Ordinal)
-            ? reason[(at + lead.Length)..]
-            : reason;
-    }
-
     internal const string FolderDeniedLead = "The kcap daemon isn't allowed to read ";
 
     [GeneratedRegex(@"^Access to the path '(?<path>[^\p{C}]+)' is denied\.?\z")]
     private static partial Regex FolderDenied();
-
-    [GeneratedRegex(@"^Daemon '(?<name>[^'\p{C}]+)' is full \((?<used>\d+) of (?<max>\d+) in use\)")]
-    private static partial Regex DaemonFull();
-
-    [GeneratedRegex(@"^Daemon '(?<name>[^'\p{C}\r\n]+)' is at capacity\.\z")]
-    private static partial Regex DaemonAtCapacity();
 
     /// The snapshot commit reports "nothing to commit" on stdout. A daemon that only forwarded
     /// stderr leaves this as a bare command, sometimes with that stdout appended.
@@ -2766,23 +2684,6 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             || detail.Contains("nothing to commit", StringComparison.Ordinal)
             || detail.Contains("nothing added to commit", StringComparison.Ordinal);
     }
-
-    /// Null for any vendor that takes no mode. Manual is sent like any other mode: an absent flag
-    /// lets the user's own Claude <c>permissions.defaultMode</c> decide, and that can be <c>auto</c>.
-    internal static string? PermissionModeFor(string vendor, string mode) =>
-        HostedHarnessCatalog.SupportsPermissionMode(vendor) ? mode : null;
-
-    /// Null for any vendor but codex, and for the daemon's own default pair, so an untouched
-    /// launcher sends no posture and a daemon without posture support still accepts the launch.
-    /// Both halves go together once either differs — the daemon rejects a partial posture.
-    internal static CodexLaunchPosture? CodexPostureFor(string vendor, string sandbox, string approval) =>
-        !HostedHarnessCatalog.SupportsCodexPosture(vendor) ? null
-      : string.Equals(approval, HostedHarnessCatalog.CodexAutoApproval, StringComparison.Ordinal)
-            ? new CodexLaunchPosture(sandbox, HostedHarnessCatalog.DefaultCodexApproval, CodexApprovalsReviewers.AutoReview)
-      : string.Equals(sandbox, HostedHarnessCatalog.DefaultCodexSandbox, StringComparison.Ordinal)
-     && string.Equals(approval, HostedHarnessCatalog.DefaultCodexApproval, StringComparison.Ordinal)
-            ? null
-            : new CodexLaunchPosture(sandbox, approval);
 
     /// An id that matches nothing degrades gracefully in the workspace ("session not found" with
     /// retry), which beats a red error under a live card.

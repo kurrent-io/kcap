@@ -1,14 +1,14 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text.Json;
-using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Recording;
+using Capacitor.Models.Transcripts;
 
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 /// Uploads staged chips to the server's temp attachment store and hands back their ids. Every
 /// failure is a value; nothing throws past cancellation.
