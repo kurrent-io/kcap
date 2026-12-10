@@ -432,6 +432,8 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
         // kcap's Pi bridge starts kcap-review from the user's install, unbound, with this process's env.
         if (ctx is { IsReview: true, IsReviewFlow: false, Review: { } review })
             psi.Environment[ReviewLaunchBuilder.BoundPrEnvVar] = ReviewLaunchBuilder.BoundPr(review.Owner, review.Repo, review.PrNumber);
+        else
+            psi.Environment.Remove(ReviewLaunchBuilder.BoundPrEnvVar);
 
         psi.Environment[HostedAgent.AgentIdVar] = ctx.AgentId;
         HostedLaunchMarkers.Apply(psi.Environment, ctx);

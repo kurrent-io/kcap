@@ -18,6 +18,7 @@ using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalEdition;
 using Microsoft.Extensions.DependencyInjection;
 using ReviewCommand = Capacitor.Cli.Commands.ReviewCommand;
+using ReviewLaunchBuilder = Capacitor.Cli.Core.Commands.ReviewLaunchBuilder;
 using WatchCommand = Capacitor.Cli.Commands.WatchCommand;
 using Capacitor.Cli.Recording.PrDetection;
 using Capacitor.Cli.Recording;
@@ -622,7 +623,7 @@ switch (command) {
                     return await Run<McpReviewServer>().RunAsync(mcpOwner, mcpRepo, mcpPrNum);
                 }
 
-                if (Capacitor.Cli.Core.Commands.ReviewLaunchBuilder.TryParseBoundPr(Environment.GetEnvironmentVariable(Capacitor.Cli.Core.Commands.ReviewLaunchBuilder.BoundPrEnvVar),
+                if (ReviewLaunchBuilder.TryParseBoundPr(Environment.GetEnvironmentVariable(ReviewLaunchBuilder.BoundPrEnvVar),
                         out var boundOwner, out var boundRepo, out var boundPr))
                     return await Run<McpReviewServer>().RunAsync(boundOwner, boundRepo, boundPr);
 
