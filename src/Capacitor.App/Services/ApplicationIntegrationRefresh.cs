@@ -41,7 +41,7 @@ internal sealed class ApplicationIntegrationRefresh(ConfigRoot config, IProcessR
                 throw new IOException(result.TimedOut ? "The integration refresh timed out." : result.Stderr.Trim());
             // The refresh's app-migration stdout is the notices it wrote for the app to show: today the one
             // naming Codex hooks it left untrusted, which Codex then refuses to run.
-            return result.StdOut.Trim() is { Length: > 0 } notices ? notices : null;
+            return result.Stdout.Trim() is { Length: > 0 } notices ? notices : null;
         } catch (Exception ex) when (ex is not OperationCanceledException) {
             Console.Error.WriteLine($"kcap: integration refresh failed: {ex}");
             return "Some agent integrations could not be refreshed. kcap will retry the next time it opens.";
