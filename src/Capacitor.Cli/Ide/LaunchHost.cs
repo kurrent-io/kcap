@@ -142,6 +142,8 @@ internal sealed class LaunchHost : IDisposable {
         if (!string.IsNullOrEmpty(request.BaseRef) && (await _launch.GetLaunchFeaturesAsync(ct))?.Contains(ILaunchClient.BaseRefFeature) != true)
             throw Refused("base_ref_unsupported");
 
+        lock (_lock)
+            if (_account != account) throw Refused("account_changed");
         var attachmentIds = files.Length > 0 ? await UploadAsync(files, ct) : null;
         // The upload takes long enough for the target to be revoked or downgraded under it.
         if (!local && files.Length > 0) remote = await RemoteRunnerAsync(request.Runner, needsAttachments: true, ct);
@@ -296,9 +298,10 @@ internal sealed class LaunchHost : IDisposable {
     void Fail(string agentId, string reason, AgentRow standIn, int? account) {
         reason = LaunchFailureReasons.WithoutHubLead(reason);
         var failure = new AgentLaunchFailure(LaunchFailureReasons.Code(reason), reason, Details: null);
-        if (!FailFor(account, agentId, failure, standIn)) return;
+        // Taken down either way: the server mints each launch its own id, so no other account's stand-in has it.
+        var stored = FailFor(account, agentId, failure, standIn);
         _directory.RemovePlaceholder(agentId);
-        DetailsRead = AddDetailsAsync(agentId, failure, standIn, account);
+        if (stored) DetailsRead = AddDetailsAsync(agentId, failure, standIn, account);
     }
 
     /// <summary>Stored under the lock an account switch takes, so a switch either comes first and refuses it or comes

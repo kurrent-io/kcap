@@ -607,6 +607,27 @@ public partial class IdeHostTests {
     }
 
     [Test]
+    public async Task An_account_switch_before_the_upload_refuses_the_start_and_uploads_nothing() {
+        using var dir = new TempDir();
+        var file = Path.Combine(dir.Path, "notes.md");
+        await File.WriteAllTextAsync(file, "# notes");
+        using var host = new Host();
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { Viewer });
+        host.Lane.DaemonsHandler = () => {
+            host.Sessions.IdentitySubject.OnNext(new(1, 2, true));
+            return Task.FromResult<IReadOnlyList<DaemonInfo>?>([Daemon("box", Viewer)]);
+        };
+        await host.InitializeAsync();
+        var parameters = Start("box", "/w/app", local: false);
+        parameters["attachments"] = new JsonArray(file);
+
+        var refusal = await RefusedAsync(await host.CallAsync("agents/start", parameters));
+
+        await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo("account_changed");
+        await Assert.That(host.Uploader.Uploads).IsEmpty();
+    }
+
+    [Test]
     public async Task A_start_without_a_runner_repository_or_vendor_is_invalid() {
         using var host = new Host();
         await host.InitializeAsync();
