@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Reactive.Linq;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
@@ -8,36 +7,28 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.ViewModels;
+using Lucide.Avalonia;
 
 namespace Capacitor.App.Views;
 
 public partial class MainWindow {
-    internal const string CommandPaletteResource = "KcapDesktopCommandPalette";
     static KeyModifiers CommandModifier => ShortcutLabels.UsesCommandKey ? KeyModifiers.Meta : KeyModifiers.Control;
     internal static KeyGesture CommandPaletteShortcut { get; } = new(Key.P, CommandModifier | KeyModifiers.Shift);
 
     CommandPalette? _commandPalette;
     MainWindowViewModel? _commandPaletteOwner;
     Control? _focusBeforeCommandPalette;
-    bool _commandPaletteEnabled;
 
-    internal bool CanOpenCommandPalette => _commandPaletteEnabled && Onboarding is null && DataContext is MainWindowViewModel;
+    // Setup covers the window until it hands over.
+    internal bool CanOpenCommandPalette => Onboarding is null && DataContext is MainWindowViewModel;
     internal event EventHandler? CommandPaletteAvailabilityChanged;
 
     void BindCommandPalette() {
-        var flag = this.GetResourceObservable(CommandPaletteResource).Select(value => value is true).DistinctUntilChanged()
-            .Subscribe(enabled => {
-                _commandPaletteEnabled = enabled;
-                UpdateCommandPaletteAvailability();
-            });
         DataContextChanged += (_, _) => {
             CloseCommandPalette();
             UpdateCommandPaletteAvailability();
         };
-        Closed += (_, _) => {
-            flag.Dispose();
-            CloseCommandPalette();
-        };
+        Closed += (_, _) => CloseCommandPalette();
 
         AddHandler(KeyDownEvent, OnCommandPaletteKeyDown, RoutingStrategies.Tunnel);
         AddHandler(GettingFocusEvent, (_, e) => {
@@ -73,7 +64,9 @@ public partial class MainWindow {
     internal void OpenCommandPalette() {
         if (!CanOpenCommandPalette || !IsVisible || _commandPalette is not null || ViewModel is not { } vm) return;
         _focusBeforeCommandPalette = FocusManager?.GetFocusedElement() as Control;
-        var palette = new CommandPalette(CommandPaletteEntries(vm)) { DataContext = null };
+        var session = vm.CurrentWorkspace?.TitleEditor.Title is { Length: > 0 } title
+            ? new Dictionary<string, string> { [SessionScope] = title } : null;
+        var palette = new CommandPalette(CommandPaletteEntries(vm), session) { DataContext = null };
         _commandPalette = palette;
         _commandPaletteOwner = vm;
         vm.PropertyChanged += OnCommandPaletteContextChanged;
@@ -103,47 +96,54 @@ public partial class MainWindow {
         if (!PaneCycle.Move(this, 1)) Focus();
     }
 
+    const string GeneralScope = "General";
+    const string SessionScope = "Session";
+    const string AppScope = "App";
+
     IEnumerable<CommandPaletteEntry> CommandPaletteEntries(MainWindowViewModel vm) {
-        yield return new("Navigation", "Search sessions", vm.OpenSearchCommand, ShortcutLabels.Search);
-        yield return new("Navigation", "New session", vm.NewSessionCommand, ShortcutLabels.NewSession);
+        var mac = ShortcutLabels.UsesCommandKey;
+        yield return new(GeneralScope, "Search sessions", LucideIconKind.Search, vm.OpenSearchCommand, ShortcutLabels.Search);
+        yield return new(GeneralScope, "New session", LucideIconKind.Plus, vm.NewSessionCommand, ShortcutLabels.NewSession);
         if (vm.Rail is { } rail) {
-            yield return new("Navigation", "Next session", rail.OpenNextSessionCommand, ShortcutLabels.UsesCommandKey ? "⌃PgDn" : "Ctrl+PgDn");
-            yield return new("Navigation", "Previous session", rail.OpenPreviousSessionCommand, ShortcutLabels.UsesCommandKey ? "⌃PgUp" : "Ctrl+PgUp");
+            yield return new(GeneralScope, "Next session", LucideIconKind.ArrowDown, rail.OpenNextSessionCommand, mac ? "⌃PgDn" : "Ctrl+PgDn");
+            yield return new(GeneralScope, "Previous session", LucideIconKind.ArrowUp, rail.OpenPreviousSessionCommand, mac ? "⌃PgUp" : "Ctrl+PgUp");
         }
-        yield return new("Navigation", "Back", vm.GoBackCommand, HistoryShortcuts.Back.ToString("p", null));
-        yield return new("Navigation", "Forward", vm.GoForwardCommand, HistoryShortcuts.Forward.ToString("p", null));
-        yield return new("Navigation", Panes.RailCollapsed ? "Show sidebar" : "Hide sidebar",
+        yield return new(GeneralScope, "Back", LucideIconKind.ArrowLeft, vm.GoBackCommand, mac ? "⌘[" : "Alt+Left");
+        yield return new(GeneralScope, "Forward", LucideIconKind.ArrowRight, vm.GoForwardCommand, mac ? "⌘]" : "Alt+Right");
+        var collapsed = Panes.RailCollapsed;
+        yield return new(GeneralScope, collapsed ? "Show sidebar" : "Hide sidebar",
+            collapsed ? LucideIconKind.PanelLeftOpen : LucideIconKind.PanelLeftClose,
             new CommandPaletteAction(ToggleRail, () => RailToggleButton.IsEffectivelyVisible), ShortcutLabels.ToggleSidebar);
-        yield return new("Navigation", "Refresh", vm.RefreshWorkCommand, RefreshShortcut.Label);
+        yield return new(GeneralScope, "Refresh", LucideIconKind.RefreshCw, vm.RefreshWorkCommand, RefreshShortcut.Label);
 
         var workspace = WorkspaceHost.Presenter?.Child;
         if (workspace?.DataContext == vm.CurrentWorkspace && workspace is WorkspaceView or RemoteSessionView) {
-            foreach (var (name, label) in SessionPaletteButtons) {
+            foreach (var (name, label, icon) in SessionPaletteButtons) {
                 if (workspace.FindControl<Button>(name) is { Command: { } command } button)
-                    yield return new("Session", label, command, Source: button);
+                    yield return new(SessionScope, label, icon, command, Source: button);
             }
         }
         // Taken before the palette takes focus: the chat the reader was in, else the first one showing.
         if (FindTarget() is { } chat) {
-            yield return new("Session", "Find in chat", new CommandPaletteAction(chat.OpenFind, () => Findable(chat)),
-                ShortcutLabels.For("F", ShortcutLabels.UsesCommandKey));
-            yield return new("Session", "Show turn outline",
+            yield return new(SessionScope, "Find in chat", LucideIconKind.Search,
+                new CommandPaletteAction(chat.OpenFind, () => Findable(chat)), ShortcutLabels.For("F", mac));
+            yield return new(SessionScope, "Show turn outline", LucideIconKind.ListTree,
                 new CommandPaletteAction(chat.OpenTurnOutline, () => Findable(chat) && chat.CanOpenTurnOutline), ShortcutLabels.TurnOutline);
         }
 
-        yield return new("Settings", "Settings", vm.OpenSettingsCommand,
-            ShortcutLabels.UsesCommandKey ? "⌘," : OperatingSystem.IsWindows() ? "Ctrl+," : null);
-        yield return new("Settings", "Launch approvals", vm.OpenLaunchApprovalsCommand);
-        yield return new("Help", "Documentation", vm.OpenDocsCommand);
-        yield return new("Help", "Changelog", vm.OpenChangelogCommand);
+        yield return new(AppScope, "Settings", LucideIconKind.Cog, vm.OpenSettingsCommand,
+            mac ? "⌘," : OperatingSystem.IsWindows() ? "Ctrl+," : null);
+        yield return new(AppScope, "Launch approvals", LucideIconKind.ShieldCheck, vm.OpenLaunchApprovalsCommand);
+        yield return new(AppScope, "Documentation", LucideIconKind.CircleQuestionMark, vm.OpenDocsCommand, OpensInBrowser: true);
+        yield return new(AppScope, "Changelog", LucideIconKind.ScrollText, vm.OpenChangelogCommand, OpensInBrowser: true);
     }
 
-    static readonly (string Name, string? Label)[] SessionPaletteButtons = [
-        ("ChatTabButton", "Show chat"),
-        ("TerminalTabButton", "Show terminal"),
-        ("PullRequestTabButton", "Show pull request"),
-        ("ArtefactsTabButton", "Show pages"),
-        ("OpenInWebButton", "Open session in web"),
-        ("StopButton", null),
+    static readonly (string Name, string? Label, LucideIconKind Icon)[] SessionPaletteButtons = [
+        ("ChatTabButton", "Show chat", LucideIconKind.MessageSquare),
+        ("TerminalTabButton", "Show terminal", LucideIconKind.Terminal),
+        ("PullRequestTabButton", "Show pull request", LucideIconKind.GitPullRequest),
+        ("ArtefactsTabButton", "Show pages", LucideIconKind.FileText),
+        ("OpenInWebButton", "Open session in web", LucideIconKind.ExternalLink),
+        ("StopButton", null, LucideIconKind.CircleStop),
     ];
 }

@@ -5,9 +5,9 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
-using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Lucide.Avalonia;
 
 namespace Capacitor.App.Views;
 
@@ -15,16 +15,20 @@ namespace Capacitor.App.Views;
 /// query box: the rows are not focusable, and the arrow keys move a highlight that is announced.
 public sealed partial class CommandPalette : UserControl, IDisposable {
     readonly CommandPaletteEntry[] _entries = [];
+    readonly IReadOnlyDictionary<string, string> _headingDetails = new Dictionary<string, string>();
     readonly CompositeDisposable _watch = new();
     readonly List<Button> _rows = [];
     (CommandPaletteEntry Entry, string Title)[]? _results;
     Button? _selected;
     bool _refreshQueued;
+    string _filtered = "";
 
     public CommandPalette() => InitializeComponent();
 
-    internal CommandPalette(IEnumerable<CommandPaletteEntry> entries) : this() {
+    /// <param name="headingDetails">Text shown beside a group's heading, such as the session a group acts on.</param>
+    internal CommandPalette(IEnumerable<CommandPaletteEntry> entries, IReadOnlyDictionary<string, string>? headingDetails = null) : this() {
         _entries = entries.ToArray();
+        if (headingDetails is not null) _headingDetails = headingDetails;
         Refresh();
         foreach (var entry in _entries) {
             entry.Command.CanExecuteChanged += OnCanExecuteChanged;
@@ -66,7 +70,8 @@ public sealed partial class CommandPalette : UserControl, IDisposable {
     }
 
     void Refresh(bool resetSelection = false) {
-        var terms = (Query.Text ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        _filtered = Query.Text ?? "";
+        var terms = _filtered.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var matches = _entries.Where(entry => entry.IsAvailable)
             .Select(entry => (Entry: entry, entry.Title))
             .Where(match => terms.All(term => match.Title.Contains(term, StringComparison.OrdinalIgnoreCase)
@@ -76,54 +81,90 @@ public sealed partial class CommandPalette : UserControl, IDisposable {
 
         var before = _selected?.DataContext;
         var previous = resetSelection ? null : before;
+        // A new query starts from the top, so the first match, which Enter runs, is in view.
+        if (resetSelection) ResultsScroll.Offset = default;
         _results = matches;
         _selected = null;
         _rows.Clear();
         Results.Children.Clear();
         foreach (var group in matches.GroupBy(match => match.Entry.Scope)) {
-            var heading = MetaLabel(group.Key);
-            heading.Margin = new Thickness(10, Results.Children.Count == 0 ? 2 : 8, 10, 2);
-            AutomationProperties.SetHeadingLevel(heading, 2);
-            Results.Children.Add(heading);
+            if (Results.Children.Count > 0) Results.Children.Add(new Border { Classes = { "paletteDivider" } });
+            Results.Children.Add(Heading(group.Key));
             foreach (var match in group) AddRow(match.Entry, match.Title);
         }
 
         if ((_rows.FirstOrDefault(row => ReferenceEquals(row.DataContext, previous)) ?? _rows.FirstOrDefault()) is { } selected) {
             Select(selected);
+            // The rows were rebuilt, so the selection may have moved out of view.
+            Dispatcher.UIThread.Post(() => {
+                if (ReferenceEquals(_selected, selected)) selected.BringIntoView();
+            }, DispatcherPriority.Loaded);
             // Typing can change what Enter runs; say so, but not on every keystroke that keeps it.
-            if (before is not null && !ReferenceEquals(selected.DataContext, before))
-                LiveAnnouncer.Polite(this, AutomationProperties.GetName(selected)!);
+            if (!ReferenceEquals(selected.DataContext, before)) AnnounceSelection();
         }
         var empty = matches.Length == 0;
         if (empty && !EmptyResults.IsVisible) LiveAnnouncer.Polite(this, EmptyResults.Text!);
         EmptyResults.IsVisible = empty;
     }
 
+    /// The group a row belongs to as it is read out, with the subject a group names: "Session: Fix the build".
+    string ScopeName(string scope) => _headingDetails.TryGetValue(scope, out var detail) ? $"{scope}: {detail}" : scope;
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
+        base.OnAttachedToVisualTree(e);
+        // Said once the query box has focus and its name has been read: what Enter would run.
+        Dispatcher.UIThread.Post(AnnounceSelection, DispatcherPriority.Background);
+    }
+
+    void AnnounceSelection() {
+        if (_selected?.DataContext is CommandPaletteEntry entry)
+            LiveAnnouncer.Polite(this, $"{AutomationProperties.GetName(_selected)}, {ScopeName(entry.Scope)}");
+    }
+
+    Control Heading(string scope) {
+        var heading = new TextBlock { Text = scope.ToUpperInvariant(), Classes = { "eyebrow" } };
+        AutomationProperties.SetName(heading, ScopeName(scope));
+        AutomationProperties.SetHeadingLevel(heading, 2);
+        var row = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*"), ColumnSpacing = 6, Margin = new Thickness(10, 4, 10, 2) };
+        row.Children.Add(heading);
+        if (_headingDetails.TryGetValue(scope, out var detail)) {
+            // The heading already reads as "Session: <title>"; the separator and detail are not read again.
+            string[] parts = ["·", detail];
+            for (var i = 0; i < parts.Length; i++) {
+                var part = new TextBlock { Text = parts[i], Classes = { "paletteHeadingDetail" } };
+                AutomationProperties.SetAccessibilityView(part, AccessibilityView.Raw);
+                Grid.SetColumn(part, i + 1);
+                row.Children.Add(part);
+            }
+        }
+        return row;
+    }
+
     void AddRow(CommandPaletteEntry entry, string title) {
-        var content = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 16 };
-        var label = new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
-        label.Classes.Add("paletteTitle");
+        var content = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,Auto,*,Auto"), ColumnSpacing = 10 };
+        content.Children.Add(new AppIcon { Kind = entry.Icon, Size = 16, Classes = { "paletteIcon" } });
+        var label = new TextBlock { Text = title, Classes = { "paletteTitle" } };
+        Grid.SetColumn(label, 1);
         content.Children.Add(label);
+        // As in the rail's help menu, a row that opens the browser carries the external-link mark.
+        if (entry.OpensInBrowser) {
+            var opens = new AppIcon { Kind = LucideIconKind.ExternalLink, Size = 12, Margin = new Thickness(-4, 0, 0, 0), Classes = { "paletteIcon" } };
+            Grid.SetColumn(opens, 2);
+            opens.HorizontalAlignment = HorizontalAlignment.Left;
+            content.Children.Add(opens);
+        }
         if (entry.Shortcut is { } shortcut) {
-            var hint = MetaLabel(shortcut);
-            Grid.SetColumn(hint, 1);
+            var hint = new TextBlock { Text = shortcut, Classes = { "paletteShortcut" } };
+            Grid.SetColumn(hint, 3);
             content.Children.Add(hint);
         }
-        var row = new Button { Content = content, DataContext = entry };
-        row.Classes.Add("kcapGhost");
-        row.Classes.Add("paletteResult");
+        var row = new Button { Content = content, DataContext = entry, Classes = { "kcapGhost", "paletteResult" } };
         AutomationProperties.SetName(row, title);
         if (entry.Shortcut is { } key) AutomationProperties.SetAcceleratorKey(row, key);
         row.PointerMoved += (_, _) => Select(row);
         row.Click += (_, _) => Run(entry);
         _rows.Add(row);
         Results.Children.Add(row);
-    }
-
-    static TextBlock MetaLabel(string text) {
-        var label = new TextBlock { Text = text };
-        label.Classes.Add("paletteMeta");
-        return label;
     }
 
     void Select(Button row) {
@@ -143,6 +184,8 @@ public sealed partial class CommandPalette : UserControl, IDisposable {
                 MoveSelection(e.Key == Key.Down ? 1 : -1);
                 break;
             case Key.Enter:
+                // TextChanged is raised after the input that caused it, so text typed just before Enter may not be filtered yet.
+                if ((Query.Text ?? "") != _filtered) Refresh(resetSelection: true);
                 if (_selected?.DataContext is CommandPaletteEntry entry) Run(entry);
                 break;
             default:
@@ -157,7 +200,7 @@ public sealed partial class CommandPalette : UserControl, IDisposable {
         var row = _rows[index];
         Select(row);
         row.BringIntoView();
-        LiveAnnouncer.Polite(this, AutomationProperties.GetName(row)!);
+        AnnounceSelection();
     }
 
     void Run(CommandPaletteEntry entry) {
