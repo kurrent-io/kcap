@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using Capacitor.App.Platform.Windows;
 using Capacitor.Cli.Core.Setup;
 
@@ -5,6 +6,7 @@ namespace Capacitor.App.Tests.Unit.Platform.Windows;
 
 /// <summary>The installer puts this install's CLI folder on the user PATH before any window opens, once, and
 /// without starting a login shell: nothing else in the install path writes that entry.</summary>
+[SupportedOSPlatform("windows")]
 public class InstallPathEntryTests {
     [TempDir] public required TempDir Tmp { get; init; }
 

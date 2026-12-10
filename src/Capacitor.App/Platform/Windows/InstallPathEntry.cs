@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core.Setup;
 
@@ -14,6 +15,7 @@ internal static class InstallPathEntry {
     /// <param name="appDirectory">The install's own directory, where <c>kcap-desktop.exe</c> sits.</param>
     /// <param name="installer">Test seam; production writes the user PATH.</param>
     /// <param name="warn">Where a refusal goes. The entry is worth having, never worth a failed install.</param>
+    [SupportedOSPlatform("windows")]
     internal static void Add(string appDirectory, WindowsUserPathInstaller? installer = null, Action<string>? warn = null) {
         installer ??= new WindowsUserPathInstaller(new WindowsUserPathStore(), new WindowsPathProbe());
 
