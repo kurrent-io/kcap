@@ -17,7 +17,7 @@ public partial class RemoteSessionView : UserControl {
     public RemoteSessionView() {
         InitializeComponent();
         ContextPaneSizing.Attach(this, SplitGrid.ColumnDefinitions[1], ContextColumn, WorkContextHost, ContextSplitter,
-            ContextShowButton);
+            ContextShowButton, ChatHost.ReadingColumn);
         RailClearance.Attach(this, SessionHeader);
         ModernHeaderOverlap.Attach(this, HeaderOverlay, AccessBanner, ChatHost, PullRequestPane);
         TerminalClipboard.Attach(this, TerminalHost);

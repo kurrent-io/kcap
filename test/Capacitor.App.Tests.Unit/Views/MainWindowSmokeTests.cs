@@ -819,7 +819,7 @@ public class MainWindowSmokeTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Focus_mode_moves_focus_into_the_chat_and_widens_its_reading_column() => AvaloniaSession.RunOnUiAsync(async () => {
+    public Task Focus_mode_moves_focus_into_the_chat_and_hiding_both_panes_widens_its_reading_column() => AvaloniaSession.RunOnUiAsync(async () => {
         const string id = "a1";
         var service = new FakeDaemonClientService();
         service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, null));
@@ -861,6 +861,18 @@ public class MainWindowSmokeTests {
             await Assert.That(window.IsInFocusMode).IsFalse();
             await Assert.That(chat.ReadingColumn.Measure).IsEqualTo(normalMeasure);
             await Assert.That(composer.IsFocused).IsTrue();
+
+            // Hiding both panes with their own toggles widens the chat too, without entering Focus mode.
+            window.Panes.RailCollapsed = true;
+            Settle();
+            await Assert.That(chat.ReadingColumn.Measure).IsEqualTo(normalMeasure);
+            window.Panes.ContextCollapsed = true;
+            Settle();
+            await Assert.That(window.IsInFocusMode).IsFalse();
+            await Assert.That(chat.ReadingColumn.Measure).IsGreaterThan(normalMeasure);
+            window.Panes.RailCollapsed = false;
+            Settle();
+            await Assert.That(chat.ReadingColumn.Measure).IsEqualTo(normalMeasure);
         } finally {
             window.Close();
             vm.CloseWorkspace();

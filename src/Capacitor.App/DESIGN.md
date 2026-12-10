@@ -53,7 +53,7 @@ Appearance offers Comfortable and Compact density. Compact reduces padding and r
 
 ## Focus mode
 
-Window → Toggle Focus Mode temporarily hides the rail and inspector without changing saved pane preferences, and widens the chat's reading column from 100 to 140 average characters. Entering moves keyboard focus to the composer, or to the transcript when the session takes no input. The Exit Focus action takes the rail toggle's place, remains in pane traversal and keeps the attention badge. Exiting restores the panes that fit the current width; focus left in the chat stays there, and focus on Exit Focus returns to where it was before entering.
+Window → Toggle Focus Mode temporarily hides the rail and inspector without changing saved pane preferences, and so widens the chat's reading column from 100 to 140 average characters. The column widens whenever the rail and the work context are both hidden, by their own toggles too; Focus mode is not entered automatically, since those toggles save the layout and Focus mode only borrows it. Entering moves keyboard focus to the composer, or to the transcript when the session takes no input. The Exit Focus action takes the rail toggle's place, remains in pane traversal and keeps the attention badge. Exiting restores the panes that fit the current width; focus left in the chat stays there, and focus on Exit Focus returns to where it was before entering.
 
 ## Transcript message metadata
 

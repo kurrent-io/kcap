@@ -7,16 +7,16 @@ namespace Capacitor.App.Views;
 /// Sizes a chat view's column: the whole chat, less a gutter either side, until a line of the agent's
 /// prose would run past <see cref="MeasureCharacters"/> average characters; from there the column keeps
 /// that width and centres. The width follows the reading font, so Inter and monospace both read at the same
-/// line length. The composer and every row share the column, so the eye returns to one left edge. In a
-/// window's Focus mode, with the rail and work context hidden, the column grows to
-/// <see cref="FocusModeMeasureCharacters"/>.
+/// line length. The composer and every row share the column, so the eye returns to one left edge. While the
+/// window's rail and the session's work context are both hidden, by their toggles or by Focus mode, the
+/// column grows to <see cref="WideMeasureCharacters"/>.
 public sealed class ChatReadingColumn {
     /// About as wide as ChatGPT's column at this prose size: wide enough for code and tool cards, short
     /// enough that the eye finds the next line. It is an average, so a line of narrow letters fits a few more.
     internal const int MeasureCharacters = 100;
 
-    /// The measure in Focus mode, where the chat has the window to itself.
-    internal const int FocusModeMeasureCharacters = 140;
+    /// The measure while the chat has the window to itself, with the rail and work context hidden.
+    internal const int WideMeasureCharacters = 140;
 
     /// What a chat narrower than the measure leaves either side of its column.
     internal const double Gutter = 22;
@@ -36,6 +36,7 @@ public sealed class ChatReadingColumn {
     ChatTailPanel? _tail;
     IDisposable? _readingFamily;
     MainWindow? _window;
+    bool _contextHidden;
     double _character = double.NaN;
     double? _measureOverride;
 
@@ -51,15 +52,15 @@ public sealed class ChatReadingColumn {
         view.AttachedToVisualTree += (_, _) => {
             _readingFamily?.Dispose();
             _readingFamily = view.GetResourceObservable(ReadingFamilyKey).Subscribe(OnReadingFamily);
-            if (_window is not null) _window.FocusModeChanged -= OnFocusModeChanged;
+            if (_window is not null) _window.RailChanged -= OnRailChanged;
             _window = TopLevel.GetTopLevel(view) as MainWindow;
-            if (_window is not null) _window.FocusModeChanged += OnFocusModeChanged;
+            if (_window is not null) _window.RailChanged += OnRailChanged;
             Apply();
         };
         view.DetachedFromVisualTree += (_, _) => {
             _readingFamily?.Dispose();
             _readingFamily = null;
-            if (_window is not null) _window.FocusModeChanged -= OnFocusModeChanged;
+            if (_window is not null) _window.RailChanged -= OnRailChanged;
             _window = null;
         };
         items.SizeChanged += (_, _) => Apply();
@@ -75,15 +76,26 @@ public sealed class ChatReadingColumn {
         Apply();
     }
 
+    /// Whether the session's work context is hidden; set by its <see cref="ContextPaneSizing"/>.
+    internal bool ContextHidden {
+        set {
+            if (_contextHidden == value) return;
+            _contextHidden = value;
+            Apply();
+        }
+    }
+
+    bool HasWindowToItself => _contextHidden && _window is { IsRailHidden: true };
+
     /// The widest the column grows: <see cref="MeasureCharacters"/> of the reading font's average
-    /// character, or <see cref="FocusModeMeasureCharacters"/> in Focus mode, plus the topic rail every
-    /// agent row is indented by.
+    /// character, or <see cref="WideMeasureCharacters"/> while the rail and work context are hidden, plus
+    /// the topic rail every agent row is indented by.
     internal double Measure => _measureOverride ?? (double.IsNaN(_character)
         ? double.PositiveInfinity
-        : Math.Ceiling(_character * (_window?.IsInFocusMode == true ? FocusModeMeasureCharacters : MeasureCharacters))
+        : Math.Ceiling(_character * (HasWindowToItself ? WideMeasureCharacters : MeasureCharacters))
             + ChatVirtualizingPanel.RailWidth);
 
-    void OnFocusModeChanged(object? sender, EventArgs e) => Apply();
+    void OnRailChanged(object? sender, EventArgs e) => Apply();
 
     void OnReadingFamily(object? value) {
         var family = value as FontFamily ?? _view.FontFamily;

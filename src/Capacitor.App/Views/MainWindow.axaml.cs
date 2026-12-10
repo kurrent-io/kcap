@@ -70,18 +70,25 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
         else Panes.RailCollapsed = !Panes.RailCollapsed;
     }
 
+    /// Whether the session rail is hidden, by its toggle or by Focus mode.
+    internal bool IsRailHidden => IsInFocusMode || Panes.RailCollapsed;
+
+    /// Raised after the rail is laid out again: shown, hidden or resized.
+    internal event EventHandler? RailChanged;
+
     void ApplyRail() {
-        var collapsed = IsInFocusMode || Panes.RailCollapsed;
+        var collapsed = IsRailHidden;
         RailColumn.Width = new GridLength(collapsed ? 0 : Panes.RailWidth);
         SessionRail.IsVisible = !collapsed;
         RailSplitter.IsVisible = !collapsed;
         RailToggleIcon.Kind = collapsed ? LucideIconKind.PanelLeftOpen : LucideIconKind.PanelLeftClose;
         ApplyRailAttention();
         ApplyRailClearance();
+        RailChanged?.Invoke(this, EventArgs.Empty);
     }
 
     void ApplyRailAttention() {
-        var collapsed = IsInFocusMode || Panes.RailCollapsed;
+        var collapsed = IsRailHidden;
         var attention = ViewModel?.RailAttention ?? RailAttentionSummary.None;
         RailAttentionMark.IsVisible = collapsed && attention.HasAttention;
         if (_focusModeExit is { } exit) {
@@ -101,7 +108,7 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
 
     /// How far down from the content pane's top a header pads to clear the window controls; zero while
     /// the rail shows.
-    public double RailClearanceTop => IsInFocusMode || Panes.RailCollapsed
+    public double RailClearanceTop => IsRailHidden
         ? RailClearance.Top(_scale, IsModern, Math.Max(_captionTop / _scale, IsModern ? RailClearance.ModernIslandTop : 0))
         : 0;
 
