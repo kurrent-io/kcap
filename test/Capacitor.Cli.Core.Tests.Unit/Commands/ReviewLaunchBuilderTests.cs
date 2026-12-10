@@ -40,4 +40,13 @@ public class ReviewLaunchBuilderTests {
         await Assert.That(launch.Mcp.Env["KCAP_URL"]).IsEqualTo("https://srv");
         await Assert.That(launch.SystemPrompt).Contains("widgets");
     }
+
+    [Test]
+    public async Task Task_prompt_names_the_pr_everywhere_it_is_referenced() {
+        var task = ReviewLaunchBuilder.TaskPrompt("acme", "widgets", 42);
+
+        await Assert.That(task).StartsWith("Review PR #42 in acme/widgets");
+        await Assert.That(task).Contains("pr: \"acme/widgets#42\"");
+        await Assert.That(task).DoesNotContain("{");
+    }
 }

@@ -118,8 +118,6 @@ internal sealed partial class ClaudeLauncher(
 
             args.Add("--mcp-config");
             args.Add(launch.McpConfigPath!);
-            args.Add("--system-prompt");
-            args.Add(launch.SystemPrompt);
             args.Add("--permission-mode");
             args.Add(ClaudePermissionModes.Auto);
             args.Add("--allowedTools");
@@ -131,6 +129,11 @@ internal sealed partial class ClaudeLauncher(
             if (!string.IsNullOrEmpty(ctx.Model) && !string.Equals(ctx.Model, "default", StringComparison.OrdinalIgnoreCase)) {
                 args.Add("--model");
                 args.Add(ctx.Model);
+            }
+
+            if (!string.IsNullOrEmpty(ctx.Prompt)) {
+                args.Add("--");
+                args.Add(ctx.Prompt);
             }
         } else {
             // Review-flow reviewers (LaunchKind.ReviewFlow) run unattended in auto mode, with only

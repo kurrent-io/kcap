@@ -41,7 +41,6 @@ public class ClaudeLauncherReviewFlowTests {
             ReviewLaunch:  null
         );
 
-    // review-detail branch (IsReview: true) — mirrors CodexLauncherTests' NewReviewCtx.
     static LauncherContext NewReviewCtx(string model) {
         var mcp = new ReviewLaunchBuilder.ReviewMcpServer(
             Command: "/opt/kcap",
@@ -52,14 +51,14 @@ public class ClaudeLauncherReviewFlowTests {
             AgentId: "a-rev",
             SourceRepoPath: "/tmp/repo",
             Worktree: new WorktreeInfo(Path: "/tmp/wt", Branch: "wt-branch", SourceRepo: "/tmp/repo"),
-            Prompt: null,
+            Prompt: "Review PR acme/widgets#42",
             Model: model,
             Effort: null,
             Tools: null,
             IsReview: true,
             IsReviewFlow: false,
             Review: new ReviewLaunchInfo("acme", "widgets", 42),
-            ReviewLaunch: new ReviewLaunchBuilder.ReviewLaunch(McpConfigPath: null, SystemPrompt: "Review PR acme/widgets#42", Mcp: mcp));
+            ReviewLaunch: new ReviewLaunchBuilder.ReviewLaunch(McpConfigPath: null, SystemPrompt: "not for hosted agents", Mcp: mcp));
     }
 
     [Test]
@@ -227,6 +226,17 @@ public class ClaudeLauncherReviewFlowTests {
         await Assert.That(allowed).Contains("mcp__kcap-review__get_pr_summary");
         await Assert.That(allowed.All(t => t.StartsWith("mcp__kcap-review__", StringComparison.Ordinal))).IsTrue();
         await Assert.That(allowed.Length).IsEqualTo(KcapMcpRegistry.ReviewFlowUnattendedSafeTools["kcap-review"].Count);
+    }
+
+    /// <summary>Claude acts on its first message, not on a system prompt: a review given its task
+    /// any other way sits at an empty prompt.</summary>
+    [Test]
+    public async Task Review_detail_launch_passes_the_task_as_the_first_message() {
+        var args = NewLauncher().BuildArgs(NewReviewCtx("claude-sonnet-4-5")).Args;
+
+        await Assert.That(args[^2..]).IsEquivalentTo(["--", "Review PR acme/widgets#42"]);
+        await Assert.That(args).DoesNotContain("--system-prompt");
+        await Assert.That(args).DoesNotContain("not for hosted agents");
     }
 
     [Test]

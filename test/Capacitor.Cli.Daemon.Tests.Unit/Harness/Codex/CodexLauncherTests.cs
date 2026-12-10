@@ -677,14 +677,14 @@ public class CodexLauncherTests {
             AgentId: "a-rev",
             SourceRepoPath: "/tmp/repo",
             Worktree: new WorktreeInfo(Path: "/tmp/wt", Branch: "wt-branch", SourceRepo: "/tmp/repo"),
-            Prompt: null,
+            Prompt: prompt,
             Model: model,
             Effort: null,
             Tools: null,
             IsReview: true,
             IsReviewFlow: false,
             Review: new ReviewLaunchInfo("acme", "widgets", 42),
-            ReviewLaunch: new ReviewLaunchBuilder.ReviewLaunch(McpConfigPath: null, SystemPrompt: prompt, Mcp: mcp));
+            ReviewLaunch: new ReviewLaunchBuilder.ReviewLaunch(McpConfigPath: null, SystemPrompt: "not for hosted agents", Mcp: mcp));
     }
 
     [Test]
@@ -709,13 +709,14 @@ public class CodexLauncherTests {
     }
 
     [Test]
-    public async Task BuildArgs_review_passes_prompt_after_double_dash_and_no_system_prompt() {
+    public async Task BuildArgs_review_passes_the_task_after_double_dash_and_no_system_prompt() {
         var result = NewLauncher().BuildArgs(NewReviewCtx("REVIEW PROMPT BODY", "/opt/kcap", "https://srv"));
 
         var dashIdx = Array.IndexOf(result.Args, "--");
         await Assert.That(dashIdx).IsGreaterThan(-1);
         await Assert.That(result.Args[dashIdx + 1]).IsEqualTo("REVIEW PROMPT BODY");
         await Assert.That(result.Args).DoesNotContain("--system-prompt");
+        await Assert.That(result.Args).DoesNotContain("not for hosted agents");
     }
 
     [Test]

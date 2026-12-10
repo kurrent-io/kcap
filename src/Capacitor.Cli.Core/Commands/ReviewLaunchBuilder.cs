@@ -6,12 +6,10 @@ using Capacitor.Cli.Core.Config;
 namespace Capacitor.Cli.Core.Commands;
 
 /// <summary>
-/// Shared helper that builds a PR-review launch for a given vendor: the rendered
-/// review system prompt (PR placeholders substituted) plus a vendor-neutral MCP
-/// server descriptor pointing at <c>kcap mcp review</c>. For Claude it also writes
-/// the temp <c>--mcp-config</c> JSON; Codex injects the same server via <c>-c</c>
-/// overrides and needs no file. The kcap CLI path is passed in because inside the
-/// daemon the running process is <c>kcap-daemon</c> (no <c>mcp review</c> subcommand).
+/// Builds a PR-review launch: the prompts with the PR substituted and a vendor-neutral MCP server
+/// descriptor for <c>kcap mcp review</c>. For Claude it also writes the temp <c>--mcp-config</c>
+/// JSON. The kcap CLI path is passed in because inside the daemon the running process is
+/// <c>kcap-daemon</c>, which has no <c>mcp review</c> subcommand.
 /// </summary>
 public static class ReviewLaunchBuilder {
     /// <summary>The name the review MCP server is registered under, which its tools' names carry.</summary>
@@ -19,17 +17,25 @@ public static class ReviewLaunchBuilder {
 
     public record ReviewMcpServer(string Command, string[] Args, IReadOnlyDictionary<string, string> Env);
 
+    /// <param name="SystemPrompt">The role for a person's own session that asks about the PR.</param>
     public record ReviewLaunch(string? McpConfigPath, string SystemPrompt, ReviewMcpServer Mcp);
+
+    /// <summary>A hosted review's first message: review the PR now, then answer questions.</summary>
+    public static string TaskPrompt(string owner, string repo, int prNumber) =>
+        Render("prompt-review-task.txt", owner, repo, prNumber);
+
+    static string Render(string resource, string owner, string repo, int prNumber) =>
+        EmbeddedResources.Load(resource)
+            .Replace("{prNumber}", prNumber.ToString(CultureInfo.InvariantCulture))
+            .Replace("{owner}", owner)
+            .Replace("{repo}", repo);
 
     public static async Task<ReviewLaunch> BuildAsync(
             string vendor, string cliPath, string baseUrl, string owner, string repo, int prNumber) {
         // Render the system prompt first. EmbeddedResources.Load can throw; building
         // the prompt before writing any temp file keeps the file's lifetime fully
         // inside the caller's try/finally so a throw never leaks a path-less file.
-        var systemPrompt = EmbeddedResources.Load("prompt-review.txt")
-            .Replace("{prNumber}", prNumber.ToString(CultureInfo.InvariantCulture))
-            .Replace("{owner}", owner)
-            .Replace("{repo}", repo);
+        var systemPrompt = Render("prompt-review.txt", owner, repo, prNumber);
 
         var mcp = new ReviewMcpServer(
             Command: cliPath,
