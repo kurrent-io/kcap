@@ -3,6 +3,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.Setup.Intelligence;
+using Capacitor.Cli.LocalEdition;
 using Spectre.Console;
 
 namespace Capacitor.Cli.Commands;
@@ -11,7 +12,7 @@ namespace Capacitor.Cli.Commands;
 /// outcomes, evals — whether imported sessions get outcomes and how many older sessions a day the work takes, or with
 /// <c>status</c> reads all three back. The local server authenticates nobody, so it goes over the loopback lane with
 /// no credential.</summary>
-sealed class LocalIntelligenceCommand(ICapacitorHttpClient http, LocalRoot root, ConfigRoot config) {
+sealed class LocalIntelligenceCommand(ICapacitorHttpClient http, LocalRoot root, ConfigRoot config, ILocalInstallerFactory installers) {
     public const int Applied = 0;
 
     /// <summary>The server could not be asked, or may not have taken the answer.</summary>
@@ -23,6 +24,9 @@ sealed class LocalIntelligenceCommand(ICapacitorHttpClient http, LocalRoot root,
     internal Func<LocalInstallation?> Installation { get; init; } = () => LocalEndpoints.Read(root).Active;
 
     internal Func<string, string?> Variable { get; init; } = Environment.GetEnvironmentVariable;
+
+    internal Func<IProgress<LocalInstallEvent>, Task<CohereSearchResetOutcome>> ResetSearch { get; init; } =
+        progress => new CohereSearchReset(installers).RunAsync(progress, CancellationToken.None);
 
     public async Task<int> HandleAsync(string[] args) {
         var json = args.Contains(LocalIntelligenceArgs.JsonFlag);
@@ -57,12 +61,17 @@ sealed class LocalIntelligenceCommand(ICapacitorHttpClient http, LocalRoot root,
             Console.Error.WriteLine($"  ! {RecordNotSavedLine}");
 
         return outcome switch {
-            IntelligenceSetupOutcome.Applied { Response: var r } => Print(json, r, parsed.BaseUrl),
+            IntelligenceSetupOutcome.Applied { Response: var r } => await PrintAsync(json, r, parsed.BaseUrl, installation.Version),
             IntelligenceSetupOutcome.Refused { Error: var code } => Report(json, Refused, json ? code : IntelligenceRefusals.Describe(code)),
             IntelligenceSetupOutcome.Failed { Problem: var problem } => Report(json, Failed, $"Could not reach the local server: {problem}"),
             _ => Failed,
         };
     }
+
+    internal const string SearchBuiltinLine = "Search by meaning used Cohere, so it now uses the built-in model.";
+
+    internal const string SearchKeywordLine =
+        "Search by meaning used Cohere, and this version of kcap local offers no built-in model, so search now works by keyword.";
 
     internal const string RecordNotSavedLine =
         "Could not save this answer, so kcap makes no model calls of its own for this installation's sessions. Run kcap local intelligence again.";
@@ -77,14 +86,36 @@ sealed class LocalIntelligenceCommand(ICapacitorHttpClient http, LocalRoot root,
     internal static string AskKey(IntelligenceVendor vendor) =>
         AnsiConsole.Prompt(new TextPrompt<string>($"{Markup.Escape(vendor.Label)} API key:").Secret().AllowEmpty());
 
-    static int Print(bool json, IntelligenceSetupResponse r, string? baseUrl) {
+    async Task<int> PrintAsync(bool json, IntelligenceSetupResponse r, string? baseUrl, string version) {
+        var resetting = CohereSearchReset.IsNeeded(LocalEmbeddingFile.Read(root), r);
+
         if (json) {
-            Write(IntelligenceCliLine.From(r));
+            var reset = resetting ? await ResetSearch(new SyncProgress<LocalInstallEvent>(_ => { })) : null;
+
+            Write(IntelligenceCliLine.From(r) with {
+                Search      = reset switch { CohereSearchResetOutcome.Builtin => "builtin", CohereSearchResetOutcome.Keyword => "keyword", _ => null },
+                SearchError = (reset as CohereSearchResetOutcome.Failed)?.Message,
+            });
 
             return Applied;
         }
 
         foreach (var line in Summary(r, baseUrl)) Console.Out.WriteLine($"  {line}");
+
+        if (!resetting) return Applied;
+
+        var outcome = await ResetSearch(new SyncProgress<LocalInstallEvent>(e => {
+            if (LocalSetupTerminal.Line(e, version) is { } line) Console.Out.WriteLine($"  {line}");
+        }));
+
+        switch (outcome) {
+            case CohereSearchResetOutcome.Builtin: Console.Out.WriteLine($"  {SearchBuiltinLine}"); break;
+            case CohereSearchResetOutcome.Keyword: Console.Out.WriteLine($"  {SearchKeywordLine}"); break;
+            case CohereSearchResetOutcome.Failed { Message: var message }:
+                Console.Error.WriteLine($"  ! Search by meaning still uses Cohere, so search works by keyword only: {message} "
+                                      + "Run kcap setup --local --builtin-embeddings to search by meaning again.");
+                break;
+        }
 
         return Applied;
     }

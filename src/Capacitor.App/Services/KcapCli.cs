@@ -532,7 +532,8 @@ public sealed class KcapCli : IKcapCli {
         var env = await SpawnEnvAsync(ct).ConfigureAwait(false);
         if (answer.Vendor is { } vendor && !string.IsNullOrWhiteSpace(apiKey)) env[vendor.KeyVariable] = apiKey;
 
-        var result = await Run(cliPath, [.. args], new RunOptions(EnvOverlay: env, Timeout: IntelligenceTimeout), ct).ConfigureAwait(false);
+        // An answer leaving Cohere can move search off it, which restarts the local server.
+        var result = await Run(cliPath, [.. args], new RunOptions(EnvOverlay: env, Timeout: LocalStartTimeout), ct).ConfigureAwait(false);
 
         return IntelligenceLine(result) switch {
             { Applied: { } applied }            => new IntelligenceSetupOutcome.Applied(applied),

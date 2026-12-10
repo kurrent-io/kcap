@@ -48,6 +48,9 @@ Subcommands:
                             A provider's key is read from its variable (ANTHROPIC_API_KEY, OPENAI_API_KEY,
                             OPENROUTER_API_KEY, COHERE_API_KEY) or asked for, never taken from the command
                             line; the server tries it once before storing anything.
+                            When search by meaning embeds with Cohere (setup's --cohere-embeddings), any answer
+                            other than cohere puts search back to the built-in model, or to keyword search when
+                            this version offers none, and restarts the server; --json reports it as "search".
       --model <model>       A provider's model. Without it the server's default runs (gpt-6-luna for OpenAI).
       --base-url <url>      With cohere: your own Cohere endpoint, such as https://cohere.internal, instead of
                             the hosted API. The key is then optional: COHERE_API_KEY is sent when set, and

@@ -4,10 +4,13 @@ namespace Capacitor.Cli.Core.Setup.Intelligence;
 
 /// <summary>The one line <c>kcap local intelligence --json</c> prints, which the desktop app reads: an applied answer's
 /// fields, or <see cref="Settings"/> for a status read or a preference write. Null members are left out.</summary>
+/// <param name="Search">What an answer moving off Cohere put search back to, <c>builtin</c> or <c>keyword</c>, when search
+/// by meaning embedded through Cohere.</param>
+/// <param name="SearchError">Why search could not be put back, so it still points at Cohere.</param>
 public sealed record IntelligenceCliLine(
     bool Ok, string? Mode = null, string? Harness = null, string? Vendor = null, bool? ImportOutcomes = null,
     int? BacklogSessionTouchesPerDay = null, IReadOnlyList<string>? Resolving = null, string? Error = null,
-    IntelligenceSettings? Settings = null) {
+    IntelligenceSettings? Settings = null, string? Search = null, string? SearchError = null) {
     public static IntelligenceCliLine From(IntelligenceSetupResponse r) =>
         new(true, r.Mode, r.Harness, r.Vendor, r.ImportOutcomes, r.BacklogSessionTouchesPerDay, r.Resolving);
 

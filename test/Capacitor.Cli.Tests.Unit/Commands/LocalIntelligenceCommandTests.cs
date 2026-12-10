@@ -1,5 +1,6 @@
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core.LocalEdition;
+using Capacitor.Cli.LocalEdition;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
@@ -15,13 +16,17 @@ public class LocalIntelligenceCommandTests {
 
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
+    [TempDir] public required TempDir Tmp { get; init; }
+
     const string Applied =
         """{"mode":"local_agent","harness":"claude","vendor":null,"import_outcomes":true,"backlog_session_touches_per_day":200,"resolving":["titles","outcomes"]}""";
 
-    LocalIntelligenceCommand Command(string? server, Func<string, string?>? env = null) =>
-        new(new FixedCapacitorHttpClient(), new LocalRoot("/no-local-root"), Config.Root) {
+    LocalIntelligenceCommand Command(string? server, Func<string, string?>? env = null, LocalRoot? root = null,
+        Func<IProgress<LocalInstallEvent>, Task<CohereSearchResetOutcome>>? resetSearch = null) =>
+        new(new FixedCapacitorHttpClient(), root ?? new LocalRoot("/no-local-root"), Config.Root, FakeLocalInstallerFactory.Unused) {
             Installation = () => server is null ? null : new LocalInstallation(InstallationId, new Uri(server).Port, server, "1.0.0"),
             Variable     = env ?? (_ => null),
+            ResetSearch  = resetSearch ?? (_ => throw new InvalidOperationException("This test never resets search.")),
         };
 
     const string Settings =
@@ -231,5 +236,31 @@ public class LocalIntelligenceCommandTests {
 
         await Assert.That(exit).IsEqualTo(2);
         await Assert.That(stdout.GetCapturedOutput().Trim()).IsEqualTo("""{"ok":false,"error":"needs_update"}""");
+    }
+
+    public enum ResetTo { Builtin, Keyword }
+
+    /// <summary>An answer leaving Cohere, over search that embeds through it, resets search once and says where it
+    /// went, on stdout under --json as in the terminal</summary>
+    [Test]
+    [Arguments(ResetTo.Builtin, true,  "\"search\":\"builtin\"")]
+    [Arguments(ResetTo.Keyword, true,  "\"search\":\"keyword\"")]
+    [Arguments(ResetTo.Builtin, false, LocalIntelligenceCommand.SearchBuiltinLine)]
+    [Arguments(ResetTo.Keyword, false, LocalIntelligenceCommand.SearchKeywordLine)]
+    public async Task Leaving_cohere_resets_search_and_says_where_it_went(ResetTo to, bool json, string said) {
+        var root = new LocalRoot(Tmp.Path);
+        LocalEmbeddingFile.Write(root, LocalEmbeddingSetting.Cohere);
+        using var server = Serve(200, Applied.Replace("\"local_agent\"", "\"none\""));
+        using var stdout = ConsoleOutput.StartCapture();
+        var resets = 0;
+
+        var exit = await Command(server.Url, root: root, resetSearch: _ => {
+            resets++;
+            return Task.FromResult<CohereSearchResetOutcome>(to == ResetTo.Builtin ? new CohereSearchResetOutcome.Builtin() : new CohereSearchResetOutcome.Keyword());
+        }).HandleAsync(["local", "intelligence", "none", .. json ? new[] { "--json" } : []]);
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(resets).IsEqualTo(1);
+        await Assert.That(stdout.GetCapturedOutput()).Contains(said);
     }
 }
