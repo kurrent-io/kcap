@@ -32,7 +32,8 @@ internal sealed record StartAgentResult(string AgentId);
 
 /// <summary>The data of a <c>start_refused</c> error: nothing was launched, except under <c>unconfirmed</c>.</summary>
 /// <param name="Code"><c>runner_not_found</c>, <c>not_signed_in</c>, <c>attachments_unsupported</c>, <c>attachment_unreadable</c>,
-/// <c>upload_failed</c>, <c>base_ref_unsupported</c> (the server would start from HEAD instead), <c>unconfirmed</c> (the
+/// <c>upload_failed</c>, <c>base_ref_unsupported</c> (the server would start from HEAD instead), <c>account_changed</c>
+/// (another account signed in before it was sent; prepare again), <c>unconfirmed</c> (the
 /// reply was lost, so the server may have started it; an agent that started appears on the agents stream), or a launch failure's code: <c>denied_by_owner</c>, <c>at_capacity</c>, <c>missing_base_ref</c> or
 /// <c>other</c>.</param>
 /// <param name="Reason">kcap's own words, for <c>upload_failed</c> and the launch failures.</param>

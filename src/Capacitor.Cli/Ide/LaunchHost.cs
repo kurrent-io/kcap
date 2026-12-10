@@ -43,6 +43,8 @@ internal sealed class LaunchHost : IDisposable {
     IReadOnlySet<string> _viewerIds = FrozenSet<string>.Empty, _signedIn = FrozenSet<string>.Empty;
     DaemonStatusDto? _local;
     bool _localAttached, _disposed;
+    /// <summary>Moves on each account switch, so work begun for one account never lands for the next.</summary>
+    int _account;
 
     /// <param name="knownRepositories">This machine's remembered repositories, most recent first.</param>
     public LaunchHost(
@@ -127,6 +129,8 @@ internal sealed class LaunchHost : IDisposable {
             throw IdeHost.InvalidParams("codex_sandbox and codex_approval go together");
 
         if (local && !string.Equals(request.Runner, _daemon.DaemonName, StringComparison.Ordinal)) throw Refused("runner_not_found");
+        int account;
+        lock (_lock) account = _account;
 
         var files = request.Attachments ?? [];
         var remote = local ? null : await RemoteRunnerAsync(request.Runner, files.Length > 0, ct);
@@ -145,6 +149,9 @@ internal sealed class LaunchHost : IDisposable {
             request.CodexSandbox is { } sandbox ? HostedHarnessCatalog.CodexPostureFor(request.Vendor, sandbox, request.CodexApproval!) : null,
             BaseRef: request.BaseRef, AccountId: request.AccountId, Visibility: request.Visibility);
 
+        // The checks and the upload were the last account's; the next one must prepare again.
+        lock (_lock)
+            if (_account != account) throw Refused("account_changed");
         var outcome = await _launch.StartAsync(launch, ct);
         if (!outcome.Started)
             throw outcome.Unauthorized ? Refused("not_signed_in")
@@ -154,6 +161,8 @@ internal sealed class LaunchHost : IDisposable {
             throw new IdeRpcException(IdeErrorCodes.InternalError, "the server accepted the launch under no usable id");
 
         var title = AgentRow.TitleFromPrompt(request.Prompt);
+        lock (_lock)
+            if (_account != account) return JsonSerializer.SerializeToNode(new StartAgentResult(agentId), IdeJsonContext.Default.StartAgentResult);
         if (remote is { } daemon)
             _directory.AddRemotePlaceholder(outcome.AgentId!, daemon.Name, daemon.OwnerUserId, request.Vendor, request.Repository, title, request.Model);
         else
@@ -162,6 +171,7 @@ internal sealed class LaunchHost : IDisposable {
         var standIn = StandIn(agentId, request, title, remote);
         string? early = null;
         lock (_lock) {
+            if (_account != account) return JsonSerializer.SerializeToNode(new StartAgentResult(agentId), IdeJsonContext.Default.StartAgentResult);
             // The id is one the server just minted, so a failure already held for it is this launch's, however long the
             // answer took.
             if (_early.Remove(agentId, out var failure)) early = failure.Reason;
@@ -172,7 +182,7 @@ internal sealed class LaunchHost : IDisposable {
             }
         }
 
-        if (early is not null) Fail(agentId, early, standIn);
+        if (early is not null) Fail(agentId, early, standIn, account);
 
         return JsonSerializer.SerializeToNode(new StartAgentResult(agentId), IdeJsonContext.Default.StartAgentResult);
     }
@@ -254,6 +264,7 @@ internal sealed class LaunchHost : IDisposable {
             _signedIn = ids;
             if (!switched) return;
 
+            _account++;
             _launched.Clear();
             _early.Clear();
         }
@@ -265,9 +276,11 @@ internal sealed class LaunchHost : IDisposable {
         if (AgentIds.Normalize(failure.AgentId) is not { } agentId) return;
 
         AgentRow? standIn;
+        int account;
 
         lock (_lock) {
             if (_disposed) return;
+            account = _account;
             if (!_launched.Remove(agentId, out standIn)) {
                 foreach (var stale in _early.Where(early => _time.GetUtcNow() - early.Value.At > EarlyFailureWindow).Select(early => early.Key).ToList())
                     _early.Remove(stale);
@@ -276,20 +289,31 @@ internal sealed class LaunchHost : IDisposable {
             }
         }
 
-        Fail(agentId, failure.Reason, standIn);
+        Fail(agentId, failure.Reason, standIn, account);
     }
 
     /// <summary>The failed entry takes the stand-in's place before the stand-in goes, so it keeps what the stand-in showed.
     /// Details follow when the server has them.</summary>
-    void Fail(string agentId, string reason, AgentRow standIn) {
+    void Fail(string agentId, string reason, AgentRow standIn, int account) {
         reason = LaunchFailureReasons.WithoutHubLead(reason);
         var failure = new AgentLaunchFailure(LaunchFailureReasons.Code(reason), reason, Details: null);
-        _host.FailLaunch(agentId, failure, standIn);
+        if (!FailFor(account, agentId, failure, standIn)) return;
         _directory.RemovePlaceholder(agentId);
-        _ = AddDetailsAsync(agentId, failure, standIn);
+        _ = AddDetailsAsync(agentId, failure, standIn, account);
     }
 
-    async Task AddDetailsAsync(string agentId, AgentLaunchFailure failure, AgentRow standIn) {
+    /// <summary>Stored under the lock an account switch takes, so a switch either comes first and refuses it or comes
+    /// after and forgets it.</summary>
+    bool FailFor(int account, string agentId, AgentLaunchFailure failure, AgentRow standIn) {
+        lock (_lock) {
+            if (_disposed || _account != account) return false;
+
+            _host.FailLaunch(agentId, failure, standIn);
+            return true;
+        }
+    }
+
+    async Task AddDetailsAsync(string agentId, AgentLaunchFailure failure, AgentRow standIn, int account) {
         CancellationToken ct;
         lock (_lock) {
             if (_disposed) return;
@@ -298,7 +322,7 @@ internal sealed class LaunchHost : IDisposable {
 
         try {
             if (await _lane.GetLaunchFailureDetailsAsync(agentId, ct) is { Length: > 0 } details)
-                _host.FailLaunch(agentId, failure with { Details = details }, standIn);
+                FailFor(account, agentId, failure with { Details = details }, standIn);
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             // Shutting down; the failure already shows without its details.
         }

@@ -554,6 +554,45 @@ public partial class IdeHostTests {
     }
 
     [Test]
+    public async Task An_account_switch_during_the_upload_refuses_the_start_and_sends_nothing() {
+        using var dir = new TempDir();
+        var file = Path.Combine(dir.Path, "notes.md");
+        await File.WriteAllTextAsync(file, "# notes");
+        using var host = new Host();
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { Viewer });
+        host.Uploader.Handler = files => {
+            host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { "user-next" });
+            return new UploadOutcome(UploadKind.Uploaded, ["att-0"], null);
+        };
+        await host.InitializeAsync();
+        var parameters = Start(host.Daemon.DaemonName);
+        parameters["attachments"] = new JsonArray(file);
+
+        var refusal = await RefusedAsync(await host.CallAsync("agents/start", parameters));
+
+        await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo("account_changed");
+        await Assert.That(host.Launch.Requests).IsEmpty();
+    }
+
+    [Test]
+    public async Task Failure_details_that_arrive_after_an_account_switch_are_dropped() {
+        using var host = new Host();
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { Viewer });
+        var details = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.Lane.LaunchFailureDetailsHandler = _ => details.Task;
+        await host.InitializeAsync();
+        await host.CallAsync("agents/start", Start(host.Daemon.DaemonName));
+        host.Lane.LaunchFailuresSubject.OnNext(new LaunchFailure(LaunchedId, "boom"));
+
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { "user-next" });
+        details.SetResult("engine log tail");
+        await host.SettleAsync();
+        var agents = (await host.SubscribeAgentsToEveryRootAsync("agents-1"))["params"]!["agents"]!.AsArray();
+
+        await Assert.That(agents).IsEmpty();
+    }
+
+    [Test]
     public async Task A_start_without_a_runner_repository_or_vendor_is_invalid() {
         using var host = new Host();
         await host.InitializeAsync();
