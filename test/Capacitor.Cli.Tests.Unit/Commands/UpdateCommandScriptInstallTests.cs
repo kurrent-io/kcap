@@ -141,7 +141,8 @@ public class UpdateCommandScriptInstallTests : IDisposable {
         var exit = await Command(f, []).HandleAsync(["--check", "--beta"]);
 
         await Assert.That(exit).IsEqualTo(0);
-        await Assert.That(output.GetCapturedOutput()).Contains("\"beta\":\"1.0.0\"");
+        await Assert.That(output.GetCapturedOutput()).Contains("\"channel\":\"beta\"");
+        await Assert.That(output.GetCapturedOutput()).Contains("\"install_tag\":\"beta\"");
         await Assert.That(f.Layout.RecordedChannel()).IsEqualTo("latest");
         await Assert.That(File.ReadAllBytes(f.Layout.Marker)).IsEquivalentTo(marker);
         await Assert.That(File.Exists(AppConfig.GetConfigPath(Config.Root))).IsFalse();
