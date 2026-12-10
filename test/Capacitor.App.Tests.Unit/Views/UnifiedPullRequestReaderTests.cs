@@ -159,8 +159,14 @@ public class UnifiedPullRequestReaderTests {
             return Task.FromResult(read with { Data = read.Data! with { Description = longDescription } });
         });
         h.Source.PageItems = (section, _, _) => section == "checks"
-            ? Enumerable.Range(1, 6).Select(object (i) => new PullRequestCheckDto {
-                Id = $"pass-{i}", Name = $"Check {i}", Outcome = "success", Status = "completed", Availability = "available",
+            ? Enumerable.Range(0, 7).Select(object (i) => new PullRequestCheckDto {
+                Id = i == 0 ? "skip-1" : $"pass-{i}",
+                Name = i == 0 ? "Plugin markdown guards" : $"Check {i}",
+                AppName = "CI",
+                Url = $"https://github.com/acme/api/actions/runs/{i + 1}",
+                Outcome = i == 0 ? "skipped" : "success",
+                Status = "completed",
+                Availability = "available",
             }).ToArray()
             : null;
         await h.ShowAsync();
@@ -182,7 +188,8 @@ public class UnifiedPullRequestReaderTests {
         AppearanceScope.Pump(h.Window);
         await Assert.That(Math.Abs(scroll.Offset.Y - beforeDetails)).IsLessThanOrEqualTo(2);
 
-        // Jump to Checks near the bottom (clamped above HeaderOverlap) and expand Passing checks: the toggle stays under the pointer.
+        // Jump to Checks near the bottom (clamped above HeaderOverlap) and expand Passing checks: the toggle stays under the pointer,
+        // flips its chevron, and aligns status labels and external-link actions across skipped and passing rows.
         page.Jump("checks");
         await h.SettleAsync();
         AppearanceScope.Pump(h.Window);
@@ -190,6 +197,8 @@ public class UnifiedPullRequestReaderTests {
         var checks = reader.FindControl<UnifiedPullRequestGroupView>("Checks")!;
         var passing = checks.GetVisualDescendants().OfType<ToggleButton>()
             .Single(item => item.Content?.ToString()?.StartsWith("Passing checks", StringComparison.Ordinal) == true);
+        await Assert.That(passing.GetVisualDescendants().OfType<AppIcon>().Single(icon => icon.IsEffectivelyVisible).Kind)
+            .IsEqualTo(Lucide.Avalonia.LucideIconKind.ChevronRight);
         var passingTopBefore = passing.TranslatePoint(default, scroll)!.Value.Y;
         var passingCentre = passing.TranslatePoint(new Point(passing.Bounds.Width / 2, passing.Bounds.Height / 2), h.Window)!.Value;
         h.Window.MouseDown(passingCentre, MouseButton.Left);
@@ -197,8 +206,23 @@ public class UnifiedPullRequestReaderTests {
         AppearanceScope.Pump(h.Window);
         AppearanceScope.Pump(h.Window);
         await Assert.That(passing.IsChecked).IsTrue();
+        await Assert.That(passing.GetVisualDescendants().OfType<AppIcon>().Single(icon => icon.IsEffectivelyVisible).Kind)
+            .IsEqualTo(Lucide.Avalonia.LucideIconKind.ChevronDown);
         var passingTopAfter = passing.TranslatePoint(default, scroll)!.Value.Y;
         await Assert.That(Math.Abs(passingTopAfter - passingTopBefore)).IsLessThanOrEqualTo(2);
+
+        var statusLabels = checks.GetVisualDescendants().OfType<PullRequestStatusLabel>().Where(label => label.IsEffectivelyVisible).ToArray();
+        await Assert.That(statusLabels.Length).IsGreaterThanOrEqualTo(2);
+        var firstStatusX = statusLabels[0].TranslatePoint(default, checks)!.Value.X;
+        foreach (var label in statusLabels.Skip(1))
+            await Assert.That(Math.Abs(label.TranslatePoint(default, checks)!.Value.X - firstStatusX)).IsLessThanOrEqualTo(0.5);
+
+        var skippedRow = checks.FindRow("skip-1")!;
+        var rowStatus = skippedRow.GetVisualDescendants().OfType<PullRequestStatusLabel>().Single();
+        var rowOpen = skippedRow.GetVisualDescendants().OfType<Button>().Single(button => button.IsEffectivelyVisible);
+        var statusCentreY = rowStatus.TranslatePoint(new Point(0, rowStatus.Bounds.Height / 2), skippedRow)!.Value.Y;
+        var openCentreY = rowOpen.TranslatePoint(new Point(0, rowOpen.Bounds.Height / 2), skippedRow)!.Value.Y;
+        await Assert.That(Math.Abs(openCentreY - statusCentreY)).IsLessThanOrEqualTo(1);
     });
 
     [Test]

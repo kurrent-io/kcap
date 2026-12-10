@@ -188,8 +188,8 @@ static partial class DocsShotScenes {
         await WorkspaceFixtures.WaitUntilAsync(() => home.MachinePickerVisible, what: "the machine chip");
     });
 
-    /// The payments session's pull request open on its Checks tab. The reader reads only while its
-    /// window shows, so the scene settles once the checks have been read there.
+    /// The payments session's pull request open in the reader. The reader reads only while its
+    /// window shows, so the scene settles once the overview and visible sections have been read.
     public static async Task<DocsShotScene> PullRequestAsync() {
         PullRequestContextViewModel? reader = null;
         var scene = await MainWindowAsync(arrange: vm => {
@@ -198,7 +198,11 @@ static partial class DocsShotScenes {
             return Task.CompletedTask;
         });
         scene.Settled = () => {
-            if (reader!.CanReveal && !reader.IsChecks) reader.SelectedTabIndex = 1;
+            if (reader!.UnifiedPage is { ShowContent: true } page) {
+                if (reader.CanReveal && !page.Checks.HasRows && !page.Checks.IsLoading) page.Checks.Reveal();
+                return page.Checks.HasRows && page.Checks.HasPassing && !reader.IsReading && reader.ShowsFix;
+            }
+            if (reader.CanReveal && !reader.IsChecks) reader.SelectedTabIndex = 1;
             return reader.CheckRows.Count == 4 && !reader.IsReading && reader.ShowsFix;
         };
         return scene;

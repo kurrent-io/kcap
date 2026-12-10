@@ -18,7 +18,10 @@ public sealed class UnifiedPullRequestGroup : ReactiveObject {
     bool _canFilter;
     bool _loading;
     bool _passingExpanded;
+    bool _hasRows;
     bool _hasPassing;
+    bool _groupRowsEndsList;
+    bool _passedRowsEndsList;
     string _passingLabel = "";
 
     internal UnifiedPullRequestGroup(UnifiedPullRequestPage page, string section, string title, string? thread = null, string? rootComment = null) {
@@ -63,7 +66,10 @@ public sealed class UnifiedPullRequestGroup : ReactiveObject {
     public string MoreAccessibleName => "Load more " + Title.ToLowerInvariant();
     public string EarlierAccessibleName => "Reload earlier " + Title.ToLowerInvariant();
     public bool CanLoad => _canLoad;
+    public bool HasRows => _hasRows;
     public bool HasPassing => _hasPassing;
+    public bool GroupRowsEndsList => _groupRowsEndsList;
+    public bool PassedRowsEndsList => _passedRowsEndsList;
     public string PassingLabel => _passingLabel;
     public bool PassingExpanded {
         get => _passingExpanded;
@@ -95,13 +101,17 @@ public sealed class UnifiedPullRequestGroup : ReactiveObject {
         var passingLabel = passing > 0
             ? partial ? $"Passing checks ({passing} loaded)" : $"Passing checks ({passing})"
             : "";
+        var hasMore = _state is { Next: not null, Stopped: false };
+        this.RaiseAndSetIfChanged(ref _hasRows, _rows.Count > 0, nameof(HasRows));
         this.RaiseAndSetIfChanged(ref _hasPassing, passing > 0, nameof(HasPassing));
         this.RaiseAndSetIfChanged(ref _passingLabel, passingLabel, nameof(PassingLabel));
         this.RaiseAndSetIfChanged(ref _passingExpanded, passingExpanded, nameof(PassingExpanded));
         this.RaiseAndSetIfChanged(ref _loading, pending, nameof(IsLoading));
         this.RaiseAndSetIfChanged(ref _canPage, canPage, nameof(CanPage));
         this.RaiseAndSetIfChanged(ref _canFilter, IsThreads && Page.Context.UnifiedCanRead, nameof(CanFilter));
-        this.RaiseAndSetIfChanged(ref _hasMore, _state is { Next: not null, Stopped: false }, nameof(HasMore));
+        this.RaiseAndSetIfChanged(ref _hasMore, hasMore, nameof(HasMore));
+        this.RaiseAndSetIfChanged(ref _groupRowsEndsList, _rows.Count > 0 && passing == 0 && !hasMore, nameof(GroupRowsEndsList));
+        this.RaiseAndSetIfChanged(ref _passedRowsEndsList, _passing.Count > 0 && !hasMore, nameof(PassedRowsEndsList));
         this.RaiseAndSetIfChanged(ref _hasEarlier, _state is { Evicted: not null, Stopped: false }, nameof(HasEarlier));
         this.RaiseAndSetIfChanged(ref _canLoad, canPage && _state is null or { Stopped: true } or { Pages.Count: 0, Evicted: null }, nameof(CanLoad));
         this.RaiseAndSetIfChanged(ref _note, Status(items.Length), nameof(Note));

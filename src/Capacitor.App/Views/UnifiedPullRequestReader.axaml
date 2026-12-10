@@ -14,8 +14,8 @@
                             <TextBlock Classes="prMuted" TextWrapping="Wrap" VerticalAlignment="Center">
                                 <Run Text="{Binding Context.RepositoryLabel}" /><Run Text=" " /><Run Text="{Binding Context.NumberLabel}" />
                             </TextBlock>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                <Button Command="{Binding Context.OpenGitHubCommand}"
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Button Command="{Binding Context.OpenGitHubCommand}" VerticalAlignment="Center"
                                         Classes="kcapGhost kcapQuiet opens" IsEnabled="{Binding Context.CanOpenSource}"
                                         AutomationProperties.Name="Open pull request in browser">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
@@ -23,7 +23,8 @@
                                         <views:AppIcon Kind="ExternalLink" Size="14" Classes="prExternal" />
                                     </StackPanel>
                                 </Button>
-                                <Button Content="Fix it" Command="{Binding Context.FixCommand}" Classes="kcapPrimary"
+                                <Button x:Name="FixPullRequestButton" Content="Fix it" Command="{Binding Context.FixCommand}"
+                                        Classes="kcapPrimary" VerticalAlignment="Center"
                                         IsVisible="{Binding Context.ShowsFix}" AutomationProperties.Name="Ask the agent to fix this pull request"
                                         ToolTip.Tip="Draft a fix request in the session composer" />
                             </StackPanel>

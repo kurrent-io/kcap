@@ -11,6 +11,7 @@ public sealed partial class PullRequestContextViewModel {
     bool _unifiedChecksChanged;
     bool _unifiedRenewSinglePages;
     bool UnifiedReaderVisible => _usesUnifiedReader && _readerVisible;
+    internal UnifiedPullRequestPage? UnifiedPage => _usesUnifiedReader ? _unifiedPage : null;
 
     internal UnifiedPullRequestPage? SetUnifiedReader(bool enabled) {
         if (_disposed) return null;
