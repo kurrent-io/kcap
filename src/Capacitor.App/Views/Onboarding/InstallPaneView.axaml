@@ -11,7 +11,7 @@
         <Border Classes="onboardingWarning" IsVisible="{Binding RefusalVisible}">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
                 <icons:AppIcon Kind="TriangleAlert" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
-                               Foreground="{StaticResource KcapWarningBrush}" />
+                               Foreground="{StaticResource OnboardingWarningBrush}" />
                 <TextBlock Grid.Column="1" x:Name="RefusalText" Classes="onboardingBody" TextWrapping="Wrap"
                            Text="{Binding RefusalMessage}" />
             </Grid>
@@ -31,7 +31,7 @@
         <Border Classes="onboardingWarning" IsVisible="{Binding ClientProblemVisible}">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
                 <icons:AppIcon Kind="TriangleAlert" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
-                               Foreground="{StaticResource KcapWarningBrush}" />
+                               Foreground="{StaticResource OnboardingWarningBrush}" />
                 <StackPanel Grid.Column="1" Spacing="8">
                     <TextBlock x:Name="ClientProblemText" Classes="onboardingBody" TextWrapping="Wrap"
                                Text="{Binding ClientProblem}" />
@@ -84,7 +84,7 @@
                                                        AutomationProperties.Name="In progress"
                                                        icons:BusyIndicator.IsBusy="{Binding Row.State, Converter={x:Static views:RowStateIsConverter.Instance}, ConverterParameter=Running}" />
                                     </Panel>
-                                    <icons:AppIcon Kind="Check" Size="14" Foreground="{StaticResource KcapSuccessBrush}"
+                                    <icons:AppIcon Kind="Check" Size="14" Foreground="{StaticResource OnboardingSuccessBrush}"
                                                    AutomationProperties.Name="Done"
                                                    IsVisible="{Binding Row.State, Converter={x:Static views:RowStateIsConverter.Instance}, ConverterParameter=Done}" />
                                     <icons:AppIcon Kind="CircleMinus" Size="14" Foreground="{StaticResource OnboardingMutedBrush}"
@@ -136,7 +136,7 @@
         <Border Classes="onboardingWarning" IsVisible="{Binding FailureVisible}">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
                 <icons:AppIcon Kind="TriangleAlert" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
-                               Foreground="{StaticResource KcapDangerBrush}" />
+                               Foreground="{StaticResource OnboardingDangerBrush}" />
                 <StackPanel Grid.Column="1" Spacing="8">
                     <TextBlock Classes="onboardingLabel" FontSize="{StaticResource KcapFontSizeSmall}" Text="{x:Static vm:InstallStepViewModel.LockedText}"
                                IsVisible="{Binding LockedVisible}" />

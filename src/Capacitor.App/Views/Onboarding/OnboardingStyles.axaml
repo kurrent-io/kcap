@@ -83,7 +83,7 @@
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
         <Setter Property="LineHeight" Value="18" />
         <Setter Property="TextWrapping" Value="Wrap" />
-        <Setter Property="Foreground" Value="{StaticResource KcapDangerBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource OnboardingDangerBrush}" />
     </Style>
 
     <!-- Surfaces -->

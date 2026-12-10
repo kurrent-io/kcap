@@ -21,6 +21,11 @@
     <SolidColorBrush x:Key="OnboardingWarningBorderBrush" Color="#47FF7272" />
     <SolidColorBrush x:Key="OnboardingResolvedFillBrush" Color="#0D5BE0B3" />
     <SolidColorBrush x:Key="OnboardingResolvedBorderBrush" Color="#425BE0B3" />
+    <!-- The pane is dark in every app theme, so an outcome glyph here takes the dark surface's tone: the light
+         theme's success, warning and danger are dark colours, and they read dark-on-dark on this canvas. -->
+    <SolidColorBrush x:Key="OnboardingSuccessBrush" Color="#64D998" />
+    <SolidColorBrush x:Key="OnboardingWarningBrush" Color="#EBB64F" />
+    <SolidColorBrush x:Key="OnboardingDangerBrush" Color="#FFA8A0" />
     <RadialGradientBrush x:Key="OnboardingBloomBrush" GradientOrigin="50%,50%" Center="50%,50%" RadiusX="50%" RadiusY="50%">
         <GradientStop Offset="0" Color="#8C631B3A" />
         <GradientStop Offset="0.4" Color="#38631B3A" />
