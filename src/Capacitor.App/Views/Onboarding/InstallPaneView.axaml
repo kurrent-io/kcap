@@ -77,8 +77,9 @@
                                     <icons:AppIcon Kind="Circle" Size="14" Foreground="{StaticResource OnboardingMutedBrush}"
                                                    AutomationProperties.Name="Waiting"
                                                    IsVisible="{Binding Row.State, Converter={x:Static views:RowStateIsConverter.Instance}, ConverterParameter=Pending}" />
-                                    <Panel Classes="onboardingSpinner"
-                                           IsVisible="{Binding Row.State, Converter={x:Static views:RowStateIsConverter.Instance}, ConverterParameter=Running}">
+                                    <!-- No onboardingSpinner class: its 20px box would outgrow this 14px cell and the
+                                         row's mark would jump size as it starts. -->
+                                    <Panel IsVisible="{Binding Row.State, Converter={x:Static views:RowStateIsConverter.Instance}, ConverterParameter=Running}">
                                         <icons:AppIcon Kind="LoaderCircle" Size="14" Foreground="{StaticResource OnboardingAccentBrush}"
                                                        AutomationProperties.Name="In progress"
                                                        icons:BusyIndicator.IsBusy="{Binding Row.State, Converter={x:Static views:RowStateIsConverter.Instance}, ConverterParameter=Running}" />
