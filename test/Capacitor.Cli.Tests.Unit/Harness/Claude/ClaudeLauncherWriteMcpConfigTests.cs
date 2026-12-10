@@ -138,36 +138,37 @@ public class ClaudeLauncherWriteMcpConfigTests {
     /// <summary>Claude prompts for any server not listed by name, so trusting a worktree lists every one.</summary>
     [Test]
     public async Task Trust_lists_every_unlisted_mcp_json_server() {
-        var (paths, _, sourceRepo, worktree) = Seed();
+        var (paths, _, _, worktree) = Seed();
 
         File.WriteAllText(Path.Combine(worktree, ".mcp.json"), """{ "mcpServers": { "one": {}, "two": {}, "three": {} } }""");
 
-        ClaudeLauncher.TrustWorktreeInClaudeConfig(sourceRepo, worktree, paths);
+        ClaudeLauncher.TrustWorktreeInClaudeConfig(worktree, paths);
 
         var settings = JsonNode.Parse(File.ReadAllText(Path.Combine(worktree, ".claude", "settings.local.json")))!;
         var enabled  = settings["enabledMcpjsonServers"]!.AsArray().Select(n => n!.GetValue<string>());
         await Assert.That(enabled).IsEquivalentTo(["one", "two", "three"]);
     }
 
-    /// <summary>A worktree sits inside its source repository, and Claude also reads the <c>.mcp.json</c>
-    /// files above its cwd, so the repository's own servers are rejected by name: neither prompted for
-    /// nor run. A server the worktree's own <c>.mcp.json</c> declares stays approved.</summary>
+    /// <summary>Claude reads every <c>.mcp.json</c> from its cwd up to the filesystem root, past the
+    /// repository root, so each server above the worktree is rejected by name: neither prompted for nor
+    /// run. A server the worktree's own <c>.mcp.json</c> declares stays approved.</summary>
     [Test]
-    public async Task Trust_rejects_the_repository_servers_above_the_worktree() {
+    public async Task Trust_rejects_every_mcp_json_server_above_the_worktree() {
         var (paths, _, _, _) = Seed();
         string sourceRepo = Tmp.CreateDir("repo");
         string worktree   = Tmp.CreateDir("repo", ".capacitor", "worktrees", "agent");
 
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(sourceRepo)!, ".mcp.json"), """{ "mcpServers": { "parent": {} } }""");
         File.WriteAllText(Path.Combine(sourceRepo, ".mcp.json"), """{ "mcpServers": { "avalonia-docs": {}, "mine": {} } }""");
         File.WriteAllText(Path.Combine(sourceRepo, ".capacitor", ".mcp.json"), """{ "mcpServers": { "nested": {} } }""");
         File.WriteAllText(Path.Combine(worktree, ".mcp.json"), """{ "mcpServers": { "mine": {} } }""");
 
-        ClaudeLauncher.TrustWorktreeInClaudeConfig(sourceRepo, worktree, paths);
+        ClaudeLauncher.TrustWorktreeInClaudeConfig(worktree, paths);
 
         var settings = JsonNode.Parse(File.ReadAllText(Path.Combine(worktree, ".claude", "settings.local.json")))!;
         var disabled = settings["disabledMcpjsonServers"]!.AsArray().Select(n => n!.GetValue<string>());
         var enabled  = settings["enabledMcpjsonServers"]!.AsArray().Select(n => n!.GetValue<string>());
-        await Assert.That(disabled).IsEquivalentTo(["avalonia-docs", "nested"]);
+        await Assert.That(disabled).IsEquivalentTo(["parent", "avalonia-docs", "nested"]);
         await Assert.That(enabled).IsEquivalentTo(["mine"]);
     }
 
@@ -175,12 +176,12 @@ public class ClaudeLauncherWriteMcpConfigTests {
     /// its answer, so a hosted launch marks it seen, leaving every other key as it was.</summary>
     [Test]
     public async Task Trust_marks_the_auto_mode_offer_seen_and_keeps_other_keys() {
-        var (paths, configDir, sourceRepo, worktree) = Seed();
+        var (paths, configDir, _, worktree) = Seed();
 
         File.WriteAllText(Path.Combine(configDir, ".claude.json"),
             """{ "hasSeenAutoDefaultNudge": false, "numStartups": 3, "projects": { "/elsewhere": { "allowedTools": ["Bash"] } } }""");
 
-        ClaudeLauncher.TrustWorktreeInClaudeConfig(sourceRepo, worktree, paths);
+        ClaudeLauncher.TrustWorktreeInClaudeConfig(worktree, paths);
 
         var root = JsonNode.Parse(File.ReadAllText(Path.Combine(configDir, ".claude.json")))!;
         await Assert.That(root["hasSeenAutoDefaultNudge"]!.GetValue<bool>()).IsTrue();
@@ -299,7 +300,7 @@ public class ClaudeLauncherWriteMcpConfigTests {
     /// </summary>
     [Test]
     public async Task Trust_write_during_a_parked_doctor_clean_cannot_be_lost() {
-        var (paths, configDir, sourceRepo, worktree) = Seed();
+        var (paths, configDir, _, worktree) = Seed();
 
         var cfgPath           = Path.Combine(configDir, ".claude.json");
         const string snapshot = """{ "mcpServers": { "kcap-flows": { "command": "kcap", "args": ["mcp","flows"] } } }""";
@@ -309,7 +310,7 @@ public class ClaudeLauncherWriteMcpConfigTests {
         var outcome = Capacitor.Cli.Commands.McpDoctorSection.TryCleanClaudeConfig(
             cfgPath, snapshot, null, out _,
             afterReReadForTesting: () => {
-                trust = Task.Run(() => ClaudeLauncher.TrustWorktreeInClaudeConfig(sourceRepo, worktree, paths));
+                trust = Task.Run(() => ClaudeLauncher.TrustWorktreeInClaudeConfig(worktree, paths));
                 // With the shared lock the trust writer blocks here (this thread holds the
                 // lock), so the bounded wait elapses. Without it, the trust write finishes
                 // NOW, and the doctor's rename below deterministically overwrites it.

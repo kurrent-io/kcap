@@ -76,7 +76,7 @@ internal sealed partial class ClaudeLauncher(
         }
 
         try {
-            TrustWorktreeInClaudeConfig(ctx.SourceRepoPath, ctx.Worktree.Path, paths);
+            TrustWorktreeInClaudeConfig(ctx.Worktree.Path, paths);
         } catch (Exception ex) {
             LogTrustWorktreeFailed(ex, ctx.AgentId);
         }
@@ -423,7 +423,7 @@ internal sealed partial class ClaudeLauncher(
         return OperatingSystem.IsWindows() ? full.Replace('\\', '/') : full;
     }
 
-    internal static void TrustWorktreeInClaudeConfig(string sourceRepoPath, string worktreePath, ClaudePaths paths) {
+    internal static void TrustWorktreeInClaudeConfig(string worktreePath, ClaudePaths paths) {
         // Serialize against concurrent agent launches. paths.UserConfigJson is shared by every
         // launch under the layout and {worktree}/.claude/settings.local.json is touched by
         // MergeToolPermissions on the same path; interleaved reads and writes could drop updates
@@ -474,10 +474,10 @@ internal sealed partial class ClaudeLauncher(
 
             // Claude asks about every .mcp.json server not approved or rejected by name, in this
             // per-worktree settings file. Its own .mcp.json holds what WriteMcpConfig copied in, so it is
-            // approved; Claude also reads the .mcp.json files above its cwd, and those are the source
-            // repository's, which a hosted agent must not run.
+            // approved; Claude also reads every .mcp.json above its cwd up to the filesystem root (the
+            // source repository's and beyond), which a hosted agent must not run.
             var serverNames = ReadMcpJsonServerNames(worktreePath);
-            var rejected    = RepositoryMcpJsonServerNames(sourceRepoPath, worktreePath).Except(serverNames).ToList();
+            var rejected    = AncestorMcpJsonServerNames(worktreePath).Except(serverNames).ToList();
 
             if (serverNames.Count == 0 && rejected.Count == 0) return;
 
@@ -532,18 +532,14 @@ internal sealed partial class ClaudeLauncher(
         return true;
     }
 
-    /// <summary>Servers declared by the <c>.mcp.json</c> files between the worktree and the source repository
-    /// root, inclusive of the root: a worktree under <c>&lt;repo&gt;/.capacitor/worktrees</c> sees them all.</summary>
-    static IEnumerable<string> RepositoryMcpJsonServerNames(string sourceRepoPath, string worktreePath) {
-        var root = Path.GetFullPath(sourceRepoPath).TrimEnd(Path.DirectorySeparatorChar);
-        var dir  = Path.GetDirectoryName(Path.GetFullPath(worktreePath).TrimEnd(Path.DirectorySeparatorChar));
+    /// <summary>Servers declared by the <c>.mcp.json</c> in every directory above the worktree, up to and
+    /// including the filesystem root: Claude's lookup does not stop at the repository root.</summary>
+    static List<string> AncestorMcpJsonServerNames(string worktreePath) {
+        List<string> names = [];
 
-        if (dir is null || !(dir + Path.DirectorySeparatorChar).StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
-            return [];
-
-        var names = new List<string>();
-
-        for (; dir is not null && dir.Length >= root.Length; dir = Path.GetDirectoryName(dir))
+        for (var dir = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(Path.GetFullPath(worktreePath)));
+             dir is not null;
+             dir = Path.GetDirectoryName(dir))
             names.AddRange(ReadMcpJsonServerNames(dir));
 
         return names;
