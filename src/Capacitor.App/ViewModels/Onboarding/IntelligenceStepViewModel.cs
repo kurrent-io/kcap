@@ -256,12 +256,12 @@ public sealed class IntelligenceStepViewModel : ReactiveObject, IWizardStep, IIm
 
         try {
             switch (await _cli.LocalIntelligenceAsync(answer, model, key, baseUrl, importOutcomes, ct).ConfigureAwait(true)) {
-                case IntelligenceSetupOutcome.Applied { Response: var applied, SearchNotReset: var searchNotReset }:
+                case IntelligenceSetupOutcome.Applied { Response: var applied, SearchNotReset: var failure }:
                     _sent   = (answer, model, key, baseUrl);
                     Applied = applied;
-                    if (searchNotReset is null) return true;
+                    if (failure is null) return true;
 
-                    Error  = SearchNotResetText.For(searchNotReset);
+                    Error  = SearchNotResetText.For(failure.Value);
                     _noted = _sent;
                     return false;
                 case IntelligenceSetupOutcome.Refused { Error: var code }:

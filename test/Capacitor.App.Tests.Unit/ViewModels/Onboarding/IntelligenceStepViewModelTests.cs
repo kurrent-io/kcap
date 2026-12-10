@@ -205,11 +205,11 @@ public class IntelligenceStepViewModelTests {
     public async Task A_saved_answer_that_left_search_on_cohere_says_why_then_goes_on() {
         var h = new Harness();
         h.Cli.IntelligenceBehavior = _ => Task.FromResult<IntelligenceSetupOutcome>(
-            new IntelligenceSetupOutcome.Applied(new("local_agent", "claude", null, true, 200, ["titles"]), "no model"));
+            new IntelligenceSetupOutcome.Applied(new("local_agent", "claude", null, true, 200, ["titles"]), SearchResetFailure.NotMoved));
         await h.EnterAsync();
 
         await Assert.That(await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsFalse();
-        await Assert.That(h.Vm.Error).IsEqualTo(Capacitor.App.ViewModels.SearchNotResetText.For("no model"));
+        await Assert.That(h.Vm.Error).IsEqualTo(Capacitor.App.ViewModels.SearchNotResetText.For(SearchResetFailure.NotMoved));
         await Assert.That(h.Vm.Applied).IsNotNull();
 
         await Assert.That(await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsTrue();
@@ -221,7 +221,7 @@ public class IntelligenceStepViewModelTests {
     public async Task An_answer_noted_before_another_was_stored_is_sent_again() {
         var h = new Harness();
         h.Cli.IntelligenceBehavior = answer => Task.FromResult<IntelligenceSetupOutcome>(
-            new IntelligenceSetupOutcome.Applied(new("local_agent", answer.Harness, null, true, 200, ["titles"]), answer.Harness == "claude" ? "no model" : null));
+            new IntelligenceSetupOutcome.Applied(new("local_agent", answer.Harness, null, true, 200, ["titles"]), answer.Harness == "claude" ? SearchResetFailure.NotMoved : null));
         await h.EnterAsync();
 
         await Assert.That(await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsFalse();

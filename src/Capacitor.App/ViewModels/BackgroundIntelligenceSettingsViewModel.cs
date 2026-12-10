@@ -355,7 +355,7 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
                         _fresh     = false;
                         _readError = ReadBackFailed;
                     }
-                    if (searchNotReset is not null) _modeError = SearchNotResetText.For(searchNotReset);
+                    if (searchNotReset is { } failure) _modeError = SearchNotResetText.For(failure);
                     break;
                 case IntelligenceSetupOutcome.Refused { Error: var code }:
                     _modeError = Line(IntelligenceRefusals.Describe(code));

@@ -13,16 +13,17 @@ sealed class CohereSearchReset(ILocalInstallerFactory installers) {
      && !(applied.Mode == IntelligenceModes.Provider && applied.Vendor == IntelligenceVendor.Cohere.Id);
 
     public async Task<CohereSearchResetOutcome> RunAsync(IProgress<LocalInstallEvent> progress, CancellationToken ct) {
-        string? skipped = null;
+        string?         skipped   = null;
+        LocalInstaller? installer = null;
 
         try {
-            var installer = installers.Create();
+            installer = installers.Create();
             var plan      = installer.Preflight();
             var offer     = await installer.ReadEmbeddingOfferAsync(plan.Existing?.Version ?? plan.Version, ct);
 
             // Only a manifest that names no model means keyword search; one that cannot be read says nothing.
             if (offer.Failure is { } failure)
-                return new CohereSearchResetOutcome.Failed($"The built-in search model could not be looked up ({failure}).");
+                return new CohereSearchResetOutcome.Failed(SearchResetFailure.LookupFailed, $"The built-in search model could not be looked up ({failure}).");
 
             var builtin = offer.Model;
             LocalEmbeddingAnswer answer = builtin is null ? new LocalEmbeddingAnswer.Skip() : new LocalEmbeddingAnswer.Builtin();
@@ -36,10 +37,14 @@ sealed class CohereSearchReset(ILocalInstallerFactory installers) {
             return installer.EmbeddingSetting?.Provider switch {
                 LocalEmbeddingProvider.Builtin => new CohereSearchResetOutcome.Builtin(),
                 LocalEmbeddingProvider.None    => new CohereSearchResetOutcome.Keyword(),
-                _                              => new CohereSearchResetOutcome.Failed(skipped ?? "setup left the search setting as it was"),
+                _                              => new CohereSearchResetOutcome.Failed(SearchResetFailure.NotMoved, skipped ?? "setup left the search setting as it was"),
             };
         } catch (Exception ex) {
-            return new CohereSearchResetOutcome.Failed(LocalSetupJsonLines.Classify(ex).Message);
+            // Setup records the new setting before it restarts and checks the server, so a later step can fail after it.
+            var moved = installer?.EmbeddingSetting is not null and not { Provider: LocalEmbeddingProvider.Cohere };
+
+            return new CohereSearchResetOutcome.Failed(moved ? SearchResetFailure.Unfinished : SearchResetFailure.NotMoved,
+                LocalSetupJsonLines.Classify(ex).Message);
         }
     }
 }

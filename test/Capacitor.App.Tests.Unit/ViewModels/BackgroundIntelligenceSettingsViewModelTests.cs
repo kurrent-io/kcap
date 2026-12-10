@@ -330,14 +330,14 @@ public class BackgroundIntelligenceSettingsViewModelTests {
         await rig.Vm.ShownAsync();
         rig.Cli.IntelligenceBehavior = _ => {
             rig.Server = Settings(IntelligenceModes.None);
-            return Task.FromResult<IntelligenceSetupOutcome>(new IntelligenceSetupOutcome.Applied(new("none", null, null, true, 300, []), "no model"));
+            return Task.FromResult<IntelligenceSetupOutcome>(new IntelligenceSetupOutcome.Applied(new("none", null, null, true, 300, []), SearchResetFailure.NotMoved));
         };
 
         rig.Option("none").IsSelected = true;
         await rig.Vm.SaveModeAsync();
 
         await Assert.That(rig.SelectedToken).IsEqualTo("none");
-        await Assert.That(rig.Vm.ModeError).IsEqualTo(SearchNotResetText.For("no model"));
+        await Assert.That(rig.Vm.ModeError).IsEqualTo(SearchNotResetText.For(SearchResetFailure.NotMoved));
     });
 
     [Test]

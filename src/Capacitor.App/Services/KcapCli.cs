@@ -536,7 +536,7 @@ public sealed class KcapCli : IKcapCli {
         var result = await Run(cliPath, [.. args], new RunOptions(EnvOverlay: env, Timeout: LocalStartTimeout), ct).ConfigureAwait(false);
 
         return IntelligenceLine(result) switch {
-            { Applied: { } applied } line       => new IntelligenceSetupOutcome.Applied(applied, line.SearchError),
+            { Applied: { } applied } line       => new IntelligenceSetupOutcome.Applied(applied, SearchFailure(line)),
             { Ok: false, Error: { } error } when result.ExitCode == 2 => new IntelligenceSetupOutcome.Refused(error),
             { Ok: false, Error: { } error }     => new IntelligenceSetupOutcome.Failed(error),
             _                                   => new IntelligenceSetupOutcome.Failed(Unanswered(result)),
@@ -567,6 +567,14 @@ public sealed class KcapCli : IKcapCli {
             { Ok: false, Error: { } error }     => new IntelligenceSettingsOutcome.Failed(error),
             _                                   => new IntelligenceSettingsOutcome.Failed(Unanswered(result)),
         };
+    }
+
+    /// <summary>The kind the UI words its message from; the detail, which may hold URLs and exception text, is only logged.</summary>
+    static SearchResetFailure? SearchFailure(IntelligenceCliLine line) {
+        if (line.SearchError is null && line.SearchErrorKind is null) return null;
+
+        Console.Error.WriteLine($"kcap app: search was not moved off Cohere ({line.SearchErrorKind}): {line.SearchError}");
+        return SearchResetFailureNames.Parse(line.SearchErrorKind);
     }
 
     static IntelligenceCliLine? IntelligenceLine(ProcessResult result) {

@@ -1074,12 +1074,13 @@ public class KcapCliTests {
         await Assert.That(refused.SeenArgs!).DoesNotContain("--model");
     }
 
-    /// <summary>An answer stored while search could not move off Cohere still reads as applied, carrying why</summary>
+    /// <summary>An answer stored while search could not move off Cohere still reads as applied, carrying the kind of
+    /// failure; the detail stays out of the outcome the UI words its message from</summary>
     [Test]
     public async Task Local_intelligence_reads_a_search_that_could_not_be_reset() {
         var runner = new FakeProcessRunner {
             Behavior = _ => Task.FromResult(new ProcessResult(3,
-                """{"ok":true,"mode":"none","import_outcomes":true,"backlog_session_touches_per_day":200,"resolving":[],"search_error":"no model"}""",
+                """{"ok":true,"mode":"none","import_outcomes":true,"backlog_session_touches_per_day":200,"resolving":[],"search_error":"Could not read https://bundles.test/x: down","search_error_kind":"lookup_failed"}""",
                 "", false)),
         };
 
@@ -1087,7 +1088,8 @@ public class KcapCliTests {
             Cli.Core.Setup.Intelligence.IntelligenceAnswer.None, null, null, null, null, CancellationToken.None);
 
         await Assert.That(outcome).IsTypeOf<Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome.Applied>();
-        await Assert.That(((Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome.Applied)outcome).SearchNotReset).IsEqualTo("no model");
+        await Assert.That(((Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome.Applied)outcome).SearchNotReset)
+            .IsEqualTo(Cli.Core.Setup.Intelligence.SearchResetFailure.LookupFailed);
     }
 
     /// <summary>The settings travel as the command writes them, through the same serializer, into the outcome the tab

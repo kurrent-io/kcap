@@ -98,6 +98,7 @@ sealed class LocalIntelligenceCommand(ICapacitorHttpClient http, LocalRoot root,
             Write(IntelligenceCliLine.From(r) with {
                 Search      = reset switch { CohereSearchResetOutcome.Builtin => "builtin", CohereSearchResetOutcome.Keyword => "keyword", _ => null },
                 SearchError = (reset as CohereSearchResetOutcome.Failed)?.Message,
+                SearchErrorKind = (reset as CohereSearchResetOutcome.Failed)?.Kind.Wire(),
             });
 
             return reset is CohereSearchResetOutcome.Failed ? SearchNotReset : Applied;
@@ -114,6 +115,9 @@ sealed class LocalIntelligenceCommand(ICapacitorHttpClient http, LocalRoot root,
         switch (outcome) {
             case CohereSearchResetOutcome.Builtin: Console.Out.WriteLine($"  {SearchBuiltinLine}"); break;
             case CohereSearchResetOutcome.Keyword: Console.Out.WriteLine($"  {SearchKeywordLine}"); break;
+            case CohereSearchResetOutcome.Failed { Kind: SearchResetFailure.Unfinished, Message: var message }:
+                Console.Error.WriteLine($"  ! The search setting changed, but setup did not finish: {message} Run kcap setup --local again.");
+                return SearchNotReset;
             case CohereSearchResetOutcome.Failed { Message: var message }:
                 Console.Error.WriteLine($"  ! Search by meaning still uses Cohere, so search works by keyword only: {message} "
                                       + "Run kcap setup --local --builtin-embeddings to search by meaning again.");

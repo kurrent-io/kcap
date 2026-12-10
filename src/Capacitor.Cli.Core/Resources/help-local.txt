@@ -51,7 +51,8 @@ Subcommands:
                             When search by meaning embeds with Cohere (setup's --cohere-embeddings), any answer
                             other than cohere puts search back to the built-in model, or to keyword search when
                             this version offers none, and restarts the server; --json reports it as "search", or why
-                            it could not as "search_error".
+                            it could not as "search_error" and "search_error_kind" (not_moved, lookup_failed, or
+                            unfinished: the setting changed but setup did not finish).
       --model <model>       A provider's model. Without it the server's default runs (gpt-6-luna for OpenAI).
       --base-url <url>      With cohere: your own Cohere endpoint, such as https://cohere.internal, instead of
                             the hosted API. The key is then optional: COHERE_API_KEY is sent when set, and

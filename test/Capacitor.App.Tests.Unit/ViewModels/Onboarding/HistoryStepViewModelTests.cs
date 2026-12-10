@@ -50,7 +50,7 @@ public class HistoryStepViewModelTests {
         public Cli.Core.Setup.Intelligence.IntelligenceSetupResponse? Applied { get; set; }
         public readonly List<bool> Reposted = [];
         public Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome? Refusal;
-        public string? SearchNotReset;
+        public Cli.Core.Setup.Intelligence.SearchResetFailure? SearchNotReset;
         public TaskCompletionSource? Gate;
 
         public async Task<Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome?> ApplyImportOutcomesAsync(bool importOutcomes, CancellationToken ct) {
@@ -1030,12 +1030,12 @@ public class HistoryStepViewModelTests {
     public async Task A_stored_choice_that_left_search_on_cohere_says_why_then_imports() {
         var h = new Harness(Report(), onLocalPath: true);
         h.Intelligence.Applied        = Took("local_agent", harness: "codex");
-        h.Intelligence.SearchNotReset = "no model";
+        h.Intelligence.SearchNotReset = Cli.Core.Setup.Intelligence.SearchResetFailure.NotMoved;
         await h.EnterAsync();
         h.Vm.SummariseOutcomes = false;
 
         await Assert.That(await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsFalse();
-        await Assert.That(h.Vm.SummariseError).IsEqualTo(Capacitor.App.ViewModels.SearchNotResetText.For("no model"));
+        await Assert.That(h.Vm.SummariseError).IsEqualTo(Capacitor.App.ViewModels.SearchNotResetText.For(Cli.Core.Setup.Intelligence.SearchResetFailure.NotMoved));
         await Assert.That(h.Cli.ImportRequests).IsEmpty();
 
         await Assert.That(await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsTrue();

@@ -1,5 +1,6 @@
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core.LocalEdition;
+using Capacitor.Cli.Core.Setup.Intelligence;
 using Capacitor.Cli.LocalEdition;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
@@ -264,27 +265,29 @@ public class LocalIntelligenceCommandTests {
         await Assert.That(stdout.GetCapturedOutput()).Contains(said);
     }
 
-    /// <summary>A reset that fails keeps the stored answer but exits with its own code and says why, so neither a script
-    /// nor the desktop app reads it as a clean apply</summary>
+    /// <summary>A reset that fails keeps the stored answer but exits with its own code and says why, with the kind the
+    /// desktop app words its own message from, so neither a script nor the app reads it as a clean apply</summary>
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task A_failed_reset_keeps_the_answer_and_exits_with_its_own_code(bool json) {
+    [Arguments(SearchResetFailure.NotMoved,   true,  "\"search_error_kind\":\"not_moved\"")]
+    [Arguments(SearchResetFailure.Unfinished, true,  "\"search_error_kind\":\"unfinished\"")]
+    [Arguments(SearchResetFailure.NotMoved,   false, "still uses Cohere")]
+    [Arguments(SearchResetFailure.Unfinished, false, "Run kcap setup --local again")]
+    public async Task A_failed_reset_keeps_the_answer_and_exits_with_its_own_code(SearchResetFailure kind, bool json, string said) {
         var root = new LocalRoot(Tmp.Path);
         LocalEmbeddingFile.Write(root, LocalEmbeddingSetting.Cohere);
         using var server  = Serve(200, Applied.Replace("\"local_agent\"", "\"none\""));
         using var console = ConsoleOutput.StartFullCapture();
 
         var exit = await Command(server.Url, root: root,
-                resetSearch: _ => Task.FromResult<CohereSearchResetOutcome>(new CohereSearchResetOutcome.Failed("the model could not be downloaded")))
+                resetSearch: _ => Task.FromResult<CohereSearchResetOutcome>(new CohereSearchResetOutcome.Failed(kind, "the model could not be downloaded")))
             .HandleAsync(["local", "intelligence", "none", .. json ? new[] { "--json" } : []]);
 
         await Assert.That(exit).IsEqualTo(LocalIntelligenceCommand.SearchNotReset);
         await Assert.That(LocalIntelligenceRecord.For(Config.Root, InstallationId).Mode).IsEqualTo("none");
         if (json)
             await Assert.That(console.GetCapturedOutput()).Contains("\"ok\":true,\"mode\":\"none\"")
-                .And.Contains("\"search_error\":\"the model could not be downloaded\"");
+                .And.Contains("\"search_error\":\"the model could not be downloaded\"").And.Contains(said);
         else
-            await Assert.That(console.GetCapturedError()).Contains("the model could not be downloaded");
+            await Assert.That(console.GetCapturedError()).Contains("the model could not be downloaded").And.Contains(said);
     }
 }

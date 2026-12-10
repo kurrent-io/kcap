@@ -32,12 +32,14 @@ public class CohereSearchResetTests {
 
     FakeLocalServerService Service => field ??= new(_log, Home);
 
+    FakeLocalServer Server => field ??= new(_log, Root);
+
     [Before(Test)]
     public void WriteConfig() =>
         Tmp.CreateFile("cfg/config.json", """{"version":2,"active_profile":"default","profiles":{"default":{}}}""");
 
     LocalInstaller Installer(FakeBundle bundle, FakeOllama ollama) =>
-        new(Root, new ConfigRoot(Tmp.PathTo("cfg"), ManagedSource.None), Home, Service, bundle.Client(), new HttpClient(new FakeLocalServer(_log, Root)),
+        new(Root, new ConfigRoot(Tmp.PathTo("cfg"), ManagedSource.None), Home, Service, bundle.Client(), new HttpClient(Server),
             bundle.Key, new LocalPlatform(true, false, false, Architecture.Arm64), TimeProvider.System, _ => []) {
             Version     = Version,
             SocketLimit = int.MaxValue,
@@ -111,8 +113,24 @@ public class CohereSearchResetTests {
         var outcome = await ResetFromCohere(bundle, manifestLost: true);
 
         await Assert.That(outcome).IsTypeOf<CohereSearchResetOutcome.Failed>();
-        await Assert.That(((CohereSearchResetOutcome.Failed)outcome).Message).Contains("could not be looked up");
+        await Assert.That(((CohereSearchResetOutcome.Failed)outcome).Kind).IsEqualTo(SearchResetFailure.LookupFailed);
         await Assert.That(LocalEmbeddingFile.Read(Root)).IsEqualTo(LocalEmbeddingSetting.Cohere);
         await Assert.That(ServedProvider()).IsEqualTo("cohere");
+    }
+
+    /// <summary>A failure after the new setting is recorded must not claim search still uses Cohere: the setting moved,
+    /// and only setup's later steps did not finish</summary>
+    [Test]
+    public async Task A_failure_after_the_setting_moved_says_setup_did_not_finish() {
+        using var bundle = new FakeBundle(Tmp.PathTo("bundle.tar.gz"), Version);
+        using var ollama = new FakeOllama();
+        await Installer(bundle, ollama).InstallAsync(new(true, true, new LocalEmbeddingAnswer.Cohere()), _events, CancellationToken.None);
+        Server.WhileAllowed = FakeAuthConfig.Forbidden;
+
+        var outcome = await new CohereSearchReset(new FakeLocalInstallerFactory(() => Installer(bundle, ollama))).RunAsync(_events, CancellationToken.None);
+
+        await Assert.That(LocalEmbeddingFile.Read(Root)).IsEqualTo(LocalEmbeddingSetting.Declined);
+        await Assert.That(outcome).IsTypeOf<CohereSearchResetOutcome.Failed>();
+        await Assert.That(((CohereSearchResetOutcome.Failed)outcome).Kind).IsEqualTo(SearchResetFailure.Unfinished);
     }
 }

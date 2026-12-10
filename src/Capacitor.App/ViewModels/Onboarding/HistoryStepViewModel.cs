@@ -584,7 +584,7 @@ public sealed class HistoryStepViewModel : ReactiveObject, IWizardStep {
 
         // A stored choice that left search on Cohere holds the page once to say so; the next Next imports.
         SummariseError = outcome switch {
-            IntelligenceSetupOutcome.Applied { SearchNotReset: { } reason } => SearchNotResetText.For(reason),
+            IntelligenceSetupOutcome.Applied { SearchNotReset: { } failure } => SearchNotResetText.For(failure),
             IntelligenceSetupOutcome.Applied                         => null,
             IntelligenceSetupOutcome.Refused { Error: var code }     => IntelligenceRefusals.Describe(code),
             IntelligenceSetupOutcome.Failed { Problem: var problem } => $"Could not reach the local server: {problem}",
