@@ -95,6 +95,11 @@ public class UnifiedPullRequestReaderTests {
         await Assert.That(page.Anchor.Section).IsEqualTo("conversation");
         await Assert.That(comments.Heading.TranslatePoint(default, scroll)!.Value.Y).IsLessThan(0);
         var offset = scroll.Offset.Y;
+        // Focus elsewhere first, as when the reader is replaced, so restoring it is a new focus event.
+        var refresh = reader.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Refresh"));
+        await Assert.That(refresh.Focus(NavigationMethod.Tab)).IsTrue();
+        AppearanceScope.Pump(h.Window);
+        await Assert.That(scroll.Offset.Y).IsEqualTo(offset);
 
         reader.FocusReader();
         AppearanceScope.Pump(h.Window);

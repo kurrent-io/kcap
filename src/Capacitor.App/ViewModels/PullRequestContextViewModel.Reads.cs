@@ -184,7 +184,7 @@ public sealed partial class PullRequestContextViewModel {
                         return;
                     }
                 }
-                if (read.Kind is PullRequestReadKind.Ready or PullRequestReadKind.Stale && read.Data is { } page && AcceptAccess(read, fromPage: true)) {
+                if (read.Kind is PullRequestReadKind.Ready or PullRequestReadKind.Stale && read.Data is { } page && AcceptAccess(read, fromPage: true, startedUnified)) {
                     var state = _sections.GetValueOrDefault(key) ?? new PullRequestSectionState(key);
                     if (state.Snapshot is not null && state.Snapshot != page.SnapshotId && cursor is not null) { FailProtocol(read.Reader); return; }
                     if (refresh || state.Snapshot != page.SnapshotId) { state.Pages.Clear(); state.Earlier.Clear(); }

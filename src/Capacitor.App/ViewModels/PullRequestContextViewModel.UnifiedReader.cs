@@ -5,6 +5,8 @@ namespace Capacitor.App.ViewModels;
 public sealed partial class PullRequestContextViewModel {
     UnifiedPullRequestPage? _unifiedPage;
     bool _usesUnifiedReader;
+    // Sections restored from the page cache stay unchecked until an overview confirms their account and commit.
+    bool _restoredUnchecked;
     bool UnifiedReaderVisible => _usesUnifiedReader && _readerVisible;
 
     internal UnifiedPullRequestPage? SetUnifiedReader(bool enabled) {
@@ -18,7 +20,11 @@ public sealed partial class PullRequestContextViewModel {
             }
             InvalidateUnifiedHead(_overview?.HeadSha);
         }
-        else _unifiedPage?.ReleasePages();
+        else {
+            _unifiedPage?.ReleasePages();
+            // The tabbed reader does not check restored sections, so they cannot outlive the unified reader.
+            if (_restoredUnchecked) { _sections.Clear(); _restoredUnchecked = false; }
+        }
         Notify();
         if (enabled) _unifiedPage?.LoadVisited();
         else if (_readerVisible && CanReveal && ReadsRows) LoadOrRefreshSection();
@@ -56,6 +62,7 @@ public sealed partial class PullRequestContextViewModel {
     internal void RestoreUnifiedPages() {
         if (!_usesUnifiedReader || _selected is not { } choice || _unifiedPage?.TakePages(choice.Subject) is not { } cached) return;
         foreach (var (key, state) in cached) _sections[key] = state;
+        _restoredUnchecked = cached.Count > 0;
     }
 
     internal void TrimUnifiedPageCache(long activeBytes) => _unifiedPage?.TrimPages(activeBytes);
@@ -65,6 +72,7 @@ public sealed partial class PullRequestContextViewModel {
 
     void ValidateUnifiedOverview(PullRequestRead<PullRequestOverviewDto> read) {
         if (!_usesUnifiedReader) return;
+        _restoredUnchecked = false;
         var account = OverviewAccount(read);
         if (_overviewRead is not null && OverviewAccount(_overviewRead) != account) {
             ResetUnifiedReader();

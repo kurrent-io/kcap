@@ -1632,6 +1632,45 @@ public class PullRequestContextViewModelTests {
     });
 
     [Test]
+    public Task Restored_unified_pages_are_dropped_when_the_reader_switches_to_tabs_before_the_overview_checks_them() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var overview = new TaskCompletionSource<PullRequestRead<PullRequestOverviewDto>>();
+        try {
+            var check = new PullRequestCheckDto { Id = "first", Outcome = "failure", Status = "completed", Availability = "available" };
+            h.Source.TotalPages = 2;
+            h.Source.PageItems = (section, cursor, _) => section == "checks"
+                ? [check with { Id = cursor ?? "first", Name = "Built " + h.Source.HeadSha[..1] }] : null;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            page.Checks.FirstCommand.Execute(null);
+            await h.Show();
+            page.Checks.MoreCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Checks.Rows.Count).IsEqualTo(2);
+
+            var first = h.Vm.Selected!;
+            h.Vm.Selected = h.Vm.Choices.First(choice => choice.Subject != first.Subject);
+            await WaitUntilAsync(() => h.Vm is { CanReveal: true, IsReading: false }, what: "another pull request");
+            // Coming back restores the first pull request's checks while its overview is still on the way.
+            h.Source.HeadSha = new string('b', 40);
+            h.Source.OverviewResponses.Enqueue((_, _) => overview.Task);
+            h.Vm.Selected = first;
+            h.Vm.SetUnifiedReader(false);
+            overview.SetResult(h.Source.Overview(first.Subject));
+            await WaitUntilAsync(() => h.Vm is { CanReveal: true, IsReading: false }, what: "overview for the new commit");
+
+            await h.Vm.ShowSectionCommand.Execute("checks");
+            await WaitUntilAsync(() => h.Vm is { CheckRows.Count: > 0, IsReading: false }, what: "checks in the tabbed reader");
+            await Assert.That(h.Vm.CheckRows.Select(row => row.Title).Distinct().ToArray()).IsEquivalentTo(new[] { "Built b" });
+        } finally {
+            overview.TrySetResult(h.Source.Overview(h.Vm.Selected!.Subject));
+            await h.Dispose();
+        }
+    });
+
+    [Test]
     public Task An_expired_unified_read_landing_after_switching_to_tabs_keeps_the_renewed_access() => RunOnUiAsync(async () => {
         var h = new Harness();
         var gate = new TaskCompletionSource();
@@ -1659,6 +1698,44 @@ public class PullRequestContextViewModelTests {
             await Assert.That(h.Vm.HasStaleOverview).IsFalse();
         } finally {
             gate.TrySetResult();
+            await h.Dispose();
+        }
+    });
+
+    [Test]
+    public Task A_valid_unified_read_landing_after_switching_to_tabs_keeps_the_newer_grant() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var gate = new TaskCompletionSource();
+        var slowRenewal = new TaskCompletionSource<PullRequestRead<PullRequestOverviewDto>>();
+        try {
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            // The page's lease runs to 40s, the renewal's to 86s.
+            h.Source.AccessSeconds = 40;
+            h.Source.PageGate = gate;
+            page.Conversation.FirstCommand.Execute(null);
+            await WaitUntilAsync(() => h.Source.Pages == 1, what: "conversation read started");
+            h.Source.PageGate = null;
+
+            h.Source.AccessSeconds = 60;
+            h.Source.OverviewTitle = "Renewed access";
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            await WaitUntilAsync(() => h.Vm is { Title: "Renewed access", CanReveal: true }, what: "access renewed");
+            h.Source.OverviewResponses.Enqueue((_, _) => slowRenewal.Task);
+            // Back on the tabbed reader's overview, nothing else reads while the earlier page lands.
+            h.Vm.SetUnifiedReader(false);
+            gate.SetResult();
+            await WaitUntilAsync(() => !h.Vm.IsReading, what: "the earlier read landed");
+            await Assert.That(h.Source.Pages).IsEqualTo(1);
+
+            // Past the page's lease, inside the renewed grant.
+            h.Time.Advance(TimeSpan.FromSeconds(15));
+            await Assert.That(h.Vm.CanReveal).IsTrue();
+        } finally {
+            gate.TrySetResult();
+            slowRenewal.TrySetResult(h.Source.Overview(h.Vm.Selected!.Subject));
             await h.Dispose();
         }
     });

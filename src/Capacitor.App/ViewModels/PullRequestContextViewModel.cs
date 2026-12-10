@@ -459,10 +459,12 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         if (reason is not null) StaleReason = reason;
         SetNotice("");
     }
-    bool AcceptAccess<T>(PullRequestRead<T> read, bool fromPage = false) where T : class {
+    /// <param name="startedUnified">The page was requested by the unified reader, which may since have
+    /// switched back to tabs: its result is still a peer of the overview, not a grant of its own.</param>
+    bool AcceptAccess<T>(PullRequestRead<T> read, bool fromPage = false, bool startedUnified = false) where T : class {
         if (!read.CanReveal(_time) || read.Subject != _selected?.Subject) return false;
         // An older peer response can supply rows, but cannot replace a current access grant.
-        if (_usesUnifiedReader && fromPage && _hasDisplayed
+        if ((_usesUnifiedReader || startedUnified) && fromPage && _hasDisplayed
             && (read.RequestStarted < _accessStarted || read.Kind == PullRequestReadKind.Stale)) {
             RememberRetry(read);
             return CanReveal;
@@ -486,7 +488,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         if (!_rateLimits.TryGetValue(key, out var previous) || until > previous) _rateLimits[key] = until;
     }
     void ClearProtected() {
-        _overview = null; _overviewRead = null; _sections.Clear(); _accessSeconds = 0;
+        _overview = null; _overviewRead = null; _sections.Clear(); _restoredUnchecked = false; _accessSeconds = 0;
         _reviewerRows.Clear(); _checkRows.Clear(); _discussionRows.Clear();
         _masked = true; _grace = false; StaleReason = null; _hasDisplayed = false;
         Notify();

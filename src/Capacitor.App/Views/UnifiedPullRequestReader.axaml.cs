@@ -90,13 +90,21 @@ public sealed partial class UnifiedPullRequestReader : UserControl {
         if (change.Property == IsVisibleProperty && change.GetNewValue<bool>()) RestoreAnchor();
     }
 
+    /// Puts focus back in the page without moving it: the restored reading position wins over
+    /// bringing the focused heading into view. Keyboard focus elsewhere still scrolls as usual.
     internal void FocusReader() {
-        if (_page is { ShowContent: true } page) {
-            var heading = _sections.FirstOrDefault(item => item.Key == page.Anchor.Section).Heading;
-            if (heading is { IsEffectivelyVisible: true } && heading.Focus(NavigationMethod.Tab)) return;
+        var bringIntoView = PageScroll.BringIntoViewOnFocusChange;
+        PageScroll.BringIntoViewOnFocusChange = false;
+        try {
+            if (_page is { ShowContent: true } page) {
+                var heading = _sections.FirstOrDefault(item => item.Key == page.Anchor.Section).Heading;
+                if (heading is { IsEffectivelyVisible: true } && heading.Focus(NavigationMethod.Tab)) return;
+            }
+            if (!OverviewHeading.IsEffectivelyVisible || !OverviewHeading.Focus(NavigationMethod.Tab))
+                PageScroll.Focus(NavigationMethod.Tab);
+        } finally {
+            PageScroll.BringIntoViewOnFocusChange = bringIntoView;
         }
-        if (!OverviewHeading.IsEffectivelyVisible || !OverviewHeading.Focus(NavigationMethod.Tab))
-            PageScroll.Focus(NavigationMethod.Tab);
     }
 
     void OnJump(object? sender, RoutedEventArgs e) {
