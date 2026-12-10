@@ -46,8 +46,9 @@ public partial class IdeHostTests {
         SupportedVendors = ["claude", "codex"], Version = "9.9.9", Platform = "linux",
     };
 
-    static JsonObject Start(string runner, string repository = "/src/app", string vendor = "claude") =>
-        new() { ["runner"] = runner, ["repository"] = repository, ["vendor"] = vendor, ["prompt"] = "Fix the build\nthen the tests" };
+    static JsonObject Start(string runner, string repository = "/src/app", string vendor = "claude", bool local = true) => new() {
+        ["runner"] = runner, ["local"] = local, ["repository"] = repository, ["vendor"] = vendor, ["prompt"] = "Fix the build\nthen the tests",
+    };
 
     static async Task<JsonObject> RefusedAsync(JsonObject reply) {
         await Assert.That(reply["error"]?["code"]?.GetValue<int>()).IsEqualTo(IdeErrorCodes.StartRefused);
@@ -66,7 +67,7 @@ public partial class IdeHostTests {
             Daemon("theirs", "user-other"),
             Daemon(host.Daemon.DaemonName, Viewer, machine: MachineHere),
         ]);
-        host.Launch.Features = new HashSet<string>(StringComparer.Ordinal) { LaunchHost.BaseRefFeature };
+        host.Launch.Features = new HashSet<string>(StringComparer.Ordinal) { ILaunchClient.BaseRefFeature };
         await host.InitializeAsync();
 
         var result = (await host.CallAsync("agents/prepare_start", new JsonObject()))["result"]!;
@@ -102,6 +103,7 @@ public partial class IdeHostTests {
         parameters["codex_approval"] = "never";
         parameters["visibility"] = "org";
         parameters["base_ref"] = "origin/main";
+        host.Launch.Features = new HashSet<string>(StringComparer.Ordinal) { ILaunchClient.BaseRefFeature };
 
         var reply = await host.CallAsync("agents/start", parameters);
         host.Launch.Requests.TryDequeue(out var sent);
@@ -122,7 +124,7 @@ public partial class IdeHostTests {
         host.Lane.DaemonsHandler = () => Task.FromResult<IReadOnlyList<DaemonInfo>?>([Daemon("theirs", "user-other")]);
         await host.InitializeAsync();
 
-        var refusal = await RefusedAsync(await host.CallAsync("agents/start", Start("theirs")));
+        var refusal = await RefusedAsync(await host.CallAsync("agents/start", Start("theirs", local: false)));
 
         await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo("runner_not_found");
         await Assert.That(host.Launch.Requests).IsEmpty();
@@ -136,7 +138,7 @@ public partial class IdeHostTests {
         host.Launch.Handler = _ => Task.FromResult(new LaunchOutcome(true, "0F8FAD5B-D9CB-469F-A165-70867728950E", null));
         await host.InitializeAsync();
 
-        var reply = await host.CallAsync("agents/start", Start("box", "/w/app"));
+        var reply = await host.CallAsync("agents/start", Start("box", "/w/app", local: false));
 
         await Assert.That(reply["result"]!["agent_id"]!.GetValue<string>()).IsEqualTo(LaunchedId);
         await Assert.That(host.Directory.RemotePlaceholders.Single().Id).IsEqualTo("0F8FAD5B-D9CB-469F-A165-70867728950E");
@@ -303,6 +305,179 @@ public partial class IdeHostTests {
         await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo("attachment_unreadable");
         await Assert.That(host.Uploader.Uploads).IsEmpty();
         await Assert.That(host.Launch.Requests).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_local_and_a_remote_runner_sharing_a_name_are_told_apart_by_local() {
+        using var host = new Host();
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { Viewer });
+        host.Lane.DaemonsHandler = () => Task.FromResult<IReadOnlyList<DaemonInfo>?>([Daemon(host.Daemon.DaemonName, Viewer)]);
+        await host.InitializeAsync();
+
+        await host.CallAsync("agents/start", Start(host.Daemon.DaemonName, "/w/app", local: false));
+        await host.CallAsync("agents/start", Start(host.Daemon.DaemonName));
+
+        await Assert.That(host.Directory.RemotePlaceholders.Single().Machine).IsEqualTo(host.Daemon.DaemonName);
+        await Assert.That(host.Directory.Placeholders.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_base_ref_the_server_would_drop_is_refused_before_anything_is_sent() {
+        using var dir = new TempDir();
+        var file = Path.Combine(dir.Path, "notes.md");
+        await File.WriteAllTextAsync(file, "# notes");
+        using var host = new Host();
+        host.Launch.Features = null;
+        await host.InitializeAsync();
+        var parameters = Start(host.Daemon.DaemonName);
+        parameters["base_ref"] = "origin/main";
+        parameters["attachments"] = new JsonArray(file);
+
+        var refusal = await RefusedAsync(await host.CallAsync("agents/start", parameters));
+
+        await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo("base_ref_unsupported");
+        await Assert.That(host.Uploader.Uploads).IsEmpty();
+        await Assert.That(host.Launch.Requests).IsEmpty();
+    }
+
+    [Test]
+    public async Task Attachments_for_a_remote_daemon_too_old_to_fetch_them_are_refused() {
+        using var dir = new TempDir();
+        var file = Path.Combine(dir.Path, "notes.md");
+        await File.WriteAllTextAsync(file, "# notes");
+        using var host = new Host();
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { Viewer });
+        host.Lane.DaemonsHandler = () => Task.FromResult<IReadOnlyList<DaemonInfo>?>([Daemon("box", Viewer) with { Version = "0.1.0" }]);
+        await host.InitializeAsync();
+        var parameters = Start("box", "/w/app", local: false);
+        parameters["attachments"] = new JsonArray(file);
+
+        var refusal = await RefusedAsync(await host.CallAsync("agents/start", parameters));
+
+        await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo("attachments_unsupported");
+        await Assert.That(host.Uploader.Uploads).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_remote_daemon_given_away_during_the_upload_is_not_launched_on() {
+        using var dir = new TempDir();
+        var file = Path.Combine(dir.Path, "notes.md");
+        await File.WriteAllTextAsync(file, "# notes");
+        using var host = new Host();
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { Viewer });
+        var listings = 0;
+        host.Lane.DaemonsHandler = () => Task.FromResult<IReadOnlyList<DaemonInfo>?>(
+            [Daemon("box", ++listings == 1 ? Viewer : "user-other")]);
+        await host.InitializeAsync();
+        var parameters = Start("box", "/w/app", local: false);
+        parameters["attachments"] = new JsonArray(file);
+
+        var refusal = await RefusedAsync(await host.CallAsync("agents/start", parameters));
+
+        await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo("runner_not_found");
+        await Assert.That(host.Uploader.Uploads.Count).IsEqualTo(1);
+        await Assert.That(host.Launch.Requests).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(UploadKind.Unauthorized, "not_signed_in")]
+    [Arguments(UploadKind.Rejected, "upload_failed")]
+    [Arguments(UploadKind.Unreachable, "upload_failed")]
+    public async Task An_upload_that_fails_refuses_the_start_with_its_kind(UploadKind kind, string code) {
+        using var dir = new TempDir();
+        var file = Path.Combine(dir.Path, "notes.md");
+        await File.WriteAllTextAsync(file, "# notes");
+        using var host = new Host();
+        host.Uploader.Handler = _ => new UploadOutcome(kind, [], "upload_server_failed");
+        await host.InitializeAsync();
+        var parameters = Start(host.Daemon.DaemonName);
+        parameters["attachments"] = new JsonArray(file);
+
+        var refusal = await RefusedAsync(await host.CallAsync("agents/start", parameters));
+
+        await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo(code);
+        await Assert.That(host.Launch.Requests).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_codex_sandbox_without_its_approval_is_invalid() {
+        using var host = new Host();
+        await host.InitializeAsync();
+        var parameters = Start(host.Daemon.DaemonName, vendor: "codex");
+        parameters["codex_sandbox"] = "read-only";
+
+        var reply = await host.CallAsync("agents/start", parameters);
+
+        await Assert.That(reply["error"]?["code"]?.GetValue<int>()).IsEqualTo(IdeErrorCodes.InvalidParams);
+        await Assert.That(host.Launch.Requests).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_lane_listing_the_agent_running_hides_the_failure_until_it_lists_it_failed() {
+        using var host = new Host();
+        await host.InitializeAsync();
+        await host.CallAsync("agents/start", Start(host.Daemon.DaemonName));
+        host.Lane.LaunchFailuresSubject.OnNext(new LaunchFailure(LaunchedId, "boom"));
+        host.Directory.Rows.AddOrUpdate(Row(LaunchedId, App));
+
+        var running = (await host.SubscribeAgentsToEveryRootAsync("agents-1"))["params"]!["agents"]!.AsArray().Single()!;
+        host.Directory.Rows.AddOrUpdate(Row(LaunchedId, App) with { Status = "Failed" });
+        host.Time.Advance(TimeSpan.FromMilliseconds(200));
+        var failed = AgentChanges(await host.SettleAsync(), "agents-1").SelectMany(c => c["params"]!["upserts"]!.AsArray()).Last()!;
+
+        await Assert.That(running["status"]!.GetValue<string>()).IsEqualTo("running");
+        await Assert.That(running.AsObject().ContainsKey("launch_failure")).IsFalse();
+        await Assert.That(failed["status"]!.GetValue<string>()).IsEqualTo("failed");
+        await Assert.That(failed["launch_failure"]!["reason"]!.GetValue<string>()).IsEqualTo("boom");
+    }
+
+    [Test]
+    public async Task A_remote_launch_that_fails_with_no_stand_in_left_keeps_its_runner() {
+        using var host = new Host();
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { Viewer });
+        host.Lane.DaemonsHandler = () => Task.FromResult<IReadOnlyList<DaemonInfo>?>([Daemon("box", Viewer)]);
+        await host.InitializeAsync();
+        await host.CallAsync("agents/start", Start("box", "/w/app", local: false));
+
+        host.Lane.LaunchFailuresSubject.OnNext(new LaunchFailure(LaunchedId, "boom"));
+        var agent = (await host.SubscribeAgentsToEveryRootAsync("agents-1"))["params"]!["agents"]!.AsArray().Single()!;
+
+        await Assert.That(agent["origin"]!.GetValue<string>()).IsEqualTo("remote");
+        await Assert.That(agent["daemon_name"]!.GetValue<string>()).IsEqualTo("box");
+    }
+
+    [Test]
+    public async Task Prepare_finds_this_machines_accounts_by_name_when_the_listing_has_no_twin() {
+        using var host = new Host();
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { Viewer });
+        host.Lane.DaemonsHandler = () => Task.FromResult<IReadOnlyList<DaemonInfo>?>(
+            [Daemon(host.Daemon.DaemonName, Viewer, machine: null!) with { SupportsAccountLaunches = true }]);
+        host.Lane.DaemonAccountsHandler = () => Task.FromResult<IReadOnlyList<DaemonAccountsDto>?>([
+            new DaemonAccountsDto {
+                DaemonName = host.Daemon.DaemonName, HostId = "host-1",
+                Accounts = [new ListedAccountDto { Id = "acct-1", Vendor = "claude", Directory = "/home/me/.claude", DirectoryKey = "k1", Label = "Work", RecordingState = "on" }],
+            },
+        ]);
+        await host.InitializeAsync();
+
+        var runners = (await host.CallAsync("agents/prepare_start", new JsonObject()))["result"]!["runners"]!.AsArray();
+
+        await Assert.That(runners[0]!["accounts"]!.AsArray().Single()!["id"]!.GetValue<string>()).IsEqualTo("acct-1");
+    }
+
+    [Test]
+    public async Task Prepare_with_the_server_unreachable_lists_only_this_machine_and_no_base_ref() {
+        using var host = new Host();
+        host.Lane.DaemonsHandler = () => Task.FromResult<IReadOnlyList<DaemonInfo>?>(null);
+        host.Lane.DaemonAccountsHandler = () => Task.FromResult<IReadOnlyList<DaemonAccountsDto>?>(null);
+        host.Launch.Features = null;
+        await host.InitializeAsync();
+
+        var result = (await host.CallAsync("agents/prepare_start", new JsonObject()))["result"]!.AsObject();
+
+        await Assert.That(result["runners"]!.AsArray().Select(r => r!["name"]!.GetValue<string>())).IsEquivalentTo([host.Daemon.DaemonName]);
+        await Assert.That(result["runners"]![0]!["connected"]!.GetValue<bool>()).IsFalse();
+        await Assert.That(result.ContainsKey("base_ref")).IsFalse();
     }
 
     [Test]

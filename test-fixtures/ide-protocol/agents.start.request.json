@@ -4,6 +4,7 @@
   "method": "agents/start",
   "params": {
     "runner": "laptop",
+    "local": true,
     "repository": "/home/dev/src/app",
     "vendor": "codex",
     "base_ref": "origin/main",

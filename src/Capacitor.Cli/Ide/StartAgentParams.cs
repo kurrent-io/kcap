@@ -1,6 +1,8 @@
 namespace Capacitor.Cli.Ide;
 
 /// <param name="Runner">A runner's name from <c>agents/prepare_start</c>.</param>
+/// <param name="Local">The runner's <c>local</c> from <c>agents/prepare_start</c>: this machine's daemon and a remote one can
+/// share a name.</param>
 /// <param name="Repository">The checkout to start in, on the runner.</param>
 /// <param name="BaseRef">A branch, tag or commit to start the worktree from; absent starts from the checkout's HEAD.</param>
 /// <param name="Model">Absent or empty starts the vendor's default.</param>
@@ -9,6 +11,7 @@ namespace Capacitor.Cli.Ide;
 /// <param name="Visibility"><c>none</c> or <c>org</c>; absent leaves the agent to its owner.</param>
 internal sealed record StartAgentParams(
     string? Runner,
+    bool? Local,
     string? Repository,
     string? Vendor,
     string? BaseRef,
@@ -28,7 +31,7 @@ internal sealed record StartAgentResult(string AgentId);
 
 /// <summary>The data of a <c>start_refused</c> error: nothing was launched.</summary>
 /// <param name="Code"><c>runner_not_found</c>, <c>not_signed_in</c>, <c>attachments_unsupported</c>, <c>attachment_unreadable</c>,
-/// <c>upload_failed</c>, or a launch failure's code: <c>denied_by_owner</c>, <c>at_capacity</c>, <c>missing_base_ref</c> or
+/// <c>upload_failed</c>, <c>base_ref_unsupported</c> (the server would start from HEAD instead), or a launch failure's code: <c>denied_by_owner</c>, <c>at_capacity</c>, <c>missing_base_ref</c> or
 /// <c>other</c>.</param>
 /// <param name="Reason">kcap's own words, for <c>upload_failed</c> and the launch failures.</param>
 internal sealed record StartRefusal(string Code, string? Reason);

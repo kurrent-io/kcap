@@ -33,6 +33,10 @@ public interface ILaunchClient {
     /// answered without them, including a server that lacks the method; null when there was no answer
     /// (no live connection, or the call failed). Never throws.
     Task<IReadOnlySet<string>?> GetLaunchFeaturesAsync(CancellationToken ct);
+
+    /// The launch feature a server lists once it forwards a base ref to the daemon. A server without it drops the field
+    /// and starts from the checkout's HEAD.
+    const string BaseRefFeature = "base-ref/1";
 }
 
 /// The RequestLaunchAgentV2 hub argument, serialized by SignalR through reflection. Member names

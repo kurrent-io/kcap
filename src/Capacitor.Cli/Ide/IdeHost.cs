@@ -404,21 +404,24 @@ internal sealed class IdeHost : IDisposable {
     List<(AgentEntry Agent, JsonNode Node)> ShownAgents(IdeSubscription<JsonNode> subscription) {
         var interrupts = PendingByAgent();
 
-        // A failed launch's stand-ins give way to the failed entry; a row the lanes list for it still wins by the rules below.
+        // A failed launch's entry takes its stand-ins' place, and competes with any row a lane lists for the agent by the
+        // rules below. Only a failed winner carries the failure: a lane can still list the agent running for a moment.
         var rows = _rows.Values
             .Where(row => !(IsStandIn(row) && _failedLaunches.ContainsKey(SessionRowMapping.AgentId(row))))
-            .Concat(_failedLaunches.Values.Select(failed => failed.Row));
+            .Concat(_failedLaunches.Values.Select(launch => launch.Row));
 
         return [.. rows
             .Where(row => AgentEntryMapping.IsAgent(row) && subscription.Selects(row))
             .Select(row => AgentEntryMapping.From(row, _localMachineId, _daemon.DaemonName, _viewerIds, _wakeUps, interrupts))
-            .Select(agent => _failedLaunches.TryGetValue(agent.Id, out var failed) ? agent with { LaunchFailure = failed.Failure } : agent)
             .GroupBy(agent => agent.Id, StringComparer.Ordinal)
             .Select(claims => claims
                 .OrderBy(agent => Liveness(agent.Status))
                 .ThenBy(agent => Lane(agent.Origin))
                 .ThenByDescending(agent => agent.LastActivityAt ?? agent.CreatedAt)
                 .First())
+            .Select(agent => agent.Status == "failed" && _failedLaunches.TryGetValue(agent.Id, out var launch)
+                ? agent with { LaunchFailure = launch.Failure }
+                : agent)
             .OrderBy(agent => agent.CreatedAt)
             .ThenBy(agent => agent.Id, StringComparer.Ordinal)
             .Select(agent => (agent, JsonSerializer.SerializeToNode(agent, IdeJsonContext.Default.AgentEntry)!))];

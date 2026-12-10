@@ -15,9 +15,6 @@ namespace Capacitor.Cli.Ide;
 /// launch then stands on the agents stream under that id until a lane lists its agent, or shows there as failed.
 /// </summary>
 internal sealed class LaunchHost : IDisposable {
-    /// <summary>The launch feature a server lists once it forwards a base ref to the daemon.</summary>
-    internal const string BaseRefFeature = "base-ref/1";
-
     /// <summary>How long a failure for an id no launch has returned yet is kept: the server can report it before the launch's
     /// own answer arrives.</summary>
     static readonly TimeSpan EarlyFailureWindow = TimeSpan.FromMinutes(2);
@@ -42,6 +39,7 @@ internal sealed class LaunchHost : IDisposable {
     readonly Dictionary<string, AgentRow> _launched = new(StringComparer.Ordinal);
     readonly Dictionary<string, (DateTimeOffset At, string Reason)> _early = new(StringComparer.Ordinal);
     readonly CompositeDisposable _feeds = new();
+    readonly CancellationTokenSource _shutdown = new();
     IReadOnlySet<string> _viewerIds = FrozenSet<string>.Empty;
     DaemonStatusDto? _local;
     bool _localAttached, _disposed;
@@ -77,8 +75,15 @@ internal sealed class LaunchHost : IDisposable {
     }
 
     public void Dispose() {
-        lock (_lock) _disposed = true;
+        lock (_lock) {
+            if (_disposed) return;
+
+            _disposed = true;
+        }
+
         _feeds.Dispose();
+        _shutdown.Cancel();
+        _shutdown.Dispose();
     }
 
     async Task<JsonNode?> PrepareAsync(JsonObject? parameters, CancellationToken ct) {
@@ -87,20 +92,21 @@ internal sealed class LaunchHost : IDisposable {
         var daemons = await _lane.GetConnectedDaemonsAsync(ct) ?? [];
         var accounts = await _lane.GetDaemonAccountsAsync(ct);
         var features = await _launch.GetLaunchFeaturesAsync(ct);
+        var agentRepositories = _daemon.Agents.Items.Select(agent => agent.RepoPath).OfType<string>().Where(path => path.Length > 0).ToList();
         var repositories = await LaunchTargets.ExistingRepositoriesAsync(
-            await _knownRepositories(), _daemon.Agents.Items.Select(agent => agent.RepoPath).OfType<string>().Where(path => path.Length > 0),
-            _resolveMainRoot);
+            (await _knownRepositories()).Concat(agentRepositories.Select(_resolveMainRoot)));
 
         DaemonStatusDto? local;
         IReadOnlySet<string> viewers;
         bool attached;
         lock (_lock) (local, viewers, attached) = (_local, _viewerIds, _localAttached);
 
-        var twin = daemons.FirstOrDefault(daemon => LaunchTargets.IsLocalTwin(daemon, _localMachineId, _daemon.DaemonName));
+        Func<string?, bool>? isViewer = viewers.Count == 0 ? null : owner => owner is not null && viewers.Contains(owner);
+        var localEntry = LaunchTargets.LocalEntry(daemons, _localMachineId, _daemon.DaemonName, isViewer);
         List<StartRunner> runners = [
             new(_daemon.DaemonName, Local: true, attached, Platform: null, [.. repositories],
                 Vendors(local?.Daemon.SupportedVendors, VendorModelMaps.FromStatus(local?.Daemon.VendorModels)),
-                Accounts(accounts, _daemon.DaemonName, twin?.SupportsAccountLaunches == true), Attachments: true),
+                Accounts(accounts, _daemon.DaemonName, localEntry?.SupportsAccountLaunches == true), Attachments: true),
         ];
         foreach (var daemon in LaunchTargets.OwnRemote(daemons, owner => owner is not null && viewers.Contains(owner), _localMachineId, _daemon.DaemonName))
             runners.Add(new(daemon.Name, Local: false, daemon.Connected, daemon.Platform, daemon.RepoPaths ?? [],
@@ -108,23 +114,29 @@ internal sealed class LaunchHost : IDisposable {
                 Accounts(accounts, daemon.Name, daemon.SupportsAccountLaunches), LaunchAttachments.IsCapable(daemon.Version)));
 
         return JsonSerializer.SerializeToNode(
-            new PrepareStartResult([.. runners], features?.Contains(BaseRefFeature)), IdeJsonContext.Default.PrepareStartResult);
+            new PrepareStartResult([.. runners], features?.Contains(ILaunchClient.BaseRefFeature)), IdeJsonContext.Default.PrepareStartResult);
     }
 
     async Task<JsonNode?> StartAsync(JsonObject? parameters, CancellationToken ct) {
         RequireInitialized();
         var request = IdeHost.Read(parameters, IdeJsonContext.Default.StartAgentParams);
-        if (string.IsNullOrEmpty(request.Runner) || string.IsNullOrEmpty(request.Repository) || string.IsNullOrEmpty(request.Vendor))
-            throw IdeHost.InvalidParams("runner, repository and vendor are required");
+        if (string.IsNullOrEmpty(request.Runner) || request.Local is not { } local || string.IsNullOrEmpty(request.Repository)
+         || string.IsNullOrEmpty(request.Vendor))
+            throw IdeHost.InvalidParams("runner, local, repository and vendor are required");
         if (request.CodexSandbox is null != request.CodexApproval is null)
             throw IdeHost.InvalidParams("codex_sandbox and codex_approval go together");
 
-        var remote = await RemoteRunnerAsync(request.Runner, ct);
+        if (local && !string.Equals(request.Runner, _daemon.DaemonName, StringComparison.Ordinal)) throw Refused("runner_not_found");
+
         var files = request.Attachments ?? [];
-        if (remote is { } target && files.Length > 0 && !LaunchAttachments.IsCapable(target.Version))
-            throw Refused("attachments_unsupported");
+        var remote = local ? null : await RemoteRunnerAsync(request.Runner, files.Length > 0, ct);
+        // A server without the feature drops the field and starts from HEAD, which is not what was asked for.
+        if (!string.IsNullOrEmpty(request.BaseRef) && (await _launch.GetLaunchFeaturesAsync(ct))?.Contains(ILaunchClient.BaseRefFeature) != true)
+            throw Refused("base_ref_unsupported");
 
         var attachmentIds = files.Length > 0 ? await UploadAsync(files, ct) : null;
+        // The upload takes long enough for the target to be revoked or downgraded under it.
+        if (!local && files.Length > 0) remote = await RemoteRunnerAsync(request.Runner, needsAttachments: true, ct);
         var launch = new LaunchRequest(
             request.Runner, request.Repository, request.Vendor, request.Prompt, request.Model ?? "", request.Effort,
             request.PermissionMode is { } mode ? HostedHarnessCatalog.PermissionModeFor(request.Vendor, mode) : null,
@@ -146,13 +158,12 @@ internal sealed class LaunchHost : IDisposable {
         else
             _directory.AddPlaceholder(agentId, request.Vendor, request.Repository, title, request.Model);
 
-        var standIn = AgentRow.FromPending(
-            new PendingLaunchDto(agentId, request.Vendor, request.Repository, title, _time.GetUtcNow().UtcDateTime, Stage: null),
-            remote is null ? _repoIdentity.ForLocalRoot(PlatformPaths.Normalize(_resolveMainRoot(request.Repository))) : RepoIdentity.NoRepository)
-            with { Model = string.IsNullOrEmpty(request.Model) ? null : request.Model, DaemonName = request.Runner };
+        var standIn = StandIn(agentId, request, title, remote);
         string? early = null;
         lock (_lock) {
-            if (_early.Remove(agentId, out var failure) && _time.GetUtcNow() - failure.At <= EarlyFailureWindow) early = failure.Reason;
+            // The id is one the server just minted, so a failure already held for it is this launch's, however long the
+            // answer took.
+            if (_early.Remove(agentId, out var failure)) early = failure.Reason;
             else {
                 foreach (var stale in _launched.Where(launch => _time.GetUtcNow().UtcDateTime - launch.Value.CreatedAt > FailureWatch).Select(launch => launch.Key).ToList())
                     _launched.Remove(stale);
@@ -165,17 +176,34 @@ internal sealed class LaunchHost : IDisposable {
         return JsonSerializer.SerializeToNode(new StartAgentResult(agentId), IdeJsonContext.Default.StartAgentResult);
     }
 
-    /// <summary>Null for this machine's daemon. Ownership is checked again here, against the server's listing now, since
-    /// the one <c>agents/prepare_start</c> read may be stale.</summary>
-    async Task<DaemonInfo?> RemoteRunnerAsync(string runner, CancellationToken ct) {
-        if (string.Equals(runner, _daemon.DaemonName, StringComparison.Ordinal)) return null;
+    /// <summary>What the launch's entry shows when it fails after the directory has let its stand-in go, built as the
+    /// directory builds one.</summary>
+    AgentRow StandIn(string agentId, StartAgentParams request, string? title, DaemonInfo? remote) {
+        var model = string.IsNullOrEmpty(request.Model) ? null : request.Model;
+        var createdAt = _time.GetUtcNow().UtcDateTime;
+        if (remote is { } daemon) {
+            var daemonKey = $"{daemon.OwnerUserId}/{daemon.Name}";
+            return AgentRow.RemotePlaceholder(
+                agentId, daemon.Name, request.Vendor!, request.Repository!, title, model, createdAt,
+                RepoIdentityResolver.ForRemote(null, null, request.Repository!, daemonKey), daemonKey);
+        }
 
+        return AgentRow.FromPending(
+            new PendingLaunchDto(agentId, request.Vendor!, request.Repository, title, createdAt, Stage: null),
+            _repoIdentity.ForLocalRoot(PlatformPaths.Normalize(_resolveMainRoot(request.Repository!)))) with { Model = model };
+    }
+
+    /// <summary>Ownership is checked here against the server's listing now, since the one <c>agents/prepare_start</c> read
+    /// may be stale.</summary>
+    async Task<DaemonInfo> RemoteRunnerAsync(string runner, bool needsAttachments, CancellationToken ct) {
         IReadOnlySet<string> viewers;
         lock (_lock) viewers = _viewerIds;
         var daemons = await _lane.GetConnectedDaemonsAsync(ct) ?? [];
-        return LaunchTargets.OwnRemote(daemons, owner => owner is not null && viewers.Contains(owner), _localMachineId, _daemon.DaemonName)
+        var daemon = LaunchTargets.OwnRemote(daemons, owner => owner is not null && viewers.Contains(owner), _localMachineId, _daemon.DaemonName)
                 .FirstOrDefault(daemon => daemon.Connected && string.Equals(daemon.Name, runner, StringComparison.Ordinal))
             ?? throw Refused("runner_not_found");
+
+        return needsAttachments && !LaunchAttachments.IsCapable(daemon.Version) ? throw Refused("attachments_unsupported") : daemon;
     }
 
     async Task<IReadOnlyList<string>> UploadAsync(string[] paths, CancellationToken ct) {
@@ -232,8 +260,18 @@ internal sealed class LaunchHost : IDisposable {
     }
 
     async Task AddDetailsAsync(string agentId, AgentLaunchFailure failure, AgentRow standIn) {
-        if (await _lane.GetLaunchFailureDetailsAsync(agentId, CancellationToken.None) is { Length: > 0 } details)
-            _host.FailLaunch(agentId, failure with { Details = details }, standIn);
+        CancellationToken ct;
+        lock (_lock) {
+            if (_disposed) return;
+            ct = _shutdown.Token;
+        }
+
+        try {
+            if (await _lane.GetLaunchFailureDetailsAsync(agentId, ct) is { Length: > 0 } details)
+                _host.FailLaunch(agentId, failure with { Details = details }, standIn);
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+            // Shutting down; the failure already shows without its details.
+        }
     }
 
     void RequireInitialized() {

@@ -16,7 +16,7 @@ public class HomeViewModelBaseRefTests {
     const string AgentId = "0123456789abcdef0123456789abcdef";
 
     sealed class LaunchClient : ILaunchClient {
-        public IReadOnlySet<string>? Features = new HashSet<string> { HomeViewModel.BaseRefLaunchFeature };
+        public IReadOnlySet<string>? Features = new HashSet<string> { ILaunchClient.BaseRefFeature };
         public LaunchRequest? Last;
         /// Publishes the agent's row before the call returns, as a launch that started at once does.
         public FakeDaemonClientService? RowOn;

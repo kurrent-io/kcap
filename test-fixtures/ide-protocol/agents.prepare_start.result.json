@@ -46,19 +46,27 @@
             ],
             "permission_modes": [
               {
-                "id": "default",
-                "label": "Ask"
+                "id": "manual",
+                "label": "Manual"
               },
               {
                 "id": "acceptEdits",
                 "label": "Accept edits"
+              },
+              {
+                "id": "auto",
+                "label": "Auto"
+              },
+              {
+                "id": "bypassPermissions",
+                "label": "Bypass permissions"
               }
             ]
           },
           {
             "id": "codex",
             "label": "Codex",
-            "family": "rpc",
+            "family": "pty",
             "models": [
               {
                 "id": "",
@@ -79,14 +87,34 @@
             ],
             "codex_sandboxes": [
               {
+                "id": "read-only",
+                "label": "Read only"
+              },
+              {
                 "id": "workspace-write",
-                "label": "Workspace"
+                "label": "Workspace write"
+              },
+              {
+                "id": "danger-full-access",
+                "label": "Full access"
               }
             ],
             "codex_approvals": [
               {
+                "id": "untrusted",
+                "label": "Untrusted"
+              },
+              {
                 "id": "on-request",
                 "label": "On request"
+              },
+              {
+                "id": "auto",
+                "label": "Auto"
+              },
+              {
+                "id": "never",
+                "label": "Never"
               }
             ]
           }

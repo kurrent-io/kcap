@@ -1822,8 +1822,10 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         var agentPaths = AgentRepoPaths();
         var selected = SelectedRepoPath;
 
+        // An agent's RepoPath can be a worktree checkout (review flows launch into the requester's worktree): the menu
+        // offers the repository, never the checkout.
         var paths = await LaunchTargets.ExistingRepositoriesAsync(
-            [.. byRepo?.Keys ?? [], .. known, selected], agentPaths, GitRepository.ResolveMainRepoRoot);
+            (byRepo?.Keys ?? []).Concat(agentPaths.Select(GitRepository.ResolveMainRepoRoot)).Concat(known).Append(selected));
 
         return (byRepo, paths);
     }
@@ -1948,46 +1950,22 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// trusting a filter that only ran once, at selection time. A null viewerId (never resolved,
     /// or resolved to signed-out) means no remote daemon is ever treated as owned.
     static MachineOption? FindMachine(IReadOnlyList<DaemonInfo> daemons, string name, string? viewerId) =>
-        FindDaemon(daemons, name, viewerId) is { } d
+        LaunchTargets.OwnEntry(daemons, name, viewerId is null ? null : owner => owner == viewerId) is { } d
             ? new MachineOption(d.Name, false, d.Connected, d.Platform, d.RepoPaths ?? [], d.SupportedVendors, true, d.Version,
                 VendorModelMaps.FromRegistry(d.VendorModels), VendorModelMaps.FromRegistry(d.VendorModelsByAccount))
             : null;
 
-    static DaemonInfo? FindDaemon(IReadOnlyList<DaemonInfo> daemons, string name, string? viewerId) {
-        if (viewerId is null) return null;
-        foreach (var d in daemons) {
-            if (string.Equals(d.Name, name, StringComparison.Ordinal) && d.OwnerUserId == viewerId)
-                return d;
-        }
-        return null;
-    }
-
     /// Unknown until this connection's listing has answered for the daemon: a listing that answered
-    /// without it is still Unknown, never Unsupported. The local daemon is its twin row whatever owner
-    /// that row carries, since the viewer's listing includes a daemon still registered under a
-    /// claimed legacy id. Without a twin (a daemon that predates machine ids lists none) it is
-    /// matched by name and owner, or, on a server without sign-in, as the one row carrying its name.
+    /// without it is still Unknown, never Unsupported.
     AccountSupport SupportFor(DaemonListing listing, string machine, string? viewerId, bool remote) {
         if (listing.Daemons is not { } daemons) return AccountSupport.Unknown;
 
-        var daemon = remote ? FindDaemon(daemons, machine, viewerId)
-            : OnlyRow(daemons, IsLocalTwin) ?? (viewerId is null
-                ? OnlyRow(daemons, d => string.Equals(d.Name, machine, StringComparison.Ordinal))
-                : FindDaemon(daemons, machine, viewerId));
+        Func<string?, bool>? isViewer = viewerId is null ? null : owner => owner == viewerId;
+        var daemon = remote ? LaunchTargets.OwnEntry(daemons, machine, isViewer)
+            : LaunchTargets.LocalEntry(daemons, _localMachineId?.Invoke(), machine, isViewer);
         return daemon is null ? AccountSupport.Unknown
             : daemon.SupportsAccountLaunches ? AccountSupport.Supported
             : AccountSupport.Unsupported;
-    }
-
-    /// Two matching rows cannot be told apart, so they match nothing.
-    static DaemonInfo? OnlyRow(IReadOnlyList<DaemonInfo> daemons, Func<DaemonInfo, bool> matches) {
-        DaemonInfo? match = null;
-        foreach (var d in daemons) {
-            if (!matches(d)) continue;
-            if (match is not null) return null;
-            match = d;
-        }
-        return match;
     }
 
     /// A remote launch is Ready only with the app's OWN server lane connected AND the selected
@@ -2263,7 +2241,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             IReadOnlySet<string>? features;
             try { features = await _launch.GetLaunchFeaturesAsync(_shutdown); }
             catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) { return; }
-            if (features is null || !features.Contains(BaseRefLaunchFeature)) {
+            if (features is null || !features.Contains(ILaunchClient.BaseRefFeature)) {
                 StartError = features is null ? BaseRefSupportUnknown : BaseRefUnsupportedByServer;
                 return;
             }
@@ -2681,9 +2659,6 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             return "The machine’s owner declined the launch. Ask the owner before requesting it again.";
         return "That machine's consent policy denied the launch. Ask its owner to review the launch rules with kcap consent.";
     }
-
-    /// The launch feature a server lists once it forwards a base ref to the daemon.
-    internal const string BaseRefLaunchFeature = "base-ref/1";
 
     internal const string BaseRefSupportUnknown =
         "Couldn't check whether the server can start a session from a chosen branch. Try again.";
