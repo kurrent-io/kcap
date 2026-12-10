@@ -3,13 +3,31 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness;
+using Capacitor.Models.Transcripts.Harness.Pi;
 
 namespace Capacitor.Cli.Export;
 
 internal static class AtifExporter {
     public static JsonObject Convert(string sessionId, JsonObject metadata, JsonArray events, string? agentId = null) {
         var steps = new JsonArray();
-        var calls = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        // A provider may number calls within each message, so an id can return once its result has arrived.
+        // The export must still give every call its own tool_call_id, so a repeated id is suffixed.
+        var calls = new Dictionary<string, (JsonObject Step, string CallId)>(StringComparer.Ordinal);
+        var exportedIds = new HashSet<string>(StringComparer.Ordinal);
+        // Each id resumes its own suffix count, so a session that reuses one id pays one candidate per call.
+        var nextSuffix = new Dictionary<string, int>(StringComparer.Ordinal);
+        string CallIdFor(string recordedId) {
+            if (exportedIds.Add(recordedId)) {
+                nextSuffix[recordedId] = 2;
+                return recordedId;
+            }
+            for (var suffix = nextSuffix.GetValueOrDefault(recordedId, 2); ; suffix++) {
+                var candidate = string.Concat(recordedId, "#", suffix.ToString(CultureInfo.InvariantCulture));
+                if (!exportedIds.Add(candidate)) continue;
+                nextSuffix[recordedId] = suffix + 1;
+                return candidate;
+            }
+        }
         // The spelling a user passes back in; an opaque vendor id is not a GUID and stays as recorded.
         var session = SessionIds.Display(sessionId);
         var kcap = new JsonObject { ["session_id"] = session };
@@ -41,6 +59,10 @@ internal static class AtifExporter {
                     repo["start_source"] = "codex.session_meta";
                 }
             }
+            // The export omits SessionStarted, so a Pi child session's link to its parent is lifted here.
+            if (type == "SessionStarted" && body["extensions"]?["pi"] is JsonObject pi
+             && Text(pi, "parent_session") is { } parentFile && PiSessionFile.SessionIdOf(parentFile) is { } parentId)
+                kcap["parent_session_id"] ??= parentId;
             if (type == "RepositoryDetected") {
                 if (repo["url"] is null && Text(body, "owner") == Text(repo, "owner") && Text(body, "repo_name") == Text(repo, "name"))
                     Copy(body, repo, "remote_url", "url");
@@ -52,14 +74,15 @@ internal static class AtifExporter {
             }
             if (type == "ToolResultReceived") {
                 var id = Text(body, "call_id") ?? throw new JsonException("Tool result has no call id.");
-                if (!calls.TryGetValue(id, out var callStep)) throw new JsonException($"Tool result has no preceding call: {id}.");
+                if (!calls.Remove(id, out var call)) throw new JsonException($"Tool result has no preceding call: {id}.");
+                var callStep = call.Step;
                 var observation = callStep["observation"] as JsonObject;
                 if (observation is null) callStep["observation"] = observation = new JsonObject { ["results"] = new JsonArray() };
                 var result = new JsonObject {
-                    ["source_call_id"] = id,
+                    ["source_call_id"] = call.CallId,
                     ["content"] = Text(body, "result") ?? "",
                     // ATIF already carries the call id and result text; the record adds only what has no field there.
-                    ["extra"] = new JsonObject { ["kcap"] = Rest(body, "call_id", "result") }
+                    ["extra"] = new JsonObject { ["kcap"] = Rest(body, call.CallId, "result") }
                 };
                 if (AtifAction.Status(evt, body) is { } status) {
                     result["extra"]!["kcap"]!["status"] = status;
@@ -106,12 +129,14 @@ internal static class AtifExporter {
                 foreach (var callNode in toolCalls) {
                     var call = callNode as JsonObject ?? throw new JsonException("Invalid tool call.");
                     var id = Text(call, "call_id") ?? throw new JsonException("Missing tool call id.");
-                    if (!calls.TryAdd(id, step)) throw new JsonException($"Duplicate tool call id: {id}.");
+                    if (calls.ContainsKey(id)) throw new JsonException($"Duplicate tool call id: {id}.");
+                    var callId = CallIdFor(id);
+                    calls[id] = (step, callId);
                     mapped.Add((JsonNode)new JsonObject {
-                        ["tool_call_id"] = id,
+                        ["tool_call_id"] = callId,
                         ["function_name"] = Text(call, "tool_name") ?? throw new JsonException("Missing tool name."),
                         ["arguments"] = call["arguments"]?.DeepClone() ?? new JsonObject(),
-                        ["extra"] = new JsonObject { ["kcap"] = Rest(call, "call_id", "tool_name", "arguments") }
+                        ["extra"] = new JsonObject { ["kcap"] = Rest(call, callId, "tool_name", "arguments") }
                     });
                     if (mapped[^1]!["arguments"] is not JsonObject) throw new JsonException("Tool arguments must be an object.");
                     if (AtifAction.ForCall(call) is { } action) mapped[^1]!["extra"]!["kcap"]!["action"] = action;
@@ -169,10 +194,12 @@ internal static class AtifExporter {
         { } vendor => HarnessNames.From(vendor) is { } id ? HarnessRegistry.LabelOf(id) : vendor,
     };
 
-    /// The recorded object without the keys the ATIF fields beside it already carry.
-    static JsonObject Rest(JsonObject recorded, params string[] written) {
+    /// The recorded object without the keys the ATIF fields beside it already carry. The recorded call id
+    /// stays when the export suffixed it, as it is then the only place the original survives.
+    static JsonObject Rest(JsonObject recorded, string exportedCallId, params string[] written) {
         var copy = (JsonObject)recorded.DeepClone();
         foreach (var key in written) copy.Remove(key);
+        if (Text(recorded, "call_id") == exportedCallId) copy.Remove("call_id");
         return copy;
     }
 

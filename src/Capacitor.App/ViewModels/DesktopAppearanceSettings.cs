@@ -1,4 +1,5 @@
 using Capacitor.App.Services;
+using Capacitor.Telemetry.Catalog;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
@@ -8,13 +9,15 @@ namespace Capacitor.App.ViewModels;
 public sealed class DesktopAppearanceSettings : ReactiveObject, IDisposable {
     readonly IAppStateStore _store;
     readonly Action<DesktopAppearancePreferences> _apply;
+    readonly DesktopUsage _usage;
     DesktopAppearancePreferences _selected;
     DesktopAppearancePreferences _saved;
     bool _disposed;
 
     internal DesktopAppearanceSettings(IAppStateStore store, IReadOnlyDictionary<string, string>? preferences,
-            Action<DesktopAppearancePreferences> apply) {
+            Action<DesktopAppearancePreferences> apply, DesktopUsage? usage = null) {
         _store = store;
+        _usage = usage ?? DesktopUsage.Off;
         _apply = apply;
         _saved = _selected = DesktopAppearancePreferences.Read(preferences);
         _apply(_selected);
@@ -69,7 +72,10 @@ public sealed class DesktopAppearanceSettings : ReactiveObject, IDisposable {
         while (true) {
             var choice = _selected;
             var previous = _saved;
-            if (await _store.UpdateAsync(state => Save(state, previous, choice))) _saved = choice;
+            if (await _store.UpdateAsync(state => Save(state, previous, choice))) {
+                _saved = choice;
+                Report(previous, choice);
+            }
             if (_selected != choice) continue;
             if (_saved != choice && !_disposed) {
                 Show(_saved);
@@ -89,6 +95,17 @@ public sealed class DesktopAppearanceSettings : ReactiveObject, IDisposable {
         if (choice.HighContrast != previous.HighContrast) values["high_contrast"] = choice.HighContrast ? "true" : "false";
         if (choice.ReduceMotion != previous.ReduceMotion) values["reduce_motion"] = choice.ReduceMotion ? "true" : "false";
         return state with { DesktopAppearance = values };
+    }
+
+    void Report(DesktopAppearancePreferences previous, DesktopAppearancePreferences choice) {
+        if (choice.LookAndFeel != previous.LookAndFeel)
+            _usage.SettingChanged(SettingId.LookAndFeel, choice.LookAndFeel == DesktopLookAndFeel.Modern ? SettingValue.Modern : SettingValue.Classic);
+        if (choice.Density != previous.Density)
+            _usage.SettingChanged(SettingId.Density, choice.Density == DesktopDensity.Compact ? SettingValue.Compact : SettingValue.Comfortable);
+        if (choice.ReadingFont != previous.ReadingFont)
+            _usage.SettingChanged(SettingId.ReadingFont, choice.ReadingFont == DesktopReadingFont.Monospace ? SettingValue.Monospace : SettingValue.Inter);
+        if (choice.HighContrast != previous.HighContrast) _usage.SettingChanged(SettingId.HighContrast, choice.HighContrast);
+        if (choice.ReduceMotion != previous.ReduceMotion) _usage.SettingChanged(SettingId.ReduceMotion, choice.ReduceMotion);
     }
 
     public void Dispose() => _disposed = true;

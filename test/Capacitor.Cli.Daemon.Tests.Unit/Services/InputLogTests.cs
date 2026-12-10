@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging;
@@ -52,6 +53,75 @@ public class InputLogTests {
         await Assert.That(log.IsSuspended).IsFalse();
         await Assert.That(log.Match(9, "line 9", "run the tests")).IsNull();
         await Assert.That(log.Match(10, "line 10", "run the tests")).IsEqualTo(new LineStamp(10, Second, Agent, IsLocal: false));
+        await Assert.That(log.IsSuspended).IsFalse();
+    }
+
+    /// <summary>A launch the daemon didn't claim is recorded from wherever its hook hands it over, and a recorder that
+    /// starts at or before the process's first line has every row of its messages ahead of it</summary>
+    [Test]
+    public async Task An_unclaimed_process_is_stamped_by_a_recorder_that_reads_it_from_its_first_line() {
+        var log = Open();
+        log.ResetForNewProcess(firstLine: 10, claimed: false);
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(First, Agent), "run the tests"));
+
+        await Assert.That(log.Compares(8)).IsFalse();
+        await Assert.That(log.Compares(10)).IsTrue();
+        await Assert.That(log.Match(10, "line 10", "run the tests")).IsEqualTo(new LineStamp(10, First, Agent, IsLocal: false));
+    }
+
+    /// <summary>The lines it starts past went through another recorder, so the next row may answer a message whose row
+    /// that one sent, and a match against the oldest open message could be the wrong one</summary>
+    [Test]
+    public async Task An_unclaimed_process_a_recorder_takes_up_past_its_first_line_suspends() {
+        var log = Open();
+        log.ResetForNewProcess(firstLine: 10, claimed: false);
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(First, Agent), "run the tests"));
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(Second, Agent), "run the tests"));
+
+        await Assert.That(log.Compares(12)).IsFalse();
+        await Assert.That(log.Match(12, "line 12", "run the tests")).IsNull();
+        await Assert.That(log.IsSuspended).IsTrue();
+    }
+
+    [Test]
+    public async Task An_unclaimed_process_waits_for_its_first_recorder_across_a_restart() {
+        var log = Open();
+        log.ResetForNewProcess(firstLine: 10, claimed: false);
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(First, Agent), "run the tests"));
+
+        var restarted = Open();
+
+        await Assert.That(restarted.Compares(11)).IsFalse();
+        await Assert.That(restarted.IsSuspended).IsTrue();
+    }
+
+    /// <summary>A daemon that reads no follow mark would stamp for a recorder that started past the first line, so to
+    /// it the log of a process still waiting for its first recorder reads as suspended</summary>
+    [Test]
+    public async Task An_unclaimed_processs_log_is_suspended_to_a_daemon_that_reads_no_follow_mark() {
+        Open().ResetForNewProcess(firstLine: 10, claimed: false);
+        await Assert.That(Open().IsSuspended).IsFalse();
+
+        var state = JsonNode.Parse(File.ReadAllText(LogPath))!.AsObject();
+        state.Remove("unfollowed");
+        File.WriteAllText(LogPath, state.ToJsonString());
+
+        var log = Open();
+
+        await Assert.That(log.IsSuspended).IsTrue();
+        await Assert.That(log.Compares(10)).IsFalse();
+    }
+
+    /// <summary>Its file is from a launch the daemon claimed, which no other recorder reads first</summary>
+    [Test]
+    public async Task A_log_written_without_the_follow_mark_reads_as_claimed() {
+        Tmp.CreateFile(["input-logs", "session.json"], """
+            {"first_line":10,"acknowledged_through":-1,"next_position":0,"suspended":null,"suspended_at":null,"entries":[],"matches":[]}
+            """);
+
+        var log = Open();
+
+        await Assert.That(log.Compares(12)).IsTrue();
         await Assert.That(log.IsSuspended).IsFalse();
     }
 

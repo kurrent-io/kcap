@@ -13,7 +13,7 @@ namespace Capacitor.App.Views;
 /// Live Skia backdrop-blur surface for floating glass islands and progressive borderless header/footer bars.
 /// Hidden in Classic mode and under higher contrast or reduced transparency via <c>Design/Modern.axaml</c>.
 public sealed class BackdropBlur : Control {
-    static readonly SKImageFilter CardFilter = SKImageFilter.CreateBlur(20f, 20f, SKShaderTileMode.Clamp);
+    const float CardSigma = 20f;
     static readonly SKImageFilter EdgeFilter = SKImageFilter.CreateBlur(24f, 24f, SKShaderTileMode.Clamp);
 
     static readonly float[] TopEdgeStops = [0f, 0.54f, 0.75f, 0.90f, 1f];
@@ -161,12 +161,19 @@ public sealed class BackdropBlur : Control {
                 return;
             }
 
+            // A partial redraw clips to its dirty rect, and the blur would otherwise read the previous frame's
+            // pixels outside it — the card's own glow and buttons — and smear them into the glass.
+            var source = skRect;
+            if (!source.IntersectsWith(canvas.LocalClipBounds)) return;
+            source.Intersect(canvas.LocalClipBounds);
+            using var filter = SKImageFilter.CreateBlur(CardSigma, CardSigma, SKShaderTileMode.Clamp, null, source);
+
             var outer = canvas.Save();
             canvas.ClipRoundRect(clipRRect, antialias: true);
 
             var rec = new SKCanvasSaveLayerRec {
                 Bounds = skRect,
-                Backdrop = CardFilter,
+                Backdrop = filter,
             };
             var layer = canvas.SaveLayer(rec);
             using (var fillPaint = new SKPaint()) {

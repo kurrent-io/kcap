@@ -122,6 +122,55 @@ public class AntigravityNdjsonTests {
         var usage = envelopes.Single(e => e.Kind == AcpEventKind.Usage);
         await Assert.That(usage.Model).IsEqualTo("gemini-3.5-flash");
         await Assert.That(usage.ContextUsedTokens).IsEqualTo(16392L);
+
+        var tokens = envelopes.Single(e => e.Kind == AcpEventKind.TokenUsage);
+        await Assert.That(tokens.Model).IsEqualTo("gemini-3.5-flash");
+        await Assert.That(tokens.UsageInputTokens).IsEqualTo(16392L);
+        await Assert.That(tokens.UsageOutputTokens).IsEqualTo(46L);
+        await Assert.That(tokens.UsageReasoningTokens).IsEqualTo(42L);
+    }
+
+    /// <summary>Captured live on a conversation's second generation: agy's input leaves out the cached reads, so the
+    /// context reading and the input the server prices both add them back.</summary>
+    [Test]
+    public async Task A_cached_generation_counts_its_cached_reads_as_input() {
+        var acc = new AntigravityStepAccumulator();
+        acc.Add(AntigravityNdjson.TryParseLine(
+            """{"event":"step_update","step_update":{"conversation_id":"8fd8071d-fe3d-46b6-aeb2-e5ccf8b7eb48","step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"\n","duration_seconds":5.953189,"usage":{"input_tokens":2448,"output_tokens":147,"thinking_tokens":104,"cache_read_tokens":13431,"total_tokens":2595}}}""")!);
+
+        var envelopes = acc.Flush(model: "gemini-4-neon");
+
+        await Assert.That(envelopes.Single(e => e.Kind == AcpEventKind.Usage).ContextUsedTokens).IsEqualTo(15879L);
+
+        var tokens = envelopes.Single(e => e.Kind == AcpEventKind.TokenUsage);
+        await Assert.That(tokens.UsageInputTokens).IsEqualTo(15879L);
+        await Assert.That(tokens.UsageCachedInputTokens).IsEqualTo(13431L);
+        await Assert.That(tokens.UsageOutputTokens).IsEqualTo(147L);
+        await Assert.That(tokens.UsageReasoningTokens).IsEqualTo(104L);
+    }
+
+    /// <summary>A launch on agy's default model has no model to attribute tokens to, and the server drops a token
+    /// count without one, so only the context reading goes out.</summary>
+    [Test]
+    public async Task A_launch_with_no_model_reports_context_but_no_token_usage() {
+        var acc = new AntigravityStepAccumulator();
+        acc.Add(AntigravityNdjson.TryParseLine(
+            """{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":16392,"output_tokens":46,"thinking_tokens":42,"cache_read_tokens":0,"total_tokens":16438}}}""")!);
+
+        var envelopes = acc.Flush(model: null);
+
+        await Assert.That(envelopes.Select(e => e.Kind)).IsEquivalentTo([AcpEventKind.Usage]);
+    }
+
+    /// <summary>Captured live from a resumed conversation's second turn: the result's usage repeats the first turn's,
+    /// so counting it on top of the steps would count every earlier turn again.</summary>
+    [Test]
+    public async Task A_result_lines_usage_is_never_counted() {
+        var acc = new AntigravityStepAccumulator();
+        acc.Add(AntigravityNdjson.TryParseLine(
+            """{"event":"result","result":{"conversation_id":"8fd8071d-fe3d-46b6-aeb2-e5ccf8b7eb48","status":"SUCCESS","response":"","duration_seconds":75.686002,"num_turns":2,"usage":{"input_tokens":22950,"output_tokens":1263,"thinking_tokens":907,"cache_read_tokens":41529,"total_tokens":24213}}}""")!);
+
+        await Assert.That(acc.Flush(model: "gemini-4-neon")).IsEmpty();
     }
 
     [Test]

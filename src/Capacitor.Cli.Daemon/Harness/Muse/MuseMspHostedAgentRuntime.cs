@@ -22,7 +22,7 @@ namespace Capacitor.Cli.Daemon.Harness.Muse;
 /// <para><see cref="ReadOutputAsync"/> parks on one constructor-owned signal completed on entry to
 /// terminal; its ending is what drives the orchestrator's finalize.</para>
 /// </summary>
-internal sealed partial class MuseMspHostedAgentRuntime : IHostedAgentRuntime, ITerminationVerdictSource {
+internal sealed partial class MuseMspHostedAgentRuntime : IHostedAgentRuntime, IAcpInteractionSource, ITerminationVerdictSource {
     internal static readonly TimeSpan DefaultReadyDeadline = TimeSpan.FromSeconds(30);
 
     static readonly TimeSpan StopGrace        = TimeSpan.FromSeconds(3);
@@ -53,6 +53,9 @@ internal sealed partial class MuseMspHostedAgentRuntime : IHostedAgentRuntime, I
 
     readonly TaskCompletionSource _terminalTcs  = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly TaskCompletionSource _sessionReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Whether the server bound the session; a launch prompt's approval can arrive before it settles.</summary>
+    readonly TaskCompletionSource<bool> _bindSettled = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Requests awaiting their response, faulted wholesale on terminal. The optional hook runs
     /// on the pump before the waiter wakes, so state it applies is ordered with later notifications.</summary>
@@ -152,6 +155,10 @@ internal sealed partial class MuseMspHostedAgentRuntime : IHostedAgentRuntime, I
     public string? ResolvedModel => _resolvedModel;
 
     public bool SessionClosedSeen => _sessionClosedSeen;
+
+    public string AcpSessionId => LaunchSessionId;
+
+    public void ServerBindSettled(bool bound) => _bindSettled.TrySetResult(bound);
 
     internal MuseSessionDescriptor? Session   => _session;
     internal MuseHostHandshake?     Handshake => _handshake;
@@ -918,8 +925,13 @@ internal sealed partial class MuseMspHostedAgentRuntime : IHostedAgentRuntime, I
             }
         } else {
             try {
-                var answer = await _requestInteraction(MuseApprovalBridge.ToInteraction(_agentId, LaunchSessionId, view), ct).ConfigureAwait(false);
-                decision = MuseApprovalBridge.ToDecision(answer, view);
+                if (await _bindSettled.Task.WaitAsync(ct).ConfigureAwait(false)) {
+                    var answer = await _requestInteraction(MuseApprovalBridge.ToInteraction(_agentId, LaunchSessionId, view), ct).ConfigureAwait(false);
+                    decision = MuseApprovalBridge.ToDecision(answer, view);
+                } else {
+                    _logger.LogInformation("Muse: declining approval {ApprovalId}: the session is not bound on the server (agentId={AgentId}).", approvalId, _agentId);
+                    decision = Declined(view);
+                }
             } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                 return;
             } catch (Exception ex) {
@@ -1004,8 +1016,12 @@ internal sealed partial class MuseMspHostedAgentRuntime : IHostedAgentRuntime, I
                 userInputId, _agentId);
         } else {
             try {
-                var answer = await _requestInteraction(MuseUserInputBridge.ToInteraction(_agentId, LaunchSessionId, p), ct).ConfigureAwait(false);
-                answers = MuseUserInputBridge.ToAnswers(answer, p);
+                if (await _bindSettled.Task.WaitAsync(ct).ConfigureAwait(false)) {
+                    var answer = await _requestInteraction(MuseUserInputBridge.ToInteraction(_agentId, LaunchSessionId, p), ct).ConfigureAwait(false);
+                    answers = MuseUserInputBridge.ToAnswers(answer, p);
+                } else {
+                    _logger.LogInformation("Muse: cancelling question {UserInputId}: the session is not bound on the server (agentId={AgentId}).", userInputId, _agentId);
+                }
             } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                 return;
             } catch (Exception ex) {

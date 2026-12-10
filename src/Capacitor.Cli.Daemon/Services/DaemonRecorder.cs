@@ -91,6 +91,9 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     readonly KeyedAsyncGate _agentGates = new();
     readonly ConcurrentDictionary<Task, string> _moves = new();
     readonly ConcurrentQueue<(RecordedSource Source, bool MayImport)> _letGo = new();
+    // A log a launch opened without a claim, by source key, with the agent it was opened for, until a hook hands the
+    // source over.
+    readonly ConcurrentDictionary<string, string> _unclaimedLogs = new(StringComparer.Ordinal);
     readonly CancellationTokenSource _closing = new();
     readonly Lazy<RecorderHost> _host;
 
@@ -206,14 +209,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     /// on its way out, whose next hook hands it over. A caller with a true answer follows with
     /// <see cref="StartForAgent"/>, or <see cref="ReleaseClaim"/> if the agent never ran.</summary>
     public async Task<bool> ClaimAsync(RecordedSource source, CancellationToken ct) {
-        using var bound  = new CancellationTokenSource(ClaimWait, _time);
-        using var either = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
-
-        IDisposable gate;
-
-        try {
-            gate = await _keys.EnterAsync(source.Key, either.Token);
-        } catch (OperationCanceledException) when (!ct.IsCancellationRequested) {
+        if (await EnterForLaunchAsync(source.Key, ct) is not { } gate) {
             LogClaimGaveUp(source.Key);
 
             return false;
@@ -221,6 +217,18 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
 
         using (gate) {
             return _sources.TryGetValue(source.Key, out var held) ? !IsLeaving(held) : await TakeAsync(source, ct) is not null;
+        }
+    }
+
+    // A restore can hold a key's gate for a minute, and a launch doesn't wait that out. Null once the bound passes.
+    async Task<IDisposable?> EnterForLaunchAsync(string key, CancellationToken ct) {
+        using var bound  = new CancellationTokenSource(ClaimWait, _time);
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
+
+        try {
+            return await _keys.EnterAsync(key, either.Token);
+        } catch (OperationCanceledException) when (!ct.IsCancellationRequested) {
+            return null;
         }
     }
 
@@ -248,10 +256,44 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     /// <summary>The input log of a source <see cref="ClaimAsync"/> claimed, for the agent process about to start. Stamping
     /// starts again from the transcript's next line: the process before, if any, has gone and can add no row</summary>
     public InputLog InputLogForNewProcess(RecordedSource source) {
+        _unclaimedLogs.TryRemove(source.Key, out _);
+
         var log = _inputLogs.Open(source.Key);
         log.ResetForNewProcess(CompleteLines(source.TranscriptPath));
 
         return log;
+    }
+
+    /// <summary>The input log of a launch this daemon left to its hook, so a session the hook hands over is stamped too.
+    /// Null for a session a person disabled, which is never taken, and for one this daemon still records, such as a
+    /// resumed session whose last process is still draining: that source stamps its last rows from the log, and deletes
+    /// it as it settles. The agent's exit deletes a log no hook's hand-over took.</summary>
+    public async Task<InputLog?> InputLogForUnclaimedLaunchAsync(RecordedSource source, CancellationToken ct) {
+        if (source.AgentId is not { } agentId || IsDisabled(source)) return null;
+        if (await EnterForLaunchAsync(source.Key, ct) is not { } gate) return null;
+
+        using (gate) {
+            if (_sources.ContainsKey(source.Key)) return null;
+
+            var log = _inputLogs.Open(source.Key);
+            log.ResetForNewProcess(CompleteLines(source.TranscriptPath), claimed: false);
+            _unclaimedLogs[source.Key] = agentId;
+
+            return log;
+        }
+    }
+
+    /// <summary>Lets go of what a launch that never ran took: its claim, or the log it opened without one.</summary>
+    public void ReleaseLaunch(LaunchRecording launch) {
+        if (launch.Claimed) ReleaseClaim(launch.Source);
+        else if (launch.Source.AgentId is { } agentId) _ = DeleteUnclaimedLogAsync(launch.Source.Key, agentId);
+    }
+
+    // Under the key's gate, so a hand-over is either over, or still to come and finds no log.
+    async Task DeleteUnclaimedLogAsync(string key, string agentId) {
+        using var _ = await _keys.EnterAsync(key, CancellationToken.None);
+
+        if (_unclaimedLogs.TryRemove(KeyValuePair.Create(key, agentId)) && !_sources.ContainsKey(key)) _inputLogs.Delete(key);
     }
 
     // Claude writes the file as this reads it.
@@ -401,6 +443,9 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     /// carries on: a tail landing behind the session's end reactivates it, and the server's sweep closes it again once
     /// the source has detached.</summary>
     public async Task FinishAgentAsync(string agentId, TimeSpan budget) {
+        foreach (var key in _unclaimedLogs.Where(entry => entry.Value == agentId).Select(entry => entry.Key).ToArray())
+            _ = DeleteUnclaimedLogAsync(key, agentId);
+
         try {
             await FinishUnderGateAsync(agentId).WaitAsync(budget, _time);
         } catch (TimeoutException) {
@@ -432,10 +477,10 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
 
     /// <summary>Picks up what the last daemon left: each source from the line the server answers with, unless a live
     /// watcher holds it now. With recording off it lets all of it go, because a claim nobody is coming back for would
-    /// keep a resumed session's hooks from starting a watcher. So it does when the capture scope is left to hooks: a
-    /// source that was in scope when its hook handed it over needn't be now, and its next hook hands it over again. With
-    /// no answer from the server by <see cref="AnswerWait"/> nothing is decided, and the answer does this when it lands.
-    /// <see cref="SettleRestoredAsync"/> finishes what this lets go of.</summary>
+    /// keep a resumed session's hooks from starting a watcher. So it does with a source the capture scope doesn't put in
+    /// scope as a launch would: one in scope when its hook handed it over needn't be now, and its next hook hands it over
+    /// again. With no answer from the server by <see cref="AnswerWait"/> nothing is decided, and the answer does this when
+    /// it lands. <see cref="SettleRestoredAsync"/> finishes what this lets go of.</summary>
     /// <param name="currentScope">Read only with something to pick up.</param>
     public async Task RestoreAsync(Func<Task<RecordingScope>> currentScope, CancellationToken ct) {
         var left = _list.Load();
@@ -458,10 +503,18 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     }
 
     async Task RestoreLeftAsync(IReadOnlyList<RecordedSource> left, bool records, Func<Task<RecordingScope>> currentScope, CancellationToken ct) {
-        var scope   = await currentScope();
-        var restore = records && !scope.LeftToHooks;
+        var scope = await currentScope();
 
-        await Task.WhenAll(left.Select(source => restore ? RestoreOneAsync(source, ct) : LetGoAsync(source, scope, ct)));
+        // One verdict per checkout, since each can ask git: a session's subagents share its directory.
+        var verdicts = records
+            ? left.GroupBy(source => source.Cwd ?? "", StringComparer.Ordinal)
+                .ToDictionary(checkout => checkout.Key, checkout => scope.Verdict(checkout.First().Cwd), StringComparer.Ordinal)
+            : null;
+
+        await Task.WhenAll(left.Select(async source => {
+            if (verdicts is not null && await verdicts[source.Cwd ?? ""] == CaptureVerdict.InScope) await RestoreOneAsync(source, ct);
+            else await LetGoAsync(source, scope, ct);
+        }));
     }
 
     // The probe keeps asking past the boot's wait, so the answer can land long after the settling.
@@ -640,7 +693,10 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     async Task<Tracked?> TakeAsync(RecordedSource source, CancellationToken ct) {
         for (var attempt = 1; attempt <= TakeAttempts; attempt++) {
             switch ((await TakeOnceAsync(source)).Outcome) {
-                case ClaimOutcome.Taken when _list.TryAdd(source): return _sources[source.Key] = new Tracked(source);
+                case ClaimOutcome.Taken when _list.TryAdd(source):
+                    _unclaimedLogs.TryRemove(source.Key, out _);
+
+                    return _sources[source.Key] = new Tracked(source);
                 case ClaimOutcome.Taken:
                     _claims.Release(source.Key);
 

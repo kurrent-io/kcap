@@ -17,7 +17,8 @@ internal static class DaemonBridgeRelay {
     /// <summary>
     /// The agent's turn ended (the user's move) or a new one began, so the daemon's own status
     /// surfaces show a PTY vendor's wait the way an ACP runtime's turn end already does.
-    /// <paramref name="subagentId"/> names the child whose hook it was: the agent is busy, but no turn of its own began.
+    /// <paramref name="subagentId"/> names the child whose hook it was: the child is working, and no turn of the agent's
+    /// own began or ended.
     /// </summary>
     public static Task NotifyInputWaitAsync(
             HostedAgent hosted, string vendor, string? sessionId, string? cwd, bool waiting, HookBudget budget, string? subagentId = null) {

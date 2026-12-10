@@ -409,7 +409,7 @@ sealed class PolicyServerConnection() : ServerConnection(
 
     public override Task<string> BeginPermissionRequestAsync(
             string sessionId, string? toolName, JsonElement? toolInput, JsonElement? suggestions,
-            CancellationToken ct, Func<bool> abandoned) {
+            CancellationToken ct, Func<bool> abandoned, string? requestId = null) {
         Interlocked.Increment(ref _beginCount);
         return Task.FromResult("srv-1");
     }

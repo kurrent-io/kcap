@@ -359,6 +359,11 @@ public static class RepositoryDetection {
         return Path.Combine(config.Path("cache"), $"{hash}.json");
     }
 
+    /// <summary>The <c>owner/repo</c> a detection in <paramref name="cwd"/> would take from its cache now, or null. The
+    /// cache is keyed by the directory's spelling, not by where it resolves.</summary>
+    public static string? CachedKey(ConfigRoot config, string cwd, TimeProvider time) =>
+        LoadCache(config, cwd, time) is { Owner: { } owner, RepoName: { } name } ? $"{owner}/{name}" : null;
+
     static GitCacheEntry? LoadCache(ConfigRoot config, string cwd, TimeProvider time) {
         try {
             var path = GetCachePath(config, cwd);

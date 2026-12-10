@@ -6,7 +6,6 @@ using Capacitor.Cli.Core.Telemetry;
 namespace Capacitor.Cli.Tests.Unit.Commands;
 
 public class ConfigTelemetryKeyTests {
-    // One root per case covers both files: SetEnabled(false) deletes the device id as a side effect.
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
     [Test]

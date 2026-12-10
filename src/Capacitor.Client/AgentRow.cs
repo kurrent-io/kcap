@@ -39,14 +39,12 @@ public sealed record AgentRow(
         bool IsStale = false,
         // A live server row no daemon hosts, past the hand-over grace: started in a terminal.
         bool IsTerminalSession = false,
-        // The listing's access level for the viewer; below "full" the server grants no chat.
-        string? AccessLevel = null,
         // The PR links the listing carried for the session; null while no listing row carried the field.
         RepoSessionPullRequests? ListedPullRequests = null,
         // The account the session runs under. Null from an older daemon and on a pending row.
         string? AccountDirectory = null,
         string? AccountId = null,
-        // The branch the listing reported; null below full access and on a daemon row.
+        // The branch the listing reported; null on a daemon row.
         string? Branch = null,
         // The app's own stand-in on the remote lane, until the registry publishes the launch.
         bool IsPlaceholder = false,
@@ -154,7 +152,7 @@ public sealed record AgentRow(
             OwnerUserId: dto.Owner?.UserId, OwnerName: dto.Owner?.DisplayName ?? dto.Owner?.Username,
             OwnerAvatarUrl: dto.Owner?.AvatarUrl,
             LastActivityAt: dto.LastActivityAt.UtcDateTime, EndedAt: dto.EndedAt?.UtcDateTime,
-            IsStale: dto.Stale && !parked, IsTerminalSession: active && !parked && !hostedPresentation, AccessLevel: dto.AccessLevel,
+            IsStale: dto.Stale && !parked, IsTerminalSession: active && !parked && !hostedPresentation,
             ListedPullRequests: dto.PullRequests, Branch: dto.Branch, Recording: dto.Recording, DaemonName: dto.Recording?.DaemonName,
             KcapSessionId: ListedKcapSessionId(dto), ContinuesKcapSessionId: dto.ContinuesKcapSessionId, ListedSessionId: dto.SessionId);
     }

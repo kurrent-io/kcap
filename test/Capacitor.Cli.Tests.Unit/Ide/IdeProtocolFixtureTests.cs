@@ -106,6 +106,35 @@ public class IdeProtocolFixtureTests {
     [Test]
     public Task Sessions_unsubscribe_request() => RoundTripsAsync("sessions.unsubscribe.request.json", Kind.Request, "sessions/unsubscribe", Params, IdeJsonContext.Default.UnsubscribeParams);
 
+    [Test]
+    public Task Agents_subscribe_request() => RoundTripsAsync("agents.subscribe.request.json", Kind.Request, "agents/subscribe", Params, IdeJsonContext.Default.SubscribeParams);
+
+    [Test]
+    public Task Agents_snapshot() => RoundTripsAsync("agents.snapshot.json", Kind.Notification, "agents/snapshot", Params, IdeJsonContext.Default.AgentsSnapshot);
+
+    [Test]
+    public Task Agents_changed() => RoundTripsAsync("agents.changed.json", Kind.Notification, "agents/changed", Params, IdeJsonContext.Default.AgentsChanged);
+
+    [Test]
+    public Task Agents_unsubscribe_request() => RoundTripsAsync("agents.unsubscribe.request.json", Kind.Request, "agents/unsubscribe", Params, IdeJsonContext.Default.UnsubscribeParams);
+
+    [Test]
+    public Task Interrupts_answer_request() =>
+        RoundTripsAsync("interrupts.answer.request.json", Kind.Request, "interrupts/answer", Params, IdeJsonContext.Default.AnswerInterruptParams);
+
+    [Test]
+    public Task Interrupts_answer_result() =>
+        RoundTripsAsync("interrupts.answer.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AnswerInterruptResult);
+
+    [Test]
+    public Task Answer_failed_error() =>
+        RoundTripsAsync("error.answer_failed.json", Kind.Error, null, m => m["error"]!["data"]!, IdeJsonContext.Default.AnswerFailure,
+            error: (IdeErrorCodes.AnswerFailed, "answer_failed", true));
+
+    [Test]
+    public Task Interrupt_not_found_error() =>
+        EnvelopeAsync(Fixture("error.interrupt_not_found.json"), Kind.Error, null, error: (IdeErrorCodes.InterruptNotFound, "interrupt_not_found", false));
+
     /// <summary>No params, so no type to round-trip: the envelope is the whole message.</summary>
     [Test]
     public Task Connection_retry_request() =>

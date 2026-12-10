@@ -144,6 +144,10 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
     /// implementation, or a test double, is equally valid and would defeat one.</summary>
     public bool SupportsModelSelection => descriptor.ModelSelector.CanSelectModel;
 
+    /// <summary>A hosted PR review is an interactive launch plus the PR-bound <c>kcap-review</c> server,
+    /// which every ACP vendor here can be handed.</summary>
+    public bool SupportsPrReview => true;
+
     public bool SupportsRestartResume(string? runtimeTransport) => descriptor.SupportsRestartResume;
 
     /// <summary>The configured command, or for Copilot the CLI it resolves to past VS Code's launcher, so the version
@@ -717,12 +721,12 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         : ctx.IsBorrowedSnapshot          ? AcpUnattendedInteractionPolicy.Fail
         : descriptor.UnattendedInteractionPolicy;
 
-    /// <summary>A private agent is handed no kcap server, as a --private local launch is not; the servers Grok
-    /// loads from the user's own config, kcap's among them, are the user's choice and still start.</summary>
     static IReadOnlyList<AcpMcpServerSpec> InteractiveMcpServers(AcpVendorDescriptor descriptor, RuntimeStartContext ctx) =>
-        descriptor.InjectsKcapMcpServers && !ctx.IsPrivate
-            ? [.. AcpInteractiveKcapMcp.Build(ctx, descriptor.Vendor), .. ctx.McpServers ?? []]
-            : ctx.McpServers ?? [];
+        AcpPrReviewMcp.AddTo(
+            descriptor.InjectsKcapMcpServers
+                ? [.. AcpInteractiveKcapMcp.Build(ctx, descriptor.Vendor), .. ctx.McpServers ?? []]
+                : ctx.McpServers ?? [],
+            ctx, ctx.LaunchIdentity!);
 
     /// <summary>
     /// Fail-closed validation + build of the review-flow MCP list, run as the FIRST thing in
@@ -962,6 +966,23 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
 
                 foreach (var toolId in CopilotAvailableToolIds(reviewMcp).Concat(extraToolIds))
                     argv.Add($"--available-tools={toolId}");
+            }
+        }
+
+        // A hosted PR review stays interactive: only its PR-bound server reaches the argv, for the two
+        // vendors whose argv carries their MCP surface.
+        else if (AcpPrReviewMcp.Build(ctx, identity) is { } prReview) {
+            if (UsesMcpNameAllowlistArgv(descriptor)) {
+                reviewGate = prReview.Name;
+                for (var i = 0; i < argv.Count; i++) {
+                    if (argv[i] == identity.UnmatchableMcpName)
+                        argv[i] = reviewGate;
+                }
+            }
+
+            if (descriptor.ReviewFlowMcpTransport == AcpReviewFlowMcpTransport.CopilotAdditionalConfig) {
+                argv.Add("--additional-mcp-config");
+                argv.Add(BuildCopilotAdditionalMcpConfig([prReview]));
             }
         }
 
@@ -1306,7 +1327,9 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
     /// edited constant, goes red.</para>
     /// </summary>
     internal static string[] ExpectedGeminiArgv(bool isReviewFlow, LaunchIdentity identity, string? reviewGate) =>
-        isReviewFlow
+        !isReviewFlow && reviewGate is not null
+            ? ["--experimental-acp", "--skip-trust", "--allowed-mcp-server-names", reviewGate]
+            : isReviewFlow
             ? ["--experimental-acp", "--skip-trust",
                "--allowed-mcp-server-names",
                reviewGate ?? throw new InvalidOperationException(
@@ -1369,7 +1392,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 Path.GetDirectoryName(sandboxHome)
                 ?? throw new InvalidOperationException("borrowed_review_state_root_unresolved"));
 
-        var process = Process.Start(psi)
+        var process = ChildProcessLauncher.Start(psi)
          ?? throw new InvalidOperationException($"Failed to start '{psi.FileName} {string.Join(' ', psi.ArgumentList)}' (Process.Start returned null).");
 
         var processLogger = loggerFactory.CreateLogger<AcpChildProcess>();

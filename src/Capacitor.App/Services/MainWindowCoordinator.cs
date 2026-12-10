@@ -1,4 +1,5 @@
 using Capacitor.App.Views;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.App.Services;
 
@@ -18,8 +19,10 @@ namespace Capacitor.App.Services;
 public sealed class MainWindowCoordinator(
         Func<MainWindow> windowFactory, Action<MainWindow>? releaseWorkspace = null,
         Action<MainWindow>? parkWorkspace = null, Action<MainWindow>? restoreWorkspace = null,
-        Action? onHidden = null, Action? onShown = null) {
+        Action? onHidden = null, Action? onShown = null, DesktopUsage? usage = null) {
     WindowRestore _placement = new();
+    readonly DesktopUsage _usage = usage ?? DesktopUsage.Off;
+    bool _shown;
 
     /// Prevents reopening and lets window teardown complete during deferred shutdown.
     public bool QuitInProgress { get; set; }
@@ -31,11 +34,10 @@ public sealed class MainWindowCoordinator(
     /// raises this instead: a launch finishing an update keeps its progress in front until that settles.
     public Action? ShowInstead { get; set; }
 
-    public void ShowMainWindow() => ShowMainWindow(navigate: null);
-
     /// `navigate` runs before the window reappears, so a hidden window opens straight onto where the
-    /// caller is going instead of first rebuilding what it was showing when it hid.
-    public void ShowMainWindow(Action<MainWindow>? navigate) {
+    /// caller is going instead of first rebuilding what it was showing when it hid. `entry` says what
+    /// asked, for a window this brings to the front.
+    public void ShowMainWindow(AppOpenEntry entry, Action<MainWindow>? navigate = null) {
         if (QuitInProgress) return;
         if (ShowInstead is { } instead) {
             instead();
@@ -43,6 +45,7 @@ public sealed class MainWindowCoordinator(
             return;
         }
 
+        var hidden = Window is not { IsVisible: true };
         Prepare();
 
         var window = Window!;
@@ -51,6 +54,8 @@ public sealed class MainWindowCoordinator(
         _placement.BeforeShow(window);
         window.Show();
         window.Activate();
+        if (hidden || !_shown) _usage.AppOpened(isColdStart: !_shown, entry);
+        _shown = true;
         onShown?.Invoke();
     }
 

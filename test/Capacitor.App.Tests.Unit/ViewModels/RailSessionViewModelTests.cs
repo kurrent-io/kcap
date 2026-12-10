@@ -546,125 +546,124 @@ public class RailSessionViewModelTests {
     }
 
 
-    /// A background command keeps a finished turn Working, as a live subagent does, and the row
-    /// reads Idle again once the command ends. The count is keyed by lane: an unproven twin on the
-    /// other lane is a different session under the same id.
+    /// A background command under a finished turn leaves the row Idle and shows beside it, and goes
+    /// once the command ends. The count is keyed by lane: an unproven twin on the other lane is a
+    /// different session under the same id.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_running_background_command_keeps_a_waiting_row_working() {
+    public async Task A_running_background_command_shows_beside_an_idle_row() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var commands = new BehaviorSubject<IReadOnlyDictionary<string, RunningWork>>(FrozenDictionary<string, RunningWork>.Empty);
             using var row = new RailSessionViewModel(Row(awaitingInput: true), new BehaviorSubject<string?>(null), NoPending, NotStale,
                 _ => { }, _ => { }, TimeProvider.System, agentsRunningWork: commands);
-            await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
+            await Assert.That(row.HasRunningCommands).IsFalse();
 
             commands.OnNext(new Dictionary<string, RunningWork> { ["remote:a1"] = new(2, 0) });
-            await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
+            await Assert.That(row.HasRunningCommands).IsFalse();
 
             commands.OnNext(new Dictionary<string, RunningWork> { ["local:a1"] = new(2, 0) });
-            await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Working);
-            await Assert.That(row.Status.Pulses).IsTrue();
+            await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
+            await Assert.That(row.Status.Pulses).IsFalse();
+            await Assert.That(row.HasRunningCommands).IsTrue();
+            await Assert.That(row.RunningCommandsTip).IsEqualTo("2 commands running");
             await Assert.That(row.Tooltip).Contains("2 commands running");
+            await Assert.That(row.HasRunningSubagents).IsFalse();
 
             commands.OnNext(FrozenDictionary<string, RunningWork>.Empty);
-            await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
+            await Assert.That(row.HasRunningCommands).IsFalse();
+            await Assert.That(row.RunningCommandsTip).IsNull();
         });
     }
 
     /// A subagent paused on its own background work has left the daemon's count, so the transcript
-    /// alone keeps the row Working and names it; the count stays keyed by lane.
+    /// alone names it; the count stays keyed by lane, and the meta line never repeats it.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_subagent_only_the_transcript_sees_keeps_the_row_working_and_counted() {
+    public async Task A_subagent_only_the_transcript_sees_shows_beside_an_idle_row() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var work = new BehaviorSubject<IReadOnlyDictionary<string, RunningWork>>(FrozenDictionary<string, RunningWork>.Empty);
             using var row = new RailSessionViewModel(Row(awaitingInput: true, liveSubagents: 0), new BehaviorSubject<string?>(null), NoPending, NotStale,
                 _ => { }, _ => { }, TimeProvider.System, agentsRunningWork: work);
-            await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
-            await Assert.That(row.Meta).DoesNotContain("subagent");
+            await Assert.That(row.HasRunningSubagents).IsFalse();
 
             work.OnNext(new Dictionary<string, RunningWork> { ["remote:a1"] = new(0, 2) });
-            await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
-            await Assert.That(row.Meta).DoesNotContain("subagent");
+            await Assert.That(row.HasRunningSubagents).IsFalse();
 
             work.OnNext(new Dictionary<string, RunningWork> { ["local:a1"] = new(0, 2) });
-            await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Working);
-            await Assert.That(row.Meta).EndsWith(" · 2 subagents");
+            await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
+            await Assert.That(row.HasRunningSubagents).IsTrue();
+            await Assert.That(row.RunningSubagentsTip).IsEqualTo("2 subagents running");
             await Assert.That(row.Tooltip).Contains("2 subagents running");
+            await Assert.That(row.Meta).DoesNotContain("subagent");
+            await Assert.That(row.CompactSubtleMeta).DoesNotContain("subagent");
 
             work.OnNext(FrozenDictionary<string, RunningWork>.Empty);
-            await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
-            await Assert.That(row.Meta).DoesNotContain("subagent");
+            await Assert.That(row.HasRunningSubagents).IsFalse();
         });
     }
 
     /// Neither count alone is right: the daemon loses a paused subagent, and the transcript hears of
     /// a new one a read after the daemon does, or never, where its feed cannot be read.
     [Test]
-    [Arguments(2, 1, " · 2 subagents")]
-    [Arguments(1, 2, " · 2 subagents")]
-    [Arguments(3, 0, " · 3 subagents")]
+    [Arguments(2, 1, "2 subagents running")]
+    [Arguments(1, 2, "2 subagents running")]
+    [Arguments(3, 0, "3 subagents running")]
+    [Arguments(1, 0, "1 subagent running")]
+    [Arguments(0, 0, null)]
     [NotInParallel("AvaloniaSession")]
-    public async Task The_row_shows_whichever_count_sees_more(int daemon, int transcript, string shown) {
+    public async Task The_row_shows_whichever_count_sees_more(int daemon, int transcript, string? shown) {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var work = new BehaviorSubject<IReadOnlyDictionary<string, RunningWork>>(
                 new Dictionary<string, RunningWork> { ["local:a1"] = new(1, transcript) });
             using var row = new RailSessionViewModel(Row(awaitingInput: true, liveSubagents: daemon), new BehaviorSubject<string?>(null), NoPending, NotStale,
                 _ => { }, _ => { }, TimeProvider.System, agentsRunningWork: work);
 
-            await Assert.That(row.Meta).EndsWith(shown);
+            await Assert.That(row.RunningSubagentsTip).IsEqualTo(shown);
+            await Assert.That(row.HasRunningSubagents).IsEqualTo(shown is not null);
         });
     }
 
-    /// The daemon's count keeps the row visibly busy while only subagents run.
+    /// Only a running turn is Working: live subagents under a waiting parent read Idle, with the
+    /// count on the tip, until a pending response outranks it.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Live_subagents_pulse_the_dot_and_name_the_count() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            using var two   = new RailSessionViewModel(Row(liveSubagents: 2), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
-            using var one   = new RailSessionViewModel(Row(liveSubagents: 1), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
-            using var none  = new RailSessionViewModel(Row(liveSubagents: 0), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
-            using var older = new RailSessionViewModel(Row(liveSubagents: null), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
-
-            await Assert.That(two.Status.Pulses).IsTrue();
-            await Assert.That(two.Status.Kind).IsEqualTo(AgentStatusKind.Working);
-            await Assert.That(two.Meta).EndsWith(" · 2 subagents");
-            await Assert.That(two.Tooltip).Contains("2 subagents running");
-            await Assert.That(one.Status.Pulses).IsTrue();
-            await Assert.That(one.Meta).EndsWith(" · 1 subagent");
-            await Assert.That(one.Tooltip).Contains("1 subagent running");
-            await Assert.That(none.Status.Pulses).IsFalse();
-            await Assert.That(none.Meta).DoesNotContain("subagent");
-            await Assert.That(none.Tooltip).DoesNotContain("subagent");
-            await Assert.That(older.Status.Pulses).IsFalse();
-            await Assert.That(older.Meta).DoesNotContain("subagent");
-            await Assert.That(older.Tooltip).DoesNotContain("subagent");
-        });
-    }
-
-    /// One verdict: live subagents are Working, and the tip still says the turn is waiting.
-    /// A pending response outranks that.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task Live_subagents_are_working_until_a_pending_response_outranks_them() {
+    public async Task Live_subagents_under_a_waiting_parent_read_idle_until_a_pending_response_outranks_it() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var pending = new BehaviorSubject<IReadOnlySet<string>>(new HashSet<string>());
             using var waiting = new RailSessionViewModel(Row(id: "a1", awaitingInput: true, liveSubagents: 2), new BehaviorSubject<string?>(null), pending, NotStale, _ => { }, _ => { }, TimeProvider.System);
             using var busy    = new RailSessionViewModel(Row(id: "a2", awaitingInput: false, liveSubagents: 2), new BehaviorSubject<string?>(null), pending, NotStale, _ => { }, _ => { }, TimeProvider.System);
-            using var idle    = new RailSessionViewModel(Row(id: "a3", awaitingInput: true, liveSubagents: 0), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
 
-            await Assert.That(waiting.Status.Kind).IsEqualTo(AgentStatusKind.Working);
-            await Assert.That(waiting.Status.Pulses).IsTrue();
-            await Assert.That(waiting.Tooltip).Contains("Waiting for input");
+            await Assert.That(waiting.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
+            await Assert.That(waiting.Status.Pulses).IsFalse();
             await Assert.That(waiting.Tooltip).Contains("2 subagents running");
+            await Assert.That(waiting.HasRunningSubagents).IsTrue();
             pending.OnNext(new HashSet<string> { "a1" });
             await Assert.That(waiting.Status.Kind).IsEqualTo(AgentStatusKind.NeedsYou);
-            await Assert.That(waiting.Status.Pulses).IsFalse();
 
             await Assert.That(busy.Status.Kind).IsEqualTo(AgentStatusKind.Working);
             await Assert.That(busy.Status.Pulses).IsTrue();
-            await Assert.That(idle.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
-            await Assert.That(idle.Status.Pulses).IsFalse();
+            await Assert.That(busy.HasRunningSubagents).IsTrue();
+        });
+    }
+
+    /// The bell sits on the subline beside the status, so a settled row with a wake-up still shows it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_wake_up_opens_the_subline_of_a_settled_row() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var time = WakeClock();
+            using var wakeUps = new BehaviorSubject<IReadOnlyDictionary<string, SessionWakeUps>>(new Dictionary<string, SessionWakeUps>());
+            using var row = new RailSessionViewModel(Row(status: "Completed") with { SessionId = "s1" },
+                new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, time, wakeUps: wakeUps);
+            await Assert.That(row.ShowsActiveStatus).IsFalse();
+            await Assert.That(row.HasSimplifiedSubline).IsFalse();
+
+            var notified = new List<string?>();
+            row.PropertyChanged += (_, e) => notified.Add(e.PropertyName);
+            wakeUps.OnNext(WakeUpAt(time, "s1", TimeSpan.FromMinutes(5)));
+
+            await Assert.That(row.HasSimplifiedSubline).IsTrue();
+            await Assert.That(notified).Contains(nameof(RailSessionViewModel.HasSimplifiedSubline));
         });
     }
 
@@ -694,7 +693,7 @@ public class RailSessionViewModelTests {
 
     static AgentRow ServerRow(string status = "ended", string ownerName = "Tony Young", bool stale = false, string? repoName = "kcap-cli", bool hosted = false) =>
         AgentRow.FromServer(new RepoSessionDto {
-            SessionId = "s1", Status = status, AccessLevel = "full", Vendor = "claude", Title = "Desktop app RAM growth",
+            SessionId = "s1", Status = status, Vendor = "claude", Title = "Desktop app RAM growth",
             Owner = new() { UserId = "u2", DisplayName = ownerName, AvatarUrl = "https://avatars.example/u2" },
             StartedAt = new DateTimeOffset(Started), LastActivityAt = new DateTimeOffset(status == "ended" ? Ended : Started),
             EndedAt = status == "ended" ? new DateTimeOffset(Ended) : null, Stale = stale,

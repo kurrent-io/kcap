@@ -3,6 +3,7 @@ using System.Reactive;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Telemetry.Catalog;
 using Capacitor.App.Services.LocalSetup;
 using Capacitor.App.Services.Mutation;
 using Capacitor.App.ViewModels;
@@ -232,7 +233,7 @@ internal static class WizardComposition {
         return new LocalInstallController(
             () => cli, options.LocalRoot, () => IsCommittedLocal(options), options.Bridges.Post,
             options.Bridges.Telemetry.Funnel, options.Prefetch,
-            settlesUnpublished: options.ExplainsUnpublishedBundle ?? OperatingSystem.IsWindows());
+            settlesUnpublished: options.ExplainsUnpublishedBundle ?? OperatingSystem.IsWindows(), time: options.Time);
     }
 
     /// <summary>A current service already running kcap takes the local server without being asked for, so the
@@ -362,7 +363,7 @@ internal static class WizardComposition {
             claims,
             options.ResolveConsentFlipIdentity, options.Surface, options.Probe.TerminalPathAsync, options.Time,
             machineName,
-            ct => PickDaemonNameAsync(options.ConfiguredDaemonName?.Invoke(), options.HeldDaemonNames, ct));
+            ct => PickDaemonNameAsync(options.ConfiguredDaemonName?.Invoke(), options.HeldDaemonNames, ct, (name, c) => DaemonPresentAsync(cli.ServiceStatusAsync, name, c)));
 
         // Not a question: the daemon is part of setup, and enabled the moment there is an identity to enable.
         signIn.WhenAnyValue(x => x.Satisfied)
@@ -424,11 +425,20 @@ internal static class WizardComposition {
             .Merge(install.WhenAnyValue(x => x.Outcome).Select(_ => Unit.Default))
             .Merge(durable.Select(_ => Unit.Default))
             .Select(_ => Connected());
+        // The facade started before any server was chosen. The telemetry host is fixed for the process.
+        var retarget = canFinishLater.Where(connected => connected).Subscribe(connected => {
+            if (options.ResolveIdentity() is not { } id) return;
+
+            _ = DesktopTelemetryLogin.RetargetAsync(
+                options.Bridges.Telemetry, options.TokenStore, id.Profile, id.Server, ServerEditions.For(id.Server, LocalEndpoints.Read(root)));
+        });
         // Someone coming back from kcap.ai's sign-up already has a workspace; everyone else chooses first.
         var startAt = options.ResumeWebSignUp && !signedInAtStart && !OnLocalPath() && !Installed()
             ? WizardStepId.SignIn
             : (WizardStepId?)null;
         if (startAt == WizardStepId.SignIn) SettleUsageData(local: false);
+        // Ahead of the shell: building it enters the first page, which reports its own events.
+        options.Bridges.Telemetry.Funnel.Started();
         var wizard = shell = new OnboardingViewModel(
             steps, options.ShutdownToken, options.Surface, startAt, canFinishLater,
             preflight: new HarnessPreflight(detect), restate: durable.Select(_ => Unit.Default), counted: Counted);
@@ -438,7 +448,9 @@ internal static class WizardComposition {
         };
         installStep.OtherEditionRequested += () => wizard.TryGoTo(WizardStepId.Edition);
         var funnel = WizardFunnel.Attach(wizard, options.Bridges.Telemetry.Funnel,
-            daemon.WhenAnyValue(x => x.Satisfied, x => x.Row, (satisfied, row) => (satisfied, row == DaemonRow.AlreadyEnabled)));
+            daemon.WhenAnyValue(x => x.Satisfied, x => x.Busy, x => x.Row, (satisfied, busy, row) => new WizardDaemonState(satisfied, busy, row)),
+            () => (Connected() ? ServerEditions.For(options.ResolveIdentity()?.Server, LocalEndpoints.Read(root)) : TelemetryEdition.None,
+                   harnesses.Rows.Count(r => r is { Record: true, Succeeded: true })));
         wizard.CloseRequested += signIn.EndSignUpWait;
         // The controller outlives this graph: a later wizard over it must not drive this one's enabler.
         wizard.CloseRequested += () => {
@@ -447,6 +459,7 @@ internal static class WizardComposition {
             if (options.Prefetch is not null) options.Prefetch.NotPublishedFound -= OnNotPublishedFound;
             installStep.Detach();
             funnel.Dispose();
+            retarget.Dispose();
         };
 
         return new WizardGraph(wizard, auth, steps, history, connect, daemon, install, pathFix);
@@ -478,19 +491,32 @@ internal static class WizardComposition {
             : null;
     }
 
-    /// The configured name, or this machine's, moved to the first free numbered variant when another
-    /// machine already holds it. Null when the configured name can stay.
+    /// The configured name, or the one setup offers a profile without one, moved to the first free
+    /// numbered variant when another machine already holds it. Null when the configured name can stay.
     internal static async Task<string?> PickDaemonNameAsync(
             string? configured,
             Func<CancellationToken, Task<IReadOnlyDictionary<string, DaemonNameHolding>>>? heldDaemonNames,
-            CancellationToken ct) {
+            CancellationToken ct,
+            Func<string, CancellationToken, Task<bool>>? daemonPresent = null) {
         var held = heldDaemonNames is null
             ? FrozenDictionary<string, DaemonNameHolding>.Empty
             : await heldDaemonNames(ct).ConfigureAwait(true);
         var name = DaemonNameHolder.FirstFree(
-            string.IsNullOrWhiteSpace(configured) ? DaemonNameHolder.MachineDefault() : configured, held);
+            string.IsNullOrWhiteSpace(configured) ? await DaemonNameHolder.SetupDefaultAsync(daemonPresent, ct).ConfigureAwait(true) : configured,
+            held);
 
         return name == configured ? null : name;
+    }
+
+    /// An unknown status, or a status read that fails, counts as absent, which leaves the offer at this machine's name.
+    internal static async Task<bool> DaemonPresentAsync(
+            Func<string, CancellationToken, Task<ServiceSnapshot?>> status, string daemonName, CancellationToken ct) {
+        try {
+            return await status(daemonName, ct).ConfigureAwait(true) is { UnitPresent: true } or { DaemonPid: not null };
+        } catch (Exception ex) when (ex is not OperationCanceledException) {
+            Console.Error.WriteLine($"kcap: daemon status for '{daemonName}' failed, offering this machine's name: {ex.Message}");
+            return false;
+        }
     }
 
     internal const string UnnamedMachine = "this machine";

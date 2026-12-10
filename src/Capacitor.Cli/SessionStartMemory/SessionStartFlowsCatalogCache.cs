@@ -64,6 +64,7 @@ internal sealed class SessionStartFlowsCatalogCache(string root) {
     public void Forget(string baseUrl) {
         try {
             File.Delete(PathFor(baseUrl));
+            File.Delete(PathFor(baseUrl, ".wakeups"));
         } catch (DirectoryNotFoundException) {
             // No cache was ever written.
         }
@@ -73,10 +74,31 @@ internal sealed class SessionStartFlowsCatalogCache(string root) {
         try { File.Delete(PathFor(baseUrl)); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
-    string PathFor(string baseUrl) {
+    /// <summary>The last definite answer the server gave on taking wake-ups, or null when it never gave one.</summary>
+    public bool? ReadWakeUps(string baseUrl) {
+        try {
+            return File.ReadAllText(PathFor(baseUrl, ".wakeups")) switch {
+                "1" => true,
+                "0" => false,
+                _   => null
+            };
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            return null;
+        }
+    }
+
+    public void WriteWakeUps(string baseUrl, bool supported) {
+        try {
+            File.WriteAllText(PathFor(baseUrl, ".wakeups", ensureRoot: true), supported ? "1" : "0");
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            try { File.Delete(PathFor(baseUrl, ".wakeups")); } catch (Exception inner) when (inner is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    string PathFor(string baseUrl, string extension = ".json", bool ensureRoot = false) {
         var key = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(baseUrl.TrimEnd('/').ToLowerInvariant())))[..32];
 
-        return Path.Combine(root, key + ".json");
+        return Path.Combine(ensureRoot ? SessionStartMemoryStorePaths.ValidateRoot(root) : root, key + extension);
     }
 
     static string? Str(JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue(out string? s) ? s : null;

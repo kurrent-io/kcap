@@ -130,7 +130,7 @@ public class SessionRowMappingTests {
     [Test]
     public async Task A_server_row_names_the_daemon_machine_and_account_it_was_recorded_by() {
         var row = Map(AgentRow.FromServer(new RepoSessionDto {
-            SessionId = "session-1", Status = "active", AccessLevel = "full", StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
+            SessionId = "session-1", Status = "active", StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
             Recording = new RepoSessionRecordingDto { MachineId = "recorded-machine-1", DaemonName = "recorded-daemon-1", AccountId = "recorded-account-1" },
         }, hostedPresentation: false));
 
@@ -177,6 +177,14 @@ public class SessionRowMappingTests {
     public async Task A_server_row_names_no_agent() {
         await Assert.That(Map(Row()).AgentId).IsEqualTo("id-1");
         await Assert.That(Map(Row(AgentOrigin.Server)).AgentId).IsNull();
+    }
+
+    /// The server spells a GUID agent id with dashes, and the agents stream names that agent without them.
+    [Test]
+    public async Task A_guid_agent_id_goes_out_without_dashes() {
+        var id = Guid.NewGuid();
+
+        await Assert.That(Map(Row(AgentOrigin.Remote) with { Id = id.ToString("D") }).AgentId).IsEqualTo(id.ToString("N"));
     }
 
     /// An unlisted row's session id goes out in the server's canonical form, as a listed one does.

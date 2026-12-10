@@ -57,8 +57,6 @@ public class TelemetryEnvironmentTests {
     public async Task Provider_variable_set_to_false_is_still_ci() =>
         await Assert.That(TelemetryEnvironment.IsCi(Env("GITHUB_ACTIONS", "false"))).IsTrue();
 
-    // `build_channel` exists so insights can exclude dev-loop noise with a property filter
-    // instead of a `cli_version NOT LIKE '%alpha%'` string match every future query must remember.
     [Test]
     [Arguments("0.11.17+8d933b0fb1de7ada3316880867a17f0b3d23bd8a", "release")]
     [Arguments("0.11.17", "release")]
@@ -68,20 +66,23 @@ public class TelemetryEnvironmentTests {
     public async Task Build_channel_splits_release_from_prerelease(string version, string expected) =>
         await Assert.That(TelemetryEnvironment.BuildChannel(version)).IsEqualTo(expected);
 
-    // Version() falls back to the literal "unknown" when the assembly attribute is missing; a
-    // hyphen-free unparseable string must not be silently reported as a release build.
     [Test]
-    [Arguments("unknown")]
     [Arguments("")]
-    [Arguments(null)]
-    public async Task Unresolvable_version_reports_an_unknown_channel(string? version) =>
-        await Assert.That(TelemetryEnvironment.BuildChannel(version)).IsEqualTo("unknown");
+    [Arguments("  ")]
+    [Arguments("unknown")]
+    public async Task An_unknown_version_has_the_other_channel(string version) =>
+        await Assert.That(TelemetryEnvironment.BuildChannel(version)).IsEqualTo("other");
 
-    // Build metadata may itself contain a hyphen; splitting on the first '-' without dropping
-    // '+…' first would misread a release build as a prerelease.
     [Test]
     public async Task Hyphen_inside_build_metadata_does_not_imply_prerelease() =>
         await Assert.That(TelemetryEnvironment.BuildChannel("0.11.17+feature-branch.1")).IsEqualTo("release");
+
+    [Test]
+    [Arguments("0.11.17+8d933b0f", "0.11.17")]
+    [Arguments("0.11.14-alpha.0.48+cceb5ef9", "0.11.14-alpha.0.48")]
+    [Arguments("0.11.17", "0.11.17")]
+    public async Task App_version_drops_build_metadata(string version, string expected) =>
+        await Assert.That(TelemetryEnvironment.AppVersion(version)).IsEqualTo(expected);
 
     [Test]
     public async Task Only_a_build_the_release_pipeline_stamped_is_a_release() {

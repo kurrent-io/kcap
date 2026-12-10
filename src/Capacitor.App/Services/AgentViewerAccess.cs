@@ -27,7 +27,7 @@ public sealed record AgentViewerAccess(
             HasRights: true);
     }
 
-    /// A terminal session the daemon steers: only its terminal can answer its prompts, whoever the viewer is.
+    /// A session the daemon steers: only the session itself can answer its prompts, whoever the viewer is.
     public bool AtTerminal { get; init; }
 
     /// The viewer's messages wait for the owner, and they may neither press keys, stop nor resize the agent.

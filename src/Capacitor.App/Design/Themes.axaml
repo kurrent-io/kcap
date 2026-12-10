@@ -17,6 +17,7 @@
         <Color x:Key="KcapSideRimBrush">#7E758A</Color>
         <Color x:Key="KcapComposerBrush">#FFFFFF</Color>
         <Color x:Key="KcapInputRimBrush">#898196</Color>
+        <Color x:Key="KcapInputHoverRimBrush">#6B6379</Color>
         <Color x:Key="KcapFocusRimBrush">#484154</Color>
         <Color x:Key="KcapCardBrush">#FBFAFC</Color>
         <Color x:Key="KcapCardRimBrush">#D6CFE0</Color>
@@ -107,6 +108,7 @@
         <Color x:Key="KcapSideRimBrush">#90939E</Color>
         <Color x:Key="KcapComposerBrush">#1F2023</Color>
         <Color x:Key="KcapInputRimBrush">#6A6D75</Color>
+        <Color x:Key="KcapInputHoverRimBrush">#818590</Color>
         <Color x:Key="KcapFocusRimBrush">#9A9DA6</Color>
         <Color x:Key="KcapCardBrush">#292A2E</Color>
         <Color x:Key="KcapCardRimBrush">#383A40</Color>

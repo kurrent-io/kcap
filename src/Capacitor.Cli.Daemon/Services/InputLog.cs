@@ -18,6 +18,9 @@ namespace Capacitor.Cli.Daemon.Services;
 internal sealed partial class InputLog {
     const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite;
 
+    // An unfollowed log's file carries this as its suspension, so a daemon that reads no Unfollowed stamps nothing from it.
+    const string AwaitingFirstRecorder = "no recorder has asked about the process's lines yet";
+
     readonly string _path;
     readonly TimeProvider _time;
     readonly ILogger _logger;
@@ -33,6 +36,7 @@ internal sealed partial class InputLog {
     long _nextPosition;
     string? _suspended;
     DateTimeOffset? _suspendedAt;
+    bool _unfollowed;
     bool _retired;
     bool _writeFailing;
 
@@ -122,12 +126,15 @@ internal sealed partial class InputLog {
 
     /// <summary>A new process is about to replace the session's last one, which can add no row now. Its open entries
     /// go, and stamping starts again from <paramref name="firstLine"/>, the first line the old process didn't write</summary>
-    public void ResetForNewProcess(int firstLine) {
+    /// <param name="claimed">This daemon records the process from its first line. Otherwise a recorder that starts past
+    /// it suspends stamping, because another one read the lines in between and the rows of their messages with them</param>
+    public void ResetForNewProcess(int firstLine, bool claimed = true) {
         lock (_gate) {
             _entries.Clear();
             _suspended   = null;
             _suspendedAt = null;
             _firstLine   = firstLine;
+            _unfollowed  = !claimed;
             Persist();
             LogReset(_key, firstLine);
         }
@@ -141,7 +148,18 @@ internal sealed partial class InputLog {
         }
     }
 
-    bool ComparesLocked(int lineNumber) => _suspended is null && lineNumber >= _firstLine && lineNumber > _acknowledgedThrough;
+    bool ComparesLocked(int lineNumber) {
+        if (_unfollowed) FollowLocked(lineNumber);
+
+        return _suspended is null && lineNumber >= _firstLine && lineNumber > _acknowledgedThrough;
+    }
+
+    // The first line a recorder asks about is where it started reading.
+    void FollowLocked(int lineNumber) {
+        _unfollowed = false;
+        if (lineNumber > _firstLine) SuspendLocked("the process's first lines were recorded before this daemon took the session");
+        Persist();
+    }
 
     void Update(long position, Func<InputLogEntry, InputLogEntry>? change) {
         lock (_gate) {
@@ -199,8 +217,9 @@ internal sealed partial class InputLog {
         _firstLine           = state.FirstLine;
         _acknowledgedThrough = state.AcknowledgedThrough;
         _nextPosition        = state.NextPosition;
-        _suspended           = state.Suspended;
+        _suspended           = state is { Unfollowed: true, Suspended: AwaitingFirstRecorder } ? null : state.Suspended;
         _suspendedAt         = state.SuspendedAt;
+        _unfollowed          = state.Unfollowed;
         _entries.AddRange(entries);
         _matches.AddRange(matches);
 
@@ -212,7 +231,8 @@ internal sealed partial class InputLog {
     void Persist() {
         if (_retired) return;
 
-        var state = new InputLogState(_firstLine, _acknowledgedThrough, _nextPosition, _suspended, _suspendedAt, [.. _entries], [.. _matches]);
+        var suspended = _suspended ?? (_unfollowed ? AwaitingFirstRecorder : null);
+        var state     = new InputLogState(_firstLine, _acknowledgedThrough, _nextPosition, suspended, _suspendedAt, [.. _entries], _unfollowed, [.. _matches]);
 
         try {
             var directory = Path.GetDirectoryName(_path)!;

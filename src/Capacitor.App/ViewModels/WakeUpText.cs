@@ -1,5 +1,4 @@
 using System.Globalization;
-using Capacitor.App.Services;
 
 namespace Capacitor.App.ViewModels;
 

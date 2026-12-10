@@ -281,7 +281,7 @@ public sealed class MarkdownView : ContentControl {
 
     public void BookmarkMessage() {
         if (Bookmarks is { } bookmarks && DataContext is ChatItemViewModel { Bookmark: null } source)
-            bookmarks.ToggleMessageCommand.Execute(source).Subscribe();
+            bookmarks.BookmarkMessage(source);
     }
 
     /// Selects the first run of text reading as <paramref name="quote"/>, with keyboard focus so Copy

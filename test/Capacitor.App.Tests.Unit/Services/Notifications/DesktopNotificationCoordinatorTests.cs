@@ -261,6 +261,16 @@ public class DesktopNotificationCoordinatorTests {
         await Assert.That(h.Permissions.Resolved.Single().RequestId).IsEqualTo("r1");
     }
 
+    /// <summary>A server copy named by the local prompt's id is the same request before any mapping arrives.</summary>
+    [Test]
+    public async Task A_server_copy_named_by_the_local_id_is_one_notification() {
+        using var h = new Harness();
+        h.Permissions.Add(PermissionEntries.Entry(requestId: "r1"));
+        h.Permissions.Add(PermissionEntries.ServerEntry(requestId: "r1"));
+
+        await Assert.That(h.Sink.Shown.Count(n => !h.Sink.Closed.Contains(n.Id))).IsEqualTo(1);
+    }
+
     [Test]
     public async Task A_handover_keeps_the_existing_notification_and_answers_through_the_surviving_lane() {
         using var h = new Harness();
@@ -515,7 +525,7 @@ public class DesktopNotificationCoordinatorTests {
     }
 
     [Test]
-    public async Task Unknown_initial_idle_pending_requests_and_running_subagents_do_not_notify_idle() {
+    public async Task Unknown_initial_idle_and_pending_requests_do_not_notify_idle() {
         using var h = new Harness();
         h.Directory.Rows.Clear();
         h.Directory.Rows.AddOrUpdate(Row(true));
@@ -528,10 +538,23 @@ public class DesktopNotificationCoordinatorTests {
         await Assert.That(h.Sink.Shown.Count).IsEqualTo(1);
         h.Permissions.Remove("r1");
         h.Directory.Rows.AddOrUpdate(Row(false));
-        h.Directory.Rows.AddOrUpdate(Row(true, subagents: 1));
-        await Assert.That(h.Sink.Shown.Count).IsEqualTo(1);
         h.Directory.Rows.AddOrUpdate(Row(true));
         await Assert.That(h.Sink.Shown.Count).IsEqualTo(2);
+    }
+
+    /// The agent's prompt takes a message while its subagents run, so the turn ending is the notice;
+    /// the subagents finishing later is not a second one.
+    [Test]
+    public async Task A_turn_ending_with_subagents_running_notifies_idle_once() {
+        using var h = new Harness();
+        h.Directory.Rows.Clear();
+        h.Directory.Rows.AddOrUpdate(Row(false, subagents: 1));
+        h.Directory.Rows.AddOrUpdate(Row(true, subagents: 1));
+        var idle = h.Sink.Shown.Single();
+
+        h.Directory.Rows.AddOrUpdate(Row(true));
+        await Assert.That(h.Sink.Shown).IsEquivalentTo([idle]);
+        await Assert.That(h.Sink.Closed).IsEmpty();
     }
 
     [Test]

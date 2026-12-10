@@ -77,7 +77,7 @@ public class ListedPullRequestSourceTests {
         Url = $"https://github.com/kurrent-io/kcap-cli/pull/{number}", Title = $"PR {number}", State = state };
 
     static AgentRow ServerRow(string sessionId, RepoSessionPullRequests? listed) => AgentRow.FromServer(new RepoSessionDto {
-        SessionId = sessionId, Status = "active", AccessLevel = "full", Vendor = "claude", Title = "Session",
+        SessionId = sessionId, Status = "active", Vendor = "claude", Title = "Session",
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
         Repo = new() { Hash = "h", Owner = "kurrent-io", Name = "kcap-cli" },
     }, hostedPresentation: false) with { ListedPullRequests = listed };

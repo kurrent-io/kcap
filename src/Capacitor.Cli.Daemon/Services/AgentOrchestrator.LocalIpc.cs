@@ -109,14 +109,15 @@ internal partial class AgentOrchestrator {
 
         return [
             .. live, .. ledger.Where(l => !listed.Contains(l.Entry.AgentId)).Select(l => LedgerStatusRow(l.Entry, l.Status)),
-            .. (_attachments?.Live ?? []).Select(AttachedStatusRow)
+            .. (_attachments?.Live ?? []).Select(a => AttachedStatusRow(a, _attachments!.RuntimeOf(a.AgentId)?.AwaitingInput))
         ];
     }
 
     /// <summary>No repository, worktree or terminal: the daemon knows the session and nothing it would host.</summary>
-    static AgentStatusDto AttachedStatusRow(ModAttachmentRecord attached) => new(
+    static AgentStatusDto AttachedStatusRow(ModAttachmentRecord attached, bool? awaitingInput) => new(
         attached.AgentId, AttachedKind, "claude", null, "Running", null, null, null, attached.AttachedAt.UtcDateTime, null, null,
-        HasTerminal: false, SessionId: SessionIds.Canonical(attached.SessionId), TranscriptFormat: TranscriptFormats.Vendor);
+        HasTerminal: false, SessionId: SessionIds.Canonical(attached.SessionId), AwaitingInput: awaitingInput,
+        TranscriptFormat: TranscriptFormats.Vendor);
 
     /// <summary>The session the server files the agent under: the one it was launched or resumed into, else
     /// the ACP session its runtime opened. Null until the agent has one.</summary>
@@ -201,7 +202,8 @@ internal partial class AgentOrchestrator {
                 TurnAttested: a is { Status: "Running", ActivityClock.TurnAttested: true },
                 IsPrivate: a.IsPrivate,
                 LaunchPromptUnconfirmed: a is { Status: "Running", Runtime.LaunchPromptUnconfirmed: true },
-                KcapSessionId: a.KcapSessionId))];
+                KcapSessionId: a.KcapSessionId,
+                NothingInFlight: a is { Status: "Running", ActivityClock.NothingInFlight: true }))];
 
     /// The checkout is resolved as the live agent's is, so a row keeps its rail group across the handoff.
     AgentStatusDto LedgerStatusRow(ResumeLedgerEntry entry, string status) {
@@ -678,7 +680,7 @@ internal partial class AgentOrchestrator {
         DateTime      spawnedAtUtc;
         WorktreeInfo? ownedWorktree = null; // tracked so a failure after creation cleans it up
         string?       permissionMode;
-        RecordedSource? recording   = null;
+        LaunchRecording? recording  = null;
 
         try {
             var worktree = work == WorkLocation.OwnedWorktree
@@ -722,12 +724,11 @@ internal partial class AgentOrchestrator {
                 : FrozenSet<string>.Empty;
 
             // The process's first hook can run before anything after the spawn has, so the claim comes first.
-            recording = await ClaimRecordingAsync(agentId, vendor, built.SessionId, isPrivate, worktree, resolution.Account, skipTitle: false);
-            var inputLog = recording is null ? null : _recorder!.InputLogForNewProcess(recording);
+            recording = await RecordLaunchAsync(agentId, vendor, built.SessionId, isPrivate, worktree, resolution.Account, skipTitle: false);
 
             spawnedAtUtc = _time.GetUtcNow().UtcDateTime;
             var pty     = _ptyFactory.Spawn(launcher.CliPath, built.Args, worktree.Path, env, cols, rows, removeEnv);
-            var runtime = new PtyHostedAgentRuntime(vendor, pty, _time, logger: _logger, inputLog: inputLog, agentId: agentId);
+            var runtime = new PtyHostedAgentRuntime(vendor, pty, _time, logger: _logger, inputLog: recording?.InputLog, agentId: agentId);
 
             var startedAtUtc = _time.GetUtcNow().UtcDateTime;
 
@@ -748,9 +749,9 @@ internal partial class AgentOrchestrator {
                     : AttachmentPlacement.Worktree
             };
             PublishAgent(agent);
-            if (recording is not null) _recorder!.StartForAgent(recording);
+            if (recording is { Claimed: true }) _recorder!.StartForAgent(recording.Source);
         } catch (Exception ex) {
-            if (recording is not null) _recorder!.ReleaseClaim(recording);
+            if (recording is not null) _recorder!.ReleaseLaunch(recording);
 
             // Don't leak a daemon-created worktree if Prepare / passthrough-arg building /
             // spawn fails after the worktree was created (mirrors the server launch path).

@@ -3,64 +3,70 @@ using System.Text.Json.Nodes;
 namespace Capacitor.Cli.Core.Telemetry;
 
 /// <summary>
-/// Per-tool-call telemetry for the kcap MCP servers. The interesting unit is the CALL, not the
-/// process: recap and memory are used through MCP rather than as terminal verbs, so a
-/// process-start event would say nothing about usage.
-///
-/// Tool arguments are never recorded — they carry repo paths, prompts, and session ids.
+/// Tool use for one kcap MCP server process: calls are counted in a <see cref="McpUsageLedger"/> saved when the
+/// session ends, and the past days' rollups are sent when it starts. Tool arguments are never recorded.
 /// </summary>
 public sealed class McpTelemetry : IAsyncDisposable {
-    // MCP servers are long-lived (a session can run for hours), so without a periodic flush
-    // every captured event would sit queued until process exit.
-    const int FlushEvery = 20;
+    /// <summary>How often pending calls reach disk: a killed server runs no exit handler.</summary>
+    public static readonly TimeSpan SaveEvery = TimeSpan.FromMinutes(5);
 
-    readonly CliTelemetry _telemetry;
-    readonly EventHandler _shipOnExit;
+    readonly CliTelemetry    _telemetry;
+    readonly McpUsageLedger? _ledger;
+    readonly ITimer?         _saver;
+    readonly EventHandler    _closeOnExit;
 
-    int _sinceFlush;
+    /// <param name="declaredTools">The server's own tools; a call to any other name is counted as <c>other</c>.</param>
+    public McpTelemetry(CliTelemetry telemetry, ConfigRoot config, string server, IReadOnlySet<string> declaredTools, TimeProvider time) {
+        _telemetry = telemetry;
 
-    /// <summary>
-    /// A session ends one of two ways and both have to ship what it queued, because between flush
-    /// intervals everything it captured is held in memory — unsent AND unspooled.
-    ///
-    /// <para>Usually the harness closes stdin, the read loop returns, and disposal ships it. It can
-    /// instead be signalled, and then the read is still parked when the runtime runs its exit
-    /// handlers, so nothing unwinds — hence the handler armed here. The process-exit flush the
-    /// top-level command arms is no help: <c>mcp</c> is denylisted, so that facade is off and has
-    /// nothing to send. Disposal disarms this one, so a session flushes once either way.</para>
-    /// </summary>
-    public McpTelemetry(CliTelemetry telemetry) {
-        _telemetry  = telemetry;
-        _shipOnExit = (_, _) => _telemetry.FlushAndClose().GetAwaiter().GetResult();
+        if (Live(telemetry)) {
+            _ledger = new McpUsageLedger(config, server, declaredTools, time, telemetry.Endpoint, telemetry.Org, telemetry.Edition);
+            _saver  = time.CreateTimer(_ => _ledger.Save(), null, SaveEvery, SaveEvery);
+            SendDue(telemetry, config, time);
+        }
 
-        AppDomain.CurrentDomain.ProcessExit += _shipOnExit;
+        // A signalled server is still parked in its read when the runtime exits, so disposal never runs.
+        _closeOnExit = (_, _) => Close().GetAwaiter().GetResult();
+        AppDomain.CurrentDomain.ProcessExit += _closeOnExit;
     }
 
     public async ValueTask DisposeAsync() {
-        AppDomain.CurrentDomain.ProcessExit -= _shipOnExit;
+        AppDomain.CurrentDomain.ProcessExit -= _closeOnExit;
+        if (_saver is not null) await _saver.DisposeAsync();
 
+        await Close();
+    }
+
+    public void ToolCalled(string tool, bool ok, TimeSpan duration) => _ledger?.Record(tool, ok, duration);
+
+    /// <summary>Captures every due rollup saved for <paramref name="telemetry"/>'s endpoint, when it is live, each under
+    /// the org and edition it was recorded under, and starts a flush: the files are already gone, and a long-lived
+    /// command would otherwise hold them until it exits.</summary>
+    /// <returns>How many it captured.</returns>
+    public static int SendDue(CliTelemetry telemetry, ConfigRoot config, TimeProvider time) {
+        try {
+            if (!Live(telemetry)) return 0;
+
+            var due = McpUsageLedger.TakeDue(config, telemetry.Endpoint, time.GetUtcNow());
+            foreach (var r in due) telemetry.Capture(r.Event, r.Event.Timestamp, r.Org, r.Edition);
+            if (due.Count > 0) _ = telemetry.FlushAndClose();
+
+            return due.Count;
+        } catch {
+            return 0;
+        }
+    }
+
+    // A run still waiting on a usage-data choice may discard what it holds, so it neither records nor takes.
+    static bool Live(CliTelemetry telemetry) => telemetry.Enabled && !telemetry.AwaitingChoice;
+
+    async Task Close() {
+        _ledger?.Save();
         await _telemetry.FlushAndClose();
     }
 
-    public void ToolCalled(string server, string tool, bool ok, long durationMs) {
-        _telemetry.Capture("mcp_tool_called", new JsonObject {
-            ["server"]      = server,
-            ["tool"]        = tool,
-            ["ok"]          = ok,
-            ["duration_ms"] = durationMs,
-        });
-
-        if (Interlocked.Increment(ref _sinceFlush) % FlushEvery == 0)
-            _ = _telemetry.FlushAndClose();
-    }
-
-    /// <summary>
-    /// Reads params.name defensively, for the telemetry wrapper only: a malformed tools/call
-    /// request — non-object params, a missing name, or a name of the wrong JSON type — must
-    /// degrade to "unknown" and never throw. Each server's own dispatch guards its OWN
-    /// failures independently, but this read happens BEFORE that dispatch runs, so telemetry
-    /// cannot rely on it and must be safe on its own.
-    /// </summary>
+    /// <summary>The tool a <c>tools/call</c> names, or <c>unknown</c>; read before the server's own dispatch guards
+    /// the request, so it must never throw.</summary>
     internal static string SafeToolName(JsonObject request) {
         try {
             return request["params"]?["name"]?.GetValue<string>() ?? "unknown";
@@ -70,14 +76,8 @@ public sealed class McpTelemetry : IAsyncDisposable {
     }
 
     /// <summary>
-    /// Every kcap MCP server's tools/call dispatch catches its own exceptions (invalid URLs,
-    /// unknown tools, auth failures, ...) and returns a normal JSON-RPC result shaped
-    /// <c>{"result":{"content":[...],"isError":true}}</c> rather than throwing or an
-    /// <c>{"error":...}</c> envelope — so "the call returned a string" says nothing about
-    /// success. This reads that flag out of the response the dispatcher already produced.
-    /// Read defensively, for the telemetry wrapper only: anything that isn't an explicit
-    /// `isError: true` (missing, false, or unparseable — the latter would itself be a
-    /// serialization bug elsewhere) counts as success rather than throwing here.
+    /// Every kcap MCP server answers a failed tool call with <c>{"result":{...,"isError":true}}</c> rather than
+    /// throwing, so this reads that flag. Anything other than an explicit <c>true</c> counts as success.
     /// </summary>
     internal static bool ResponseOk(string responseJson) {
         try {

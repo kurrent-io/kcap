@@ -165,7 +165,7 @@ sealed class CodexHookCommand(
                     IsTopLevel: true, ClassificationAuthoritative: true, SessionLifecycleReason.New,
                     CallbackMayRepeat: false),
                 new SessionStartMemoryContextRequest(Url, scopeRoot, disabled, budget, CancellationToken.None,
-                    GuidelinesDisabled: guidelinesDisabled, Vendor: HarnessId.Codex.VendorId, WakeUpsWanted: hosted.IsHosted, FlowsDisabled: flowsDisabled));
+                    GuidelinesDisabled: guidelinesDisabled, Vendor: HarnessId.Codex.VendorId, WakeUpsWanted: audience.GetsWakeUps, FlowsDisabled: flowsDisabled));
         } catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException) {
             return null;
         }
@@ -247,8 +247,8 @@ sealed class CodexHookCommand(
         // state, not recording.
         await NotifyToolSettledAsync(node, eventName);
 
-        // A child's tool calls share the parent's session and agent. They are relayed, as before, as a hint the parent is
-        // busy, but named as the child's, so the daemon does not read them as the parent starting a turn or taking a prompt.
+        // A child's hooks share the parent's session and agent, so they go named as the child's: the daemon holds a restart
+        // off the parent while the child works, without reading the parent as busy.
         if (eventName switch { "Stop" => true, "UserPromptSubmit" or "PreToolUse" => false, _ => (bool?) null } is { } waiting)
             await DaemonBridgeRelay.NotifyInputWaitAsync(hosted, "codex", TryGetString(node, "session_id"), TryGetString(node, "cwd"), waiting, clock.Budget(Ceiling),
                 subagentId: SubagentIdOf(node));

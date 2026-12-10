@@ -429,11 +429,17 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     public async Task<SteeringNextReply?> NextAsync(string agentId, string processKey, bool idle, Guid? outstanding) {
         ModAttachedAgentRuntime? runtime;
         bool                     attached;
+        var                      turned = false;
 
         lock (_gate) {
             attached = _live.TryGetValue(agentId, out runtime) && runtime.ProcessKey == processKey;
-            if (attached) runtime!.Beat();
+            if (attached) {
+                runtime!.Beat();
+                turned = runtime.NotePolled(idle);
+            }
         }
+
+        if (turned) _status?.Pulse();
 
         if (!attached) return GoneReply(agentId, processKey);
         if (!idle || outstanding is not null) return null;

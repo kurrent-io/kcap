@@ -21,18 +21,20 @@ public sealed class TelemetryProbe {
     public SetupJoin   Join   => Telemetry.Join;
     public SetupFunnel Funnel => Telemetry.Funnel;
 
-    public IReadOnlyList<TelemetryEvent> Events => Sink.Events;
-    public IReadOnlyList<string>         Names  => Sink.Names;
+    // The desktop facade captures eagerly on a background task; read back only once it has settled.
+    public IReadOnlyList<TelemetryEvent> Events { get { Telemetry.SettleEagerCaptures().GetAwaiter().GetResult(); return Sink.Events; } }
+    public IReadOnlyList<string>         Names  { get { Telemetry.SettleEagerCaptures().GetAwaiter().GetResult(); return Sink.Names; } }
 
     public static TelemetryProbe Start(
             string command, ConfigRoot config, string? serverUrl = null, bool loggedIn = false,
-            bool suppressed = false, bool debug = false, string? signupUrl = null) =>
+            bool suppressed = false, bool debug = false, string? signupUrl = null, TimeProvider? time = null) =>
         Start(new TelemetryStartup(command, serverUrl, signupUrl ?? AuthEndpoints.DefaultSignupUrl,
-                                   suppressed, debug), config, loggedIn);
+                                   suppressed, debug), config, loggedIn, time);
 
-    public static TelemetryProbe Start(TelemetryStartup startup, ConfigRoot config, bool loggedIn = false) {
+    public static TelemetryProbe Start(
+            TelemetryStartup startup, ConfigRoot config, bool loggedIn = false, TimeProvider? time = null) {
         var sink      = new RecordingTelemetrySink();
-        var telemetry = CliTelemetry.Start(startup, config, TimeProvider.System, () => sink);
+        var telemetry = CliTelemetry.Start(startup, config, time ?? TimeProvider.System, () => sink);
 
         // Program.cs completes the bag before announcing, so a probe does too — every event a test
         // reads back then carries what a real run's would.
@@ -43,15 +45,15 @@ public sealed class TelemetryProbe {
     }
 
     /// <summary>
-    /// A facade that must come up live, with <c>cli_first_run</c> already dropped — it says nothing
+    /// A facade that must come up live, with <c>first_run</c> already dropped — it says nothing
     /// about what the test goes on to do. Throws a diagnosis rather than recording nothing when
     /// telemetry resolves off, since an empty sink otherwise surfaces as an opaque "sequence
     /// contains no elements" from whatever assertion runs next.
     /// </summary>
     public static TelemetryProbe Live(
             string command, ConfigRoot config, string? serverUrl = null, bool loggedIn = false,
-            bool debug = false, string? signupUrl = null) {
-        var probe = Start(command, config, serverUrl, loggedIn, suppressed: false, debug, signupUrl);
+            bool debug = false, string? signupUrl = null, TimeProvider? time = null) {
+        var probe = Start(command, config, serverUrl, loggedIn, suppressed: false, debug, signupUrl, time);
 
         TelemetryTestGuards.AssertEnabled(command, config, probe.Telemetry);
         probe.Sink.Discard();

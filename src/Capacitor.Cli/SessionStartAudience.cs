@@ -39,4 +39,7 @@ sealed record SessionStartAudience(bool IsHosted, bool IsFlowParticipant) {
     public bool GetsNextWork => GetsDriverGuidance && !IsHeadless;
 
     public bool GetsOnboarding => !IsHosted;
+
+    /// <summary>Only a hosted agent can be woken, and a one-shot run exits before a wake-up could reach it.</summary>
+    public bool GetsWakeUps => IsHosted && !IsHeadless;
 }

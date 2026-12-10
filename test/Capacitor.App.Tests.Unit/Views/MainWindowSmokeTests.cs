@@ -4,9 +4,9 @@ using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
-using Avalonia.Controls.Shapes;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
@@ -1255,23 +1255,36 @@ public class MainWindowSmokeTests {
         });
     }
 
-    /// A parent that stopped to wait for the user while its subagents run keeps the pulsing dot
-    /// visible beside the attention badge — the one state the pulse exists to show.
+    /// A parent that stopped to wait for the user while its subagents run is Idle: nothing pulses,
+    /// and a mark beside the status names the subagents still running, to a screen reader and to the
+    /// pointer over it rather than the row under it.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Rail_dot_stays_visible_beside_the_wait_badge_while_subagents_run() {
+    public async Task Rail_row_of_a_waiting_parent_names_its_running_subagents_without_a_pulse() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var (visible, pulses) = await AvaloniaSession.DispatchAsync(() => {
+            var (pulses, name, tip) = await AvaloniaSession.DispatchAsync(() => {
                 var (_, window) = RailWindow(awaitingInput: true, liveSubagents: 2);
-                var row = RailRow(window, "Fix the flaky test");
-                var dot = row.GetVisualDescendants().OfType<Ellipse>().First();
-                var result = (dot.IsVisible, row.GetVisualDescendants().OfType<Visual>().Any(v => PulseClock.GetIsActive(v) && v.IsEffectivelyVisible));
+                var row  = RailRow(window, "Fix the flaky test");
+                var mark = row.GetVisualDescendants().OfType<Control>()
+                    .Single(c => c.Name is "SessionSubagentsMark" or "SimplifiedSubagentsMark" && c.IsEffectivelyVisible);
+                // Hit testing reads the last rendered frame, which a headless window has only once a render tick ran.
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                var centre = mark.TranslatePoint(new Point(mark.Bounds.Width / 2, mark.Bounds.Height / 2), window)!.Value;
+                var hit    = window.InputHitTest(centre) as Visual;
+                var peer   = ControlAutomationPeer.CreatePeerForElement(mark);
+                var result = (
+                    row.GetVisualDescendants().OfType<Visual>().Any(v => PulseClock.GetIsActive(v) && v.IsEffectivelyVisible),
+                    peer.IsControlElement() && peer.IsContentElement() ? peer.GetName() : null,
+                    hit?.GetSelfAndVisualAncestors().OfType<Control>().Select(ToolTip.GetTip).FirstOrDefault(t => t is not null) as string);
                 window.Close();
                 Dispatcher.UIThread.RunJobs();
                 return result;
             });
-            await Assert.That(visible).IsTrue();
-            await Assert.That(pulses).IsTrue();
+            await Assert.That(pulses).IsFalse();
+            await Assert.That(name).IsEqualTo("2 subagents running");
+            await Assert.That(tip).IsEqualTo("2 subagents running");
         });
     }
 
@@ -1602,6 +1615,10 @@ public class MainWindowSmokeTests {
                 Dispatcher.UIThread.RunJobs();
                 var terminal = window.GetVisualDescendants().OfType<TerminalControl>().Single();
                 await Assert.That(terminal.Focus()).IsTrue();
+                var paletteModifier = ShortcutLabels.UsesCommandKey ? RawInputModifiers.Meta : RawInputModifiers.Control;
+                window.KeyPressQwerty(PhysicalKey.P, paletteModifier | RawInputModifiers.Shift);
+                await Assert.That(window.FindDescendantOfType<CommandPalette>()).IsNull();
+                await Assert.That(terminal.IsFocused).IsTrue();
                 await Assert.That(yield.CanExecute(null)).IsFalse();
                 await Assert.That(Can()).IsTrue();
                 await Assert.That(refreshItem.IsEnabled).IsTrue();

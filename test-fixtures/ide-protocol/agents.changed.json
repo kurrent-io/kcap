@@ -1,0 +1,43 @@
+{
+  "jsonrpc": "2.0",
+  "method": "agents/changed",
+  "params": {
+    "subscription_id": "agents-1",
+    "upserts": [
+      {
+        "id": "agent-91ab",
+        "origin": "remote",
+        "session_id": "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+        "kind": "agent",
+        "vendor": "codex",
+        "status": "running",
+        "attention": "needs_you",
+        "repo_key": "repo:acme/app",
+        "repo_label": "acme/app",
+        "created_at": "2026-01-01T05:04:05Z",
+        "terminal_dialog": {
+          "heading": "Trust this MCP server?",
+          "body": "kcap wants to start a local MCP server.",
+          "options": [ "Yes", "No" ],
+          "selected": 0,
+          "screen": "Trust this MCP server?\n> Yes\n  No"
+        },
+        "terminal_input": false,
+        "owner_user_id": "user_01J8Z3VQ4M8R2T6W9Y3B5D7F",
+        "owner_is_viewer": false,
+        "daemon_name": "build-box",
+        "viewer_rights": {
+          "is_owner": false,
+          "reaches": true,
+          "answer_questions": true,
+          "approve_tool_use": false,
+          "send_without_approval": false,
+          "hold_messages": false
+        }
+      }
+    ],
+    "removes": [
+      "agent-7f3c"
+    ]
+  }
+}

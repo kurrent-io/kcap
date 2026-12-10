@@ -1,5 +1,4 @@
 using System.Reactive.Subjects;
-using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Remote.Models;
 using Microsoft.Extensions.Time.Testing;
@@ -66,7 +65,7 @@ public partial class ChatTabViewModelTests {
             _   => TextEvent(i),
         })]);
         RemoteTranscriptFeed? feed = null;
-        var chat = RemoteChat(server, f => feed = f, time, access);
+        var chat = RemoteChat(server, f => feed = f, time, access, readsAhead: false);
         try {
             await WaitUntilAsync(() => chat.Items.Count > 0, what: "the seed");
             await Assert.That(chat.AgentTasks.HasRows).IsFalse();

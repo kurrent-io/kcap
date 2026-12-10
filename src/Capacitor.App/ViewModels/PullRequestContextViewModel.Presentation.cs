@@ -124,13 +124,14 @@ public sealed partial class PullRequestContextViewModel {
                 var pending = rows.Count(row => row.Outcome == "pending");
                 var passed = rows.Count(row => row.Outcome == "success");
                 var other = rows.Length - failed - pending - passed;
-                var counts = $"{failed} failed · {pending} pending · {passed} passed" + (other > 0 ? $" · {other} other" : "");
-                // Sidebar is a verdict; Tip carries a sentence (and counts when useful). Fail and
-                // pending keep a count in Text because that changes urgency; all-green stays short.
-                return failed > 0 ? new($"{failed} failed", "failure", $"One or more checks failed ({counts}).")
-                    : pending > 0 ? new("Checks pending" + (rows.Any(row => row.Outcome is null or "unknown") ? "" : $" · {rows.Length - pending}/{rows.Length}"), "pending", $"Checks are still running ({counts}).")
-                    : other > 0 ? new("Checks completed", Detail: $"Checks finished with mixed outcomes ({counts}).")
-                    : new("Checks passing", "success", $"All checks have passed ({counts}).");
+                var counts = CheckCounts(rows);
+                // Sidebar is a verdict; Tip carries a sentence and, on its own line, the non-zero counts.
+                // Fail and pending keep a count in Text because that changes urgency; all-green stays short.
+                return failed > 0 ? new($"{failed} failed", "failure", $"One or more checks failed.\n{counts}")
+                    : pending > 0 ? new("Checks pending" + (rows.Any(row => row.Outcome is null or "unknown") ? "" : $" · {rows.Length - pending}/{rows.Length}"), "pending", $"Checks are still running.\n{counts}")
+                    : other > 0 ? new("Checks completed", Detail: (rows.Any(row => row.Outcome is null or "unknown")
+                        ? "No checks failed, but some have not reported an outcome." : "Checks finished with no failures.") + $"\n{counts}")
+                    : new("Checks passing", "success", $"All checks have passed.\n{counts}");
             }
             return _overview?.Checks?.Availability.Status != "ready" ? new("Checks unavailable", Detail: "Checks could not be loaded for this pull request.")
                 : _overview.Checks.Rollup switch {
@@ -162,7 +163,7 @@ public sealed partial class PullRequestContextViewModel {
             if (overview.Mergeable == false) asks.Add("resolve the merge conflicts with the base branch");
             if (overview.Threads is { Availability.Status: "ready", Unresolved: { Value: > 0 and var count } unresolved })
                 asks.Add($"address the {count}{(unresolved.Kind == "exact" ? "" : "+")} unresolved review thread{(count == 1 && unresolved.Kind == "exact" ? "" : "s")}");
-            if (ChecksStatus.Kind == "failure") asks.Add("fix the failing checks");
+            if ((UnifiedReaderVisible ? UnifiedChecksStatus : ChecksStatus).Kind == "failure") asks.Add("fix the failing checks");
             return asks.Count == 0 ? null : $"Get pull request {NumberLabel} ready to merge: {string.Join("; ", asks)}.";
         }
     }
@@ -170,6 +171,18 @@ public sealed partial class PullRequestContextViewModel {
 
     /// Call when the host's composer gains or loses the ability to send, so <see cref="ShowsFix"/> is read again.
     internal void FixAvailabilityChanged() => NotifyValue(ShowsFix);
+
+    // Non-zero counts only, most urgent first, each outcome named rather than lumped into "other".
+    static string CheckCounts(IEnumerable<PullRequestRow> rows) =>
+        string.Join(" · ", rows
+            .GroupBy(row => row.Outcome switch {
+                "failure" => (0, "failed"), "timed_out" => (1, "timed out"), "action_required" => (2, "need action"),
+                "pending" => (3, "pending"), "success" => (4, "passed"), "cancelled" => (5, "cancelled"),
+                "skipped" => (6, "skipped"), "neutral" => (7, "neutral"), "stale" => (8, "stale"),
+                null or "unknown" => (10, "unknown"), var outcome => (9, outcome.Replace('_', ' ')),
+            })
+            .OrderBy(group => group.Key.Item1).ThenBy(group => group.Key.Item2, StringComparer.Ordinal)
+            .Select(group => $"{group.Count()} {group.Key.Item2}"));
 
     // A capped list reports lower bounds, which would misstate the total, and an unknown outcome
     // (a status with no state) may still be running, so either leaves the fraction off.

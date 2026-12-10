@@ -39,6 +39,12 @@ public class AgentTableDetailsTests {
         await Assert.That(AgentCommand.Activity(Detail(awaitingInput))).IsEqualTo(expected);
     }
 
+    /// Subagents running behind a waiting prompt leave the agent idle, as the app shows it.
+    [Test]
+    public async Task Background_subagents_leave_a_waiting_agent_idle() {
+        await Assert.That(AgentCommand.Activity(Detail(awaitingInput: true) with { LiveSubagents = 2 })).IsEqualTo("idle");
+    }
+
     [Test]
     public async Task A_stopped_process_has_no_activity() {
         await Assert.That(AgentCommand.Activity(Detail(awaitingInput: true, status: "Interrupted"))).IsEqualTo("");

@@ -1,6 +1,6 @@
 # kcap CLI
 
-**File paths:** CLI source at `src/Capacitor.Cli/`, shared core at `src/Capacitor.Cli.Core/`, transcript normalization at `src/Capacitor.Models.Transcripts/`, transcript recorder at `src/Capacitor.Cli.Recording/`, daemon at `src/Capacitor.Cli.Daemon/`, desktop app at `src/Capacitor.App/`, npm packages at `npm/`, Claude Code plugin at `kcap/`.
+**File paths:** CLI source at `src/Capacitor.Cli/`, shared core at `src/Capacitor.Cli.Core/`, transcript normalization at `src/Capacitor.Models.Transcripts/`, transcript recorder at `src/Capacitor.Cli.Recording/`, the usage-data catalog at `src/Capacitor.Telemetry.Catalog/` (dependency-free, so kcap-server references it through its submodule), daemon at `src/Capacitor.Cli.Daemon/`, desktop app at `src/Capacitor.App/`, npm packages at `npm/`, Claude Code plugin at `kcap/`.
 
 **Harness layout:** vendor-specific code lives under `Harness/`. Vendors: Antigravity, Claude, Codex, Copilot, Cursor, Gemini, Grok, Kiro, MistralVibe, Muse, OpenCode, Pi.
 
@@ -18,6 +18,8 @@ Namespaces follow the directory (`Capacitor.Cli.Core.Harness.Codex`, `Capacitor.
 The `kcap` CLI records coding-agent sessions by forwarding hook payloads and transcript data to a
 kcap server. It also hosts an agent daemon for remote agent management and provides PR
 review context via MCP tools.
+
+`docs/telemetry/events.md` — every usage-data event and property; regenerate with `KCAP_UPDATE_EVENTS_FILE=1` and the test.
 
 ## Invariants
 
