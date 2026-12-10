@@ -216,6 +216,23 @@ public class IntelligenceStepViewModelTests {
         await Assert.That(h.Cli.IntelligenceCalls.Count).IsEqualTo(1);
     }
 
+    /// <summary>A note stands only for the answer stored last: coming back to it after another was stored sends it again</summary>
+    [Test]
+    public async Task An_answer_noted_before_another_was_stored_is_sent_again() {
+        var h = new Harness();
+        h.Cli.IntelligenceBehavior = answer => Task.FromResult<IntelligenceSetupOutcome>(
+            new IntelligenceSetupOutcome.Applied(new("local_agent", answer.Harness, null, true, 200, ["titles"]), answer.Harness == "claude" ? "no model" : null));
+        await h.EnterAsync();
+
+        await Assert.That(await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsFalse();
+        h.Option("codex").IsSelected = true;
+        await Assert.That(await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsTrue();
+        h.Option("claude").IsSelected = true;
+        await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None);
+
+        await Assert.That(h.Cli.IntelligenceCalls.Select(c => c.Answer.Harness ?? "")).IsEquivalentTo(["claude", "codex", "claude"], CollectionOrdering.Matching);
+    }
+
     [Test]
     public async Task Not_now_and_skip_store_nothing() {
         var h = new Harness();

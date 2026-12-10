@@ -250,8 +250,9 @@ public sealed class IntelligenceStepViewModel : ReactiveObject, IWizardStep, IIm
     }
 
     async Task<bool> SendAsync(IntelligenceAnswer answer, string? model, string? key, string? baseUrl, bool? importOutcomes, CancellationToken ct) {
-        Busy  = true;
-        Error = null;
+        Busy   = true;
+        Error  = null;
+        _noted = null;
 
         try {
             switch (await _cli.LocalIntelligenceAsync(answer, model, key, baseUrl, importOutcomes, ct).ConfigureAwait(true)) {
