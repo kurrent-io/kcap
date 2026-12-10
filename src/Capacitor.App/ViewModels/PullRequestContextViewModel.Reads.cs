@@ -123,7 +123,7 @@ public sealed partial class PullRequestContextViewModel {
                         var refresh = _refreshPage;
                         _refreshPage = false;
                         Notify();
-                        _unifiedPage?.LoadVisited(refresh, rollupMoved, renewDiscussions: true);
+                        _unifiedPage?.LoadVisited(refresh, rollupMoved, renewSinglePages: true);
                         return;
                     }
                     // Pending check rows can disagree with the refreshed summary.
@@ -166,12 +166,18 @@ public sealed partial class PullRequestContextViewModel {
             case "threads": Page<PullRequestThreadDto>(ToRow); break;
             default: Page<PullRequestCommentDto>(ToRow); break;
         }
+        return;
+
         void Page<T>(Func<T, PullRequestSubjectDto, PullRequestRow> project) where T : class => Start(async ct => {
             var read = await _source.PageAsync<T>(session, choice.Subject, section, cursor, filter, thread, ct).ConfigureAwait(false);
             return () => {
                 if ((_usesUnifiedReader || startedUnified) && read.Subject == choice.Subject && read.AccessFailure is null
                     && read.Kind is PullRequestReadKind.Ready or PullRequestReadKind.Stale && read.Data is { } payload) {
-                    if (_usesUnifiedReader && CanReveal && read.RequestStarted < _accessStarted && !read.CanReveal(_time)) return;
+                    // An expired read from before the latest grant must not end that grant.
+                    if (CanReveal && read.RequestStarted < _accessStarted && !read.CanReveal(_time)) {
+                        reloadTabbed = !_usesUnifiedReader;
+                        return;
+                    }
                     if (!IsUnifiedReadCurrent(key, payload.HeadSha)) {
                         if (_usesUnifiedReader) RestartUnifiedPage();
                         else reloadTabbed = true;

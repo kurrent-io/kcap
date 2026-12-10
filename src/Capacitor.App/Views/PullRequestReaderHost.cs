@@ -68,10 +68,10 @@ public sealed class PullRequestReaderHost : ContentControl, IHeaderOverlapHost {
         var unified = GetValue(UnifiedProperty);
         if (unified ? Content is UnifiedPullRequestReader : Content is PullRequestReader) return;
         var old = Content as Control;
-        var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Visual;
+        var focused = TopLevel.GetTopLevel(this)?.FocusManager.GetFocusedElement() as Visual;
         var restoreFocus = _active && old is not null && focused is not null
             && (ReferenceEquals(focused, old) || old.IsVisualAncestorOf(focused));
-        if (old is not null) old.DataContext = null;
+        old?.DataContext = null;
         var page = model.SetUnifiedReader(unified);
         Control next = page is not null
             ? new UnifiedPullRequestReader { DataContext = page }
@@ -82,8 +82,8 @@ public sealed class PullRequestReaderHost : ContentControl, IHeaderOverlapHost {
         if (!restoreFocus) return;
         Dispatcher.UIThread.Post(() => {
             if (!_active || !ReferenceEquals(Content, next) || TopLevel.GetTopLevel(this) is not { } top) return;
-            var current = top.FocusManager?.GetFocusedElement() as Visual;
-            if (current is not null && current.IsAttachedToVisualTree() && current.IsEffectivelyVisible && !this.IsVisualAncestorOf(current)) return;
+            if (top.FocusManager.GetFocusedElement() is Visual current && current.IsAttachedToVisualTree() && current.IsEffectivelyVisible
+                && !this.IsVisualAncestorOf(current)) return;
             if (next is UnifiedPullRequestReader reader) reader.FocusReader();
             else ((PullRequestReader)next).FocusReader();
         }, DispatcherPriority.Loaded);

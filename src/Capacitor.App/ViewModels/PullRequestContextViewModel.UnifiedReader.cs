@@ -21,7 +21,7 @@ public sealed partial class PullRequestContextViewModel {
         else _unifiedPage?.ReleasePages();
         Notify();
         if (enabled) _unifiedPage?.LoadVisited();
-        if (!enabled && _readerVisible && CanReveal && ReadsRows) LoadOrRefreshSection();
+        else if (_readerVisible && CanReveal && ReadsRows) LoadOrRefreshSection();
         return enabled ? _unifiedPage : null;
     }
 
@@ -30,7 +30,6 @@ public sealed partial class PullRequestContextViewModel {
     internal bool UnifiedCoolingDown => ReadRetryAt > _time.GetUtcNow().UtcDateTime;
     internal string? UnifiedDescription => UnifiedCanDisplay ? _overview?.Description : null;
     internal bool UnifiedDescriptionTruncated => UnifiedCanDisplay && _overview?.DescriptionTruncated == true;
-    internal string? UnifiedStaleReason => _staleReason;
     internal bool UnifiedConflictDetails => HasConflicts || _overview is { Lifecycle: "open" or "draft", Mergeable: null };
     internal PullRequestStatus UnifiedConflictStatus => HasConflicts ? ConflictsStatus
         : _overview?.Mergeable is true ? new("No merge conflicts", "success", ConflictsNote)

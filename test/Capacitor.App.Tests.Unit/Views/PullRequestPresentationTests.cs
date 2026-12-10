@@ -29,8 +29,8 @@ public class PullRequestPresentationTests {
         PullRequestCommentDto[] replies = [parentComment,
             new() { Id = "reply", Body = "This reply stays under its file discussion.", Availability = "available" }];
         h.Source.PageItems = (section, _, _) => section switch {
-            "threads" => fileThreads,
-            "thread_comments" => replies,
+            "threads" => [.. fileThreads],
+            "thread_comments" => [.. replies],
             _ => null,
         };
         await h.ShowAsync();

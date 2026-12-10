@@ -15,9 +15,10 @@ public sealed partial class UnifiedPullRequestGroupView : UserControl {
 
         Control? Search(ItemsControl items) {
             if (!items.IsEffectivelyVisible) return null;
-            for (var index = 0; index < items.ItemCount; index++)
+            for (var index = 0; index < items.ItemCount; index++) {
                 if (items.Items[index] is UnifiedPullRequestItem item && item.Row.Id == key)
                     return items.ContainerFromIndex(index);
+            }
             return null;
         }
     }

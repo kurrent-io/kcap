@@ -68,7 +68,7 @@ public class UnifiedPullRequestReaderTests {
             AppearanceScope.Pump(window);
             await Assert.That(Top(host)).IsGreaterThanOrEqualTo(HeaderBottom() - 0.5);
         } finally {
-            Application.Current!.Resources.Remove(PullRequestReaderHost.UnifiedReaderResource);
+            Application.Current.Resources.Remove(PullRequestReaderHost.UnifiedReaderResource);
         }
     });
 
@@ -77,7 +77,7 @@ public class UnifiedPullRequestReaderTests {
         await using var h = new PullRequestViewTestHost(unified: true);
         h.Window.Height = 520;
         h.Source.PageItems = (section, _, _) => section == "conversation"
-            ? Enumerable.Range(1, 14).Select(index => (object)new PullRequestCommentDto {
+            ? Enumerable.Range(1, 14).Select(object (index) => new PullRequestCommentDto {
                 Id = $"comment-{index}", Body = $"General comment {index}", Availability = "available" }).ToArray()
             : null;
         await h.ShowAsync();

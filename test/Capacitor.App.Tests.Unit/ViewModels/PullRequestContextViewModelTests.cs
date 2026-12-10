@@ -1492,7 +1492,7 @@ public class PullRequestContextViewModelTests {
         var h = new Harness();
         try {
             h.Source.TotalPages = 3;
-            h.Source.PageItems = (section, cursor, _) => section == "checks" ? CheckPage(cursor) : null;
+            h.Source.PageItems = (section, cursor, _) => section == "checks" ? [.. CheckPage(cursor)] : null;
             static PullRequestCheckDto[] CheckPage(string? cursor) => [new() {
                 Id = cursor ?? "first", Name = cursor is null ? "Compile" : cursor.EndsWith('1') ? "Integration" : "Formatting",
                 Outcome = cursor is null ? "success" : cursor.EndsWith('1') ? "pending" : "failure",
@@ -1534,13 +1534,19 @@ public class PullRequestContextViewModelTests {
             var comment = new PullRequestCommentDto { Id = "comment", Availability = "available" };
             var resolved = false;
             var decision = "commented";
-            var thread = new PullRequestThreadDto { Id = "thread", Path = "src/retry.cs", Availability = "available" };
+            var outcome = "failure";
+            var root = new PullRequestCommentDto { Id = "root", Body = "Root", Availability = "available" };
+            var thread = new PullRequestThreadDto { Id = "thread", Path = "src/retry.cs", Availability = "available", RootComment = root };
             var reviewer = new PullRequestReviewerDto { Id = "reviewer", Availability = "available" };
+            var check = new PullRequestCheckDto { Id = "check", Name = "Integration", Status = "completed", Availability = "available" };
             h.Source.PageItems = (section, cursor, _) => section switch {
                 "reviews" => [review with { Body = body }],
                 "conversation" => [comment with { Id = cursor ?? comment.Id, Body = body }],
                 "threads" => [thread with { IsResolved = resolved }],
+                "thread_comments" => [root, comment with { Id = "reply", Body = body }],
                 "reviewers" => [reviewer with { ReviewState = decision }],
+                // The overview's rollup stays the same while one check's outcome changes.
+                "checks" => [check with { Outcome = outcome }],
                 _ => null,
             };
             h.Push();
@@ -1551,6 +1557,7 @@ public class PullRequestContextViewModelTests {
             page.Conversation.FirstCommand.Execute(null);
             page.Threads.FirstCommand.Execute(null);
             page.Reviewers.FirstCommand.Execute(null);
+            page.Checks.FirstCommand.Execute(null);
             await h.Show();
             await Assert.That(page.Reviews.Rows.Single().Row.Body).IsEqualTo(body);
             await Assert.That(page.Conversation.Rows.Single().Row.Body).IsEqualTo(body);
@@ -1558,16 +1565,26 @@ public class PullRequestContextViewModelTests {
             await h.Show();
             await Assert.That(page.Threads.Rows.Single().Row.Detail).StartsWith("Unresolved");
             await Assert.That(page.Reviewers.Rows.Single().Row.Status!.Text).IsEqualTo("Commented");
+            await Assert.That(page.Checks.Rows.Single().Row.Title).IsEqualTo("Integration");
+            page.Threads.Rows.Single().RepliesExpanded = true;
+            await h.Show();
+            await Assert.That(page.Threads.Rows.Single().Replies!.Rows.Single().Row.Body).IsEqualTo(body);
 
             body = "Discussion updated on the same commit";
             resolved = true;
             decision = "approved";
+            outcome = "success";
             h.Time.Advance(TimeSpan.FromSeconds(26));
             await WaitUntilAsync(() => h.Source.Overviews == 2 && !h.Vm.IsReading);
             await Assert.That(page.Reviews.Rows.Single().Row.Body).IsEqualTo(body);
             await Assert.That(page.Conversation.Rows.Single().Row.Body).IsEqualTo(body);
             await Assert.That(page.Threads.Rows.Single().Row.Detail).StartsWith("Resolved");
+            await Assert.That(page.Threads.Rows.Single().Replies!.Rows.Single().Row.Body).IsEqualTo(body);
             await Assert.That(page.Reviewers.Rows.Single().Row.Status!.Text).IsEqualTo("Approved");
+            await Assert.That(page.Checks.Rows).IsEmpty();
+            await Assert.That(page.Checks.PassingRows.Count).IsEqualTo(0);
+            page.Checks.PassingExpanded = true;
+            await Assert.That(page.Checks.PassingRows.Single().Row.Title).IsEqualTo("Integration");
 
             page.Conversation.MoreCommand.Execute(null);
             await h.Show();
@@ -1608,6 +1625,38 @@ public class PullRequestContextViewModelTests {
 
             await WaitUntilAsync(() => h.Vm.CheckRows.Count == 1 && !h.Vm.IsReading, what: "checks for the current commit");
             await Assert.That(h.Vm.CheckRows.Single().Title).IsEqualTo("Built b");
+        } finally {
+            gate.TrySetResult();
+            await h.Dispose();
+        }
+    });
+
+    [Test]
+    public Task An_expired_unified_read_landing_after_switching_to_tabs_keeps_the_renewed_access() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var gate = new TaskCompletionSource();
+        try {
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            h.Source.AccessSeconds = 10;
+            h.Source.PageGate = gate;
+            page.Conversation.FirstCommand.Execute(null);
+            await WaitUntilAsync(() => h.Source.Pages == 1, what: "conversation read started");
+
+            h.Source.AccessSeconds = 30;
+            h.Source.PageGate = null;
+            h.Source.OverviewTitle = "Renewed access";
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            await WaitUntilAsync(() => h.Vm is { Title: "Renewed access", CanReveal: true }, what: "access renewed");
+            h.Vm.SetUnifiedReader(false);
+            await h.Vm.ShowSectionCommand.Execute("conversation");
+            gate.SetResult();
+
+            await WaitUntilAsync(() => h.Vm.Rows.Count == 1 && !h.Vm.IsReading, what: "conversation read under the renewed access");
+            await Assert.That(h.Vm.CanReveal).IsTrue();
+            await Assert.That(h.Vm.HasStaleOverview).IsFalse();
         } finally {
             gate.TrySetResult();
             await h.Dispose();

@@ -40,7 +40,7 @@ public sealed partial class PullRequestContextViewModel {
             if (!CanDisplay) return IsSelectionLoading ? "" : "Refresh access to open PR content.";
             if (CurrentSection is not { } state) {
                 if (IsSectionLoading) return "";
-                if ((!CanReveal || ReadRetryAt > _time.GetUtcNow().UtcDateTime) && _staleReason is { Length: > 0 } reason) return reason;
+                if ((!CanReveal || ReadRetryAt > _time.GetUtcNow().UtcDateTime) && StaleReason is { Length: > 0 } reason) return reason;
                 if (CanReveal) return "This section has not loaded yet.";
                 return "";
             }
@@ -69,7 +69,7 @@ public sealed partial class PullRequestContextViewModel {
     public string SnapshotLabel => CanDisplayReader && CurrentSection?.Completed is { } at
         ? "Updated " + at.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture) : "";
     /// The footer names one thing, the time; which commit the checks ran on rides its hover.
-    public string FreshnessDetail => HasStaleOverview && _staleReason is { Length: > 0 } reason ? reason
+    public string FreshnessDetail => HasStaleOverview && StaleReason is { Length: > 0 } reason ? reason
         : IsChecks && CanDisplayReader && CurrentSection?.Head is { Length: >= 7 } head
         ? "Checks ran on commit " + head[..7] : "When GitHub last sent what this tab shows";
 

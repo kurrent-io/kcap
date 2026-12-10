@@ -101,7 +101,7 @@ public sealed class UnifiedPullRequestGroup : ReactiveObject {
         this.RaiseAndSetIfChanged(ref _canFilter, IsThreads && Page.Context.UnifiedCanRead, nameof(CanFilter));
         this.RaiseAndSetIfChanged(ref _hasMore, _state is { Next: not null, Stopped: false }, nameof(HasMore));
         this.RaiseAndSetIfChanged(ref _hasEarlier, _state is { Evicted: not null, Stopped: false }, nameof(HasEarlier));
-        this.RaiseAndSetIfChanged(ref _canLoad, canPage && (_state is null || _state is { Stopped: true } || _state is { Pages.Count: 0, Evicted: null }), nameof(CanLoad));
+        this.RaiseAndSetIfChanged(ref _canLoad, canPage && _state is null or { Stopped: true } or { Pages.Count: 0, Evicted: null }, nameof(CanLoad));
         this.RaiseAndSetIfChanged(ref _note, Status(items.Length), nameof(Note));
         var updated = _state?.Completed is { } at ? "Updated " + at.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture) : "";
         if (checks && _state?.Head is { Length: >= 7 } head) updated += $" · Commit {head[..7]}";

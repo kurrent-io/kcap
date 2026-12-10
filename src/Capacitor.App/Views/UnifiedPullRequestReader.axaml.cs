@@ -35,7 +35,7 @@ public sealed partial class UnifiedPullRequestReader : UserControl {
         PageContent.Margin = new Thickness(24, 20 + _headerOverlap, 24, 28);
         _verticalScrollBar ??= PageScroll.GetVisualDescendants().OfType<ScrollBar>()
             .FirstOrDefault(bar => bar.Orientation == Avalonia.Layout.Orientation.Vertical && ReferenceEquals(bar.TemplatedParent, PageScroll));
-        if (_verticalScrollBar is not null) _verticalScrollBar.Margin = new Thickness(0, _headerOverlap > 0 ? _headerOverlap + 4 : 0, 0, 0);
+        _verticalScrollBar?.Margin = new Thickness(0, _headerOverlap > 0 ? _headerOverlap + 4 : 0, 0, 0);
     }
 
     public UnifiedPullRequestReader() {

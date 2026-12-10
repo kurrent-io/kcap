@@ -3,55 +3,7 @@
              xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
              xmlns:views="clr-namespace:Capacitor.App.Views"
              x:Class="Capacitor.App.Views.UnifiedPullRequestReader" x:DataType="vm:UnifiedPullRequestPage"
-             Background="{StaticResource KcapCanvasBrush}" AutomationProperties.LandmarkType="Main">
-    <UserControl.Styles>
-        <Style Selector="TextBlock.readerHeading">
-            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeLarge}" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="TextWrapping" Value="Wrap" />
-            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
-            <Setter Property="Focusable" Value="True" />
-            <Setter Property="KeyboardNavigation.IsTabStop" Value="False" />
-            <Setter Property="HorizontalAlignment" Value="Left" />
-        </Style>
-        <Style Selector="TextBlock.readerGroupHeading">
-            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeHeading}" />
-        </Style>
-        <Style Selector="TextBlock.readerHeading:focus-visible">
-            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-        </Style>
-        <Style Selector="Button.readerJump">
-            <Setter Property="HorizontalContentAlignment" Value="Left" />
-            <Setter Property="Padding" Value="8,4" />
-        </Style>
-        <Style Selector="ToggleButton.readerDisclosure">
-            <Setter Property="Padding" Value="8,3" />
-            <Setter Property="MinHeight" Value="26" />
-            <Setter Property="CornerRadius" Value="5" />
-            <Setter Property="HorizontalAlignment" Value="Left" />
-            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
-        </Style>
-        <Style Selector="ToggleButton.readerDisclosure /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
-        </Style>
-        <Style Selector="ToggleButton.readerDisclosure:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
-        </Style>
-        <Style Selector="ToggleButton.readerDisclosure:pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapControlPressedBrush}" />
-        </Style>
-        <Style Selector="ToggleButton.readerDisclosure:checked /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
-        </Style>
-        <Style Selector="ToggleButton.readerDisclosure:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="BorderBrush" Value="{StaticResource KcapTextBrush}" />
-            <Setter Property="BorderThickness" Value="2" />
-        </Style>
-    </UserControl.Styles>
+             AutomationProperties.LandmarkType="Main">
     <Grid RowDefinitions="*,Auto">
         <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                       AutomationProperties.Name="Pull request">

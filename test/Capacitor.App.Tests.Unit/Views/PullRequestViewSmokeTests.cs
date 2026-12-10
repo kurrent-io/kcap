@@ -249,7 +249,7 @@ public class PullRequestViewSmokeTests {
         await Assert.That(workspace.ActiveTab).IsEqualTo(WorkspaceTab.Chat);
         await Assert.That(workspace.Chat.ComposerText).StartsWith("Keep my existing draft.");
         await Assert.That(workspace.Chat.ComposerText).Contains("Get pull request #88 ready to merge");
-        await Assert.That(window.FocusManager!.GetFocusedElement()).IsTypeOf<TextBox>();
+        await Assert.That(window.FocusManager.GetFocusedElement()).IsTypeOf<TextBox>();
 
         var draft = workspace.Chat.ComposerText;
         ((MainWindowViewModel)window.DataContext!).OpenSessionPullRequest("a1", AgentOrigin.Local, PullRequestWire.Subject(NorthwindPullRequestSource.Link));

@@ -44,7 +44,7 @@ public sealed class UnifiedPullRequestPage : ReactiveObject {
     public PullRequestStatus Mergeability => Context.UnifiedConflictStatus;
     public PullRequestStatus ChecksStatus => Context.UnifiedChecksStatus;
     public PullRequestStatus ThreadStatus => Context.UnifiedThreadsStatus;
-    public string? StaleNote => Context.HasStaleOverview ? Context.UnifiedStaleReason ?? "Showing an earlier snapshot." : null;
+    public string? StaleNote => Context.HasStaleOverview ? Context.StaleReason ?? "Showing an earlier snapshot." : null;
     public bool IncludeResolved {
         get => _position?.IncludeResolved == true;
         set {
@@ -94,18 +94,20 @@ public sealed class UnifiedPullRequestPage : ReactiveObject {
         foreach (var group in _groups) group.Update();
     }
 
-    internal void LoadVisited(bool refresh = false, bool checksChanged = false, bool renewDiscussions = false) {
+    internal void LoadVisited(bool refresh = false, bool checksChanged = false, bool renewSinglePages = false) {
         if (!Context.UnifiedCanRead || _position is not { } position) return;
         foreach (var group in _groups) {
             if (position.Visited.Contains(group.Key)) Reload(group);
         }
         foreach (var replies in ExpandedReplies()) Reload(replies);
+        return;
 
         void Reload(UnifiedPullRequestGroup group) {
             var state = Context.UnifiedSection(group.Key);
-            // Only one-page groups renew: reloading a paged group would pull rows out from under the reader.
-            var singleDiscussionPage = group.Section is "reviewers" or "reviews" or "threads" or "conversation" && state is { Pages.Count: 1, Earlier.Count: 0 };
-            var reload = refresh || renewDiscussions && singleDiscussionPage
+            // Any one-page group renews with the overview, as the tabbed reader's section does; a paged
+            // group keeps its snapshot, since reloading it would pull rows out from under the reader.
+            var singlePage = state is { Pages.Count: 1, Earlier.Count: 0 };
+            var reload = refresh || renewSinglePages && singlePage
                 || group.Section == "checks" && (checksChanged || state is { StaleReason: not null }
                 || state?.Pages.Any(page => page.Rows.Any(row => row.Outcome == "pending")) == true);
             if (state is null || reload || state is { Stopped: false, Error: not null, Pages.Count: 0 })

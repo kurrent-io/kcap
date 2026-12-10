@@ -55,7 +55,8 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     long _accessStarted;
     int _accessSeconds;
     bool _grace;
-    string? _staleReason;
+    /// Why the overview on show is an earlier snapshot, when the reader knows.
+    internal string? StaleReason { get; private set; }
     bool _hasDisplayed;
     bool _foreground;
     bool _readerVisible;
@@ -266,7 +267,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         _accessSeconds = 0;
         _masked = true;
         _grace = false;
-        _staleReason = null;
+        StaleReason = null;
         Notify();
         // Nothing polls in the background, and the return lists afresh anyway.
         if (!foreground) { _queuedRefresh = false; return; }
@@ -441,7 +442,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     void TickCore() {
         if (_disposed || !_foreground) return;
         if (!_masked && _accessSeconds > 0 && SnapshotDisplayRemaining <= 0) {
-            _masked = true; _grace = false; _staleReason = null; Notify();
+            _masked = true; _grace = false; StaleReason = null; Notify();
         }
         if (!_masked && !_grace && _accessSeconds > 0 && Remaining <= 5 && !_legacy && !_stopped && !_overviewPending
             && !(ReadRetryAt > _time.GetUtcNow().UtcDateTime)) RequestOverview();
@@ -455,7 +456,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     void EnterGrace(string? reason = null) {
         if (!_hasDisplayed || !_foreground || _masked || SnapshotDisplayRemaining <= 0) { _masked = true; Notify(); return; }
         _grace = true;
-        if (reason is not null) _staleReason = reason;
+        if (reason is not null) StaleReason = reason;
         SetNotice("");
     }
     bool AcceptAccess<T>(PullRequestRead<T> read, bool fromPage = false) where T : class {
@@ -470,7 +471,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         _accessSeconds = read.AccessValidForSeconds;
         _masked = false;
         _grace = false;
-        _staleReason = read.Kind == PullRequestReadKind.Stale ? Reason(read) : null;
+        StaleReason = read.Kind == PullRequestReadKind.Stale ? Reason(read) : null;
         _hasDisplayed = true;
         RememberRetry(read);
         _pollAfter = Math.Max(15, read.PollAfterSeconds);
@@ -487,7 +488,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     void ClearProtected() {
         _overview = null; _overviewRead = null; _sections.Clear(); _accessSeconds = 0;
         _reviewerRows.Clear(); _checkRows.Clear(); _discussionRows.Clear();
-        _masked = true; _grace = false; _staleReason = null; _hasDisplayed = false;
+        _masked = true; _grace = false; StaleReason = null; _hasDisplayed = false;
         Notify();
     }
     void CancelReads() {
