@@ -53,7 +53,7 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
 
     /// Keys the exporter writes under a trajectory's <c>extra.kcap</c> only. They keep their names there and nowhere
     /// else, because recorded data can carry the same names.
-    static readonly string[] GeneratedKcapKeys = ["parent_session_id"];
+    static readonly string[] GeneratedKcapKeys = ["parent_session_id", "title"];
 
     /// Deliberately not the `[REDACTED]` marker automatic secret redaction writes: replacing a supplied
     /// value is a different act, and a reader must be able to tell them apart.

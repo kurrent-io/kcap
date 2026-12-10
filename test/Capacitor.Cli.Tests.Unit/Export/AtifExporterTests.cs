@@ -172,6 +172,105 @@ public class AtifExporterTests {
     }
 
     [Test]
+    public async Task Recorded_title_and_harness_version_are_exported_under_their_own_names() {
+        var result = Export("""
+            [{"event_type":"SessionStarted","payload":{"extensions":{"claude_code":{"version":"2.0.1"}}}},
+             {"event_type":"UserMessageReceived","payload":{"content":"Task"}}]
+            """, new JsonObject { ["vendor"] = "claude", ["title"] = "Revive the harness" });
+        await Assert.That(result["extra"]!["kcap"]!["title"]!.GetValue<string>()).IsEqualTo("Revive the harness");
+        await Assert.That(result["agent"]!["name"]!.GetValue<string>()).IsEqualTo("Claude Code");
+        await Assert.That(result["agent"]!["version"]!.GetValue<string>()).IsEqualTo("2.0.1");
+    }
+
+    [Test]
+    public async Task Title_is_absent_when_the_session_has_none() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""");
+        await Assert.That(result["extra"]!["kcap"]!["title"]).IsNull();
+    }
+
+    [Test]
+    public async Task Vendor_this_build_does_not_know_is_named_as_recorded() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
+            new JsonObject { ["vendor"] = "widget" });
+        await Assert.That(result["agent"]!["name"]!.GetValue<string>()).IsEqualTo("widget");
+    }
+
+    [Test]
+    public async Task Session_id_is_the_dashed_guid_the_caller_passes_in() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
+            sessionId: "5eed0001000040008000000000000001", agentId: "child");
+        await Assert.That(result["session_id"]!.GetValue<string>()).IsEqualTo("5eed0001-0000-4000-8000-000000000001");
+        await Assert.That(result["trajectory_id"]!.GetValue<string>()).IsEqualTo("5eed0001-0000-4000-8000-000000000001:child");
+        await Assert.That(result["extra"]!["kcap"]!["session_id"]!.GetValue<string>()).IsEqualTo("5eed0001-0000-4000-8000-000000000001");
+    }
+
+    [Test]
+    public async Task Opaque_vendor_session_id_is_kept_as_recorded() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""", sessionId: "sess-1");
+        await Assert.That(result["session_id"]!.GetValue<string>()).IsEqualTo("sess-1");
+    }
+
+
+
+    [Test]
+    public async Task Listed_credential_label_does_not_hide_the_credential_behind_it() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
+            new JsonObject { ["vendor"] = "claude", ["title"] = "password: hunter2plain" });
+        TrajectoryExport.Redact(result, ["password"]);
+        var title = result["extra"]!["kcap"]!["title"]!.GetValue<string>();
+        await Assert.That(title).DoesNotContain("hunter2plain");
+        await Assert.That(title).DoesNotContain("password");
+    }
+
+
+
+
+
+
+
+
+
+
+
+
+    [Test]
+    public async Task Listed_text_is_replaced_verbatim_where_it_was_recorded() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Order 5EED0001-0000-4000-8000-000000000001"}}]""",
+            sessionId: "5eed0001-0000-4000-8000-000000000001");
+        TrajectoryExport.Redact(result, ["5EED0001-0000-4000-8000-000000000001"]);
+        await Assert.That(result["steps"]![0]!["message"]!.GetValue<string>()).IsEqualTo("Order [REDACTED-VALUE]");
+    }
+
+    [Test]
+    public async Task Unlisted_credential_in_a_title_is_still_masked_automatically() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
+            new JsonObject { ["vendor"] = "claude", ["title"] = "Rotate the ghp_012345678901234567890123456789012345 key" });
+        TrajectoryExport.Redact(result, []);
+        await Assert.That(result["extra"]!["kcap"]!["title"]!.GetValue<string>()).IsEqualTo("Rotate the [REDACTED] key");
+    }
+
+    [Test]
+    public async Task Tool_call_and_result_are_recorded_once_beside_their_atif_fields() {
+        var result = Export("""
+            [
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Bash","tool_kind":"execute","arguments":{"command":"pytest"}}]}},
+              {"event_type":"ToolResultReceived","payload":{"call_id":"a","result":"FAILED","extensions":{"claude_code":{"is_error":true}}}}
+            ]
+            """);
+        var call = result["steps"]![0]!["tool_calls"]![0]!;
+        var observation = result["steps"]![0]!["observation"]!["results"]![0]!;
+        await Assert.That(call["arguments"]!["command"]!.GetValue<string>()).IsEqualTo("pytest");
+        await Assert.That(call["extra"]!["kcap"]!["arguments"]).IsNull();
+        await Assert.That(call["extra"]!["kcap"]!["tool_name"]).IsNull();
+        await Assert.That(call["extra"]!["kcap"]!["tool_kind"]!.GetValue<string>()).IsEqualTo("execute");
+        await Assert.That(observation["content"]!.GetValue<string>()).IsEqualTo("FAILED");
+        await Assert.That(observation["extra"]!["kcap"]!["result"]).IsNull();
+        await Assert.That(observation["extra"]!["kcap"]!["extensions"]).IsNotNull();
+    }
+
+
+
+    [Test]
     public async Task Broad_redaction_that_collapses_call_ids_is_rejected() {
         var result = Export("""
             [{"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"one","tool_name":"Read"},{"call_id":"two","tool_name":"Read"}]}}]
@@ -365,7 +464,6 @@ public class AtifExporterTests {
         TrajectoryExport.Redact(result, ["Alice Example", "arguments"]);
         var call = result["steps"]![0]!["tool_calls"]![0]!;
         await Assert.That(call["arguments"]!["labels"]!["[REDACTED-VALUE]"]!.GetValue<string>()).IsEqualTo("customer");
-        await Assert.That(call["extra"]!["kcap"]!["arguments"]!["labels"]!["[REDACTED-VALUE]"]).IsNotNull();
         await Assert.That(result.ToJsonString().Contains("Alice Example", StringComparison.Ordinal)).IsFalse();
     }
 
@@ -543,5 +641,6 @@ public class AtifExporterTests {
         await Assert.That(step["extra"]!["kcap"]!["extensions"]!["pi"]!["custom_type"]!.GetValue<string>()).IsEqualTo("router-mini");
     }
 
-    static JsonObject Export(string events) => AtifExporter.Convert("session", new JsonObject { ["vendor"] = "claude" }, (JsonArray)JsonNode.Parse(events)!);
+    static JsonObject Export(string events, JsonObject? metadata = null, string sessionId = "session", string? agentId = null) =>
+        AtifExporter.Convert(sessionId, metadata ?? new JsonObject { ["vendor"] = "claude" }, (JsonArray)JsonNode.Parse(events)!, agentId);
 }
