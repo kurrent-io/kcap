@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using Capacitor.Cli.Core.Acp;
+using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Pi;
@@ -14,8 +15,8 @@ namespace Capacitor.Cli.Daemon.Harness.Pi;
 
 /// <summary>
 /// <see cref="IHostedAgentRuntimeFactory"/> for Pi's CLI (<c>pi --mode rpc</c>) over the long-lived
-/// <see cref="PiRpcHostedAgentRuntime"/>, as an interactive hosted agent and an unattended reviewer. A
-/// PR review and a borrowed workspace are refused.
+/// <see cref="PiRpcHostedAgentRuntime"/>, as an interactive hosted agent (a PR review among them) and an
+/// unattended reviewer. A borrowed workspace is refused.
 /// <para>Every launch carries <c>KCAP_PI_PURE=1</c> (<see cref="PiLaunchEnvironment.Apply"/>): kcap's
 /// global Pi extension loads in every <c>pi</c> process and would capture the session a second time.</para>
 /// <para>A reviewer keeps the daemon's <c>HOME</c>, so its result channel authenticates from the
@@ -85,6 +86,10 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
     /// unlike a vendor whose model-selection hook is unverified.</summary>
     public bool SupportsModelSelection => true;
 
+    /// <summary>A hosted PR review runs as an interactive launch, with the <c>kcap-review</c> server kcap
+    /// registers for this harness and the task as its first message.</summary>
+    public bool SupportsPrReview => true;
+
     public bool SupportsRestartResume(string? runtimeTransport) => true;
 
     public IReadOnlyList<string> CatalogFingerprintPaths =>
@@ -133,15 +138,6 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
     }
 
     public async Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
-        // FIRST, ahead of every other refusal: no install or config makes a PR review work here — this
-        // runtime hosts interactive agents and review-flow reviewers only, and a PR review needs the
-        // `kcap mcp review` tool surface only the PTY launchers build.
-        if (ctx.IsReview)
-            throw new InvalidOperationException(
-                "pi_pr_review_unsupported: this runtime hosts interactive agents and review-flow "
-              + "reviewers only. A PR review needs the `kcap mcp review` tool surface and review prompt, "
-              + "which only the PTY launchers build — launch the PR review with Claude.");
-
         // One ladder, read by advertisement and this launch alike, so the two cannot disagree.
         // Consulted for the reviewer shape only — an interactive launch never asks about consent or the
         // version floor. Defence in depth: the orchestrator's unattended gate runs first, but an
@@ -432,6 +428,12 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
         if (reviewer is not null) PiLaunchEnvironment.ApplyReviewer(psi.Environment, reviewer.Manifest);
 
         if (!string.IsNullOrEmpty(ctx.ServerUrl)) psi.Environment[ProfileOverrides.UrlVar] = ctx.ServerUrl;
+
+        // kcap's Pi bridge starts kcap-review from the user's install, unbound, with this process's env.
+        if (ctx is { IsReview: true, IsReviewFlow: false, Review: { } review })
+            psi.Environment[ReviewLaunchBuilder.BoundPrEnvVar] = ReviewLaunchBuilder.BoundPr(review.Owner, review.Repo, review.PrNumber);
+        else
+            psi.Environment.Remove(ReviewLaunchBuilder.BoundPrEnvVar);
 
         psi.Environment[HostedAgent.AgentIdVar] = ctx.AgentId;
         HostedLaunchMarkers.Apply(psi.Environment, ctx);

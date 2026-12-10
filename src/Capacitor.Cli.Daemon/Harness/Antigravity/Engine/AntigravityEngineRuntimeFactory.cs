@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Core.LocalIpc;
@@ -68,6 +69,9 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
 
     /// <summary>The app's version: the engine has no version flag, and run with one it starts serving.</summary>
     public string? AdvertisedCliVersion(Func<string, string?> probeCli) => findEngine()?.AppVersion;
+
+    /// <summary>A hosted PR review runs as an interactive launch, with <c>kcap-review</c> bound to its PR.</summary>
+    public bool SupportsPrReview => true;
 
     public bool SupportsUnattended => DescribeUnattendedSupport().Supported;
 
@@ -141,12 +145,6 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
     }
 
     public async Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
-        if (ctx.IsReview)
-            throw new InvalidOperationException(
-                "antigravity_pr_review_unsupported: this runtime hosts interactive agents and "
-              + "review-flow reviewers only. A PR review needs the `kcap mcp review` tool surface and "
-              + "review prompt, which only the PTY launchers build — launch the PR review with Claude.");
-
         if (ctx.IsReviewFlow && DescribeUnattendedSupport().WithheldReason is { } withheld)
             throw new InvalidOperationException(withheld);
 
@@ -166,9 +164,10 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
             ? AntigravityHostedAgentRuntimeFactory.BuildReviewFlowMcp(ctx)
             : AntigravityHostedKcap.McpServers(ctx);
 
-        // A reviewer without its channel can never report, and a caller's server is what the caller launched for;
-        // kcap's own servers are not worth failing a launch over.
-        var awaited = ctx.IsReviewFlow ? injected : ctx.McpServers ?? [];
+        // A reviewer without its channel can never report, a caller's server is what the caller launched for, and a PR
+        // review without kcap-review has nothing to review with; kcap's other servers are not worth failing a launch over.
+        var awaited = ctx.IsReviewFlow ? injected
+            : [.. ctx.McpServers ?? [], .. injected.Where(s => ctx.IsReview && s.Name == ReviewLaunchBuilder.McpServerName)];
 
         LogLaunching(ctx.AgentId, ctx.Worktree.Path, ctx.IsReviewFlow, engine.BinaryPath, engine.AppVersion);
 

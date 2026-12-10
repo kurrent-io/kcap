@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Harness.Pi;
 using Capacitor.Cli.Daemon.Services;
@@ -17,11 +20,11 @@ public class PiHostedLaunchTests {
     static RuntimeStartContext Ctx(
             string? model = null, string? prompt = "", bool isReview = false, bool isReviewFlow = false,
             WorkLocation work = WorkLocation.OwnedWorktree, string? serverUrl = "http://kcap.test",
-            string daemonId = "", string daemonEpoch = "", string? resume = null) => new(
+            string daemonId = "", string daemonEpoch = "", string? resume = null, ReviewLaunchInfo? review = null) => new(
         AgentId: "agent-1", Vendor: "pi", SourceRepoPath: "/repo",
         Worktree: new WorktreeInfo(Path: "/abs/wt", Branch: "b", SourceRepo: "/repo"), Prompt: prompt,
         Model: model, Effort: null, Tools: null,
-        IsReview: isReview, IsReviewFlow: isReviewFlow, Review: null,
+        IsReview: isReview, IsReviewFlow: isReviewFlow, Review: review,
         Cols: 80, Rows: 24,
         ServerUrl: serverUrl, DaemonBridgeUrl: null, CapacitorPath: "/usr/local/bin/kcap",
         Work: work, DaemonId: daemonId, DaemonEpoch: daemonEpoch, ResumeSessionId: resume);
@@ -99,6 +102,19 @@ public class PiHostedLaunchTests {
         var psi = PiRpcHostedAgentRuntimeFactory.BuildPsi(new DaemonConfig(), Ctx());
 
         await Assert.That(psi.Environment[PiLaunchEnvironment.PureVariable]).IsEqualTo("1");
+    }
+
+    /// <summary>kcap's Pi bridge runs the user's own kcap-review, which takes its PR from this variable; any other launch
+    /// drops one it would inherit.</summary>
+    [Test, NotInParallel]
+    public async Task BuildPsi_binds_a_pr_review_to_its_pr_and_nothing_else() {
+        var review = PiRpcHostedAgentRuntimeFactory.BuildPsi(
+            new DaemonConfig(), Ctx(isReview: true, review: new ReviewLaunchInfo("acme", "widgets", 42)));
+        using var inherited = EnvScope.Exclusive(ReviewLaunchBuilder.BoundPrEnvVar, "other/repo#7");
+        var plain = PiRpcHostedAgentRuntimeFactory.BuildPsi(new DaemonConfig(), Ctx());
+
+        await Assert.That(review.Environment[ReviewLaunchBuilder.BoundPrEnvVar]).IsEqualTo("acme/widgets#42");
+        await Assert.That(plain.Environment.ContainsKey(ReviewLaunchBuilder.BoundPrEnvVar)).IsFalse();
     }
 
     [Test]
@@ -223,20 +239,14 @@ public class PiHostedLaunchTests {
         await Assert.That(factory.SupportsModelSelection).IsTrue();
     }
 
-    // ── StartAsync refusals — none of these may reach a spawn ──
-
     [Test]
-    public async Task StartAsync_RefusesAPrReview() {
-        var factory = new PiRpcHostedAgentRuntimeFactory(
-            new DaemonConfig(), NullLoggerFactory.Instance,
-            TimeProvider.System,
-            processSource: (_, _) => throw new InvalidOperationException("must not spawn"));
+    public async Task SupportsPrReview_IsTrue() {
+        var factory = new PiRpcHostedAgentRuntimeFactory(new DaemonConfig(), NullLoggerFactory.Instance, TimeProvider.System);
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => factory.StartAsync(Ctx(isReview: true), CancellationToken.None));
-
-        await Assert.That(ex!.Message).Contains("pi_pr_review_unsupported");
+        await Assert.That(factory.SupportsPrReview).IsTrue();
     }
+
+    // ── StartAsync refusals — none of these may reach a spawn ──
 
     [Test]
     public async Task StartAsync_RefusesABorrowedWorkspace() {
@@ -302,6 +312,26 @@ public class PiHostedLaunchTests {
             await Assert.That(start.Transcript!.AcpSessionId).IsEqualTo("sess-1");
             await Assert.That(start.McpConfigPath).IsNull();
             await Assert.That(fake.Written.Any(w => w.Contains("\"prompt\""))).IsTrue();
+        } finally {
+            await start.Runtime.DisposeAsync();
+        }
+    }
+
+    /// <summary>A PR review is an interactive launch, so it never gets the unattended reviewer's argv.</summary>
+    [Test]
+    public async Task StartAsync_a_pr_review_spawns_the_interactive_argv() {
+        var fake = new FakeProcess();
+        ProcessStartInfo? spawned = null;
+        var factory = new PiRpcHostedAgentRuntimeFactory(
+            new DaemonConfig(), NullLoggerFactory.Instance,
+            TimeProvider.System,
+            processSource: (psi, _) => { spawned = psi; return Task.FromResult<IPiRpcProcess>(fake); });
+
+        var start = await factory.StartAsync(Ctx(prompt: "Review PR #42", isReview: true), CancellationToken.None);
+
+        try {
+            await Assert.That(string.Join(" ", spawned!.ArgumentList)).IsEqualTo("--mode rpc");
+            await Assert.That(spawned.Environment["KCAP_SESSION_KIND"]).IsEqualTo("hosted_agent");
         } finally {
             await start.Runtime.DisposeAsync();
         }

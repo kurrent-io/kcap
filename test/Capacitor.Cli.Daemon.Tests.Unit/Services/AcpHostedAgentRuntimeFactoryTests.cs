@@ -1,5 +1,6 @@
 using Capacitor.Cli.Core.Harness;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Acp;
@@ -733,7 +734,8 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
             bool supportsMcpServers,
             bool borrowedReview = false,
             AcpBorrowedReviewContainment containment = AcpBorrowedReviewContainment.None,
-            IAcpModelSelector? modelSelector = null) => new(
+            IAcpModelSelector? modelSelector = null,
+            bool injectsKcapMcpServers = false) => new(
         Harness:             HarnessId.Pi,
         Argv:                ["acp", "--flag-a"],
         UnattendedTrustArgv: ["--trust"],
@@ -742,7 +744,8 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
         SupportsMcpServers:  supportsMcpServers,
         SupportsBorrowedReviewFlow: borrowedReview,
         BorrowedReviewContainment:  containment,
-        UnattendedInteractionPolicy: AcpUnattendedInteractionPolicy.AutoApprove
+        UnattendedInteractionPolicy: AcpUnattendedInteractionPolicy.AutoApprove,
+        InjectsKcapMcpServers: injectsKcapMcpServers
     );
 
     static AcpVendorDescriptor NonUnattendedDescriptor() => new(
@@ -906,6 +909,38 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
 
         await Assert.That(mcpServersJson).IsEqualTo(
             """[{"name":"fs","command":"npx","args":["-y","@modelcontextprotocol/server-filesystem"],"env":[{"name":"FOO","value":"bar"}]}]""");
+
+        cts.Cancel();
+        try { await fakeRunTask.WaitAsync(HangGuard); } catch (OperationCanceledException) { }
+        await started.Runtime.DisposeAsync();
+        await fake.DisposeAsync();
+    }
+
+    static RuntimeStartContext PrReviewContext() => MakeContext("agent-1") with {
+        IsReview = true, Review = new ReviewLaunchInfo("acme", "widgets", 42), ServerUrl = "http://kcap.test"
+    };
+
+    const string PrBoundReviewServer =
+        """{"name":"kcap-review","command":"/usr/local/bin/kcap","args":["mcp","review","--owner","acme","--repo","widgets","--pr","42"],"env":[{"name":"KCAP_URL","value":"http://kcap.test"}]}""";
+
+    /// <summary>A PR review is an interactive launch that also gets <c>kcap-review</c> bound to its PR; for a
+    /// vendor handed kcap's own servers, that one takes the unbound one's place.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task StartAsync_PrReview_SessionNewCarriesKcapReviewBoundToThePr(bool injectsKcapMcpServers) {
+        var descriptor = SyntheticDescriptor(supportsMcpServers: true, injectsKcapMcpServers: injectsKcapMcpServers);
+        var fake       = new FakeAcpAgent();
+
+        using var cts = new CancellationTokenSource();
+        var fakeRunTask = fake.RunAsync(cts.Token);
+
+        var started = await RunSyntheticStartAsync(descriptor, fake, PrReviewContext(), cts.Token);
+        var servers = JsonElement.Parse(await WaitForSessionNewMcpServersJsonAsync(fake)).EnumerateArray().ToArray();
+
+        await Assert.That(servers.Count(s => s.GetProperty("name").GetString() == "kcap-review")).IsEqualTo(1);
+        await Assert.That(servers.Single(s => s.GetProperty("name").GetString() == "kcap-review").GetRawText())
+            .IsEqualTo(PrBoundReviewServer);
 
         cts.Cancel();
         try { await fakeRunTask.WaitAsync(HangGuard); } catch (OperationCanceledException) { }
@@ -1514,6 +1549,21 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
             "--available-tools=kcap-review-list_pr_files",
             "--available-tools=kcap-review-list_sessions",
             "--available-tools=kcap-review-search_context"
+        ])).IsTrue();
+    }
+
+    /// <summary>Copilot takes MCP servers only on its argv. A PR review stays interactive: its PR-bound
+    /// <c>kcap-review</c> is preloaded with none of the reviewer's trust flags or tool clamp.</summary>
+    [Test]
+    public async Task BuildProcessStartInfo_Copilot_PrReview_PreloadsOnlyItsReviewServer() {
+        var psi = AcpHostedAgentRuntimeFactory.BuildProcessStartInfo(
+            AcpVendorDescriptors.Copilot, new DaemonConfig(), PrReviewContext() with { Vendor = "copilot" });
+
+        await Assert.That(psi.ArgumentList.ToArray().SequenceEqual([
+            "--acp",
+            "--stdio",
+            "--additional-mcp-config",
+            """{"mcpServers":{"kcap-review":{"type":"stdio","command":"/usr/local/bin/kcap","args":["mcp","review","--owner","acme","--repo","widgets","--pr","42"],"env":{"KCAP_URL":"http://kcap.test"}}}}"""
         ])).IsTrue();
     }
 

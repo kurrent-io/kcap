@@ -1,6 +1,7 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Services;
 
 namespace Capacitor.Cli.Daemon.Harness.Antigravity;
@@ -8,11 +9,12 @@ namespace Capacitor.Cli.Daemon.Harness.Antigravity;
 /// <summary>What an Antigravity agent reaches of kcap from inside its per-launch home, on either route.</summary>
 internal static class AntigravityHostedKcap {
     /// <summary>A hosted agent gets kcap's own servers ahead of the caller's. A launch with no kcap to run them gets
-    /// only the caller's.</summary>
+    /// only the caller's. A hosted PR review's <c>kcap-review</c> is bound to its PR.</summary>
     internal static IReadOnlyList<AcpMcpServerSpec> McpServers(RuntimeStartContext ctx) =>
         string.IsNullOrWhiteSpace(ctx.CapacitorPath)
             ? ctx.McpServers ?? []
-            : [.. AcpInteractiveKcapMcp.Build(ctx, HarnessId.Antigravity.VendorId), .. ctx.McpServers ?? []];
+            : AcpPrReviewMcp.AddTo([.. AcpInteractiveKcapMcp.Build(ctx, HarnessId.Antigravity.VendorId), .. ctx.McpServers ?? []],
+                ctx, ctx.LaunchIdentity ?? LaunchIdentity.ForLaunch(aliasResultChannel: false));
 
     /// <summary>
     /// A reviewer's config root is inside its home, which holds no token. A hosted agent reads the operator's config
