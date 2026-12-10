@@ -469,6 +469,30 @@ public partial class IdeHostTests {
     }
 
     [Test]
+    public async Task Prepare_read_across_an_account_switch_answers_with_the_next_accounts_vendor_accounts_only() {
+        using var host = new Host();
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { Viewer });
+        host.Lane.DaemonsHandler = () => Task.FromResult<IReadOnlyList<DaemonInfo>?>(
+            [Daemon(host.Daemon.DaemonName, Viewer, machine: null!) with { SupportsAccountLaunches = true }]);
+        var reads = 0;
+        host.Lane.DaemonAccountsHandler = () => {
+            var id = ++reads == 1 ? "acct-last" : "acct-next";
+            if (reads == 1) host.Sessions.IdentitySubject.OnNext(new(1, 2, true));
+            return Task.FromResult<IReadOnlyList<DaemonAccountsDto>?>([
+                new DaemonAccountsDto {
+                    DaemonName = host.Daemon.DaemonName, HostId = "host-1",
+                    Accounts = [new ListedAccountDto { Id = id, Vendor = "claude", Directory = "/home/me/.claude", DirectoryKey = "k1", Label = "Work", RecordingState = "on" }],
+                },
+            ]);
+        };
+        await host.InitializeAsync();
+
+        var runners = (await host.CallAsync("agents/prepare_start", new JsonObject()))["result"]!["runners"]!.AsArray();
+
+        await Assert.That(runners[0]!["accounts"]!.AsArray().Single()!["id"]!.GetValue<string>()).IsEqualTo("acct-next");
+    }
+
+    [Test]
     public async Task Prepare_with_the_server_unreachable_lists_only_this_machine_and_no_base_ref() {
         using var host = new Host();
         host.Lane.DaemonsHandler = () => Task.FromResult<IReadOnlyList<DaemonInfo>?>(null);

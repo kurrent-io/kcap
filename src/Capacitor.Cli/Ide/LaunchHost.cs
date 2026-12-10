@@ -94,6 +94,8 @@ internal sealed class LaunchHost : IDisposable {
 
     async Task<JsonNode?> PrepareAsync(JsonObject? parameters, CancellationToken ct) {
         RequireInitialized();
+        int? account;
+        lock (_lock) account = _account;
 
         var daemons = await _lane.GetConnectedDaemonsAsync(ct) ?? [];
         var accounts = await _lane.GetDaemonAccountsAsync(ct);
@@ -105,7 +107,10 @@ internal sealed class LaunchHost : IDisposable {
         DaemonStatusDto? local;
         IReadOnlySet<string> viewers;
         bool attached;
-        lock (_lock) (local, viewers, attached) = (_local, _viewerIds, _localAttached);
+        bool switched;
+        lock (_lock) (local, viewers, attached, switched) = (_local, _viewerIds, _localAttached, _account != account);
+        // Reads that straddle an account switch would mix the two accounts' runners and vendor accounts.
+        if (switched) return await PrepareAsync(parameters, ct);
 
         Func<string?, bool>? isViewer = viewers.Count == 0 ? null : owner => owner is not null && viewers.Contains(owner);
         var localEntry = LaunchTargets.LocalEntry(daemons, _localMachineId, _daemon.DaemonName, isViewer);
@@ -142,9 +147,7 @@ internal sealed class LaunchHost : IDisposable {
         if (!string.IsNullOrEmpty(request.BaseRef) && (await _launch.GetLaunchFeaturesAsync(ct))?.Contains(ILaunchClient.BaseRefFeature) != true)
             throw Refused("base_ref_unsupported");
 
-        lock (_lock)
-            if (_account != account) throw Refused("account_changed");
-        var attachmentIds = files.Length > 0 ? await UploadAsync(files, ct) : null;
+        var attachmentIds = files.Length > 0 ? await UploadAsync(files, account, ct) : null;
         // The upload takes long enough for the target to be revoked or downgraded under it.
         if (!local && files.Length > 0) remote = await RemoteRunnerAsync(request.Runner, needsAttachments: true, ct);
         var launch = new LaunchRequest(
@@ -231,7 +234,7 @@ internal sealed class LaunchHost : IDisposable {
         return needsAttachments && !LaunchAttachments.IsCapable(daemon.Version) ? throw Refused("attachments_unsupported") : daemon;
     }
 
-    async Task<IReadOnlyList<string>> UploadAsync(string[] paths, CancellationToken ct) {
+    async Task<IReadOnlyList<string>> UploadAsync(string[] paths, int? account, CancellationToken ct) {
         if (paths.Length > InputWire.MaxAttachmentsPerPrompt) throw Refused("attachment_unreadable", $"only {InputWire.MaxAttachmentsPerPrompt} files per launch");
 
         List<StagedAttachment> files = [];
@@ -249,6 +252,9 @@ internal sealed class LaunchHost : IDisposable {
             files.Add(new StagedAttachment(Path.GetFileName(path), AttachmentFiles.ContentTypeFor(path), bytes));
         }
 
+        // Checked last, after the reads, since the uploader sends under whichever account is signed in.
+        lock (_lock)
+            if (_account != account) throw Refused("account_changed");
         var upload = await _uploader.UploadAsync(files, ct);
         return upload.Kind switch {
             UploadKind.Uploaded     => upload.Ids,
