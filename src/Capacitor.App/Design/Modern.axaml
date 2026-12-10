@@ -425,12 +425,14 @@
 
     <!-- Level 1 Cards (12-DIP outer) & User Bubbles (12-DIP). -->
     <Style Selector=":is(TopLevel).modern views|WorkContextView Border.card,
+                     :is(TopLevel).modern Border.prSection,
                      :is(TopLevel).modern Border.settingsCard,
                      :is(TopLevel).modern Border.chatPromptCard,
                      :is(TopLevel).modern Border.notice">
         <Setter Property="CornerRadius" Value="12" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass views|WorkContextView Border.card,
+                     :is(TopLevel).modernGlass Border.prSection,
                      :is(TopLevel).modernGlass Border.settingsCard,
                      :is(TopLevel).modernGlass Border.chatPromptCard,
                      :is(TopLevel).modernGlass Border.notice">

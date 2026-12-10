@@ -4,10 +4,17 @@ using Avalonia.Controls;
 
 namespace Capacitor.App.Views;
 
-/// Extends a session view's chat host beneath its header in Modern mode so the transcript scrolls
+/// A surface that scrolls beneath a session header: it is pulled up under the header and told how
+/// much of its top the header covers, so its content can start below the header at rest.
+internal interface IHeaderOverlapHost {
+    Thickness Margin { get; set; }
+    double HeaderOverlap { get; set; }
+}
+
+/// Extends a session view's scrolling surfaces beneath its header in Modern mode so they scroll
 /// under the live backdrop-blur bar while starting cleanly below it at rest.
 internal static class ModernHeaderOverlap {
-    public static void Attach(Control view, Control headerOverlay, Control? banner, ChatTabView chatHost) {
+    public static void Attach(Control view, Control headerOverlay, Control? banner, params IHeaderOverlapHost[] hosts) {
         TopLevel? root = null;
 
         void Apply() {
@@ -15,8 +22,10 @@ internal static class ModernHeaderOverlap {
             var overlap = glass && headerOverlay.IsVisible && banner?.IsVisible != true
                 ? Math.Max(0, headerOverlay.Bounds.Height)
                 : 0;
-            chatHost.Margin = overlap > 0 ? new Thickness(0, -overlap, 0, 0) : default;
-            chatHost.HeaderOverlap = overlap;
+            foreach (var host in hosts) {
+                host.Margin = overlap > 0 ? new Thickness(0, -overlap, 0, 0) : default;
+                host.HeaderOverlap = overlap;
+            }
         }
 
         void OnClassesChanged(object? sender, NotifyCollectionChangedEventArgs e) => Apply();

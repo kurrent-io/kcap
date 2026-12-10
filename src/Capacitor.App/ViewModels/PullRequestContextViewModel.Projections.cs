@@ -140,6 +140,7 @@ public sealed partial class PullRequestContextViewModel {
         NotifyValue(ShowsInstallTool);
         NotifyValue(InstallToolLabel);
         NotifyPresentation();
+        if (_usesUnifiedReader) _unifiedPage?.Update();
         ScheduleTick();
     }
 
@@ -215,7 +216,7 @@ public sealed partial class PullRequestContextViewModel {
             null, null, PullRequestWire.CheckLink(item.Url), "available", IsCheck: true, Outcome: item.Outcome ?? "unknown",
             Status: new(Outcome(item.Outcome), item.Outcome switch {
                 "success" => "success", "failure" or "timed_out" or "action_required" => "failure", "pending" => "pending", _ => "neutral"
-            }))
+            }), IsRunning: item is { Outcome: "pending", Status: "in_progress" })
         : Unavailable(item.Id, "Check", PullRequestWire.CheckLink(item.Url), item.Availability) with { IsCheck = true, Outcome = "unknown" };
     static PullRequestStatus ReviewRowStatus(string? state, bool requested) => state switch {
         "approved" => new("Approved", "success"), "changes_requested" => new("Changes requested", "failure"),
@@ -233,6 +234,6 @@ public sealed partial class PullRequestContextViewModel {
                     item.OriginalLine ?? item.Line, item.OriginalLine is null ? item.StartLine : item.OriginalStartLine)
                 : null,
             item.DiffHunk, PrLink(item.Url, subject),
-            "available", item.HunkTruncated || item.RootComment?.BodyTruncated == true, IsThread: true)
+            "available", item.HunkTruncated || item.RootComment?.BodyTruncated == true, IsThread: true, RootCommentId: item.RootComment?.Id)
         : Unavailable(item.Id, "Thread", PrLink(item.Url, subject), item.Availability);
 }
