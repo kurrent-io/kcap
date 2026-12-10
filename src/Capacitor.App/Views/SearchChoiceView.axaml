@@ -7,7 +7,9 @@
         <Style Selector="TextBlock.detail">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
             <Setter Property="TextWrapping" Value="Wrap" />
-            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+            <!-- This card sits on the onboarding pane, which is dark in every app theme: the theme's muted text
+                 would be dark-on-dark there. -->
+            <Setter Property="Foreground" Value="{StaticResource OnboardingMutedBrush}" />
         </Style>
         <!-- A link inside a sentence: underlined text, no button chrome on hover or press. -->
         <Style Selector="Button.inlineLink">
@@ -21,7 +23,7 @@
                          Button.inlineLink:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.inlineLink:pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource OnboardingTextBrush}" />
         </Style>
         <Style Selector="Button.inlineLink TextBlock">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
@@ -33,6 +35,7 @@
         </Style>
         <Style Selector="RadioButton">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
+            <Setter Property="Foreground" Value="{StaticResource OnboardingTextBrush}" />
         </Style>
     </UserControl.Styles>
     <StackPanel Spacing="10">
@@ -96,11 +99,11 @@
                          IsChecked="{Binding UseOther, Mode=TwoWay}">
                 <StackPanel Spacing="6">
                     <TextBlock Text="Another Ollama model" TextWrapping="Wrap" />
-                    <TextBox x:Name="SearchOtherModel" Classes="kcapField"
+                    <TextBox x:Name="SearchOtherModel" Classes="onboardingField"
                              PlaceholderText="Model name, e.g. nomic-embed-text" Text="{Binding OtherModel, Mode=TwoWay}"
                              IsVisible="{Binding UseOther}" AutomationProperties.Name="Ollama embedding model" />
                     <TextBlock x:Name="SearchOtherModelError" Classes="detail" Text="{Binding OtherModelError}"
-                               Foreground="{StaticResource KcapDangerBrush}"
+                               Foreground="{StaticResource OnboardingDangerBrush}"
                                IsVisible="{Binding OtherModelError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 </StackPanel>
             </RadioButton>
