@@ -53,7 +53,7 @@ public class MuseMspHostedAgentRuntimeTests {
             TimeSpan? readyDeadline = null,
             string? requestedModel = "muse-spark-1.3",
             ILogger? logger = null,
-            bool bound = true) {
+            bool? bound = true) {
         var host = new MuseScriptedHost();
         configure?.Invoke(host);
 
@@ -69,7 +69,7 @@ public class MuseMspHostedAgentRuntimeTests {
             plan ?? Plan(),
             "9.9.9",
             readyDeadline);
-        rt.ServerBindSettled(bound);
+        if (bound is { } settled) rt.ServerBindSettled(settled);
 
         return new Rig { Host = host, Runtime = rt, Time = time };
     }
@@ -79,7 +79,7 @@ public class MuseMspHostedAgentRuntimeTests {
             Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? interact = null,
             Action<MuseScriptedHost>? configure = null,
             ILogger? logger = null,
-            bool bound = true) {
+            bool? bound = true) {
         var rig = NewRig(plan, interact, configure, logger: logger, bound: bound);
         await rig.Runtime.WaitForSessionReadyAsync(CancellationToken.None).WaitAsync(HangGuard);
         return rig;
@@ -728,6 +728,45 @@ public class MuseMspHostedAgentRuntimeTests {
 
         var decide = Params(await rig.Host.WaitForWriteAsync("approval/decide"));
         await Assert.That((string?)decide["feedback"]).IsEqualTo("kcap: declined");
+        await Assert.That(Volatile.Read(ref asked)).IsEqualTo(0);
+    }
+
+    /// <summary>An approval raised before the server settles the session's bind waits for it: asked once bound, declined
+    /// without asking once refused.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Approval_raised_before_the_bind_settles_waits_for_it(bool bound) {
+        var settled = false;
+        var asks    = new List<bool>();
+        await using var rig = await ReadyRig(bound: null, interact: (_, _) => {
+            lock (asks) asks.Add(Volatile.Read(ref settled));
+            return Task.FromResult(new AcpInteractionDecision("allow", "allow_once", null, null, null, null));
+        });
+
+        rig.Process.Push(MuseMspWire.ApprovalRequested);
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        Volatile.Write(ref settled, true);
+        rig.Runtime.ServerBindSettled(bound);
+
+        var decide = Params(await rig.Host.WaitForWriteAsync("approval/decide"));
+        await Assert.That(decide.ContainsKey("feedback")).IsEqualTo(!bound);
+        await Assert.That(asks).IsEquivalentTo(bound ? new[] { true } : []);
+    }
+
+    /// <summary>The server refuses an interaction for a session it has not bound, so a question is cancelled unasked.</summary>
+    [Test]
+    public async Task Question_for_a_session_the_server_did_not_bind_is_cancelled_without_asking() {
+        var asked = 0;
+        await using var rig = await ReadyRig(bound: false, interact: (_, _) => {
+            Interlocked.Increment(ref asked);
+            return Task.FromResult(new AcpInteractionDecision("allow", "Blue", "Blue", 1, null, null));
+        });
+
+        rig.Process.Push(MuseMspWire.UserInputRequested);
+
+        await rig.Host.WaitForWriteAsync("userInput/cancel");
+        await Assert.That(rig.Host.WritesOf("userInput/answer")).IsEmpty();
         await Assert.That(Volatile.Read(ref asked)).IsEqualTo(0);
     }
 
