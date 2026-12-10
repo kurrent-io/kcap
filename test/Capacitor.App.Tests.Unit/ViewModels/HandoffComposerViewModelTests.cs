@@ -1346,11 +1346,11 @@ public class HandoffComposerViewModelTests {
     });
 
     public static IEnumerable<Func<(string Case, string Vendor, string? Effort, string? Mode, string? ExpectedEffort, string ExpectedMode)>> SourceSettings() {
-        yield return () => ("a server that keeps neither", "claude", null, null, null, HomeViewModel.DefaultPermissionMode);
-        yield return () => ("values the pickers do not offer", "claude", "turbo", "plan", null, HomeViewModel.DefaultPermissionMode);
+        yield return () => ("a server that keeps neither", "claude", null, null, null, HostedHarnessCatalog.DefaultPermissionMode);
+        yield return () => ("values the pickers do not offer", "claude", "turbo", "plan", null, HostedHarnessCatalog.DefaultPermissionMode);
         yield return () => ("Claude's own name for manual", "claude", "low", "default", "low", ClaudePermissionModes.Manual);
-        yield return () => ("an agent without permission modes", "codex", "high", "bypassPermissions", "high", HomeViewModel.DefaultPermissionMode);
-        yield return () => ("an agent this daemon does not host", "gemini", "high", "acceptEdits", null, HomeViewModel.DefaultPermissionMode);
+        yield return () => ("an agent without permission modes", "codex", "high", "bypassPermissions", "high", HostedHarnessCatalog.DefaultPermissionMode);
+        yield return () => ("an agent this daemon does not host", "gemini", "high", "acceptEdits", null, HostedHarnessCatalog.DefaultPermissionMode);
     }
 
     [Test]
@@ -1441,7 +1441,7 @@ public class HandoffComposerViewModelTests {
     public Task A_returned_draft_outranks_the_source_choices() => Run(async rig => {
         rig.Sessions.Summary = Summary("gpt-5.6", "max");
         rig.Drafts.KeepFailed(SessionId, new HandoffDraft("carry on", [], "codex", "", "low",
-            HomeViewModel.DefaultPermissionMode, null, null, null));
+            HostedHarnessCatalog.DefaultPermissionMode, null, null, null));
         var vm = await rig.ReadyAsync();
 
         await Assert.That(vm.Choices.SelectedModel).IsEqualTo("");

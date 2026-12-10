@@ -16,7 +16,6 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Commands;
-using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Remote.Models;
 using DynamicData;
@@ -57,8 +56,6 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// A repository with no remembered choice falls back to this — never to whatever vendor was
     /// selected for a DIFFERENT repository, which would leak a preference across repositories.
     public const string DefaultVendor = "claude";
-
-    public const string DefaultPermissionMode = ClaudePermissionModes.Manual;
 
     /// Reserved key for the not-yet-in-a-repository target. It is a normal AppState.HarnessByRepo
     /// key, so it round-trips and keeps its own remembered harness like any real repo path —
@@ -269,7 +266,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     public string SelectedPermissionMode {
         get;
         set => this.RaiseAndSetIfChanged(ref field, value);
-    } = DefaultPermissionMode;
+    } = HostedHarnessCatalog.DefaultPermissionMode;
 
     /// Kept across vendor changes; CodexPostureFor decides whether it rides a given launch.
     public string SelectedCodexSandbox {
@@ -1693,7 +1690,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
 
     static string KnownPermissionMode(string? token) =>
         HostedHarnessCatalog.PermissionModes.Any(m => string.Equals(m.Token, token, StringComparison.Ordinal))
-            ? token! : DefaultPermissionMode;
+            ? token! : HostedHarnessCatalog.DefaultPermissionMode;
 
     /// Points the launcher at the repository of the session the user had open. A row on a machine
     /// the viewer cannot launch on, or a server row whose path is not on this machine, changes nothing.

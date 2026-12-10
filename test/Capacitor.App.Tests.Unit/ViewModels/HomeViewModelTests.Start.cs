@@ -84,7 +84,7 @@ public partial class HomeViewModelTests {
             vm.Goal = "go";
 
             await vm.SelectRepositoryAsync("/repo/a");
-            await Assert.That(vm.SelectedPermissionMode).IsEqualTo(HomeViewModel.DefaultPermissionMode);
+            await Assert.That(vm.SelectedPermissionMode).IsEqualTo(HostedHarnessCatalog.DefaultPermissionMode);
 
             await vm.StartCommand.Execute();
             await Assert.That(launch.Last!.PermissionMode).IsEqualTo(ClaudePermissionModes.Manual);

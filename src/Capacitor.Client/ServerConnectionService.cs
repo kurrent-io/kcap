@@ -718,19 +718,22 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
     public async Task<LaunchOutcome> StartAsync(LaunchRequest request, CancellationToken ct) {
         if (_status.Value.State == ServerLaneState.SignedOut)
             return new LaunchOutcome(false, null, "Not signed in to the server.", Unauthorized: true);
+        var invoked = false;
         try {
             var hub = _hub is { State: HubConnectionState.Connected } live ? live : await RedialAsync(ct).ConfigureAwait(false);
             if (hub is null)
                 return _status.Value.State == ServerLaneState.SignedOut
                     ? new LaunchOutcome(false, null, "Not signed in to the server.", Unauthorized: true)
                     : new LaunchOutcome(false, null, "Not connected to the server.");
+            invoked = true;
             var agentId = await hub.InvokeAsync<string>(
                 HubMethods.RequestLaunchAgentV2, LaunchPayload.For(request), ct).ConfigureAwait(false);
             return new LaunchOutcome(Started: true, AgentId: agentId, Error: null);
         } catch (Exception ex) {
             if (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 Log("server_launch_failed", ("exception_type", ex.GetType().Name), ("detail", ex.Message));
-            return new LaunchOutcome(false, null, ex.Message, IsUnauthorized(ex));
+            // A HubException is the server's refusal; anything else after the invoke began may have lost an acceptance.
+            return new LaunchOutcome(false, null, ex.Message, IsUnauthorized(ex), Unconfirmed: invoked && ex is not HubException && !IsUnauthorized(ex));
         }
     }
 

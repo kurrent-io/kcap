@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Ide;
 using Capacitor.Client;
@@ -478,6 +479,46 @@ public partial class IdeHostTests {
         await Assert.That(result["runners"]!.AsArray().Select(r => r!["name"]!.GetValue<string>())).IsEquivalentTo([host.Daemon.DaemonName]);
         await Assert.That(result["runners"]![0]!["connected"]!.GetValue<bool>()).IsFalse();
         await Assert.That(result.ContainsKey("base_ref")).IsFalse();
+    }
+
+    [Test]
+    public async Task A_launch_whose_reply_was_lost_is_refused_as_unconfirmed() {
+        using var host = new Host();
+        host.Launch.Handler = _ => Task.FromResult(new LaunchOutcome(false, null, "The connection was closed.", Unconfirmed: true));
+        await host.InitializeAsync();
+
+        var refusal = await RefusedAsync(await host.CallAsync("agents/start", Start(host.Daemon.DaemonName)));
+
+        await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo("unconfirmed");
+    }
+
+    [Test]
+    public async Task A_claude_start_that_names_no_mode_starts_in_manual() {
+        using var host = new Host();
+        await host.InitializeAsync();
+
+        await host.CallAsync("agents/start", Start(host.Daemon.DaemonName));
+        host.Launch.Requests.TryDequeue(out var sent);
+
+        await Assert.That(sent!.PermissionMode).IsEqualTo(ClaudePermissionModes.Manual);
+    }
+
+    [Test]
+    public async Task A_remote_launchs_fallback_names_the_repository_as_its_listed_siblings_do() {
+        using var host = new Host();
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { Viewer });
+        host.Lane.DaemonsHandler = () => Task.FromResult<IReadOnlyList<DaemonInfo>?>([Daemon("box", Viewer)]);
+        host.Directory.Rows.AddOrUpdate(Row("sibling", "/w/app") with {
+            Key = "remote:sibling", Origin = AgentOrigin.Remote, DaemonName = "box", OwnerUserId = Viewer,
+            RepoGroupKey = "repo:acme/app", RepoGroupLabel = "acme/app",
+        });
+        await host.InitializeAsync();
+        await host.CallAsync("agents/start", Start("box", "/w/app", local: false));
+
+        host.Lane.LaunchFailuresSubject.OnNext(new LaunchFailure(LaunchedId, "boom"));
+        var agents = (await host.SubscribeAgentsToEveryRootAsync("agents-1"))["params"]!["agents"]!.AsArray();
+
+        await Assert.That(agents.Single(a => a!["id"]!.GetValue<string>() == LaunchedId)!["repo_key"]!.GetValue<string>()).IsEqualTo("repo:acme/app");
     }
 
     [Test]

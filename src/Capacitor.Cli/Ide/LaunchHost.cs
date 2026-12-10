@@ -139,15 +139,15 @@ internal sealed class LaunchHost : IDisposable {
         if (!local && files.Length > 0) remote = await RemoteRunnerAsync(request.Runner, needsAttachments: true, ct);
         var launch = new LaunchRequest(
             request.Runner, request.Repository, request.Vendor, request.Prompt, request.Model ?? "", request.Effort,
-            request.PermissionMode is { } mode ? HostedHarnessCatalog.PermissionModeFor(request.Vendor, mode) : null,
+            HostedHarnessCatalog.PermissionModeFor(request.Vendor, request.PermissionMode ?? HostedHarnessCatalog.DefaultPermissionMode),
             attachmentIds,
             request.CodexSandbox is { } sandbox ? HostedHarnessCatalog.CodexPostureFor(request.Vendor, sandbox, request.CodexApproval!) : null,
             BaseRef: request.BaseRef, AccountId: request.AccountId, Visibility: request.Visibility);
 
         var outcome = await _launch.StartAsync(launch, ct);
         if (!outcome.Started)
-            throw outcome.Unauthorized
-                ? Refused("not_signed_in")
+            throw outcome.Unauthorized ? Refused("not_signed_in")
+                : outcome.Unconfirmed ? Refused("unconfirmed", outcome.Error)
                 : Refused(LaunchFailureReasons.Code(outcome.Error ?? ""), outcome.Error is { } error ? LaunchFailureReasons.WithoutHubLead(error) : null);
         if (AgentIds.Normalize(outcome.AgentId) is not { } agentId)
             throw new IdeRpcException(IdeErrorCodes.InternalError, "the server accepted the launch under no usable id");
@@ -183,9 +183,13 @@ internal sealed class LaunchHost : IDisposable {
         var createdAt = _time.GetUtcNow().UtcDateTime;
         if (remote is { } daemon) {
             var daemonKey = $"{daemon.OwnerUserId}/{daemon.Name}";
-            return AgentRow.RemotePlaceholder(
-                agentId, daemon.Name, request.Vendor!, request.Repository!, title, model, createdAt,
-                RepoIdentityResolver.ForRemote(null, null, request.Repository!, daemonKey), daemonKey);
+            // The repository as the directory names it: a row already listed for the same checkout knows its remote.
+            var sibling = _directory.Rows.Items.FirstOrDefault(row => row is { Origin: AgentOrigin.Remote, IsPlaceholder: false }
+             && row.DaemonName == daemon.Name && row.OwnerUserId == daemon.OwnerUserId && row.RepoPath == request.Repository);
+            var repo = sibling is null
+                ? RepoIdentityResolver.ForRemote(null, null, request.Repository!, daemonKey)
+                : new RepoIdentity(sibling.RepoGroupKey, sibling.RepoGroupLabel);
+            return AgentRow.RemotePlaceholder(agentId, daemon.Name, request.Vendor!, request.Repository!, title, model, createdAt, repo, daemonKey);
         }
 
         return AgentRow.FromPending(
@@ -213,7 +217,8 @@ internal sealed class LaunchHost : IDisposable {
         foreach (var path in paths) {
             byte[]? bytes;
             try {
-                await using var stream = File.OpenRead(path);
+                // Shared, since the file can be one an agent is writing.
+                await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 bytes = await AttachmentFiles.ReadCappedAsync(stream, ct);
             } catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
                 throw Refused("attachment_unreadable", path);

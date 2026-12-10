@@ -700,7 +700,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
             var draft = _choices.Capture(Text, []);
             var request = new LaunchRequest(
                 _daemon.DaemonName, directory, vendor, draft.Text,
-                PermissionMode: HostedHarnessCatalog.PermissionModeFor(vendor, HomeViewModel.DefaultPermissionMode),
+                PermissionMode: HostedHarnessCatalog.PermissionModeFor(vendor, HostedHarnessCatalog.DefaultPermissionMode),
                 CodexPosture: HostedHarnessCatalog.CodexPostureFor(vendor, HostedHarnessCatalog.DefaultCodexSandbox, HostedHarnessCatalog.DefaultCodexApproval),
                 Resume: new ResumeLaunchPayload(sourceId, directory));
             var launchEpoch = _laneEpoch;

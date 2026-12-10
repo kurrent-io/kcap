@@ -6,6 +6,7 @@ namespace Capacitor.Cli.Ide;
 /// <param name="Repository">The checkout to start in, on the runner.</param>
 /// <param name="BaseRef">A branch, tag or commit to start the worktree from; absent starts from the checkout's HEAD.</param>
 /// <param name="Model">Absent or empty starts the vendor's default.</param>
+/// <param name="PermissionMode">For <c>claude</c>; absent starts in <c>manual</c>, as the desktop does.</param>
 /// <param name="CodexSandbox">For <c>codex</c>, with <c>CodexApproval</c>; both absent take the daemon's default.</param>
 /// <param name="Attachments">Paths of files on this machine, uploaded before the launch.</param>
 /// <param name="Visibility"><c>none</c> or <c>org</c>; absent leaves the agent to its owner.</param>
@@ -29,9 +30,10 @@ internal sealed record StartAgentParams(
 /// failed with the reason.</param>
 internal sealed record StartAgentResult(string AgentId);
 
-/// <summary>The data of a <c>start_refused</c> error: nothing was launched.</summary>
+/// <summary>The data of a <c>start_refused</c> error: nothing was launched, except under <c>unconfirmed</c>.</summary>
 /// <param name="Code"><c>runner_not_found</c>, <c>not_signed_in</c>, <c>attachments_unsupported</c>, <c>attachment_unreadable</c>,
-/// <c>upload_failed</c>, <c>base_ref_unsupported</c> (the server would start from HEAD instead), or a launch failure's code: <c>denied_by_owner</c>, <c>at_capacity</c>, <c>missing_base_ref</c> or
+/// <c>upload_failed</c>, <c>base_ref_unsupported</c> (the server would start from HEAD instead), <c>unconfirmed</c> (the
+/// reply was lost, so the server may have started it; an agent that started appears on the agents stream), or a launch failure's code: <c>denied_by_owner</c>, <c>at_capacity</c>, <c>missing_base_ref</c> or
 /// <c>other</c>.</param>
 /// <param name="Reason">kcap's own words, for <c>upload_failed</c> and the launch failures.</param>
 internal sealed record StartRefusal(string Code, string? Reason);

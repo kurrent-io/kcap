@@ -20,8 +20,9 @@ public sealed record LaunchRequest(
     string? Visibility = null);
 
 /// Unauthorized marks a server 401 — the caller routes it to sign-in instead of rendering the
-/// raw transport message.
-public sealed record LaunchOutcome(bool Started, string? AgentId, string? Error, bool Unauthorized = false);
+/// raw transport message. Unconfirmed marks a call lost after it reached the hub: the server may
+/// have accepted the launch, and only its agent appearing says so.
+public sealed record LaunchOutcome(bool Started, string? AgentId, string? Error, bool Unauthorized = false, bool Unconfirmed = false);
 
 /// Starting a session goes through the SERVER, not the local socket: the local Spawn frame
 /// resolves against the daemon's PTY launchers (claude and codex only), while the server's

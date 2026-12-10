@@ -154,6 +154,10 @@ public static class HostedHarnessCatalog {
         new(ClaudePermissionModes.BypassPermissions, "Bypass permissions"),
     ];
 
+    /// What a launch that names no mode sends. An absent flag lets the user's own Claude <c>permissions.defaultMode</c>
+    /// decide, and that can be <c>auto</c>.
+    public const string DefaultPermissionMode = ClaudePermissionModes.Manual;
+
     public static string PermissionModeLabelFor(string token) => LabelIn(PermissionModes, token);
 
     /// The daemon rejects a mode for any other vendor, so the chip is withheld rather than sent
