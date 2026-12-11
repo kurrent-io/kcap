@@ -64,6 +64,7 @@ public sealed class CodeBlockActionRenderer(MarkdownView view, CodeBlockActions 
 
         var host = new Panel { Children = { block, strip } };
         host.Classes.Add("markdown-code-host");
+        FocusVisibleWithin.SetIsEnabled(host, true);
         return host;
     }
 

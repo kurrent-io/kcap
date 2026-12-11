@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Input;
 using Capacitor.App.Services;
 
 namespace Capacitor.App.Views;
@@ -30,8 +29,8 @@ public static class ContextPaneSizing {
             content.HideButton.IsVisible = panes is not null;
             view.SetValue(ChatReadingColumn.ContextHiddenProperty, collapsed);
             // Hiding a focused control drops focus, so hand it to the control that stays visible.
-            if (focusShow && showButton.IsEffectivelyVisible) showButton.Focus(NavigationMethod.Tab);
-            if (focusHide) content.HideButton.Focus(NavigationMethod.Tab);
+            if (focusShow && showButton.IsEffectivelyVisible) showButton.Focus(InputModality.Method());
+            if (focusHide) content.HideButton.Focus(InputModality.Method());
         }
 
         void OnChanged(object? sender, EventArgs e) => Apply();

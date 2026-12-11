@@ -3,7 +3,6 @@ using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Input;
 using Avalonia.Threading;
 using Capacitor.App.ViewModels;
 
@@ -32,8 +31,9 @@ public partial class PullRequestReader : UserControl {
         };
     }
     internal void FocusReader() {
-        if (IsEffectivelyVisible && ReaderTabs.SelectedItem is TabStripItem item && item.Focus(NavigationMethod.Tab)) return;
-        ReaderScroll.Focus(NavigationMethod.Tab);
+        var method = InputModality.Method();
+        if (IsEffectivelyVisible && ReaderTabs.SelectedItem is TabStripItem item && item.Focus(method)) return;
+        ReaderScroll.Focus(method);
     }
 
     void ModelChanged(object? sender, PropertyChangedEventArgs change) {

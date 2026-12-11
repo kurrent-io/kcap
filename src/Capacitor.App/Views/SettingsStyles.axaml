@@ -448,7 +448,7 @@
         <Setter Property="BorderBrush" Value="{StaticResource KcapFieldBorderBrush}" />
     </Style>
     <Style Selector="TabControl.settingsSidebar TextBox.kcapField:focus /template/ Border#PART_BorderElement,
-                     TabControl.settingsSidebar ComboBox.kcapField:focus /template/ Border#Background">
+                     TabControl.settingsSidebar ComboBox.kcapField:focus-visible /template/ Border#Background">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
     </Style>
     <Style Selector="TabControl.settingsSidebar NumericUpDown.kcapField:focus-within">

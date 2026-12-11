@@ -5,7 +5,9 @@ using Avalonia.Interactivity;
 namespace Capacitor.App.Views;
 
 /// Whether the reader last pressed a key or a pointer. Focus the app moves on their behalf takes its method from
-/// this, so the keyboard focus ring follows a key press and not a click.
+/// this, so the keyboard focus ring follows a key press and not a click. Code that moves focus never names
+/// <see cref="NavigationMethod.Tab"/> or <see cref="NavigationMethod.Directional"/> itself: a handler reached
+/// from a key press reads keyboard here anyway, and one a click can also reach would ring the control.
 public static class InputModality {
     static bool _installed;
 

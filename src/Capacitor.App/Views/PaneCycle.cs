@@ -30,7 +30,7 @@ public static class PaneCycle {
         var at = inPane is null ? -1 : panes.FindIndex(p => ReferenceEquals(p, inPane) || p.IsVisualAncestorOf(inPane));
         var next = at < 0 ? (step > 0 ? 0 : panes.Count - 1) : (at + step + panes.Count) % panes.Count;
         // Tab, not Directional: a pane that is one Tab stop (rail, transcript) lands where Tab would.
-        return FirstFocusable(panes[next])?.Focus(NavigationMethod.Tab) == true;
+        return FirstFocusable(panes[next])?.Focus(InputModality.Method()) == true;
     }
 
     static Control? FirstFocusable(Control pane) => pane.GetSelfAndVisualDescendants().OfType<Control>()

@@ -46,7 +46,7 @@ public static class ChatTranscriptKeyboard {
         return null;
     }
 
-    internal static Control? FocusFirst(Control container) => FocusFirst(container, NavigationMethod.Directional);
+    internal static Control? FocusFirst(Control container) => FocusFirst(container, InputModality.Method(NavigationMethod.Directional));
 
     internal static Control? FocusFirst(Control container, NavigationMethod method) {
         foreach (var control in container.GetSelfAndVisualDescendants().OfType<Control>()) {
