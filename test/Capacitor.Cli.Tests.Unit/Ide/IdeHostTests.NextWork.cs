@@ -156,6 +156,22 @@ public partial class IdeHostTests {
     }
 
     [Test]
+    public async Task Prepare_next_work_listing_this_machines_repositories_across_an_account_switch_reads_again() {
+        using var host = new Host();
+        var reads = 0;
+        var listings = 0;
+        host.NextWork.Answer = preparation => { reads++; return preparation; };
+        host.OnListRepositories = () => {
+            if (++listings == 1) host.Sessions.IdentitySubject.OnNext(new(1, 2, true));
+        };
+        await host.InitializeAsync();
+
+        await PrepareNextWorkAsync(host);
+
+        await Assert.That(reads).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task Prepare_next_work_refuses_a_target_no_launch_claims_without_asking_the_server() {
         using var host = new Host();
         await host.InitializeAsync();

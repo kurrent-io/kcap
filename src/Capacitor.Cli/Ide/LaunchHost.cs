@@ -281,10 +281,8 @@ internal sealed class LaunchHost : IDisposable {
         int? account;
         lock (_lock) account = _account;
         var read = await _nextWork.PrepareLaunchAsync(targetKey, ct);
-        bool switched;
-        lock (_lock) switched = _account != account;
         // Next work is the viewer's own, so a read straddling an account switch answers for the previous account.
-        if (switched) return await PreparedAsync(targetKey, ct);
+        if (Switched(account)) return await PreparedAsync(targetKey, ct);
         if (read is not { Kind: NextWorkReadKind.Ready, Value: { } prepared })
             return new(read.Kind switch {
                 NextWorkReadKind.Unavailable => "unavailable",
@@ -301,7 +299,12 @@ internal sealed class LaunchHost : IDisposable {
             checkouts.Add(new(checkout.DaemonName, named, checkout.RepoPath, [.. checkout.Vendors ?? []]));
         }
         var localCheckout = prepared.Refusal == "no_matching_daemon" ? await LocalCheckoutAsync(prepared.Repo, ct) : null;
+        if (Switched(account)) return await PreparedAsync(targetKey, ct);
         return new(prepared.Refusal, prepared.Repo, [.. checkouts], prepared.Prompt, localCheckout);
+    }
+
+    bool Switched(int? account) {
+        lock (_lock) return _account != account;
     }
 
     async Task<string?> LocalCheckoutAsync(string? repository, CancellationToken ct) {
