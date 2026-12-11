@@ -461,6 +461,36 @@ public class RemoteAgentsServiceTests {
         await Assert.That(Volatile.Read(ref calls)).IsEqualTo(3);
     }
 
+    /// A failed read of the agent rows on a connected lane is read again on the listing's backoff (3 s, then 6 s), and
+    /// rows stop the retries: nothing else rereads them until the next push.
+    [Test]
+    public async Task A_failed_agents_fetch_retries_with_backoff() {
+        var time = new FakeTimeProvider();
+        var calls = 0;
+        var lane = new FakeServerLane();
+        using var svc = new RemoteAgentsService(lane, _ => Interlocked.Increment(ref calls) switch {
+            1 => Task.FromResult(new RemoteFetch(null)),
+            2 => throw new InvalidOperationException("read failed"),
+            _ => Task.FromResult(new RemoteFetch([Agent("a1")])),
+        }, TimeSpan.Zero, time: time);
+
+        lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Subject: "u1"));
+        await Assert.That(Volatile.Read(ref calls)).IsEqualTo(1);
+
+        time.Advance(TimeSpan.FromSeconds(3) - TimeSpan.FromTicks(1));
+        await Assert.That(Volatile.Read(ref calls)).IsEqualTo(1);
+        time.Advance(TimeSpan.FromTicks(1));
+        await Eventually(() => Volatile.Read(ref calls) == 2);
+
+        time.Advance(TimeSpan.FromSeconds(6) - TimeSpan.FromTicks(1));
+        await Assert.That(Volatile.Read(ref calls)).IsEqualTo(2);
+        time.Advance(TimeSpan.FromTicks(1));
+        await Eventually(() => svc.Agents.Count == 1);
+
+        time.Advance(TimeSpan.FromMinutes(5));
+        await Assert.That(Volatile.Read(ref calls)).IsEqualTo(3);
+    }
+
     [Test]
     public async Task A_reconnect_returns_the_listing_to_unanswered_until_it_answers() {
         var calls = 0;

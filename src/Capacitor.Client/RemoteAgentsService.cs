@@ -62,9 +62,9 @@ public sealed class RemoteAgentsService : IRemoteAgentsService, IDisposable {
     // The server already holds each agent's nudges to one per 3 s, but every live agent the viewer holds in full sends its
     // own, and each read is the whole list.
     static readonly TimeSpan ActivitySample = TimeSpan.FromSeconds(2);
-    // The listing and the accounts otherwise refresh only on a connect or a push, so one failed fetch
-    // on a healthy connection would leave account support unknown, or a remote target's accounts
-    // missing, until the next.
+    // The agent rows, the listing and the accounts otherwise refresh only on a connect or a push, so one
+    // failed fetch on a healthy connection would leave a row's status stale, account support unknown, or a
+    // remote target's accounts missing, until the next.
     static readonly TimeSpan[] RetryDelays = [
         TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(6), TimeSpan.FromSeconds(12), TimeSpan.FromSeconds(24),
         TimeSpan.FromSeconds(30),
@@ -102,6 +102,7 @@ public sealed class RemoteAgentsService : IRemoteAgentsService, IDisposable {
     int _accountsFetchSeq;
     bool _listingAnswered;
     readonly Dictionary<string, DaemonGate> _gates = new(StringComparer.Ordinal);
+    readonly RetryBackoff _agentsRetry;
     readonly RetryBackoff _listingRetry;
     readonly RetryBackoff _accountsRetry;
     readonly IServerLane _lane;
@@ -122,6 +123,7 @@ public sealed class RemoteAgentsService : IRemoteAgentsService, IDisposable {
         _postRename = postRename;
         _time = time ?? TimeProvider.System;
         _overlay = new(_time);
+        _agentsRetry = new(_time, RetryDelays);
         _listingRetry = new(_time, RetryDelays);
         _accountsRetry = new(_time, RetryDelays);
         var wait = debounce ?? TimeSpan.FromMilliseconds(250);
@@ -141,6 +143,7 @@ public sealed class RemoteAgentsService : IRemoteAgentsService, IDisposable {
         var laneStatus = lane.Status.Subscribe(s => {
             lock (_lock) {
                 _connected = s.State == ServerLaneState.Connected;
+                _agentsRetry.Reset();
                 _listingRetry.Reset();
                 _accountsRetry.Reset();
                 _gates.Clear();
@@ -210,6 +213,7 @@ public sealed class RemoteAgentsService : IRemoteAgentsService, IDisposable {
 
     async Task RefreshAgentsAsync(Func<CancellationToken, Task<RemoteFetch>> fetch) {
         lock (_lock) {
+            if (_disposed) return;
             if (_agentsBusy) { _agentsRerun = true; return; }
             _agentsBusy = true;
         }
@@ -241,7 +245,10 @@ public sealed class RemoteAgentsService : IRemoteAgentsService, IDisposable {
                     if (result?.Rows is { } rows)
                         _agents.EditDiff(_overlay.Resolve(rows, r => r.SessionId, r => r.Title, (r, title) => r with { Title = title }, seq),
                             EqualityComparer<AgentInstanceDto>.Default);
+                    // A refused credential is not retried: it parks the lane.
                     if (result is { Unauthorized: true }) notifyUnauthorized = true;
+                    else if (result?.Rows is not null) _agentsRetry.Reset();
+                    else if (!_agentsRerun) ScheduleRetry(_agentsRetry, () => RefreshAgentsAsync(fetch));
                     _current.OnNext(result?.Rows is not null);
                 }
                 rerun = _agentsRerun;
@@ -487,6 +494,7 @@ public sealed class RemoteAgentsService : IRemoteAgentsService, IDisposable {
         TaskCompletionSource? inFlight;
         lock (_lock) {
             _disposed = true;
+            _agentsRetry.Reset();
             _listingRetry.Reset();
             _accountsRetry.Reset();
             inFlight = _daemonsInFlight;
