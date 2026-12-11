@@ -514,7 +514,8 @@ public sealed class ClaudeHookCommand(
             await NotifySettledAsync(callId: null, subagentId);
 
         Task NotifySettledAsync(string? callId, string? subagent, string? name = null, JsonNode? input = null) {
-            var sentAt = clock.Time.GetUtcNow().ToUnixTimeMilliseconds();
+            // Claude runs PostToolUse in the background, so the next call's prompt can be raised before this one sends.
+            var sentAt = clock.StartedAt.ToUnixTimeMilliseconds();
 
             return hosted.IsHosted
                 ? DaemonBridgeRelay.NotifyToolSettledAsync(hosted, "claude", sessionId, cwd, callId, subagent, budget, name, input, sentAt)

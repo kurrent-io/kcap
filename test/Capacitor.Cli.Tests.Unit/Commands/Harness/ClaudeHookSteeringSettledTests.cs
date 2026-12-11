@@ -73,6 +73,22 @@ public class ClaudeHookSteeringSettledTests {
         await Assert.That(sent["agent_id"]).IsNull();
     }
 
+    /// <summary>The notice is stamped with when its hook started, so a prompt raised while the hook ran is left to the
+    /// call that raised it.</summary>
+    [Test]
+    public async Task A_finished_tool_is_stamped_with_when_its_hook_started() {
+        await using var daemon = FakeSteeringSocket.Replying(SocketPath, 200, "{}");
+        var time    = new FakeTimeProvider(new DateTimeOffset(2026, 12, 11, 10, 0, 0, TimeSpan.Zero));
+        var clock   = new HookClock(time);
+        var started = time.GetUtcNow().ToUnixTimeMilliseconds();
+        time.Advance(TimeSpan.FromMilliseconds(500));
+
+        await RunAsync(HostedAgent.Terminal, "PostToolUse", clock, extraFields: ""","tool_use_id":"toolu_01X" """);
+
+        var sent = JsonNode.Parse(daemon.Requests.Single().Body)!;
+        await Assert.That(sent["sent_at"]!.GetValue<long>()).IsEqualTo(started);
+    }
+
     /// <summary>A finished turn names no call, so it settles what the turn held, the session's own or one subagent's;
     /// a subagent's own Stop is not its parent's turn ending.</summary>
     [Test]
