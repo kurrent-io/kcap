@@ -111,6 +111,22 @@ public partial class IdeHostTests {
     }
 
     [Test]
+    public async Task A_checkout_whose_origin_changed_is_not_named_for_its_old_repository() {
+        using var dir = new TempDir();
+        using var host = new Host();
+        host.KnownRepositories = [dir.Path];
+        host.Origins[dir.Path] = "https://github.com/kurrent-io/app.git";
+        host.NextWork.Preparation = new(NextWorkReadKind.Ready, new NextWorkLaunchPreparationDto("no_matching_daemon", "kurrent-io/app", [], [], "Do the item"));
+        await host.InitializeAsync();
+        await PrepareNextWorkAsync(host);
+        host.Origins[dir.Path] = "https://github.com/kurrent-io/other.git";
+
+        var result = await PrepareNextWorkAsync(host);
+
+        await Assert.That(result["local_checkout"]).IsNull();
+    }
+
+    [Test]
     public async Task Prepare_next_work_names_no_local_checkout_when_the_server_found_one() {
         using var dir = new TempDir();
         using var host = new Host();
