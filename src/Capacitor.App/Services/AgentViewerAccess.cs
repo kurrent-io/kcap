@@ -52,10 +52,11 @@ public sealed record AgentViewerAccess(
     public bool WaitsAtTerminal(PendingPermissionRequest request) =>
         AtTerminal && (request.IsQuestion || !request.Answerable);
 
-    /// A question needs Answer questions; a permission needs Approve tool use. The rights are the server's, and bind
-    /// nothing this machine's own daemon holds.
+    /// A question needs Answer questions; a permission needs Approve tool use, and on a steered session the server takes
+    /// it from the owner alone. The rights are the server's, and bind nothing this machine's own daemon holds.
     public bool CanAnswer(PendingPermissionRequest request) => !WaitsAtTerminal(request)
-        && (request.Lane == PermissionLane.Local || (request.IsQuestion ? AnswerQuestions : ApproveToolUse));
+        && (request.Lane == PermissionLane.Local
+            || (request.IsQuestion ? AnswerQuestions : ApproveToolUse && (!AtTerminal || IsOwner || !HasRights)));
 
     /// Who a prompt the viewer cannot answer waits on; null when they can answer it.
     public string? WaitingOn(PendingPermissionRequest request) =>
