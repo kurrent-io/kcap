@@ -1,0 +1,33 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
+             xmlns:views="clr-namespace:Capacitor.App.Views"
+             x:Class="Capacitor.App.Views.SessionUsageChip"
+             x:DataType="vm:WorkContextViewModel"
+             VerticalAlignment="Center">
+    <!-- The pane shows usage while it is open; this stands in for it while the pane is hidden. -->
+    <Button x:Name="UsageChipButton" Classes="kcapGhost" Padding="8,5" MinHeight="28"
+            IsVisible="{Binding HasUsage}"
+            views:StructuredTooltip.Model="{Binding UsageTip}"
+            AutomationProperties.Name="{Binding UsageSummary, StringFormat='Usage: {0}'}">
+        <Button.Flyout>
+            <Flyout Placement="BottomEdgeAlignedRight" VerticalOffset="6" FlyoutPresenterClasses="kcapPanel">
+                <StackPanel Width="280" Margin="10,8" Spacing="12">
+                    <TextBlock Text="USAGE" FontSize="{StaticResource KcapFontSizeCaption}" FontWeight="Bold" LetterSpacing="0.8"
+                               Foreground="{StaticResource KcapFaintBrush}" AutomationProperties.HeadingLevel="2" />
+                    <views:SessionUsageView x:Name="FlyoutUsage" />
+                </StackPanel>
+            </Flyout>
+        </Button.Flyout>
+        <StackPanel Orientation="Horizontal" Spacing="7">
+            <views:UsageRing Width="16" Height="16" Thickness="2.5" VerticalAlignment="Center"
+                             IsVisible="{Binding HasContextGauge}"
+                             Value="{Binding ContextGauge.Fraction, FallbackValue={x:Null}}"
+                             TrackBrush="{StaticResource KcapTextBrush}" TrackOpacity="0.16"
+                             FillBrush="{Binding ContextGauge.Tone, Converter={x:Static views:UsageToneBrushConverter.Instance}, FallbackValue={x:Null}}" />
+            <TextBlock x:Name="UsageChipText" Text="{Binding UsageHeadline}" VerticalAlignment="Center"
+                       FontSize="{StaticResource KcapFontSizeSmall}" FontFeatures="+tnum"
+                       Foreground="{StaticResource KcapMutedBrush}" />
+        </StackPanel>
+    </Button>
+</UserControl>
