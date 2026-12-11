@@ -278,7 +278,7 @@ public class RemoteSessionViewSmokeTests {
                 Click(host, Named<Button>(host.View, "TerminalTabButton"));
                 await host.SettleUntilAsync(() => host.Vm.Terminal!.Phase == RemoteTerminalPhase.Connecting, "connecting");
 
-                var input = Named<TextBox>(host.View, "TitleInput");
+                var input = Named<SessionTitleEditor>(host.View, "RemoteTitle").FindControl<TextBox>("TitleInput")!;
                 if (editTitle) {
                     await host.Vm.TitleEditor.BeginEditCommand.Execute();
                     await host.SettleUntilAsync(() => input.IsFocused, "editing the title");
@@ -509,7 +509,7 @@ public class RemoteSessionViewSmokeTests {
             host.Settle();
             await Assert.That(ToolTip.GetIsOpen(button)).IsFalse();
         }
-    });
+    }, fixture => fixture.OfferResume(Machine), ResumableServerRow());
 
     /// <summary>Enter sends the resume as it sends a message in a live session; Shift+Enter stays a newline.</summary>
     [Test]

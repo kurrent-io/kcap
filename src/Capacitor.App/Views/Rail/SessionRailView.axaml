@@ -572,10 +572,17 @@
                                         </Button>
                                         <Border Height="1" Margin="8,4" Background="{StaticResource KcapBorderBrush}"
                                                 IsVisible="{Binding Web.IsVisible, FallbackValue=False}" />
-                                        <Button x:Name="RailHelpDocsButton" Classes="kcapGhost opens" Content="Documentation"
+                                        <!-- Items that open a browser carry the external-link icon. -->
+                                        <Button x:Name="RailHelpDocsButton" Classes="kcapGhost opens"
                                                 Command="{Binding OpenDocsCommand}" Click="OnHelpFlyoutItemClick"
+                                                AutomationProperties.Name="Documentation"
                                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                Padding="10,8" FontSize="13.5" />
+                                                Padding="10,8" FontSize="13.5">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <TextBlock Text="Documentation" VerticalAlignment="Center" />
+                                                <views:AppIcon Kind="ExternalLink" Size="14" />
+                                            </StackPanel>
+                                        </Button>
                                         <Button x:Name="RailHelpBugButton" Classes="kcapGhost" Content="Report a bug…"
                                                 Command="{Binding OpenFeedbackCommand}" CommandParameter="{x:Static cmd:FeedbackCategory.Bug}"
                                                 Click="OnHelpFlyoutItemClick"

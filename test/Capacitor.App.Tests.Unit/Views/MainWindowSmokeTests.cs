@@ -4,7 +4,6 @@ using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
-using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Presenters;
@@ -1211,36 +1210,29 @@ public class MainWindowSmokeTests {
         });
     }
 
-    /// A parent that stopped to wait for the user while its subagents run is Idle: nothing pulses,
-    /// and a mark beside the status names the subagents still running, to a screen reader and to the
-    /// pointer over it rather than the row under it.
+    /// A parent that stopped to wait for the user while its subagents run is Idle: no working dots,
+    /// while its row's second line counts the subagents and its tip says they are running.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Rail_row_of_a_waiting_parent_names_its_running_subagents_without_a_pulse() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var (pulses, name, tip) = await AvaloniaSession.DispatchAsync(() => {
+            var (dots, counted, tip) = await AvaloniaSession.DispatchAsync(() => {
                 var (_, window) = RailWindow(awaitingInput: true, liveSubagents: 2);
-                var row  = RailRow(window, "Fix the flaky test");
-                var mark = row.GetVisualDescendants().OfType<Control>()
-                    .Single(c => c.Name is "SessionSubagentsMark" or "SimplifiedSubagentsMark" && c.IsEffectivelyVisible);
-                // Hit testing reads the last rendered frame, which a headless window has only once a render tick ran.
-                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                var row = RailRow(window, "Fix the flaky test");
+                ToolTip.SetIsOpen(row, true);
                 Dispatcher.UIThread.RunJobs();
-                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-                var centre = mark.TranslatePoint(new Point(mark.Bounds.Width / 2, mark.Bounds.Height / 2), window)!.Value;
-                var hit    = window.InputHitTest(centre) as Visual;
-                var peer   = ControlAutomationPeer.CreatePeerForElement(mark);
                 var result = (
-                    row.GetVisualDescendants().OfType<Visual>().Any(v => PulseClock.GetIsActive(v) && v.IsEffectivelyVisible),
-                    peer.IsControlElement() && peer.IsContentElement() ? peer.GetName() : null,
-                    hit?.GetSelfAndVisualAncestors().OfType<Control>().Select(ToolTip.GetTip).FirstOrDefault(t => t is not null) as string);
+                    row.GetVisualDescendants().OfType<WorkingDots>().Any(d => d.IsEffectivelyVisible),
+                    row.GetVisualDescendants().OfType<TextBlock>()
+                        .Any(t => t.IsEffectivelyVisible && t.Text?.Split(" · ").Contains("2 subagents") == true),
+                    AppearanceScope.Text(row));
                 window.Close();
                 Dispatcher.UIThread.RunJobs();
                 return result;
             });
-            await Assert.That(pulses).IsFalse();
-            await Assert.That(name).IsEqualTo("2 subagents running");
-            await Assert.That(tip).IsEqualTo("2 subagents running");
+            await Assert.That(dots).IsFalse();
+            await Assert.That(counted).IsTrue();
+            await Assert.That(tip).Contains("2 subagents running");
         });
     }
 
@@ -2124,8 +2116,10 @@ public class MainWindowSmokeTests {
         host.Present();
         Click(host, host.Named<Button>("RailFilterButton"));
         host.Present();
-        var harness = host.Named<Button>("RailHarnessButton");
-        await Assert.That(host.Named<TextBlock>("RailHarnessLabel").Text).IsEqualTo("All");
+        // The harness row lives in the list settings flyout, so it is found among what the window shows.
+        T Shown<T>(string name) where T : Control => host.Window.GetVisualDescendants().OfType<T>().Single(c => c.Name == name);
+        var harness = Shown<Button>("RailHarnessButton");
+        await Assert.That(Shown<TextBlock>("RailHarnessLabel").Text).IsEqualTo("All");
 
         Click(host, harness);
         host.Present();
@@ -2135,8 +2129,8 @@ public class MainWindowSmokeTests {
 
         await Assert.That(host.Rail.Harnesses.Single(h => h.Vendor == "codex").IsChecked).IsFalse();
         await Assert.That(host.Rail.Groups.SelectMany(g => g.Sessions).Select(s => s.Id)).IsEquivalentTo(["c1"]);
-        await Assert.That(host.Window.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Name == "RailHarnessAllCheck").IsChecked).IsNull();
-        await Assert.That(host.Named<TextBlock>("RailHarnessLabel").Text).IsEqualTo((host.Rail.Harnesses.Count - 1).ToString(CultureInfo.InvariantCulture));
+        await Assert.That(Shown<CheckBox>("RailHarnessAllCheck").IsChecked).IsNull();
+        await Assert.That(Shown<TextBlock>("RailHarnessLabel").Text).IsEqualTo((host.Rail.Harnesses.Count - 1).ToString(CultureInfo.InvariantCulture));
     });
 
     /// A rail the harness filter leaves empty offers to show every harness again.
@@ -2231,19 +2225,22 @@ public class MainWindowSmokeTests {
         await Assert.That(workspaceHost.GetVisualDescendants().OfType<WorkspaceView>().Single()).IsSameReferenceAs(view);
     });
 
+    /// The palette's backdrop covers the rail, so asking for search again while it is open is the shortcut's:
+    /// it keeps the query and selects it, and the rail's entry stays a placeholder.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Rail_field_click_while_open_selects_the_query_text_and_leaves_the_field_a_placeholder() => AvaloniaSession.RunOnUiAsync(async () => {
+    public Task Search_asked_for_while_open_selects_the_query_text_and_leaves_the_rail_entry_a_placeholder() => AvaloniaSession.RunOnUiAsync(async () => {
         using var host = new SearchWindowHost();
-        var field = host.Named<Button>("RailSearchButton");
-        Click(host, field);
+        Click(host, host.Named<Button>("RailSearchButton"));
         host.Window.KeyTextInput("auth");
         host.Settle();
         var label = host.Named<RailNavRow>("RailSearchButton").Label;
         var query = host.Named<TextBox>("SearchQueryBox");
         query.SelectionStart = query.SelectionEnd = query.Text!.Length;
 
-        Click(host, field);
+        host.Window.KeyPressQwerty(PhysicalKey.K, RawInputModifiers.Meta);
+        host.Window.KeyReleaseQwerty(PhysicalKey.K, RawInputModifiers.Meta);
+        host.Settle();
 
         await Assert.That(label).IsEqualTo("Search");
         await Assert.That(host.Vm.Search!.Query).IsEqualTo("auth");

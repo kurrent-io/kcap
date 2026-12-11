@@ -222,6 +222,7 @@ public class AgentOrchestratorHandoffLaunchTests {
         await f.Orch.HandleLaunchAgentForTest(Launch(f.Repo.Path, Start(sha, "CreateBranch")));
         await Assert.That(f.Factory.LastContext!.Worktree.OwnsBranch).IsTrue();
         await f.Orch.HandleStopAgentForTest(AgentId);
+        for (var i = 0; i < 100 && f.Worktrees().Length > 0; i++) await Task.Delay(20);
 
         await Assert.That(f.Worktrees()).IsEmpty();
         await Assert.That(f.Repo.RevParse("refs/heads/feature")).IsEqualTo(sha);

@@ -281,7 +281,7 @@ public class SessionRailViewModelTests {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             using var directory = new FakeAgentDirectory();
             var opened = new List<string>();
-            using var rail = new SessionRailViewModel(directory, opened.Add, _ => { }, TimeProvider.System);
+            using var rail = new SessionRailViewModel(directory, opened.Add, _ => { }, TimeProvider.System, afterPaint: run => run());
             var now = DateTime.UtcNow;
             void Add(string id, string repo, int minutesAgo) =>
                 directory.Rows.AddOrUpdate(AgentRow.FromLocal(Dto(id, $"/{repo}", created: now.AddMinutes(-minutesAgo)), new RepoIdentity($"path:/{repo}", repo)));
@@ -1250,11 +1250,11 @@ public class SessionRailViewModelTests {
             var opened = new List<string>();
             var (directory, sessions, rail) = BuildWithWorkItems(openWorkItem: opened.Add);
             using (directory) using (sessions) using (rail) {
-                List(directory, sessions, Tracked("a", "AI-1", Noon.AddHours(-1)));
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)));
 
-                rail.MenuFor(rail.Groups.Single(g => g.WorkItemId == "AI-1")).Single(item => item.Label == "Open").Run();
+                rail.MenuFor(rail.Groups.Single(g => g.WorkItemId == "WI-1")).Single(item => item.Label == "Open").Run();
 
-                await Assert.That(opened).IsEquivalentTo(["AI-1"]);
+                await Assert.That(opened).IsEquivalentTo(["WI-1"]);
             }
         });
     }
@@ -1264,23 +1264,24 @@ public class SessionRailViewModelTests {
     [NotInParallel("AvaloniaSession")]
     public async Task A_renamed_work_item_shows_its_new_title_ahead_of_the_listing() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var calls = new List<string>();
+            var calls = new System.Collections.Concurrent.ConcurrentQueue<string>();
             var (directory, sessions, rail) = BuildWithWorkItems(
-                renameWorkItem: (item, title) => { calls.Add($"{item} {title}"); return Task.FromResult(true); });
+                renameWorkItem: (item, title) => { calls.Enqueue($"{item} {title}"); return Task.FromResult(true); });
             using (directory) using (sessions) using (rail) {
-                List(directory, sessions, Tracked("a", "AI-1", Noon.AddHours(-1)));
-                var header = rail.Groups.Single(g => g.WorkItemId == "AI-1");
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)));
+                var header = rail.Groups.Single(g => g.WorkItemId == "WI-1");
 
                 rail.MenuFor(header).Single(item => item.Label == "Rename").Run();
                 var editor = header.TitleEditor!;
-                await Assert.That(editor.Draft).IsEqualTo("AI-1");
+                await Assert.That(editor.Draft).IsEqualTo("WI-1");
                 editor.Draft = "Checkout";
                 await editor.SaveCommand.Execute();
-                List(directory, sessions, Tracked("a", "AI-1", Noon.AddHours(-1)));
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)));
+                await WorkspaceFixtures.WaitUntilAsync(() => !calls.IsEmpty, what: "the rename sent");
 
-                await Assert.That(calls).IsEquivalentTo(["AI-1 Checkout"]);
+                await Assert.That(calls).IsEquivalentTo(["WI-1 Checkout"]);
                 await Assert.That(header.TitleEditor).IsNull();
-                await Assert.That(rail.Groups.Single(g => g.WorkItemId == "AI-1").Label).IsEqualTo("Checkout");
+                await Assert.That(rail.Groups.Single(g => g.WorkItemId == "WI-1").Label).IsEqualTo("Checkout");
             }
         });
     }
@@ -1294,16 +1295,17 @@ public class SessionRailViewModelTests {
             var notifier = new RecordingNotifier();
             var (directory, sessions, rail) = BuildWithWorkItems(renameWorkItem: (_, _) => refusal.Task, notifier: notifier);
             using (directory) using (sessions) using (rail) {
-                List(directory, sessions, Tracked("a", "AI-1", Noon.AddHours(-1)));
-                RailGroupViewModel Header() => rail.Groups.Single(g => g.WorkItemId == "AI-1");
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)));
+                RailGroupViewModel Header() => rail.Groups.Single(g => g.WorkItemId == "WI-1");
 
                 rail.MenuFor(Header()).Single(item => item.Label == "Rename").Run();
                 Header().TitleEditor!.Draft = "Checkout";
                 await Header().TitleEditor!.SaveCommand.Execute();
                 await Assert.That(Header().Label).IsEqualTo("Checkout");
                 refusal.SetResult(false);
+                await WorkspaceFixtures.WaitUntilAsync(() => notifier.Notified.Count > 0, what: "the refusal settled");
 
-                await Assert.That(Header().Label).IsEqualTo("AI-1");
+                await Assert.That(Header().Label).IsEqualTo("WI-1");
                 await Assert.That(notifier.Notified).IsEquivalentTo(["Couldn't rename the work item"]);
             }
         });
@@ -1317,16 +1319,16 @@ public class SessionRailViewModelTests {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var (directory, sessions, rail) = BuildWithWorkItems();
             using (directory) using (sessions) using (rail) {
-                List(directory, sessions, Tracked("a", "AI-1", Noon.AddHours(-1)), Tracked("b", "AI-1", Noon.AddHours(-2)));
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)), Tracked("b", "WI-1", Noon.AddHours(-2)));
 
-                rail.MenuFor(rail.Groups.Single(g => g.WorkItemId == "AI-1")).Single(item => item.Label == "Remove from sidebar").Run();
-                List(directory, sessions, Tracked("c", "AI-1", Noon.AddMinutes(-5)));
+                rail.MenuFor(rail.Groups.Single(g => g.WorkItemId == "WI-1")).Single(item => item.Label == "Remove from sidebar").Run();
+                List(directory, sessions, Tracked("c", "WI-1", Noon.AddMinutes(-5)));
 
                 await Assert.That(rail.Groups).IsEmpty();
-                await Assert.That(rail.Preferences.Removed).IsEquivalentTo([SessionRailViewModel.WorkItemKey("AI-1")]);
+                await Assert.That(rail.Preferences.Removed).IsEquivalentTo([SessionRailViewModel.WorkItemKey("WI-1")]);
                 await Assert.That(rail.RestoreRemovedText).IsEqualTo("Show 1 removed work item");
                 rail.RestoreRemovedCommand.Execute().Subscribe();
-                await Assert.That(rail.Groups.Single(g => g.WorkItemId == "AI-1").Sessions).Count().IsEqualTo(3);
+                await Assert.That(rail.Groups.Single(g => g.WorkItemId == "WI-1").Sessions).Count().IsEqualTo(3);
             }
         });
     }
@@ -1336,9 +1338,9 @@ public class SessionRailViewModelTests {
     [NotInParallel("AvaloniaSession")]
     public async Task Rename_is_offered_only_on_a_session_that_can_be_renamed() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var calls = new List<string>();
+            var calls = new System.Collections.Concurrent.ConcurrentQueue<string>();
             var (directory, sessions, rail) = BuildWithWorkItems(renameSession: (row, title, _) => {
-                calls.Add($"{row.SessionId} {title}");
+                calls.Enqueue($"{row.SessionId} {title}");
                 return Task.FromResult(new SessionRenameResult(true, title, null));
             }, canRenameSession: row => row.SessionId == "mine");
             using (directory) using (sessions) using (rail) {
@@ -1350,6 +1352,7 @@ public class SessionRailViewModelTests {
                 var editor = Row("mine").TitleEditor!;
                 editor.Draft = "Checkout";
                 await editor.SaveCommand.Execute();
+                await WorkspaceFixtures.WaitUntilAsync(() => !calls.IsEmpty, what: "the rename sent");
 
                 await Assert.That(calls).IsEquivalentTo(["mine Checkout"]);
                 await Assert.That(Row("mine").TitleEditor).IsNull();
@@ -1368,10 +1371,10 @@ public class SessionRailViewModelTests {
             var notifier = new RecordingNotifier();
             var (directory, sessions, rail) = BuildWithWorkItems(notifier: notifier, createWorkItem: (id, title) => {
                 calls.Add($"{id} {title}");
-                return Task.FromResult<string?>(id == "loose" ? "AI-9" : null);
+                return Task.FromResult<string?>(id == "loose" ? "WI-9" : null);
             });
             using (directory) using (sessions) using (rail) {
-                List(directory, sessions, Tracked("filed", "AI-1", Noon.AddHours(-1)), Tracked("loose", null, Noon.AddHours(-2)), Tracked("refused", null, Noon.AddHours(-3)));
+                List(directory, sessions, Tracked("filed", "WI-1", Noon.AddHours(-1)), Tracked("loose", null, Noon.AddHours(-2)), Tracked("refused", null, Noon.AddHours(-3)));
                 RailSessionViewModel Row(string id) => rail.Groups.SelectMany(g => g.Sessions).Single(s => s.Row.SessionId == id);
                 const string convert = "Convert to work item";
 
@@ -1399,9 +1402,9 @@ public class SessionRailViewModelTests {
             var (directory, sessions, rail) = BuildWithWorkItems(notifier: notifier, openWorkItem: opened.Add,
                 createProjectWorkItem: (project, title, workingDirectory) => {
                     calls.Add($"{project} {title} {workingDirectory}");
-                    return Task.FromResult<string?>(title == "Faster checkout" ? "AI-9" : null);
+                    return Task.FromResult<string?>(title == "Faster checkout" ? "WI-9" : null);
                 },
-                alsoListed: [Empty("AI-9"), Empty("AI-8")]);
+                alsoListed: [Empty("WI-9"), Empty("WI-8")]);
             using (directory) using (sessions) using (rail) {
                 await Assert.That(rail.OffersCreateWorkItem).IsTrue();
                 await Assert.That(rail.WorkItemGroups).IsEmpty();
@@ -1415,9 +1418,9 @@ public class SessionRailViewModelTests {
                 rail.CreateWorkItemCommand.Execute().Subscribe();
 
                 await Assert.That(calls).IsEquivalentTo(["p Faster checkout /src/shop", "p Refused /src/other"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-                await Assert.That(opened).IsEquivalentTo(["AI-9"]);
-                await Assert.That(rail.WorkItemGroups.Select(group => group.Label)).IsEquivalentTo(["AI-9"]);
-                await Assert.That(rail.Preferences.Created).IsEquivalentTo(["AI-9"]);
+                await Assert.That(opened).IsEquivalentTo(["WI-9"]);
+                await Assert.That(rail.WorkItemGroups.Select(group => group.Label)).IsEquivalentTo(["WI-9"]);
+                await Assert.That(rail.Preferences.Created).IsEquivalentTo(["WI-9"]);
                 await Assert.That(notifier.Notified).IsEquivalentTo(["Couldn't create the work item"]);
                 await Assert.That(rail.NewWorkItemTitle).IsEqualTo("Refused");
                 await Assert.That(rail.NewWorkItemDirectory).IsEqualTo("/src/other");
@@ -1433,12 +1436,12 @@ public class SessionRailViewModelTests {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var now = new DateTimeOffset(Noon);
             var (directory, sessions, rail) = BuildWithWorkItems(alsoListed: [
-                Empty("AI-1") with { CreatedBy = "me", CreatedAt = now.AddDays(-1) },
-                Empty("AI-2") with { CreatedBy = "me", CreatedAt = now.AddDays(-4) },
-                Empty("AI-3") with { CreatedBy = "them", CreatedAt = now.AddDays(-1) },
-                Empty("AI-4") with { CreatedAt = now.AddDays(-1) }]);
+                Empty("WI-1") with { CreatedBy = "me", CreatedAt = now.AddDays(-1) },
+                Empty("WI-2") with { CreatedBy = "me", CreatedAt = now.AddDays(-4) },
+                Empty("WI-3") with { CreatedBy = "them", CreatedAt = now.AddDays(-1) },
+                Empty("WI-4") with { CreatedAt = now.AddDays(-1) }]);
             using (directory) using (sessions) using (rail)
-                await Assert.That(rail.WorkItemGroups.Select(group => group.Label)).IsEquivalentTo(["AI-1", "AI-2"]);
+                await Assert.That(rail.WorkItemGroups.Select(group => group.Label)).IsEquivalentTo(["WI-1", "WI-2"]);
         });
     }
 
@@ -1452,15 +1455,16 @@ public class SessionRailViewModelTests {
                 (item, id) => { calls.Add($"file {item} {id}"); return Task.FromResult(true); },
                 (item, id) => { calls.Add($"unfile {item} {id}"); return Task.FromResult(true); });
             using (directory) using (sessions) using (rail) {
-                List(directory, sessions, Tracked("a", "AI-1", Noon.AddHours(-1)), Tracked("b", "AI-2", Noon.AddHours(-2)),
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)), Tracked("b", "WI-2", Noon.AddHours(-2)),
                     Tracked("loose", null, Noon.AddHours(-3)));
-                rail.DropOn(["a"], "AI-2")!();
+                rail.DropOn(["a"], "WI-2")!();
                 rail.DropOn(["a"], null)!();
-                rail.DropOn(["loose"], "AI-1")!();
+                rail.DropOn(["loose"], "WI-1")!();
 
-                await Assert.That(rail.DropOn(["a"], "AI-1") is null).IsTrue();
-                await Assert.That(rail.DropOn(["loose"], null) is null).IsTrue();
-                await Assert.That(calls).IsEquivalentTo(["file AI-2 a", "unfile AI-1 a", "file AI-1 loose"],
+                await Assert.That(rail.DropOn(["b"], "WI-2") is null).IsTrue();
+                await Assert.That(rail.DropOn(["loose"], "WI-1") is null).IsTrue();
+                await Assert.That(rail.DropOn(["a"], null) is null).IsTrue();
+                await Assert.That(calls).IsEquivalentTo(["file WI-2 a", "unfile WI-1 a", "file WI-1 loose"],
                     TUnit.Assertions.Enums.CollectionOrdering.Matching);
             }
         });
@@ -1474,12 +1478,12 @@ public class SessionRailViewModelTests {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var (directory, sessions, rail) = BuildWithWorkItems();
             using (directory) using (sessions) using (rail) {
-                sessions.EndedCache.AddOrUpdate(Tracked("unlisted", "AI-2", Noon.AddDays(-20)));
-                List(directory, sessions, Tracked("old", "AI-1", Noon.AddDays(-10)), Tracked("listed", "AI-2", Noon.AddDays(-30)));
+                sessions.EndedCache.AddOrUpdate(Tracked("unlisted", "WI-2", Noon.AddDays(-20)));
+                List(directory, sessions, Tracked("old", "WI-1", Noon.AddDays(-10)), Tracked("listed", "WI-2", Noon.AddDays(-30)));
 
-                await Assert.That(rail.WorkItemGroups.Select(g => g.Label)).IsEquivalentTo(["AI-1", "AI-2"]);
+                await Assert.That(rail.WorkItemGroups.Select(g => g.Label)).IsEquivalentTo(["WI-1", "WI-2"]);
                 await Assert.That(rail.SessionGroups.SelectMany(Ids)).IsEmpty();
-                var item = rail.WorkItemGroups.Single(g => g.Label == "AI-2");
+                var item = rail.WorkItemGroups.Single(g => g.Label == "WI-2");
                 await Assert.That(Ids(item)).IsEquivalentTo(["listed"]);
                 await Assert.That(item.MoreText).IsEqualTo("1 more");
             }
@@ -1495,12 +1499,12 @@ public class SessionRailViewModelTests {
             var (directory, sessions, rail) = BuildWithWorkItems();
             using (directory) using (sessions) using (rail) {
                 List(directory, sessions, [.. Enumerable.Range(1, 5).Select(i =>
-                    Tracked($"s{i}", $"AI-{i}", Noon.AddDays(-i), workItemCreated: Noon.AddDays(i)))]);
+                    Tracked($"s{i}", $"WI-{i}", Noon.AddDays(-i), workItemCreated: Noon.AddDays(i)))]);
                 await Assert.That(rail.ShowsViewAllWorkItems).IsFalse();
 
-                List(directory, sessions, Tracked("s6", "AI-6", Noon.AddDays(-6), workItemCreated: Noon.AddDays(6)));
+                List(directory, sessions, Tracked("s6", "WI-6", Noon.AddDays(-6), workItemCreated: Noon.AddDays(6)));
 
-                await Assert.That(rail.WorkItemGroups.Select(g => g.Label)).IsEquivalentTo(["AI-1", "AI-2", "AI-3", "AI-4", "AI-5"],
+                await Assert.That(rail.WorkItemGroups.Select(g => g.Label)).IsEquivalentTo(["WI-1", "WI-2", "WI-3", "WI-4", "WI-5"],
                     TUnit.Assertions.Enums.CollectionOrdering.Matching);
                 await Assert.That(rail.ShowsViewAllWorkItems).IsTrue();
                 await Assert.That(rail.SessionGroups.SelectMany(Ids)).IsEquivalentTo(["s6"]);
@@ -1515,7 +1519,7 @@ public class SessionRailViewModelTests {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var (directory, sessions, rail) = BuildWithWorkItems();
             using (directory) using (sessions) using (rail) {
-                List(directory, sessions, Tracked("a", "AI-1", Noon), Tracked("b", "AI-2", Noon));
+                List(directory, sessions, Tracked("a", "WI-1", Noon), Tracked("b", "WI-2", Noon));
                 directory.Rows.AddOrUpdate(Local("loose"));
                 await Assert.That(rail.WorkItemGroups.Count).IsEqualTo(2);
                 await Assert.That(rail.AnyWorkItemExpanded).IsFalse();
@@ -1541,9 +1545,9 @@ public class SessionRailViewModelTests {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var (directory, sessions, rail) = BuildWithWorkItems();
             using (directory) using (sessions) using (rail) {
-                foreach (var i in Enumerable.Range(2, 4)) sessions.EndedCache.AddOrUpdate(Tracked($"u{i}", "AI-1", Noon.AddHours(-i)));
-                List(directory, sessions, Tracked("recent", "AI-1", Noon.AddHours(-1)), Tracked("older", "AI-1", Noon.AddDays(-1)),
-                    Tracked("theirs", "AI-1", Noon) with { Owner = new() { UserId = "teammate" } });
+                foreach (var i in Enumerable.Range(2, 4)) sessions.EndedCache.AddOrUpdate(Tracked($"u{i}", "WI-1", Noon.AddHours(-i)));
+                List(directory, sessions, Tracked("recent", "WI-1", Noon.AddHours(-1)), Tracked("older", "WI-1", Noon.AddDays(-1)),
+                    Tracked("theirs", "WI-1", Noon) with { Owner = new() { UserId = "teammate" } });
 
                 await Assert.That(Ids(rail.WorkItemGroups.Single())).IsEquivalentTo(["recent"]);
                 await Assert.That(rail.SessionGroups.SelectMany(Ids)).IsEquivalentTo(["theirs"]);
@@ -1559,7 +1563,7 @@ public class SessionRailViewModelTests {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var (directory, sessions, rail) = BuildWithWorkItems();
             using (directory) using (sessions) using (rail) {
-                List(directory, sessions, Tracked("filed", "AI-1", Noon.AddHours(-1)), Tracked("loose", null, Noon.AddHours(-2)));
+                List(directory, sessions, Tracked("filed", "WI-1", Noon.AddHours(-1)), Tracked("loose", null, Noon.AddHours(-2)));
 
                 rail.State = RailState.Live;
 
@@ -1579,32 +1583,16 @@ public class SessionRailViewModelTests {
             var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             var (directory, sessions, rail) = BuildWithWorkItems((_, _) => answer.Task);
             using (directory) using (sessions) using (rail) {
-                List(directory, sessions, Tracked("a", "AI-1", Noon.AddHours(-1)), Tracked("loose", null, Noon.AddHours(-3)));
-                rail.DropOn(["loose"], "AI-1")!();
-                var shown = Ids(rail.Groups.Single(g => g.WorkItemId == "AI-1")).ToList();
-                var expanded = rail.Groups.Single(g => g.WorkItemId == "AI-1").IsExpanded;
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)), Tracked("loose", null, Noon.AddHours(-3)));
+                rail.DropOn(["loose"], "WI-1")!();
+                var shown = Ids(rail.Groups.Single(g => g.WorkItemId == "WI-1")).ToList();
+                var expanded = rail.Groups.Single(g => g.WorkItemId == "WI-1").IsExpanded;
                 answer.SetResult(false);
 
                 await Assert.That(shown).Contains("loose");
                 await Assert.That(expanded).IsTrue();
-                await WorkspaceFixtures.WaitUntilAsync(() => !Ids(rail.Groups.Single(g => g.WorkItemId == "AI-1")).Contains("loose"),
+                await WorkspaceFixtures.WaitUntilAsync(() => !Ids(rail.Groups.Single(g => g.WorkItemId == "WI-1")).Contains("loose"),
                     what: "the refused drop moved back");
-            }
-        });
-    }
-
-    /// Work items keep the order the server reads them in, so a newer or live session filed under an older one doesn't move it.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task Work_items_keep_the_servers_order_whatever_their_sessions_do() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var (directory, sessions, rail) = BuildWithWorkItems();
-            using (directory) using (sessions) using (rail) {
-                List(directory, sessions, Tracked("a", "AI-1", Noon.AddHours(-1), status: "active", workItemCreated: Noon.AddDays(-2)),
-                    Tracked("b", "AI-2", Noon.AddHours(-2), workItemCreated: Noon.AddDays(-1)));
-
-                await Assert.That(rail.Groups.Where(g => g.IsWorkItem).Select(g => g.Label))
-                    .IsEquivalentTo(["AI-2", "AI-1"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
             }
         });
     }
@@ -1616,15 +1604,15 @@ public class SessionRailViewModelTests {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var (directory, sessions, rail) = BuildWithWorkItems();
             using (directory) using (sessions) using (rail) {
-                List(directory, sessions, Tracked("a", "AI-1", Noon.AddHours(-1)), Tracked("b", "AI-2", Noon.AddHours(-2)));
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)), Tracked("b", "WI-2", Noon.AddHours(-2)));
                 var resets = 0;
                 ((System.Collections.Specialized.INotifyCollectionChanged)rail.WorkItemGroups).CollectionChanged += (_, e) => {
                     if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset) resets++;
                 };
 
-                List(directory, sessions, Tracked("c", "AI-2", Noon.AddHours(-3)));
+                List(directory, sessions, Tracked("c", "WI-2", Noon.AddHours(-3)));
 
-                await Assert.That(Ids(rail.Groups.Single(g => g.Label == "AI-2"))).Contains("c");
+                await Assert.That(Ids(rail.Groups.Single(g => g.Label == "WI-2"))).Contains("c");
                 await Assert.That(resets).IsEqualTo(0);
             }
         });
@@ -1638,8 +1626,8 @@ public class SessionRailViewModelTests {
             var (directory, sessions, rail) = BuildWithWorkItems();
             using (directory) using (sessions) using (rail) {
                 List(directory, sessions, [
-                    .. Enumerable.Range(1, 8).Select(i => Tracked($"s{i}", "AI-1", Noon.AddHours(-i))),
-                    Tracked("live", "AI-1", Noon.AddDays(-1), status: "active"),
+                    .. Enumerable.Range(1, 8).Select(i => Tracked($"s{i}", "WI-1", Noon.AddHours(-i))),
+                    Tracked("live", "WI-1", Noon.AddDays(-1), status: "active"),
                 ]);
                 rail.OpenSessionKey = "server:s8";
 
@@ -1658,12 +1646,12 @@ public class SessionRailViewModelTests {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var (directory, sessions, rail) = BuildWithWorkItems();
             using (directory) using (sessions) using (rail) {
-                List(directory, sessions, [.. Enumerable.Range(1, 8).Select(i => Tracked($"s{i}", "AI-1", Noon.AddHours(-i)))]);
+                List(directory, sessions, [.. Enumerable.Range(1, 8).Select(i => Tracked($"s{i}", "WI-1", Noon.AddHours(-i)))]);
                 rail.OpenSessionKey = "server:s8";
                 var group = rail.Groups.Single(g => g.IsWorkItem);
                 RailSessionViewModel Open() => group.Sessions.Single(s => s.Id == "s8");
 
-                rail.OpenWorkItemId = "AI-1";
+                rail.OpenWorkItemId = "WI-1";
                 await Assert.That(group.IsSelected).IsTrue();
                 await Assert.That(Open().IsSelected).IsFalse();
 

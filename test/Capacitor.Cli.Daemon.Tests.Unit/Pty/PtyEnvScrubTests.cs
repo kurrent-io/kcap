@@ -36,7 +36,8 @@ public class PtyEnvScrubTests {
             "KCAP_DAEMON_URL",
             "KCAP_SESSION_KIND",
             "KCAP_FLOW_ROLE",
-            "KCAP_DAEMON_AGENT_ID"
+            "KCAP_DAEMON_AGENT_ID",
+            "KCAP_PROJECT_ID"
         }, CollectionOrdering.Matching);
     }
 

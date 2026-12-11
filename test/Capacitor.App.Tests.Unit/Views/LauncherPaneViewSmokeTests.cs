@@ -1039,9 +1039,8 @@ public class LauncherPaneViewSmokeTests {
 
             var (menu, _) = await OpenMenuAsync(window, view, "RepositoryChip");
             var host = (Control)menu.Content!;
-            var scroller = host.GetVisualDescendants().OfType<ScrollViewer>().First();
             await Assert.That(host.Bounds.Height).IsLessThanOrEqualTo(490.5);
-            await Assert.That(scroller.Extent.Height).IsGreaterThan(scroller.Viewport.Height);
+            await Assert.That(host.GetVisualDescendants().OfType<ScrollViewer>().Any(s => s.Extent.Height > s.Viewport.Height)).IsTrue();
 
             window.Height = 400;
             Settle(window);
@@ -1573,7 +1572,7 @@ public class LauncherPaneViewSmokeTests {
             await Assert.That(Find<TextBlock>(window, "StartErrorText")!.Text)
                 .IsEqualTo("work is not available on this machine. Use the default account or pick another.");
             await Assert.That(useDefault.IsVisible).IsTrue();
-            await Assert.That(chip.Text).IsEqualTo("Claude Code (Default, work) — unavailable");
+            await Assert.That(chip.Text).IsEqualTo("Claude Code (Default, work — unavailable)");
             var starts = rig.Launch.StartCount;
 
             Click(window, useDefault);

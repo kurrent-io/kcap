@@ -763,8 +763,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
                     models: models, marked: _marked, wakeUps: wakeUpMap, selectedWorkItem: _selectedWorkItemChanges, openSessionKey: _openSessionKeyChanges);
             }, (group, item) => group.UpdateWorkItem(item))
             .DisposeMany()
-            // A work item whose sessions sit outside the project's repositories has none for the rail to list.
-            .FilterOnObservable(group => group.HasSessions)
+            .FilterOnObservable(group => group.IsListed)
             .SortAndBind(_workItemGroupsSource, _workItemComparer)
             .Subscribe()
             .DisposeWith(_disposables);
@@ -1217,9 +1216,10 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     Func<AgentRow, bool> StateFilter() {
         var all = BaseFilter();
         var state = _state;
+        var selected = _openSessionKey;
         IReadOnlySet<string>? shown = _hiddenHarnesses.Count == 0 ? null
             : Harnesses.Where(IsShown).Select(h => h.Vendor).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-        return row => all(row) && Admits(state, shown, row, null);
+        return row => all(row) && Admits(state, shown, row, selected);
     }
 
     /// The listed copy of a remembered project, or all projects once a read no longer lists it.

@@ -287,7 +287,7 @@ public partial class HomeViewModelTests {
                     window.Show();
                     Avalonia.Threading.Dispatcher.UIThread.RunJobs();
                     window.UpdateLayout();
-                    var button = view.FindControl<Button>("RequestRepositoryAccessButton")!;
+                    var button = view.FindControl<Capacitor.App.Views.LaunchComposerView>("Composer")!.FindControl<Button>("RequestRepositoryAccessButton")!;
                     if (!button.IsVisible) throw new InvalidOperationException("Folder recovery action is hidden");
                     button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
                 } finally { window.Close(); }

@@ -105,13 +105,15 @@ public class NextWorkBandViewModelTests {
     }
 
     [Test]
-    public async Task The_switch_off_hides_the_band_without_asking_the_server() {
+    public async Task The_switch_off_hides_the_band_and_reads_the_server_only_once() {
         var api = Api(Row("wi:a", "work_item", "A-1 Fix it", 2, 1));
         var band = Band(api, enabled: () => false);
         await band.RefreshAsync();
+        await band.RefreshAsync();
 
         await Assert.That(band.IsAvailable).IsFalse();
-        await Assert.That(api.SnapshotReads).IsEqualTo(0);
+        await Assert.That(band.Cards).IsEmpty();
+        await Assert.That(api.SnapshotReads).IsEqualTo(1);
     }
 
     [Test]

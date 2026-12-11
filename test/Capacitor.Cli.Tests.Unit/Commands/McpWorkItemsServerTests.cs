@@ -1063,7 +1063,7 @@ public class McpWorkItemsServerTests {
             System.Net.HttpStatusCode.BadRequest, """{"error":"parent_is_part","message":"A part can't have parts. Create it under the work item instead."}""");
 
         await Assert.That(response).Contains("\"isError\":true");
-        await Assert.That(response).Contains("A part can't have parts");
+        await Assert.That(JsonNode.Parse(response)!["result"]!["content"]![0]!["text"]!.GetValue<string>()).Contains("A part can't have parts");
     }
 
     /// <summary>A version 2 server older than the work tools has no route for them, and its create still asks for a

@@ -1276,9 +1276,9 @@ public class WorkContextViewModelTests {
     [Arguments(null, "Tracker title", "Tracker title", true)]
     [Arguments("Tracker title", "Tracker title", "Tracker title", true)]
     [Arguments("Work item title", "Tracker title", "Work item title", false)]
-    [Arguments(null, "WK-2198", "", true)]
+    [Arguments(null, "WK-2198", "WK-2198", true)]
     [Arguments("Work item title", "", "Work item title", true)]
-    public Task A_primary_issue_keeps_its_unique_title(string? enriched, string issueTitle, string displayTitle, bool inline) => RunOnUiAsync(async () => {
+    public Task A_primary_issue_keeps_its_unique_title(string? enriched, string issueTitle, string label, bool inline) => RunOnUiAsync(async () => {
         var h = new Harness();
         var view = new WorkContextView { DataContext = h.Vm };
         var window = new Window { Content = view, Width = 320, Height = 800 };
@@ -1290,8 +1290,8 @@ public class WorkContextViewModelTests {
             await h.PushAsync(Dto());
             window.UpdateLayout();
             var title = view.FindControl<TextBlock>("WorkContextTitle")!;
-            await Assert.That(title.IsEffectivelyVisible).IsEqualTo(displayTitle.Length > 0);
-            await Assert.That(title.Text).IsEqualTo(displayTitle);
+            await Assert.That(title.IsEffectivelyVisible).IsTrue();
+            await Assert.That(title.Text).IsEqualTo(label);
             await Assert.That(view.FindControl<Button>("OpenWorkItemButton")!.IsEffectivelyVisible).IsTrue();
             await Assert.That(view.FindControl<StackPanel>("IssueSection")!.IsEffectivelyVisible).IsEqualTo(!inline);
             await Assert.That(h.Vm.Issue!.Title).IsEqualTo(issueTitle);

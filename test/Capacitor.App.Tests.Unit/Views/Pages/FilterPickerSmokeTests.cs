@@ -20,6 +20,7 @@ public class FilterPickerSmokeTests {
             window.Show();
             picker.Focus();
             window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
             Dispatcher.UIThread.RunJobs();
 
             var search = TopLevel.GetTopLevel(picker)!.FocusManager!.GetFocusedElement() as TextBox;

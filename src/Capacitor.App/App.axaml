@@ -60,11 +60,6 @@
         <Style Selector="Button:pressed, ToggleButton:pressed, RepeatButton:pressed">
             <Setter Property="RenderTransform" Value="none" />
         </Style>
-        <!-- No :not(:disabled): a disabled button is not hit-test visible, so it never shows this cursor, while a
-             ReactiveCommand disables its button for the instant it runs, which would flash the arrow on every click. -->
-        <Style Selector=":is(Button), SplitButton">
-            <Setter Property="Cursor" Value="Hand" />
-        </Style>
         <!-- The template sets this brush itself, which outranks a plain setter; the pseudoclass lifts this one above it. -->
         <Style Selector="WindowDrawnDecorations:has-border /template/ Border#PART_WindowBorder">
             <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />

@@ -91,7 +91,11 @@ public partial class SessionRailView : UserControl, IRowDropSurface {
     static void KeyboardDismissible(Button anchor, NavigationMethod focus = NavigationMethod.Tab) {
         if (anchor.Flyout is not Flyout { Content: Control content } flyout) return;
 
-        flyout.Opened += (_, _) => FlyoutKeyboard.FocusFirstItem(content, focus);
+        // The first item takes focus either way, but shows the keyboard ring only when a key opened the flyout.
+        var byKeyboard = false;
+        anchor.AddHandler(KeyDownEvent, (_, e) => byKeyboard = e.Key is Key.Enter or Key.Space, RoutingStrategies.Tunnel, handledEventsToo: true);
+        anchor.AddHandler(PointerPressedEvent, (_, _) => byKeyboard = false, RoutingStrategies.Tunnel, handledEventsToo: true);
+        flyout.Opened += (_, _) => FlyoutKeyboard.FocusFirstItem(content, byKeyboard ? focus : NavigationMethod.Pointer);
         content.AddHandler(KeyDownEvent, (_, e) => FlyoutKeyboard.DismissOnEscape(flyout, anchor, e, focus), RoutingStrategies.Bubble);
     }
 

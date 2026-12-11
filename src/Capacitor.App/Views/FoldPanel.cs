@@ -3,7 +3,7 @@ using Avalonia.Controls;
 
 namespace Capacitor.App.Views;
 
-/// Shows or hides its child, sliding its height and fading when <see cref="Animates"/> is set.
+/// Shows or hides its child, sliding its height and fading when <see cref="Animates"/> is set and its window shows motion.
 /// A fold that arrives with a new data context, such as a recycled row, snaps instead.
 public sealed class FoldPanel : Decorator {
     public static readonly StyledProperty<bool> IsOpenProperty = AvaloniaProperty.Register<FoldPanel, bool>(nameof(IsOpen), true);
@@ -34,7 +34,7 @@ public sealed class FoldPanel : Decorator {
 
     async Task FoldAsync(bool open) {
         _folding?.Cancel();
-        if (!Animates || !IsLoaded || _rebinding) {
+        if (!Animates || !IsLoaded || _rebinding || !Motion.IsEnabledFor(this)) {
             ClearValue(HeightProperty);
             ClearValue(OpacityProperty);
             IsVisible = open;

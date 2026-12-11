@@ -62,7 +62,7 @@ public class WorkItemPageViewModelTests {
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Resources_roll_up_each_slices_links_once() => AvaloniaSession.WithImmediateRxScheduler(async () => {
-        var issue = new WorkItemLinkDto { Kind = "issue", ShortKey = "AI-1", Url = "https://linear.app/i/AI-1" };
+        var issue = new WorkItemLinkDto { Kind = "issue", ShortKey = "WI-1", Url = "https://linear.app/i/WI-1" };
         var pr    = new WorkItemLinkDto { Kind = "pr", ShortKey = "!12", Url = "https://github.com/o/r/pull/12" };
         var api = new FakeWorkItemPageApi {
             Links = [issue],
@@ -72,7 +72,7 @@ public class WorkItemPageViewModelTests {
         using var page = Page(api, directory);
 
         await Assert.That(page.Links.Select(link => (link.DisplayKey, link.PartTitle)))
-            .IsEquivalentTo([("AI-1", (string?)null), ("PR#12", "Card form")], CollectionOrdering.Matching);
+            .IsEquivalentTo([("WI-1", (string?)null), ("PR#12", "Card form")], CollectionOrdering.Matching);
     });
 
     static WorkItemPartDetailDto Waiting(string id, params string[] on) =>

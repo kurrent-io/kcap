@@ -257,11 +257,8 @@ public class WorkContextViewSmokeTests {
         var issue = read.Item!.Links[0] with { State = "In Progress" };
         await host.ShowAsync(read with { Item = read.Item with { Links = [issue] } });
         var workItem = host.Find<Button>("OpenWorkItemButton");
+        await Assert.That(Peer(workItem).GetName()).IsEqualTo("Open WK-2198");
         workItem.Focus(NavigationMethod.Directional);
-        AppearanceScope.Press(host.Window, PhysicalKey.F1, RawInputModifiers.Shift);
-        await Assert.That(AppearanceScope.Text(workItem)).IsEquivalentTo(
-            new[] { "WK-2198", "In flight" }, CollectionOrdering.Matching);
-        AppearanceScope.Press(host.Window, PhysicalKey.Escape);
         AppearanceScope.Press(host.Window, PhysicalKey.Enter);
         await Assert.That(openedWorkItems).IsEquivalentTo(new[] { "w1" });
 
@@ -336,7 +333,7 @@ public class WorkContextViewSmokeTests {
         within.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("avatar")).ToArray();
 
     static int VisibleChevrons(Control within) =>
-        within.GetVisualDescendants().OfType<AppIcon>().Count(p => p.Classes.Contains("chevron") && p.IsEffectivelyVisible);
+        within.GetVisualDescendants().OfType<FoldChevron>().Count(p => p.Classes.Contains("chevron") && p.IsEffectivelyVisible);
 
     static AutomationPeer Peer(Control control) => ControlAutomationPeer.CreatePeerForElement(control);
 

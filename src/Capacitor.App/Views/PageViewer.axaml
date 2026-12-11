@@ -25,7 +25,7 @@
         </StackPanel>
         <StackPanel x:Name="PageLoading" Grid.Row="1" IsVisible="False" Spacing="10"
                     HorizontalAlignment="Center" VerticalAlignment="Center">
-            <views:AppIcon Kind="LoaderCircle" Size="20" Classes="kcapSpinning" HorizontalAlignment="Center"
+            <views:AppIcon Kind="LoaderCircle" Size="20" views:BusyIndicator.IsBusy="True" HorizontalAlignment="Center"
                            Foreground="{StaticResource KcapMutedBrush}" />
             <TextBlock Text="Loading page…" FontSize="13" Foreground="{StaticResource KcapMutedBrush}" />
         </StackPanel>

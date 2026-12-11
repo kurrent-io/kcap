@@ -13,7 +13,7 @@ using Capacitor.App.ViewModels;
 namespace Capacitor.App.Views;
 
 /// Holds a still of the content pane over a session switch until the incoming chat has laid out
-/// its first read, then fades it out. A new workspace fills in over several Background-priority
+/// its first read, then fades it out where motion is on. A new workspace fills in over several Background-priority
 /// dispatches, each run after a render, so without the still every half-built state is painted in turn.
 public sealed class WorkspaceSwitchCover {
     static readonly TimeSpan MaxHold = TimeSpan.FromMilliseconds(400);
@@ -111,7 +111,9 @@ public sealed class WorkspaceSwitchCover {
 
     void Lift() {
         EndHold();
-        if (_cover.IsVisible && _fade is null) _ = FadeOut();
+        if (!_cover.IsVisible || _fade is not null) return;
+        if (Motion.IsEnabledFor(_cover)) _ = FadeOut();
+        else Hide();
     }
 
     async Task FadeOut() {

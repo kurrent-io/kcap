@@ -575,19 +575,21 @@ public class RailSessionViewModelTests {
         });
     }
 
+    /// Live subagents add their count to the meta and the tip; only a running turn shows the working dots.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Live_subagents_show_the_working_dots_and_name_the_count() {
+    public async Task Live_subagents_name_the_count_and_only_a_running_turn_shows_the_working_dots() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            using var two   = new RailSessionViewModel(Row(liveSubagents: 2), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
+            using var two   = new RailSessionViewModel(Row(awaitingInput: false, liveSubagents: 2), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
             using var one   = new RailSessionViewModel(Row(liveSubagents: 1), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
             using var none  = new RailSessionViewModel(Row(liveSubagents: 0), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
             using var older = new RailSessionViewModel(Row(liveSubagents: null), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
 
             await Assert.That(two.Status.Kind).IsEqualTo(AgentStatusKind.Working);
+            await Assert.That(two.Status.ShowsWorkingDots).IsTrue();
             await Assert.That(two.Meta).EndsWith(" · 2 subagents");
             await Assert.That(two.Tooltip).Contains("2 subagents running");
-            await Assert.That(one.Status.ShowsWorkingDots).IsTrue();
+            await Assert.That(one.Status.ShowsWorkingDots).IsFalse();
             await Assert.That(one.Meta).EndsWith(" · 1 subagent");
             await Assert.That(one.Tooltip).Contains("1 subagent running");
             await Assert.That(none.Status.ShowsWorkingDots).IsFalse();

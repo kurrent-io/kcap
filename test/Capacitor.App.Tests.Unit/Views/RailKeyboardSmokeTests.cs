@@ -28,7 +28,7 @@ public class RailKeyboardSmokeTests {
         _ => control?.Name,
     };
 
-    static async Task WithRailAsync(Func<Window, ItemsControl, Task> body) {
+    static async Task WithRailAsync(Func<Window, Control, Task> body) {
         var service = new FakeDaemonClientService();
         service.SnapshotsSubject.OnNext(Snap(connection: "connected"));
         service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, null));
@@ -45,7 +45,7 @@ public class RailKeyboardSmokeTests {
         try {
             window.Show();
             Pump(window);
-            var list = window.GetVisualDescendants().OfType<ItemsControl>().Single(c => c.Name == "RailGroups");
+            var list = window.GetVisualDescendants().OfType<StackPanel>().Single(c => c.Name == "RailGroups");
             await body(window, list);
         } finally { window.Close(); }
     }

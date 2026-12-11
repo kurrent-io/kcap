@@ -9,11 +9,11 @@ namespace Capacitor.App.Tests.Unit.Views;
 public class FoldPanelTests {
     sealed record Item(bool Open);
 
-    /// A fold on the same item slides shut, so its child stays on screen until the motion ends; a
-    /// fold that arrives with a new data context, as a recycled row's does, hides at once.
+    /// Where the window shows motion, a fold on the same item slides shut, so its child stays on screen until the
+    /// motion ends; without motion, or arriving with a new data context as a recycled row's does, it hides at once.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_fold_slides_on_its_own_item_and_snaps_with_a_new_one() {
+    public async Task A_fold_slides_on_its_own_item_with_motion_and_snaps_otherwise() {
         await RunOnUiAsync(async () => {
             var panel = new FoldPanel { Child = new Border { Height = 40 }, DataContext = new Item(true) };
             panel.Bind(FoldPanel.IsOpenProperty, new ReflectionBinding(nameof(Item.Open)));
@@ -29,6 +29,12 @@ public class FoldPanelTests {
                 await Assert.That(panel.IsVisible).IsTrue();
                 window.UpdateLayout();
 
+                panel.IsOpen = false;
+                await Assert.That(panel.IsVisible).IsFalse();
+
+                panel.IsOpen = true;
+                window.Classes.Add(DesktopModernChrome.MotionClass);
+                window.UpdateLayout();
                 panel.IsOpen = false;
                 await Assert.That(panel.IsVisible).IsTrue();
             } finally { window.Close(); }

@@ -4,14 +4,14 @@ using Avalonia.Layout;
 
 namespace Capacitor.App.Views;
 
-/// Collapses and expands a side pane in its grid column. Once the pane is loaded, a change slides it
-/// past its window edge at full width while an Auto column follows it.
+/// Collapses and expands a side pane in its grid column. Once the pane is loaded, and where motion is on, a change
+/// slides it past its window edge at full width while an Auto column follows it.
 public sealed class PaneSlide(ColumnDefinition column, Control pane, Dock edge) {
     CancellationTokenSource? _slide;
     bool? _collapsed;
 
     public void Apply(bool collapsed, double width) {
-        if (_collapsed is { } was && was != collapsed && pane.IsLoaded) _ = SlideAsync(collapsed, width);
+        if (_collapsed is { } was && was != collapsed && pane.IsLoaded && Motion.IsEnabledFor(pane)) _ = SlideAsync(collapsed, width);
         else if (_slide is null) Settle(collapsed, width);
         _collapsed = collapsed;
     }

@@ -1139,7 +1139,7 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
 
         new("list_work",
             $"List a work item and then its parts, each with its status ({StatusValues}), the ids of the parts it waits on "
-          + "and its PRs and issues as keys such as AI-123 or owner/repo#12. A part's id lists its work item.",
+          + "and its PRs and issues as keys such as ENG-123 or owner/repo#12. A part's id lists its work item.",
             new("object", new() {
                 ["work_item_id"] = new("string", "The work item, or one of its parts.")
             }, ["work_item_id"]), McpToolAnnotations.Read),
@@ -1161,7 +1161,7 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
             new("object", new() {
                 ["work_item_id"] = new("string", "The work item or part the result is for."),
                 ["result"]       = new("object", "What the session delivered.", Properties: new() {
-                    ["links"]      = new("array", "The PRs and issues the work produced, such as AI-123, owner/repo#12 or a GitHub URL.", new("string", "A PR or issue.")),
+                    ["links"]      = new("array", "The PRs and issues the work produced, such as ENG-123, owner/repo#12 or a GitHub URL.", new("string", "A PR or issue.")),
                     ["unfinished"] = new("string", "What is still left, which keeps the item from reading done until a later publish leaves it out.")
                 }),
                 ["session_id"]   = new("string", "The session that did the work. Defaults to the session this server runs in.")

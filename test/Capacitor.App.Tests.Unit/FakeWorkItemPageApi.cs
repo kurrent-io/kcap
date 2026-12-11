@@ -22,10 +22,13 @@ public sealed class FakeWorkItemPageApi : IWorkItemPageApi {
     public static WorkItemSessionDto Session(string id, string? partId = null) =>
         new() { SessionId = id, PartId = partId, Title = "Spike the card form", Vendor = "codex" };
 
+    string _title = "Checkout";
+    string? _goal = "Pay in two steps";
+
     public Task<WorkItemPartsDto?> ReadAsync(string workItemId, CancellationToken ct) => Task.FromResult<WorkItemPartsDto?>(
-        new() { WorkItem = new() { WorkItemId = workItemId, Title = "Checkout" }, Goal = "Pay in two steps", Parts = Parts, Links = Links, Sessions = Sessions });
-    public Task<bool> RenameAsync(string workItemId, string title, CancellationToken ct) => Record($"title {title}");
-    public Task<bool> SetGoalAsync(string workItemId, string? goal, CancellationToken ct) => Record($"goal {goal ?? "<none>"}");
+        new() { WorkItem = new() { WorkItemId = workItemId, Title = _title }, Goal = _goal, Parts = Parts, Links = Links, Sessions = Sessions });
+    public Task<bool> RenameAsync(string workItemId, string title, CancellationToken ct) => Record($"title {title}", () => _title = title);
+    public Task<bool> SetGoalAsync(string workItemId, string? goal, CancellationToken ct) => Record($"goal {goal ?? "<none>"}", () => _goal = goal);
     public Task<bool> SetStatusAsync(string workItemId, string? status, CancellationToken ct) => Record($"status {workItemId} {status ?? "<links>"}");
     public Task<bool> OrderPartsAsync(string workItemId, IReadOnlyList<string> partIds, CancellationToken ct) => Record($"order {string.Join(",", partIds)}");
     public Task<bool> MoveSessionAsync(string workItemId, string sessionId, CancellationToken ct) => Record($"move {sessionId} to {workItemId}");
@@ -35,8 +38,9 @@ public sealed class FakeWorkItemPageApi : IWorkItemPageApi {
     public async Task<string?> AddPartAsync(string workItemId, string title, CancellationToken ct) =>
         await Record($"add {title}") ? "p9" : null;
 
-    Task<bool> Record(string call) {
+    Task<bool> Record(string call, Action? apply = null) {
         Calls.Add(call);
+        if (Accepts) apply?.Invoke();
         return Task.FromResult(Accepts);
     }
 

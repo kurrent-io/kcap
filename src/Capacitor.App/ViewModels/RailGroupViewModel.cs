@@ -78,7 +78,8 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
 
     readonly ObservableCollectionExtended<RailSessionViewModel> _sessionsSource = new();
     public ReadOnlyObservableCollection<RailSessionViewModel> Sessions { get; }
-    public IObservable<bool> HasSessions { get; }
+    /// Shows a session, or is a work item holding none yet; one whose sessions all sit outside the rail's rows is not listed.
+    public IObservable<bool> IsListed { get; }
 
     readonly CompositeDisposable _disposables = new();
     readonly BehaviorSubject<RailWorkItem?> _workItem;
@@ -120,7 +121,7 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
         if (workItem is not null) UpdateWorkItem(workItem);
 
         var group = rows.AsObservableCache().DisposeWith(_disposables);
-        HasSessions = group.CountChanged.Select(count => count > 0).DistinctUntilChanged();
+        IsListed = group.CountChanged.CombineLatest(_workItem, (count, item) => count > 0 || item?.Sessions.Count == 0).DistinctUntilChanged();
         var query = group.Connect().QueryWhenChanged().Replay(1).RefCount();
         var kept = query.CombineLatest(openSessionKey ?? selectedSessionKey, _workItem, (rows, open, item) => (Keys: KeptOfWorkItem(rows.Items, item!, open), rows.Count))
             .Replay(1).RefCount();
@@ -191,10 +192,13 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
 
     static bool IsEnded(AgentRow row) => row.IsEndedSession || row is { Origin: AgentOrigin.Local, Status: "Completed" };
 
-    // From the work item's own latest sessions, never from the rows the session list happens to have paged in.
+    // From the work item's own latest sessions, never from the rows the session list happens to have paged in. A row the
+    // server does not list under it yet was dropped there, and a drop shows at once.
     static HashSet<string> KeptOfWorkItem(IEnumerable<AgentRow> rows, RailWorkItem item, string? openKey) {
         var latest = item.Latest;
-        return rows.Where(row => row.SessionId is { } id && latest.ContainsKey(id) || !IsEnded(row) || RailSessionViewModel.SelectionKey(row) == openKey)
+        var listed = item.Sessions.Select(session => session.SessionId).ToHashSet(StringComparer.Ordinal);
+        return rows.Where(row => row.SessionId is { } id && (latest.ContainsKey(id) || !listed.Contains(id))
+                || !IsEnded(row) || RailSessionViewModel.SelectionKey(row) == openKey)
             .Select(row => row.Key).ToHashSet(StringComparer.Ordinal);
     }
 
