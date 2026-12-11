@@ -3,6 +3,9 @@ using System.Reactive.Disposables;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Auth;
+using Capacitor.Cli.Core.Handoff;
+using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Client;
 using Capacitor.Remote.Models;
@@ -42,6 +45,8 @@ internal sealed class LaunchHost : IDisposable {
     readonly Func<string, CancellationToken, Task<SessionRowFetch>> _readSession;
     readonly INextWorkApi _nextWork;
     readonly Func<string, string?>? _readOriginUrl;
+    readonly Func<HandoffProbeRequestDto, CancellationToken, Task<HandoffProbeReplyDto?>> _probeHandoff;
+    readonly LocalCheckoutFinder _finder;
     readonly TimeProvider _time;
     readonly Lock _lock = new();
     readonly Dictionary<string, AgentRow> _launched = new(StringComparer.Ordinal);
@@ -69,7 +74,8 @@ internal sealed class LaunchHost : IDisposable {
             Func<string, string> resolveMainRoot, RepoIdentityResolver repoIdentity, string? localMachineId, string? appServerUrl,
             Func<ResumeProbeRequestDto, CancellationToken, Task<ResumeProbeReplyDto?>> probeResume,
             Func<string, CancellationToken, Task<SessionRowFetch>> readSession, INextWorkApi nextWork, TimeProvider time,
-            Func<string, string?>? readOriginUrl = null) {
+            Func<HandoffProbeRequestDto, CancellationToken, Task<HandoffProbeReplyDto?>> probeHandoff,
+            Func<string, string?>? readOriginUrl = null, LocalCheckoutFinder? finder = null) {
         _host = host;
         _daemon = daemon;
         _lane = lane;
@@ -86,6 +92,8 @@ internal sealed class LaunchHost : IDisposable {
         _readSession = readSession;
         _nextWork = nextWork;
         _readOriginUrl = readOriginUrl;
+        _probeHandoff = probeHandoff;
+        _finder = finder ?? new(repoIdentity);
         _time = time;
     }
 
@@ -95,6 +103,7 @@ internal sealed class LaunchHost : IDisposable {
         loop.Handle("agents/start", StartAsync);
         loop.Handle("agents/prepare_resume", PrepareResumeAsync);
         loop.Handle("agents/prepare_next_work", PrepareNextWorkAsync);
+        loop.Handle("agents/prepare_handoff", PrepareHandoffAsync);
 
         _feeds.Add(_lane.LaunchFailures.Subscribe(OnFailure));
         _feeds.Add(_sessions.ViewerIds.Subscribe(ids => { lock (_lock) _viewerIds = ids; }));
@@ -157,8 +166,13 @@ internal sealed class LaunchHost : IDisposable {
         int? account;
         lock (_lock) account = _account;
 
-        if (request is { Resume: not null, NextWork: not null }) throw IdeHost.InvalidParams("a start resumes a session or starts next work, not both");
-        var (launch, remote) = request.Resume is { } resume ? (await ResumeLaunchAsync(request, resume, ct), null) : await PlainLaunchAsync(request, account, ct);
+        if ((request.Resume is not null ? 1 : 0) + (request.NextWork is not null ? 1 : 0) + (request.Handoff is not null ? 1 : 0) > 1)
+            throw IdeHost.InvalidParams("a start resumes a session, hands one off or starts next work, only one of them");
+        var (launch, remote) = request switch {
+            { Resume: { } resume }   => (await ResumeLaunchAsync(request, resume, ct), null),
+            { Handoff: { } handoff } => (await HandoffLaunchAsync(request, handoff, account, ct), null),
+            _                        => await PlainLaunchAsync(request, account, ct),
+        };
 
         // The checks and the upload were the last account's; the next one must prepare again.
         lock (_lock)
@@ -318,6 +332,129 @@ internal sealed class LaunchHost : IDisposable {
     async Task<List<string>> LocalRepositoriesAsync() {
         var agentRepositories = _daemon.Agents.Items.Select(agent => agent.RepoPath).OfType<string>().Where(path => path.Length > 0).ToList();
         return await LaunchTargets.ExistingRepositoriesAsync((await _knownRepositories()).Concat(agentRepositories.Select(_resolveMainRoot)));
+    }
+
+    /// <summary>A hand-off's launch on this machine, into the checkout the start names. The checks
+    /// <c>agents/prepare_handoff</c> made are made again, and where it starts is read from origin, which decides.</summary>
+    async Task<LaunchRequest> HandoffLaunchAsync(StartAgentParams request, StartHandoff handoff, int? account, CancellationToken ct) {
+        if (string.IsNullOrEmpty(handoff.SessionId)) throw IdeHost.InvalidParams("handoff.session_id is required");
+        if (string.IsNullOrEmpty(request.Repository) || string.IsNullOrEmpty(request.Vendor))
+            throw IdeHost.InvalidParams("a hand-off takes the repository and vendor it starts with");
+        if (request is not { Runner: null, Local: null, BaseRef: null, Visibility: null })
+            throw IdeHost.InvalidParams("a hand-off starts on this machine from where origin says");
+        if (request.CodexSandbox is null != request.CodexApproval is null)
+            throw IdeHost.InvalidParams("codex_sandbox and codex_approval go together");
+
+        var gate = await HandoffGateAsync(handoff.SessionId, ct);
+        if (gate.Refusal is { } refusal) throw Refused(refusal);
+        var checkout = PlatformPaths.Normalize(request.Repository);
+        if (!gate.Plan!.Checkouts.Contains(checkout, PlatformPaths.Comparer)) throw Refused("checkout_not_offered");
+
+        var verdict = await HandoffProbe.ProbeAsync(gate.Plan with { Checkouts = [checkout] }, localOnly: false, _probeHandoff, ct);
+        if (verdict is not { Start: { } start }) throw Refused(verdict.Refusal ?? HandoffProbe.ProbeFailed);
+
+        var files = request.Attachments ?? [];
+        var attachmentIds = files.Length > 0 ? await UploadAsync(files, account, ct) : null;
+        return new LaunchRequest(
+            _daemon.DaemonName, checkout, request.Vendor, request.Prompt, request.Model ?? "", request.Effort,
+            HostedHarnessCatalog.PermissionModeFor(
+                request.Vendor, string.IsNullOrWhiteSpace(request.PermissionMode) ? HostedHarnessCatalog.DefaultPermissionMode : request.PermissionMode),
+            attachmentIds,
+            request.CodexSandbox is { } sandbox ? HostedHarnessCatalog.CodexPostureFor(request.Vendor, sandbox, request.CodexApproval!) : null,
+            Handoff: start with { SourceSessionId = handoff.SessionId }, AccountId: request.AccountId);
+    }
+
+    async Task<JsonNode?> PrepareHandoffAsync(JsonObject? parameters, CancellationToken ct) {
+        RequireInitialized();
+        var request = IdeHost.Read(parameters, IdeJsonContext.Default.PrepareHandoffParams);
+        if (string.IsNullOrEmpty(request.SessionId)) throw IdeHost.InvalidParams("session_id is required");
+        return JsonSerializer.SerializeToNode(await PreparedHandoffAsync(request.SessionId, ct), IdeJsonContext.Default.PrepareHandoffResult);
+    }
+
+    async Task<PrepareHandoffResult> PreparedHandoffAsync(string sessionId, CancellationToken ct) {
+        int? account;
+        lock (_lock) account = _account;
+        var gate = await HandoffGateAsync(sessionId, ct);
+        PrepareHandoffResult result;
+        if (gate.Plan is not { } plan) result = new(gate.Refusal, gate.Repository, [], null, null);
+        else {
+            HandoffStartPoint start;
+            string? refusal = null;
+            if (!gate.LocalProbe) start = new(plan.Checkouts[0], NeedsOrigin: true);
+            else {
+                var verdict = await HandoffProbe.ProbeAsync(plan, localOnly: true, _probeHandoff, ct);
+                refusal = verdict.Refusal;
+                start = verdict switch {
+                    { Start: { } found } => StartPoint(verdict.Checkout!, found, plan.Target.Branch, verdict.Completeness, verdict.MissingCommits),
+                    _                    => new(verdict.Checkout ?? plan.Checkouts[0], NeedsOrigin: true),
+                };
+            }
+            result = refusal is not null
+                ? new(refusal, gate.Repository, [.. plan.Checkouts], null, null)
+                : new(null, gate.Repository, [.. plan.Checkouts], start, await HandoffDefaultsAsync(gate.Session!, ct));
+        }
+        // A read across an account switch answers for the previous account.
+        if (Switched(account)) return await PreparedHandoffAsync(sessionId, ct);
+        return result;
+    }
+
+    sealed record HandoffGate(
+        string? Refusal, RepoSessionDto? Session = null, string? Repository = null, HandoffProbe.Plan? Plan = null, bool LocalProbe = false);
+
+    /// <summary>What the desktop checks before it offers a hand-off, in its order.</summary>
+    async Task<HandoffGate> HandoffGateAsync(string sessionId, CancellationToken ct) {
+        var (session, missing) = await SessionAsync(sessionId, ct);
+        if (session is null) return new(missing);
+        if (session.Status != "ended") return new(ResumeInPlace.NotEnded, session);
+        // Null is no answer at all, which says nothing about the server's version.
+        if (await _launch.GetLaunchFeaturesAsync(ct) is not { } features) return new(ResumeInPlace.Unknown, session);
+        if (!features.Contains(HandoffWire.Capability)) return new(ResumeInPlace.ServerUnsupported, session);
+
+        AttachStatus? attach;
+        DaemonStatusDto? local;
+        lock (_lock) (attach, local) = (_localStatus, _local);
+        if (attach is not { State: AttachState.Connected }) return new("daemon_not_running", session);
+        if (attach.Capabilities?.Contains(HandoffWire.Capability) != true) return new(ResumeInPlace.DaemonUnsupported, session);
+        if (!ServerIdentity.SameServer(local?.Daemon.ServerUrl, _appServerUrl)) return new(ResumeInPlace.DaemonOnAnotherServer, session);
+
+        var read = await _sessions.ReadHandoffContextAsync(sessionId, ct);
+        if (read is not { Outcome: ServerReadOutcome.Ok, Context: { } context })
+            return new(read.Outcome == ServerReadOutcome.Unauthorized ? "not_signed_in" : ResumeInPlace.Unknown, session);
+        if (context is not { RepoOwner: { Length: > 0 } owner, RepoName: { Length: > 0 } name }) return new("no_repository", session);
+        var repository = $"{owner}/{name}";
+        // The daemon proves a checkout by its origin, which a repository with no remote does not have.
+        if (LocalRepository.IsLocal(owner)) return new("no_remote", session, repository);
+
+        var checkouts = await _finder.FindAllAsync(owner, name, session.Cwd, await LocalRepositoriesAsync(), ct);
+        if (checkouts.Count == 0) return new(HandoffProbe.NoCheckout, session, repository);
+        var plan = new HandoffProbe.Plan(checkouts, owner, name, HandoffProbe.TargetFor(context, context.Branch ?? session.Branch), context.SessionCommits);
+        // A daemon without the offline probe would fetch, so it is asked nothing until the start.
+        return new(null, session, repository, plan, attach.Capabilities.Contains(HandoffWire.LocalProbeCapability));
+    }
+
+    static HandoffStartPoint StartPoint(
+            string checkout, HandoffLaunchStart start, string? requestedBranch, string? completeness, IReadOnlyList<string>? missing) =>
+        new(checkout, false, start.Branch, start.StartSha, start.PullRequestNumber, start.HeadIsFork ? start.HeadOwner : null,
+            Snake(start.Checkout), start.DetachReason == nameof(HandoffDetachReason.None) ? null : Snake(start.DetachReason),
+            requestedBranch, Snake(completeness ?? nameof(HandoffCompleteness.Unconfirmed)),
+            completeness == nameof(HandoffCompleteness.PartlyMissing) ? missing?.Count ?? 0 : null);
+
+    static string Snake(string name) => JsonNamingPolicy.SnakeCaseLower.ConvertName(name);
+
+    /// <summary>The session's own vendor, model, effort and permission mode, each where this machine still offers it,
+    /// as the desktop seeds its choices.</summary>
+    async Task<HandoffDefaults?> HandoffDefaultsAsync(RepoSessionDto session, CancellationToken ct) {
+        DaemonStatusDto? local;
+        lock (_lock) local = _local;
+        var vendors = Vendors(local?.Daemon.SupportedVendors, VendorModelMaps.FromStatus(local?.Daemon.VendorModels));
+        if (vendors.FirstOrDefault(vendor => string.Equals(vendor.Id, session.Vendor, StringComparison.OrdinalIgnoreCase)) is not { } offered)
+            return null;
+        var summary = (await _sessions.ReadSummaryAsync(session.SessionId, ct)).Session;
+        var model = offered.Models.FirstOrDefault(listed => string.Equals(listed.Id, summary?.Model, StringComparison.OrdinalIgnoreCase))?.Id;
+        var effort = summary?.Effort is { } level && HostedHarnessCatalog.EffortLadder.Contains(level, StringComparer.Ordinal) ? level : null;
+        var mode = summary?.PermissionMode;
+        var permissionMode = HostedHarnessCatalog.SupportsPermissionMode(offered.Id) && mode is not null && ClaudePermissionModes.IsOffered(mode) ? mode : null;
+        return new(offered.Id, model, effort, permissionMode);
     }
 
     /// <summary>The session from the ones listed here, live or ended, else from the server, which holds the ended ones

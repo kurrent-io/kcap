@@ -49,7 +49,8 @@ public sealed class IdeCommand(
         };
         var sessions = new ServerSessionsService(
             lane, ServerSessionsService.HttpFetch(http, profiles), ServerSessionsService.HttpOwners(http, profiles), time,
-            onUnauthorized: lane.ParkSignedOut);
+            onUnauthorized: lane.ParkSignedOut, fetchSummary: ServerSearchHttp.Summary(http, profiles),
+            fetchHandoffContext: ServerSearchHttp.HandoffContext(http, profiles));
         var remoteAgents = new RemoteAgentsService(
             lane, RemoteAgentsService.HttpFetch(http, profiles), time: time, onUnauthorized: lane.ParkSignedOut);
         var repoIdentity = new RepoIdentityResolver();
@@ -84,7 +85,8 @@ public sealed class IdeCommand(
         var launches = new LaunchHost(
             host, daemon, lane, lane, new ServerAttachmentUploader(http, profiles), directory, sessions,
             new RepoPathStore(config, time).GetSortedPathsAsync, GitRepository.ResolveMainRepoRoot, repoIdentity, machineId,
-            profiles.Resolution.ServerUrl, ops.ProbeResumeAsync, ServerSessionsService.HttpSession(http, profiles), new NextWorkApi(http, profiles), time);
+            profiles.Resolution.ServerUrl, ops.ProbeResumeAsync, ServerSessionsService.HttpSession(http, profiles), new NextWorkApi(http, profiles), time,
+            ops.ProbeHandoffAsync);
 
         try {
             host.Attach(loop);
