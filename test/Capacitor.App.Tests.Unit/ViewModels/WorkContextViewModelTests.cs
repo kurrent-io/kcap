@@ -595,6 +595,25 @@ public class WorkContextViewModelTests {
         await h.Vm.TeardownAsync();
     });
 
+    /// A harness that reports tokens but neither cost nor context still has usage to show outside the pane.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Tokens_alone_still_make_a_usage_readout() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Enqueue(ReadyWith(null, summary: new SessionSummaryDto {
+            SessionId = SessionA,
+            Stats = new SessionStatsDto { TokenUsageByModel = [new SessionModelTokensDto { Model = "m", InputTokens = 40_000, OutputTokens = 2_000 }] },
+        }));
+
+        await h.PushAsync(Dto());
+
+        await Assert.That(h.Vm.HasContextGauge).IsFalse();
+        await Assert.That(h.Vm.HasUsage).IsTrue();
+        await Assert.That(h.Vm.UsageHeadline).IsEqualTo("42k tokens");
+        await Assert.That(h.Vm.UsageSummary).IsEqualTo("42k tokens, 40k in · 2k out");
+        await h.Vm.TeardownAsync();
+    });
+
     static SessionSummaryDto UsageSummary() => new() {
         SessionId = SessionA,
         Stats = new SessionStatsDto {

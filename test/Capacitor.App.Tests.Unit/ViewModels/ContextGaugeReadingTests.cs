@@ -96,6 +96,16 @@ public class ContextGaugeReadingTests {
     }
 
     [Test]
+    public async Task A_zero_resolved_window_falls_back_to_the_peak_window() {
+        var stats = new SessionStatsDto { PeakContextTokens = 50_000, ContextWindow = 0, PeakContextWindow = 100_000 };
+
+        var gauge = ContextGaugeReading.From(stats, warns: false)!;
+
+        await Assert.That(gauge.PercentText).IsEqualTo("50%");
+        await Assert.That(gauge.Detail).IsEqualTo("50k of 100k tokens");
+    }
+
+    [Test]
     public async Task A_reading_over_the_window_fills_the_gauge_and_no_more() {
         var gauge = ContextGaugeReading.From(new SessionStatsDto { CurrentContextTokens = 210_000, CurrentContextWindow = 200_000 }, warns: true)!;
 

@@ -63,9 +63,11 @@ public sealed record ContextGaugeReading(
         return null;
     }
 
-    // An older server sends no resolved window; a stored zero means none was reported.
+    // An older server sends no resolved window; a zero in either field means none was reported.
     static long? Window(SessionStatsDto stats) =>
-        stats.ContextWindow ?? (stats.PeakContextWindow is > 0 ? stats.PeakContextWindow : null);
+        stats.ContextWindow is > 0 ? stats.ContextWindow
+        : stats.PeakContextWindow is > 0 ? stats.PeakContextWindow
+        : null;
 
     static double? PeakPercent(SessionStatsDto stats) =>
         stats.ContextUsagePercent

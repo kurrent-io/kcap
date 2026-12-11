@@ -140,11 +140,14 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
     }
     public bool HasContextGauge => _contextGauge is not null;
     /// Whether there is any usage figure to show outside the pane.
-    public bool HasUsage => _contextGauge is not null || Cost != SessionFactText.Unknown;
+    public bool HasUsage => _contextGauge is not null || HasCost || HasTokens;
     public bool HasCost => Cost != SessionFactText.Unknown;
     /// "80% · $6.03": the context gauge's percentage and the cost, whichever are known.
-    public string UsageHeadline => string.Join(" · ",
-        new[] { _contextGauge?.PercentText, HasCost ? Cost : null }.Where(part => part is not null));
+    /// Tokens alone stand in when neither is known.
+    public string UsageHeadline =>
+        _contextGauge is null && !HasCost
+            ? HasTokens ? $"{TokenTotal} tokens" : ""
+            : string.Join(" · ", new[] { _contextGauge?.PercentText, HasCost ? Cost : null }.Where(part => part is not null));
     /// The title bar's usage tooltip: the context window first, then cost and tokens on labelled rows.
     public KcapTip UsageTip {
         get {
@@ -166,6 +169,7 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
         ({ } gauge, true)  => $"{gauge.Description}. Estimated cost {Cost}",
         ({ } gauge, false) => gauge.Description,
         (null, true)       => $"Estimated cost {Cost}",
+        _ when HasTokens   => $"{TokenTotal} tokens, {Tokens}",
         _                  => "No usage yet",
     };
     public bool CurrentContextWarns => IsLive && ContextPercent >= CompactThreshold;
