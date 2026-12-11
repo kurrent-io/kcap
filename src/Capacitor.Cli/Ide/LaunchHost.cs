@@ -11,10 +11,11 @@ using RepoSessionDto = Capacitor.Remote.Models.RepoSessionDto;
 namespace Capacitor.Cli.Ide;
 
 /// <summary>
-/// Starts agents for the client. <c>agents/prepare_start</c> says where an agent can start and with what, and
-/// <c>agents/prepare_resume</c> whether an ended session can start again where it ran; <c>agents/start</c> launches either
-/// through the server and answers with the agent's id as soon as the server accepts it. The launch then stands on the
-/// agents stream under that id until a lane lists its agent, or shows there as failed.
+/// Starts agents for the client. <c>agents/prepare_start</c> says where an agent can start and with what,
+/// <c>agents/prepare_resume</c> whether an ended session can start again where it ran, and <c>agents/prepare_next_work</c>
+/// where a next-work item can start and what it would be told. <c>agents/start</c> launches any of them through the server
+/// and answers with the agent's id as soon as the server accepts it. The launch then stands on the agents stream under
+/// that id until a lane lists its agent, or shows there as failed.
 /// </summary>
 internal sealed class LaunchHost : IDisposable {
     /// <summary>How long a failure for an id no launch has returned yet is kept: the server can report it before the launch's
@@ -39,6 +40,7 @@ internal sealed class LaunchHost : IDisposable {
     readonly string? _appServerUrl;
     readonly Func<ResumeProbeRequestDto, CancellationToken, Task<ResumeProbeReplyDto?>> _probeResume;
     readonly Func<string, CancellationToken, Task<SessionRowFetch>> _readSession;
+    readonly INextWorkApi _nextWork;
     readonly TimeProvider _time;
     readonly Lock _lock = new();
     readonly Dictionary<string, AgentRow> _launched = new(StringComparer.Ordinal);
@@ -65,7 +67,7 @@ internal sealed class LaunchHost : IDisposable {
             IAgentDirectory directory, IServerSessionsService sessions, Func<Task<string[]>> knownRepositories,
             Func<string, string> resolveMainRoot, RepoIdentityResolver repoIdentity, string? localMachineId, string? appServerUrl,
             Func<ResumeProbeRequestDto, CancellationToken, Task<ResumeProbeReplyDto?>> probeResume,
-            Func<string, CancellationToken, Task<SessionRowFetch>> readSession, TimeProvider time) {
+            Func<string, CancellationToken, Task<SessionRowFetch>> readSession, INextWorkApi nextWork, TimeProvider time) {
         _host = host;
         _daemon = daemon;
         _lane = lane;
@@ -80,6 +82,7 @@ internal sealed class LaunchHost : IDisposable {
         _appServerUrl = appServerUrl;
         _probeResume = probeResume;
         _readSession = readSession;
+        _nextWork = nextWork;
         _time = time;
     }
 
@@ -88,6 +91,7 @@ internal sealed class LaunchHost : IDisposable {
         loop.Handle("agents/prepare_start", PrepareAsync);
         loop.Handle("agents/start", StartAsync);
         loop.Handle("agents/prepare_resume", PrepareResumeAsync);
+        loop.Handle("agents/prepare_next_work", PrepareNextWorkAsync);
 
         _feeds.Add(_lane.LaunchFailures.Subscribe(OnFailure));
         _feeds.Add(_sessions.ViewerIds.Subscribe(ids => { lock (_lock) _viewerIds = ids; }));
@@ -152,12 +156,16 @@ internal sealed class LaunchHost : IDisposable {
         int? account;
         lock (_lock) account = _account;
 
+        if (request is { Resume: not null, NextWork: not null }) throw IdeHost.InvalidParams("a start resumes a session or starts next work, not both");
         var (launch, remote) = request.Resume is { } resume ? (await ResumeLaunchAsync(request, resume, ct), null) : await PlainLaunchAsync(request, account, ct);
 
         // The checks and the upload were the last account's; the next one must prepare again.
         lock (_lock)
             if (_account != account) throw Refused("account_changed");
         var outcome = await _launch.StartAsync(launch, ct);
+        if (!outcome.Started && launch.NextWorkTargetKey is not null && !outcome.Unauthorized && !outcome.Unconfirmed
+         && NextWorkTargets.Refusal(outcome.Error ?? "") is { } claim)
+            throw Refused(claim.Code, claim.Sentence);
         if (!outcome.Started)
             throw outcome.Unauthorized ? Refused("not_signed_in")
                 : outcome.Unconfirmed ? Refused("unconfirmed", outcome.Error)
@@ -199,6 +207,10 @@ internal sealed class LaunchHost : IDisposable {
             throw IdeHost.InvalidParams("codex_sandbox and codex_approval go together");
 
         if (local && !string.Equals(request.Runner, _daemon.DaemonName, StringComparison.Ordinal)) throw Refused("runner_not_found");
+        if (request.NextWork is { } nextWork) {
+            if (string.IsNullOrEmpty(nextWork.TargetKey)) throw IdeHost.InvalidParams("next_work.target_key is required");
+            if (!NextWorkTargets.IsLaunchTarget(nextWork.TargetKey)) throw Refused("target_not_launchable");
+        }
 
         var files = request.Attachments ?? [];
         var remote = local ? null : await RemoteRunnerAsync(request.Runner, files.Length > 0, ct);
@@ -215,7 +227,8 @@ internal sealed class LaunchHost : IDisposable {
                 request.Vendor, string.IsNullOrWhiteSpace(request.PermissionMode) ? HostedHarnessCatalog.DefaultPermissionMode : request.PermissionMode),
             attachmentIds,
             request.CodexSandbox is { } sandbox ? HostedHarnessCatalog.CodexPostureFor(request.Vendor, sandbox, request.CodexApproval!) : null,
-            BaseRef: request.BaseRef, AccountId: request.AccountId, Visibility: request.Visibility), remote);
+            BaseRef: request.BaseRef, AccountId: request.AccountId, NextWorkTargetKey: request.NextWork?.TargetKey,
+            Visibility: request.Visibility), remote);
     }
 
     /// <summary>A resume's launch: the session's own vendor in its own directory on this machine, with the launcher's
@@ -250,6 +263,34 @@ internal sealed class LaunchHost : IDisposable {
         if (switched) return await PrepareResumeAsync(parameters, ct);
 
         return JsonSerializer.SerializeToNode(new PrepareResumeResult(refusal is null, refusal), IdeJsonContext.Default.PrepareResumeResult);
+    }
+
+    async Task<JsonNode?> PrepareNextWorkAsync(JsonObject? parameters, CancellationToken ct) {
+        RequireInitialized();
+        var request = IdeHost.Read(parameters, IdeJsonContext.Default.PrepareNextWorkParams);
+        if (string.IsNullOrEmpty(request.TargetKey)) throw IdeHost.InvalidParams("target_key is required");
+
+        var result = NextWorkTargets.IsLaunchTarget(request.TargetKey)
+            ? await PreparedAsync(request.TargetKey, ct)
+            : new PrepareNextWorkResult("target_not_launchable", null, [], null);
+        return JsonSerializer.SerializeToNode(result, IdeJsonContext.Default.PrepareNextWorkResult);
+    }
+
+    async Task<PrepareNextWorkResult> PreparedAsync(string targetKey, CancellationToken ct) {
+        var read = await _nextWork.PrepareLaunchAsync(targetKey, ct);
+        if (read is not { Kind: NextWorkReadKind.Ready, Value: { } prepared })
+            return new(read.Kind switch {
+                NextWorkReadKind.Unavailable => "unavailable",
+                NextWorkReadKind.SignedOut   => "not_signed_in",
+                _                            => ResumeInPlace.Unknown,
+            }, null, [], null);
+
+        NextWorkCheckout[] checkouts = [
+            .. (prepared.Checkouts ?? []).Select(checkout => new NextWorkCheckout(
+                checkout.DaemonName, string.Equals(checkout.DaemonName, _daemon.DaemonName, StringComparison.Ordinal), checkout.RepoPath,
+                [.. checkout.Vendors ?? []])),
+        ];
+        return new(prepared.Refusal, prepared.Repo, checkouts, prepared.Prompt);
     }
 
     /// <summary>The session from the ones listed here, live or ended, else from the server, which holds the ended ones

@@ -73,7 +73,7 @@ public partial class IdeHostTests {
             Ide.Attach(_loop);
             Launches = new LaunchHost(
                 Ide, Daemon, Lane, Launch, Uploader, Directory, Sessions, () => Task.FromResult(KnownRepositories), root => root,
-                new RepoIdentityResolver(_ => origin), MachineHere, ServerUrl, (request, _) => ProbeResume(request), (id, _) => ReadSession(id), Time);
+                new RepoIdentityResolver(_ => origin), MachineHere, ServerUrl, (request, _) => ProbeResume(request), (id, _) => ReadSession(id), NextWork, Time);
             Launches.Attach(_loop);
             _run = _loop.RunAsync(CancellationToken.None);
         }
@@ -94,6 +94,7 @@ public partial class IdeHostTests {
         public string[] KnownRepositories { get; set; } = [];
         public Action? OnResolveRoot { get; set; }
         public Func<Task> Reconnect { get; set; } = () => Task.CompletedTask;
+        public ScriptedNextWork NextWork { get; } = new();
         public Func<string, Task<SessionRowFetch>> ReadSession { get; set; } =
             _ => Task.FromResult(new SessionRowFetch(ServerReadOutcome.Ok, null));
         public Func<ResumeProbeRequestDto, Task<ResumeProbeReplyDto?>> ProbeResume { get; set; } =
