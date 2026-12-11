@@ -202,7 +202,9 @@ internal static class AntigravityNdjson {
 /// <c>ACTIVE</c> reached this accumulator, e.g. a reconnect mid-turn), both envelopes flush together
 /// on that one <see cref="Flush"/> call, call before result.
 /// </summary>
-internal sealed class AntigravityStepAccumulator {
+/// <param name="toolResultText">The text a finished step returned to the model, by step index, from agy's own
+/// conversation store; null when the store has none for it.</param>
+internal sealed class AntigravityStepAccumulator(Func<long, string?>? toolResultText = null) {
     /// <summary>The result of a call the user interrupted: the server reads this marker as an interrupt, not a failure.</summary>
     internal const string InterruptedResult = "[Request interrupted by user for tool use]";
 
@@ -224,7 +226,14 @@ internal sealed class AntigravityStepAccumulator {
         public string?  ToolErrorMessage;
     }
 
+    readonly record struct Generation(long Input, long CacheRead, long Output, long Thinking);
+
     readonly Dictionary<long, StepBuffer> _steps = new();
+
+    readonly List<Generation> _unpriced = [];
+
+    /// <summary>Whether a generation's tokens wait for <see cref="PriceHeld"/>.</summary>
+    public bool HoldsTokens => _unpriced.Count > 0;
 
     /// <summary>
     /// Folds one <see cref="AntigravityEventKind.StepUpdate"/> event into its step's buffer.
@@ -274,6 +283,8 @@ internal sealed class AntigravityStepAccumulator {
     /// <see cref="AntigravityUsage"/> when its terminal event carried a usage block — a content-free
     /// terminal step (e.g. a bare <c>user_input</c> marker) yields neither. A step still <c>ACTIVE</c>
     /// (and not a tool call) is left untouched for a later <see cref="Flush"/> call.
+    /// <para>Without a <paramref name="model"/> a generation's context occupancy is emitted and its tokens are held
+    /// for <see cref="PriceHeld"/>, each generation once.</para>
     /// </summary>
     public IReadOnlyList<AcpEventEnvelope> Flush(string? model) {
         List<AcpEventEnvelope>? envelopes = null;
@@ -306,14 +317,29 @@ internal sealed class AntigravityStepAccumulator {
             }
 
             if (buf.HasUsage) {
-                (envelopes ??= []).AddRange(AntigravityUsage.Envelopes(
-                    model, buf.InputTokens, buf.CacheReadTokens, buf.OutputTokens, buf.ThinkingTokens));
+                (envelopes ??= []).Add(AntigravityUsage.Context(model, buf.InputTokens, buf.CacheReadTokens));
+
+                if (AntigravityUsage.Tokens(model, buf.InputTokens, buf.CacheReadTokens, buf.OutputTokens, buf.ThinkingTokens) is { } tokens)
+                    envelopes.Add(tokens);
+                else
+                    _unpriced.Add(new Generation(buf.InputTokens, buf.CacheReadTokens, buf.OutputTokens, buf.ThinkingTokens));
             }
         }
 
         if (done is not null) foreach (var index in done) _steps.Remove(index);
 
         return envelopes ?? [];
+    }
+
+    /// <summary>The held generations' tokens under <paramref name="model"/>, in the order they ran. Each is released
+    /// once, and without a model they are dropped: the server would count none of them.</summary>
+    public IReadOnlyList<AcpEventEnvelope> PriceHeld(string? model) {
+        var priced = _unpriced.Select(g => AntigravityUsage.Tokens(model, g.Input, g.CacheRead, g.Output, g.Thinking))
+                              .OfType<AcpEventEnvelope>()
+                              .ToList();
+        _unpriced.Clear();
+
+        return priced;
     }
 
     /// <summary>Settles every call still running as interrupted, for a turn whose process was killed under it.</summary>
@@ -334,14 +360,14 @@ internal sealed class AntigravityStepAccumulator {
 
     // Every terminal tool step settles its call, even one that reported no output: an unsettled call
     // reads as still running for the rest of the session.
-    static AcpEventEnvelope ToolResult(long index, StepBuffer buf) {
+    AcpEventEnvelope ToolResult(long index, StepBuffer buf) {
         string text;
         bool   isError;
         if (buf.ToolErrorMessage is { } message) {
             text    = buf.ToolErrorType is { Length: > 0 } type ? $"{type}: {message}" : message;
             isError = true;
         } else {
-            text    = WithoutTimestampHeader(buf.ToolOutput ?? "");
+            text    = WithoutTimestampHeader(StoredResultText(index, buf) ?? buf.ToolOutput ?? "");
             isError = buf.State == "ERROR" || (buf.ToolName == "run_command" && CommandFailed(text));
         }
 
@@ -351,6 +377,11 @@ internal sealed class AntigravityStepAccumulator {
             ToolResult: text,
             ToolIsError: isError);
     }
+
+    // A read streams only the size of what it read and a web search streams nothing; the text the model got is in
+    // agy's own store.
+    string? StoredResultText(long index, StepBuffer buf) =>
+        buf is { ToolName: "read_file" or "search_web", State: "DONE" } ? toolResultText?.Invoke(index) : null;
 
     // agy opens a command's output with "Created At:" / "Completed At:" lines, sometimes twice over.
     static string WithoutTimestampHeader(string output) {
