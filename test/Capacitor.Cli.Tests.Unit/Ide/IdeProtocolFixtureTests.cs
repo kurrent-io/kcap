@@ -149,6 +149,18 @@ public class IdeProtocolFixtureTests {
         RoundTripsAsync("agents.start.request.json", Kind.Request, "agents/start", Params, IdeJsonContext.Default.StartAgentParams);
 
     [Test]
+    public Task Agents_start_resume_request() =>
+        RoundTripsAsync("agents.start.resume.request.json", Kind.Request, "agents/start", Params, IdeJsonContext.Default.StartAgentParams);
+
+    [Test]
+    public Task Agents_prepare_resume_request() =>
+        RoundTripsAsync("agents.prepare_resume.request.json", Kind.Request, "agents/prepare_resume", Params, IdeJsonContext.Default.PrepareResumeParams);
+
+    [Test]
+    public Task Agents_prepare_resume_result() =>
+        RoundTripsAsync("agents.prepare_resume.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.PrepareResumeResult);
+
+    [Test]
     public Task Agents_start_result() =>
         RoundTripsAsync("agents.start.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.StartAgentResult);
 

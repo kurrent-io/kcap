@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": 12,
+  "method": "agents/start",
+  "params": {
+    "resume": {
+      "session_id": "sess-ended"
+    },
+    "prompt": "Carry on from where you stopped"
+  }
+}

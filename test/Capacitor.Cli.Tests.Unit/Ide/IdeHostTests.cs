@@ -73,7 +73,7 @@ public partial class IdeHostTests {
             Ide.Attach(_loop);
             Launches = new LaunchHost(
                 Ide, Daemon, Lane, Launch, Uploader, Directory, Sessions, () => Task.FromResult(KnownRepositories), root => root,
-                new RepoIdentityResolver(_ => origin), MachineHere, Time);
+                new RepoIdentityResolver(_ => origin), MachineHere, ServerUrl, (request, _) => ProbeResume(request), Time);
             Launches.Attach(_loop);
             _run = _loop.RunAsync(CancellationToken.None);
         }
@@ -94,6 +94,8 @@ public partial class IdeHostTests {
         public string[] KnownRepositories { get; set; } = [];
         public Action? OnResolveRoot { get; set; }
         public Func<Task> Reconnect { get; set; } = () => Task.CompletedTask;
+        public Func<ResumeProbeRequestDto, Task<ResumeProbeReplyDto?>> ProbeResume { get; set; } =
+            _ => Task.FromResult<ResumeProbeReplyDto?>(new ResumeProbeReplyDto(null));
 
         /// <summary>Notifications read while waiting for something else, in the order they arrived.</summary>
         public List<JsonObject> Seen { get; } = [];

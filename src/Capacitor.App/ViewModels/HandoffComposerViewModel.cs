@@ -658,29 +658,19 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         return _features = read;
     }
 
-    /// The table's Resume row: the viewer's own session (the listing gives a recording to the owner only),
-    /// recorded on this machine under a known store, with both hops able to carry it and the daemon's probe
-    /// finding the vendor, the directory and that store still usable here. Null when the server or the daemon did not
-    /// answer, which nothing else re-checks while both stay connected.
+    /// The table's Resume row, by <see cref="ResumeInPlace"/>. Null when the server or the daemon did not answer, which
+    /// nothing else re-checks while both stay connected.
     async Task<bool?> ResumeOfferedAsync(CancellationToken ct) {
         if (_drafts.ResumeFailed(_session.SessionId)) return false;
-        if (_session is not {
-                Status: "ended", Cwd: { Length: > 0 } cwd, Vendor: { Length: > 0 } vendor,
-                Recording: { MachineId: { Length: > 0 } machine, ConfigDir: { Length: > 0 } store } recording,
-            }) return false;
-        if (_localMachineId?.Invoke() != machine) return false;
-        if (!_serverConnected) return null;
-        if (await FeaturesAsync(ct) is not { } features) return null;
-        if (!features.Contains(ResumeInPlaceWire.Capability)) return false;
-        if (_attach is not { } attach || !HasResume(attach)) return false;
-        if (_snapshot is not { } snapshot || !ServerIdentity.SameServer(snapshot.Daemon.ServerUrl, _appServerUrl)) return false;
-
-        var request = new ResumeProbeRequestDto(_session.SessionId, vendor, cwd, recording.AccountId, store);
-        try {
-            return await Task.Run(() => _ops.ProbeResumeAsync(request, ct), ct) is { } reply ? reply.Refusal is null : null;
-        } catch (Exception ex) when (ex is not OperationCanceledException) {
-            return null;
-        }
+        var features = _serverConnected ? await FeaturesAsync(ct) : null;
+        var refusal = await ResumeInPlace.RefusalAsync(
+            _session, _localMachineId?.Invoke(), features, _attach, _snapshot?.Daemon.ServerUrl, _appServerUrl,
+            (request, token) => Task.Run(() => _ops.ProbeResumeAsync(request, token), token), ct);
+        return refusal switch {
+            null                  => true,
+            ResumeInPlace.Unknown => null,
+            _                     => false,
+        };
     }
 
     /// Relaunches the session's own vendor in its own directory with the launcher's defaults. No placeholder:
@@ -961,8 +951,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     static bool HasLocalProbe(AttachStatus status) =>
         status.State == AttachState.Connected && status.Capabilities?.Contains(HandoffWire.LocalProbeCapability) == true;
 
-    static bool HasResume(AttachStatus status) =>
-        status.State == AttachState.Connected && status.Capabilities?.Contains(ResumeInPlaceWire.Capability) == true;
+    static bool HasResume(AttachStatus status) => ResumeInPlace.CanResume(status);
 
     async Task<ActivitySessionDto?> ReadSourceAsync() {
         var summary = await _sessions.ReadSummaryAsync(_session.SessionId, _shutdown);

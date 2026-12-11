@@ -61,8 +61,9 @@ public sealed class IdeCommand(
         var wakeUps = new PendingWakeUps(directory, wakeUpSource, time, WakeUpLane.SignIns(lane.Status, wakeUpSource.InvalidateAuthentication));
         using var shutdown = new CancellationTokenSource();
         using var shown = new BehaviorSubject<bool>(false);
+        var ops = new LocalControlOps(daemons, daemon.DaemonName, time);
         var permissions = new PermissionService(
-            daemon, new LocalControlOps(daemons, daemon.DaemonName, time),
+            daemon, ops,
             ct => WhileShown.PermissionEventsAsync(shown, subscribed => PermissionSubscription.RunAsync(daemons, daemon.DaemonName, subscribed), ct),
             time, shutdown.Token, ServerSessionHttp.Responder(http, profiles), sessionAgents: directory.SessionAgents);
         var access = new SessionAccessService(lane, time);
@@ -82,7 +83,8 @@ public sealed class IdeCommand(
         var context = new ContextHost(workContext, plans, lane.Status, profiles.Resolution.ServerUrl, time, host.Outbox, () => host.IsInitialized);
         var launches = new LaunchHost(
             host, daemon, lane, lane, new ServerAttachmentUploader(http, profiles), directory, sessions,
-            new RepoPathStore(config, time).GetSortedPathsAsync, GitRepository.ResolveMainRepoRoot, repoIdentity, machineId, time);
+            new RepoPathStore(config, time).GetSortedPathsAsync, GitRepository.ResolveMainRepoRoot, repoIdentity, machineId,
+            profiles.Resolution.ServerUrl, ops.ProbeResumeAsync, time);
 
         try {
             host.Attach(loop);

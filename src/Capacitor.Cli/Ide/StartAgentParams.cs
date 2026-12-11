@@ -10,6 +10,8 @@ namespace Capacitor.Cli.Ide;
 /// <param name="CodexSandbox">For <c>codex</c>, with <c>CodexApproval</c>; both absent take the daemon's default.</param>
 /// <param name="Attachments">Paths of files on this machine, uploaded before the launch.</param>
 /// <param name="Visibility"><c>none</c> or <c>org</c>; absent leaves the agent to its owner.</param>
+/// <param name="Resume">Starts an ended session again where it ran, in place of a runner, repository and vendor, which it
+/// takes from the session. It sends the prompt alone.</param>
 internal sealed record StartAgentParams(
     string? Runner,
     bool? Local,
@@ -24,7 +26,19 @@ internal sealed record StartAgentParams(
     string? AccountId,
     string? Prompt,
     string[]? Attachments,
-    string? Visibility);
+    string? Visibility,
+    StartResume? Resume = null);
+
+/// <param name="SessionId">The ended session, as <c>sessions/1</c> names it.</param>
+internal sealed record StartResume(string? SessionId);
+
+internal sealed record PrepareResumeParams(string? SessionId);
+
+/// <param name="Refusal">Why it cannot: <c>session_not_found</c> where no session you can see has that id,
+/// <c>not_ended</c>, <c>not_recorded</c> (not yours, or recorded under no known store), <c>recorded_elsewhere</c>,
+/// <c>server_unsupported</c>, <c>daemon_unsupported</c>, <c>daemon_on_another_server</c>, <c>unknown</c> where the server
+/// or the daemon did not answer, or the daemon's own refusal.</param>
+internal sealed record PrepareResumeResult(bool CanResume, string? Refusal);
 
 /// <param name="AgentId">The launch's id from here on: its entry on the agents stream, pending until the agent exists or
 /// failed with the reason.</param>
