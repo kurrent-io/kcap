@@ -41,6 +41,7 @@ internal sealed class LaunchHost : IDisposable {
     readonly Func<ResumeProbeRequestDto, CancellationToken, Task<ResumeProbeReplyDto?>> _probeResume;
     readonly Func<string, CancellationToken, Task<SessionRowFetch>> _readSession;
     readonly INextWorkApi _nextWork;
+    readonly LocalRepoCheckouts _checkouts;
     readonly TimeProvider _time;
     readonly Lock _lock = new();
     readonly Dictionary<string, AgentRow> _launched = new(StringComparer.Ordinal);
@@ -67,7 +68,8 @@ internal sealed class LaunchHost : IDisposable {
             IAgentDirectory directory, IServerSessionsService sessions, Func<Task<string[]>> knownRepositories,
             Func<string, string> resolveMainRoot, RepoIdentityResolver repoIdentity, string? localMachineId, string? appServerUrl,
             Func<ResumeProbeRequestDto, CancellationToken, Task<ResumeProbeReplyDto?>> probeResume,
-            Func<string, CancellationToken, Task<SessionRowFetch>> readSession, INextWorkApi nextWork, TimeProvider time) {
+            Func<string, CancellationToken, Task<SessionRowFetch>> readSession, INextWorkApi nextWork, TimeProvider time,
+            Func<string, string?>? readOriginUrl = null) {
         _host = host;
         _daemon = daemon;
         _lane = lane;
@@ -83,6 +85,7 @@ internal sealed class LaunchHost : IDisposable {
         _probeResume = probeResume;
         _readSession = readSession;
         _nextWork = nextWork;
+        _checkouts = new(async () => [.. await LocalRepositoriesAsync()], readOriginUrl);
         _time = time;
     }
 
@@ -297,7 +300,14 @@ internal sealed class LaunchHost : IDisposable {
             if (named && !local.Contains(PlatformPaths.Normalize(checkout.RepoPath))) continue;
             checkouts.Add(new(checkout.DaemonName, named, checkout.RepoPath, [.. checkout.Vendors ?? []]));
         }
-        return new(prepared.Refusal, prepared.Repo, [.. checkouts], prepared.Prompt);
+        var localCheckout = prepared.Refusal == "no_matching_daemon" ? await LocalCheckoutAsync(prepared.Repo, ct) : null;
+        return new(prepared.Refusal, prepared.Repo, [.. checkouts], prepared.Prompt, localCheckout);
+    }
+
+    async Task<string?> LocalCheckoutAsync(string? repository, CancellationToken ct) {
+        var slash = repository?.LastIndexOf('/') ?? -1;
+        if (slash <= 0 || slash == repository!.Length - 1) return null;
+        return await _checkouts.FindAsync(RepoHashHelper.ComputeRepoHash(repository[..slash], repository[(slash + 1)..]), ct);
     }
 
     async Task<List<string>> LocalRepositoriesAsync() {

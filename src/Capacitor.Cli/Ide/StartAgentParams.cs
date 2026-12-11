@@ -44,7 +44,10 @@ internal sealed record PrepareNextWorkParams(string? TargetKey);
 /// <param name="Repository">The item's repository, <c>owner/name</c>.</param>
 /// <param name="Checkouts">The viewer's checkouts of it the server found, each a runner and repository to start on.</param>
 /// <param name="Prompt">What the server would have the agent told; the client may edit it before it starts.</param>
-internal sealed record PrepareNextWorkResult(string? Refusal, string? Repository, NextWorkCheckout[] Checkouts, string? Prompt);
+/// <param name="LocalCheckout">With <c>no_matching_daemon</c>, this machine's checkout of the repository when one is
+/// known: a plain start there carries no claim.</param>
+internal sealed record PrepareNextWorkResult(string? Refusal, string? Repository, NextWorkCheckout[] Checkouts, string? Prompt,
+    string? LocalCheckout = null);
 
 /// <param name="Runner">The daemon's name, as <c>agents/start</c> takes it.</param>
 /// <param name="Local">Whether it is this machine's daemon.</param>

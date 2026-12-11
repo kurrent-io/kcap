@@ -95,6 +95,35 @@ public partial class IdeHostTests {
     }
 
     [Test]
+    public async Task With_no_matching_daemon_prepare_next_work_names_this_machines_checkout() {
+        using var other = new TempDir();
+        using var dir = new TempDir();
+        using var host = new Host();
+        host.KnownRepositories = [other.Path, dir.Path];
+        host.Origins[other.Path] = "git@github.com:kurrent-io/other.git";
+        host.Origins[dir.Path] = "https://github.com/kurrent-io/app.git";
+        host.NextWork.Preparation = new(NextWorkReadKind.Ready, new NextWorkLaunchPreparationDto("no_matching_daemon", "kurrent-io/app", [], [], "Do the item"));
+        await host.InitializeAsync();
+
+        var result = await PrepareNextWorkAsync(host);
+
+        await Assert.That(result["local_checkout"]!.GetValue<string>()).IsEqualTo(dir.Path);
+    }
+
+    [Test]
+    public async Task Prepare_next_work_names_no_local_checkout_when_the_server_found_one() {
+        using var dir = new TempDir();
+        using var host = new Host();
+        host.KnownRepositories = [dir.Path];
+        host.Origins[dir.Path] = "https://github.com/kurrent-io/app.git";
+        await host.InitializeAsync();
+
+        var result = await PrepareNextWorkAsync(host);
+
+        await Assert.That(result["local_checkout"]).IsNull();
+    }
+
+    [Test]
     [Arguments(NextWorkReadKind.Unavailable, "unavailable")]
     [Arguments(NextWorkReadKind.SignedOut, "not_signed_in")]
     [Arguments(NextWorkReadKind.Failed, "unknown")]

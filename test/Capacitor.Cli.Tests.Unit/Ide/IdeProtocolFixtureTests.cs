@@ -173,6 +173,10 @@ public class IdeProtocolFixtureTests {
         RoundTripsAsync("agents.prepare_next_work.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.PrepareNextWorkResult);
 
     [Test]
+    public Task Agents_prepare_next_work_no_matching_daemon_result() =>
+        RoundTripsAsync("agents.prepare_next_work.no_matching_daemon.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.PrepareNextWorkResult);
+
+    [Test]
     public Task Agents_start_result() =>
         RoundTripsAsync("agents.start.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.StartAgentResult);
 
