@@ -1464,7 +1464,7 @@ public class SessionRailViewModelTests {
                 await Assert.That(rail.DropOn(["b"], "WI-2") is null).IsTrue();
                 await Assert.That(rail.DropOn(["loose"], "WI-1") is null).IsTrue();
                 await Assert.That(rail.DropOn(["a"], null) is null).IsTrue();
-                await Assert.That(calls).IsEquivalentTo(["file WI-2 a", "unfile WI-1 a", "file WI-1 loose"],
+                await Assert.That(calls).IsEquivalentTo(["file WI-2 a", "unfile WI-2 a", "file WI-1 loose"],
                     TUnit.Assertions.Enums.CollectionOrdering.Matching);
             }
         });

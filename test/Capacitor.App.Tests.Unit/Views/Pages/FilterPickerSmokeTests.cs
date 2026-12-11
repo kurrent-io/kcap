@@ -27,7 +27,8 @@ public class FilterPickerSmokeTests {
             await Assert.That(search?.FindAncestorOfType<FlyoutPresenter>()).IsNotNull();
             search!.Text = "FLAKY";
             Dispatcher.UIThread.RunJobs();
-            var rows = search.FindAncestorOfType<FlyoutPresenter>()!.GetVisualDescendants().OfType<Button>().ToList();
+            var rows = search.FindAncestorOfType<FlyoutPresenter>()!.GetVisualDescendants().OfType<ItemsControl>().Single()
+                .GetVisualDescendants().OfType<Button>().ToList();
             await Assert.That(rows.Count).IsEqualTo(1);
 
             window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);

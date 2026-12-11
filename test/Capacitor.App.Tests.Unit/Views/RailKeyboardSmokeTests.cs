@@ -78,7 +78,7 @@ public class RailKeyboardSmokeTests {
 
     [Test]
     public Task Left_folds_a_group_and_right_unfolds_it() => AvaloniaSession.RunOnUiAsync(() => WithRailAsync(async (window, list) => {
-        var row = list.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("railRow"));
+        var row = list.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("railRow") && b.IsEffectivelyVisible);
         row.Focus(NavigationMethod.Tab);
         Pump(window);
         Press(window, PhysicalKey.ArrowLeft);

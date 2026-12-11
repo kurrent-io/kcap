@@ -187,7 +187,9 @@
                 <MultiBinding Converter="{x:Static BoolConverters.And}">
                     <Binding Path="$parent[views:RemoteSessionView].((vm:RemoteSessionViewModel)DataContext).ShowsWorkContext" />
                     <Binding Path="$parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedPage"
-                             Converter="{x:Static ObjectConverters.IsNull}" FallbackValue="True" />
+                             Converter="{x:Static ObjectConverters.IsNull}">
+                        <Binding.FallbackValue><x:Boolean>True</x:Boolean></Binding.FallbackValue>
+                    </Binding>
                 </MultiBinding>
             </views:WorkContextView.IsVisible>
         </views:WorkContextView>
