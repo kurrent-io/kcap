@@ -256,7 +256,8 @@ internal sealed class LaunchHost : IDisposable {
     /// past the pages read. Where there is none, why not: <c>session_not_found</c>, or <c>unknown</c> where the server
     /// did not answer or cannot read one by id.</summary>
     async Task<(RepoSessionDto? Session, string? Missing)> SessionAsync(string sessionId, CancellationToken ct) {
-        foreach (var cache in new[] { _sessions.Ended, _sessions.MineLive, _sessions.Live })
+        // Live first: a live-only read lists a session running again before a full read drops its ended row.
+        foreach (var cache in new[] { _sessions.MineLive, _sessions.Live, _sessions.Ended })
             if (cache.Lookup(sessionId) is { HasValue: true } listed) return (listed.Value, null);
 
         var read = await _readSession(sessionId, ct);

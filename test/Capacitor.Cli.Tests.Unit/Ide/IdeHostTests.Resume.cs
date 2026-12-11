@@ -172,6 +172,19 @@ public partial class IdeHostTests {
         await Assert.That(result["can_resume"]!.GetValue<bool>()).IsTrue();
     }
 
+    /// <summary>A live-only read lists a session that is running again before a full read drops its ended row, so
+    /// both are held for a while.</summary>
+    [Test]
+    public async Task A_session_running_again_is_not_resumed_from_its_stale_ended_row() {
+        using var host = Resumable();
+        host.Sessions.LiveCache.AddOrUpdate(Ended(status: "active"));
+        await host.InitializeAsync();
+
+        var result = await PrepareResumeAsync(host);
+
+        await Assert.That(result["refusal"]!.GetValue<string>()).IsEqualTo(ResumeInPlace.NotEnded);
+    }
+
     [Test]
     public async Task A_resume_starts_the_sessions_vendor_where_it_ran_on_this_machine() {
         using var host = Resumable();
