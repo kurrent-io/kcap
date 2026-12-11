@@ -108,6 +108,19 @@ public class ServerConnectionServiceTests {
         await WaitUntilAsync(() => HubTestHost.ActivityWatches == 2, what: "a watch on the reconnected connection");
     }
 
+    /// A watch the server fails to take on a connection that holds is asked for again; only the watch that holds
+    /// nudges the lane.
+    [Test]
+    public async Task A_watch_the_server_fails_to_take_is_asked_for_again() {
+        await using var host = await HubTestHost.StartAsync();
+        HubTestHost.ActivityWatchFailures = 2;
+        await using var lane = Lane(host, [TimeSpan.FromMilliseconds(20)]);
+        var held = lane.AgentActivityChanged.Take(1).ToTask();
+        lane.Start();
+        await held.WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.That(HubTestHost.ActivityWatches).IsEqualTo(3);
+    }
+
     /// Each push as the server sends it, one entry per HubBroadcasts name.
     static readonly Dictionary<string, object?[]> WirePushes = new() {
         [HubBroadcasts.AgentInstancesChanged]   = [],

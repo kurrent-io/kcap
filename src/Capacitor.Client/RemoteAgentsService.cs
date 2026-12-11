@@ -186,8 +186,8 @@ public sealed class RemoteAgentsService : IRemoteAgentsService, IDisposable {
             .Select(_ => Observable.FromAsync(RefreshDaemonAccountsAsync))
             .Merge()
             .Subscribe();
-        // Sample, not Throttle: a debounce waits for a quiet a busy fleet never gives. Zero is the tests' pass-through,
-        // which Sample cannot take as a period.
+        // Sample, not Throttle: a debounce waits for a quiet a busy fleet never gives. A zero window, which tests pass,
+        // takes Throttle with no wait instead, because Sample would spin on a zero period.
         var activityWindow = debounce ?? ActivitySample;
         var scheduler = activityScheduler ?? DefaultScheduler.Instance;
         var activity = activityWindow == TimeSpan.Zero

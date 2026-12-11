@@ -474,18 +474,38 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
     /// The server sends activity nudges only to a connection that asked, and forgets the ask with the connection. A move
     /// before the watch held was sent to no one, so the lane nudges once itself.
     void WatchAgentActivity(int generation, HubConnection hub, CancellationToken ct) {
+        var connection = hub.ConnectionId;
         _ = WatchAsync();
 
         async Task WatchAsync() {
-            try {
-                await hub.InvokeAsync(HubMethods.WatchAgentActivity, ct).ConfigureAwait(false);
-            } catch (Exception) {
-                // An older server has no such method; the agent list still follows AgentInstancesChanged.
-                return;
+            var failures = 0;
+            while (true) {
+                try {
+                    await hub.InvokeAsync(HubMethods.WatchAgentActivity, ct).ConfigureAwait(false);
+                    break;
+                } catch (HubException ex) when (IsMissingMethod(ex, HubMethods.WatchAgentActivity)) {
+                    // An older server: the agent list still follows AgentInstancesChanged.
+                    return;
+                } catch (Exception) when (ct.IsCancellationRequested) {
+                    return;
+                } catch (Exception ex) {
+                    // A dropped connection asks again on its reconnect or redial.
+                    if (!Watching(hub, connection)) return;
+                    Log("server_activity_watch_failed", ("exception_type", ex.GetType().Name), ("detail", ex.Message));
+                    if (++failures == ActivityWatchAttempts) return;
+                }
+                try { await Task.Delay(_retry.Delay(failures - 1), _time, ct).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
+                if (!Watching(hub, connection)) return;
             }
             Push(generation, _agentActivity, Unit.Default);
         }
+
+        static bool Watching(HubConnection hub, string? connection) =>
+            hub.State == HubConnectionState.Connected && hub.ConnectionId == connection;
     }
+
+    /// A server that keeps refusing the watch is asked again by the next connect.
+    const int ActivityWatchAttempts = 5;
 
     /// Checked and delivered under the lock that advances the generation, so a push from a retired
     /// hub cannot pass the check and then land after a restart has connected another account.
