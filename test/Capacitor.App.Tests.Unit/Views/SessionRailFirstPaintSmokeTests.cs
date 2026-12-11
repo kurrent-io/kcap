@@ -135,7 +135,7 @@ public class SessionRailFirstPaintSmokeTests {
         return true;
     });
 
-    /// A viewport that ends in the gap above an expanded group's first row shows no row.
+    /// A viewport that ends inside an expanded group, above its first row, shows no row.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task A_viewport_ending_above_the_first_row_is_not_painted() => AvaloniaSession.DispatchAsync(async () => {
@@ -148,17 +148,18 @@ public class SessionRailFirstPaintSmokeTests {
         try {
             window.Show();
             Dispatcher.UIThread.RunJobs();
-            foreach (var group in rail.Groups.Take(rail.Groups.Count - 1)) await group.ToggleCommand.Execute();
+            foreach (var folded in rail.SessionGroups.Take(rail.SessionGroups.Count - 1)) await folded.ToggleCommand.Execute();
             window.Panes.RailCollapsed = false;
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
             var view = window.SessionRail;
             var scroll = view.RailScroll;
-            var rows = view.RailGroups.ContainerFromIndex(rail.Groups.Count - 1)!.FindDescendantOfType<ItemsControl>()!;
+            var group = view.RailSessionGroups.ContainerFromIndex(rail.SessionGroups.Count - 1)!;
+            var rows = group.FindDescendantOfType<ItemsControl>()!;
             var row = ((ContentPresenter)rows.ContainerFromIndex(0)!).Child!;
             var rowTop = row.TranslatePoint(default, scroll)!.Value.Y + scroll.Offset.Y;
-            var rowsTop = rows.TranslatePoint(default, scroll)!.Value.Y + scroll.Offset.Y;
-            await Assert.That(rowTop).IsGreaterThan(rowsTop);
+            var groupTop = group.TranslatePoint(default, scroll)!.Value.Y + scroll.Offset.Y;
+            await Assert.That(rowTop).IsGreaterThan(groupTop);
             await Assert.That(rowTop - 1).IsGreaterThan(scroll.Viewport.Height);
 
             scroll.Offset = new Vector(0, rowTop - 1 - scroll.Viewport.Height);

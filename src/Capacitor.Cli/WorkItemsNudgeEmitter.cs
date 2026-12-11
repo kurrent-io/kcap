@@ -5,8 +5,7 @@ namespace Capacitor.Cli;
 
 /// <summary>
 /// Builds the SessionStart "work items" nudge fragment: short standing guidance telling the agent it
-/// is in a recorded kcap session and that it should register the session with its work
-/// item and declare the work's structure (breakdown + dependencies) as it discovers them.
+/// is in a recorded kcap session and should work its work item in a loop: find it, start it, publish the result.
 ///
 /// <para>Unlike the team-memory index and judge-fact guidelines, this nudge takes no server round-trip
 /// and no lease of its own: it is a function of the current session id and the entitlements already
@@ -16,7 +15,7 @@ namespace Capacitor.Cli;
 /// state of those lanes — a cache READ preserves that, which a fetch would not.</para>
 ///
 /// <para>The current session id is rendered verbatim so a harness without an ambient
-/// <c>KCAP_SESSION_ID</c> can pass it to <c>declare_work_item</c> explicitly. Returns <c>null</c> when
+/// <c>KCAP_SESSION_ID</c> can pass it to the work items tools explicitly. Returns <c>null</c> when
 /// there is no usable session id, so the caller emits nothing.</para>
 /// </summary>
 static class WorkItemsNudgeEmitter {
@@ -64,17 +63,13 @@ static class WorkItemsNudgeEmitter {
 
         return
             "## Work items\n" +
-            $"You are in a recorded kcap session (id: `{id}`). When you start work on a " +
-            "tracked item, register this session with it using the kcap-workitems MCP tool " +
-            "`declare_work_item` — attach by the issue key, PR number, or existing work-item id you are " +
-            "working on; create a new item by title ONLY when there is genuinely no tracker item, and " +
-            "never invent an id for an item that already exists. If you created a title-only item and an " +
-            "issue- or PR-keyed item for the same work now exists, merge yours into the keyed one with " +
-            "`merge_work_item`; undo a wrong attach with `detach_work_item`, never by declaring a breakdown. " +
-            "As you discover structure, declare it: " +
-            "`declare_work_breakdown` when the work splits into a parent and parts, and " +
-            "`declare_work_relation` when you find a dependency (`blocks` = this item blocks the other; " +
-            "`blocked_by` = this item is blocked by the other). If a tool cannot resolve the session " +
+            $"You are in a recorded kcap session (id: `{id}`). Work on a work item or one of its parts in a " +
+            "loop with the kcap-workitems MCP tools: find it with `list_session_work` or `list_work`, start it " +
+            "with `get_context`, which puts this session on it and answers its job, what to read first and what " +
+            "it waits on, do the work, then `publish` the PRs and issues it produced and what is left unfinished. " +
+            "A rejected `publish` says what to fix. Undo a wrong start with `leave_work`. Never invent a work " +
+            "item id. Only when the user asks, create a work item with `create_work_item` (then `get_context` " +
+            "to work on it), or split one with `write_part`. If a tool cannot resolve the session " +
             "automatically, pass `session_id` explicitly.";
     }
 }

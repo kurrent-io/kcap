@@ -268,7 +268,7 @@ public partial class HomeViewModelTests {
                 [vm.Harnesses, "pi", "anthropic/claude-opus-5", vm.EffectiveModelCatalog], typeof(string), null,
                 System.Globalization.CultureInfo.InvariantCulture);
 
-            await Assert.That(text as string).EndsWith("· Claude Opus 5 · anthropic");
+            await Assert.That(text as string).EndsWith("(Claude Opus 5 · anthropic)");
         });
     }
 

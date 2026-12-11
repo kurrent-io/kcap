@@ -31,12 +31,11 @@ public static class McpServerTools {
             "rescope_memory", "save_memory", "search_memories", "settle_memory_entry", "update_memory",
         ],
         ["kcap-workitems"] = [
-            "cancel_work_item_eval", "claim_loose_end", "close_loose_end", "declare_loose_end",
-            "declare_work_breakdown", "declare_work_incomplete", "declare_work_item", "declare_work_relation",
-            "detach_work_item", "dismiss_next_work", "get_next_work", "get_session_work_items",
-            "get_work_item_eval", "get_work_item_topology", "list_dismissed_next_work", "list_loose_ends",
-            "list_work_item_evals", "merge_work_item", "release_loose_end", "reopen_loose_end",
-            "request_work_item_eval", "restore_next_work", "retract_work_breakdown", "retract_work_relation",
+            "cancel_work_item_eval", "claim_loose_end", "close_loose_end", "create_work_item", "declare_loose_end",
+            "dismiss_next_work", "get_context", "get_next_work", "get_work_item_eval", "leave_work",
+            "list_dismissed_next_work", "list_loose_ends", "list_session_work", "list_work", "list_work_item_evals",
+            "publish", "release_loose_end", "reopen_loose_end", "request_work_item_eval", "restore_next_work",
+            "write_part",
         ],
         ["kcap-plans"] = [
             "declare_plan_document", "get_plan", "set_plan_tasks", "update_plan_task",

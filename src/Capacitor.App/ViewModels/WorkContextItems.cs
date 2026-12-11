@@ -6,21 +6,6 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
 
-/// One declared part: settled by the server's milestone, else the one this session is attached
-/// to, else unknown.
-public sealed class WorkContextPartViewModel(string title, WorkContextPartMark mark) {
-    public string Title { get; } = title;
-    public WorkContextPartMark Mark { get; } = mark;
-    public bool IsSettled => Mark == WorkContextPartMark.Settled;
-    public bool IsThisSession => Mark == WorkContextPartMark.ThisSession;
-    /// The tip names the mark so colour is not alone.
-    public string MarkTip => Mark switch {
-        WorkContextPartMark.Settled => "Completed — settled on this work item.",
-        WorkContextPartMark.ThisSession => "In progress in this session.",
-        _ => "Not yet settled.",
-    };
-}
-
 /// A pull-request or issue card. The URL is server-returned, so it crosses the same trust boundary
 /// the chat tab applies before a link reaches the shell opener.
 public sealed class WorkContextLinkViewModel : ReactiveObject {

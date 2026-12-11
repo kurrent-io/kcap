@@ -50,6 +50,18 @@ public class HostedLaunchMarkersTests {
         }
     }
 
+    /// <summary>A project inherited from the daemon's own environment never stands in for the launch's.</summary>
+    [Test]
+    [Arguments("proj-1", "proj-1")]
+    [Arguments(null, null)]
+    public async Task A_launch_exports_its_own_project_only(string? launched, string? exported) {
+        var env = new Dictionary<string, string?> { ["KCAP_PROJECT_ID"] = "inherited" };
+
+        HostedLaunchMarkers.Apply(env, Ctx(isReviewFlow: false, flowRole: null) with { ProjectId = launched });
+
+        await Assert.That(env.GetValueOrDefault("KCAP_PROJECT_ID")).IsEqualTo(exported);
+    }
+
     /// <summary>Nothing may tie a private agent's session to the agent, an id inherited from the daemon's
     /// own environment included.</summary>
     [Test]

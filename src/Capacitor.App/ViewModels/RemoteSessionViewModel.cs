@@ -353,7 +353,8 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             Func<bool>? inAppPages = null, Func<Task>? retryConnection = null, LocalServerRecoveryViewModel? localServer = null,
             IAttachmentUploader? uploader = null, RemoteTranscriptCache? transcripts = null,
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null,
-            PromptImageFiles? promptImages = null, ChatReadingPositions? readingPositions = null, DesktopUsage? usage = null) {
+            PromptImageFiles? promptImages = null, ChatReadingPositions? readingPositions = null, DesktopUsage? usage = null,
+            IWorkItemPageApi? workItems = null, Action<string>? openWorkItem = null) {
         _usage = usage ?? DesktopUsage.Off;
         _drafts = drafts;
         _localMachine = localMachine;
@@ -392,12 +393,12 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
         var runs = _runs = new SessionRuns(time) { OpensSubagents = readSubagent is not null };
         commands?.Track(row.Key, runs).DisposeWith(_disposables);
         WorkContext = new WorkContextViewModel(_presence, workContext, time, opener, runs,
-            requestSignIn, signInCompleted, actions.OpenWorkItemInWeb, plans, planActivity,
+            requestSignIn, signInCompleted, openWorkItem, plans, planActivity,
             artefacts: Artefacts, isRemote: true, serverLane: lane.Status,
             canSendToAgent: () => Chat is { ShowsComposer: true, CanSendText: true },
             sendToAgent: text => Chat?.SendTextAsync(text) ?? Task.FromResult(false),
             canDraftForAgent: CanPrefillComposer, draftForAgent: PrefillComposer, models: models, modelHost: ModelHost.Of(row),
-            layout: workContextLayout);
+            layout: workContextLayout, workItems: workItems, notifier: notifier);
         WorkContext.RunOpened += OpenSubagent;
         _disposables.Add(Disposable.Create(() => WorkContext.RunOpened -= OpenSubagent));
         // An open subagent belongs to the session it was opened from.
@@ -573,7 +574,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
                 (ended, movedLocal, inFlight, access, daemonDown) => !IsSessionOnly && !ended && !movedLocal && !inFlight.Contains(stopKey)
                     && access.CanPressKeys && !daemonDown);
         StopCommand = ReactiveCommand.Create(
-            () => actions.RequestStop(row.Id, $"{_row.Vendor} · {_row.RepoGroupLabel}", _row.Kind, AgentOrigin.Remote,
+            () => actions.RequestStop(row.Id, AgentActionService.StopLabel(_row), _row.Kind, AgentOrigin.Remote,
                 accepted: () => RxSchedulers.MainThreadScheduler.Schedule(() => {
                     _stopAccepted = true;
                     if (SessionEnded) _ended.OnNext(Unit.Default);

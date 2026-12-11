@@ -41,17 +41,23 @@ public static class WorkContextCards {
             : Same(requested, card.RequestedId) || Same(requested, card.PrimaryId);
         card = card with { RequestedId = requested, PrimaryId = served ?? (samePrimary ? card.PrimaryId : requested) };
 
-        if (read.Item is { } item) card = ApplyItem(card, item, read.Assignments, requester);
+        // A failed parts read keeps the last title for the same work item, as a failed item read does.
+        var titleFromParts = read.Parts is not null || (read.PartsFailed && samePrimary && card.TitleFromParts);
+        if (read.Item is { } item) card = ApplyItem(card, item, read.Assignments, requester, withTitle: !titleFromParts);
         else if (!samePrimary) card = ClearItem(card) with { Title = read.Primary.Label };
+        if (read.Parts is { } parts) card = card with { Title = parts.WorkItem.Title };
 
         if (!read.TopologyFailed && read.Topology is { } topology) card = ApplyTopology(card, topology);
         else if (!samePrimary) card = ClearTopology(card);
 
-        return card with { Phase = WorkContextPhase.Ready, IsStale = read.ItemFailed || read.TopologyFailed || read.SummaryFailed };
+        return card with {
+            Phase = WorkContextPhase.Ready, TitleFromParts = titleFromParts,
+            IsStale = read.ItemFailed || read.TopologyFailed || read.SummaryFailed || read.PartsFailed,
+        };
     }
 
     static WorkContextCard ApplyItem(WorkContextCard card, WorkItemDto item, IReadOnlyList<SessionWorkItemAssignmentDto> assignments,
-            WorkContextRequester? requester) {
+            WorkContextRequester? requester, bool withTitle) {
         var key = FirstNonBlank(item.Key?.ShortKey);
         // An item with no tracker or generated title arrives with its key as the title.
         var title = FirstNonBlank(item.EnrichedTitle, item.Title) ?? "";
@@ -61,7 +67,7 @@ public static class WorkContextCards {
             SeedIssueIdentity = item.Key is { } seed ? SeedIdentity(seed) : null,
             SeedKey = item.Key,
             Key = key,
-            Title = string.Equals(title, key, StringComparison.OrdinalIgnoreCase) ? "" : title,
+            Title = !withTitle ? card.Title : string.Equals(title, key, StringComparison.OrdinalIgnoreCase) ? "" : title,
             Overview = item.IsOverviewMechanical ? null : FirstNonBlank(item.Overview),
             StateKind = item.State?.Kind,
             Parts = [.. item.Parts.OrderBy(p => p.Ordinal).Select(p => new WorkContextPart(p.WorkItemId, p.Title, PartMark(p, attached)))],

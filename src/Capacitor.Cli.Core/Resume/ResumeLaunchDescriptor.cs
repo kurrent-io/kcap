@@ -39,6 +39,7 @@ public sealed record ResumeLaunchDescriptor(
     bool? WorktreeOwnsBranch = null,
     string? ApprovalsReviewer = null,
     string? AccountLabel = null,
+    string? ProjectId = null,
     // The ended session a hand-off successor takes over; null in an entry written without it, which has none to finish.
     HandoffSourceContext? HandoffSource = null
 );

@@ -4,15 +4,16 @@ using Capacitor.App.Services;
 
 namespace Capacitor.App.Views;
 
-/// Sizes a session view's work-context column from its window's <see cref="PaneLayout"/>. Outside a
+/// Sizes a view's details column from its window's <see cref="PaneLayout"/>. Outside a
 /// <see cref="MainWindow"/> the column keeps its minimum width and neither button shows, since
 /// nothing could bring a hidden pane back. Inside one, a view too narrow for the pane and a chat
 /// column hides the pane until it is wide again (<see cref="ContextPaneFit"/>).
 public static class ContextPaneSizing {
-    public static void Attach(Control view, ColumnDefinition column, Control pane, WorkContextView content,
+    public static void Attach(Control view, ColumnDefinition column, Control pane, Button hideButton,
             GridSplitter splitter, Button showButton) {
         PaneLayout? panes = null;
         MainWindow? subscribed = null;
+        var slide = new PaneSlide(column, pane, Dock.Right);
         var fit = new ContextPaneFit();
 
         bool InFocusMode() => TopLevel.GetTopLevel(view) is MainWindow { IsInFocusMode: true };
@@ -23,15 +24,14 @@ public static class ContextPaneSizing {
             var focusShow = collapsed && (pane.IsKeyboardFocusWithin || splitter.IsFocused);
             var focusHide = !collapsed && showButton.IsFocused;
             column.MinWidth = panes is null ? PaneLayout.ContextMinWidth : 0;
-            column.Width = new GridLength(collapsed ? 0 : panes?.ContextWidth ?? PaneLayout.ContextMinWidth);
-            pane.IsVisible = !collapsed;
+            slide.Apply(collapsed, panes?.ContextWidth ?? PaneLayout.ContextMinWidth);
             splitter.IsVisible = !collapsed;
             showButton.IsVisible = collapsed && !inFocusMode;
-            content.HideButton.IsVisible = panes is not null;
+            hideButton.IsVisible = panes is not null;
             view.SetValue(ChatReadingColumn.ContextHiddenProperty, collapsed);
             // Hiding a focused control drops focus, so hand it to the control that stays visible.
             if (focusShow && showButton.IsEffectivelyVisible) showButton.Focus(NavigationMethod.Tab);
-            if (focusHide) content.HideButton.Focus(NavigationMethod.Tab);
+            if (focusHide) hideButton.Focus(NavigationMethod.Tab);
         }
 
         void OnChanged(object? sender, EventArgs e) => Apply();
@@ -75,7 +75,7 @@ public static class ContextPaneSizing {
             panes.ContextWidth = hides ? PaneLayout.ContextMinWidth : column.ActualWidth;
             if (hides) panes.ContextCollapsed = true;
         };
-        content.HideRequested += (_, _) => {
+        hideButton.Click += (_, _) => {
             fit.Hidden();
             if (panes is not null) panes.ContextCollapsed = true;
         };

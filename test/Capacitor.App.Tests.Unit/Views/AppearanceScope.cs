@@ -49,7 +49,7 @@ internal sealed class AppearanceScope : IDisposable {
     }
 
     public static string[] Text(Control target) {
-        if (!ToolTip.GetIsOpen(target) || ToolTip.GetTip(target) is not ToolTip tooltip)
+        if (!ToolTip.GetIsOpen(target) || ToolTip.GetTip(target) is not Visual tooltip)
             throw new InvalidOperationException("Structured tooltip is not open.");
         return tooltip.GetVisualDescendants().OfType<TextBlock>()
             .Where(text => text.IsEffectivelyVisible).Select(text => text.Text!)

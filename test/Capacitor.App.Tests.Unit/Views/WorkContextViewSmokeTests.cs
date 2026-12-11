@@ -185,31 +185,6 @@ public class WorkContextViewSmokeTests {
         return new WorkContextRead(WorkContextReadKind.Ready, [row], row, item, null, new SessionSummaryDto { SessionId = SessionA }, false, false, false, null);
     }
 
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task The_work_item_badge_tracks_refreshed_state_with_its_shared_style_and_accessible_label() {
-        await RunOnUiAsync(async () => {
-            await using var host = new Host();
-            var read = KeyOnlyRead();
-            await host.ShowAsync(read);
-            var badge = host.Find<StatusBadge>("StatePill");
-            var word = badge.GetVisualDescendants().OfType<TextBlock>().Single();
-            var peer = Peer(badge);
-            foreach (var kind in new[] { "in_flight", "shipped", "closed", "in_flight" }) {
-                host.Source.Enqueue(read with { Item = read.Item! with { State = new WorkItemStateDto { Kind = kind } } });
-                await host.Vm.RefreshCommand.Execute();
-                await (host.Vm.PendingReadForTesting ?? Task.CompletedTask);
-                Dispatcher.UIThread.RunJobs();
-                host.Window.UpdateLayout();
-
-                await Assert.That(badge.IsEffectivelyVisible).IsTrue();
-                await Assert.That(word.Text).IsEqualTo(kind.Replace('_', ' ').ToUpperInvariant());
-                await Assert.That(peer.GetName()).IsEqualTo(word.Text);
-                await Assert.That(peer.GetChildren()).IsEmpty();
-            }
-        });
-    }
-
     /// Before the daemon reports the agent the pane knows no harness, checkout or requester, so the
     /// sections that would hold only dashes stay out and the waiting note stands alone.
     [Test]
@@ -245,15 +220,12 @@ public class WorkContextViewSmokeTests {
             await using var host = new Host();
             await host.ShowAsync(KeyOnlyRead(issueKey));
 
-            var key = host.Find<TextBlock>("WorkContextKey");
-            await Assert.That(key.Text).IsEqualTo("WK-2198");
-            await Assert.That(key.IsEffectivelyVisible).IsTrue();
-            await Assert.That(host.Find<TextBlock>("WorkContextTitle").IsEffectivelyVisible).IsFalse();
+            var title = host.Find<TextBlock>("WorkContextTitle");
+            await Assert.That(title.Text).IsEqualTo("WK-2198");
+            await Assert.That(host.Find<TextBlock>("WorkContextKey").IsEffectivelyVisible).IsFalse()
+                .Because("the key already names the work item");
 
             var issueSection = host.Find<StackPanel>("IssueSection");
-            var open = host.Find<Button>("OpenWorkItemButton");
-            await Assert.That(open.IsEffectivelyVisible).IsTrue();
-            await Assert.That(open.Parent).IsSameReferenceAs(host.Find<Button>("RefreshButton").Parent);
             await Assert.That(issueSection.IsEffectivelyVisible).IsEqualTo(!inline);
             if (!inline) {
                 var linkKey = host.Find<TextBlock>("IssueKey");
@@ -285,11 +257,8 @@ public class WorkContextViewSmokeTests {
         var issue = read.Item!.Links[0] with { State = "In Progress" };
         await host.ShowAsync(read with { Item = read.Item with { Links = [issue] } });
         var workItem = host.Find<Button>("OpenWorkItemButton");
+        await Assert.That(Peer(workItem).GetName()).IsEqualTo("Open WK-2198");
         workItem.Focus(NavigationMethod.Directional);
-        AppearanceScope.Press(host.Window, PhysicalKey.F1, RawInputModifiers.Shift);
-        await Assert.That(AppearanceScope.Text(workItem)).IsEquivalentTo(
-            new[] { "WK-2198", "In flight" }, CollectionOrdering.Matching);
-        AppearanceScope.Press(host.Window, PhysicalKey.Escape);
         AppearanceScope.Press(host.Window, PhysicalKey.Enter);
         await Assert.That(openedWorkItems).IsEquivalentTo(new[] { "w1" });
 
@@ -364,7 +333,7 @@ public class WorkContextViewSmokeTests {
         within.GetVisualDescendants().OfType<Border>().Where(b => b.Classes.Contains("avatar")).ToArray();
 
     static int VisibleChevrons(Control within) =>
-        within.GetVisualDescendants().OfType<AppIcon>().Count(p => p.Classes.Contains("chevron") && p.IsEffectivelyVisible);
+        within.GetVisualDescendants().OfType<FoldChevron>().Count(p => p.Classes.Contains("chevron") && p.IsEffectivelyVisible);
 
     static AutomationPeer Peer(Control control) => ControlAutomationPeer.CreatePeerForElement(control);
 
@@ -564,51 +533,6 @@ public class WorkContextViewSmokeTests {
             await Assert.That(name.IsEffectivelyVisible).IsTrue();
         });
     }
-
-    /// Folded, which is how the section starts, the header carries a marked count for open, this
-    /// session and done, and the list holds this session's parts alone.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task The_collapsed_parts_section_counts_every_mark_and_lists_this_sessions_parts_only() {
-        await RunOnUiAsync(async () => {
-            await using var host = new Host();
-            var primary = new SessionWorkItemAssignmentDto { WorkItemId = "w1", Label = "WK-2198", Source = "mcp", Confidence = 1, IsPrimary = true };
-            var here = new SessionWorkItemAssignmentDto { WorkItemId = "p2", Label = "part", Source = "mcp", Confidence = 1, IsPrimary = false };
-            var item = new WorkItemDto {
-                WorkItemId = "w1",
-                Title = "WK-2198",
-                Key = new WorkItemKeyDto { ShortKey = "WK-2198", Provider = "linear", Kind = "issue", Value = "WK-2198" },
-                State = new WorkItemStateDto { Kind = "in_flight" },
-                Parts = [
-                    new WorkItemPartDto { WorkItemId = "p1", Title = "Open one", Ordinal = 0 },
-                    new WorkItemPartDto { WorkItemId = "p2", Title = "Here", Ordinal = 1 },
-                    new WorkItemPartDto { WorkItemId = "p3", Title = "Open two", Ordinal = 2 },
-                    new WorkItemPartDto { WorkItemId = "p4", Title = "Done", Ordinal = 3, IsSettled = true },
-                ],
-            };
-            await host.ShowAsync(new WorkContextRead(WorkContextReadKind.Ready, [primary, here], primary, item, null,
-                new SessionSummaryDto { SessionId = SessionA }, false, false, false, null));
-
-            var counts = host.Find<ItemsControl>("PartCounts");
-            await Assert.That(counts.IsEffectivelyVisible).IsTrue();
-            await Assert.That(host.Find<TextBlock>("PartsHeaderText").IsEffectivelyVisible).IsFalse();
-            await Assert.That(VisibleTexts(counts)).IsEquivalentTo(new[] { "2", "1", "1" }, CollectionOrdering.Matching);
-
-            await Assert.That(host.Find<ItemsControl>("PartsList").IsEffectivelyVisible).IsFalse();
-            var folded = host.Find<ItemsControl>("ThisSessionPartsList");
-            await Assert.That(folded.IsEffectivelyVisible).IsTrue();
-            await Assert.That(VisibleTexts(folded)).IsEquivalentTo(new[] { "Here" });
-
-            await host.Vm.TogglePartsCommand.Execute();
-            Dispatcher.UIThread.RunJobs();
-            host.Window.UpdateLayout();
-            await Assert.That(folded.IsEffectivelyVisible).IsFalse();
-            await Assert.That(host.Find<TextBlock>("PartsHeaderText").IsEffectivelyVisible).IsTrue();
-            await Assert.That(VisibleTexts(host.Find<ItemsControl>("PartsList")))
-                .IsEquivalentTo(new[] { "Open one", "Here", "Open two", "Done" }, CollectionOrdering.Matching);
-        });
-    }
-
 
     static WorkContextRead CrowdedWhoRead() {
         var read = KeyOnlyRead();
@@ -854,7 +778,11 @@ public class WorkContextViewSmokeTests {
             await Assert.That(facts.IsEffectivelyVisible).IsTrue();
 
             Click();
-            await Assert.That(facts.IsEffectivelyVisible).IsFalse();
+            await WorkspaceFixtures.WaitUntilAsync(() => {
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+                return !facts.IsEffectivelyVisible;
+            }, what: "the checkout rows to fold");
         });
     }
 

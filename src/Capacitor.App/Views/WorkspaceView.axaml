@@ -2,15 +2,23 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
              xmlns:views="clr-namespace:Capacitor.App.Views"
+             xmlns:workItemPage="clr-namespace:Capacitor.App.ViewModels.Pages.WorkItemPage"
+             xmlns:pageViews="clr-namespace:Capacitor.App.Views.Pages"
              xmlns:terminal="clr-namespace:SvcSystems.UI.Terminal;assembly=SvcSystems.UI.Terminal"
              x:Class="Capacitor.App.Views.WorkspaceView"
              x:DataType="vm:WorkspaceViewModel">
     <!-- Two columns: the workspace proper, and the work-context pane sized by ContextPaneSizing. The
          terminal keeps its own column, so the size it reports to the PTY is the real center width. -->
-    <Grid x:Name="SplitGrid" ColumnDefinitions="*,320">
+    <!-- The shared scope lines a docked work item page's header divider up with the session header's. -->
+    <Grid x:Name="SplitGrid" ColumnDefinitions="*,320" Grid.IsSharedSizeScope="True">
     <Border Grid.Column="0" Classes="workspaceIslandShadow">
     <Border Classes="workspaceIsland">
-    <Grid RowDefinitions="Auto,Auto,*">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" SharedSizeGroup="PaneHeader" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
         <!-- Header: title over checkout · Chat/Terminal switch · actions.
              Harness/transport live in the work-context pane; leaving is the rail's job. -->
         <Panel x:Name="HeaderOverlay" Grid.Row="0" ZIndex="5" Classes.terminalActive="{Binding IsTerminalActive}">
@@ -19,20 +27,20 @@
                     Padding="20,16,16,16" PointerPressed="OnHeaderPointerPressed">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                 <StackPanel Spacing="6" VerticalAlignment="Center" Margin="0,0,8,0">
-                    <views:SessionTitleEditor x:Name="WorkspaceTitle" DataContext="{Binding TitleEditor}" />
-                    <!-- Auto so the mark keeps the width of its word. A star beside it would
-                         measure the mark with the leftover and clip "Working". -->
-                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                        <views:AgentStatusMark x:Name="WorkspaceStatus" Classes="header"
-                                               DataContext="{Binding Chat.AgentStatus}"
-                                               IsVisible="{Binding !$parent[views:WorkspaceView].((vm:WorkspaceViewModel)DataContext).HasConnectionNotice}"
-                                               HorizontalAlignment="Left" VerticalAlignment="Center" />
-                        <TextBlock x:Name="WorkspaceSubtitle" Grid.Column="1" Text="{Binding RepoLabelText}" FontSize="{StaticResource KcapFontSizeBody}"
-                                   Foreground="{StaticResource KcapMutedBrush}" TextTrimming="CharacterEllipsis"
-                                   VerticalAlignment="Center" />
-                    </Grid>
+                    <views:SessionTitleEditor x:Name="WorkspaceTitle" DataContext="{Binding TitleEditor}"
+                                              IsVisible="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem, Converter={x:Static ObjectConverters.IsNull}}" />
+                    <views:SessionTitleEditor x:Name="WorkItemTitle" DataContext="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem.TitleEditor}"
+                                              IsVisible="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                    <TextBlock x:Name="WorkspaceSubtitle" Text="{Binding RepoLabelText}" FontSize="{StaticResource KcapFontSizeBody}"
+                               Foreground="{StaticResource KcapMutedBrush}" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button x:Name="NewChatButton" Classes="kcapGhost kcapIcon"
+                            Command="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem.NewChatCommand, FallbackValue={x:Null}}"
+                            IsVisible="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem, Converter={x:Static ObjectConverters.IsNotNull}}"
+                            ToolTip.Tip="New chat" AutomationProperties.Name="New chat">
+                        <views:AppIcon Kind="MessageSquarePlus" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
+                    </Button>
                     <Border x:Name="SurfaceSwitch" Classes="kcapSegment workspaceSegment" IsVisible="{Binding ShowsSurfaceSwitch}">
                         <StackPanel Orientation="Horizontal" Spacing="2">
                             <Button x:Name="ChatTabButton" Content="Chat" Classes="kcapSegmentItem"
@@ -120,7 +128,22 @@
     </Grid>
     </Border>
     </Border>
-    <views:WorkContextView x:Name="WorkContextHost" Grid.Column="1" DataContext="{Binding WorkContext}" />
+    <!-- Collapsing hides this wrapper. A work item page docked beside its main chat takes the pane's place. -->
+    <Panel x:Name="ContextColumn" Grid.Column="1">
+        <views:WorkContextView x:Name="WorkContextHost" DataContext="{Binding WorkContext}"
+                               IsVisible="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedPage, Converter={x:Static ObjectConverters.IsNull}}" />
+        <Border BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="1,0,0,0"
+                IsVisible="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedPage, Converter={x:Static ObjectConverters.IsNotNull}}">
+            <ContentControl x:Name="DockedPageHost"
+                            Content="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedPage}">
+                <ContentControl.DataTemplates>
+                    <DataTemplate x:DataType="workItemPage:WorkItemPageViewModel">
+                        <pageViews:WorkItemPageView />
+                    </DataTemplate>
+                </ContentControl.DataTemplates>
+            </ContentControl>
+        </Border>
+    </Panel>
     <!-- Last child so it hit-tests above the workspace column it overhangs. -->
     <GridSplitter x:Name="ContextSplitter" Grid.Column="1" HorizontalAlignment="Left" Classes="sidebarSplitter contextSplitter"
                   AutomationProperties.Name="Resize work details"

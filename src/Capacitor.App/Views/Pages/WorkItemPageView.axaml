@@ -1,0 +1,884 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
+             xmlns:views="clr-namespace:Capacitor.App.Views"
+             xmlns:workItemPage="clr-namespace:Capacitor.App.ViewModels.Pages.WorkItemPage"
+             xmlns:local="clr-namespace:Capacitor.App.Views.Pages"
+             x:Class="Capacitor.App.Views.Pages.WorkItemPageView" ClipToBounds="False"
+             x:DataType="workItemPage:WorkItemPageViewModel">
+    <UserControl.Styles>
+        <!-- Until the first read says whether there is a main chat, the starter keeps its shape but shows nothing,
+             so a main chat arriving fills the space rather than replacing a starter. -->
+        <Style Selector="StackPanel.awaitingRead">
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <Style Selector="TextBlock.bar">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.barAction">
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="Button.barAction /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+        </Style>
+        <Style Selector="Button.inlineEdit">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="6,2" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Cursor" Value="IBeam" />
+        </Style>
+        <Style Selector="Button.inlineEdit /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.inlineEdit:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.inlineEdit:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapRowHoverBrush}" />
+        </Style>
+        <Style Selector="TextBox.inlineEdit">
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+            <Setter Property="CaretBrush" Value="{StaticResource KcapTextBrush}" />
+            <Setter Property="Padding" Value="6,2" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="TextBox.inlineEdit /template/ Border#PART_BorderElement,
+                         TextBox.inlineEdit:focus /template/ Border#PART_BorderElement,
+                         TextBox.inlineEdit:pointerover /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{StaticResource KcapRowHoverBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="Button.groupHead">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.groupHead /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapRowHoverBrush}" />
+        </Style>
+        <Style Selector="Button.groupHead:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.groupHead:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapRowActiveBrush}" />
+        </Style>
+        <Style Selector="Button.partRow">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="4,0,10,0" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="Button.partRow">
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.partRow:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.partRow:pressed /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.partRow.menuOpen /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapRowHoverBrush}" />
+        </Style>
+        <Style Selector="Border.row">
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Border.row:pointerover">
+            <Setter Property="Background" Value="{StaticResource KcapRowHoverBrush}" />
+        </Style>
+        <Style Selector="Border.row Button.makePart">
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <Style Selector="Border.row:pointerover Button.makePart, Border.row:focus-within Button.makePart">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="Button.rowButton">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="FontSize" Value="15" />
+        </Style>
+        <Style Selector="Button.sessionRow">
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="Button.menuRow">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="FontSize" Value="13" />
+        </Style>
+        <Style Selector="Button.linkSum">
+            <Setter Property="Padding" Value="6,2" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.linkSum /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+        </Style>
+        <Style Selector="Button.resourceCard">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector="Button.resourceCard /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        </Style>
+        <Style Selector="Button.resourceCard:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.resourceCard:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
+        </Style>
+        <Style Selector="Border.resourceIcon">
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+        </Style>
+        <!-- Without a background, a drag over the gaps between rows hit-tests through the zone and its outline flickers. -->
+        <Style Selector="StackPanel.group, StackPanel.part">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="StackPanel.groupItems">
+            <Setter Property="Spacing" Value="2" />
+            <Setter Property="Margin" Value="22,2,0,0" />
+        </Style>
+        <Style Selector="Button.dragRow">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.15" Easing="0.4,0,0.2,1" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Button.lifted">
+            <Setter Property="Opacity" Value="0.4" />
+        </Style>
+        <Style Selector="Border.column">
+            <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="4" />
+            <Setter Property="MinHeight" Value="160" />
+            <Setter Property="Width" Value="280" />
+        </Style>
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="ClipToBounds" Value="True" />
+        </Style>
+        <Style Selector="Border.card:pointerover">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
+        </Style>
+        <Style Selector="Border.card TextBlock.sessionMeta">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="Button.cardBody">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="CornerRadius" Value="0" />
+        </Style>
+        <Style Selector="Button.cardBody /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.cardBody:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.cardBody:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Border.pill">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="6,2" />
+            <Setter Property="MinHeight" Value="22" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextElement.Foreground" Value="{StaticResource KcapMutedBrush}" />
+            <Setter Property="TextElement.FontSize" Value="11.5" />
+        </Style>
+        <Style Selector="Button.linkSum.pillButton">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="Button.addSlice">
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <!-- Geometry mirrors Button.partRow so the status glyph and title line up with the slices above. -->
+        <Style Selector="Border.composerRow">
+            <Setter Property="Padding" Value="3,0,6,0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        </Style>
+        <Style Selector="Border.composerRow:focus-within">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
+        </Style>
+        <Style Selector="Border.column TextBlock.composerHint">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="Button.composerStatus">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="1,0,0,0" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBox.composer">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+            <Setter Property="CaretBrush" Value="{StaticResource KcapTextBrush}" />
+            <Setter Property="PlaceholderForeground" Value="{StaticResource KcapFaintBrush}" />
+        </Style>
+        <Style Selector="TextBox.composer /template/ Border#PART_BorderElement,
+                         TextBox.composer:focus /template/ Border#PART_BorderElement,
+                         TextBox.composer:pointerover /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+        <Style Selector="Panel.groupHeadRow:pointerover Button.addSlice, Panel.groupHeadRow:focus-within Button.addSlice,
+                         Border.column:pointerover Button.addSlice, Border.column:focus-within Button.addSlice">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="StackPanel.part.dropOver > Button.partRow /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+        </Style>
+        <Style Selector="Border.column.dropOver, StackPanel.part.dropOver > Border.card">
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+        </Style>
+    </UserControl.Styles>
+
+    <UserControl.Resources>
+        <DataTemplate x:Key="LinkRow" x:DataType="workItemPage:WorkItemPageLink">
+            <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
+                <views:AppIcon Kind="{Binding Icon}" Size="14" Foreground="{StaticResource KcapFaintBrush}"
+                               IsVisible="{Binding !IsMerged}" />
+                <views:AppIcon Kind="{Binding Icon}" Size="14" Foreground="{StaticResource KcapSuccessBrush}"
+                               IsVisible="{Binding IsMerged}" />
+                <TextBlock Grid.Column="1" Text="{Binding DisplayKey}" MinWidth="64" Foreground="{StaticResource KcapMutedBrush}"
+                           VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="{Binding Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="3" Text="{Binding DisplayState}" FontSize="12.5" Foreground="{StaticResource KcapMutedBrush}"
+                           VerticalAlignment="Center" />
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="LinkButton" x:DataType="workItemPage:WorkItemPageLink">
+            <Button Classes="kcapGhost rowButton" ToolTip.Tip="{Binding Title}" AutomationProperties.Name="{Binding DisplayKey}"
+                    Command="{Binding $parent[local:WorkItemPageView].((workItemPage:WorkItemPageViewModel)DataContext).OpenLinkCommand}"
+                    CommandParameter="{Binding}" Content="{Binding}" ContentTemplate="{StaticResource LinkRow}" Click="OnFlyoutItemClick" />
+        </DataTemplate>
+
+        <DataTemplate x:Key="SessionRow" x:DataType="workItemPage:WorkItemPageSession">
+            <Button Classes="kcapGhost rowButton sessionRow dragRow"
+                    Command="{Binding $parent[local:WorkItemPageView].((workItemPage:WorkItemPageViewModel)DataContext).OpenSessionCommand}"
+                    CommandParameter="{Binding}" AutomationProperties.Name="{Binding Title}">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" MinHeight="30">
+                    <ContentControl Width="14" Height="14" VerticalAlignment="Center"
+                                    AutomationProperties.Name="{Binding Vendor, Converter={x:Static views:VendorLabelConverter.Instance}}"
+                                    Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=14}" />
+                    <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="13.5" Foreground="{StaticResource KcapTextBrush}"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Classes="sessionMeta" Text="{Binding Subtitle}" FontSize="12"
+                               Foreground="{StaticResource KcapFaintBrush}" VerticalAlignment="Center" />
+                </Grid>
+            </Button>
+        </DataTemplate>
+
+        <DataTemplate x:Key="BlockerOption" x:DataType="workItemPage:WorkItemPageBlockerOption">
+            <Button Classes="kcapGhost menuRow" Command="{Binding ToggleCommand}" AutomationProperties.Name="{Binding Title}">
+                <Grid ColumnDefinitions="16,*,Auto" ColumnSpacing="7">
+                    <views:AppIcon Kind="Check" Size="14" IsVisible="{Binding IsSelected}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="blocked by this" FontSize="11" IsVisible="{Binding WouldCreateCycle}" VerticalAlignment="Center"
+                               Foreground="{StaticResource KcapFaintBrush}" />
+                </Grid>
+            </Button>
+        </DataTemplate>
+
+        <DataTemplate x:Key="BlockerOptions" x:DataType="workItemPage:WorkItemPageBlockerPicker">
+            <StackPanel Margin="6" Width="320">
+                <TextBlock Text="Blocked by" FontSize="11" Margin="10,4" Foreground="{StaticResource KcapMutedBrush}" />
+                <TextBox Classes="kcapField" Margin="4,2,4,6" PlaceholderText="Search slices" AutomationProperties.Name="Search slices"
+                         Text="{Binding SearchText}" IsVisible="{Binding IsSearchable}" AttachedToVisualTree="OnBlockerSearchAttached" />
+                <ScrollViewer MaxHeight="320" VerticalScrollBarVisibility="Auto">
+                    <ItemsControl ItemsSource="{Binding FilteredOptions}" ItemTemplate="{StaticResource BlockerOption}" />
+                </ScrollViewer>
+                <TextBlock Text="No slice matches" FontSize="12" Margin="10,6" Foreground="{StaticResource KcapFaintBrush}"
+                           IsVisible="{Binding !FilteredOptions.Count}" />
+            </StackPanel>
+        </DataTemplate>
+
+        <!-- Stays open while slices are ticked: the page holds its rebuilds until it closes. -->
+        <Flyout x:Key="BlockerPicker" FlyoutPresenterClasses="kcapPanel" Opened="OnBlockerPickerOpened" Closed="OnBlockerPickerClosed">
+            <ContentControl x:DataType="workItemPage:WorkItemPagePart" Content="{Binding BlockerPicker}" ContentTemplate="{StaticResource BlockerOptions}" />
+        </Flyout>
+
+        <DataTemplate x:Key="PartSessions" x:DataType="workItemPage:WorkItemPagePart">
+            <Panel>
+                <ItemsControl ItemsSource="{Binding Sessions}" ItemTemplate="{StaticResource SessionRow}" IsVisible="{Binding !!Sessions.Count}" />
+                <TextBlock Text="No sessions yet" FontSize="13" MinHeight="30" Margin="10,2,6,2" Padding="0,7"
+                           Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding !Sessions.Count}" />
+            </Panel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="TreeRow" x:DataType="workItemPage:WorkItemPageTreeRow">
+            <Panel x:Name="TreeRowRoot" Margin="{Binding TopMargin}">
+                <StackPanel Classes="part" DataContext="{Binding Item}" x:DataType="workItemPage:WorkItemPagePart"
+                            Margin="{Binding #TreeRowRoot.((workItemPage:WorkItemPageTreeRow)DataContext).IndentMargin}">
+                    <Button Classes="kcapGhost partRow dragRow" Padding="10,0,10,0" Height="{x:Static workItemPage:WorkItemPageTreeRow.Height}"
+                            ToolTip.Tip="{Binding BlockedByText}" AutomationProperties.Name="{Binding Title}"
+                            Command="{Binding $parent[local:WorkItemPageView].((workItemPage:WorkItemPageViewModel)DataContext).ShowInListCommand}"
+                            CommandParameter="{Binding}">
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8" VerticalAlignment="Center">
+                            <views:AppIcon Kind="{Binding Icon}" Size="14" VerticalAlignment="Center"
+                                           Foreground="{Binding Status, Converter={x:Static views:WorkStatusBrushConverter.Instance}}" />
+                            <TextBlock Grid.Column="1" Classes="partTitle" Text="{Binding Title}" FontSize="14" FontWeight="Medium"
+                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2" FontSize="11" VerticalAlignment="Center" Foreground="{StaticResource KcapMutedBrush}"
+                                       Text="{Binding #TreeRowRoot.((workItemPage:WorkItemPageTreeRow)DataContext).AdditionalBlockersLabel}"
+                                       ToolTip.Tip="{Binding #TreeRowRoot.((workItemPage:WorkItemPageTreeRow)DataContext).AdditionalBlockersToolTip}"
+                                       IsVisible="{Binding !!#TreeRowRoot.((workItemPage:WorkItemPageTreeRow)DataContext).AdditionalBlockerTitles.Count}" />
+                            <TextBlock Grid.Column="3" Text="{Binding TreeSummary}" FontSize="11" VerticalAlignment="Center"
+                                       Foreground="{StaticResource KcapMutedBrush}" />
+                        </Grid>
+                    </Button>
+                </StackPanel>
+                <Path Data="{Binding ConnectorGeometry}" Stroke="{StaticResource KcapBorderStrongBrush}" StrokeThickness="1"
+                      HorizontalAlignment="Left" VerticalAlignment="Top" IsHitTestVisible="False" />
+            </Panel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="Part" x:DataType="workItemPage:WorkItemPagePart">
+            <StackPanel Classes="part" AttachedToVisualTree="OnRowAttached">
+                <Button Classes="kcapGhost partRow dragRow"
+                        Command="{Binding ToggleCommand}" AutomationProperties.Name="{Binding Title}">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto,14" ColumnSpacing="4" MinHeight="34">
+                        <views:AppIcon Kind="{Binding Icon}" Size="14" Margin="6,0,4,0" VerticalAlignment="Center"
+                                       Foreground="{Binding Status, Converter={x:Static views:WorkStatusBrushConverter.Instance}}" />
+                        <TextBlock Grid.Column="1" Classes="partTitle" Text="{Binding Title}" FontSize="14" FontWeight="Medium" TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                        <Border Grid.Column="2" Background="{StaticResource KcapWarningDimBrush}" CornerRadius="9" Padding="7,1"
+                                VerticalAlignment="Center" IsVisible="{Binding NeedsAttention}">
+                            <TextBlock Text="Needs you" FontSize="12.5" Foreground="{StaticResource KcapWarningBrush}" />
+                        </Border>
+                        <Button Grid.Column="4" Classes="kcapGhost linkSum" IsVisible="{Binding !!Links.Count}" ToolTip.Tip="{Binding LinksToolTip}"
+                                AutomationProperties.Name="{Binding LinksToolTip, StringFormat='Links: {0}'}">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <views:AppIcon Kind="GitPullRequest" Size="12" IsVisible="{Binding HasPullRequests}" />
+                                <TextBlock Text="{Binding PullRequestSummary}" IsVisible="{Binding HasPullRequests}" Margin="0,0,4,0" />
+                                <views:AppIcon Kind="CircleDot" Size="12" IsVisible="{Binding HasIssues}" />
+                                <TextBlock Text="{Binding IssueSummary}" IsVisible="{Binding HasIssues}" />
+                            </StackPanel>
+                            <Button.Flyout>
+                                <Flyout Placement="BottomEdgeAlignedRight" FlyoutPresenterClasses="kcapPanel">
+                                    <ItemsControl ItemsSource="{Binding Links}" ItemTemplate="{StaticResource LinkButton}" Margin="6" MinWidth="340" />
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+                        <Button Grid.Column="3" Classes="kcapGhost linkSum" IsVisible="{Binding !!Blockers.Count}" ToolTip.Tip="{Binding BlockedByText}"
+                                Click="OnBlockersClick" AutomationProperties.Name="{Binding BlockedByText}">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                <views:AppIcon Kind="Hourglass" Size="12" />
+                                <TextBlock Text="{Binding BlockerIds.Count}" />
+                            </StackPanel>
+                        </Button>
+                        <TextBlock Grid.Column="5" Text="{Binding SessionSummary}" FontSize="11" TextAlignment="Right" VerticalAlignment="Center"
+                                   Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding !!Sessions.Count}" />
+                        <views:FoldChevron Grid.Column="6" Size="12" Classes="chevron" IsOpen="{Binding IsExpanded}" VerticalAlignment="Center"
+                                           Foreground="{StaticResource KcapMutedBrush}" />
+                    </Grid>
+                </Button>
+                <views:FoldPanel IsOpen="{Binding IsExpanded}">
+                    <Border BorderThickness="1,0,0,0" BorderBrush="{StaticResource KcapBorderBrush}" Margin="17,0,0,4">
+                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource PartSessions}" Margin="4,0,0,0" />
+                    </Border>
+                </views:FoldPanel>
+            </StackPanel>
+        </DataTemplate>
+
+        <DataTemplate x:Key="Composer" x:DataType="workItemPage:WorkItemPageStatusGroup">
+            <Border Classes="composerRow" IsVisible="{Binding IsComposing}">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="3" MinHeight="32">
+                <Button Classes="kcapGhost composerStatus" ToolTip.Tip="Change status"
+                        AutomationProperties.Name="{Binding Label, StringFormat='Status: {0}'}">
+                    <views:AppIcon Kind="{Binding Icon}" Size="14"
+                                   Foreground="{Binding Status, Converter={x:Static views:WorkStatusBrushConverter.Instance}}" />
+                    <Button.Flyout>
+                        <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="kcapPanel">
+                            <ItemsControl ItemsSource="{Binding $parent[local:WorkItemPageView].((workItemPage:WorkItemPageViewModel)DataContext).Statuses}"
+                                          Margin="6" MinWidth="188">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="workItemPage:WorkItemPageStatusOption">
+                                        <Button Classes="kcapGhost menuRow" AutomationProperties.Name="{Binding Label}" Click="OnComposerStatusClick">
+                                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                                <views:AppIcon Kind="{Binding Icon}" Size="14"
+                                                               Foreground="{Binding Status, Converter={x:Static views:WorkStatusBrushConverter.Instance}}" />
+                                                <TextBlock Text="{Binding Label}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+                <TextBox Grid.Column="1" Classes="composer" MaxLength="200"
+                         PlaceholderText="New slice title" AutomationProperties.Name="New slice title"
+                         Text="{Binding $parent[local:WorkItemPageView].((workItemPage:WorkItemPageViewModel)DataContext).NewPartTitle}"
+                         AttachedToVisualTree="OnComposerAttached" LostFocus="OnComposerLostFocus" />
+                <TextBlock Grid.Column="2" Classes="composerHint" Text="Enter to add · Esc to cancel" FontSize="11" Margin="6,0"
+                           Foreground="{StaticResource KcapFaintBrush}" VerticalAlignment="Center" />
+            </Grid>
+            </Border>
+        </DataTemplate>
+
+        <DataTemplate x:Key="AddSlice" x:DataType="workItemPage:WorkItemPageStatusGroup">
+            <Button Classes="kcapGhost kcapIcon addSlice" ToolTip.Tip="Add slice"
+                    AutomationProperties.Name="{Binding Label, StringFormat='Add slice to {0}'}"
+                    Command="{Binding $parent[local:WorkItemPageView].((workItemPage:WorkItemPageViewModel)DataContext).ComposeCommand}"
+                    CommandParameter="{Binding Status}" Click="OnAddSliceClick">
+                <views:AppIcon Kind="Plus" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
+            </Button>
+        </DataTemplate>
+
+        <DataTemplate x:Key="Group" x:DataType="workItemPage:WorkItemPageGroup">
+            <StackPanel Classes="group">
+                <Panel Classes="groupHeadRow">
+                    <Button Classes="kcapGhost groupHead" Command="{Binding ToggleCommand}" AutomationProperties.Name="{Binding Label}">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <views:FoldChevron Size="14" Classes="chevron" IsOpen="{Binding IsExpanded}" />
+                            <ContentControl Content="{Binding}">
+                                <ContentControl.DataTemplates>
+                                    <DataTemplate x:DataType="workItemPage:WorkItemPageStatusGroup">
+                                        <views:AppIcon Kind="{Binding Icon}" Size="14"
+                                                       Foreground="{Binding Status, Converter={x:Static views:WorkStatusBrushConverter.Instance}}" />
+                                    </DataTemplate>
+                                    <DataTemplate x:DataType="workItemPage:WorkItemPageGroup">
+                                        <views:AppIcon Kind="{Binding Icon}" Size="14" Foreground="{StaticResource KcapFaintBrush}" />
+                                    </DataTemplate>
+                                </ContentControl.DataTemplates>
+                            </ContentControl>
+                            <TextBlock Text="{Binding Label}" FontSize="14" FontWeight="Medium" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <ContentControl Content="{Binding}" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0">
+                        <ContentControl.DataTemplates>
+                            <DataTemplate x:DataType="workItemPage:WorkItemPageStatusGroup">
+                                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource AddSlice}" />
+                            </DataTemplate>
+                            <DataTemplate x:DataType="workItemPage:WorkItemPageGroup">
+                                <Panel />
+                            </DataTemplate>
+                        </ContentControl.DataTemplates>
+                    </ContentControl>
+                </Panel>
+                <views:FoldPanel IsOpen="{Binding IsExpanded}">
+                    <ContentControl Content="{Binding}">
+                        <ContentControl.DataTemplates>
+                            <DataTemplate x:DataType="workItemPage:WorkItemPageStatusGroup">
+                                <StackPanel Classes="groupItems">
+                                    <ItemsControl ItemsSource="{Binding Parts}" ItemTemplate="{StaticResource Part}" />
+                                    <ContentControl Content="{Binding}" ContentTemplate="{StaticResource Composer}" />
+                                </StackPanel>
+                            </DataTemplate>
+                            <DataTemplate x:DataType="workItemPage:WorkItemPageLooseEndsGroup">
+                                <StackPanel Classes="groupItems">
+                                    <ItemsControl ItemsSource="{Binding LooseEnds}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="workItemPage:WorkItemPageLooseEnd">
+                                                <Border Classes="row" Padding="10,4,6,4">
+                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                        <TextBlock Text="{Binding Text}" FontSize="15" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                        <Button Grid.Column="1" Classes="kcapChip makePart" Content="Make slice"
+                                                                Command="{Binding $parent[local:WorkItemPageView].((workItemPage:WorkItemPageViewModel)DataContext).MakePartCommand}"
+                                                                CommandParameter="{Binding}" AutomationProperties.Name="{Binding Text, StringFormat='Make {0} a slice'}" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                            </DataTemplate>
+                            <DataTemplate x:DataType="workItemPage:WorkItemPageOtherSessionsGroup">
+                                <StackPanel Classes="groupItems">
+                                    <ItemsControl ItemsSource="{Binding Sessions}" ItemTemplate="{StaticResource SessionRow}" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ContentControl.DataTemplates>
+                    </ContentControl>
+                </views:FoldPanel>
+            </StackPanel>
+        </DataTemplate>
+        <DataTemplate x:Key="Card" x:DataType="workItemPage:WorkItemPagePart">
+            <StackPanel Classes="part" AttachedToVisualTree="OnRowAttached">
+                <Border Classes="card">
+                    <StackPanel>
+                        <Button Classes="kcapGhost partRow dragRow cardBody" AutomationProperties.Name="{Binding Title}"
+                                Command="{Binding $parent[local:WorkItemPageView].((workItemPage:WorkItemPageViewModel)DataContext).ShowInListCommand}"
+                                CommandParameter="{Binding}">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                    <views:AppIcon Kind="{Binding Icon}" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
+                                                   Foreground="{Binding Status, Converter={x:Static views:WorkStatusBrushConverter.Instance}}" />
+                                    <TextBlock Grid.Column="1" Classes="partTitle" Text="{Binding Title}" FontSize="13.5" FontWeight="Medium" LineHeight="18"
+                                               TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                </Grid>
+                                <WrapPanel ItemSpacing="6" LineSpacing="6">
+                                    <Border Classes="pill" BorderBrush="{StaticResource KcapWarningDimBrush}"
+                                            Background="{StaticResource KcapWarningDimBrush}" IsVisible="{Binding NeedsAttention}">
+                                        <TextBlock Text="Needs you" Foreground="{StaticResource KcapWarningBrush}" VerticalAlignment="Center" />
+                                    </Border>
+                                    <Button Classes="kcapGhost linkSum pillButton" IsVisible="{Binding !!Links.Count}" ToolTip.Tip="{Binding LinksToolTip}"
+                                            AutomationProperties.Name="{Binding LinksToolTip, StringFormat='Links: {0}'}">
+                                        <Border Classes="pill">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <views:AppIcon Kind="GitPullRequest" Size="12" IsVisible="{Binding HasPullRequests}" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding PullRequestSummary}" IsVisible="{Binding HasPullRequests}" Margin="0,0,4,0" VerticalAlignment="Center" />
+                                                <views:AppIcon Kind="CircleDot" Size="12" IsVisible="{Binding HasIssues}" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding IssueSummary}" IsVisible="{Binding HasIssues}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Border>
+                                        <Button.Flyout>
+                                            <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="kcapPanel">
+                                                <ItemsControl ItemsSource="{Binding Links}" ItemTemplate="{StaticResource LinkButton}" Margin="6" MinWidth="340" />
+                                            </Flyout>
+                                        </Button.Flyout>
+                                    </Button>
+                                    <Button Classes="kcapGhost linkSum pillButton" IsVisible="{Binding !!Blockers.Count}" ToolTip.Tip="{Binding BlockedByText}"
+                                            Click="OnBlockersClick" AutomationProperties.Name="{Binding BlockedByText}">
+                                        <Border Classes="pill">
+                                            <StackPanel Orientation="Horizontal" Spacing="4">
+                                                <views:AppIcon Kind="Hourglass" Size="12" VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding BlockerIds.Count}" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Border>
+                                    </Button>
+                                    <Border Classes="pill" IsVisible="{Binding !!Sessions.Count}" ToolTip.Tip="{Binding SessionSummary}">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <views:AppIcon Kind="MessagesSquare" Size="12" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding Sessions.Count}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </DataTemplate>
+
+
+        <DataTemplate x:Key="Column" x:DataType="workItemPage:WorkItemPageStatusGroup">
+            <Border Classes="group column">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="8,0,0,6" MinHeight="32">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <views:AppIcon Kind="{Binding Icon}" Size="14" VerticalAlignment="Center"
+                                           Foreground="{Binding Status, Converter={x:Static views:WorkStatusBrushConverter.Instance}}" />
+                            <TextBlock Text="{Binding Label}" FontSize="13" FontWeight="Medium" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <ContentControl Grid.Column="1" Content="{Binding}" ContentTemplate="{StaticResource AddSlice}" VerticalAlignment="Center" />
+                    </Grid>
+                    <StackPanel Spacing="8">
+                        <ItemsControl ItemsSource="{Binding Parts}" ItemTemplate="{StaticResource Card}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="8" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                        </ItemsControl>
+                        <ContentControl Content="{Binding}" ContentTemplate="{StaticResource Composer}" />
+                    </StackPanel>
+                </DockPanel>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+
+    <!-- Before the work item has a main chat, an empty one sits left of the page; its composer starts it. -->
+    <Grid x:Name="StarterGrid" ColumnDefinitions="0,*" Background="{StaticResource KcapCanvasBrush}">
+    <Border x:Name="StarterPane" Grid.Column="0" IsVisible="False" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,1,0">
+        <DockPanel>
+            <Border x:Name="StarterHeader" DockPanel.Dock="Top" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,0,1" Padding="20,16,16,16">
+                <!-- Spaced and sized as the session header it gives way to, so the page's tabs stay put when it does.
+                     The title's MinHeight is that header's title line, pencil included. -->
+                <StackPanel Spacing="6" Classes.awaitingRead="{Binding IsLoading}">
+                    <TextBlock Text="Main chat" FontSize="{StaticResource KcapFontSizeLarge}" FontWeight="SemiBold" Foreground="{StaticResource KcapTextBrush}"
+                               MinHeight="24" VerticalAlignment="Center" />
+                    <TextBlock Text="Sees every slice, session and loose end of this work item" FontSize="{StaticResource KcapFontSizeBody}"
+                               Foreground="{StaticResource KcapMutedBrush}" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Border>
+            <views:LaunchComposerView x:Name="StarterComposer" DockPanel.Dock="Bottom" DataContext="{Binding Launcher}" Compact="True"
+                                      IsVisible="{Binding !$parent[local:WorkItemPageView].((workItemPage:WorkItemPageViewModel)DataContext).IsLoading}"
+                                      ImpliedSourceKey="{Binding $parent[local:WorkItemPageView].((workItemPage:WorkItemPageViewModel)DataContext).OwnChatKey}"
+                                      Margin="20,0,16,16" />
+            <Panel />
+        </DockPanel>
+    </Border>
+    <Grid x:Name="SplitGrid" Grid.Column="1" Background="{StaticResource KcapCanvasBrush}">
+        <DockPanel>
+            <Grid x:Name="HeaderGrid" DockPanel.Dock="Top" ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" SharedSizeGroup="PaneHeader" />
+                </Grid.RowDefinitions>
+                <Border Classes="kcapSegment" Margin="20,16,0,16" HorizontalAlignment="Left" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                        <Button x:Name="WorkItemListButton" Classes="kcapSegmentItem" Content="List"
+                                Classes.active="{Binding IsList}" Command="{Binding ShowListCommand}" />
+                        <Button x:Name="WorkItemBoardButton" Classes="kcapSegmentItem" Content="Board"
+                                Classes.active="{Binding IsBoard}" Command="{Binding ShowBoardCommand}" />
+                        <Button x:Name="WorkItemTreeButton" Classes="kcapSegmentItem" Content="Tree"
+                                Classes.active="{Binding IsTree}" Command="{Binding ShowTreeCommand}" />
+                    </StackPanel>
+                </Border>
+                <!-- One button that swaps only its icon, fired on press: every toggle moves the page to another host,
+                     and a press must not miss because the button it lands on was just swapped or relaid. -->
+                <Button x:Name="ResizeButton" Grid.Column="1" Margin="0,16,16,16" VerticalAlignment="Top" Classes="kcapGhost kcapIcon" Command="{Binding ResizeCommand}" ClickMode="Press"
+                        IsVisible="{Binding CanResize}" ToolTip.Tip="{Binding ResizeLabel}"
+                        AutomationProperties.Name="{Binding ResizeLabel, StringFormat='{}{0} the work item'}">
+                    <Panel>
+                        <views:AppIcon Kind="Maximize2" Size="14" Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding Expands}" />
+                        <views:AppIcon Kind="Minimize2" Size="14" Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding !Expands}" />
+                    </Panel>
+                </Button>
+            </Grid>
+
+            <views:LaunchComposerView x:Name="WorkItemComposer" DockPanel.Dock="Bottom" DataContext="{Binding Launcher}" Compact="True"
+                                      ImpliedSourceKey="{Binding $parent[local:WorkItemPageView].((workItemPage:WorkItemPageViewModel)DataContext).OwnSourceKey}"
+                                      IsVisible="{Binding $parent[local:WorkItemPageView].((workItemPage:WorkItemPageViewModel)DataContext).ShowsComposer}"
+                                      Margin="20,0,16,16" />
+            <Panel>
+                <DockPanel x:Name="WorkItemPageHost" IsVisible="{Binding PageViewer, Converter={x:Static ObjectConverters.IsNotNull}}">
+                    <Border DockPanel.Dock="Top" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,0,1" Padding="16,6">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                            <Button x:Name="WorkItemPageBack" Classes="kcapGhost barAction"
+                                    Command="{Binding ClosePageCommand}" AutomationProperties.Name="Back to slices">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <views:AppIcon Kind="ArrowLeft" Size="12" />
+                                    <TextBlock Text="Slices" />
+                                </StackPanel>
+                            </Button>
+                            <TextBlock x:Name="WorkItemPageTitle" Grid.Column="1" Text="{Binding PageViewer.Title, FallbackValue={x:Null}}"
+                                       FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" />
+                            <Button x:Name="WorkItemPageOpenInBrowser" Grid.Column="2" Classes="kcapGhost" Content="Open in browser"
+                                    Command="{Binding PageViewer.OpenInBrowserCommand, FallbackValue={x:Null}}" />
+                        </Grid>
+                    </Border>
+                    <ContentControl Content="{Binding PageViewer}">
+                        <ContentControl.ContentTemplate>
+                            <DataTemplate x:DataType="vm:PageViewerViewModel">
+                                <views:PageViewer />
+                            </DataTemplate>
+                        </ContentControl.ContentTemplate>
+                    </ContentControl>
+                </DockPanel>
+                <ScrollViewer IsVisible="{Binding PageViewer, Converter={x:Static ObjectConverters.IsNull}}">
+                        <StackPanel Spacing="8" Margin="20,0,16,24">
+                            <TextBlock x:Name="WorkItemMessage" Text="{Binding Message}" FontSize="12" Foreground="{StaticResource KcapMutedBrush}"
+                                       IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+                            <StackPanel IsVisible="{Binding IsList}" Spacing="8">
+                                <Panel Margin="-6,0,0,8">
+                                    <Button x:Name="WorkItemGoal" Classes="inlineEdit" Command="{Binding GoalEditor.BeginEditCommand}"
+                                            IsVisible="{Binding !GoalEditor.IsEditing}" AutomationProperties.Name="Edit goal">
+                                        <Panel>
+                                            <TextBlock Text="{Binding Goal}" FontSize="13"
+                                                       TextWrapping="Wrap" Foreground="{StaticResource KcapMutedBrush}" />
+                                            <TextBlock Text="Add a goal" FontSize="13" Foreground="{StaticResource KcapFaintBrush}"
+                                                       IsVisible="{Binding Goal, Converter={x:Static StringConverters.IsNullOrEmpty}}" />
+                                        </Panel>
+                                    </Button>
+                                    <views:InlineRenameBox x:Name="WorkItemGoalInput" Classes="inlineEdit" DataContext="{Binding GoalEditor}"
+                                                           Text="{Binding Draft}" IsReadOnly="{Binding IsSaving}" IsVisible="{Binding IsEditing}"
+                                                           MaxLength="500" TextWrapping="Wrap" FontSize="13" PlaceholderText="Add a goal"
+                                                           AutomationProperties.Name="Work item goal" />
+                                </Panel>
+
+                                <StackPanel x:Name="ResourcesSection" Margin="0,0,0,8">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" MinHeight="28">
+                                        <TextBlock Classes="bar" Text="Resources" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Links.Count}" Classes="sectionMeta"
+                                                   IsVisible="{Binding Links.Count, Converter={x:Static views:CountIsNotZeroConverter.Instance}}" />
+                                    </Grid>
+                                    <Border Margin="-6,2,0,0" IsVisible="{Binding Links.Count, Converter={x:Static views:CountIsNotZeroConverter.Instance}}">
+                                        <ItemsControl x:Name="WorkItemLinks" ItemsSource="{Binding Links}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Spacing="2" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="workItemPage:WorkItemPageLink">
+                                                    <Button Classes="kcapGhost rowButton" Padding="6,2" ToolTip.Tip="{Binding ToolTip}" AutomationProperties.Name="{Binding DisplayTitle}"
+                                                            Command="{Binding $parent[local:WorkItemPageView].((workItemPage:WorkItemPageViewModel)DataContext).OpenLinkCommand}"
+                                                            CommandParameter="{Binding}">
+                                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" MinHeight="26">
+                                                            <Panel VerticalAlignment="Center">
+                                                                <views:AppIcon Kind="{Binding Icon}" Size="14" Foreground="{StaticResource KcapMutedBrush}"
+                                                                               IsVisible="{Binding !IsMerged}" />
+                                                                <views:AppIcon Kind="{Binding Icon}" Size="14" Foreground="{StaticResource KcapSuccessBrush}"
+                                                                               IsVisible="{Binding IsMerged}" />
+                                                            </Panel>
+                                                            <TextBlock Grid.Column="1" Text="{Binding DisplayTitle}" FontSize="13" TextTrimming="CharacterEllipsis"
+                                                                       VerticalAlignment="Center" Foreground="{StaticResource KcapTextBrush}" />
+                                                        </Grid>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </Border>
+                                </StackPanel>
+
+                                <StackPanel x:Name="PagesSection" Margin="0,0,0,8"
+                                            IsVisible="{Binding Pages.Count, Converter={x:Static views:CountIsNotZeroConverter.Instance}}">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" MinHeight="28">
+                                        <TextBlock Classes="bar" Text="Pages" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Pages.Count}" Classes="sectionMeta" />
+                                    </Grid>
+                                    <Border Margin="0,4,0,0">
+                                        <ItemsControl x:Name="WorkItemPages" ItemsSource="{Binding Pages}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Spacing="8" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="workItemPage:WorkItemPublishedPage">
+                                                    <Button Classes="kcapGhost resourceCard" ToolTip.Tip="{Binding Url}" AutomationProperties.Name="{Binding Title}"
+                                                            Command="{Binding $parent[local:WorkItemPageView].((workItemPage:WorkItemPageViewModel)DataContext).OpenPageCommand}"
+                                                            CommandParameter="{Binding}">
+                                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                                            <Border Classes="resourceIcon" Background="{StaticResource KcapInfoDimBrush}">
+                                                                <views:AppIcon Kind="FileText" Size="16" Foreground="{StaticResource KcapInfoBrush}"
+                                                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                            </Border>
+                                                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding Title}" FontSize="13" LineHeight="16" FontWeight="SemiBold"
+                                                                           TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                                                           Foreground="{StaticResource KcapTextBrush}" />
+                                                                <TextBlock Text="{Binding Subtitle}" FontSize="12" Foreground="{StaticResource KcapMutedBrush}" />
+                                                            </StackPanel>
+                                                        </Grid>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </Border>
+                                </StackPanel>
+                            </StackPanel>
+
+                            <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
+                                <TextBlock Classes="bar" Text="Slices" />
+                                <StackPanel x:Name="WorkItemProgress" Grid.Column="1" Orientation="Horizontal" Spacing="6"
+                                            IsVisible="{Binding ProgressText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                            ToolTip.Tip="{Binding ProgressText, StringFormat='{}{0} slices done'}">
+                                    <Panel Width="16" Height="16" VerticalAlignment="Center">
+                                        <Ellipse Stroke="{StaticResource KcapBorderStrongBrush}" StrokeThickness="2.5" />
+                                        <Arc StartAngle="-90" SweepAngle="{Binding ProgressSweep}" Stroke="{StaticResource KcapMutedBrush}"
+                                             StrokeThickness="2.5" StrokeLineCap="Round" />
+                                    </Panel>
+                                    <TextBlock Text="{Binding ProgressText}" FontSize="15" Foreground="{StaticResource KcapMutedBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8">
+                                    <Button x:Name="AddPartButton" Classes="kcapGhost kcapIcon" ToolTip.Tip="Add slice"
+                                            AutomationProperties.Name="Add slice" Command="{Binding ComposeCommand}"
+                                            CommandParameter="{x:Static vm:WorkStatus.Open}" Click="OnAddSliceClick">
+                                        <views:AppIcon Kind="Plus" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
+                                    </Button>
+                                </StackPanel>
+                            </Grid>
+
+                            <Panel x:Name="WorkItemSlices">
+                                <ItemsControl x:Name="WorkItemGroups" ItemsSource="{Binding Groups}" ItemTemplate="{StaticResource Group}"
+                                              IsVisible="{Binding IsList}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <StackPanel Spacing="8" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                </ItemsControl>
+                                <StackPanel x:Name="WorkItemTreeView" IsVisible="{Binding IsTree}" Spacing="8">
+                                    <TextBlock Text="Nothing is blocked yet. Drag a slice onto the one blocking it." FontSize="12"
+                                               Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding !Tree.HasBlockers}" />
+                                    <ItemsControl ItemsSource="{Binding Tree.Rows}" ItemTemplate="{StaticResource TreeRow}" Margin="0,0,0,12">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <StackPanel />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                    </ItemsControl>
+                                </StackPanel>
+                                <ScrollViewer x:Name="WorkItemBoardView" IsVisible="{Binding IsBoard}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                                    <ItemsControl x:Name="WorkItemBoard" ItemsSource="{Binding Columns}" ItemTemplate="{StaticResource Column}"
+                                                  Margin="0,0,0,12">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <StackPanel Orientation="Horizontal" Spacing="8" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </Panel>
+                        </StackPanel>
+                </ScrollViewer>
+                <!-- Fades the slices out above the composer rather than cutting a row in half. -->
+                <Border Height="32" VerticalAlignment="Bottom" IsHitTestVisible="False"
+                        Background="{StaticResource KcapCanvasBrush}" IsVisible="{Binding ShowsComposer}">
+                    <Border.OpacityMask>
+                        <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                            <GradientStop Offset="0" Color="Transparent" />
+                            <GradientStop Offset="1" Color="Black" />
+                        </LinearGradientBrush>
+                    </Border.OpacityMask>
+                </Border>
+            </Panel>
+        </DockPanel>
+
+        <Canvas x:Name="DragLayer" IsHitTestVisible="False">
+            <Border x:Name="DropOutline" IsVisible="False" CornerRadius="8" BorderThickness="1" BorderBrush="{StaticResource KcapInfoBrush}" />
+            <!-- The snapshot sits in a Canvas so a row wider than the ghost is cut at its right, not centred. -->
+            <Border x:Name="DragGhost" IsVisible="False" CornerRadius="6" BorderThickness="1" BoxShadow="0 10 28 0 #80000000" ClipToBounds="True"
+                    Background="{StaticResource KcapSurfaceRaisedBrush}" BorderBrush="{StaticResource KcapBorderStrongBrush}">
+                <Canvas>
+                    <Image x:Name="DragGhostSnapshot" Stretch="None" />
+                </Canvas>
+            </Border>
+        </Canvas>
+        <Border Background="#80000000"
+                IsVisible="{Binding DropPrompt, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <Border Width="400" Padding="20" CornerRadius="10" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    BoxShadow="0 10 28 0 #80000000" Background="{StaticResource KcapSurfaceRaisedBrush}" BorderBrush="{StaticResource KcapBorderStrongBrush}">
+                <StackPanel Spacing="18">
+                    <TextBlock Text="{Binding DropPrompt}" TextWrapping="Wrap" FontSize="14" LineHeight="21"
+                               Foreground="{StaticResource KcapTextBrush}" />
+                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                        <Button Classes="kcapChip" Content="Cancel" Command="{Binding CancelDropCommand}" IsCancel="True" />
+                        <Button Classes="kcapPrimary" Content="Move" Command="{Binding ConfirmDropCommand}" IsDefault="True" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>
+    </Grid>
+    <GridSplitter x:Name="StarterSplitter" Grid.Column="1" HorizontalAlignment="Left" Width="6" Margin="-3,0,0,0"
+                  Background="Transparent" ResizeDirection="Columns" IsVisible="False" />
+    </Grid>
+</UserControl>

@@ -1121,6 +1121,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(List<WorkItems.SessionWorkItemAssignmentDto>))]
 [JsonSerializable(typeof(WorkItems.WorkItemTopologyDto))]
 [JsonSerializable(typeof(WorkItems.WorkItemDto))]
+[JsonSerializable(typeof(WorkItems.WorkContextPartsDto))]
 [JsonSerializable(typeof(WorkItems.SessionSummaryDto))]
 [JsonSerializable(typeof(WorkItems.ViewerIdentityDto))]
 [JsonSerializable(typeof(WorkItems.WorkItemErrorDto))]
@@ -1850,6 +1851,8 @@ public readonly record struct LaunchAgentCommand(
         // The dispatch the server appends for the launch prompt, so the daemon can stamp the prompt's row with it. Null
         // from an older server, and on every launch the daemon builds itself: a resume's prompt is the daemon's own
         Guid?             LaunchDispatchId = null,
+        // The project picked in the client that asked for the launch. Null from an older server or client.
+        string?           ProjectId = null,
         // Resume an ended session natively in its own directory. Sent only to a daemon advertising
         // DaemonConnect.SupportsResumeInPlace; a daemon that cannot carry it refuses the launch.
         Resume.ResumeInPlaceLaunch? ResumeInPlace = null,

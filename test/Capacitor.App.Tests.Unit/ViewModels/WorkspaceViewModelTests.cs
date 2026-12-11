@@ -1185,7 +1185,7 @@ public class WorkspaceViewModelTests {
             await (monitor!.PendingReadForTesting ?? Task.CompletedTask);
             await Assert.That(latest.GetValueOrDefault("local:a1").Commands).IsEqualTo(1);
             await Assert.That(railRow.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
-            await Assert.That(railRow.RunningCommandsTip).IsEqualTo("1 command running");
+            await Assert.That(railRow.Status.Tip).Contains("1 command running");
 
             if (finish == "session") daemon.Agents.AddOrUpdate(daemon.Agents.Lookup("a1").Value with { Status = "Completed" });
             else if (finish == "removed") daemon.Agents.RemoveKey("a1");
@@ -1193,7 +1193,7 @@ public class WorkspaceViewModelTests {
             time.Advance(ChatTabViewModel.PollInterval);
             await WaitUntilAsync(() => !latest.ContainsKey("local:a1"), what: "background command completion");
             await Assert.That(latest.ContainsKey("local:a1")).IsFalse();
-            await Assert.That(railRow.HasRunningCommands).IsFalse();
+            await Assert.That(railRow.Tooltip).DoesNotContain("command");
         });
     }
 
@@ -1245,16 +1245,16 @@ public class WorkspaceViewModelTests {
             await Assert.That(rail.Vm.Chat!.AgentStatus.Kind).IsEqualTo(AgentStatusKind.Idle);
             await Assert.That(rail.Vm.Chat.AgentStatus.Tip).Contains("1 subagent running");
             await Assert.That(rail.Row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
-            await Assert.That(rail.Row.RunningSubagentsTip).IsEqualTo("1 subagent running");
+            await Assert.That(rail.Row.Tooltip).Contains("1 subagent running");
 
             await rail.Vm.TeardownAsync();
             await (rail.Monitor().PendingReadForTesting ?? Task.CompletedTask);
-            await Assert.That(rail.Row.RunningSubagentsTip).IsEqualTo("1 subagent running");
+            await Assert.That(rail.Row.Tooltip).Contains("1 subagent running");
 
             File.AppendAllText(rail.Path, Notification("s1", "toolu_A", "done"));
             rail.Time.Advance(ChatTabViewModel.PollInterval);
             await WaitUntilAsync(() => !rail.Latest().ContainsKey("local:a1"), what: "subagent completion");
-            await Assert.That(rail.Row.HasRunningSubagents).IsFalse();
+            await Assert.That(rail.Row.Tooltip).DoesNotContain("subagent");
         });
     }
 

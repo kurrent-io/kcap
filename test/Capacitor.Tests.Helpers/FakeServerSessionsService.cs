@@ -26,7 +26,9 @@ public sealed class FakeServerSessionsService : IServerSessionsService, IDisposa
     public PinOutcome PinResult { get; set; } = PinOutcome.Pinned;
     public List<(string SessionId, PinPresentation Presentation)> PinCalls { get; } = [];
     public int UnpinCalls { get; set; }
-    public int ShowMoreCalls { get; set; }
+    /// What ReadPageAsync answers for a query.
+    public Func<ServerSessionsQuery, ServerSessionsFetch> Page { get; set; } = _ => new([], 0);
+    public List<ServerSessionsQuery> PageCalls { get; } = [];
     public int ReconcileCalls { get; set; }
 
     public IObservableCache<RepoSessionDto, string> Live => LiveCache.AsObservableCache();
@@ -41,7 +43,7 @@ public sealed class FakeServerSessionsService : IServerSessionsService, IDisposa
         MineLiveCache.Connect(suppressEmptyChangeSets: false).ToCollection().StartWith((IReadOnlyCollection<RepoSessionDto>)[]),
         EndedCache.Connect(suppressEmptyChangeSets: false).ToCollection().StartWith((IReadOnlyCollection<RepoSessionDto>)[]),
         PinnedSubject, PinnedIdSubject,
-        (live, mine, ended, pinned, pinnedId) => new ServerSessionsSnapshot([.. live], [.. mine], [.. ended], pinned, pinnedId));
+        (live, mine, ended, pinned, pinnedId) => new ServerSessionsSnapshot([.. live], [.. mine], [.. ended], pinned, pinnedId, ListedProject: Project));
     public IObservable<SessionIdentity> Identity => IdentitySubject;
     public string? PinnedSessionId => PinnedIdSubject.Value;
 
@@ -90,6 +92,8 @@ public sealed class FakeServerSessionsService : IServerSessionsService, IDisposa
         PinnedIdSubject.OnNext(null);
     }
     public void Keep(string? sessionId) => Kept = sessionId;
+    public IReadOnlyDictionary<string, PinPresentation> Included { get; set; } = FrozenDictionary<string, PinPresentation>.Empty;
+    public void Include(IReadOnlyDictionary<string, PinPresentation> sessions) => Included = sessions;
     public List<(string SessionId, string Title)> Renames { get; } = [];
     public void ApplyRename(string sessionId, string title) => Renames.Add((sessionId, title));
     public IObservable<ServerSessionsPaging> Paging => PagingSubject;
@@ -100,10 +104,12 @@ public sealed class FakeServerSessionsService : IServerSessionsService, IDisposa
     public IObservable<bool> Answered => AnsweredSubject;
     public RailScope Scope { get => _scope.Value; set { if (_scope.Value != value) _scope.OnNext(value); } }
     public IObservable<RailScope> ScopeChanges => _scope;
+    public string? Project { get; set; }
 
-    /// Holds every Load more open until it completes; null answers at once.
-    public Task? ShowMoreGate { get; set; }
-    public Task ShowMoreAsync() { ShowMoreCalls++; return ShowMoreGate ?? Task.CompletedTask; }
+    public Task<ServerSessionsFetch> ReadPageAsync(ServerSessionsQuery query, CancellationToken ct) {
+        PageCalls.Add(query);
+        return Task.FromResult(Page(query));
+    }
     public Task ReconcileAsync() { ReconcileCalls++; return Task.CompletedTask; }
 
     public void Dispose() {

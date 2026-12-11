@@ -1,6 +1,5 @@
 using System.Reactive.Concurrency;
 using System.Reactive.Linq;
-using Capacitor.App.ViewModels;
 using Capacitor.Remote.Models;
 using DynamicData;
 using Microsoft.Extensions.Time.Testing;
@@ -9,73 +8,26 @@ using TUnit.Assertions.Enums;
 namespace Capacitor.App.Tests.Unit.Services;
 
 public class ServerSessionsServiceTests {
+    const int PageSize = 20;
+
+    /// A project's ended sessions page from their first page, and the live listing stays every project's.
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    [NotInParallel("AvaloniaSession")]
-    public Task Show_more_keeps_every_fold_and_names_the_collapsed_group_the_sessions_went_to(bool receivesNewSessions) => AvaloniaSession.RunOnUiAsync(async () => {
-        var (lane, listing, time, service) = Build();
-        using var serviceLifetime = service;
-        var other = Row("other", "active") with { Repo = new() { Hash = "other", Owner = "kurrent-io", Name = "other" } };
-        listing.Answer("active", "me", 0, 1, other);
-        listing.Answer("active", null, 0, 1, other);
-        var rows = Rows("s", 1, 24).Select(row => row with {
-            Repo = new() { Hash = "h", Owner = "kurrent-io", Name = "kcap" }
-        }).ToArray();
-        listing.Answer("ended", "me", 0, 24, rows[..20]);
-        listing.Answer("ended", "me", 20, 24, receivesNewSessions ? rows[20..] : []);
-        using var remote = new FakeRemoteAgents();
-        using var directory = new AgentDirectory(new FakeDaemonClientService(), remote, lane,
-            new RepoIdentityResolver(_ => null), path => path, null, null, time, sessions: service);
-        var persisted = new List<RailPreferences>();
-        var notifier = new RecordingNotifier();
-        using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, time,
-            sessions: service, persistPreferences: persisted.Add, notifier: notifier);
+    public async Task Picking_a_project_pages_its_ended_sessions_from_the_first_page() {
+        var (lane, listing, _, service) = Build();
+        using var _ = service;
+        ScriptDefault(listing);
         Connect(lane);
-        await Eventually(() => rail.Groups.Count == 2 && rail.Groups.Sum(g => g.Sessions.Count) == 21 && rail.ShowsShowMore, "first page in rail");
-        var group = rail.Groups.Single(g => g.Label == "kurrent-io/kcap");
-        var unrelated = rail.Groups.Single(g => g.Label == "kurrent-io/other");
-        await group.ToggleCommand.Execute();
-        await unrelated.ToggleCommand.Execute();
+        await Eventually(() => service.Ended.Count == 20, "first page");
+        await service.ShowMoreAsync();
+        await Eventually(() => service.Ended.Count == 40, "two pages");
 
-        await rail.ShowMoreCommand.Execute();
+        service.Project = "p1";
+        await Eventually(() => listing.Calls.Any(q => q.ProjectId == "p1") && service.Ended.Count == 20, "project's first page");
 
-        await Assert.That(group.Sessions.Count).IsEqualTo(receivesNewSessions ? 24 : 20);
-        await Assert.That(group.IsExpanded).IsFalse();
-        await Assert.That(unrelated.IsExpanded).IsFalse();
-        await Assert.That(persisted[^1].Collapsed.Contains(group.Key)).IsTrue();
-        await Assert.That(persisted[^1].Collapsed.Contains(unrelated.Key)).IsTrue();
-        await Assert.That(notifier.Notified).IsEmpty();
-        await Assert.That(notifier.Succeeded).IsEquivalentTo([receivesNewSessions
-            ? "Loaded 4 more ended sessions: 4 in collapsed group kurrent-io/kcap"
-            : "No more ended sessions to load"]);
-        await Assert.That(rail.LoadedText).IsEqualTo(receivesNewSessions ? "" : "20 of 24 ended sessions");
-    });
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task Show_more_warns_when_the_next_page_cannot_be_read() => AvaloniaSession.RunOnUiAsync(async () => {
-        var (lane, listing, time, service) = Build();
-        using var serviceLifetime = service;
-        listing.Answer("active", "me", 0, 0);
-        listing.Answer("active", null, 0, 0);
-        var rows = Rows("s", 1, 24);
-        listing.Answer("ended", "me", 0, 24, rows[..20]);
-        listing.Fail("ended", "me", 20);
-        using var remote = new FakeRemoteAgents();
-        using var directory = new AgentDirectory(new FakeDaemonClientService(), remote, lane,
-            new RepoIdentityResolver(_ => null), path => path, null, null, time, sessions: service);
-        var notifier = new RecordingNotifier();
-        using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, time, sessions: service, notifier: notifier);
-        Connect(lane);
-        await Eventually(() => rail.Groups.Sum(g => g.Sessions.Count) == 20 && rail.ShowsShowMore, "first page in rail");
-
-        await rail.ShowMoreCommand.Execute();
-
-        await Assert.That(notifier.Succeeded).IsEmpty();
-        await Assert.That(notifier.Notified).IsEquivalentTo(["Couldn't load more ended sessions: Try again in a moment."]);
-        await Assert.That(rail.ShowsShowMore).IsTrue();
-    });
+        var scoped = listing.Calls.Where(q => q.ProjectId == "p1").ToList();
+        await Assert.That(scoped.All(q => q is { State: "ended", Offset: 0 })).IsTrue();
+        await Assert.That(listing.Calls.SkipWhile(q => q.ProjectId is null).Where(q => q.State == "ended").All(q => q.ProjectId == "p1")).IsTrue();
+    }
 
     /// Answers from pages scripted at (state, owner, offset), the way the server answers: one request
     /// is served from every scripted page its range covers, stopping at a short or missing page, and
@@ -112,7 +64,7 @@ public class ServerSessionsServiceTests {
                 for (var (offset, page) = (query.Offset, first); ;) {
                     rows.AddRange(page.Rows!);
                     total = page.Total;
-                    if (rows.Count >= query.Limit || page.Rows!.Length < ServerSessionsService.PageSize) break;
+                    if (rows.Count >= query.Limit || page.Rows!.Length < PageSize) break;
                     offset += page.Rows!.Length;
                     if (!_answers.TryGetValue((query.State, query.Owner, offset), out page)) break;
                     if (page.Rows is null) return page;
@@ -158,7 +110,7 @@ public class ServerSessionsServiceTests {
         var time = new ArmedTimeProvider();
         var service = new ServerSessionsService(
             lane, listing.Fetch, owners ?? (_ => Task.FromResult<SessionOwnerOptionDto[]?>(Owners("me"))), time,
-            pushDebounce: pushDebounce ?? TimeSpan.Zero, reconcileEvery: reconcileEvery, pushScheduler: pushScheduler);
+            pushDebounce: pushDebounce ?? TimeSpan.Zero, reconcileEvery: reconcileEvery, pushScheduler: pushScheduler, pageSize: PageSize);
         return (lane, listing, time, service);
     }
 
@@ -906,7 +858,7 @@ public class ServerSessionsServiceTests {
         var lane = new FakeServerLane();
         var listing = new ScriptedListing();
         using var service = new ServerSessionsService(
-            lane, listing.Fetch, _ => Task.FromResult<SessionOwnerOptionDto[]?>(Owners("me")), new FakeTimeProvider(), pushScheduler: scheduler);
+            lane, listing.Fetch, _ => Task.FromResult<SessionOwnerOptionDto[]?>(Owners("me")), new FakeTimeProvider(), pushScheduler: scheduler, pageSize: 20);
         ScriptDefault(listing);
         Connect(lane);
         await Eventually(() => service.Ended.Count == 20, "first read");
@@ -1173,7 +1125,7 @@ public class ServerSessionsServiceTests {
             lane, listing.Fetch, _ => Task.FromResult<SessionOwnerOptionDto[]?>(Owners("me")), new FakeTimeProvider(),
             onUnauthorized: parked.Add,
             fetchSummary: (_, _) => Task.FromResult(new SummaryFetch(ServerReadOutcome.Unauthorized, null)),
-            fetchHandoffContext: (_, _) => Task.FromResult(new HandoffContextFetch(ServerReadOutcome.Unauthorized, null)));
+            fetchHandoffContext: (_, _) => Task.FromResult(new HandoffContextFetch(ServerReadOutcome.Unauthorized, null)), pageSize: 20);
         ScriptDefault(listing);
         Connect(lane, epoch: 6);
 

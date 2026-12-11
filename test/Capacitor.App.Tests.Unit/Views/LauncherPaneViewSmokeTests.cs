@@ -9,6 +9,7 @@ using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.Services;
@@ -63,6 +64,42 @@ public class LauncherPaneViewSmokeTests {
                 more.Flyout.Hide();
                 Dispatcher.UIThread.RunJobs();
                 await Assert.That(Find<StackPanel>(window, "CardActions")!.Opacity).IsEqualTo(0);
+            } finally {
+                window.Close();
+            }
+        });
+    }
+
+    /// A picked work item is named on its chip beside the repository, not above the goal, and its × unpicks it; another picked task still shows above the goal.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_picked_work_item_is_named_on_its_chip_and_not_in_the_composer() {
+        await AvaloniaSession.RunOnUiAsync(async () => {
+            var api = new FakeNextWorkApi { Snapshot = new(NextWorkReadKind.Ready, new(DateTimeOffset.UtcNow, false, false, null, [])) };
+            using var band = new Capacitor.App.ViewModels.NextWork.NextWorkBandViewModel(api, TimeProvider.System);
+            using var home = new HomeViewModel(new FakeDaemonClientService(), new AppStateStore(Tmp.PathTo("app-state.json")),
+                new RecordingLaunchClient(), () => Task.FromResult(Array.Empty<string>()), TimeProvider.System) { NextWork = band };
+            await band.RefreshAsync();
+            var window = new Window { Width = 1000, Height = 800, Content = new LauncherPaneView { DataContext = home } };
+            try {
+                window.Show();
+                await home.FillFromNextWorkAsync(new("wi:w1", "Faster checkout", "Faster checkout", null, true, null));
+                Dispatcher.UIThread.RunJobs();
+
+                var chip = Find<Button>(window, "WorkItemChip")!;
+                await Assert.That(chip.IsEffectivelyVisible).IsTrue();
+                await Assert.That(Find<TextBlock>(window, "WorkItemChipLabel")!.Text).IsEqualTo("Faster checkout");
+                await Assert.That(Find<Border>(window, "NextWorkSourceChip")!.IsEffectivelyVisible).IsFalse();
+
+                Find<Button>(window, "ClearWorkItemButton")!.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                await Assert.That(Find<TextBlock>(window, "WorkItemChipLabel")!.Text).IsEqualTo("Work item");
+                await Assert.That(Find<Button>(window, "ClearWorkItemButton")!.IsVisible).IsFalse();
+
+                await home.FillFromNextWorkAsync(new("le:e1", "Tidy the docs", "Tidy the docs", null, true, null));
+                Dispatcher.UIThread.RunJobs();
+
+                await Assert.That(Find<Border>(window, "NextWorkSourceChip")!.IsEffectivelyVisible).IsTrue();
             } finally {
                 window.Close();
             }
@@ -195,38 +232,28 @@ public class LauncherPaneViewSmokeTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Headline_keeps_a_fixed_question_and_a_repo_subtitle() {
-        var (question, subtitleBefore, subtitleVisibleBefore, subtitleAfter, subtitleVisibleAfter) =
-            await AvaloniaSession.DispatchAsync(async () => {
-                var (vm, _, _, tmp) = Build();
-                using var _tmp = tmp;
-                var window = new Window { Content = new LauncherPaneView { DataContext = vm }, Width = 900, Height = 600 };
-                window.Show();
-                Dispatcher.UIThread.RunJobs();
+    public async Task The_repo_picker_names_the_picked_repo() {
+        var (before, after) = await AvaloniaSession.DispatchAsync(async () => {
+            var (vm, _, _, tmp) = Build();
+            using var _tmp = tmp;
+            var window = new Window { Content = new LauncherPaneView { DataContext = vm }, Width = 900, Height = 600 };
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
 
-                var headline = Find<TextBlock>(window, "LauncherHeadline")!;
-                var subtitle = Find<TextBlock>(window, "LauncherRepoSubtitle")!;
-                var beforeText = subtitle.Text;
-                var beforeVisible = subtitle.IsVisible;
+            var label = Find<Button>(window, "RepositoryChip")!.GetVisualDescendants().OfType<TextBlock>().First();
+            var beforeText = label.Text;
+            await vm.SelectRepositoryAsync("/repos/kcap-New-Machine");
+            Dispatcher.UIThread.RunJobs();
+            var afterText = label.Text;
 
-                await vm.SelectRepositoryAsync("/repos/kcap-New-Machine");
-                Dispatcher.UIThread.RunJobs();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            vm.Dispose();
+            return (beforeText, afterText);
+        });
 
-                var afterText = subtitle.Text;
-                var afterVisible = subtitle.IsVisible;
-                var q = headline.Text;
-
-                window.Close();
-                Dispatcher.UIThread.RunJobs();
-                vm.Dispose();
-                return (q, beforeText, beforeVisible, afterText, afterVisible);
-            });
-
-        await Assert.That(question).IsEqualTo("What should we build?");
-        await Assert.That(subtitleVisibleBefore).IsFalse();
-        await Assert.That(subtitleBefore ?? "").IsEqualTo("");
-        await Assert.That(subtitleVisibleAfter).IsTrue();
-        await Assert.That(subtitleAfter).IsEqualTo("kcap-New-Machine");
+        await Assert.That(before).IsEqualTo("Choose a repository");
+        await Assert.That(after).IsEqualTo("kcap-New-Machine");
     }
 
     [Test]
@@ -471,8 +498,8 @@ public class LauncherPaneViewSmokeTests {
 
         await Assert.That(forClaude).IsFalse();
         await Assert.That(forCodex).IsTrue();
-        await Assert.That(labels.Item1).IsEqualTo("Sandbox · Workspace write");
-        await Assert.That(labels.Item2).IsEqualTo("Approvals · On request");
+        await Assert.That(labels.Item1).IsEqualTo("Sandbox (Workspace write)");
+        await Assert.That(labels.Item2).IsEqualTo("Approvals (On request)");
     }
 
     [Test]
@@ -1010,9 +1037,8 @@ public class LauncherPaneViewSmokeTests {
 
             var (menu, _) = await OpenMenuAsync(window, view, "RepositoryChip");
             var host = (Control)menu.Content!;
-            var scroller = host.GetVisualDescendants().OfType<ScrollViewer>().First();
             await Assert.That(host.Bounds.Height).IsLessThanOrEqualTo(490.5);
-            await Assert.That(scroller.Extent.Height).IsGreaterThan(scroller.Viewport.Height);
+            await Assert.That(host.GetVisualDescendants().OfType<ScrollViewer>().Any(s => s.Extent.Height > s.Viewport.Height)).IsTrue();
 
             window.Height = 400;
             Settle(window);
@@ -1535,7 +1561,7 @@ public class LauncherPaneViewSmokeTests {
 
             await vm.PickAccountAsync("a2");
             Settle(window);
-            await Assert.That(chip.Text).IsEqualTo("Claude Code · Default · work");
+            await Assert.That(chip.Text).IsEqualTo("Claude Code (Default, work)");
 
             rig.Snapshots.OnNext(AccountsSnapshot(2, HomeAccount));
             vm.Goal = "go";
@@ -1544,13 +1570,13 @@ public class LauncherPaneViewSmokeTests {
             await Assert.That(Find<TextBlock>(window, "StartErrorText")!.Text)
                 .IsEqualTo("work is not available on this machine. Use the default account or pick another.");
             await Assert.That(useDefault.IsVisible).IsTrue();
-            await Assert.That(chip.Text).IsEqualTo("Claude Code · Default · work — unavailable");
+            await Assert.That(chip.Text).IsEqualTo("Claude Code (Default, work — unavailable)");
             var starts = rig.Launch.StartCount;
 
             Click(window, useDefault);
             await Assert.That(banner.IsVisible).IsFalse();
             await Assert.That(useDefault.IsVisible).IsFalse();
-            await Assert.That(chip.Text).IsEqualTo("Claude Code · Default");
+            await Assert.That(chip.Text).IsEqualTo("Claude Code (Default)");
             await Assert.That(rig.Launch.StartCount).IsEqualTo(starts);
 
             window.Close();

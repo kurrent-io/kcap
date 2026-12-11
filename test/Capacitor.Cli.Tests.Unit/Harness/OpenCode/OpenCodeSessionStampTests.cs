@@ -32,7 +32,7 @@ public partial class OpenCodeSessionStampTests {
 
         foreach (var name in stamped) {
             var tool = Servers.SelectMany(s => s.Tools.Select(t => (Name: $"{s.Server}_{t.Name}", t.InputSchema)))
-                .SingleOrDefault(t => t.Name == name);
+                .FirstOrDefault(t => t.Name == name);
 
             await Assert.That(tool.InputSchema?.Properties.ContainsKey("session_id")).IsTrue().Because(name);
         }

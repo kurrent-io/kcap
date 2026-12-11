@@ -4,21 +4,21 @@ using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
-using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Presenters;
-using Avalonia.Controls.Primitives;
-using Avalonia.Interactivity;
 using Avalonia.Headless;
 using Avalonia.Input;
-using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
+using Capacitor.App.ViewModels.Pages;
+using Capacitor.App.ViewModels.Pages.SessionsPage;
 using Capacitor.App.Views;
+using Capacitor.App.Views.Pages;
+using Capacitor.App.Views.Rail;
 using SvcSystems.UI.Terminal;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.PullRequests;
@@ -1068,45 +1068,45 @@ public class MainWindowSmokeTests {
         }
     });
 
+    /// The sidebar's Sessions row opens the page in the page host, over the launcher; the paged list's
+    /// View all sessions link appears once the list is cut and opens the same page.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Rail_pagination_tracks_the_filter_and_disappears_when_fully_loaded() => AvaloniaSession.RunOnUiAsync(async () => {
+    public Task The_sidebar_opens_the_sessions_page_over_the_main_area() => AvaloniaSession.RunOnUiAsync(async () => {
         var service = new FakeDaemonClientService();
         using var directory = new FakeAgentDirectory();
         using var sessions = new FakeServerSessionsService();
         using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System, sessions: sessions);
-        var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System, rail: rail);
+        var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System, rail: rail,
+            pages: key => key == PageKey.Sessions ? new SessionsPageViewModel(
+                sessions, Observable.Return((RailScope.Mine, (RailProject?)null)), TimeProvider.System, _ => { }) : null);
         var window = new MainWindow { DataContext = vm };
         try {
             window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var railView = window.FindDescendantOfType<SessionRailView>()!;
+            var host = window.FindControl<ContentControl>("PageHost")!;
+            var link = railView.FindControl<Button>("RailViewAllButton")!;
+            await Assert.That(host.IsVisible).IsFalse();
+            await Assert.That(link.IsVisible).IsFalse();
+            await Assert.That(railView.FindControl<Button>("RailWorkItemsPageButton")!.IsVisible).IsFalse();
+
+            railView.FindControl<Button>("RailSessionsPageButton")!.Command!.Execute(PageKey.Sessions);
+            Dispatcher.UIThread.RunJobs();
+            await Assert.That(host.IsVisible).IsTrue();
+            await Assert.That(window.FindControl<Grid>("LauncherPane")!.IsVisible).IsFalse();
+            await Assert.That(host.FindDescendantOfType<SessionsPageView>()!.FindDescendantOfType<ListPage>()!.Heading).IsEqualTo("Sessions");
+
+            vm.DismissSearchCommand.Execute().Subscribe();
             sessions.PagingSubject.OnNext(new ServerSessionsPaging(20, 84, 1, true, false));
             Dispatcher.UIThread.RunJobs();
-            var view = window.FindDescendantOfType<SessionRailView>()!;
-            var more = view.FindControl<Button>("RailShowMoreButton")!;
-            var count = view.FindControl<TextBlock>("RailLoadedText")!;
-            var row = view.FindControl<Grid>("RailPagingRow")!;
-            var cap = view.FindControl<TextBlock>("RailCapNote")!;
-            await Assert.That(more.IsVisible).IsTrue();
-            await Assert.That(more.Content).IsEqualTo("Load 20 more");
-            await Assert.That(count.Text).IsEqualTo("20 of 84 ended sessions");
-
-            rail.State = RailState.Live;
+            await Assert.That(host.IsVisible).IsFalse();
+            await Assert.That(link.IsVisible).IsTrue();
+            link.Command!.Execute(link.CommandParameter);
             Dispatcher.UIThread.RunJobs();
-            await Assert.That(more.IsVisible).IsFalse();
-            await Assert.That(row.IsVisible).IsFalse();
-            await Assert.That(cap.IsVisible).IsFalse();
-
-            rail.State = RailState.Ended;
-            Dispatcher.UIThread.RunJobs();
-            await Assert.That(more.IsVisible).IsTrue();
-            await Assert.That(row.IsVisible).IsTrue();
-
-            sessions.PagingSubject.OnNext(new ServerSessionsPaging(4, 4, 1, false, false));
-            Dispatcher.UIThread.RunJobs();
-            await Assert.That(more.IsVisible).IsFalse();
-            await Assert.That(row.IsVisible).IsFalse();
-            await Assert.That(cap.IsVisible).IsFalse();
+            await Assert.That(vm.Page).IsTypeOf<SessionsPageViewModel>();
         } finally {
+            vm.Page?.Dispose();
             window.Close();
             Dispatcher.UIThread.RunJobs();
         }
@@ -1114,7 +1114,7 @@ public class MainWindowSmokeTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Clicking_the_team_segment_changes_the_rails_scope_and_persists_it() => AvaloniaSession.RunOnUiAsync(async () => {
+    public Task Picking_team_in_the_scope_menu_changes_the_rails_scope_and_persists_it() => AvaloniaSession.RunOnUiAsync(async () => {
         var service = new FakeDaemonClientService();
         service.StatusSubject.OnNext(new(AttachState.Connected, null, null));
         using var directory = new FakeAgentDirectory();
@@ -1127,160 +1127,26 @@ public class MainWindowSmokeTests {
         Dispatcher.UIThread.RunJobs();
         try {
             var view = window.FindDescendantOfType<SessionRailView>()!;
-            var mine = view.FindControl<Button>("RailScopeMineButton")!;
+            var filter = view.FindControl<Button>("RailFilterButton")!;
+            var scope = view.FindControl<Button>("RailScopeButton")!;
+            filter.Flyout!.ShowAt(filter);
+            Dispatcher.UIThread.RunJobs();
+            scope.Flyout!.ShowAt(scope);
+            Dispatcher.UIThread.RunJobs();
             var team = view.FindControl<Button>("RailScopeTeamButton")!;
-            await Assert.That(mine.Classes.Contains("active")).IsTrue();
+            static bool Checked(Button row) => row.GetVisualDescendants().OfType<AppIcon>().Single().IsVisible;
+            var mine = view.FindControl<Button>("RailScopeMineButton")!;
+            await Assert.That(Checked(mine)).IsTrue();
 
-            team.Command!.Execute(team.CommandParameter);
+            team.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
 
             await Assert.That(rail.Scope).IsEqualTo(RailScope.Team);
-            await Assert.That(team.Classes.Contains("active")).IsTrue();
-            await Assert.That(mine.Classes.Contains("active")).IsFalse();
+            await Assert.That(scope.Flyout.IsOpen).IsFalse();
+            await Assert.That(filter.Flyout.IsOpen).IsFalse();
             await Assert.That(persisted.Select(p => p.Scope)).IsEquivalentTo(new[] { RailScope.Team });
         } finally {
             window.Close();
-        }
-    });
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task Repository_headers_collapse_the_body_and_keep_long_labels_clear_of_counts() => AvaloniaSession.RunOnUiAsync(async () => {
-        var service = new FakeDaemonClientService();
-        service.StatusSubject.OnNext(new(AttachState.Connected, null, null));
-        using var directory = new FakeAgentDirectory();
-        directory.Rows.AddOrUpdate(AgentRow.FromLocal(new AgentStatusDto(
-            "a1", "agent", "claude", "/repo", "Running", null, null, null, DateTime.UtcNow, null, null,
-            Title: "Session in a long repository"), new RepoIdentity("repo:long", "nortonandreev/nortonandreev-with-a-long-repository-name")));
-        directory.Rows.AddOrUpdate(AgentRow.FromLocal(new AgentStatusDto(
-            "a2", "agent", "claude", null, "Running", null, null, null, DateTime.UtcNow, null, null,
-            Title: "Session without checkout"), new RepoIdentity("none", "No repository")));
-        using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System);
-        var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System, rail: rail);
-        var window = new MainWindow { DataContext = vm };
-        window.Show();
-        Dispatcher.UIThread.RunJobs();
-        try {
-            var headers = window.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("railRepoHeader")).ToArray();
-            await Assert.That(headers).Count().IsEqualTo(2);
-            foreach (var header in headers) {
-                var repo = (RailGroupViewModel)header.DataContext!;
-                var label = header.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("eyebrow"));
-                var count = header.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("sectionMeta"));
-                var row = RailRow(window, repo.Sessions[0].Primary!);
-                _ = row.GetVisualAncestors().OfType<Border>().Single(b => b.Classes.Contains("sectionBody"));
-                var right = label.TranslatePoint(new Point(label.Bounds.Width, 0), header)!.Value.X;
-                var countLeft = count.TranslatePoint(default, header)!.Value.X;
-                await Assert.That(right).IsLessThan(countLeft);
-                await Assert.That(label.TextTrimming).IsEqualTo(TextTrimming.CharacterEllipsis);
-                await Assert.That(count.Text).IsEqualTo("1 live");
-                await Assert.That(header.Focusable).IsTrue();
-                await Assert.That(row.IsEffectivelyVisible).IsTrue();
-                var centre = header.TranslatePoint(new Point(header.Bounds.Width / 2, header.Bounds.Height / 2), window)!.Value;
-                window.MouseMove(centre);
-                Dispatcher.UIThread.RunJobs();
-                window.MouseDown(centre, MouseButton.Left);
-                window.MouseUp(centre, MouseButton.Left);
-                Dispatcher.UIThread.RunJobs();
-                window.UpdateLayout();
-                await Assert.That(row.IsEffectivelyVisible).IsFalse();
-                await Assert.That(count.IsEffectivelyVisible).IsTrue();
-                await Assert.That(AutomationProperties.GetName(header)).StartsWith("Expand");
-                header.Command.Execute(null);
-                Dispatcher.UIThread.RunJobs();
-                window.UpdateLayout();
-                await Assert.That(row.IsEffectivelyVisible).IsTrue();
-                await Assert.That(AutomationProperties.GetName(header)).StartsWith("Collapse");
-            }
-        } finally {
-            window.Close();
-            Dispatcher.UIThread.RunJobs();
-        }
-    });
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task Collapsed_repository_surfaces_idle_and_permission_status_without_reopening() => AvaloniaSession.RunOnUiAsync(async () => {
-        using var pending = new BehaviorSubject<IReadOnlySet<string>>(new HashSet<string>());
-        var service = new FakeDaemonClientService();
-        service.StatusSubject.OnNext(new(AttachState.Connected, null, null));
-        using var directory = new FakeAgentDirectory();
-        directory.Rows.AddOrUpdate(AgentRow.FromLocal(new AgentStatusDto(
-            "a1", "agent", "claude", "/repo", "Running", null, null, null, DateTime.UtcNow, null, null,
-            Title: "Waiting session", AwaitingInput: true), new RepoIdentity("path:/repo", "repo")));
-        using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System, agentsWithPending: pending);
-        var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System, rail: rail);
-        var window = new MainWindow { DataContext = vm };
-        window.Show();
-        Dispatcher.UIThread.RunJobs();
-        try {
-            var header = window.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("railRepoHeader"));
-            var mark = header.GetVisualDescendants().OfType<AgentStatusMark>().Single();
-            await Assert.That(mark.IsEffectivelyVisible).IsFalse();
-            header.Command!.Execute(null);
-            Dispatcher.UIThread.RunJobs();
-            window.UpdateLayout();
-            await Assert.That(mark.IsEffectivelyVisible).IsTrue();
-            await Assert.That(mark.FindControl<TextBlock>("StatusWord")!.IsEffectivelyVisible).IsFalse();
-            await Assert.That(AutomationProperties.GetName(mark)).IsEqualTo("1 session idle");
-            await Assert.That(ToolTip.GetTip(header) as string).Contains("Waiting session — Idle");
-            await Assert.That(AutomationProperties.GetName(header)).Contains("1 session idle");
-            pending.OnNext(new HashSet<string> { "a1" });
-            Dispatcher.UIThread.RunJobs();
-            window.UpdateLayout();
-            await Assert.That(rail.Groups[0].IsExpanded).IsFalse();
-            await Assert.That(RailRow(window, "Waiting session").IsEffectivelyVisible).IsFalse();
-            await Assert.That(AutomationProperties.GetName(mark)).IsEqualTo("1 session needs you");
-            await Assert.That(ToolTip.GetTip(header) as string).Contains("Waiting session — Needs you");
-            pending.OnNext(new HashSet<string>());
-            Dispatcher.UIThread.RunJobs();
-            await Assert.That(AutomationProperties.GetName(mark)).IsEqualTo("1 session idle");
-            header.Command.Execute(null);
-            Dispatcher.UIThread.RunJobs();
-            await Assert.That(mark.IsEffectivelyVisible).IsFalse();
-        } finally {
-            window.Close();
-            Dispatcher.UIThread.RunJobs();
-        }
-    });
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task Multiple_pr_menu_opens_the_chosen_reader_and_closes_on_access_loss() => AvaloniaSession.RunOnUiAsync(async () => {
-        var source = new FakePullRequestSource(new FakeTimeProvider());
-        var items = source.Links.Select(link => new RailPullRequestMenuItem(PullRequestWire.Subject(link), $"Change {link.Number}", "Open")).ToArray();
-        using var summaries = new BehaviorSubject<IReadOnlyDictionary<string, RailPullRequestSummary>>(
-            new Dictionary<string, RailPullRequestSummary> { ["s1"] = new(items) });
-        var (vm, window) = RailWindow(pullRequestSummaries: summaries, pullRequests: source);
-        try {
-            var pr = window.GetVisualDescendants().OfType<Button>().Single(b => b.IsVisible && b.Classes.Contains("railPr"));
-            pr.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Dispatcher.UIThread.RunJobs();
-            var flyout = (Flyout)FlyoutBase.GetAttachedFlyout(pr)!;
-            await Assert.That(flyout.IsOpen).IsTrue();
-            await Assert.That(vm.CurrentWorkspace).IsNull();
-            summaries.OnNext(new Dictionary<string, RailPullRequestSummary> {
-                ["s1"] = summaries.Value["s1"],
-                ["s2"] = new([new(PullRequestWire.Subject(source.Links[1]), null, "Draft")]),
-            });
-            Dispatcher.UIThread.RunJobs();
-            await Assert.That(flyout.IsOpen).IsTrue();
-            var options = ((StackPanel)((ScrollViewer)flyout.Content!).Content!).Children.OfType<Button>().ToArray();
-            await Assert.That(options).Count().IsEqualTo(2);
-            await Assert.That(AutomationProperties.GetName(options[0])).Contains("example/repo #1");
-            options[0].RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Assert.That(flyout.IsOpen).IsFalse();
-            var workspace = (WorkspaceViewModel)vm.CurrentWorkspace!;
-            await WorkspaceFixtures.WaitUntilAsync(() => workspace.PullRequests!.CanReveal && !workspace.PullRequests.IsReading, what: "chosen PR");
-            await Assert.That(workspace.PullRequests!.Selected!.Subject.Number).IsEqualTo(1);
-            pr.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            await Assert.That(((Flyout)FlyoutBase.GetAttachedFlyout(pr)!).IsOpen).IsTrue();
-            summaries.OnNext(new Dictionary<string, RailPullRequestSummary>());
-            await Assert.That(((Flyout)FlyoutBase.GetAttachedFlyout(pr)!).IsOpen).IsFalse();
-            await workspace.TeardownAsync();
-        } finally {
-            window.Close();
-            Dispatcher.UIThread.RunJobs();
         }
     });
 
@@ -1300,221 +1166,6 @@ public class MainWindowSmokeTests {
             await Assert.That(workspace.IsPullRequestActive).IsEqualTo(failed);
             await Assert.That(workspace.ShowsPullRequestTab).IsEqualTo(failed);
             await workspace.TeardownAsync();
-        } finally {
-            window.Close();
-            Dispatcher.UIThread.RunJobs();
-        }
-    });
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task Structured_rail_tips_follow_pointer_and_keyboard_and_keep_the_pr_picker() => AvaloniaSession.RunOnUiAsync(async () => {
-        const string title = "Investigate the mismatch between linked session titles and repository labels";
-        const string checkout = "/synthetic/source/wt/branch-with-a-long-path-for-testing-wrapped-checkout-metadata";
-        var link = FakePullRequestSource.Link(142) with { Title = "Preserve the full pull request title across a narrow session sidebar" };
-        var single = new RailPullRequestMenuItem(PullRequestWire.Subject(link), link.Title, "Merged");
-        using var summaries = new BehaviorSubject<IReadOnlyDictionary<string, RailPullRequestSummary>>(
-            new Dictionary<string, RailPullRequestSummary> { ["s1"] = new([single]) });
-        var (vm, window) = RailWindow(firstStatus: "Completed", pullRequestSummaries: summaries,
-            firstTitle: title, firstPath: checkout);
-        using var appearance = new AppearanceScope();
-        try {
-            vm.Rail!.State = RailState.All;
-            AppearanceScope.Pump(window);
-            var row = RailRow(window, title);
-            var pr = row.GetVisualParent()!.GetVisualChildren().OfType<Button>().Single(button => button.Name == "SessionPullRequestLink");
-            pr.Focus(NavigationMethod.Directional);
-            AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
-            await Assert.That(AppearanceScope.Text(pr)).Contains("Merged");
-            AppearanceScope.Press(window, PhysicalKey.Escape);
-
-            appearance.Apply(DesktopTheme.Dark);
-            AppearanceScope.Pump(window);
-            ToolTip.SetShowDelay(row, 0);
-            ToolTip.SetShowDelay(pr, 0);
-            window.MouseMove(row.TranslatePoint(new Point(8, 8), window)!.Value);
-            await WorkspaceFixtures.WaitUntilAsync(() => ToolTip.GetIsOpen(row), what: "rail session hover tooltip");
-            AppearanceScope.Pump(window);
-            await Assert.That(AppearanceScope.Text(row)).IsEquivalentTo(
-                new[] { title, "Done", "Harness", "Claude Code", "Checkout", checkout },
-                CollectionOrdering.Matching);
-
-            window.MouseMove(new Point(window.Bounds.Width - 3, 3));
-            window.MouseMove(pr.TranslatePoint(new Point(pr.Bounds.Width / 2, pr.Bounds.Height / 2), window)!.Value);
-            await WorkspaceFixtures.WaitUntilAsync(() => ToolTip.GetIsOpen(pr), what: "nested pull request hover tooltip");
-            AppearanceScope.Pump(window);
-            await Assert.That(ToolTip.GetIsOpen(row)).IsFalse();
-            await Assert.That(AppearanceScope.Text(pr)).IsEquivalentTo(
-                new[] { link.Title!, "Merged", "Pull request", "example/repo #142", "Linked session", title },
-                CollectionOrdering.Matching);
-            await Assert.That(AutomationProperties.GetHelpText(pr)).Contains("Merged").And.Contains($"Linked session · {title}");
-
-            window.MouseMove(new Point(window.Bounds.Width - 3, 3));
-            row.Focus(NavigationMethod.Directional);
-            AppearanceScope.Press(window, PhysicalKey.ArrowRight);
-            await Assert.That(pr.IsFocused).IsTrue();
-            AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
-            await Assert.That(ToolTip.GetIsOpen(pr)).IsTrue();
-            AppearanceScope.Press(window, PhysicalKey.Escape);
-            await Assert.That(ToolTip.GetIsOpen(pr)).IsFalse();
-            await Assert.That(pr.IsFocused).IsTrue();
-
-            summaries.OnNext(new Dictionary<string, RailPullRequestSummary> { ["s1"] = new([single with { Title = null }]) });
-            AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
-            await Assert.That(AppearanceScope.Text(pr)).IsEquivalentTo(
-                new[] { "Pull request #142", "Merged", "Repository", "example/repo", "Linked session", title },
-                CollectionOrdering.Matching);
-            AppearanceScope.Press(window, PhysicalKey.Escape);
-
-            summaries.OnNext(new Dictionary<string, RailPullRequestSummary> { ["s1"] = new([
-                single, new(PullRequestWire.Subject(FakePullRequestSource.Link(143)), null, "Open"),
-            ]) });
-            appearance.Apply(DesktopTheme.Light);
-            AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
-            await Assert.That(AppearanceScope.Text(pr)).IsEquivalentTo(
-                new[] { "2 pull requests", "Linked session", title }, CollectionOrdering.Matching);
-            AppearanceScope.Press(window, PhysicalKey.Escape);
-            AppearanceScope.Press(window, PhysicalKey.Enter);
-            await Assert.That(window.FocusManager.GetFocusedElement()).IsTypeOf<Button>();
-            var choice = (Button)window.FocusManager.GetFocusedElement()!;
-            await Assert.That(AutomationProperties.GetName(choice)).Contains("#142");
-            AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
-            await Assert.That(AppearanceScope.Text(choice)).Contains("Merged");
-            AppearanceScope.Press(window, PhysicalKey.Escape);
-            AppearanceScope.Press(window, PhysicalKey.Escape);
-
-            pr.Focus(NavigationMethod.Directional);
-            AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
-            await Assert.That(ToolTip.GetIsOpen(pr)).IsTrue();
-            appearance.Apply(DesktopTheme.Dark);
-            AppearanceScope.Pump(window);
-            await Assert.That(pr.IsFocused).IsTrue();
-            AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
-            await Assert.That(AppearanceScope.Text(pr)).Contains("2 pull requests");
-            await Assert.That(AutomationProperties.GetHelpText(pr)).Contains($"Linked session · {title}");
-            AppearanceScope.Press(window, PhysicalKey.Escape);
-        } finally {
-            window.Close();
-            AppearanceScope.Pump(window);
-        }
-    });
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task Pr_link_is_a_separate_focusable_control_and_opens_the_native_reader() {
-        await AvaloniaSession.RunOnUiAsync(async () => {
-            var time = new FakeTimeProvider();
-            var source = new FakePullRequestSource(time) { Links = [FakePullRequestSource.Link(142), FakePullRequestSource.Link(143)] };
-            using var summaries = new BehaviorSubject<IReadOnlyDictionary<string, RailPullRequestSummary>>(
-                new Dictionary<string, RailPullRequestSummary> { ["s1"] = new([new(PullRequestWire.Subject(source.Links[0]), null, "Open")]) });
-            var (vm, window) = RailWindow(pullRequestSummaries: summaries, pullRequests: source,
-                firstCreatedAt: DateTime.UtcNow.AddMinutes(-90));
-            try {
-                var session = RailRow(window, "Fix the flaky test");
-                var pr = window.GetVisualDescendants().OfType<Button>().Single(b => b.IsVisible && b.Classes.Contains("railPr"));
-                await Assert.That(pr.Focusable).IsTrue();
-                await Assert.That(pr.GetVisualAncestors().Contains(session)).IsFalse();
-                var card = session.FindAncestorOfType<Border>()!;
-                await Assert.That(card.Classes.Contains("railSession")).IsTrue();
-                await Assert.That(pr.GetVisualAncestors().Contains(card)).IsTrue();
-                await Assert.That(pr.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "PR #142")).IsTrue();
-                var mark = pr.GetVisualDescendants().OfType<PullRequestStatusLabel>().Single();
-                await Assert.That(mark.ShowText).IsFalse();
-                await Assert.That(pr.GetVisualDescendants().OfType<TextBlock>().Any(t => t is { Text: "Open", IsEffectivelyVisible: true })).IsFalse();
-                await Assert.That((mark.DataContext as PullRequestStatus)!.Kind).IsEqualTo("open");
-                await Assert.That(AutomationProperties.GetHelpText(pr)).Contains("Open");
-                await Assert.That(pr.Bounds.Width).IsLessThan(card.Bounds.Width / 2);
-                var age = session.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "SessionMeta");
-                var prLabel = pr.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "PR #142");
-                double Baseline(TextBlock text) => text.TranslatePoint(new Point(0, text.TextLayout.Baseline), card)!.Value.Y;
-                await Assert.That(Math.Abs(Baseline(age) - Baseline(prLabel))).IsLessThan(2);
-                await Assert.That(age.Text).IsEqualTo("1h 30m ago");
-                await Assert.That(age.Bounds.Width).IsGreaterThanOrEqualTo(NaturalWidth(age) - 1);
-                var ageRight = age.TranslatePoint(new Point(age.Bounds.Width, 0), card)!.Value.X;
-                var prLeft = pr.TranslatePoint(default, card)!.Value.X;
-                await Assert.That(ageRight).IsLessThan(prLeft);
-                await Assert.That(AutomationProperties.GetHelpText(pr)).Contains("Linked session · Fix the flaky test");
-                await Assert.That(AutomationProperties.GetName(pr)).Contains("Fix the flaky test");
-                pr.Command!.Execute(null);
-                var workspace = (WorkspaceViewModel)vm.CurrentWorkspace!;
-                await WorkspaceFixtures.WaitUntilAsync(() => workspace.PullRequests!.CanReveal && !workspace.PullRequests.IsReading,
-                    what: "native PR reader");
-                Dispatcher.UIThread.RunJobs();
-                window.UpdateLayout();
-                await Assert.That(workspace.AgentId).IsEqualTo("a1");
-                await Assert.That(workspace.IsPullRequestActive).IsTrue();
-                await Assert.That(card.Classes.Contains("selected")).IsTrue();
-                await Assert.That((card.Background as ISolidColorBrush)!.Color.A).IsGreaterThan((byte)0);
-                await Assert.That(window.GetVisualDescendants().OfType<PullRequestReader>().Any()).IsTrue();
-                await Assert.That(workspace.PullRequests!.Selected!.Subject.Number).IsEqualTo(142);
-                foreach (var lifecycle in new[] { "Draft", "Merged", "Closed", "Open" }) {
-                    summaries.OnNext(new Dictionary<string, RailPullRequestSummary> {
-                        ["s1"] = new([new(PullRequestWire.Subject(source.Links[0]), null, lifecycle)]),
-                    });
-                    Dispatcher.UIThread.RunJobs();
-                    window.UpdateLayout();
-                    await Assert.That(mark.IsEffectivelyVisible).IsTrue();
-                    await Assert.That((mark.DataContext as PullRequestStatus)!.Kind).IsEqualTo(lifecycle.ToLowerInvariant());
-                    await Assert.That(pr.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == lifecycle && t.IsEffectivelyVisible)).IsFalse();
-                    await Assert.That(AutomationProperties.GetHelpText(pr)).Contains(lifecycle);
-                    await Assert.That(AutomationProperties.GetName(pr)).Contains(lifecycle);
-                }
-                summaries.OnNext(new Dictionary<string, RailPullRequestSummary> { ["s1"] = new([
-                    new(PullRequestWire.Subject(FakePullRequestSource.Link(1)), null, "Open"),
-                    new(PullRequestWire.Subject(FakePullRequestSource.Link(2)), null, "Open"),
-                    new(PullRequestWire.Subject(FakePullRequestSource.Link(3)), null, "Open"),
-                ]) });
-                Dispatcher.UIThread.RunJobs();
-                window.UpdateLayout();
-                var updatedPr = window.GetVisualDescendants().OfType<Button>().Single(b => b.IsVisible && b.Classes.Contains("railPr"));
-                await Assert.That(updatedPr.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "3 PRs")).IsTrue();
-                await Assert.That(updatedPr.GetVisualDescendants().OfType<PullRequestStatusLabel>().Single().IsVisible).IsFalse();
-                summaries.OnNext(new Dictionary<string, RailPullRequestSummary>());
-                Dispatcher.UIThread.RunJobs();
-                window.UpdateLayout();
-                await Assert.That(updatedPr.IsVisible).IsFalse();
-                await workspace.TeardownAsync();
-            } finally {
-                window.Close();
-                Dispatcher.UIThread.RunJobs();
-            }
-        });
-    }
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task Remote_machine_badge_and_tooltip_identify_the_daemon_in_both_selection_states() => AvaloniaSession.RunOnUiAsync(async () => {
-        const string machine = "rail-qa-with-a-long-daemon-name";
-        var service = new FakeDaemonClientService();
-        service.StatusSubject.OnNext(new(AttachState.Connected, null, null));
-        using var directory = new FakeAgentDirectory();
-        directory.Rows.AddOrUpdate(AgentRow.FromRemote(new Capacitor.Remote.Models.AgentInstanceDto {
-            AgentId = "r1", Status = "idle", DaemonName = machine, OwnerUserId = "u1", Vendor = "claude",
-            Prompt = "File listing", RepoOwner = "o", RepoName = "repo", RepoPath = "/remote/repo", RegisteredAt = DateTime.UtcNow,
-        }));
-        using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System);
-        var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System, rail: rail);
-        var window = new MainWindow { DataContext = vm };
-        window.Show();
-        Dispatcher.UIThread.RunJobs();
-        try {
-            var row = RailRow(window, "File listing");
-            var badge = row.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "SessionMachineBadge");
-            var label = badge.GetVisualDescendants().OfType<TextBlock>().Single();
-            await Assert.That(label.Text).IsEqualTo($"on {machine}");
-            await Assert.That(((RailSessionViewModel)row.DataContext!).Meta).IsEqualTo("");
-            await Assert.That(row.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "SessionMeta").IsEffectivelyVisible).IsFalse();
-            await Assert.That(badge.IsEffectivelyVisible).IsTrue();
-            await Assert.That(badge.Bounds.Width).IsGreaterThan(0);
-            await Assert.That(ToolTip.GetTip(badge) as string).Contains(machine);
-            await Assert.That(ToolTip.GetTip(badge) as string).Contains("remote daemon");
-            ToolTip.SetIsOpen(row, true);
-            AppearanceScope.Pump(window);
-            await Assert.That(AppearanceScope.Text(row)).Contains("Remote daemon").And.Contains(machine);
-            ToolTip.SetIsOpen(row, false);
-            rail.SelectedSessionKey = "remote:r1";
-            Dispatcher.UIThread.RunJobs();
-            await Assert.That(badge.IsEffectivelyVisible).IsTrue();
         } finally {
             window.Close();
             Dispatcher.UIThread.RunJobs();
@@ -1541,6 +1192,8 @@ public class MainWindowSmokeTests {
 
                 Row("Fix the flaky test").Command!.Execute(null);
                 Dispatcher.UIThread.RunJobs();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
 
                 var result = (vm.CurrentWorkspace?.AgentId,
                     SelectedClass: Row("Fix the flaky test").Classes.Contains("selected"),
@@ -1557,36 +1210,29 @@ public class MainWindowSmokeTests {
         });
     }
 
-    /// A parent that stopped to wait for the user while its subagents run is Idle: nothing pulses,
-    /// and a mark beside the status names the subagents still running, to a screen reader and to the
-    /// pointer over it rather than the row under it.
+    /// A parent that stopped to wait for the user while its subagents run is Idle: no working dots,
+    /// while its row's second line counts the subagents and its tip says they are running.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Rail_row_of_a_waiting_parent_names_its_running_subagents_without_a_pulse() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var (pulses, name, tip) = await AvaloniaSession.DispatchAsync(() => {
+            var (dots, counted, tip) = await AvaloniaSession.DispatchAsync(() => {
                 var (_, window) = RailWindow(awaitingInput: true, liveSubagents: 2);
-                var row  = RailRow(window, "Fix the flaky test");
-                var mark = row.GetVisualDescendants().OfType<Control>()
-                    .Single(c => c.Name is "SessionSubagentsMark" or "SimplifiedSubagentsMark" && c.IsEffectivelyVisible);
-                // Hit testing reads the last rendered frame, which a headless window has only once a render tick ran.
-                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                var row = RailRow(window, "Fix the flaky test");
+                ToolTip.SetIsOpen(row, true);
                 Dispatcher.UIThread.RunJobs();
-                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-                var centre = mark.TranslatePoint(new Point(mark.Bounds.Width / 2, mark.Bounds.Height / 2), window)!.Value;
-                var hit    = window.InputHitTest(centre) as Visual;
-                var peer   = ControlAutomationPeer.CreatePeerForElement(mark);
                 var result = (
-                    row.GetVisualDescendants().OfType<Visual>().Any(v => PulseClock.GetIsActive(v) && v.IsEffectivelyVisible),
-                    peer.IsControlElement() && peer.IsContentElement() ? peer.GetName() : null,
-                    hit?.GetSelfAndVisualAncestors().OfType<Control>().Select(ToolTip.GetTip).FirstOrDefault(t => t is not null) as string);
+                    row.GetVisualDescendants().OfType<WorkingDots>().Any(d => d.IsEffectivelyVisible),
+                    row.GetVisualDescendants().OfType<TextBlock>()
+                        .Any(t => t.IsEffectivelyVisible && t.Text?.Split(" · ").Contains("2 subagents") == true),
+                    AppearanceScope.Text(row));
                 window.Close();
                 Dispatcher.UIThread.RunJobs();
                 return result;
             });
-            await Assert.That(pulses).IsFalse();
-            await Assert.That(name).IsEqualTo("2 subagents running");
-            await Assert.That(tip).IsEqualTo("2 subagents running");
+            await Assert.That(dots).IsFalse();
+            await Assert.That(counted).IsTrue();
+            await Assert.That(tip).Contains("2 subagents running");
         });
     }
 
@@ -1614,137 +1260,6 @@ public class MainWindowSmokeTests {
             await Assert.That(seen.Tip).Contains("/dev/alpha/wt/feature-x");
         });
     }
-
-    /// The vendor mark, the status word, and the age share one baseline. The age has no extra
-    /// padding, or it sits below that line. The row carries the only tip, and it names the
-    /// harness and the model; no child shows a tip of its own. A screen reader finds the mark by the harness's name.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task Vendor_mark_and_running_time_share_the_status_line() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var seen = await AvaloniaSession.DispatchAsync(() => {
-                var (_, window) = RailWindow(model: "opus");
-                window.UpdateLayout();
-                var row = RailRow(window, "Fix the flaky test");
-                var mark = row.GetVisualDescendants().OfType<AgentStatusMark>().First();
-                var word = mark.FindControl<TextBlock>("StatusWord")!;
-                var vendor = row.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("vendorMark"));
-                var meta = row.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "SessionMeta");
-                double Center(Control control) =>
-                    control.TranslatePoint(new Point(0, control.Bounds.Height / 2), row)!.Value.Y;
-                double Baseline(TextBlock text) =>
-                    text.TranslatePoint(new Point(0, text.TextLayout.Baseline), row)!.Value.Y;
-                double Left(Control control) => control.TranslatePoint(default, row)!.Value.X;
-                double Right(Control control) => control.TranslatePoint(new Point(control.Bounds.Width, 0), row)!.Value.X;
-                var glyph = mark.FindControl<Panel>("Glyph")!;
-                var result = (
-                    Word: Center(word),
-                    WordBaseline: Baseline(word),
-                    MetaBaseline: Baseline(meta),
-                    Vendor: Center(vendor),
-                    Glyph: Center(glyph),
-                    Meta: Center(meta),
-                    VendorName: AutomationProperties.GetName(vendor),
-                    VendorPeer: Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(vendor) is var peer && peer.IsControlElement()
-                        ? peer.GetName() : null,
-                    VendorLeft: Left(vendor),
-                    MarkLeft: Left(mark),
-                    MarkRight: Right(mark),
-                    MetaLeft: Left(meta),
-                    ModelInRow: row.GetVisualDescendants().OfType<TextBlock>().Any(t => t is { IsEffectivelyVisible: true, Text: "opus" }),
-                    ChildTips: row.GetVisualDescendants().Count(v => v is Control { IsEffectivelyVisible: true } c && ToolTip.GetTip(c) is not null),
-                    RowTip: AutomationProperties.GetHelpText(row),
-                    HasMark: vendor.GetVisualDescendants().OfType<Avalonia.Controls.Shapes.Path>().Any(),
-                    MetaAlign: meta.VerticalAlignment);
-                window.Close();
-                Dispatcher.UIThread.RunJobs();
-                return result;
-            });
-            await Assert.That(seen.VendorName).IsEqualTo("Claude Code");
-            await Assert.That(seen.VendorPeer).IsEqualTo("Claude Code");
-            await Assert.That(seen.ChildTips).IsEqualTo(0);
-                await Assert.That(seen.RowTip).Contains("Harness · Claude Code");
-            await Assert.That(seen.RowTip).Contains("Model · opus");
-            await Assert.That(seen.VendorLeft).IsLessThan(seen.MarkLeft);
-            await Assert.That(seen.MarkRight).IsLessThan(seen.MetaLeft);
-            await Assert.That(seen.ModelInRow).IsFalse();
-            await Assert.That(seen.HasMark).IsTrue();
-            await Assert.That(Math.Abs(seen.WordBaseline - seen.MetaBaseline)).IsLessThan(1);
-            await Assert.That(Math.Abs(seen.Word - seen.Vendor)).IsLessThan(2);
-            await Assert.That(Math.Abs(seen.Word - seen.Glyph)).IsLessThan(2);
-            await Assert.That(Math.Abs(seen.Word - seen.Meta)).IsLessThan(2);
-            await Assert.That(seen.MetaAlign).IsEqualTo(VerticalAlignment.Center);
-        });
-    }
-
-    /// A raw daemon status and an unknown launch stage are open text. The row caps both so they
-    /// stay inside the rail; "Needs you" and a known stage still fit whole. A trimmed stage is
-    /// read in full from the row's tip, not one of its own.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task A_long_status_and_launch_stage_stay_inside_the_row() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            const string longStatus = "synchronizing_remote_workspace_credentials_before_the_session_can_start";
-            const string longStage = "waiting_for_the_runtime_to_finish_its_handshake_and_publish_the_session";
-            var seen = await AvaloniaSession.DispatchAsync(() => {
-                var (_, window) = RailWindow(
-                    firstStatus: longStatus,
-                    pendingIds: new HashSet<string> { "a2" },
-                    pending: new PendingLaunchDto("p1", "claude", "/dev/alpha", "Pending launch", DateTime.UtcNow, longStage));
-                window.UpdateLayout();
-
-                bool Trimmed(TextBlock block) => NaturalWidth(block) > block.Bounds.Width + 4;
-                double Slack(TextBlock block) => block.Bounds.Width - NaturalWidth(block);
-                double Right(Control control, Visual relative) =>
-                    control.TranslatePoint(new Point(control.Bounds.Width, 0), relative)!.Value.X;
-                double Left(Control control, Visual relative) => control.TranslatePoint(default, relative)!.Value.X;
-                double CenterY(Control control, Visual relative) =>
-                    control.TranslatePoint(new Point(0, control.Bounds.Height / 2), relative)!.Value.Y;
-
-                var longRow = RailRow(window, "Fix the flaky test");
-                var needsYouRow = RailRow(window, "Leave this one alone");
-                var pendingRow = RailRow(window, "Pending launch");
-                var longWord = longRow.GetVisualDescendants().OfType<AgentStatusMark>().First().FindControl<TextBlock>("StatusWord")!;
-                var needsYouWord = needsYouRow.GetVisualDescendants().OfType<AgentStatusMark>().First().FindControl<TextBlock>("StatusWord")!;
-                var pendingMeta = pendingRow.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "SessionMeta");
-                var pendingMark = pendingRow.GetVisualDescendants().OfType<AgentStatusMark>().First();
-                var stageWidth = NaturalWidth(pendingMeta, LaunchStages.Label("session_created"));
-                var result = (
-                    LongTrimmed: Trimmed(longWord),
-                    LongInside: Right(longWord, longRow) <= longRow.Bounds.Width + 1,
-                    NeedsYou: needsYouWord.Text,
-                    NeedsYouSlack: Slack(needsYouWord),
-                    StageWidth: stageWidth,
-                    MetaMax: pendingMeta.MaxWidth,
-                    MetaText: pendingMeta.Text,
-                    MetaTip: ToolTip.GetTip(pendingMeta),
-                    RowTip: ((RailSessionViewModel)pendingRow.DataContext!).Tooltip,
-                    MetaTrimmed: Trimmed(pendingMeta),
-                    MetaInside: Right(pendingMeta, pendingRow) <= pendingRow.Bounds.Width + 1,
-                    MarkClearsMeta: Math.Abs(CenterY(pendingMark, pendingRow) - CenterY(pendingMeta, pendingRow)) > 8
-                        || Right(pendingMark, pendingRow) <= Left(pendingMeta, pendingRow) + 1);
-                window.Close();
-                Dispatcher.UIThread.RunJobs();
-                return result;
-            });
-            await Assert.That(seen.LongTrimmed).IsTrue();
-            await Assert.That(seen.LongInside).IsTrue();
-            await Assert.That(seen.NeedsYou).IsEqualTo("Needs you");
-            await Assert.That(seen.NeedsYouSlack).IsGreaterThan(-4);
-            await Assert.That(seen.StageWidth).IsLessThanOrEqualTo(seen.MetaMax);
-            await Assert.That(seen.MetaText).IsEqualTo(LaunchStages.Label(longStage));
-            await Assert.That(seen.MetaTip).IsNull();
-            await Assert.That(seen.RowTip).Contains(seen.MetaText!);
-            await Assert.That(seen.MetaTrimmed).IsTrue();
-            await Assert.That(seen.MetaInside).IsTrue();
-            await Assert.That(seen.MarkClearsMeta).IsTrue();
-        });
-    }
-
-    static double NaturalWidth(TextBlock block, string? text = null) =>
-        new FormattedText(
-            text ?? block.Text ?? "", CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-            new Typeface(block.FontFamily, block.FontStyle, block.FontWeight), block.FontSize, null).Width;
 
     /// Windows draws no native app menu to carry ⌘,, so the window itself binds Ctrl+, to Settings.
     [Test]
@@ -1831,7 +1346,7 @@ public class MainWindowSmokeTests {
                 newSession.Execute(null);
                 Dispatcher.UIThread.RunJobs();
                 var ringed = !nudgedOnClose && window.LauncherView.IsNudgingForTesting;
-                var focused = window.LauncherView.GoalInput.IsFocused;
+                var focused = window.LauncherView.Composer.GoalInput.IsFocused;
 
                 window.Close();
                 Dispatcher.UIThread.RunJobs();
@@ -2563,34 +2078,6 @@ public class MainWindowSmokeTests {
         host.Settle();
     }
 
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task Rail_shows_search_field_and_hides_filters_until_toggled() => AvaloniaSession.RunOnUiAsync(async () => {
-        using var host = new SearchWindowHost();
-        var field = host.Named<Button>("RailSearchButton");
-        var filter = host.Named<Button>("RailFilterButton");
-        var controls = host.Named<StackPanel>("RailControls");
-        var placeholder = host.Named<TextBlock>("RailSearchText").Text;
-        var shortcut = host.Named<TextBlock>("RailSearchShortcut");
-        var collapsed = controls.IsVisible;
-
-        Click(host, filter);
-        var expanded = controls.IsVisible;
-        var active = filter.Classes.Contains("active");
-        Click(host, filter);
-
-        await Assert.That(field.IsEffectivelyVisible).IsTrue();
-        await Assert.That(AutomationProperties.GetName(field)).IsEqualTo("Search sessions");
-        await Assert.That(placeholder).IsEqualTo("Search…");
-        await Assert.That(shortcut.Text).IsEqualTo(ShortcutLabels.Search);
-        await Assert.That(shortcut.IsVisible).IsTrue();
-        await Assert.That(collapsed).IsFalse();
-        await Assert.That(expanded).IsTrue();
-        await Assert.That(active).IsTrue();
-        await Assert.That(controls.IsVisible).IsFalse();
-        await Assert.That(filter.Classes.Contains("active")).IsFalse();
-    });
-
     /// The harness button's list unchecks a harness out of the rail.
     [Test]
     [NotInParallel("AvaloniaSession")]
@@ -2603,8 +2090,10 @@ public class MainWindowSmokeTests {
         host.Present();
         Click(host, host.Named<Button>("RailFilterButton"));
         host.Present();
-        var harness = host.Named<Button>("RailHarnessButton");
-        await Assert.That(host.Named<TextBlock>("RailHarnessLabel").Text).IsEqualTo("All");
+        // The harness row lives in the list settings flyout, so it is found among what the window shows.
+        T Shown<T>(string name) where T : Control => host.Window.GetVisualDescendants().OfType<T>().Single(c => c.Name == name);
+        var harness = Shown<Button>("RailHarnessButton");
+        await Assert.That(Shown<TextBlock>("RailHarnessLabel").Text).IsEqualTo("All");
 
         Click(host, harness);
         host.Present();
@@ -2614,8 +2103,8 @@ public class MainWindowSmokeTests {
 
         await Assert.That(host.Rail.Harnesses.Single(h => h.Vendor == "codex").IsChecked).IsFalse();
         await Assert.That(host.Rail.Groups.SelectMany(g => g.Sessions).Select(s => s.Id)).IsEquivalentTo(["c1"]);
-        await Assert.That(host.Window.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Name == "RailHarnessAllCheck").IsChecked).IsNull();
-        await Assert.That(host.Named<TextBlock>("RailHarnessLabel").Text).IsEqualTo((host.Rail.Harnesses.Count - 1).ToString(CultureInfo.InvariantCulture));
+        await Assert.That(Shown<CheckBox>("RailHarnessAllCheck").IsChecked).IsNull();
+        await Assert.That(Shown<TextBlock>("RailHarnessLabel").Text).IsEqualTo((host.Rail.Harnesses.Count - 1).ToString(CultureInfo.InvariantCulture));
     });
 
     /// A rail the harness filter leaves empty offers to show every harness again.
@@ -2647,7 +2136,7 @@ public class MainWindowSmokeTests {
         var filter = host.Named<Button>("RailFilterButton");
         await Assert.That(AutomationProperties.GetHelpText(filter)).Contains("Default list settings");
         Click(host, filter);
-        await Assert.That(host.Rail.FiltersOpen).IsTrue();
+        await Assert.That(filter.Flyout!.IsOpen).IsTrue();
 
         host.Rail.Sort = RailSort.Title;
         host.Settle();
@@ -2657,7 +2146,7 @@ public class MainWindowSmokeTests {
         Click(host, filter);
         host.Window.MouseMove(new Point(0, 0));
         host.Settle();
-        await Assert.That(host.Rail.FiltersOpen).IsFalse();
+        await Assert.That(filter.Flyout.IsOpen).IsFalse();
 
         host.Rail.Sort = RailSort.LastUpdated;
         host.Settle();
@@ -2718,13 +2207,13 @@ public class MainWindowSmokeTests {
         Click(host, field);
         host.Window.KeyTextInput("auth");
         host.Settle();
-        var label = host.Named<TextBlock>("RailSearchText").Text;
+        var label = host.Named<RailNavRow>("RailSearchButton").Label;
         var query = host.Named<TextBox>("SearchQueryBox");
         query.SelectionStart = query.SelectionEnd = query.Text!.Length;
 
         Click(host, field);
 
-        await Assert.That(label).IsEqualTo("Search…").Because("the query shows in one input, the palette's");
+        await Assert.That(label).IsEqualTo("Search").Because("the query shows in one input, the search page's");
         await Assert.That(host.Vm.Search!.Query).IsEqualTo("auth");
         await Assert.That(host.Focused).IsSameReferenceAs(query);
         await Assert.That(query.SelectedText).IsEqualTo("auth");

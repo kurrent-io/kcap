@@ -5,6 +5,8 @@ using Capacitor.App.Services;
 using Capacitor.App.Services.Update;
 using Capacitor.App.ViewModels;
 using Capacitor.App.ViewModels.Onboarding;
+using Capacitor.App.ViewModels.Pages;
+using Capacitor.App.ViewModels.Pages.WorkItemPage;
 using Capacitor.App.Views;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Commands;
@@ -40,6 +42,10 @@ public class MainWindowViewModelTests {
             Task.FromResult(new LaunchOutcome(false, null, "unexpected launch"));
     }
 
+    sealed record StubPage(PageKey Key) : IPage {
+        public void Dispose() { }
+    }
+
     /// The view-state/rail-wiring tests' standard construction: a VM over the fake service, with
     /// an optional workspace factory and rail.
     static MainWindowViewModel NewVm(
@@ -49,14 +55,15 @@ public class MainWindowViewModelTests {
             Action<Func<Task>>? trackWorkspaceTeardown = null, IAgentDirectory? directory = null,
             Action<FeedbackCategory>? openFeedback = null, IUrlOpener? opener = null,
             Func<string, RemoteSessionViewModel?>? serverWorkspaceFactory = null, TimeProvider? time = null,
-            IServerSessionsService? sessions = null, DesktopUsage? usage = null) {
+            IServerSessionsService? sessions = null, DesktopUsage? usage = null, Func<PageKey, IPage?>? pages = null,
+            WorkItemMainSessions? mainSessions = null) {
         return new MainWindowViewModel(
             service, CancellationToken.None, TestActivity.New(), time ?? TimeProvider.System,
             trackWorkspaceTeardown: trackWorkspaceTeardown,
             workspaceFactory: workspaceFactory, rail: rail,
             originOf: originOf, remoteWorkspaceFactory: remoteWorkspaceFactory, directory: directory,
             openFeedback: openFeedback, opener: opener, serverWorkspaceFactory: serverWorkspaceFactory, sessions: sessions,
-            usage: usage);
+            usage: usage, pages: pages, mainSessions: mainSessions);
     }
 
     /// A real WorkspaceViewModel over the fake service and scripted attach/surface fakes — same
@@ -393,7 +400,7 @@ public class MainWindowViewModelTests {
                     time.Advance(ChatTabViewModel.PollInterval);
                     // Only a remote feed's Reset seeds a chat; a local tail reads its file from the start with no Reset.
                     return ChatOf(before) is { } chat && (startRemote ? chat.HasSeed : chat.Phase == ChatTabPhase.Reading)
-                        && chat.ComposerHint.StartsWith("Enter sends", StringComparison.Ordinal);
+                        && chat.CanSendText;
                 }, what: "a chat ready to send");
                 if (!startRemote) ops.QueueSendText(new SendTextResult(true, null, null, null));
                 ChatOf(before)!.ComposerText = "Reply with the word cobalt.";
@@ -444,8 +451,7 @@ public class MainWindowViewModelTests {
             try {
                 await WorkspaceFixtures.WaitUntilAsync(() => {
                     time.Advance(ChatTabViewModel.PollInterval);
-                    return workspace.Chat is { Phase: ChatTabPhase.Reading } chat
-                        && chat.ComposerHint.StartsWith("Enter sends", StringComparison.Ordinal);
+                    return workspace.Chat is { Phase: ChatTabPhase.Reading, CanSendText: true };
                 }, what: "a chat ready to send");
                 var chat = workspace.Chat!;
                 var gate = ops.ArmSendText();
@@ -1499,7 +1505,7 @@ public class MainWindowViewModelTests {
             // First shutdown request, UI teardown, then the confirmed shutdown request.
             vm.LatchShutdown();
             await Assert.That(vm.CurrentWorkspace).IsNull();
-            await Assert.That(rail.SelectedSessionKey).IsNull();
+            await Assert.That(rail.OpenSessionKey).IsNull();
             await Assert.That(tracked).IsEqualTo(1);
             await teardown!;
             rail.Dispose();
@@ -1618,7 +1624,7 @@ public class MainWindowViewModelTests {
             vm.OpenSessionIfCurrent(id, remote ? AgentOrigin.Remote : AgentOrigin.Local, vm.NavigationGeneration);
             await Assert.That(target.IsExpanded).IsTrue();
             await Assert.That(other.IsExpanded).IsFalse();
-            await Assert.That(rail.SelectedSessionKey).IsEqualTo($"{(remote ? "remote" : "local")}:{id}");
+            await Assert.That(rail.OpenSessionKey).IsEqualTo($"{(remote ? "remote" : "local")}:{id}");
             var workspace = vm.CurrentWorkspace;
             target.ToggleCommand.Execute().Subscribe();
             vm.OpenSession(id);
@@ -1704,11 +1710,11 @@ public class MainWindowViewModelTests {
             var vm = NewVm(service, workspaceFactory: id => NewWorkspace(service, id), rail: rail);
 
             vm.OpenSession("a1");
-            await Assert.That(rail.SelectedSessionKey).IsEqualTo("local:a1");
+            await Assert.That(rail.OpenSessionKey).IsEqualTo("local:a1");
             await Assert.That(rail.Groups[0].Sessions[0].IsSelected).IsTrue();
 
             vm.CloseWorkspace();
-            await Assert.That(rail.SelectedSessionKey).IsNull();
+            await Assert.That(rail.OpenSessionKey).IsNull();
         });
     }
 
@@ -1877,7 +1883,7 @@ public class MainWindowViewModelTests {
             await Assert.That(vm.CurrentWorkspace).IsTypeOf<WorkspaceViewModel>();
             await Assert.That(((WorkspaceViewModel)vm.CurrentWorkspace!).AgentId).IsEqualTo("r1");
             await Assert.That(((WorkspaceViewModel)vm.CurrentWorkspace!).IsTerminalActive).IsTrue();
-            await Assert.That(rail.SelectedSessionKey).IsEqualTo("local:r1");
+            await Assert.That(rail.OpenSessionKey).IsEqualTo("local:r1");
             await Assert.That(rail.Groups.SelectMany(repo => repo.Sessions).Single(row => row.IsSelected).Key).IsEqualTo("local:r1");
         });
     }
@@ -1952,7 +1958,7 @@ public class MainWindowViewModelTests {
 
             await Assert.That(vm.CurrentWorkspace).IsTypeOf<RemoteSessionViewModel>();
             await Assert.That(((RemoteSessionViewModel)vm.CurrentWorkspace!).IsTerminalActive).IsTrue();
-            await Assert.That(rail.SelectedSessionKey).IsEqualTo("remote:a1");
+            await Assert.That(rail.OpenSessionKey).IsEqualTo("remote:a1");
             await Assert.That(rail.Groups.SelectMany(repo => repo.Sessions).Single(row => row.IsSelected).Key).IsEqualTo("remote:a1");
         });
     }
@@ -2327,7 +2333,7 @@ public class MainWindowViewModelTests {
             await Assert.That(vm.OpenSession("S", AgentOrigin.Server)).IsTrue();
             await Assert.That(vm.CurrentWorkspace).IsSameReferenceAs(built);
             await Assert.That(built!.IsSessionOnly).IsTrue();
-            await Assert.That(rail.SelectedSessionKey).IsEqualTo("server:S");
+            await Assert.That(rail.OpenSessionKey).IsEqualTo("server:S");
 
             vm.OpenSession("S", AgentOrigin.Server);
             await Assert.That(vm.CurrentWorkspace).IsSameReferenceAs(built);
@@ -2361,7 +2367,7 @@ public class MainWindowViewModelTests {
 
             await WorkspaceFixtures.WaitUntilAsync(() => built is not null && ReferenceEquals(vm.CurrentWorkspace, built), what: "hand-off to the server row");
             await Assert.That(built!.IsSessionOnly).IsTrue();
-            await Assert.That(rail.SelectedSessionKey).IsEqualTo("server:S");
+            await Assert.That(rail.OpenSessionKey).IsEqualTo("server:S");
             vm.CloseWorkspace();
         });
     }
@@ -2616,7 +2622,7 @@ public class MainWindowViewModelTests {
             });
 
             await WorkspaceFixtures.WaitUntilAsync(() => built is not null && ReferenceEquals(vm.CurrentWorkspace, built), what: "hand-off to the server row");
-            await Assert.That(rail.SelectedSessionKey).IsEqualTo($"server:{filed}");
+            await Assert.That(rail.OpenSessionKey).IsEqualTo($"server:{filed}");
             vm.CloseWorkspace();
         });
     }
@@ -2675,7 +2681,7 @@ public class MainWindowViewModelTests {
             await WorkspaceFixtures.WaitUntilAsync(() => ((WorkspaceViewModel)local!).SessionEnded, what: "the agent's end reached the workspace");
             time.Advance(AgentDirectory.HandoverGrace + TimeSpan.FromSeconds(1));
             await Task.Delay(100);
-            await Assert.That(rail.SelectedSessionKey).IsEqualTo("local:a1");
+            await Assert.That(rail.OpenSessionKey).IsEqualTo("local:a1");
 
             host.Directory.Rows.Edit(rows => {
                 rows.RemoveKey("local:a1");
@@ -2683,7 +2689,7 @@ public class MainWindowViewModelTests {
             });
 
             await WorkspaceFixtures.WaitUntilAsync(() => built is not null && ReferenceEquals(vm.CurrentWorkspace, built), what: "hand-off after the grace");
-            await Assert.That(rail.SelectedSessionKey).IsEqualTo("server:S");
+            await Assert.That(rail.OpenSessionKey).IsEqualTo("server:S");
             vm.CloseWorkspace();
         });
     }
@@ -2798,7 +2804,7 @@ public class MainWindowViewModelTests {
             var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System,
                 workspaceFactory: id => NewWorkspace(service, id), rail: rail, directory: host.Directory, home: home);
             vm.OpenSession("a1");
-            await Assert.That(rail.SelectedSessionKey).IsEqualTo(row.Key);
+            await Assert.That(rail.OpenSessionKey).IsEqualTo(row.Key);
 
             await vm.NewSessionCommand.Execute().ToTask();
 
@@ -2832,7 +2838,7 @@ public class MainWindowViewModelTests {
                 vm.RestoreParkedWorkspace();
                 await Assert.That(vm.CurrentWorkspace?.AgentId).IsEqualTo("a1");
                 await Assert.That(((WorkspaceViewModel)vm.CurrentWorkspace!).IsTerminalActive).IsTrue();
-                await Assert.That(rail.SelectedSessionKey).IsEqualTo("local:a1");
+                await Assert.That(rail.OpenSessionKey).IsEqualTo("local:a1");
             }
             vm.CloseWorkspace();
         });
@@ -2925,6 +2931,104 @@ public class MainWindowViewModelTests {
             await Assert.That(vm.CurrentWorkspace?.AgentId).IsEqualTo("a2");
             await Assert.That(vm.History.CanGoForward).IsFalse();
             vm.CloseWorkspace();
+        });
+    }
+
+    /// Pages are places too: back from a session opened off a page returns to that page, and from
+    /// a work item to the list it was opened from.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Back_and_forward_walk_through_pages() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var service = new FakeDaemonClientService();
+            var vm = NewVm(service, workspaceFactory: id => NewWorkspace(service, id), trackWorkspaceTeardown: teardown => _ = teardown(),
+                pages: key => new StubPage(key));
+            await vm.OpenPageCommand.Execute(PageKey.WorkItems).ToTask();
+            await vm.OpenWorkItemCommand.Execute("w1").ToTask();
+            vm.OpenSession("a1");
+
+            await vm.GoBackCommand.Execute().ToTask();
+            await Assert.That(vm.Page?.Key).IsEqualTo(new PageKey.WorkItem("w1"));
+            await vm.GoBackCommand.Execute().ToTask();
+            await Assert.That(vm.Page?.Key).IsEqualTo(PageKey.WorkItems);
+            await vm.GoBackCommand.Execute().ToTask();
+            await Assert.That(vm.Page).IsNull();
+            await Assert.That(vm.CurrentWorkspace).IsNull();
+
+            await vm.GoForwardCommand.Execute().ToTask();
+            await vm.GoForwardCommand.Execute().ToTask();
+            await vm.GoForwardCommand.Execute().ToTask();
+            await Assert.That(vm.Page).IsNull();
+            await Assert.That(vm.CurrentWorkspace?.AgentId).IsEqualTo("a1");
+            vm.CloseWorkspace();
+        });
+    }
+
+    /// The question chat this machine holds opens beside the page, expanding spreads the page across the main area again,
+    /// and New chat forgets the chat, leaving the page without one.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_work_item_opens_beside_its_chat_and_New_chat_forgets_it() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var service = new FakeDaemonClientService();
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            var mainSessions = new WorkItemMainSessions(new AppStateStore(path));
+            mainSessions.Set("w1", "s1");
+            using var directory = new FakeAgentDirectory();
+            directory.SessionRows["s1"] = ("a1", AgentOrigin.Local);
+            var vm = NewVm(service, workspaceFactory: id => NewWorkspace(service, id), trackWorkspaceTeardown: teardown => _ = teardown(),
+                directory: directory, mainSessions: mainSessions,
+                pages: key => key is PageKey.WorkItem { Id: var id }
+                    ? new WorkItemPageViewModel(id, new FakeWorkItemPageApi(), directory, TimeProvider.System, new HashSet<string>())
+                    : null);
+
+            await vm.OpenWorkItemCommand.Execute("w1").ToTask();
+            var page = (WorkItemPageViewModel)vm.Page!;
+            await Assert.That(page.Goal).IsEqualTo("Pay in two steps");
+            await Assert.That(vm.CurrentWorkspace?.AgentId).IsEqualTo("a1");
+            await Assert.That(vm.DockedPage).IsSameReferenceAs(page);
+            await Assert.That(vm.ShownPage).IsNull();
+            await Assert.That(page.IsDocked).IsTrue();
+
+            await page.ResizeCommand.Execute().ToTask();
+            await Assert.That(vm.ShownPage).IsSameReferenceAs(page);
+            await Assert.That(page.Expands).IsFalse();
+            await page.ResizeCommand.Execute().ToTask();
+            await Assert.That(vm.DockedPage).IsSameReferenceAs(page);
+
+            await page.NewChatCommand.Execute().ToTask();
+            await Assert.That(mainSessions.Get("w1")).IsNull();
+            await Assert.That(page.MainChat).IsNull();
+            await Assert.That(vm.ShownPage).IsSameReferenceAs(page);
+            vm.CloseWorkspace();
+        });
+    }
+
+    /// New session leaves a work item page for the launcher, even on a page that could start a session itself.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task New_session_leaves_a_work_item_page_for_the_launcher() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var service = new FakeDaemonClientService();
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var band = new Capacitor.App.ViewModels.NextWork.NextWorkBandViewModel(
+                new FakeNextWorkApi { Snapshot = new(NextWorkReadKind.Ready, new(DateTimeOffset.UtcNow, false, false, null, [])) }, TimeProvider.System);
+            await band.RefreshAsync();
+            using var home = new HomeViewModel(service, new AppStateStore(path), new UnusedLaunchClient(),
+                () => Task.FromResult(Array.Empty<string>()), TimeProvider.System) { NextWork = band };
+            using var directory = new FakeAgentDirectory();
+            var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System,
+                workspaceFactory: id => NewWorkspace(service, id), directory: directory, home: home,
+                pages: key => key is PageKey.WorkItem { Id: var id }
+                    ? new WorkItemPageViewModel(id, new FakeWorkItemPageApi(), directory, TimeProvider.System, new HashSet<string>(), launcher: home)
+                    : null);
+            await vm.OpenWorkItemCommand.Execute("w1").ToTask();
+            await Assert.That(((WorkItemPageViewModel)vm.Page!).CanStartSession).IsTrue();
+
+            await vm.NewSessionCommand.Execute().ToTask();
+
+            await Assert.That(vm.Page).IsNull();
+            await Assert.That(vm.CurrentWorkspace).IsNull();
         });
     }
 
