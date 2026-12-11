@@ -14,6 +14,8 @@ public static class AccountUsage {
     public static readonly TimeSpan ReadyFreshness = TimeSpan.FromHours(1);
 
     public const string NoReading = "no reading yet";
+    public const string NoReadingTitle  = "No usage reading yet";
+    public const string NoReadingDetail = "Limits appear after the next reply in a session on this account.";
     const string Unknown   = "usage unknown";
 
     public static AccountUsageView Project(AccountViewDto account, DateTimeOffset now, TimeZoneInfo zone) {

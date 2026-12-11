@@ -26,6 +26,10 @@ public sealed record AccountUsageView(
      && AgeText == other.AgeText
      && Ready == other.Ready;
 
+    /// No session on the account has reported its limits yet, so there is nothing to draw and the
+    /// surfaces explain what will bring the first reading instead.
+    public bool AwaitingReading => LineText == AccountUsage.NoReading;
+
     public bool DrawnEquals(AccountUsageView other) =>
         Bars.SequenceEqual(other.Bars)
      && LineText == other.LineText

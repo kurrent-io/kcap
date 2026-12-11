@@ -1,0 +1,66 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
+        xmlns:views="clr-namespace:Capacitor.App.Views">
+    <!-- The session and hand-off composers, as one layout: a one-line draft that grows upward to a cap,
+         bounded regions above it, and an action row that stays where it is. Their surface is
+         Border.composerCard in App.axaml and Modern.axaml. -->
+
+    <!-- Regions above the draft scroll within a cap. They take focus only once they overflow, so
+         Page Up and Page Down reach what the cap hides without adding an empty tab stop. -->
+    <Style Selector="ScrollViewer.composerOverflow">
+        <Setter Property="Focusable" Value="False" />
+        <Setter Property="IsTabStop" Value="False" />
+        <Setter Property="HorizontalScrollBarVisibility" Value="Disabled" />
+        <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+        <Setter Property="AllowAutoHide" Value="False" />
+        <Setter Property="IsScrollChainingEnabled" Value="False" />
+        <Setter Property="MaxHeight" Value="120" />
+    </Style>
+    <Style Selector="ScrollViewer.composerOverflow.hasOverflow">
+        <Setter Property="Focusable" Value="True" />
+        <Setter Property="IsTabStop" Value="True" />
+        <Setter Property="AutomationProperties.HelpText" Value="Use Page Up and Page Down to scroll." />
+    </Style>
+    <!-- Three folded tray cards fit before the activity region scrolls. -->
+    <Style Selector="ScrollViewer#ComposerActivity">
+        <Setter Property="MaxHeight" Value="168" />
+    </Style>
+    <Style Selector="views|ChatTabView.shortComposer ScrollViewer.composerOverflow">
+        <Setter Property="MaxHeight" Value="72" />
+    </Style>
+    <Style Selector="views|ChatTabView.shortComposer ScrollViewer#ComposerActivity">
+        <Setter Property="MaxHeight" Value="88" />
+    </Style>
+    <!-- The clip would cut Modern's tray card shadows: the viewer reaches past the cards by the
+         shadow's extent and the content gives that room back, so the layout does not move. -->
+    <Style Selector="ScrollViewer.composerBleed">
+        <Setter Property="Margin" Value="-12,0,-12,-8" />
+    </Style>
+    <Style Selector="Grid.composerBleed">
+        <Setter Property="Margin" Value="12,0,12,8" />
+    </Style>
+
+    <!-- One writing line when empty; the draft grows upward, then scrolls inside the field. -->
+    <Style Selector="TextBox#ComposerInput, TextBox#HandoffInput">
+        <Setter Property="MinHeight" Value="24" />
+        <Setter Property="MaxHeight" Value="120" />
+        <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
+    </Style>
+    <Style Selector="views|ChatTabView.shortComposer TextBox#ComposerInput,
+                     views|ChatTabView.shortComposer TextBox#HandoffInput">
+        <Setter Property="MaxHeight" Value="88" />
+    </Style>
+
+    <!-- Interrupt folds into More on a narrow pane, so Send keeps its room. -->
+    <Style Selector="Button#InterruptButton" x:DataType="vm:ChatTabViewModel">
+        <Setter Property="IsVisible" Value="{Binding ShowsInterrupt}" />
+    </Style>
+    <Style Selector="Button#ComposerMoreButton,
+                     views|ChatTabView.narrowComposer Button#InterruptButton">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="views|ChatTabView.narrowComposer Button#ComposerMoreButton" x:DataType="vm:ChatTabViewModel">
+        <Setter Property="IsVisible" Value="{Binding ShowsInterrupt}" />
+    </Style>
+</Styles>
