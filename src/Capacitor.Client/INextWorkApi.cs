@@ -1,6 +1,6 @@
 using Capacitor.Remote.Models;
 
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 /// <summary>The next-work surface the web Home band reads and writes, for the app profile's own viewer. Mutations
 /// answer whether the server recorded the change.</summary>

@@ -84,7 +84,7 @@ public sealed class IdeCommand(
         var launches = new LaunchHost(
             host, daemon, lane, lane, new ServerAttachmentUploader(http, profiles), directory, sessions,
             new RepoPathStore(config, time).GetSortedPathsAsync, GitRepository.ResolveMainRepoRoot, repoIdentity, machineId,
-            profiles.Resolution.ServerUrl, ops.ProbeResumeAsync, ServerSessionsService.HttpSession(http, profiles), time);
+            profiles.Resolution.ServerUrl, ops.ProbeResumeAsync, ServerSessionsService.HttpSession(http, profiles), new NextWorkApi(http, profiles), time);
 
         try {
             host.Attach(loop);

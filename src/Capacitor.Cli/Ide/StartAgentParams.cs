@@ -12,6 +12,8 @@ namespace Capacitor.Cli.Ide;
 /// <param name="Visibility"><c>none</c> or <c>org</c>; absent leaves the agent to its owner.</param>
 /// <param name="Resume">Starts an ended session again where it ran, in place of a runner, repository and vendor, which it
 /// takes from the session. It sends the prompt alone.</param>
+/// <param name="NextWork">Starts a next-work item beside an ordinary start, on a checkout <c>agents/prepare_next_work</c>
+/// offered. The server claims the item for the agent, or refuses the start with the claim's code.</param>
 internal sealed record StartAgentParams(
     string? Runner,
     bool? Local,
@@ -27,7 +29,31 @@ internal sealed record StartAgentParams(
     string? Prompt,
     string[]? Attachments,
     string? Visibility,
-    StartResume? Resume = null);
+    StartResume? Resume = null,
+    StartNextWork? NextWork = null);
+
+/// <param name="TargetKey">A work item's or loose end's key from next work, <c>wi:</c> or <c>le:</c>.</param>
+internal sealed record StartNextWork(string? TargetKey);
+
+internal sealed record PrepareNextWorkParams(string? TargetKey);
+
+/// <param name="Refusal">Why it cannot start: <c>unavailable</c> (the server serves no next work),
+/// <c>not_signed_in</c>, <c>unknown</c> (the server did not answer), <c>target_not_launchable</c>, or the server's own:
+/// <c>target_not_visible</c>, <c>repo_unknown</c> or <c>no_matching_daemon</c>. With <c>no_matching_daemon</c> the
+/// repository and prompt are still given, for a plain start in a checkout the client picks, which carries no claim.</param>
+/// <param name="Repository">The item's repository, <c>owner/name</c>.</param>
+/// <param name="Checkouts">The viewer's checkouts of it the server found, each a runner and repository to start on.</param>
+/// <param name="Prompt">What the server would have the agent told; the client may edit it before it starts.</param>
+/// <param name="LocalCheckout">With <c>no_matching_daemon</c>, this machine's checkout of the repository when one is
+/// known: a plain start there carries no claim.</param>
+internal sealed record PrepareNextWorkResult(string? Refusal, string? Repository, NextWorkCheckout[] Checkouts, string? Prompt,
+    string? LocalCheckout = null);
+
+/// <param name="Runner">The daemon's name, as <c>agents/start</c> takes it.</param>
+/// <param name="Local">Whether it is this machine's daemon.</param>
+/// <param name="Repository">The checkout's path on that machine.</param>
+/// <param name="Vendors">The harnesses that daemon offers for it.</param>
+internal sealed record NextWorkCheckout(string Runner, bool Local, string Repository, string[] Vendors);
 
 /// <param name="SessionId">The ended session, as <c>sessions/1</c> names it.</param>
 internal sealed record StartResume(string? SessionId);
@@ -49,8 +75,9 @@ internal sealed record StartAgentResult(string AgentId);
 /// <c>upload_failed</c>, <c>base_ref_unsupported</c> (the server would start from HEAD instead), <c>account_changed</c>
 /// (another account signed in before it was sent; prepare again), <c>unconfirmed</c> (the
 /// reply was lost, so the server may have started it; an agent that started appears on the agents stream), a launch
-/// failure's code: <c>denied_by_owner</c>, <c>at_capacity</c>, <c>missing_base_ref</c> or <c>other</c>, or for a resume
-/// any refusal <c>agents/prepare_resume</c> answers.</param>
+/// failure's code: <c>denied_by_owner</c>, <c>at_capacity</c>, <c>missing_base_ref</c> or <c>other</c>, for a resume
+/// any refusal <c>agents/prepare_resume</c> answers, or for a next-work start <c>target_not_launchable</c> or the
+/// server's claim refusal, such as <c>already_in_progress</c> or <c>requested_checkout_unavailable</c>.</param>
 /// <param name="Reason">kcap's own words, for <c>upload_failed</c> and the launch failures.</param>
 internal sealed record StartRefusal(string Code, string? Reason);
 

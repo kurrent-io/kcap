@@ -5,7 +5,7 @@ using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Remote.Models;
 
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 /// Each call leases its client, so a token the hub refreshed is what HTTP sends too. The protected-read lane refuses
 /// redirects: the prompt a prepare returns is sent to an agent, so no hop may substitute another origin's.
