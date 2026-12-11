@@ -24,6 +24,8 @@ namespace Capacitor.Cli.Ide;
 [JsonSerializable(typeof(AnswerFailure))]
 [JsonSerializable(typeof(PrepareStartResult))]
 [JsonSerializable(typeof(StartAgentParams))]
+[JsonSerializable(typeof(PrepareResumeParams))]
+[JsonSerializable(typeof(PrepareResumeResult))]
 [JsonSerializable(typeof(StartAgentResult))]
 [JsonSerializable(typeof(StartRefusal))]
 [JsonSerializable(typeof(ContextSubscribeParams))]

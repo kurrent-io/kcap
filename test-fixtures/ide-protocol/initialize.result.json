@@ -9,7 +9,8 @@
       "context/1",
       "agents/1",
       "interrupts/1",
-      "start/1"
+      "start/1",
+      "resume/1"
     ],
     "scope": "mine"
   }
