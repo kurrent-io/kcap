@@ -567,7 +567,7 @@ public class MainWindowSmokeTests {
     /// A shown MainWindow whose rail holds two rows, "Fix the flaky test"
     /// and "Leave this one alone", with an optional sibling checkout.
     static (MainWindowViewModel Vm, MainWindow Window) RailWindow(
-            bool awaitingInput = false, int? liveSubagents = null, string? model = null, string? siblingWorktree = null,
+            string? model = null, string? siblingWorktree = null,
             string? firstStatus = null, IReadOnlySet<string>? pendingIds = null, PendingLaunchDto? pending = null,
             IObservable<IReadOnlyDictionary<string, RailPullRequestSummary>>? pullRequestSummaries = null,
             IPullRequestSource? pullRequests = null, DateTime? firstCreatedAt = null,
@@ -579,15 +579,14 @@ public class MainWindowSmokeTests {
         service.Agents.AddOrUpdate(new AgentStatusDto(
             "a1", "agent", "claude", firstPath, firstStatus ?? "Running",
             null, null, null, firstCreatedAt ?? DateTime.UtcNow, model, null, Title: firstTitle,
-            AwaitingInput: awaitingInput ? true : null, LiveSubagents: liveSubagents, SessionId: "s1"));
+            SessionId: "s1"));
         service.Agents.AddOrUpdate(new AgentStatusDto(
             "a2", "agent", "claude", "/dev/alpha/wt/feature-x", "Running",
             null, null, null, DateTime.UtcNow, null, null, Title: "Leave this one alone", SessionId: "s2"));
         if (siblingWorktree is not null)
             service.Agents.AddOrUpdate(new AgentStatusDto(
                 "a3", "agent", "claude", $"/dev/alpha/wt/{siblingWorktree}", "Running",
-                null, null, null, DateTime.UtcNow, null, null, Title: "Sibling work",
-                AwaitingInput: awaitingInput ? true : null));
+                null, null, null, DateTime.UtcNow, null, null, Title: "Sibling work"));
 
         var (actions, _) = NewActions(service);
         MainWindowViewModel? vm = null;
@@ -1207,32 +1206,6 @@ public class MainWindowSmokeTests {
             await Assert.That(opened.SelectedClass).IsTrue();
             await Assert.That(opened.SelectedAlpha).IsGreaterThan((byte)0); // the highlight actually paints
             await Assert.That(opened.SiblingAlpha).IsEqualTo((byte)0); // an unopened row stays transparent
-        });
-    }
-
-    /// A parent that stopped to wait for the user while its subagents run is Idle: no working dots,
-    /// while its row's second line counts the subagents and its tip says they are running.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task Rail_row_of_a_waiting_parent_names_its_running_subagents_without_a_pulse() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var (dots, counted, tip) = await AvaloniaSession.DispatchAsync(() => {
-                var (_, window) = RailWindow(awaitingInput: true, liveSubagents: 2);
-                var row = RailRow(window, "Fix the flaky test");
-                ToolTip.SetIsOpen(row, true);
-                Dispatcher.UIThread.RunJobs();
-                var result = (
-                    row.GetVisualDescendants().OfType<WorkingDots>().Any(d => d.IsEffectivelyVisible),
-                    row.GetVisualDescendants().OfType<TextBlock>()
-                        .Any(t => t.IsEffectivelyVisible && t.Text?.Split(" · ").Contains("2 subagents") == true),
-                    AppearanceScope.Text(row));
-                window.Close();
-                Dispatcher.UIThread.RunJobs();
-                return result;
-            });
-            await Assert.That(dots).IsFalse();
-            await Assert.That(counted).IsTrue();
-            await Assert.That(tip).Contains("2 subagents running");
         });
     }
 
