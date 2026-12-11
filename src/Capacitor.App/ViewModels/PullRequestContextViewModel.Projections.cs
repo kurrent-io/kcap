@@ -140,6 +140,7 @@ public sealed partial class PullRequestContextViewModel {
         NotifyValue(ShowsInstallTool);
         NotifyValue(InstallToolLabel);
         NotifyPresentation();
+        if (_usesUnifiedReader && UnifiedCoolingDown) _unifiedCoolingDown = true;
         if (_usesUnifiedReader) _unifiedPage?.Update();
         ScheduleTick();
     }

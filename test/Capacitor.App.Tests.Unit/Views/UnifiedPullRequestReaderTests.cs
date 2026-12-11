@@ -356,14 +356,37 @@ public class UnifiedPullRequestReaderTests {
             return h.Source.PageReads.Any(call => call.Number == 1 && call.Section == "reviewers") && !h.Model.IsReading;
         }, what: "visible groups revealed after cooldown");
 
-        // When a ready snapshot enters grace during a section retry cooldown, both the stale snapshot and cooldown notes show.
+        // A single-group RequestPage right after the deadline clears page.CoolingDown via Notify() before TickCore runs;
+        // the queued cooldown-exit tick must still reload other failed visited groups.
         recheck.Command!.Execute(null);
         await h.SettleAsync();
         await Assert.That(page.StaleNote).IsNull();
+        var shortCooldownUntil = h.Time.GetUtcNow().UtcDateTime.AddSeconds(10);
+        h.Source.PageFailure = section => section == "threads"
+            ? (PullRequestReadKind.TransportFailure, "transient", "timeout", shortCooldownUntil) : null;
+        page.IncludeResolved = true;
+        await h.SettleAsync();
+        await Assert.That(page.CoolingDown).IsTrue();
+        await Assert.That(page.Threads.HasRows).IsFalse();
+        await Assert.That(page.Threads.Note.Length).IsGreaterThan(0);
+        var threadReadsBeforeExpiry = h.Source.PageReads.Count(call => call.Number == 1 && call.Section == "threads");
+        h.Source.PageFailure = null;
+        h.Time.Advance(TimeSpan.FromSeconds(10));
+        page.Conversation.LoadFirst(refresh: true);
+        await Assert.That(page.CoolingDown).IsFalse();
+        AppearanceScope.Pump(h.Window);
+        await WorkspaceFixtures.WaitUntilAsync(
+            () => h.Source.PageReads.Count(call => call.Number == 1 && call.Section == "threads") > threadReadsBeforeExpiry && !h.Model.IsReading,
+            what: "visited threads group reloaded on cooldown exit");
+        AppearanceScope.Pump(h.Window);
+        await Assert.That(page.Threads.HasRows).IsTrue();
+
+        // When a ready snapshot enters grace during a section retry cooldown, both the stale snapshot and cooldown notes show.
+        h.Time.Advance(TimeSpan.FromSeconds(6));
         var sectionCooldownUntil = h.Time.GetUtcNow().UtcDateTime.AddSeconds(90);
         h.Source.PageFailure = section => section == "threads"
             ? (PullRequestReadKind.TransportFailure, "transient", "timeout", sectionCooldownUntil) : null;
-        page.IncludeResolved = true;
+        recheck.Command!.Execute(null);
         await h.SettleAsync();
         await Assert.That(page.CoolingDown).IsTrue();
         h.Time.Advance(TimeSpan.FromSeconds(31));

@@ -424,6 +424,8 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
             }
             if (ReadRetryAt is { } readRetry && readRetry > now)
                 next = Math.Min(next, (readRetry - now).TotalSeconds);
+            else if (_usesUnifiedReader && _unifiedCoolingDown)
+                next = 0;
             if (!_masked && _accessSeconds > 0)
                 next = Math.Min(next, _grace ? SnapshotDisplayRemaining : Remaining > 0 ? Remaining : RenewingSnapshot ? SnapshotDisplayRemaining : 0);
             if (!_masked && !_grace && _accessSeconds > 0 && !_legacy && !_stopped && !_overviewPending && _selected is { IsAvailable: true }) {
@@ -444,7 +446,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
 
     void TickCore() {
         if (_disposed || !_foreground) return;
-        var wasUnifiedCoolingDown = _usesUnifiedReader && _unifiedPage is { CoolingDown: true };
+        var wasUnifiedCoolingDown = _usesUnifiedReader && (_unifiedCoolingDown || _unifiedPage is { CoolingDown: true });
         if (!_masked && _accessSeconds > 0 && SnapshotDisplayRemaining <= 0) {
             _masked = true; _grace = false; StaleReason = null; Notify();
         }
@@ -457,6 +459,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
             else Notify();
         }
         if (wasUnifiedCoolingDown && !UnifiedCoolingDown) {
+            _unifiedCoolingDown = false;
             if (_unifiedPage is { CoolingDown: true }) Notify();
             ReloadUnifiedVisited(renewStaleSinglePages: true);
         }
@@ -490,10 +493,12 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     void RememberRetry<T>(PullRequestRead<T> read) where T : class {
         var retry = read.RetryAt;
         if (_retryAt is null || _retryAt <= _time.GetUtcNow().UtcDateTime || retry > _retryAt) _retryAt = retry;
-        if (retry is not { } until || read.Reason is not ("rate_limited" or "budget_exhausted") || read.Subject is not { } subject) return;
-        foreach (var expired in _rateLimits.Where(pair => pair.Value <= _time.GetUtcNow().UtcDateTime).Select(pair => pair.Key).ToArray()) _rateLimits.Remove(expired);
-        var key = RateLimitKey(subject);
-        if (!_rateLimits.TryGetValue(key, out var previous) || until > previous) _rateLimits[key] = until;
+        if (retry is { } until && read.Reason is "rate_limited" or "budget_exhausted" && read.Subject is { } subject) {
+            foreach (var expired in _rateLimits.Where(pair => pair.Value <= _time.GetUtcNow().UtcDateTime).Select(pair => pair.Key).ToArray()) _rateLimits.Remove(expired);
+            var key = RateLimitKey(subject);
+            if (!_rateLimits.TryGetValue(key, out var previous) || until > previous) _rateLimits[key] = until;
+        }
+        if (_usesUnifiedReader && UnifiedCoolingDown) _unifiedCoolingDown = true;
     }
     void ClearProtected() {
         _overview = null; _overviewRead = null; _sections.Clear(); _restoredUnchecked = false; _accessSeconds = 0;

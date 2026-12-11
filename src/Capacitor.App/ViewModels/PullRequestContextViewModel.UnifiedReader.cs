@@ -10,6 +10,7 @@ public sealed partial class PullRequestContextViewModel {
     bool _unifiedRefreshPending;
     bool _unifiedChecksChanged;
     bool _unifiedRenewSinglePages;
+    bool _unifiedCoolingDown;
     bool UnifiedReaderVisible => _usesUnifiedReader && _readerVisible;
     internal UnifiedPullRequestPage? UnifiedPage => _usesUnifiedReader ? _unifiedPage : null;
 
@@ -120,6 +121,7 @@ public sealed partial class PullRequestContextViewModel {
         _unifiedRefreshPending = false;
         _unifiedChecksChanged = false;
         _unifiedRenewSinglePages = false;
+        _unifiedCoolingDown = false;
     }
 
     void ResetUnifiedReader() {
