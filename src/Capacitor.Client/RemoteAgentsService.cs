@@ -1,4 +1,5 @@
 using System.Net;
+using System.Reactive.Concurrency;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Text;
@@ -57,6 +58,10 @@ public sealed class RemoteAgentsService : IRemoteAgentsService, IDisposable {
     readonly BehaviorSubject<bool> _current = new(false);
     readonly IDisposable _subscriptions;
     static readonly TimeSpan DaemonsRefreshTimeout = TimeSpan.FromSeconds(5);
+
+    // The server already holds each agent's nudges to one per 3 s, but every live agent the viewer holds in full sends its
+    // own, and each read is the whole list.
+    static readonly TimeSpan ActivitySample = TimeSpan.FromSeconds(2);
     // The listing and the accounts otherwise refresh only on a connect or a push, so one failed fetch
     // on a healthy connection would leave account support unknown, or a remote target's accounts
     // missing, until the next.
@@ -110,6 +115,7 @@ public sealed class RemoteAgentsService : IRemoteAgentsService, IDisposable {
     public RemoteAgentsService(
             IServerLane lane, Func<CancellationToken, Task<RemoteFetch>> fetchAgents,
             TimeSpan? debounce = null, Action<int>? onUnauthorized = null, TimeProvider? time = null,
+            IScheduler? activityScheduler = null,
             Func<string, string, CancellationToken, Task<SessionRenameResult>>? postRename = null) {
         _lane = lane;
         _onUnauthorized = onUnauthorized;
@@ -180,7 +186,14 @@ public sealed class RemoteAgentsService : IRemoteAgentsService, IDisposable {
             .Select(_ => Observable.FromAsync(RefreshDaemonAccountsAsync))
             .Merge()
             .Subscribe();
-        var refreshAgents = everyConnect.Merge(lane.AgentInstancesChanged.Throttle(wait))
+        // Sample, not Throttle: a debounce waits for a quiet a busy fleet never gives. Zero is the tests' pass-through,
+        // which Sample cannot take as a period.
+        var activityWindow = debounce ?? ActivitySample;
+        var scheduler = activityScheduler ?? DefaultScheduler.Instance;
+        var activity = activityWindow == TimeSpan.Zero
+            ? lane.AgentActivityChanged.Throttle(activityWindow, scheduler)
+            : lane.AgentActivityChanged.Sample(activityWindow, scheduler);
+        var refreshAgents = everyConnect.Merge(lane.AgentInstancesChanged.Throttle(wait)).Merge(activity)
             .Select(_ => Observable.FromAsync(async () => await RefreshAgentsAsync(fetchAgents)))
             .Merge()
             .Subscribe();

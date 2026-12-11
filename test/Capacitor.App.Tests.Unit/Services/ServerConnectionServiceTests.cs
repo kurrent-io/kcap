@@ -88,9 +88,30 @@ public class ServerConnectionServiceTests {
         await Assert.That(f.Reason).Contains("launch_denied_by_owner");
     }
 
+    /// The server sends activity nudges only to a connection that asked for them, and forgets the ask with the
+    /// connection. Once a watch holds, the lane nudges once itself: a move before it was sent to no one.
+    [Test]
+    public async Task Every_connection_watches_agent_activity_and_relays_its_nudges() {
+        await using var host = await HubTestHost.StartAsync();
+        await using var lane = Lane(host, [TimeSpan.FromMilliseconds(20)]);
+        var held = lane.AgentActivityChanged.Take(1).ToTask();
+        lane.Start();
+        await Next(lane.Status, s => s.State == ServerLaneState.Connected);
+        await held.WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.That(HubTestHost.ActivityWatches).IsEqualTo(1);
+
+        var nudge = lane.AgentActivityChanged.Take(1).ToTask();
+        await host.BroadcastAsync(HubBroadcasts.AgentActivityChanged);
+        await nudge.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await HubTestHost.DropConnectionsAsync();
+        await WaitUntilAsync(() => HubTestHost.ActivityWatches == 2, what: "a watch on the reconnected connection");
+    }
+
     /// Each push as the server sends it, one entry per HubBroadcasts name.
     static readonly Dictionary<string, object?[]> WirePushes = new() {
         [HubBroadcasts.AgentInstancesChanged]   = [],
+        [HubBroadcasts.AgentActivityChanged]    = [],
         [HubBroadcasts.DaemonsChanged]          = [],
         [HubBroadcasts.DaemonAccountsChanged]   = [],
         [HubBroadcasts.LaunchFailed]            = ["a1", "reason"],

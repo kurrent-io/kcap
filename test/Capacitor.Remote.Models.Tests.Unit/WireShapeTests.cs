@@ -11,6 +11,7 @@ public class WireShapeTests {
         "pr_number", "pr_url", "pr_title", "failure_reason", "owner_user_id",
         "visibility_mode", "grants", "vendor", "ended_at", "status_changed_at",
         "sandbox_policy", "approval_policy", "daemon_name", "permission_preset", "title", "attached",
+        "awaiting_input",
     ];
 
     static readonly string[] AccessGrantKeys = ["grant_type", "grantee_id", "grantee_name"];
@@ -146,6 +147,18 @@ public class WireShapeTests {
         await Assert.That(item.DispatchId).IsEqualTo(Guid.Parse("3f2c1b1e-1111-4a2b-9c3d-000000000001"));
         await Assert.That(item.DeliveryState).IsEqualTo("rejected");
         await Assert.That(item.DeliveryReason).IsEqualTo("stopped");
+    }
+
+    /// The server's turn verdict, set only for an agent the viewer holds in full: absent when it cannot tell yet, and from
+    /// an older server.
+    [Test]
+    [Arguments("""{"agent_id":"a1","status":"running","awaiting_input":false}""", false)]
+    [Arguments("""{"agent_id":"a1","status":"running","awaiting_input":true}""", true)]
+    [Arguments("""{"agent_id":"a1","status":"running"}""", null)]
+    public async Task Awaiting_input_reads_the_servers_turn_verdict(string json, bool? expected) {
+        var dto = JsonSerializer.Deserialize(json, RemoteModelsJsonContext.Default.AgentInstanceDto)!;
+
+        await Assert.That(dto.AwaitingInput).IsEqualTo(expected);
     }
 
     /// The server leaves viewer_rights off the wire while agent privileges are off, and an older server never sends it.

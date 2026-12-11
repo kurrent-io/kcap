@@ -44,6 +44,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
     Task? _redial;
     readonly BehaviorSubject<ServerLaneStatus> _status = new(new(ServerLaneState.Dormant));
     readonly Subject<Unit> _agentsChanged = new();
+    readonly Subject<Unit> _agentActivity = new();
     readonly Subject<Unit> _daemonsChanged = new();
     readonly Subject<Unit> _daemonAccountsChanged = new();
     readonly Subject<LaunchFailure> _launchFailures = new();
@@ -131,6 +132,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
 
     public IObservable<ServerLaneStatus> Status => _status.AsObservable();
     public IObservable<Unit> AgentInstancesChanged => _agentsChanged.AsObservable();
+    public IObservable<Unit> AgentActivityChanged => _agentActivity.AsObservable();
     public IObservable<Unit> DaemonsChanged => _daemonsChanged.AsObservable();
     public IObservable<Unit> DaemonAccountsChanged => _daemonAccountsChanged.AsObservable();
     public IObservable<LaunchFailure> LaunchFailures => _launchFailures.AsObservable();
@@ -251,6 +253,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
                 hub.Reconnected += async _ => {
                     spans.Up();
                     EndTails(capturedHub);
+                    WatchAgentActivity(generation, capturedHub, ct);
                     var subject = await ReadSubjectAsync().ConfigureAwait(false);
                     PublishConnected(generation, capturedHub, subject);
                 };
@@ -263,6 +266,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
                     _hub = hub;
                     _streams = streams;
                 }
+                WatchAgentActivity(generation, capturedHub, ct);
                 var connectedSubject = await ReadSubjectAsync().ConfigureAwait(false);
                 PublishConnected(generation, capturedHub, connectedSubject);
 
@@ -425,6 +429,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
             .Build();
         hub.KeepAliveInterval = HubRetryPolicy.KeepAliveInterval;
         hub.On(HubBroadcasts.AgentInstancesChanged, () => Push(generation, _agentsChanged, Unit.Default));
+        hub.On(HubBroadcasts.AgentActivityChanged, () => Push(generation, _agentActivity, Unit.Default));
         hub.On(HubBroadcasts.DaemonsChanged, () => Push(generation, _daemonsChanged, Unit.Default));
         hub.On(HubBroadcasts.DaemonAccountsChanged, () => Push(generation, _daemonAccountsChanged, Unit.Default));
         hub.On<string, string>(HubBroadcasts.LaunchFailed, (agentId, reason) => Push(generation, _launchFailures, new(agentId, reason)));
@@ -464,6 +469,22 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
         LaunchHubJson.Configure(options);
         options.TypeInfoResolverChain.Insert(0, RemoteModelsJsonContext.Default);
         options.TypeInfoResolverChain.Insert(1, ClientHubJsonContext.Default);
+    }
+
+    /// The server sends activity nudges only to a connection that asked, and forgets the ask with the connection. A move
+    /// before the watch held was sent to no one, so the lane nudges once itself.
+    void WatchAgentActivity(int generation, HubConnection hub, CancellationToken ct) {
+        _ = WatchAsync();
+
+        async Task WatchAsync() {
+            try {
+                await hub.InvokeAsync(HubMethods.WatchAgentActivity, ct).ConfigureAwait(false);
+            } catch (Exception) {
+                // An older server has no such method; the agent list still follows AgentInstancesChanged.
+                return;
+            }
+            Push(generation, _agentActivity, Unit.Default);
+        }
     }
 
     /// Checked and delivered under the lock that advances the generation, so a push from a retired
@@ -804,6 +825,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
         }
         _status.Dispose();
         _agentsChanged.Dispose();
+        _agentActivity.Dispose();
         _daemonsChanged.Dispose();
         _daemonAccountsChanged.Dispose();
         _launchFailures.Dispose();
