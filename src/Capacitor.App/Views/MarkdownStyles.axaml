@@ -137,7 +137,7 @@
         <Setter Property="Opacity" Value="1" />
         <Setter Property="IsHitTestVisible" Value="True" />
     </Style>
-    <Style Selector="mv|MarkdownViewer Panel.markdown-code-host:focus-within > StackPanel.markdown-code-actions">
+    <Style Selector="mv|MarkdownViewer Panel.markdown-code-host.focusVisibleWithin > StackPanel.markdown-code-actions">
         <Setter Property="Opacity" Value="1" />
         <Setter Property="IsHitTestVisible" Value="True" />
     </Style>

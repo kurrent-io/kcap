@@ -4325,10 +4325,34 @@ public partial class ChatTabViewSmokeTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public async Task A_question_card_that_arrives_after_a_click_takes_focus_without_the_keyboard_ring() {
+        await RunOnUiAsync(async () => {
+            var host = new Host();
+            try {
+                Click(host, host.Composer);
+                host.Permissions.Add(PermissionEntries.Question("q1",
+                    toolInputJson: """{"questions":[{"question":"Pick","options":[{"label":"Ship it"},{"label":"Wait"}]}]}"""));
+                await WaitUntilAsync(() => host.Window.FocusManager?.GetFocusedElement() is Button b
+                    && b.DataContext is QuestionOptionViewModel { Label: "Ship it" }, what: "focus on the first option");
+
+                var first = (Button)host.Window.FocusManager!.GetFocusedElement()!;
+                await Assert.That(first.Classes.Contains(":focus-visible")).IsFalse();
+                host.Press(PhysicalKey.ArrowDown);
+                await Assert.That(host.Window.FocusManager.GetFocusedElement()).IsSameReferenceAs(Option(host, "Wait"));
+                await Assert.That(Option(host, "Wait").Classes.Contains(":focus-visible")).IsTrue();
+            } finally {
+                await host.CloseAsync();
+            }
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public async Task A_question_card_takes_focus_and_tabs_out() {
         await RunOnUiAsync(async () => {
             var host = new Host();
             host.Composer.Focus();
+            host.Press(PhysicalKey.ShiftLeft);
             host.Permissions.Add(PermissionEntries.Question("q1",
                 toolInputJson: """{"questions":[{"question":"Pick","options":[{"label":"Ship it (Recommended)","description":"do it"},{"label":"Wait"},{"label":"Later"}]}]}"""));
             await WaitUntilAsync(() => host.Chat.PendingCards.Count == 1, what: "the card");

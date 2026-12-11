@@ -216,6 +216,7 @@
             <Setter Property="BorderBrush" Value="{StaticResource KcapFaintBrush}" />
         </Style>
         <Style Selector="Border.findBar">
+            <Setter Property="views:FocusVisibleWithin.IsEnabled" Value="True" />
             <Setter Property="HorizontalAlignment" Value="Right" />
             <Setter Property="VerticalAlignment" Value="Top" />
             <Setter Property="Width" Value="380" />
@@ -287,6 +288,7 @@
             <Setter Property="BorderThickness" Value="0,1,0,0" />
         </Style>
         <Style Selector="Border.composerCard">
+            <Setter Property="views:FocusVisibleWithin.IsEnabled" Value="True" />
             <Setter Property="Background" Value="{StaticResource KcapComposerBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="{DynamicResource KcapComposerRadius}" />
@@ -295,7 +297,7 @@
         <Style Selector="Border.composerCard:not(.dragOver):pointerover">
             <Setter Property="BorderBrush" Value="{StaticResource KcapInputHoverRimBrush}" />
         </Style>
-        <Style Selector="Border.composerCard:not(.dragOver):focus-within">
+        <Style Selector="Border.composerCard.focusVisibleWithin:not(.dragOver)">
             <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         </Style>
         <!-- Concentric controls inside the composer: innerRadius = outerRadius - padding. -->
@@ -375,6 +377,7 @@
             <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
         </Style>
         <Style Selector="Border.searchModalCard">
+            <Setter Property="views:FocusVisibleWithin.IsEnabled" Value="True" />
             <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapInputRimBrush}" />
             <Setter Property="BorderThickness" Value="1" />

@@ -349,7 +349,13 @@ public class MarkdownViewTests {
                 var run = Actions(host, "markdown-code-run").Single();
                 await Assert.That(run.Focusable).IsTrue();
 
-                run.Focus();
+                run.Focus(NavigationMethod.Pointer);
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                await Assert.That(Strip(host).Opacity).IsEqualTo(0).Because("focus a click leaves behind does not keep the strip up");
+
+                Actions(host, "markdown-code-copy").Single().Focus(NavigationMethod.Pointer);
+                run.Focus(NavigationMethod.Tab);
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
                 await Assert.That(Strip(host).Opacity).IsEqualTo(1);

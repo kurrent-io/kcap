@@ -347,7 +347,7 @@ public partial class ChatTabView {
             focus = range.Focus ?? focus;
         }
         e.Handled = true;
-        ChatItems.Focus(NavigationMethod.Directional);
+        ChatItems.Focus(InputModality.Method(NavigationMethod.Directional));
         FollowTail = false;
         var index = range.IndexOf(focus);
         if (index >= 0) RevealSelectionFocus(index, focus, _scroll);

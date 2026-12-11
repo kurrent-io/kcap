@@ -134,7 +134,10 @@
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
-        <!-- "Only" replaces the count while the pointer or focus is on its row. -->
+        <!-- "Only" replaces the count while the pointer or keyboard focus is on its row. -->
+        <Style Selector="Grid.railHarnessRow">
+            <Setter Property="views:FocusVisibleWithin.IsEnabled" Value="True" />
+        </Style>
         <Style Selector="Grid.railHarnessRow Button.railHarnessOnly">
             <Setter Property="Opacity" Value="0" />
             <Setter Property="Padding" Value="6,2" />
@@ -144,10 +147,10 @@
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
-        <Style Selector="Grid.railHarnessRow:pointerover Button.railHarnessOnly, Grid.railHarnessRow:focus-within Button.railHarnessOnly">
+        <Style Selector="Grid.railHarnessRow:pointerover Button.railHarnessOnly, Grid.railHarnessRow.focusVisibleWithin Button.railHarnessOnly">
             <Setter Property="Opacity" Value="1" />
         </Style>
-        <Style Selector="Grid.railHarnessRow:pointerover TextBlock.railHarnessCount, Grid.railHarnessRow:focus-within TextBlock.railHarnessCount">
+        <Style Selector="Grid.railHarnessRow:pointerover TextBlock.railHarnessCount, Grid.railHarnessRow.focusVisibleWithin TextBlock.railHarnessCount">
             <Setter Property="Opacity" Value="0" />
         </Style>
         <Style Selector="Button.railPicker:pointerover /template/ ContentPresenter#PART_ContentPresenter,

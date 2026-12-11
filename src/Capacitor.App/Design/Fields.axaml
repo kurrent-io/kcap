@@ -127,8 +127,7 @@
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
     </Style>
-    <Style Selector="ComboBox.kcapField:focus /template/ Border#Background,
-                     ComboBox.kcapField:focus-visible /template/ Border#Background">
+    <Style Selector="ComboBox.kcapField:focus-visible /template/ Border#Background">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
     </Style>
     <Style Selector="ComboBox.kcapField /template/ Border#HighlightBackground">

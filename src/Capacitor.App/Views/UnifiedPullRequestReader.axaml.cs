@@ -104,13 +104,14 @@ public sealed partial class UnifiedPullRequestReader : UserControl {
     /// bringing the focused heading into view. Keyboard focus elsewhere still scrolls as usual.
     internal void FocusReader() {
         _suppressFocusScroll = true;
+        var method = InputModality.Method();
         try {
             if (_page is { ShowContent: true } page) {
                 var heading = _sections.FirstOrDefault(item => item.Key == page.Anchor.Section).Heading;
-                if (heading is { IsEffectivelyVisible: true } && heading.Focus(NavigationMethod.Tab)) return;
+                if (heading is { IsEffectivelyVisible: true } && heading.Focus(method)) return;
             }
-            if (!OverviewHeading.IsEffectivelyVisible || !OverviewHeading.Focus(NavigationMethod.Tab))
-                PageScroll.Focus(NavigationMethod.Tab);
+            if (!OverviewHeading.IsEffectivelyVisible || !OverviewHeading.Focus(method))
+                PageScroll.Focus(method);
         } finally {
             _suppressFocusScroll = false;
         }
@@ -129,7 +130,7 @@ public sealed partial class UnifiedPullRequestReader : UserControl {
         _suppressFocusScroll = true;
         try {
             var section = _sections.FirstOrDefault(item => item.Key == destination);
-            if (section.Heading is { IsEffectivelyVisible: true } heading && heading.Focus(NavigationMethod.Tab))
+            if (section.Heading is { IsEffectivelyVisible: true } heading && heading.Focus(InputModality.Method()))
                 _page?.AcknowledgeJumpFocus();
         } finally {
             _suppressFocusScroll = false;

@@ -51,7 +51,7 @@ public static class AppMenuFlyout {
         if (buttons.Count == 0) return false;
         var at = buttons.FindIndex(b => b.IsFocused);
         var next = at < 0 ? (down ? 0 : buttons.Count - 1) : (at + (down ? 1 : buttons.Count - 1)) % buttons.Count;
-        return buttons[next].Focus(NavigationMethod.Directional);
+        return buttons[next].Focus(InputModality.Method(NavigationMethod.Directional));
     }
 
     static Button Row(NativeMenuItem item, Action close, CompositeDisposable bindings) {
@@ -72,8 +72,9 @@ public static class AppMenuFlyout {
         AutomationProperties.SetName(row, item.Header);
         if (gesture is not null) AutomationProperties.SetAcceleratorKey(row, gesture);
         bindings.Add(row.Bind(InputElement.IsEnabledProperty, item.GetObservable(NativeMenuItem.IsEnabledProperty)));
-        // Hover moves focus, so the pointer and the arrow keys never highlight two rows at once.
-        row.PointerEntered += (_, _) => row.Focus(NavigationMethod.Directional);
+        // Hover moves focus, so the pointer and the arrow keys never highlight two rows at once. It moves
+        // as a pointer would, so the row hovered shows no keyboard ring.
+        row.PointerEntered += (_, _) => row.Focus(NavigationMethod.Pointer);
         row.Click += (_, e) => {
             e.Handled = true;
             close();
