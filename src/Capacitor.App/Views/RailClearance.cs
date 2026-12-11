@@ -25,16 +25,17 @@ public static class RailClearance {
     /// Where Modern's islands start; the controls centre in the gap above them rather than overhang the rail.
     public const double ModernIslandTop = 34;
 
-    /// The toggle's top-left in the content's units, which the UI zoom scales.
-    public static Point ButtonOrigin(bool modern, double scale) => BesideWindowButtons
+    /// The toggle's top-left in the content's units, which the UI zoom scales. Elsewhere the caption buttons
+    /// are centred in a title bar of <paramref name="captionHeight"/> window units, unzoomed, or Modern's gap if taller.
+    public static Point ButtonOrigin(bool modern, double scale, double captionHeight) => BesideWindowButtons
         ? new(CentreBesideWindowButtons / scale - ButtonSize / 2, WindowButtonsMiddle / scale - ButtonSize / 2)
-        : new(12, modern ? (ModernIslandTop - ButtonSize) / 2 : 7);
+        : new(12, Math.Max(captionHeight / scale, modern ? ModernIslandTop : 0) is var band and > 0 ? Math.Max(0, band / 2 - ButtonSize / 2) : 7);
 
     /// How far down a header whose top sits <paramref name="contentTop"/> below the window's top pads to clear
     /// the controls, in content units. Windows already starts the content below its caption buttons, which the
     /// controls share a row with, so there the header's own padding is usually enough.
     public static double Top(double scale, bool modern, double contentTop) =>
-        Math.Max(0, ButtonOrigin(modern, scale).Y + ButtonSize + Gap - contentTop);
+        Math.Max(0, ButtonOrigin(modern, scale, contentTop * scale).Y + ButtonSize + Gap - contentTop);
 
     public static void Attach(Control view, Border header) {
         var own = header.Padding;

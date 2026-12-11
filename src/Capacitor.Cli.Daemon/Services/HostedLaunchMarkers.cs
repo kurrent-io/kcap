@@ -12,6 +12,7 @@ internal static class HostedLaunchMarkers {
     public static void Apply(IDictionary<string, string?> env, RuntimeStartContext ctx) {
         env.Remove(HostedAgent.FlowRoleVar);
         env.Remove(HostedAgent.DaemonAgentIdVar);
+        env.Remove(HostedAgent.ProjectIdVar);
         InheritedHarnessSessions.Remove(env);
         foreach (var (key, value) in Markers(ctx)) env[key] = value;
     }
@@ -27,8 +28,9 @@ internal static class HostedLaunchMarkers {
         foreach (var (key, value) in HostedAgent.DaemonLookupMarkers(agentId, daemonName)) env[key] = value;
     }
 
-    static IEnumerable<KeyValuePair<string, string>> Markers(RuntimeStartContext ctx) =>
-        ctx.IsPrivate
-            ? HostedAgent.LaunchMarkers(ctx.IsReviewFlow, ctx.FlowRole)
-            : [.. HostedAgent.LaunchMarkers(ctx.IsReviewFlow, ctx.FlowRole), .. HostedAgent.DaemonLookupMarkers(ctx.AgentId, ctx.DaemonName)];
+    static IEnumerable<KeyValuePair<string, string>> Markers(RuntimeStartContext ctx) => [
+        .. HostedAgent.LaunchMarkers(ctx.IsReviewFlow, ctx.FlowRole),
+        .. ctx.IsPrivate ? [] : HostedAgent.DaemonLookupMarkers(ctx.AgentId, ctx.DaemonName),
+        .. string.IsNullOrWhiteSpace(ctx.ProjectId) ? [] : new KeyValuePair<string, string>[] { new(HostedAgent.ProjectIdVar, ctx.ProjectId) },
+    ];
 }

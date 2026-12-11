@@ -5,6 +5,25 @@
              Name="kcap">
     <Application.Resources>
         <ResourceDictionary>
+            <ControlTheme x:Key="{x:Type Window}" TargetType="Window" BasedOn="{StaticResource {x:Type Window}}">
+                <Setter Property="Template">
+                    <ControlTemplate>
+                        <Panel>
+                            <Border Name="PART_TransparencyFallback" IsHitTestVisible="False" Margin="{TemplateBinding WindowDecorationMargin, Converter={x:Static views:DrawnFrameInsetConverter.Instance}}" />
+                            <Border Background="{TemplateBinding Background}" IsHitTestVisible="False" Margin="{TemplateBinding WindowDecorationMargin, Converter={x:Static views:DrawnFrameInsetConverter.Instance}}" />
+                            <Panel Background="Transparent" Margin="{TemplateBinding WindowDecorationMargin}" />
+                            <VisualLayerManager Name="PART_VisualLayerManager">
+                                <ContentPresenter Name="PART_ContentPresenter"
+                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                  Content="{TemplateBinding Content}"
+                                                  Margin="{TemplateBinding WindowDecorationMargin, Converter={x:Static views:DrawnFrameInsetConverter.Instance}}"
+                                                  HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            </VisualLayerManager>
+                        </Panel>
+                    </ControlTemplate>
+                </Setter>
+            </ControlTheme>
             <ResourceDictionary.MergedDictionaries>
                 <ResourceInclude Source="avares://kcap-desktop/Design/Palette.axaml" />
                 <ResourceInclude Source="avares://kcap-desktop/Design/Brand.axaml" />
@@ -37,12 +56,29 @@
         <Style Selector="Button.kcapPrimary.sendIdle">
             <Setter Property="views:FocusOutline.Brush" Value="{DynamicResource KcapMutedBrush}" />
         </Style>
+        <!-- Fluent shrinks a pressed button to 98%. -->
+        <Style Selector="Button:pressed, ToggleButton:pressed, RepeatButton:pressed">
+            <Setter Property="RenderTransform" Value="none" />
+        </Style>
+        <!-- No :not(:disabled): a disabled button is not hit-test visible, so it never shows this cursor, while a
+             ReactiveCommand disables its button for the instant it runs, which would flash the arrow on every click. -->
+        <Style Selector=":is(Button), SplitButton">
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <!-- The template sets this brush itself, which outranks a plain setter; the pseudoclass lifts this one above it. -->
+        <Style Selector="WindowDrawnDecorations:has-border /template/ Border#PART_WindowBorder">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        </Style>
+        <Style Selector="WindowDrawnDecorations /template/ :is(Control)#PART_FullScreenButton">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
         <StyleInclude Source="avares://MarkView.Avalonia/Themes/MarkdownTheme.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/MarkdownStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/PullRequestStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/ChatBubbleStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/Onboarding/OnboardingStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/StatusStyles.axaml" />
+        <StyleInclude Source="avares://kcap-desktop/Views/Pages/ListPageStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/NoticeStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Design/Overlays.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Design/Fields.axaml" />
@@ -171,6 +207,21 @@
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="Foreground" Value="{StaticResource KcapFaintBrush}" />
             <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />
+        </Style>
+        <!-- Every other pane splitter shows a grip centered on its divider, so the edge reads as draggable. -->
+        <Style Selector="GridSplitter:not(.sidebarSplitter)">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Panel Background="{TemplateBinding Background}">
+                        <Border x:Name="PART_Grip" Width="4" Height="32" CornerRadius="2"
+                                HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Background="{StaticResource KcapBorderBrush}" />
+                    </Panel>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="GridSplitter:not(.sidebarSplitter):pointerover /template/ Border#PART_Grip, GridSplitter:not(.sidebarSplitter):pressed /template/ Border#PART_Grip">
+            <Setter Property="Background" Value="{StaticResource KcapFaintBrush}" />
         </Style>
         <StyleInclude Source="avares://kcap-desktop/Views/SettingsStyles.axaml" />
         <!-- The shell's panes take their role colours, shared with Modern (Design/Themes.axaml). -->

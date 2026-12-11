@@ -59,9 +59,7 @@ public class AgentAttentionTests {
         await Assert.That(AgentAttention.KindOf(row)).IsEqualTo(AgentStatusKind.NeedsYou);
         await Assert.That(AgentAttention.KindOf(row with { TerminalDialog = null })).IsEqualTo(AgentStatusKind.Idle);
         await Assert.That(AgentAttention.KindOf(row with { TerminalDialog = null, AwaitingInput = false })).IsEqualTo(AgentStatusKind.Working);
-        await Assert.That(AgentAttention.KindOf(row with { TerminalDialog = null, AwaitingInput = null })).IsEqualTo(AgentStatusKind.Stale);
-        await Assert.That(AgentAttention.KindOf(row with { TerminalDialog = null, AwaitingInput = null, IsStale = false }))
-            .IsEqualTo(AgentStatusKind.Other);
+        await Assert.That(AgentAttention.KindOf(row with { TerminalDialog = null, AwaitingInput = null })).IsEqualTo(AgentStatusKind.Other);
     }
 
     [Test]

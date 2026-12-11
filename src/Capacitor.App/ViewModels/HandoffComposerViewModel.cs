@@ -105,6 +105,9 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     readonly Action<int>? _onUnauthorized;
     readonly TimeProvider _time;
     readonly Func<string?>? _localMachineId;
+    IReadOnlyList<DaemonInfo> _daemonList = [];
+    /// The daemon Resume launches on: this machine's, or the owner's daemon on the machine that recorded the session.
+    string? _resumeDaemon;
     readonly CancellationToken _shutdown;
     readonly HandoffChoicesViewModel _choices;
     readonly CompositeDisposable _disposables = new();
@@ -142,6 +145,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     /// launch reaches the daemon through that server.</param>
     /// <param name="onUnauthorized">IServerLane's ParkSignedOut, for a 401 on an upload or a launch.</param>
     /// <param name="localMachineId">This app's machine id, which a session recorded here carries; null offers no Resume.</param>
+    /// <param name="daemons">The server's daemon listing, where a session recorded on another machine finds its daemon.</param>
     /// <param name="accounts">The local daemon's accounts and usage clock; null offers no account.</param>
     /// <param name="accountMemory">Where the launcher remembers an account per repository.</param>
     public HandoffComposerViewModel(
@@ -153,7 +157,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
             string? appServerUrl,
             IObservable<IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>>? modelCatalog = null,
             Action<int>? onUnauthorized = null, TimeProvider? time = null,
-            Func<string?>? localMachineId = null,
+            Func<string?>? localMachineId = null, IObservable<IReadOnlyList<DaemonInfo>>? daemons = null,
             AccountReadings? accounts = null, AppStateStore? accountMemory = null,
             ComposerPickers? pickers = null, CancellationToken shutdown = default) {
         _session = session;
@@ -193,6 +197,11 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
             .DisposeWith(_disposables);
 
         daemon.Status.Subscribe(s => _attach = s).DisposeWith(_disposables);
+        daemons?.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(listed => {
+            var before = RecordingDaemon();
+            _daemonList = listed;
+            if (RecordingDaemon() != before) Recheck();
+        }).DisposeWith(_disposables);
         daemon.Snapshots.Subscribe(s => _snapshot = s).DisposeWith(_disposables);
         var connected = laneStatus.Select(s => s.State == ServerLaneState.Connected);
         connected.Subscribe(c => _signedIn = _serverConnected = c).DisposeWith(_disposables);
@@ -359,9 +368,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     public string? StripNotice => IsStripOpen || !IsServerConnected ? DisabledReason : null;
     public bool StartVisible => IsStripOpen && DisabledReason is null;
 
-    public string Placeholder => ResumeVisible
-        ? "What should this session do next?"
-        : "What should the new session do next?";
+    public string Placeholder => ResumeVisible ? "Write a message" : "What should the new session do next?";
 
     public static KcapTip ResumeTip { get; } =
         new("Resume", Details: [new("Carry on in this session. Your message becomes its next prompt.")]);
@@ -503,10 +510,13 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         Evaluation result;
         bool? offered = false;
         try {
-            offered = await ResumeOfferedAsync(cts.Token);
+            (offered, var resumeDaemon) = await ResumeOfferedAsync(cts.Token);
             if (_disposed || cts.IsCancellationRequested || !ReferenceEquals(cts, _evaluation)) return;
             // No answer, such as a server out of reach, keeps the last one rather than opening the hand-off strip.
-            if (offered is { } answer) ResumeOffered = answer;
+            if (offered is { } answer) {
+                _resumeDaemon = answer ? resumeDaemon : null;
+                ResumeOffered = answer;
+            }
             result = await EvaluateAsync(cts.Token);
         } catch (OperationCanceledException) when (cts.IsCancellationRequested) {
             return;
@@ -658,20 +668,35 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         return _features = read;
     }
 
-    /// The table's Resume row, by <see cref="ResumeInPlace"/>. Null when the server or the daemon did not answer, which
+    /// Whether Resume is offered, and on which daemon: by <see cref="ResumeInPlace"/> on this machine's daemon, or, for
+    /// the viewer's session recorded elsewhere, on the owner's daemon connected on that machine, where the server and
+    /// that daemon judge the rest when Resume is pressed. Null when the server or the daemon did not answer, which
     /// nothing else re-checks while both stay connected.
-    async Task<bool?> ResumeOfferedAsync(CancellationToken ct) {
-        if (_drafts.ResumeFailed(_session.SessionId)) return false;
+    async Task<(bool? Offered, string? Daemon)> ResumeOfferedAsync(CancellationToken ct) {
+        if (_drafts.ResumeFailed(_session.SessionId)) return (false, null);
+        Task<IReadOnlySet<string>?> Features(CancellationToken token) =>
+            _serverConnected ? FeaturesAsync(token) : Task.FromResult<IReadOnlySet<string>?>(null);
         var refusal = await ResumeInPlace.RefusalAsync(
-            _session, _localMachineId?.Invoke(), token => _serverConnected ? FeaturesAsync(token) : Task.FromResult<IReadOnlySet<string>?>(null),
+            _session, _localMachineId?.Invoke(), Features,
             _attach, _snapshot?.Daemon.ServerUrl, _appServerUrl,
             (request, token) => Task.Run(() => _ops.ProbeResumeAsync(request, token), token), ct);
+        if (refusal == ResumeInPlace.RecordedElsewhere) {
+            if (await Features(ct) is not { } features) return (null, null);
+            return features.Contains(ResumeInPlaceWire.Capability) && RecordingDaemon() is { } remote ? (true, remote) : (false, null);
+        }
         return refusal switch {
-            null                  => true,
-            ResumeInPlace.Unknown => null,
-            _                     => false,
+            null                  => (true, _daemon.DaemonName),
+            ResumeInPlace.Unknown => (null, null),
+            _                     => (false, null),
         };
     }
+
+    /// The owner's connected daemon on the machine that recorded the session, by the name it recorded under.
+    string? RecordingDaemon() =>
+        _session is { Owner.UserId: { } owner, Recording: { MachineId: { Length: > 0 } machine, DaemonName: { Length: > 0 } name } }
+     && _daemonList.Any(d => d.Connected && d.Name == name && d.MachineId == machine && d.OwnerUserId == owner)
+            ? name
+            : null;
 
     /// Relaunches the session's own vendor in its own directory with the launcher's defaults. No placeholder:
     /// the view stays on the session, which turns live when the daemon's row for it replaces the server's.
@@ -688,7 +713,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         Progress = Resuming;
         try {
             var draft = _choices.Capture(Text, []);
-            var request = ResumeInPlace.Launch(_daemon.DaemonName, _session, draft.Text);
+            var request = ResumeInPlace.Launch(_resumeDaemon ?? _daemon.DaemonName, _session, draft.Text);
             var launchEpoch = _laneEpoch;
             var outcome = await _launch.StartAsync(request, _shutdown);
             if (!outcome.Started) {

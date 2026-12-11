@@ -1,3 +1,4 @@
+using Capacitor.Models.Transcripts.UserMessages;
 using System.Collections.Frozen;
 using System.ComponentModel;
 using System.Reactive;
@@ -411,6 +412,11 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// property read via WhenAnyValue) so the ctor can compose it — see SessionRailViewModel's
     /// _selectedSessionKeyChanges for why WhenAnyValue is avoided in constructors here.
     readonly BehaviorSubject<bool> _signInRequired = new(false);
+    readonly Subject<(string WorkItemId, string AgentId)> _workItemChatLaunches = new();
+
+    /// A launch the server accepted for a work item's question chat, with the id its auto-open will be handed.
+    /// Raised before that open.
+    public IObservable<(string WorkItemId, string AgentId)> WorkItemChatLaunches => _workItemChatLaunches;
     /// True after a successful re-auth until the daemon reports server-connected (or goes down).
     /// Keeps the banner from still asking to Sign in while the daemon catches up.
     readonly BehaviorSubject<bool> _awaitingServerAfterSignIn = new(false);
@@ -465,14 +471,27 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             if (ReferenceEquals(field, value)) return;
             this.RaiseAndSetIfChanged(ref field, value);
             this.RaisePropertyChanged(nameof(GoalPlaceholder));
+            this.RaisePropertyChanged(nameof(PickedWorkItemTitle));
+            this.RaisePropertyChanged(nameof(OffersWorkItemPick));
             NextWork?.MarkFilled(value?.Key);
         }
     }
 
+    /// The picked work item, named on the work item chip beside the repository and branch.
+    public string? PickedWorkItemTitle => NextWorkSource is { IsWorkItem: true } picked ? picked.Label : null;
+
+    public bool OffersWorkItemPick => WorkItemChoices.Count > 0 || PickedWorkItemTitle is not null;
+
     public const string DefaultGoalPlaceholder = "Type a goal, or paste an issue, PR or work-item URL…";
 
     /// The chip names the picked task, so the placeholder does not again.
-    public string GoalPlaceholder => NextWorkSource is not null ? PickedGoalPlaceholder : DefaultGoalPlaceholder;
+    public string GoalPlaceholder => NextWorkSource switch {
+        null              => DefaultGoalPlaceholder,
+        { IsChat: true }  => ChatGoalPlaceholder,
+        _                 => PickedGoalPlaceholder
+    };
+
+    public const string ChatGoalPlaceholder = "Ask about this work item…";
 
     public const string PickedGoalPlaceholder = "Add context or requests for this task (optional)…";
 
@@ -481,13 +500,33 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// Raised after a band row filled the composer, so the view can draw the eye to it.
     public IObservable<Unit> ComposerFills => _composerFills;
 
-    /// With a task picked: its line, then whatever the composer adds, then the context the server wrote for it. The
-    /// task's line comes first, so it names the session. Without one, the goal as typed.
+    /// With a task picked: its line, then whatever the composer adds, then the context the server wrote for it, wrapped
+    /// so chats show only what precedes it. The task's line comes first, so it names the session. Without one, the goal
+    /// as typed.
     string GoalToSend() {
         if (NextWorkSource is not { } picked) return Goal;
-        string?[] parts = [picked.Goal, Goal.Trim(), picked.Context];
+        string?[] parts = [picked.Goal, Goal.Trim(), picked.Context is { Length: > 0 } context ? LaunchContext.Wrap(context) : null];
         return string.Join("\n\n", parts.Where(p => p is { Length: > 0 }));
     }
+
+    IReadOnlyList<RailWorkItem> _workItemChoices = [];
+    /// The picked project's work items, offered on the launcher to start a session in.
+    public IReadOnlyList<RailWorkItem> WorkItemChoices {
+        get => _workItemChoices;
+        private set {
+            this.RaiseAndSetIfChanged(ref _workItemChoices, value);
+            this.RaisePropertyChanged(nameof(OffersWorkItemPick));
+        }
+    }
+
+    public void AttachWorkItems(IObservable<IReadOnlyList<RailWorkItem>> items) =>
+        items.Subscribe(list => WorkItemChoices = list).DisposeWith(_disposables);
+
+    string? _projectId;
+
+    /// The project picked in the sidebar, sent with each launch so a work item the session creates goes there.
+    public void AttachProject(IObservable<string?> projectIds) =>
+        projectIds.Subscribe(id => _projectId = id).DisposeWith(_disposables);
 
     /// Drops the picked task; what the composer holds stays.
     public void ClearNextWorkSource() => NextWorkSource = null;
@@ -2039,6 +2078,12 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         RevalidateVendor(Harnesses);
     }
 
+    /// Selects a checkout on this machine, leaving a remote machine first: a local folder names nothing there.
+    public async Task SelectLocalRepositoryAsync(string repoPath) {
+        if (RemoteMachineSelected) await SelectMachineAsync(_daemon.DaemonName, isLocal: true);
+        await SelectRepositoryAsync(repoPath);
+    }
+
     /// A remote machine's repository is typed rather than picked: the local folder picker would hand
     /// it a path from this machine. Returns the reason a path was refused, or null once it is
     /// selected. Only shape is checked; existence and the daemon's allowed-repo list are judged by
@@ -2218,7 +2263,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             ComposerGoal: Goal, Picked: picked);
         var accountLabel = _accountChooser.SelectedLabel;
 
-        if (!HasPrompt(draft.Goal, draft.Files.Count)) return;
+        // A question chat's hidden context is no question: it starts only on the person's own words.
+        if (!HasPrompt(picked is { IsChat: true } ? draft.ComposerGoal : draft.Goal, draft.Files.Count)) return;
 
         if (draft.Files.Count > 0 && !CanAttachFor(draft)) {
             StartError = AttachHintFor(_signedIn, false);
@@ -2300,6 +2346,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         var request = new LaunchRequest(
             draft.Machine, draft.RepoPath, draft.Vendor, draft.Goal, draft.Model, draft.Effort,
             draft.PermissionMode, attachmentIds, draft.CodexPosture, BaseRef: draft.BaseRef, AccountId: draft.AccountId,
+            ProjectId: _projectId,
             NextWorkTargetKey: picked is { IsLaunchTarget: true } ? picked.Key : null);
         // Captured BEFORE the call, never after: the whole point is to notice a navigation that
         // changed WHILE the launch was in flight.
@@ -2334,6 +2381,9 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
                 : UnusableIdMessage;
             return;
         }
+
+        if (picked is { IsChat: true })
+            _workItemChatLaunches.OnNext((picked.Key[ViewModels.NextWork.NextWorkLaneLogic.WorkItemChatPrefix.Length..], draft.Remote ? outcome.AgentId! : agentId));
 
         // The accepted id is request-accepted, not success — track it until a LaunchFailed or a
         // directory row settles it, holding the sent bytes for that long so a failure can hand the

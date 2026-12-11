@@ -237,7 +237,7 @@ public class RemoteSessionViewModelTests {
             await Assert.That(vm.WorkContext.Title).IsEqualTo("First task");
             await Assert.That(vm.WorkContext.Repository).IsEqualTo("repository");
             await Assert.That(vm.WorkContext.WorktreePath).IsNull();
-            await Assert.That(vm.WorkContext.Branch).IsEqualTo("—");
+            await Assert.That(vm.WorkContext.Branch).IsEqualTo(SessionFactText.Unknown);
             await Assert.That(vm.WorkContext.PullRequests).IsSameReferenceAs(vm.PullRequests);
             await Assert.That(plans.Requested).Contains("s1");
 
@@ -287,7 +287,7 @@ public class RemoteSessionViewModelTests {
             var vm = h.Build(Harness.ServerRow() with { Branch = null });
             try {
                 await WaitUntilAsync(() => vm.WorkContext.Phase == WorkContextPhase.NoWorkItem, what: "summary read");
-                await Assert.That(vm.WorkContext.Branch).IsEqualTo("—");
+                await Assert.That(vm.WorkContext.Branch).IsEqualTo(SessionFactText.Unknown);
             } finally { await vm.TeardownAsync(); }
         });
     }
@@ -361,7 +361,7 @@ public class RemoteSessionViewModelTests {
                 await WaitUntilAsync(() => vm.WorkContext.Phase == WorkContextPhase.NoWorkItem, what: "summary read");
                 await Assert.That(vm.WorkContext.Repository).IsEqualTo("shop-api");
                 await Assert.That(vm.WorkContext.WorktreePath).IsEqualTo("/dev/shop-api/wt/agent-1");
-                await Assert.That(vm.WorkContext.Worktree).IsNotEqualTo("—");
+                await Assert.That(vm.WorkContext.Worktree).IsNotEqualTo(SessionFactText.Unknown);
                 await Assert.That(vm.WorkContext.Branch).IsEqualTo("kcap/agent-1");
                 await Assert.That(vm.WorkContext.PhaseNote).IsEqualTo(WorkContextViewModel.NoWorkItemNote);
             } finally { await vm.TeardownAsync(); }
@@ -1201,7 +1201,7 @@ public class RemoteSessionViewModelTests {
             await WaitUntilAsync(() => h.Lane.Tails.Count == 1, what: "the tail");
             // Reading alone is not the seed: a poll before the detail fetch lands reads empty and still sets it.
             await h.UntilAsync(vm, () => vm.Chat.HasSeed, "the empty seed");
-            await WaitUntilAsync(() => vm.Chat.ShowsComposer && vm.Chat.ComposerHint.StartsWith("Enter sends", StringComparison.Ordinal), what: "the composer");
+            await WaitUntilAsync(() => vm.Chat.ShowsComposer && vm.Chat.ComposerHint.Length == 0, what: "the composer");
 
             vm.Chat.ComposerText = "do it";
             await vm.Chat.SendCommand.Execute();

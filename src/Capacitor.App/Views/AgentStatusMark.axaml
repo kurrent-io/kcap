@@ -5,57 +5,17 @@
              x:Class="Capacitor.App.Views.AgentStatusMark"
              x:DataType="vm:AgentStatusPresentation"
              ClipToBounds="False"
-             IsVisible="{Binding HasLabel, FallbackValue=False}"
+             IsVisible="{Binding HasGlyph, FallbackValue=False}"
              AutomationProperties.Name="{Binding AccessibleName}">
-    <UserControl.Styles>
-        <Style Selector="views|AppIcon.settledMark">
-            <Setter Property="Kind" Value="Minus" />
-        </Style>
-        <Style Selector="views|AppIcon.settledMark.done">
-            <Setter Property="Kind" Value="Check" />
-        </Style>
-        <Style Selector="Panel#Glyph">
-            <Setter Property="Margin" Value="0,0,5,0" />
-        </Style>
-        <Style Selector="views|AgentStatusMark.glyphOnly TextBlock#StatusWord">
-            <Setter Property="IsVisible" Value="False" />
-        </Style>
-        <Style Selector="views|AgentStatusMark.glyphOnly Panel#Glyph">
-            <Setter Property="Margin" Value="0" />
-        </Style>
-        <Style Selector="views|AgentStatusMark.header TextBlock#StatusWord">
-            <Setter Property="AutomationProperties.LiveSetting" Value="Polite" />
-        </Style>
-    </UserControl.Styles>
-    <ToolTip.Tip>
-        <views:AgentStatusTip DataContext="{Binding}" />
-    </ToolTip.Tip>
-    <!-- A DockPanel, not a horizontal StackPanel, so the word is width-bounded and trims when a
-         raw daemon status outgrows its column; the tooltip carries the full text. -->
-    <DockPanel VerticalAlignment="Center">
-        <!-- Lucide's full canvas keeps the ring stroke inside the status slot. -->
-        <Panel x:Name="Glyph" Classes="kcapStatusGlyph" DockPanel.Dock="Left"
-               VerticalAlignment="Center" ClipToBounds="False"
-               Classes.pulsing="{Binding Pulses}" views:PulseClock.IsActive="{Binding Pulses}">
-            <views:AppIcon Kind="Circle" Size="12" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" IsVisible="{Binding ShowsRing}"
-                           Foreground="{StaticResource KcapActivityBrush}" />
-            <Ellipse Width="5" Height="5" Fill="{StaticResource KcapActivityBrush}"
-                     HorizontalAlignment="Center" VerticalAlignment="Center" UseLayoutRounding="False" IsVisible="{Binding ShowsRing}" />
-            <views:AppIcon Kind="Clock" Size="12" IsVisible="{Binding ShowsClock}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                           Foreground="{StaticResource KcapWarningBrush}" />
-            <views:AppIcon Kind="CircleQuestionMark" Size="12" Foreground="{StaticResource KcapWarningBrush}" HorizontalAlignment="Center"
-                           VerticalAlignment="Center" IsVisible="{Binding ShowsAsk}" />
-            <views:AppIcon Kind="CircleAlert" Size="12" Foreground="{StaticResource KcapWarningBrush}" HorizontalAlignment="Center"
-                           VerticalAlignment="Center" IsVisible="{Binding ShowsBang}" />
-            <views:AppIcon Kind="CirclePause" Size="12" Foreground="{StaticResource KcapWarningBrush}" HorizontalAlignment="Center"
-                           VerticalAlignment="Center" IsVisible="{Binding ShowsPause}" />
-            <views:AppIcon Kind="X" Size="12" IsVisible="{Binding ShowsCross}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
-                           Foreground="{StaticResource KcapDangerBrush}" />
-            <views:AppIcon Classes="settledMark" Classes.done="{Binding IsDone}" Size="12"
-                           Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding ShowsSettledMark}" />
-        </Panel>
-        <TextBlock x:Name="StatusWord" Classes="kcapStatusWord" Text="{Binding Label}"
-                   Classes.inflight="{Binding IsInFlight}" Classes.warning="{Binding IsWarning}"
-                   Classes.danger="{Binding IsDanger}" TextTrimming="CharacterEllipsis" />
-    </DockPanel>
+    <Panel Classes="kcapStatusGlyph" HorizontalAlignment="Left" VerticalAlignment="Center" ClipToBounds="False">
+        <views:WorkingDots Foreground="{StaticResource KcapActivityBrush}" IsVisible="{Binding ShowsWorkingDots}" />
+        <views:AppIcon Kind="CircleQuestionMark" Size="12" Foreground="{StaticResource KcapWarningBrush}" HorizontalAlignment="Center"
+                       VerticalAlignment="Center" IsVisible="{Binding ShowsAsk}" />
+        <views:AppIcon Kind="CircleAlert" Size="12" Foreground="{StaticResource KcapWarningBrush}" HorizontalAlignment="Center"
+                       VerticalAlignment="Center" IsVisible="{Binding ShowsBang}" />
+        <views:AppIcon Kind="CirclePause" Size="12" Foreground="{StaticResource KcapWarningBrush}" HorizontalAlignment="Center"
+                       VerticalAlignment="Center" IsVisible="{Binding ShowsPause}" />
+        <views:AppIcon Kind="X" Size="12" IsVisible="{Binding ShowsCross}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                       Foreground="{StaticResource KcapDangerBrush}" />
+    </Panel>
 </UserControl>

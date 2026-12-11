@@ -153,8 +153,9 @@ running notes file that every PR edits.
   key, vendor chip, "this session" mark, or title in success green reads as done, and a Claude chip
   in warning orange reads as attention. `KcapActivity*` is in-flight execution (a running session or
   an in-progress task and its count), in neutral ink. PR lifecycle uses `KcapPrOpen` / `KcapPrMerged` / `KcapPrClosed`, never the outcome tones
-  directly. Selection and open items (the selected rail session or selected master-list row) use
-  `KcapInfo*` / `KcapSelectionBrush`; labels and keys use text/muted/surface tokens.
+  directly. Selection and open items (the selected master-list row) use `KcapInfo*` /
+  `KcapSelectionBrush`, except the rail, whose open session uses the neutral `KcapRowActiveBrush`;
+  labels and keys use text/muted/surface tokens.
 - **Desktop-app chrome is the kcap theme, not Fluent's defaults.** `FluentTheme` is the substrate
   in `App.axaml`; menus, flyouts, buttons, fields and list rows opt into `kcapPanel`, `kcapGhost`,
   `kcapChip`, `kcapField`. A bare `MenuFlyout`/`MenuItem` keeps Fluent's grey hover bar on the dark

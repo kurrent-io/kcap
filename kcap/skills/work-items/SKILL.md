@@ -1,7 +1,10 @@
 ---
 name: work-items
 description: >-
-  Use when planning a work item's parts or dependencies, correcting a duplicate
+  Use when finding, starting or handing in work on a work item or part
+  (list_work, get_context, publish), creating a work item or writing a part
+  when the user asks, planning a work item's parts or dependencies, adding a
+  PR or issue to a work item or part, saying what a part waits on, correcting a duplicate
   or wrong attachment, declaring an item a tracker closed still unfinished, or
   deferring unfinished work as a loose end. Also use
   when picking up, releasing or completing a loose end, continuing another
@@ -21,6 +24,67 @@ no dependency graph, and no `n/m parts` progress figure for it.
 Only declare structure that is **real and you are confident of**. Fabricated or
 speculative parts/relations are worse than none. A single indivisible task needs
 no breakdown.
+
+## Work items version 2: the work loop
+
+When your tools include `get_context`, the server runs work items version 2. This section
+replaces every other section of this skill except loose ends and what to work on next:
+
+1. **Find the work.** `list_session_work` lists the work items and parts this session is
+   on, each with its status (`open`, `in_progress`, `blocked`, `in_review` or `done`). If
+   none fits, ask the user. `list_work` (`work_item_id`) lists a work item and then its
+   parts, each with its status, the parts it waits on and its PRs and issues. Never invent
+   an id.
+2. **Get its context.** `get_context` (`work_item_id`) puts this session on the work item
+   or part and answers its job (title and goal), what to read first, what it waits on and
+   your open loose ends under it. Read the Pages it lists with the kcap-pages tool
+   `get_page` and the Page's `id`. A blocked item still starts, and its status says so.
+   When a person put the session on other work, it is refused, naming that work: tell the
+   user.
+3. **Do the work** with your own tools.
+4. **Publish the result.** `publish` (`work_item_id`, `result`) hands in the PRs and issues
+   the work produced (`result.links`, such as `AI-123` or `owner/repo#12`) and what is still
+   left (`result.unfinished`, which keeps the item from reading done until a later publish
+   leaves it out). The answer is `accepted` with the item's status, or `rejected` with
+   `feedback`, a line per thing to fix, having saved nothing. Fix each and publish again;
+   a PR already on another work item is for the user to move.
+
+- `leave_work` (`work_item_id`) takes the session off work `get_context` put it on by
+  mistake.
+- Only when the user asks for a work item, `create_work_item` (`title`, `goal`) creates one
+  in the project the session was started in, else the one of this checkout's repository.
+  When that repository is in several projects it answers them: ask the user which one and
+  call again with its `project_id`.
+  It doesn't move the session: call `get_context` next to work on it.
+- Only when the user asks to split the work, `write_part` (`work_item_id`, `title`)
+  creates a part. With `part_id` it updates that part: a field left out keeps its value,
+  and `waits_on` replaces the whole list of parts it can't start before. A part can't have
+  parts, and waits only on parts of the same work item, never itself or in a loop.
+- A refusal says why. Do not retry it another way.
+- If a tool answers that the server needs updating, tell the user; there is no fallback.
+
+## Work items version 2: parts
+
+When your tools include `create_work_item_part`, the server runs work items version 2,
+and this section replaces the breakdown, relation and merge guidance below:
+
+- `declare_work_item` takes `work_item_id`, a work item or part that exists; ask the user
+  for it, or find it with `get_session_work_items`. When the user asks you to create a work
+  item, pass `new_title` instead; it lands in the session's project. Never create one
+  unasked. `issue_key` and `pr_number` are refused.
+- When the user asks to split a work item, `create_work_item_part` (`work_item_id`,
+  `title`) under it. A part can't have parts. To lay out an order of work, create the
+  parts that come first, then each later one with `waits_on_ids`.
+- `add_work_item_link` (`work_item_id`, `reference`) adds a PR or issue to a work item or
+  part. One already on another is refused, naming it: tell the user, a person removes it.
+- `wait_on_part` (`part_id`, `waits_on_id`) says a part can't start until another part of
+  the same work item is done; `stop_waiting_on_part` takes it back. Never in a loop: a
+  refused one names the parts it would run through.
+- `get_work_item_parts` reads a work item's links and parts, with each part's links and
+  what it waits on, and its Pages: the designs and plans its sessions published. Read one
+  with the kcap-pages tool `get_page` and its `artefact_id`. `declare_work_item` says how
+  many Pages the work item has.
+- A refusal says why. Do not retry it another way.
 
 ## When to use these tools
 

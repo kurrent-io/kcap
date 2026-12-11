@@ -2796,7 +2796,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // Consent judges where a resume will run, not the path recorded for it, which may be a symlink.
         var consentPath = cmd.RepoPath;
         if (inPlace is { } resolving) {
-            if ((await new BorrowAuthorizer(_config).AuthorizeBorrowAsync(resolving.Launch.Directory)).CanonicalCwd is not { } canonical) {
+            if (await InPlaceConsentPathAsync(resolving.Launch.Directory) is not { } canonical) {
                 await _server.LaunchFailedAsync(cmd.AgentId, ResumeInPlaceRefusals.DirectoryNotAllowed);
 
                 return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
@@ -3405,6 +3405,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 ExpectedRuntimeTransport: cmd.ExpectedRuntimeTransport,
                 PersistenceProbe: () => _agents.TryGetValue(agentId, out var bound) ? bound.AcpForwarder?.Forwarder : null,
                 Account: account,
+                ProjectId: cmd.ProjectId,
                 LaunchDispatchId: cmd.LaunchDispatchId
             );
 
@@ -7052,8 +7053,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // A pending resume keeps everything the successor daemon resumes from.
         bool? worktreeRemoved = null;
 
+        // The branch stays: resuming the ended session checks it out again at this path.
         if (!keepsResumeState && agent.Work == WorkLocation.OwnedWorktree) {
-            try { worktreeRemoved = await RemoveOwnedWorktreeAsync(agent.Worktree, agentId); } catch (Exception ex) { LogCleanupStepFailed(ex, "removing worktree", agentId); }
+            try { worktreeRemoved = await RemoveOwnedWorktreeAsync(agent.Worktree, agentId, deleteBranch: false); } catch (Exception ex) { LogCleanupStepFailed(ex, "removing worktree", agentId); }
         }
 
         if (!keepsResumeState) {
@@ -7633,8 +7635,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     partial void LogWorktreeKept(string agentId, string path, string branch, string reason);
 
     /// <summary>True when the worktree is gone, false when it holds work and stays.</summary>
-    async Task<bool> RemoveOwnedWorktreeAsync(WorktreeInfo worktree, string agentId) {
-        var removal = await WorktreeManager.RemoveAsync(worktree, _time);
+    async Task<bool> RemoveOwnedWorktreeAsync(WorktreeInfo worktree, string agentId, bool deleteBranch = true) {
+        var removal = await WorktreeManager.RemoveAsync(worktree, _time, deleteBranch);
 
         if (removal.KeptBecause is { } reason) {
             if (removal.TreeRemoved) LogCleanupStoppedAfterRemoval(agentId, worktree.Path, worktree.Branch, reason);

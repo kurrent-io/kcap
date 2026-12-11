@@ -148,13 +148,13 @@ public class SessionRailFirstPaintSmokeTests {
         try {
             window.Show();
             Dispatcher.UIThread.RunJobs();
-            foreach (var group in rail.Groups.Take(rail.Groups.Count - 1)) await group.ToggleCommand.Execute();
+            foreach (var group in rail.SessionGroups.Take(rail.SessionGroups.Count - 1)) await group.ToggleCommand.Execute();
             window.Panes.RailCollapsed = false;
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
             var view = window.SessionRail;
             var scroll = view.RailScroll;
-            var rows = view.RailGroups.ContainerFromIndex(rail.Groups.Count - 1)!.FindDescendantOfType<ItemsControl>()!;
+            var rows = view.RailSessionGroups.ContainerFromIndex(rail.SessionGroups.Count - 1)!.FindDescendantOfType<ItemsControl>()!;
             var row = ((ContentPresenter)rows.ContainerFromIndex(0)!).Child!;
             var rowTop = row.TranslatePoint(default, scroll)!.Value.Y + scroll.Offset.Y;
             var rowsTop = rows.TranslatePoint(default, scroll)!.Value.Y + scroll.Offset.Y;

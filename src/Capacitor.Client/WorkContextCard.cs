@@ -15,6 +15,8 @@ public sealed record WorkContextCard(
     /// The rows Contributors was named from: a contributor the viewer owned needs its own name back
     /// once the viewer changes.
     internal IReadOnlyList<WorkItemContributorDto> ContributorRows { get; init; } = [];
+    /// A work items v2 server's parts read names the work item; its item read's title is not the one shown.
+    internal bool TitleFromParts { get; init; }
 
     /// The key the server keyed the item on, which may be a pull request rather than any of its issues.
     public WorkItemKeyDto? SeedKey { get; init; }

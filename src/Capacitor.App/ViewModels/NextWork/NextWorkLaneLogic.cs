@@ -9,6 +9,8 @@ namespace Capacitor.App.ViewModels.NextWork;
 public static partial class NextWorkLaneLogic {
     public const string WorkItemPrefix = "wi:";
     public const string LooseEndPrefix = "le:";
+    /// A work item's question chat, which is launched without attaching it to the work item.
+    public const string WorkItemChatPrefix = "wichat:";
 
     public static IReadOnlyList<NextWorkRow> Kept(NextWorkSnapshot? snapshot) =>
         snapshot is null ? [] : [.. snapshot.Candidates.Where(c => c.Rank is not null).OrderBy(c => c.Rank)];

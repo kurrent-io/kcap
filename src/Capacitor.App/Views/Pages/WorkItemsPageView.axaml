@@ -1,0 +1,56 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:Capacitor.App.Views"
+             xmlns:workItemsPage="clr-namespace:Capacitor.App.ViewModels.Pages.WorkItemsPage"
+             xmlns:local="clr-namespace:Capacitor.App.Views.Pages"
+             x:Class="Capacitor.App.Views.Pages.WorkItemsPageView"
+             x:DataType="workItemsPage:WorkItemsPageViewModel">
+    <local:ListPage x:Name="WorkItemsPage" Heading="{Binding Heading}" Count="{Binding Count}" Search="{Binding Search}"
+                    SearchPlaceholder="Search work items" Message="{Binding Message}">
+        <local:ListPage.Filters>
+            <local:FilterPicker x:Name="WorkItemsOwner" Classes="kcapField filter" Choices="{Binding Owners}"
+                          Selected="{Binding Owner, Mode=TwoWay}" SearchPlaceholder="Search people" AutomationProperties.Name="Owner" />
+        </local:ListPage.Filters>
+        <ItemsControl x:Name="WorkItemsPageGroups" ItemsSource="{Binding Groups}">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="workItemsPage:WorkItemsPageGroup">
+                    <StackPanel Margin="0,0,0,8">
+                        <TextBlock Text="{Binding Label}" FontSize="14" FontWeight="Medium"
+                                   Foreground="{StaticResource KcapMutedBrush}" Margin="0,12,0,6" />
+                        <ItemsControl ItemsSource="{Binding Rows}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="workItemsPage:WorkItemsPageRow">
+                                    <Button Classes="kcapGhost listRow" CommandParameter="{Binding}" AutomationProperties.Name="{Binding Title}"
+                                            Command="{Binding $parent[local:WorkItemsPageView].((workItemsPage:WorkItemsPageViewModel)DataContext).OpenWorkItemCommand}">
+                                        <Grid ColumnDefinitions="20,*,Auto">
+                                            <views:AppIcon Kind="{Binding Icon}" Size="14" Margin="0,2,0,0" VerticalAlignment="Top" HorizontalAlignment="Left"
+                                                           Foreground="{Binding Status, Converter={x:Static views:WorkStatusBrushConverter.Instance}}" />
+                                            <StackPanel Grid.Column="1" Spacing="2">
+                                                <TextBlock Text="{Binding Title}" FontSize="14" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding Subtitle}" FontSize="12" TextTrimming="CharacterEllipsis"
+                                                           Foreground="{StaticResource KcapMutedBrush}" />
+                                            </StackPanel>
+                                            <ItemsControl Grid.Column="2" ItemsSource="{Binding People}" VerticalAlignment="Top" Margin="8,1,0,0">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <StackPanel Orientation="Horizontal" Spacing="4" />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="workItemsPage:WorkItemsPageRowPerson">
+                                                        <views:OwnerAvatar Initials="{Binding Initials}" Url="{Binding AvatarUrl}"
+                                                                           ToolTip.Tip="{Binding Name}" AutomationProperties.Name="{Binding Name}" />
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </Grid>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </local:ListPage>
+</UserControl>

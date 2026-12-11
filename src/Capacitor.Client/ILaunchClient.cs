@@ -16,6 +16,7 @@ public sealed record LaunchRequest(
     ResumeLaunchPayload? Resume = null,
     string? BaseRef = null,
     string? AccountId = null,
+    string? ProjectId = null,
     string? NextWorkTargetKey = null,
     string? Visibility = null);
 
@@ -73,6 +74,9 @@ public sealed record LaunchAgentRequestV2Payload {
     // expects untouched.
     [JsonPropertyName("account_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? AccountId { get; init; }
+    // Omitted when null: a launch with no project picked leaves the payload an older server expects untouched.
+    [JsonPropertyName("project_id"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProjectId { get; init; }
     // Omitted when null: only a picked next-work task carries it, and an older server never sees the key.
     [JsonPropertyName("next_work"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public NextWorkLaunchTargetPayload? NextWork { get; init; }
@@ -95,6 +99,7 @@ public static class LaunchPayload {
         Resume         = r.Resume,
         BaseRef        = string.IsNullOrWhiteSpace(r.BaseRef) ? null : r.BaseRef,
         AccountId      = string.IsNullOrWhiteSpace(r.AccountId) ? null : r.AccountId,
+        ProjectId      = string.IsNullOrWhiteSpace(r.ProjectId) ? null : r.ProjectId,
         NextWork       = string.IsNullOrWhiteSpace(r.NextWorkTargetKey) ? null : new NextWorkLaunchTargetPayload(r.NextWorkTargetKey),
         Visibility     = string.IsNullOrWhiteSpace(r.Visibility) ? null : r.Visibility,
     };

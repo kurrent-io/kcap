@@ -16,19 +16,21 @@ namespace Capacitor.Cli.Commands;
 
 /// <summary>MCP tools for the work-items correlation surface — attach the
 /// current session (and its continuation chain) to a work item, declare its structure and loose
-/// ends, and read the user's ranked next work. get_next_work, list_loose_ends and the dismiss/restore
-/// next-work tools need the cwd's repository (when the caller omits repo_hash); it is resolved lazily and
-/// never for the others.</summary>
+/// ends, and read the user's ranked next work. create_work_item, get_next_work, list_loose_ends and the
+/// dismiss/restore next-work tools need the cwd's repository (the last four when the caller omits repo_hash); it is
+/// resolved lazily and never for the others.</summary>
 sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, TokenStore tokens, ICapacitorHttpClient http,
-        TelemetryStartup startup, GitProviderRouter router, WorkingDirectory workdir, McpCaptureScope scope, TimeProvider time) {
+        TelemetryStartup startup, GitProviderRouter router, WorkingDirectory workdir, McpCaptureScope scope, HostedAgent hosted,
+        TimeProvider time) {
     internal const string NotLoggedInMessage = AuthRejectionNotice.NotLoggedIn;
 
     public async Task<int> RunAsync() {
         var repository   = new CwdRepository(config, workdir.Path, router, time);
+        var workItemsV2  = !PlanEntitlementStore.Get(profiles.Resolution.ServerUrl!, config, time.GetUtcNow()).Allows(PlanFeature.WorkItemsV1);
         var instructions = await scope.IsOutOfScopeAsync()
             ? OutOfScopeInstructions
-            : InstructionsFor(ClaudeEntrypoint.IsHeadless(Environment.GetEnvironmentVariable), profiles.Effective?.DisableNextWorkNudge is true);
-        var server = new McpServerDescriptor("kcap-workitems", "workitems", instructions, BuildToolsList());
+            : InstructionsFor(ClaudeEntrypoint.IsHeadless(Environment.GetEnvironmentVariable), profiles.Effective?.DisableNextWorkNudge is true, workItemsV2);
+        var server = new McpServerDescriptor("kcap-workitems", "workitems", instructions, BuildToolsList(workItemsV2));
 
         return await McpServerHost.RunAsync(server, new(config, profiles, tokens, http, startup, time),
             (id, request, client, baseUrl) => HandleToolCallAsync(id, request, client, baseUrl, () => repository.GetHashAsync(client, baseUrl)));
@@ -36,16 +38,25 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
 
     // Claude Code keeps only the first 2,048 characters of an MCP server's instructions, so the
     // completion rule leads: it is the one sentence no tool description repeats.
-    internal const string ServerInstructions = NextWorkEmitter.CompletionInstruction + " " + DeclarationInstructions;
+    internal const string ServerInstructions = NextWorkEmitter.CompletionInstruction + " " + StructureInstructions + WorkInstructions;
 
-    const string DeclarationInstructions =
+    const string StructureInstructions =
         "Attach this session to its work item with declare_work_item. When work splits into parts, create " +
         "them (declare_work_item with new_title) and declare the breakdown (declare_work_breakdown); when " +
         "one item must land first, declare_work_relation ('blocks'/'blocked_by'). Structure is declared, " +
         "never inferred; retract_* undoes it. A title-only duplicate of an issue- or PR-keyed item: " +
-        "merge_work_item into it. A wrong attach: detach_work_item, never a breakdown. Work you leave " +
-        "unfinished: declare_loose_end. When the user asks for new work, or you are about to propose some, " +
-        "call get_next_work first and " +
+        "merge_work_item into it. A wrong attach: detach_work_item, never a breakdown. ";
+
+    const string WorkLoopInstructions =
+        "Work loop: find it with list_session_work (this session's) or list_work (an item and its parts, with " +
+        "statuses); get_context starts it, putting this session on it and answering the job, what to read first and " +
+        "what it waits on; do it; publish its PRs and issues and what is left unfinished, fixing what a rejection " +
+        "names. leave_work undoes a wrong get_context. Only when the user asks: create_work_item (then get_context), " +
+        "write_part to split work. Never invent an id. ";
+
+    const string WorkInstructions =
+        "Work you leave unfinished: declare_loose_end. When the user asks for new work, or you are about to " +
+        "propose some, call get_next_work first and " +
         "answer from it, citing its because-clauses; trackers and memory are context, not a substitute. A " +
         "declined suggestion: dismiss_next_work (restore_next_work undoes it). Before working on a loose end, " +
         "claim_loose_end and keep its claim_id; pass it when you close it with close_loose_end " +
@@ -62,8 +73,11 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
 
     /// <summary>A headless run's answer is its output, and <c>disable_nextwork_nudge</c> opts out of
     /// unprompted next work, so neither is told to present it; asked-for next work still uses get_next_work.</summary>
-    internal static string InstructionsFor(bool headless, bool nextWorkNudgeDisabled = false) =>
-        headless || nextWorkNudgeDisabled ? DeclarationInstructions : ServerInstructions;
+    internal static string InstructionsFor(bool headless, bool nextWorkNudgeDisabled = false, bool workItemsV2 = false) {
+        var declaration = (workItemsV2 ? WorkLoopInstructions : StructureInstructions) + WorkInstructions;
+
+        return headless || nextWorkNudgeDisabled ? declaration : NextWorkEmitter.CompletionInstruction + " " + declaration;
+    }
 
     internal async Task<string> HandleToolCallAsync(
             JsonNode                 id,
@@ -133,9 +147,22 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
                 "merge_work_item"        => await client.PostAsync(
                     ItemUrl(baseUrl, arguments, "work_item_id", "merge"), ToJsonContent(BuildMergeBody(arguments))),
                 "detach_work_item"       => await client.PostAsync(
-                    ItemUrl(baseUrl, arguments, "work_item_id", "detach"), ToJsonContent(BuildDetachBody(arguments))),
+                    ItemUrl(baseUrl, arguments, "work_item_id", "detach"), ToJsonContent(BuildSessionBody(arguments))),
                 "declare_work_incomplete" => await client.PostAsync(
                     ItemUrl(baseUrl, arguments, "work_item_id", "incomplete"), ToJsonContent(BuildDeclareIncompleteBody(arguments))),
+
+                "create_work_item"  => await client.PostAsync(
+                    $"{baseUrl}/api/work-items", ToJsonContent(await BuildCreateWorkItemBodyAsync(arguments, hosted.ProjectId, cwdRepoHash))),
+                "write_part"        => await client.PostAsync(
+                    ItemUrl(baseUrl, arguments, "work_item_id", "parts/write"), ToJsonContent(BuildWritePartBody(arguments))),
+                "list_session_work" => await client.GetAsync($"{BuildSessionUrl(baseUrl, arguments)}/work"),
+                "list_work"         => await client.GetAsync(ItemUrl(baseUrl, arguments, "work_item_id", "work")),
+                "get_context"       => await client.PostAsync(
+                    ItemUrl(baseUrl, arguments, "work_item_id", "context"), ToJsonContent(BuildSessionBody(arguments))),
+                "publish"           => await client.PostAsync(
+                    ItemUrl(baseUrl, arguments, "work_item_id", "publish"), ToJsonContent(BuildPublishBody(arguments))),
+                "leave_work"        => await client.PostAsync(
+                    ItemUrl(baseUrl, arguments, "work_item_id", "detach"), ToJsonContent(BuildSessionBody(arguments))),
 
                 "list_work_item_evals"   => await client.GetAsync(ItemUrl(baseUrl, arguments, "work_item_id",
                     WorkItemEvalToolResults.ListSuffix(McpToolArguments.OptionalString(arguments, "cursor"))), HttpCompletionOption.ResponseHeadersRead, evalToken),
@@ -185,11 +212,15 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
             }
             if (toolName is "close_loose_end" or "reopen_loose_end") return RenderLooseEndChangeResult(id, toolName, httpResponse.StatusCode, body);
 
+            if (IsWorkTool(toolName) && IsServerBehind(toolName, httpResponse.StatusCode, body))
+                return McpResponses.ToolResult(id, ServerNeedsUpdatingMessage, isError: true);
+
             if (!httpResponse.IsSuccessStatusCode) {
                 return McpResponses.ToolResult(id, $"Error: HTTP {(int)httpResponse.StatusCode} — {body}", isError: true);
             }
 
             if (toolName == "declare_loose_end") return McpResponses.ToolResult(id, FormatDeclareLooseEndResult(body));
+            if (httpResponse.StatusCode == HttpStatusCode.NoContent) return McpResponses.ToolResult(id, "Done.");
 
             return McpResponses.ToolResult(id, body);
         } catch (OperationCanceledException) when (IsWorkItemEvalTool(toolName)) {
@@ -573,6 +604,19 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
     static bool IsWorkItemEvalTool(string toolName) =>
         toolName is "list_work_item_evals" or "get_work_item_eval" or "request_work_item_eval" or "cancel_work_item_eval";
 
+    static bool IsWorkTool(string toolName) =>
+        toolName is "create_work_item" or "write_part" or "list_session_work" or "list_work" or "get_context" or "publish" or "leave_work";
+
+    internal const string ServerNeedsUpdatingMessage =
+        "Error: this kcap server needs updating before it can answer this tool. Tell the user; don't retry.";
+
+    /// <summary>A version 2 server older than these tools has no route for them, so it answers with no coded body; and
+    /// its create still requires a project_id, which a repository-scoped create never sends.</summary>
+    internal static bool IsServerBehind(string toolName, HttpStatusCode status, string body) =>
+        ErrorCode(body) is { } code
+            ? toolName == "create_work_item" && status == HttpStatusCode.BadRequest && code == "project_id_required"
+            : status is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed;
+
     static bool IsNextWorkTargetTool(string toolName) =>
         toolName is "dismiss_next_work" or "restore_next_work" or "list_dismissed_next_work";
 
@@ -756,6 +800,58 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
     // wrong-typed argument must fail loudly rather than be dropped, because a silently omitted
     // part_ids turns a malformed declare into a differently-shaped request whose rejection reads as
     // if the caller had sent nothing.
+    /// <summary>The project is the one holding this checkout's repository, so the call can't run outside one.</summary>
+    /// <summary>The project the user picked, else the one the session was launched in, else the repository's.</summary>
+    static async ValueTask<JsonObject> BuildCreateWorkItemBodyAsync(JsonObject? args, string? launchProjectId, Func<ValueTask<string?>> cwdRepoHash) {
+        var body = new JsonObject {
+            ["title"] = AotJsonString(McpToolArguments.RequireString(args, "title")),
+            ["goal"]  = AotJsonString(McpToolArguments.RequireString(args, "goal"))
+        };
+
+        if ((McpToolArguments.OptionalString(args, "project_id") ?? launchProjectId) is { } projectId)
+            body["project_id"] = AotJsonString(projectId);
+        else
+            body["repo_hash"] = AotJsonString(await cwdRepoHash() ?? throw new ArgumentException(
+                "this directory isn't in a repository kcap knows, so there is no project to create the work item in. Run it from the work's repository."));
+
+        return body;
+    }
+
+    /// <summary>A field left out keeps its value on the server, so only the supplied ones travel.</summary>
+    internal static JsonObject BuildWritePartBody(JsonObject? args) {
+        var body = new JsonObject();
+
+        foreach (var key in (string[])["part_id", "title", "goal"])
+            if (McpToolArguments.OptionalString(args, key) is { } value) body[key] = AotJsonString(value);
+
+        if (args is not null && args.TryGetPropertyValue("waits_on", out var node)) {
+            if (node is null) throw new ArgumentException("'waits_on' must be an array of strings, not null.");
+
+            body["waits_on"] = ReadStringArray(node, "waits_on");
+        }
+
+        return body;
+    }
+
+    internal static JsonObject BuildPublishBody(JsonObject? args) {
+        var result = new JsonObject();
+
+        if (args?["result"] is { } given) {
+            if (given is not JsonObject supplied) throw new ArgumentException("'result' must be an object.");
+            if (supplied.Select(p => p.Key).FirstOrDefault(key => key is not ("links" or "unfinished")) is { } unknown)
+                throw new ArgumentException($"'result' takes links and unfinished, not '{unknown}'. Nothing was published.");
+
+            if (supplied.TryGetPropertyValue("links", out var links)) {
+                if (links is null) throw new ArgumentException("'result.links' must be an array of strings, not null.");
+
+                result["links"] = ReadStringArray(links, "result.links");
+            }
+            if (McpToolArguments.OptionalString(supplied, "unfinished") is { } unfinished) result["unfinished"] = AotJsonString(unfinished);
+        }
+
+        return new JsonObject { ["session_id"] = AotJsonString(McpSessionId.Resolve(args)), ["result"] = result };
+    }
+
     internal static JsonObject BuildBreakdownBody(JsonObject? args) {
         var body = new JsonObject();
 
@@ -796,8 +892,8 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
     internal static JsonObject BuildMergeBody(JsonObject? args) =>
         new() { ["target_id"] = McpToolArguments.RequireString(args, "into_work_item_id") };
 
-    internal static JsonObject BuildDetachBody(JsonObject? args) =>
-        new() { ["session_id"] = McpSessionId.Resolve(args) };
+    internal static JsonObject BuildSessionBody(JsonObject? args) =>
+        new() { ["session_id"] = AotJsonString(McpSessionId.Resolve(args)) };
 
     internal static JsonObject BuildDeclareIncompleteBody(JsonObject? args) {
         var body = new JsonObject { ["session_id"] = AotJsonString(McpSessionId.Resolve(args)) };
@@ -935,7 +1031,7 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
         }
     }
 
-    internal static McpTool[] BuildToolsList() => [
+    static readonly McpTool DeclareWorkItem =
         new("declare_work_item",
             "Attach the CURRENT session (and its continuation chain) to a work item on the kcap server. Provide exactly one of issue_key, pr_number, work_item_id, or new_title.",
             new("object", new() {
@@ -944,45 +1040,11 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
                 ["work_item_id"] = new("string", "Attach directly to this work item id."),
                 ["new_title"]    = new("string", "Create a brand-new work item with this title and attach to it."),
                 ["session_id"]   = new("string", "Session id to attach. Defaults to the session this server runs in when omitted.")
-            }, []), McpToolAnnotations.Additive),
-        new("get_session_work_items",
-            "List the work items the current session is attached to.",
-            new("object", new() {
-                ["session_id"] = new("string", "Session id to look up. Defaults to the session this server runs in when omitted.")
-            }, []), McpToolAnnotations.Read),
+            }, []), McpToolAnnotations.Additive);
 
-        new("get_next_work",
-            "What the user should work on next: work others are waiting on, the user's own unfinished "
-          + "work (work items, interrupted sessions, loose ends) and new backlog. Rows take turns by the "
-          + "signal behind them, one row per signal per pass, in an order that depends on whether others "
-          + "work alongside the user: if they do, teammates blocked on the user, review requests and "
-          + "interrupted sessions lead; if not, loose ends and unfinished work items lead. Each row "
-          + "carries a because-clause, evidence, and a target_key to pass to dismiss_next_work if the "
-          + "user turns it down. Read this before proposing new work; prefer finishing a listed item "
-          + "over starting something new. Not for the next step of this session's open work: answer "
-          + "that from its plan, parts or PR.",
-            new("object", new() {
-                ["repo_hash"] = new("string", "Repository to rank for. Defaults to the repository this server runs in."),
-                ["limit"]     = new("integer", "How many rows to return. Default 5, max 20.")
-            }, []), McpToolAnnotations.Read),
-
-        new("declare_loose_end",
-            "Record a loose end — a concrete piece of work this session leaves unfinished (a missing test, "
-          + "a flaky test you hit and did not fix, one that failed and then passed on a rerun, a TODO, a "
-          + "follow-up) — so it appears in the user's next-work ledger. One call per item, in plain text; "
-          + "do not declare 'none'. Requires a session: the current kcap-hooked one by default.",
-            new("object", new() {
-                ["text"]       = new("string", "The unfinished work, as one plain-text sentence; the server accepts 12-500 characters after normalizing whitespace and case."),
-                ["subject"]    = new("string", "The issue this loose end is about (PROJ-123, #123, owner/repo#123 or a GitHub issue URL). Name it when the end is a specific issue: the end then sits under that issue's work item, never this session's."),
-                ["work_item_id"] = new("string", "The work item this loose end belongs to, when it has no issue of its own. Overrides the subject's item."),
-                ["standalone"] = new("boolean", "True when the end belongs to none of this session's work items, such as an issue still to be filed. Not with work_item_id."),
-                ["session_id"] = new("string", "Session id to declare against. Defaults to the session this server runs in when omitted.")
-            }, ["text"]), McpToolAnnotations.Upsert),
-
-        // The declared work-breakdown / relation surface. NOTE: no tool
-        // here accepts `source` or `declared_by`. The server resolves both from the authenticated
-        // caller and rejects a `source` of "user" outright, so exposing either would be an argument
-        // the server ignores at best and a spoofing surface at worst.
+    // No tool here accepts `source` or `declared_by`: the server resolves both from the caller, so either would be
+    // ignored at best and a spoofing surface at worst.
+    static readonly McpTool[] StructureTools = [
         new("declare_work_breakdown",
             "Declare that a work item is broken down into parts (sub-items). Idempotent: re-declaring an "
           + "existing part is accepted and reported as existing rather than created. A part can have at "
@@ -1036,7 +1098,93 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
             new("object", new() {
                 ["work_item_id"]      = new("string", "The work item to merge away (the duplicate)."),
                 ["into_work_item_id"] = new("string", "The work item that survives (prefer the issue- or PR-keyed one).")
-            }, ["work_item_id", "into_work_item_id"]), McpToolAnnotations.Destructive),
+            }, ["work_item_id", "into_work_item_id"]), McpToolAnnotations.Destructive)
+    ];
+
+    const string StatusValues = "open, in_progress, blocked, in_review or done";
+
+    /// <summary>Under work items version 2 the agent works in a loop: find the work, start it with its context, do it,
+    /// publish the result. Each tool is one request the server answers as the signed-in person.</summary>
+    static readonly McpTool[] WorkTools = [
+        new("create_work_item",
+            "Create a work item from a title and a goal, in the project this session was started in, else the one holding "
+          + "its repository. Call it "
+          + "only when the user asks for a work item. It doesn't put this session on it: call get_context next to work on it. "
+          + "Answers its work_item_id. When the repository is in several projects it answers them instead: ask the user "
+          + "which one, then call again with its project_id.",
+            new("object", new() {
+                ["title"]      = new("string", "The new work item's title."),
+                ["goal"]       = new("string", "What it is for, in a sentence or two, from what the user asked."),
+                ["project_id"] = new("string", "The project the user picked from that answer. Leave it out otherwise.")
+            }, ["title", "goal"]), McpToolAnnotations.Additive),
+
+        new("write_part",
+            "Create a part under a work item when there is no part_id, or update that part when there is one; a field left "
+          + "out keeps its value. Call it only when the user asks to split the work. A part can't have parts, and waits "
+          + "only on parts of the same work item, never itself or in a loop. Answers the part_id and the ids it now waits on.",
+            new("object", new() {
+                ["work_item_id"] = new("string", "The work item the part belongs to."),
+                ["part_id"]      = new("string", "The part to update. Leave it out to create one."),
+                ["title"]        = new("string", "The part's title, which a new part needs."),
+                ["goal"]         = new("string", "What the part is for."),
+                ["waits_on"]     = new("array", "The ids of the parts it can't start before. It replaces the whole list.", new("string", "A part's id."))
+            }, ["work_item_id"]), McpToolAnnotations.Upsert),
+
+        new("list_session_work",
+            $"List the work items and parts a session is on, each with part_of (its work item, when it is a part), title and status ({StatusValues}). "
+          + "If none of them fits the work, ask the user.",
+            new("object", new() {
+                ["session_id"] = new("string", "The session to list for. Defaults to the session this server runs in.")
+            }, []), McpToolAnnotations.Read),
+
+        new("list_work",
+            $"List a work item and then its parts, each with its status ({StatusValues}), the ids of the parts it waits on "
+          + "and its PRs and issues as keys such as AI-123 or owner/repo#12. A part's id lists its work item.",
+            new("object", new() {
+                ["work_item_id"] = new("string", "The work item, or one of its parts.")
+            }, ["work_item_id"]), McpToolAnnotations.Read),
+
+        new("get_context",
+            "Start work: put the session on a work item or part, and answer its status, its job (title and goal), what to "
+          + "read first (Pages and issues, each with an id, name and url), the parts it waits on and your open loose ends "
+          + "under it. A blocked item still starts, and its status says so. Refused when a person put the session on "
+          + "other work, naming it. Read a Page with the kcap-pages tool get_page and its id.",
+            new("object", new() {
+                ["work_item_id"] = new("string", "The work item or part to start on."),
+                ["session_id"]   = new("string", "The session to put on it. Defaults to the session this server runs in.")
+            }, ["work_item_id"]), McpToolAnnotations.Upsert),
+
+        new("publish",
+            "Hand in what the session delivered on a work item or part: the PRs and issues it produced, and what is still "
+          + "left. Answers accepted with the item's status, or rejected with feedback, a line per thing to fix, having "
+          + "saved nothing: for example a PR already on another work item, or a session get_context hasn't started.",
+            new("object", new() {
+                ["work_item_id"] = new("string", "The work item or part the result is for."),
+                ["result"]       = new("object", "What the session delivered.", Properties: new() {
+                    ["links"]      = new("array", "The PRs and issues the work produced, such as AI-123, owner/repo#12 or a GitHub URL.", new("string", "A PR or issue.")),
+                    ["unfinished"] = new("string", "What is still left, which keeps the item from reading done until a later publish leaves it out.")
+                }),
+                ["session_id"]   = new("string", "The session that did the work. Defaults to the session this server runs in.")
+            }, ["work_item_id", "result"]), McpToolAnnotations.Additive),
+
+        new("leave_work",
+            "Take the session off a work item or part that get_context put it on by mistake. Automated matching won't put "
+          + "it back. A session a person put there stays.",
+            new("object", new() {
+                ["work_item_id"] = new("string", "The work item or part to take the session off."),
+                ["session_id"]   = new("string", "The session to take off. Defaults to the session this server runs in.")
+            }, ["work_item_id"]), McpToolAnnotations.Destructive)
+    ];
+
+    static readonly McpTool[] DeclarationTools = [
+        DeclareWorkItem,
+        new("get_session_work_items",
+            "List the work items the current session is attached to.",
+            new("object", new() {
+                ["session_id"] = new("string", "Session id to look up. Defaults to the session this server runs in when omitted.")
+            }, []), McpToolAnnotations.Read),
+
+        ..StructureTools,
 
         new("detach_work_item",
             "Detach a session from a work item it was wrongly attached to. The removal is durable: automated "
@@ -1057,7 +1205,41 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
                 ["work_item_id"] = new("string", "The work item that is not finished."),
                 ["reason"]       = new("string", "What is still left to do, in one sentence. Optional, but give one when you can."),
                 ["session_id"]   = new("string", "Session id declaring. Defaults to the session this server runs in when omitted.")
-            }, ["work_item_id"]), McpToolAnnotations.Upsert),
+            }, ["work_item_id"]), McpToolAnnotations.Upsert)
+    ];
+
+    /// <summary>Work items version 2 swaps the declaration and structure tools for the work loop; the next work, loose
+    /// end and evaluation tools are the same on both.</summary>
+    internal static McpTool[] BuildToolsList(bool workItemsV2 = false) => [
+        ..workItemsV2 ? WorkTools : DeclarationTools,
+
+        new("get_next_work",
+            "What the user should work on next: work others are waiting on, the user's own unfinished "
+          + "work (work items, interrupted sessions, loose ends) and new backlog. Rows take turns by the "
+          + "signal behind them, one row per signal per pass, in an order that depends on whether others "
+          + "work alongside the user: if they do, teammates blocked on the user, review requests and "
+          + "interrupted sessions lead; if not, loose ends and unfinished work items lead. Each row "
+          + "carries a because-clause, evidence, and a target_key to pass to dismiss_next_work if the "
+          + "user turns it down. Read this before proposing new work; prefer finishing a listed item "
+          + "over starting something new. Not for the next step of this session's open work: answer "
+          + "that from its plan, parts or PR.",
+            new("object", new() {
+                ["repo_hash"] = new("string", "Repository to rank for. Defaults to the repository this server runs in."),
+                ["limit"]     = new("integer", "How many rows to return. Default 5, max 20.")
+            }, []), McpToolAnnotations.Read),
+
+        new("declare_loose_end",
+            "Record a loose end — a concrete piece of work this session leaves unfinished (a missing test, "
+          + "a flaky test you hit and did not fix, one that failed and then passed on a rerun, a TODO, a "
+          + "follow-up) — so it appears in the user's next-work ledger. One call per item, in plain text; "
+          + "do not declare 'none'. Requires a session: the current kcap-hooked one by default.",
+            new("object", new() {
+                ["text"]       = new("string", "The unfinished work, as one plain-text sentence; the server accepts 12-500 characters after normalizing whitespace and case."),
+                ["subject"]    = new("string", "The issue this loose end is about (PROJ-123, #123, owner/repo#123 or a GitHub issue URL). Name it when the end is a specific issue: the end then sits under that issue's work item, never this session's."),
+                ["work_item_id"] = new("string", "The work item this loose end belongs to, when it has no issue of its own. Overrides the subject's item."),
+                ["standalone"] = new("boolean", "True when the end belongs to none of this session's work items, such as an issue still to be filed. Not with work_item_id."),
+                ["session_id"] = new("string", "Session id to declare against. Defaults to the session this server runs in when omitted.")
+            }, ["text"]), McpToolAnnotations.Upsert),
 
         new("dismiss_next_work",
             "Record that the user turned down a next-work suggestion, so it stops being offered. Call it only "

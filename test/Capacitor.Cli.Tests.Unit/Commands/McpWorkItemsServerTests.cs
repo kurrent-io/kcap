@@ -13,9 +13,10 @@ public class McpWorkItemsServerTests {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
     // Resolutions.None: these tests exercise routing, not profile selection.
-    McpWorkItemsServer Server() =>
+    McpWorkItemsServer Server(HostedAgent? hosted = null) =>
         new(Config.Root, Resolutions.None(Config.Root), AuthFixtures.NewTokenStore(Config.Root), new FixedCapacitorHttpClient(), NoTelemetry.Startup,
-            new GitProviderRouter(), new WorkingDirectory(AppContext.BaseDirectory), new McpCaptureScope(Config.Root, Resolutions.None(Config.Root), new GitProviderRouter(), new UserHome(AppContext.BaseDirectory), new WorkingDirectory(AppContext.BaseDirectory), TimeProvider.System), TimeProvider.System);
+            new GitProviderRouter(), new WorkingDirectory(AppContext.BaseDirectory), new McpCaptureScope(Config.Root, Resolutions.None(Config.Root), new GitProviderRouter(), new UserHome(AppContext.BaseDirectory), new WorkingDirectory(AppContext.BaseDirectory), TimeProvider.System),
+            hosted ?? HostedAgent.Terminal, TimeProvider.System);
 
     static ValueTask<string?> NoRepo() => ValueTask.FromResult<string?>(null);
 
@@ -131,11 +132,12 @@ public class McpWorkItemsServerTests {
         await Assert.That(ex.Message).Contains("pr_number");
     }
 
+    /// <summary>Version 1's declare offers no goal, because a version 1 server refuses one.</summary>
     [Test]
     public async Task Tools_list_exposes_the_declare_and_breakdown_surface() {
-        var tools = McpWorkItemsServer.BuildToolsList();
+        var tools = McpWorkItemsServer.BuildToolsList().ToDictionary(t => t.Name);
 
-        await Assert.That(tools.Select(t => t.Name).ToArray()).IsEquivalentTo(new[] {
+        await Assert.That(tools.Keys).IsEquivalentTo(new[] {
             "declare_work_item", "get_session_work_items", "get_next_work", "declare_loose_end",
             "declare_work_breakdown", "retract_work_breakdown",
             "declare_work_relation", "retract_work_relation",
@@ -145,6 +147,25 @@ public class McpWorkItemsServerTests {
             "list_loose_ends", "claim_loose_end", "release_loose_end", "close_loose_end", "reopen_loose_end",
             "list_work_item_evals", "get_work_item_eval", "request_work_item_eval", "cancel_work_item_eval"
         });
+        await Assert.That(tools["declare_work_item"].InputSchema.Properties.Keys).IsEquivalentTo(new[] { "issue_key", "pr_number", "work_item_id", "new_title", "session_id" });
+    }
+
+    /// <summary>Version 2 swaps the declaration and structure tools for the work loop, and keeps the next work, loose end
+    /// and evaluation tools.</summary>
+    [Test]
+    public async Task Version_2_lists_the_work_loop_tools_in_place_of_the_declarations() {
+        var tools = McpWorkItemsServer.BuildToolsList(workItemsV2: true).ToDictionary(t => t.Name);
+
+        await Assert.That(tools.Keys).IsEquivalentTo(new[] {
+            "create_work_item", "write_part", "list_session_work", "list_work", "get_context", "publish", "leave_work",
+            "get_next_work", "declare_loose_end",
+            "dismiss_next_work", "restore_next_work", "list_dismissed_next_work",
+            "list_loose_ends", "claim_loose_end", "release_loose_end", "close_loose_end", "reopen_loose_end",
+            "list_work_item_evals", "get_work_item_eval", "request_work_item_eval", "cancel_work_item_eval"
+        });
+        await Assert.That(tools["create_work_item"].InputSchema.Required).IsEquivalentTo(new[] { "title", "goal" });
+        await Assert.That(tools["write_part"].InputSchema.Properties.Keys).IsEquivalentTo(new[] { "work_item_id", "part_id", "title", "goal", "waits_on" });
+        await Assert.That(tools["publish"].InputSchema.Properties["result"].Properties!.Keys).IsEquivalentTo(new[] { "links", "unfinished" });
     }
 
     [Test]
@@ -163,17 +184,17 @@ public class McpWorkItemsServerTests {
     }
 
     [Test]
-    public async Task Detach_body_carries_the_explicit_session_id() {
-        var body = McpWorkItemsServer.BuildDetachBody(Args("""{"work_item_id":"wi-1","session_id":"s1"}"""));
+    public async Task Session_body_carries_the_explicit_session_id() {
+        var body = McpWorkItemsServer.BuildSessionBody(Args("""{"work_item_id":"wi-1","session_id":"s1"}"""));
 
         await Assert.That(body["session_id"]!.GetValue<string>()).IsEqualTo("s1");
     }
 
     [Test]
-    public async Task Detach_body_rejects_a_non_string_session_id_as_a_field_error() {
+    public async Task Session_body_rejects_a_non_string_session_id_as_a_field_error() {
         // A wrong-typed explicit session_id must surface as the field's own error, the shape
         // HandleToolCallAsync relays — not as the dispatcher's generic internal failure.
-        await Assert.That(() => McpWorkItemsServer.BuildDetachBody(Args("""{"work_item_id":"wi-1","session_id":42}""")))
+        await Assert.That(() => McpWorkItemsServer.BuildSessionBody(Args("""{"work_item_id":"wi-1","session_id":42}""")))
             .Throws<ArgumentException>().WithMessageContaining("session_id");
     }
 
@@ -368,6 +389,16 @@ public class McpWorkItemsServerTests {
         await Assert.That(url).Contains("session_id=source");
         await Assert.That(url).Contains("claimed_session_id=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
         await Assert.That(url).Contains("status=open");
+    }
+
+    [Test]
+    public async Task Version_2_instructions_name_the_work_loop_tools_and_none_it_retires() {
+        var instructions = McpWorkItemsServer.InstructionsFor(headless: false, workItemsV2: true);
+
+        foreach (var tool in new[] { "create_work_item", "write_part", "list_session_work", "list_work", "get_context", "publish", "leave_work" })
+            await Assert.That(instructions).Contains(tool);
+        foreach (var tool in new[] { "declare_work_item", "detach_work_item", "create_work_item_part", "declare_work_breakdown", "merge_work_item" })
+            await Assert.That(instructions).DoesNotContain(tool);
     }
 
     [Test]
@@ -721,7 +752,7 @@ public class McpWorkItemsServerTests {
         }
     }
 
-    async Task<CapturingHandler> DispatchAsync(string toolName, string argsJson, Func<ValueTask<string?>>? repo = null) {
+    async Task<CapturingHandler> DispatchAsync(string toolName, string argsJson, Func<ValueTask<string?>>? repo = null, HostedAgent? hosted = null) {
         var handler = new CapturingHandler();
         using var client = new HttpClient(handler);
 
@@ -734,7 +765,7 @@ public class McpWorkItemsServerTests {
             }
         };
 
-        await Server().HandleToolCallAsync(JsonValue.Create(1), request, client, "http://x", repo ?? NoRepo);
+        await Server(hosted).HandleToolCallAsync(JsonValue.Create(1), request, client, "http://x", repo ?? NoRepo);
 
         return handler;
     }
@@ -987,6 +1018,79 @@ public class McpWorkItemsServerTests {
         await Assert.That(h.Method).IsEqualTo(HttpMethod.Get);
         await Assert.That(h.Url).IsEqualTo("http://x/api/next-work/dismissals");
         await Assert.That(h.Body).IsNull();
+    }
+
+    [Test]
+    [Arguments("create_work_item", """{"title":"Gift cards","goal":"Pay with a gift card"}""", "POST", "http://x/api/work-items", """{"title":"Gift cards","goal":"Pay with a gift card","repo_hash":"cwdhash"}""")]
+    [Arguments("create_work_item", """{"title":"Gift cards","goal":"Pay with a gift card","project_id":"proj-1"}""", "POST", "http://x/api/work-items", """{"title":"Gift cards","goal":"Pay with a gift card","project_id":"proj-1"}""")]
+    [Arguments("write_part", """{"work_item_id":"wi-1","title":"Address step","waits_on":["p1"]}""", "POST", "http://x/api/work-items/wi-1/parts/write", """{"title":"Address step","waits_on":["p1"]}""")]
+    [Arguments("write_part", """{"work_item_id":"wi-1","part_id":"p2","goal":"Ship it"}""", "POST", "http://x/api/work-items/wi-1/parts/write", """{"part_id":"p2","goal":"Ship it"}""")]
+    [Arguments("list_session_work", """{"session_id":"s1"}""", "GET", "http://x/api/work-items/session/s1/work", null)]
+    [Arguments("list_work", """{"work_item_id":"wi-1"}""", "GET", "http://x/api/work-items/wi-1/work", null)]
+    [Arguments("get_context", """{"work_item_id":"p1","session_id":"s1"}""", "POST", "http://x/api/work-items/p1/context", """{"session_id":"s1"}""")]
+    [Arguments("publish", """{"work_item_id":"p1","session_id":"s1","result":{"links":["acme/web#40"],"unfinished":"Tests"}}""", "POST", "http://x/api/work-items/p1/publish", """{"session_id":"s1","result":{"links":["acme/web#40"],"unfinished":"Tests"}}""")]
+    [Arguments("publish", """{"work_item_id":"p1","session_id":"s1","result":{}}""", "POST", "http://x/api/work-items/p1/publish", """{"session_id":"s1","result":{}}""")]
+    [Arguments("leave_work", """{"work_item_id":"p1","session_id":"s1"}""", "POST", "http://x/api/work-items/p1/detach", """{"session_id":"s1"}""")]
+    public async Task Dispatch_of_a_work_tool_sends_its_route_and_body(string tool, string args, string method, string url, string? body) {
+        var h = await DispatchAsync(tool, args, () => ValueTask.FromResult<string?>("cwdhash"));
+
+        await Assert.That((h.Method?.Method, h.Url, h.Body)).IsEqualTo((method, url, body));
+    }
+
+    /// <summary>The project the launching client picked wins over the repository's, which may be in several.</summary>
+    [Test]
+    public async Task Create_work_item_goes_to_the_project_the_session_was_launched_in() {
+        var h = await DispatchAsync("create_work_item", """{"title":"Gift cards","goal":"Pay with a gift card"}""",
+            () => ValueTask.FromResult<string?>("cwdhash"), HostedAgent.Terminal with { ProjectId = "proj-1" });
+
+        await Assert.That(h.Body).IsEqualTo("""{"title":"Gift cards","goal":"Pay with a gift card","project_id":"proj-1"}""");
+    }
+
+    /// <summary>Outside a known repository there is no project to create in; a key result does not know publishes
+    /// nothing rather than dropping it.</summary>
+    [Test]
+    [Arguments("create_work_item", """{"title":"Gift cards","goal":"Pay with a gift card"}""")]
+    [Arguments("publish", """{"work_item_id":"p1","session_id":"s1","result":{"link":["acme/web#40"]}}""")]
+    public async Task A_work_tool_call_it_cannot_send_never_reaches_the_network(string tool, string args) {
+        var h = await DispatchAsync(tool, args);
+
+        await Assert.That(h.Calls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_refused_work_tool_tells_the_agent_why() {
+        var response = await CallAsync("write_part", """{"work_item_id":"p1","title":"Card number field"}""",
+            System.Net.HttpStatusCode.BadRequest, """{"error":"parent_is_part","message":"A part can't have parts. Create it under the work item instead."}""");
+
+        await Assert.That(response).Contains("\"isError\":true");
+        await Assert.That(response).Contains("A part can't have parts");
+    }
+
+    /// <summary>A version 2 server older than the work tools has no route for them, and its create still asks for a
+    /// project; a coded refusal from a current server is the server's own answer.</summary>
+    [Test]
+    [Arguments("get_context", System.Net.HttpStatusCode.NotFound, "", true)]
+    [Arguments("publish", System.Net.HttpStatusCode.MethodNotAllowed, "", true)]
+    [Arguments("create_work_item", System.Net.HttpStatusCode.BadRequest, """{"error":"project_id_required","message":"project_id is required."}""", true)]
+    [Arguments("get_context", System.Net.HttpStatusCode.NotFound, """{"error":"not_found","message":"Work item not found."}""", false)]
+    [Arguments("create_work_item", System.Net.HttpStatusCode.Conflict, """{"error":"no_single_project","message":"No single project."}""", false)]
+    public async Task A_server_without_the_work_tools_is_named_as_needing_an_update(string tool, System.Net.HttpStatusCode status, string body, bool behind) {
+        var response = await CallAsync(tool, """{"work_item_id":"p1","session_id":"s1","title":"t","goal":"g","result":{}}""", status, body);
+
+        await Assert.That(response.Contains("needs updating")).IsEqualTo(behind);
+        await Assert.That(response).Contains("\"isError\":true");
+    }
+
+    async Task<string> CallAsync(string tool, string args, System.Net.HttpStatusCode status, string body) {
+        var arguments = JsonNode.Parse(args)!.AsObject();
+        var declared  = McpWorkItemsServer.BuildToolsList(workItemsV2: true).Single(t => t.Name == tool).InputSchema.Properties;
+        foreach (var key in arguments.Select(a => a.Key).Where(k => !declared.ContainsKey(k)).ToList()) arguments.Remove(key);
+
+        using var client = new HttpClient(new FixedStatusHandler(status, body));
+
+        return await Server().HandleToolCallAsync(JsonValue.Create(1)!, new JsonObject {
+            ["params"] = new JsonObject { ["name"] = tool, ["arguments"] = arguments }
+        }, client, "http://x", () => ValueTask.FromResult<string?>("cwdhash"));
     }
 
     sealed class FixedStatusHandler(System.Net.HttpStatusCode status, string body) : HttpMessageHandler {

@@ -8,9 +8,6 @@
              AutomationProperties.Name="Work context" AutomationProperties.ControlTypeOverride="Group"
              AutomationProperties.LandmarkType="Complementary">
     <UserControl.Styles>
-        <Style Selector="Button.workItemTip" x:DataType="vm:WorkContextViewModel">
-            <Setter Property="views:StructuredTooltip.Model" Value="{Binding WorkItemTip}" />
-        </Style>
         <Style Selector="Button.issueHeaderTip" x:DataType="vm:WorkContextViewModel">
             <Setter Property="views:StructuredTooltip.Model" Value="{Binding IssueHeaderTip}" />
         </Style>
@@ -21,15 +18,6 @@
         <Style Selector="Button.workLinkTip" x:DataType="vm:WorkContextLinkViewModel">
             <Setter Property="views:StructuredTooltip.Model" Value="{Binding LinkTip}" />
             <Setter Property="ToolTip.ShowOnDisabled" Value="True" />
-        </Style>
-        <!-- The work item's badge sits at the row's end beside its key; an item the server serves
-             without a key yet leads with the badge, so the row does not open on a blank gap. -->
-        <Style Selector="Border#StatePill">
-            <Setter Property="Grid.Column" Value="1" />
-        </Style>
-        <Style Selector="Border#StatePill.keyless">
-            <Setter Property="Grid.Column" Value="0" />
-            <Setter Property="HorizontalAlignment" Value="Left" />
         </Style>
         <!-- Section titles are headings, so a screen reader can step through the pane by them. -->
         <Style Selector="TextBlock.eyebrow">
@@ -95,9 +83,6 @@
         </Style>
         <Style Selector="Button.copyValue:pressed">
             <Setter Property="RenderTransform" Value="scale(1)" />
-        </Style>
-        <Style Selector="TextBlock.settled">
-            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
         </Style>
         <!-- Identity mark, not a status: green is reserved for shipped/connected. Border is a
              Decorator and ignores alignment on a direct child, so the initial lives in a Panel. -->
@@ -264,33 +249,6 @@
                 </StackPanel>
             </Grid>
         </DataTemplate>
-        <!-- Settled is green (outcome). This session's part takes the in-progress ring, not done.
-             One template for the rows and the folded counts alike. -->
-        <DataTemplate x:Key="PartMark" x:DataType="client:WorkContextPartMark">
-            <Panel Width="12" Height="12">
-                <views:AppIcon Kind="Circle" Size="12"
-                               IsVisible="{Binding Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static client:WorkContextPartMark.Unknown}}"
-                               Foreground="{StaticResource KcapBorderBrush}" />
-                <Panel IsVisible="{Binding Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static client:WorkContextPartMark.ThisSession}}">
-                    <views:AppIcon Kind="Circle" Size="12" Foreground="{StaticResource KcapActivityBrush}" />
-                    <Ellipse Width="5" Height="5" Fill="{StaticResource KcapActivityBrush}"
-                             HorizontalAlignment="Center" VerticalAlignment="Center" UseLayoutRounding="False" />
-                </Panel>
-                <Panel IsVisible="{Binding Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static client:WorkContextPartMark.Settled}}">
-                    <views:AppIcon Kind="CircleCheck" Size="12" Foreground="{StaticResource KcapSuccessBrush}" />
-                </Panel>
-            </Panel>
-        </DataTemplate>
-        <DataTemplate x:Key="PartItem" x:DataType="vm:WorkContextPartViewModel">
-            <StackPanel Orientation="Horizontal" Spacing="9" ToolTip.Tip="{Binding MarkTip}">
-                <Panel Width="12" Height="16" VerticalAlignment="Center">
-                    <ContentControl Content="{Binding Mark}" ContentTemplate="{StaticResource PartMark}" VerticalAlignment="Center" />
-                </Panel>
-                <TextBlock Text="{Binding Title}" FontSize="{StaticResource KcapFontSizeBody}" LineHeight="16" TextWrapping="Wrap"
-                           VerticalAlignment="Center" Foreground="{StaticResource KcapTextBrush}"
-                           Classes.settled="{Binding IsSettled}" />
-            </StackPanel>
-        </DataTemplate>
         <DataTemplate x:Key="RunItem" x:DataType="vm:RunRow">
             <!-- Only a subagent whose id is known opens. Any other row is disabled, so it is neither a tab stop nor
                  announced as actionable, but it reads the same; a subagent row says why it does not open. -->
@@ -405,11 +363,6 @@
                     <Ellipse x:Name="StaleDot" Width="6" Height="6" Fill="{StaticResource KcapWarningBrush}"
                              IsVisible="{Binding IsStale}" ToolTip.Tip="Last refresh failed; showing the previous result"
                              VerticalAlignment="Center" Margin="0,0,2,0" />
-                    <Button x:Name="OpenWorkItemButton" Classes="iconButton opens workItemTip" Command="{Binding OpenWorkItemCommand}"
-                            VerticalAlignment="Center" ToolTip.Tip="Open in web" ToolTip.ShowOnDisabled="True"
-                            AutomationProperties.Name="Open work item in web">
-                        <views:AppIcon Kind="ExternalLink" Size="14" Classes="prExternal" />
-                    </Button>
                     <Button x:Name="RefreshButton" Command="{Binding RefreshCommand}" Classes="iconButton"
                             Classes.refreshing="{Binding IsRefreshing}" IsEnabled="{Binding !IsRefreshing}"
                             VerticalAlignment="Center" ToolTip.ShowOnDisabled="True" AutomationProperties.Name="Refresh this work">
@@ -429,8 +382,7 @@
                         </Panel>
                     </Button>
                     <Button x:Name="HideButton" Classes="iconButton" VerticalAlignment="Center" IsVisible="False"
-                            ToolTip.Tip="Hide details" AutomationProperties.Name="Hide details"
-                            Click="OnHideClick">
+                            ToolTip.Tip="Hide details" AutomationProperties.Name="Hide details">
                         <views:AppIcon Kind="PanelRightClose" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
                     </Button>
                 </StackPanel>
@@ -442,110 +394,21 @@
             <!-- Work item summary. -->
             <Border Margin="0">
                 <StackPanel Spacing="0">
-                    <!-- Ready body. -->
-                    <StackPanel IsVisible="{Binding IsReady}" Spacing="22">
-                        <StackPanel Spacing="8">
-                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                <TextBlock x:Name="WorkContextKey" Text="{Binding Key}" FontSize="{StaticResource KcapFontSizeLarge}" FontWeight="SemiBold"
-                                           Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
-                                           IsVisible="{Binding Key, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                <views:StatusBadge x:Name="StatePill" Classes="inflight"
-                                                   Classes.keyless="{Binding Key, Converter={x:Static StringConverters.IsNullOrEmpty}}"
-                                                   Classes.success="{Binding IsShipped}" Classes.neutral="{Binding IsClosed}"
-                                                   Text="{Binding StateLabel}"
-                                                   IsVisible="{Binding StateLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    <StackPanel IsVisible="{Binding IsReady}">
+                        <Button x:Name="WorkItemHeader" Classes="sectionHeader" AutomationProperties.Name="Work item">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                <TextBlock Text="WORK ITEM" Classes="eyebrow" />
+                                <TextBlock x:Name="WorkContextKey" Grid.Column="1" Text="{Binding Key}" Classes="sectionMeta"
+                                           IsVisible="{Binding DisplayTitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                             </Grid>
-                            <TextBlock x:Name="WorkContextTitle" Text="{Binding DisplayTitle}" FontSize="{StaticResource KcapFontSizeLarge}" LineHeight="20"
-                                       Foreground="{StaticResource KcapTextBrush}" TextWrapping="Wrap"
-                                       IsVisible="{Binding DisplayTitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                            <TextBlock x:Name="OverviewText" Text="{Binding Overview}" FontSize="{StaticResource KcapFontSizeBody}" LineHeight="19"
-                                       Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap"
-                                       IsVisible="{Binding Overview, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                            <TextBlock x:Name="PartOfLine" Text="{Binding PartOfTitle, StringFormat='Part of {0}'}" FontSize="{StaticResource KcapFontSizeSmall}"
-                                       Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap"
-                                       IsVisible="{Binding PartOfTitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                        </StackPanel>
-
-                        <StackPanel Spacing="8" IsVisible="{Binding HasTopologyNotes}">
-                            <Border x:Name="BlockedByBlock" Background="{StaticResource KcapWarningDimBrush}" CornerRadius="7" Padding="12,10"
-                                    IsVisible="{Binding HasBlockers}">
-                                <StackPanel Spacing="6">
-                                    <TextBlock Text="BLOCKED BY" Classes="cardEyebrow" Foreground="{StaticResource KcapWarningBrush}" />
-                                    <ItemsControl ItemsSource="{Binding BlockedBy}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="x:String">
-                                                <TextBlock Text="{Binding}" FontSize="{StaticResource KcapFontSizeSmall}" LineHeight="18" TextWrapping="Wrap"
-                                                           Foreground="{StaticResource KcapWarningBrush}" />
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </StackPanel>
-                            </Border>
-                            <TextBlock x:Name="CycleNoteText" Text="{Binding CycleNote}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}"
-                                       TextWrapping="Wrap"
-                                       IsVisible="{Binding CycleNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                        </StackPanel>
-
-                        <StackPanel IsVisible="{Binding HasParts}">
-                            <Button x:Name="PartsToggle" Command="{Binding TogglePartsCommand}" Classes="sectionHeader expandable"
-                                    AutomationProperties.Name="{Binding PartsAccessibleName}">
-                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                                    <TextBlock Text="PARTS" Classes="eyebrow" />
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                        <TextBlock x:Name="PartsHeaderText" Text="{Binding PartsHeader}" Classes="sectionMeta"
-                                                   IsVisible="{Binding PartsExpanded}" />
-                                        <ItemsControl x:Name="PartCounts" ItemsSource="{Binding PartCounts}" VerticalAlignment="Center"
-                                                      IsVisible="{Binding !PartsExpanded}">
-                                            <ItemsControl.ItemsPanel>
-                                                <ItemsPanelTemplate>
-                                                    <StackPanel Orientation="Horizontal" Spacing="10" />
-                                                </ItemsPanelTemplate>
-                                            </ItemsControl.ItemsPanel>
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate x:DataType="vm:WorkContextPartCount">
-                                                    <StackPanel Orientation="Horizontal" Spacing="5" Background="Transparent" ToolTip.Tip="{Binding Label}">
-                                                        <ContentControl Content="{Binding Mark}" ContentTemplate="{StaticResource PartMark}" VerticalAlignment="Center" />
-                                                        <TextBlock Text="{Binding Count}" Classes="sectionMeta" />
-                                                    </StackPanel>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                        <Panel Width="12" Height="12">
-                                            <views:AppIcon Kind="ChevronDown" Size="12" Classes="chevron"
-                                                           IsVisible="{Binding PartsExpanded}" />
-                                            <views:AppIcon Kind="ChevronRight" Size="12" Classes="chevron"
-                                                           IsVisible="{Binding !PartsExpanded}" />
-                                        </Panel>
-                                    </StackPanel>
-                                </Grid>
+                        </Button>
+                        <Border Classes="sectionBody">
+                            <Button x:Name="OpenWorkItemButton" Classes="copyValue" Command="{Binding OpenWorkItemCommand}"
+                                    AutomationProperties.Name="{Binding WorkItemLabel, StringFormat='Open {0}'}">
+                                <TextBlock x:Name="WorkContextTitle" Text="{Binding WorkItemLabel}" FontSize="{StaticResource KcapFontSizeBody}" LineHeight="16"
+                                           FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{StaticResource KcapTextBrush}" />
                             </Button>
-                            <Border Classes="sectionBody" IsVisible="{Binding PartsExpanded}">
-                                <ItemsControl x:Name="PartsList" ItemsSource="{Binding Parts}"
-                                              ItemTemplate="{StaticResource PartItem}">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <StackPanel Spacing="8" />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                </ItemsControl>
-                            </Border>
-                            <Border Classes="sectionBody">
-                                <Border.IsVisible>
-                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                        <Binding Path="!PartsExpanded" />
-                                        <Binding Path="HasThisSessionParts" />
-                                    </MultiBinding>
-                                </Border.IsVisible>
-                                <ItemsControl x:Name="ThisSessionPartsList" ItemsSource="{Binding ThisSessionParts}"
-                                              ItemTemplate="{StaticResource PartItem}">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate>
-                                            <StackPanel Spacing="8" />
-                                        </ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                </ItemsControl>
-                            </Border>
-                        </StackPanel>
+                        </Border>
                     </StackPanel>
 
                     <!-- Every other phase: the note and, where it applies, one action. -->
@@ -554,6 +417,23 @@
                                      Foreground="{StaticResource KcapActivityBrush}" AutomationProperties.Name="Loading work context" />
                         <TextBlock x:Name="PhaseNoteText" Text="{Binding PhaseNote}" FontSize="{StaticResource KcapFontSizeBody}" LineHeight="19"
                                    Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap" />
+                        <Border x:Name="SuggestionCard" Background="{StaticResource KcapInfoDimBrush}" CornerRadius="7" Padding="12,10"
+                                IsVisible="{Binding HasSuggestion}">
+                            <StackPanel Spacing="6">
+                                <TextBlock Text="SUGGESTED WORK ITEM" Classes="cardEyebrow" Foreground="{StaticResource KcapInfoBrush}" />
+                                <TextBlock x:Name="SuggestionTitleText" Text="{Binding SuggestionTitle}" FontSize="13" FontWeight="SemiBold"
+                                           TextWrapping="Wrap" Foreground="{StaticResource KcapTextBrush}" />
+                                <TextBlock Text="{Binding SuggestionReason}" FontSize="12" LineHeight="18" TextWrapping="Wrap"
+                                           Foreground="{StaticResource KcapMutedBrush}"
+                                           IsVisible="{Binding SuggestionReason, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,4,0,0">
+                                    <Button x:Name="AcceptSuggestionButton" Classes="kcapChip" Content="Add to work item"
+                                            Command="{Binding AcceptSuggestionCommand}" />
+                                    <Button x:Name="DismissSuggestionButton" Classes="kcapChip" Content="Dismiss"
+                                            Command="{Binding DismissSuggestionCommand}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
                         <Button x:Name="SignInButton" Classes="kcapPrimary" Content="Sign in" Command="{Binding SignInCommand}" IsVisible="{Binding ShowsSignIn}"
                                 FontWeight="SemiBold" Padding="13,5" HorizontalAlignment="Left" />
                         <Button x:Name="RetryButton" Classes="kcapPrimary" Content="Retry details" Command="{Binding RefreshCommand}"
@@ -571,10 +451,7 @@
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <TextBlock x:Name="WhoCountText" Text="{Binding WhoCountText}" Classes="sectionMeta"
                                        IsVisible="{Binding WhoCountText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                            <Panel Width="12" Height="12">
-                                <views:AppIcon Kind="ChevronDown" Size="12" Classes="chevron" IsVisible="{Binding PeopleExpanded}" />
-                                <views:AppIcon Kind="ChevronRight" Size="12" Classes="chevron" IsVisible="{Binding !PeopleExpanded}" />
-                            </Panel>
+                            <views:FoldChevron Size="12" Classes="chevron" IsOpen="{Binding PeopleExpanded}" />
                         </StackPanel>
                     </Grid>
                 </Button>
@@ -690,10 +567,7 @@
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <TextBlock x:Name="IssueKey" Text="{Binding IssueSectionMeta}" Classes="sectionMeta"
                                        IsVisible="{Binding IssueSectionMeta, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                            <Panel Width="12" Height="12" IsVisible="{Binding IssuesOverflows}">
-                                <views:AppIcon Kind="ChevronDown" Size="12" Classes="chevron" IsVisible="{Binding IssuesExpanded}" />
-                                <views:AppIcon Kind="ChevronRight" Size="12" Classes="chevron" IsVisible="{Binding !IssuesExpanded}" />
-                            </Panel>
+                            <views:FoldChevron IsVisible="{Binding IssuesOverflows}" Size="12" Classes="chevron" IsOpen="{Binding IssuesExpanded}" />
                         </StackPanel>
                     </Grid>
                 </Button>
@@ -750,10 +624,7 @@
                         <TextBlock Text="PAGES" Classes="eyebrow" />
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <TextBlock x:Name="PagesCount" Text="{Binding Artefacts.PagesMeta}" Classes="sectionMeta" />
-                            <Panel Width="12" Height="12" IsVisible="{Binding Artefacts.PagesOverflow}">
-                                <views:AppIcon Kind="ChevronDown" Size="12" Classes="chevron" IsVisible="{Binding Artefacts.PagesExpanded}" />
-                                <views:AppIcon Kind="ChevronRight" Size="12" Classes="chevron" IsVisible="{Binding !Artefacts.PagesExpanded}" />
-                            </Panel>
+                            <views:FoldChevron IsVisible="{Binding Artefacts.PagesOverflow}" Size="12" Classes="chevron" IsOpen="{Binding Artefacts.PagesExpanded}" />
                         </StackPanel>
                     </Grid>
                 </Button>
@@ -771,7 +642,7 @@
                                         CommandParameter="{Binding}" ToolTip.Tip="{Binding Url}" AutomationProperties.Name="{Binding Title}"
                                         HorizontalAlignment="Stretch">
                                     <Button.ContextFlyout>
-                                        <Flyout FlyoutPresenterClasses="kcapPanel" Opening="OnPageMenuOpening">
+                                        <Flyout FlyoutPresenterClasses="kcapPanel sidePaneFlyout" Opening="OnPageMenuOpening">
                                             <StackPanel Spacing="2" Margin="6" MinWidth="160">
                                                 <Button x:Name="PageCopyLink" Classes="kcapGhost" Click="OnPageCopyLinkClick" Content="Copy link"
                                                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" FontSize="{StaticResource KcapFontSizeBody}" />
@@ -840,10 +711,7 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <Panel Width="12" Height="12">
-                                <views:AppIcon Kind="ChevronDown" Size="12" Classes="chevron" IsVisible="{Binding Plan.IsExpanded}" />
-                                <views:AppIcon Kind="ChevronRight" Size="12" Classes="chevron" IsVisible="{Binding !Plan.IsExpanded}" />
-                            </Panel>
+                            <views:FoldChevron Size="12" Classes="chevron" IsOpen="{Binding Plan.IsExpanded}" />
                         </StackPanel>
                     </Grid>
                 </Button>
@@ -920,10 +788,7 @@
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
-                            <Panel Width="12" Height="12">
-                                <views:AppIcon Kind="ChevronDown" Size="12" Classes="chevron" IsVisible="{Binding SubagentsExpanded}" />
-                                <views:AppIcon Kind="ChevronRight" Size="12" Classes="chevron" IsVisible="{Binding !SubagentsExpanded}" />
-                            </Panel>
+                            <views:FoldChevron Size="12" Classes="chevron" IsOpen="{Binding SubagentsExpanded}" />
                         </StackPanel>
                     </Grid>
                 </Button>
@@ -988,37 +853,36 @@
                             AutomationProperties.Name="{Binding UsageToggleName}">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                             <TextBlock Text="USAGE" Classes="eyebrow" />
-                            <Panel Grid.Column="1" Width="12" Height="12" VerticalAlignment="Center">
-                                <views:AppIcon Kind="ChevronDown" Size="12" Classes="chevron" IsVisible="{Binding UsageExpanded}" />
-                                <views:AppIcon Kind="ChevronRight" Size="12" Classes="chevron" IsVisible="{Binding !UsageExpanded}" />
-                            </Panel>
+                            <views:FoldChevron Grid.Column="1" VerticalAlignment="Center" Size="12" Classes="chevron" IsOpen="{Binding UsageExpanded}" />
                         </Grid>
                     </Button>
-                    <Border Classes="sectionBody" IsVisible="{Binding UsageExpanded}">
-                        <Grid x:Name="SessionUsage" ColumnDefinitions="128,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8">
-                            <TextBlock Grid.Row="0" Grid.Column="0" Text="TOKENS" Classes="factLabel" />
-                            <SelectableTextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Tokens}" Classes="factValue" />
-                            <TextBlock Grid.Row="1" Grid.Column="0" Text="COST" Classes="factLabel" />
-                            <SelectableTextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Cost}" Classes="factValue"
-                                                 ToolTip.Tip="Estimated from list prices" />
-                            <TextBlock Grid.Row="2" Grid.Column="0" Text="CONTEXT" Classes="factLabel"
-                                       IsVisible="{Binding ShowsCurrentContext}" />
-                            <Grid Grid.Row="2" Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="6"
-                                  IsVisible="{Binding ShowsCurrentContext}">
-                                <SelectableTextBlock Text="{Binding CurrentContextUse}" Classes="factValue"
-                                                     Classes.warning="{Binding CurrentContextWarns}" />
-                                <Button Grid.Column="1" Classes="kcapGhost kcapIcon" Padding="5" MinHeight="0"
-                                        Command="{Binding CompactCommand}" IsVisible="{Binding ShowsCompact}"
-                                        ToolTip.Tip="Compact context" AutomationProperties.Name="Compact context">
-                                    <views:AppIcon Kind="{x:Static views:ToolCategoryIcons.CompactIcon}" Size="12"
-                                                   Foreground="{StaticResource KcapWarningBrush}" />
-                                </Button>
+                    <views:FoldPanel IsOpen="{Binding UsageExpanded}">
+                        <Border Classes="sectionBody">
+                            <Grid x:Name="SessionUsage" ColumnDefinitions="128,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="8">
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="TOKENS" Classes="factLabel" />
+                                <SelectableTextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Tokens}" Classes="factValue" />
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="COST" Classes="factLabel" />
+                                <SelectableTextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Cost}" Classes="factValue"
+                                                     ToolTip.Tip="Estimated from list prices" />
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="CONTEXT" Classes="factLabel"
+                                           IsVisible="{Binding ShowsCurrentContext}" />
+                                <Grid Grid.Row="2" Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="6"
+                                      IsVisible="{Binding ShowsCurrentContext}">
+                                    <SelectableTextBlock Text="{Binding CurrentContextUse}" Classes="factValue"
+                                                         Classes.warning="{Binding CurrentContextWarns}" />
+                                    <Button Grid.Column="1" Classes="kcapGhost kcapIcon" Padding="5" MinHeight="0"
+                                            Command="{Binding CompactCommand}" IsVisible="{Binding ShowsCompact}"
+                                            ToolTip.Tip="Compact context" AutomationProperties.Name="Compact context">
+                                        <views:AppIcon Kind="{x:Static views:ToolCategoryIcons.CompactIcon}" Size="12"
+                                                       Foreground="{StaticResource KcapWarningBrush}" />
+                                    </Button>
+                                </Grid>
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="PEAK CONTEXT" Classes="factLabel" />
+                                <SelectableTextBlock Grid.Row="3" Grid.Column="1" Text="{Binding ContextUse}" Classes="factValue"
+                                                     ToolTip.Tip="Highest use this session. Compaction does not lower it" />
                             </Grid>
-                            <TextBlock Grid.Row="3" Grid.Column="0" Text="PEAK CONTEXT" Classes="factLabel" />
-                            <SelectableTextBlock Grid.Row="3" Grid.Column="1" Text="{Binding ContextUse}" Classes="factValue"
-                                                 ToolTip.Tip="Highest use this session. Compaction does not lower it" />
-                        </Grid>
-                    </Border>
+                        </Border>
+                    </views:FoldPanel>
                 </StackPanel>
 
                 <StackPanel x:Name="CheckoutSection" Margin="0,18,0,0">
@@ -1026,50 +890,49 @@
                             AutomationProperties.Name="{Binding CheckoutToggleName}">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                             <TextBlock Text="CHECKOUT" Classes="eyebrow" />
-                            <Panel Grid.Column="1" Width="12" Height="12" VerticalAlignment="Center">
-                                <views:AppIcon Kind="ChevronDown" Size="12" Classes="chevron" IsVisible="{Binding CheckoutExpanded}" />
-                                <views:AppIcon Kind="ChevronRight" Size="12" Classes="chevron" IsVisible="{Binding !CheckoutExpanded}" />
-                            </Panel>
+                            <views:FoldChevron Grid.Column="1" VerticalAlignment="Center" Size="12" Classes="chevron" IsOpen="{Binding CheckoutExpanded}" />
                         </Grid>
                     </Button>
-                    <Border Classes="sectionBody" IsVisible="{Binding CheckoutExpanded}">
-                        <Grid x:Name="CheckoutFacts" ColumnDefinitions="128,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="8">
-                            <TextBlock Grid.Row="0" Grid.Column="0" Text="REPOSITORY" Classes="factLabel" />
-                            <Panel Grid.Row="0" Grid.Column="1">
-                                <Button x:Name="RepositoryButton" Classes="copyValue" Click="OnCopyTextClick" Tag="{Binding RepositoryPath}"
-                                        IsVisible="{Binding CanCopyRepository}"
-                                        AutomationProperties.Name="Copy repository path"
-                                        ToolTip.Tip="{Binding RepositoryPath}">
-                                    <TextBlock Text="{Binding Repository}" Classes="factValue" TextWrapping="Wrap" />
-                                </Button>
-                                <SelectableTextBlock Text="{Binding Repository}" Classes="factValue"
-                                                     IsVisible="{Binding !CanCopyRepository}" />
-                            </Panel>
-                            <TextBlock Grid.Row="1" Grid.Column="0" Text="WORKTREE" Classes="factLabel" />
-                            <!-- The label is the worktree's leaf name; a click copies its full path. -->
-                            <Panel Grid.Row="1" Grid.Column="1">
-                                <Button x:Name="WorktreeButton" Classes="copyValue" Click="OnCopyTextClick" Tag="{Binding WorktreePath}"
-                                        IsVisible="{Binding CanCopyWorktree}"
-                                        AutomationProperties.Name="Copy worktree path"
-                                        ToolTip.Tip="{Binding WorktreePath}">
-                                    <TextBlock Text="{Binding Worktree}" Classes="factValue" TextWrapping="Wrap" />
-                                </Button>
-                                <SelectableTextBlock Text="{Binding Worktree}" Classes="factValue"
-                                                     IsVisible="{Binding !CanCopyWorktree}" />
-                            </Panel>
-                            <TextBlock Grid.Row="2" Grid.Column="0" Text="BRANCH" Classes="factLabel" />
-                            <Panel Grid.Row="2" Grid.Column="1">
-                                <Button x:Name="BranchButton" Classes="copyValue" Click="OnCopyTextClick" Tag="{Binding Branch}"
-                                        IsVisible="{Binding CanCopyBranch}"
-                                        AutomationProperties.Name="Copy branch name"
-                                        ToolTip.Tip="{Binding Branch, StringFormat='Copy branch {0}'}">
-                                    <TextBlock Text="{Binding Branch}" Classes="factValue" TextWrapping="Wrap" />
-                                </Button>
-                                <SelectableTextBlock Text="{Binding Branch}" Classes="factValue"
-                                                     IsVisible="{Binding !CanCopyBranch}" />
-                            </Panel>
-                        </Grid>
-                    </Border>
+                    <views:FoldPanel IsOpen="{Binding CheckoutExpanded}">
+                        <Border Classes="sectionBody">
+                            <Grid x:Name="CheckoutFacts" ColumnDefinitions="128,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="8">
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="REPOSITORY" Classes="factLabel" />
+                                <Panel Grid.Row="0" Grid.Column="1">
+                                    <Button x:Name="RepositoryButton" Classes="copyValue" Click="OnCopyTextClick" Tag="{Binding RepositoryPath}"
+                                            IsVisible="{Binding CanCopyRepository}"
+                                            AutomationProperties.Name="Copy repository path"
+                                            ToolTip.Tip="{Binding RepositoryPath}">
+                                        <TextBlock Text="{Binding Repository}" Classes="factValue" TextWrapping="Wrap" />
+                                    </Button>
+                                    <SelectableTextBlock Text="{Binding Repository}" Classes="factValue"
+                                                         IsVisible="{Binding !CanCopyRepository}" />
+                                </Panel>
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="WORKTREE" Classes="factLabel" />
+                                <!-- The label is the worktree's leaf name; a click copies its full path. -->
+                                <Panel Grid.Row="1" Grid.Column="1">
+                                    <Button x:Name="WorktreeButton" Classes="copyValue" Click="OnCopyTextClick" Tag="{Binding WorktreePath}"
+                                            IsVisible="{Binding CanCopyWorktree}"
+                                            AutomationProperties.Name="Copy worktree path"
+                                            ToolTip.Tip="{Binding WorktreePath}">
+                                        <TextBlock Text="{Binding Worktree}" Classes="factValue" TextWrapping="Wrap" />
+                                    </Button>
+                                    <SelectableTextBlock Text="{Binding Worktree}" Classes="factValue"
+                                                         IsVisible="{Binding !CanCopyWorktree}" />
+                                </Panel>
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="BRANCH" Classes="factLabel" />
+                                <Panel Grid.Row="2" Grid.Column="1">
+                                    <Button x:Name="BranchButton" Classes="copyValue" Click="OnCopyTextClick" Tag="{Binding Branch}"
+                                            IsVisible="{Binding CanCopyBranch}"
+                                            AutomationProperties.Name="Copy branch name"
+                                            ToolTip.Tip="{Binding Branch, StringFormat='Copy branch {0}'}">
+                                        <TextBlock Text="{Binding Branch}" Classes="factValue" TextWrapping="Wrap" />
+                                    </Button>
+                                    <SelectableTextBlock Text="{Binding Branch}" Classes="factValue"
+                                                         IsVisible="{Binding !CanCopyBranch}" />
+                                </Panel>
+                            </Grid>
+                        </Border>
+                    </views:FoldPanel>
                 </StackPanel>
 
                 <StackPanel x:Name="SessionSection" Margin="0,18,0,0">
@@ -1077,37 +940,36 @@
                             AutomationProperties.Name="{Binding SessionToggleName}">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                             <TextBlock Text="SESSION" Classes="eyebrow" />
-                            <Panel Grid.Column="1" Width="12" Height="12" VerticalAlignment="Center">
-                                <views:AppIcon Kind="ChevronDown" Size="12" Classes="chevron" IsVisible="{Binding SessionExpanded}" />
-                                <views:AppIcon Kind="ChevronRight" Size="12" Classes="chevron" IsVisible="{Binding !SessionExpanded}" />
-                            </Panel>
+                            <views:FoldChevron Grid.Column="1" VerticalAlignment="Center" Size="12" Classes="chevron" IsOpen="{Binding SessionExpanded}" />
                         </Grid>
                     </Button>
-                    <Border Classes="sectionBody" IsVisible="{Binding SessionExpanded}">
-                        <Grid x:Name="SessionFacts" ColumnDefinitions="128,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="8">
-                            <TextBlock Grid.Row="0" Grid.Column="0" Text="ID" Classes="factLabel" />
-                            <Panel Grid.Row="0" Grid.Column="1">
-                                <Button x:Name="SessionIdButton" Classes="copyValue" Click="OnSessionIdClick"
-                                        IsVisible="{Binding CanCopySessionId}"
-                                        AutomationProperties.Name="Copy session ID"
-                                        ToolTip.Tip="{Binding SessionIdText}">
-                                    <TextBlock Text="{Binding SessionIdDisplay}" Classes="factValue" />
-                                </Button>
-                                <SelectableTextBlock Text="{Binding SessionIdText}" Classes="factValue"
-                                                     IsVisible="{Binding !CanCopySessionId}" />
-                            </Panel>
-                            <TextBlock Grid.Row="1" Grid.Column="0" Text="HARNESS" Classes="factLabel" />
-                            <SelectableTextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Harness}" Classes="factValue" />
-                            <TextBlock Grid.Row="2" Grid.Column="0" Text="CREATED" Classes="factLabel" />
-                            <SelectableTextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Created}" Classes="factValue" />
-                            <TextBlock Grid.Row="3" Grid.Column="0" Text="UPDATED" Classes="factLabel" />
-                            <SelectableTextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Updated}" Classes="factValue" />
-                            <TextBlock Grid.Row="4" Grid.Column="0" Text="SESSION SHARING" Classes="factLabel" />
-                            <SelectableTextBlock Grid.Row="4" Grid.Column="1" Text="{Binding SessionSharing}" Classes="factValue" />
-                            <TextBlock Grid.Row="5" Grid.Column="0" Text="AGENT SHARING" Classes="factLabel" />
-                            <SelectableTextBlock Grid.Row="5" Grid.Column="1" Text="{Binding AgentSharing}" Classes="factValue" />
-                        </Grid>
-                    </Border>
+                    <views:FoldPanel IsOpen="{Binding SessionExpanded}">
+                        <Border Classes="sectionBody">
+                            <Grid x:Name="SessionFacts" ColumnDefinitions="128,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" RowSpacing="8">
+                                <TextBlock Grid.Row="0" Grid.Column="0" Text="ID" Classes="factLabel" />
+                                <Panel Grid.Row="0" Grid.Column="1">
+                                    <Button x:Name="SessionIdButton" Classes="copyValue" Click="OnSessionIdClick"
+                                            IsVisible="{Binding CanCopySessionId}"
+                                            AutomationProperties.Name="Copy session ID"
+                                            ToolTip.Tip="{Binding SessionIdText}">
+                                        <TextBlock Text="{Binding SessionIdDisplay}" Classes="factValue" />
+                                    </Button>
+                                    <SelectableTextBlock Text="{Binding SessionIdText}" Classes="factValue"
+                                                         IsVisible="{Binding !CanCopySessionId}" />
+                                </Panel>
+                                <TextBlock Grid.Row="1" Grid.Column="0" Text="HARNESS" Classes="factLabel" />
+                                <SelectableTextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Harness}" Classes="factValue" />
+                                <TextBlock Grid.Row="2" Grid.Column="0" Text="CREATED" Classes="factLabel" />
+                                <SelectableTextBlock Grid.Row="2" Grid.Column="1" Text="{Binding Created}" Classes="factValue" />
+                                <TextBlock Grid.Row="3" Grid.Column="0" Text="UPDATED" Classes="factLabel" />
+                                <SelectableTextBlock Grid.Row="3" Grid.Column="1" Text="{Binding Updated}" Classes="factValue" />
+                                <TextBlock Grid.Row="4" Grid.Column="0" Text="SESSION SHARING" Classes="factLabel" />
+                                <SelectableTextBlock Grid.Row="4" Grid.Column="1" Text="{Binding SessionSharing}" Classes="factValue" />
+                                <TextBlock Grid.Row="5" Grid.Column="0" Text="AGENT SHARING" Classes="factLabel" />
+                                <SelectableTextBlock Grid.Row="5" Grid.Column="1" Text="{Binding AgentSharing}" Classes="factValue" />
+                            </Grid>
+                        </Border>
+                    </views:FoldPanel>
                 </StackPanel>
 
                 <!-- Topics and bookmarks in chat order, each bookmark under the topic it was taken from. -->
@@ -1116,56 +978,55 @@
                             AutomationProperties.Name="{Binding OutlineToggleName}">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                             <TextBlock Text="TOPICS &amp; BOOKMARKS" Classes="eyebrow" />
-                            <Panel Grid.Column="1" Width="12" Height="12" VerticalAlignment="Center">
-                                <views:AppIcon Kind="ChevronDown" Size="12" Classes="chevron" IsVisible="{Binding OutlineExpanded}" />
-                                <views:AppIcon Kind="ChevronRight" Size="12" Classes="chevron" IsVisible="{Binding !OutlineExpanded}" />
-                            </Panel>
+                            <views:FoldChevron Grid.Column="1" VerticalAlignment="Center" Size="12" Classes="chevron" IsOpen="{Binding OutlineExpanded}" />
                         </Grid>
                     </Button>
-                    <Border Classes="sectionBody" IsVisible="{Binding OutlineExpanded}">
-                        <ItemsControl x:Name="OutlineList" ItemsSource="{Binding Bookmarks.Sections, FallbackValue={x:Null}}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="vm:ChatBookmarkGroup">
-                                    <StackPanel>
-                                        <Grid Classes="markRow" ColumnDefinitions="*,Auto" Margin="-6,0,0,0"
-                                              IsVisible="{Binding Topic, Converter={x:Static ObjectConverters.IsNotNull}}">
-                                            <Grid.ContextFlyout>
-                                                <Flyout FlyoutPresenterClasses="kcapPanel sidePaneFlyout" Opening="OnTopicMenuOpening">
-                                                    <StackPanel Spacing="2" Margin="6" MinWidth="160">
-                                                        <Button Classes="kcapGhost topicAsk" Click="OnTopicLooseEndsClick"
-                                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" FontSize="{StaticResource KcapFontSizeBody}" />
-                                                    </StackPanel>
-                                                </Flyout>
-                                            </Grid.ContextFlyout>
-                                            <Button Classes="kcapGhost topicLink" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                                    Padding="6,4"
-                                                    Command="{Binding $parent[views:WorkContextView].((vm:WorkContextViewModel)DataContext).Topics.RevealCommand, FallbackValue={x:Null}}"
-                                                    CommandParameter="{Binding Topic}"
-                                                    AutomationProperties.Name="{Binding Topic.Label, StringFormat='Go to topic {0}', FallbackValue={x:Null}}">
-                                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
-                                                    <views:AppIcon Kind="Signpost" Size="12" VerticalAlignment="Center"
-                                                                   Foreground="{StaticResource KcapTopicBrush}" />
-                                                    <TextBlock Grid.Column="1" Classes="topicName" Classes.current="{Binding Topic.IsCurrent, FallbackValue=False}"
-                                                               Text="{Binding Topic.Label, FallbackValue={x:Null}}" TextTrimming="CharacterEllipsis"
-                                                               VerticalAlignment="Center" Foreground="{StaticResource KcapTextBrush}" />
-                                                    <TextBlock Grid.Column="2" Text="{Binding Topic.Summary, FallbackValue={x:Null}}" FontSize="{StaticResource KcapFontSizeSmall}" VerticalAlignment="Center"
-                                                               IsVisible="{Binding !Topic.IsExpanded, FallbackValue=False}" Foreground="{StaticResource KcapMutedBrush}" />
-                                                </Grid>
-                                            </Button>
-                                            <Button Grid.Column="1" Classes="kcapGhost markRemove"
-                                                    Command="{Binding $parent[views:WorkContextView].((vm:WorkContextViewModel)DataContext).Topics.RemoveCommand, FallbackValue={x:Null}}"
-                                                    CommandParameter="{Binding Topic}"
-                                                    AutomationProperties.Name="{Binding Topic.Label, StringFormat='Remove topic {0}', FallbackValue={x:Null}}">
-                                                <views:AppIcon Kind="X" Size="12" />
-                                            </Button>
-                                        </Grid>
-                                        <ItemsControl ItemsSource="{Binding Bookmarks}" ItemTemplate="{StaticResource BookmarkRow}"
-                                                      Classes.inTopic="{Binding Topic, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                                    </StackPanel>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </Border>
+                    <views:FoldPanel IsOpen="{Binding OutlineExpanded}">
+                        <Border Classes="sectionBody">
+                            <ItemsControl x:Name="OutlineList" ItemsSource="{Binding Bookmarks.Sections, FallbackValue={x:Null}}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ChatBookmarkGroup">
+                                        <StackPanel>
+                                            <Grid Classes="markRow" ColumnDefinitions="*,Auto" Margin="-6,0,0,0"
+                                                  IsVisible="{Binding Topic, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                                <Grid.ContextFlyout>
+                                                    <Flyout FlyoutPresenterClasses="kcapPanel sidePaneFlyout" Opening="OnTopicMenuOpening">
+                                                        <StackPanel Spacing="2" Margin="6" MinWidth="160">
+                                                            <Button Classes="kcapGhost topicAsk" Click="OnTopicLooseEndsClick"
+                                                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" FontSize="{StaticResource KcapFontSizeBody}" />
+                                                        </StackPanel>
+                                                    </Flyout>
+                                                </Grid.ContextFlyout>
+                                                <Button Classes="kcapGhost topicLink" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                                        Padding="6,4"
+                                                        Command="{Binding $parent[views:WorkContextView].((vm:WorkContextViewModel)DataContext).Topics.RevealCommand, FallbackValue={x:Null}}"
+                                                        CommandParameter="{Binding Topic}"
+                                                        AutomationProperties.Name="{Binding Topic.Label, StringFormat='Go to topic {0}', FallbackValue={x:Null}}">
+                                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                                        <views:AppIcon Kind="Signpost" Size="12" VerticalAlignment="Center"
+                                                                       Foreground="{StaticResource KcapTopicBrush}" />
+                                                        <TextBlock Grid.Column="1" Classes="topicName" Classes.current="{Binding Topic.IsCurrent, FallbackValue=False}"
+                                                                   Text="{Binding Topic.Label, FallbackValue={x:Null}}" TextTrimming="CharacterEllipsis"
+                                                                   VerticalAlignment="Center" Foreground="{StaticResource KcapTextBrush}" />
+                                                        <TextBlock Grid.Column="2" Text="{Binding Topic.Summary, FallbackValue={x:Null}}" FontSize="{StaticResource KcapFontSizeSmall}" VerticalAlignment="Center"
+                                                                   IsVisible="{Binding !Topic.IsExpanded, FallbackValue=False}" Foreground="{StaticResource KcapMutedBrush}" />
+                                                    </Grid>
+                                                </Button>
+                                                <Button Grid.Column="1" Classes="kcapGhost markRemove"
+                                                        Command="{Binding $parent[views:WorkContextView].((vm:WorkContextViewModel)DataContext).Topics.RemoveCommand, FallbackValue={x:Null}}"
+                                                        CommandParameter="{Binding Topic}"
+                                                        AutomationProperties.Name="{Binding Topic.Label, StringFormat='Remove topic {0}', FallbackValue={x:Null}}">
+                                                    <views:AppIcon Kind="X" Size="12" />
+                                                </Button>
+                                            </Grid>
+                                            <ItemsControl ItemsSource="{Binding Bookmarks}" ItemTemplate="{StaticResource BookmarkRow}"
+                                                          Classes.inTopic="{Binding Topic, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Border>
+                    </views:FoldPanel>
                 </StackPanel>
             </StackPanel>
                 </StackPanel>

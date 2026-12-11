@@ -39,6 +39,9 @@ public sealed record HostedAgent(string? AgentId, bool IsRendered, DaemonBridge 
     /// post to the agent, and inside an ACP child the daemon already records the session itself.</summary>
     public const string DaemonAgentIdVar = "KCAP_DAEMON_AGENT_ID";
 
+    /// <summary>The project picked in the client that launched the agent, where a work item the agent creates goes.</summary>
+    public const string ProjectIdVar = "KCAP_PROJECT_ID";
+
     /// <summary>The value <see cref="RenderedVar"/> carries when the web app renders the session.</summary>
     public const string Rendered = "1";
 
@@ -53,6 +56,9 @@ public sealed record HostedAgent(string? AgentId, bool IsRendered, DaemonBridge 
     /// under a later one, so an end from this process is not the resumed run's end.</summary>
     public string? DaemonEpoch { get; init; }
 
+    /// <summary>What <see cref="ProjectIdVar"/> said.</summary>
+    public string? ProjectId { get; init; }
+
     public bool IsHosted => AgentId is not null || Kind != HostedSessionKind.None;
 
     /// <summary>
@@ -66,7 +72,8 @@ public sealed record HostedAgent(string? AgentId, bool IsRendered, DaemonBridge 
             Environment.GetEnvironmentVariable(RenderedVar) is Rendered,
             DaemonBridge.Parse(Environment.GetEnvironmentVariable(BridgeUrlVar))) {
             Kind        = HostedSessionKinds.Parse(Environment.GetEnvironmentVariable(SessionKindVar)),
-            DaemonEpoch = Environment.GetEnvironmentVariable(DaemonEpochVar) is { Length: > 0 } epoch ? epoch : null
+            DaemonEpoch = Environment.GetEnvironmentVariable(DaemonEpochVar) is { Length: > 0 } epoch ? epoch : null,
+            ProjectId   = Environment.GetEnvironmentVariable(ProjectIdVar) is { Length: > 0 } project ? project : null
         };
 
     /// <summary>The markers a daemon launch puts into the agent's environment. The role is written

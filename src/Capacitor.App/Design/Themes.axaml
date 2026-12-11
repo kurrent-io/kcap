@@ -67,6 +67,8 @@
         <Color x:Key="KcapControlPressedBrush">#E0DAE9</Color>
         <Color x:Key="KcapSelectionBrush">#E4E0EB</Color>
         <Color x:Key="KcapFindCurrentBrush">#E5EDFC</Color>
+        <Color x:Key="KcapRowHoverBrush">#0F171320</Color>
+        <Color x:Key="KcapRowActiveBrush">#1A171320</Color>
         <Color x:Key="KcapTextSelectionBrush">#BFD1F2</Color>
         <!-- Washed over the text it selects at KcapTranscriptSelectionOpacity, so it is saturated to show through. -->
         <Color x:Key="KcapTranscriptSelectionBrush">#315AA3</Color>
@@ -158,6 +160,8 @@
         <Color x:Key="KcapControlPressedBrush">#2B2E35</Color>
         <Color x:Key="KcapSelectionBrush">#373940</Color>
         <Color x:Key="KcapFindCurrentBrush">#304151</Color>
+        <Color x:Key="KcapRowHoverBrush">#1A868A99</Color>
+        <Color x:Key="KcapRowActiveBrush">#24FFFFFF</Color>
         <Color x:Key="KcapTextSelectionBrush">#314D71</Color>
         <Color x:Key="KcapTranscriptSelectionBrush">#97C3F2</Color>
         <Color x:Key="KcapNavigatorTrackBrush">#33353C</Color>
