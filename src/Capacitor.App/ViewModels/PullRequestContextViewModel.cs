@@ -493,7 +493,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     void RememberRetry<T>(PullRequestRead<T> read) where T : class {
         var retry = read.RetryAt;
         if (_retryAt is null || _retryAt <= _time.GetUtcNow().UtcDateTime || retry > _retryAt) _retryAt = retry;
-        if (retry is { } until && read.Reason is "rate_limited" or "budget_exhausted" && read.Subject is { } subject) {
+        if (retry is { } until && read is { Reason: "rate_limited" or "budget_exhausted", Subject: { } subject }) {
             foreach (var expired in _rateLimits.Where(pair => pair.Value <= _time.GetUtcNow().UtcDateTime).Select(pair => pair.Key).ToArray()) _rateLimits.Remove(expired);
             var key = RateLimitKey(subject);
             if (!_rateLimits.TryGetValue(key, out var previous) || until > previous) _rateLimits[key] = until;

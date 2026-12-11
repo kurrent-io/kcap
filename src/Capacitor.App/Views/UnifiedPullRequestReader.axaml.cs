@@ -156,7 +156,7 @@ public sealed partial class UnifiedPullRequestReader : UserControl {
     }
 
     void OnRequestBringIntoView(object? sender, RequestBringIntoViewEventArgs e) {
-        if (_suppressFocusScroll || _positioning || !CanTrack || e.TargetObject is not Visual target) return;
+        if (_suppressFocusScroll || _positioning || !CanTrack || e.TargetObject is not { } target) return;
         _positioning = true;
         try {
             PageScroll.UpdateLayout();

@@ -27,7 +27,7 @@ public sealed class UnifiedPullRequestItem : ReactiveObject {
         _ => "Show replies",
     };
     public bool HasStatus => Row.Status is not null;
-    public bool EmphasizeTitle => !Row.IsReviewer && !Row.IsCheck;
+    public bool EmphasizeTitle => Row is { IsReviewer: false, IsCheck: false };
     public bool ShowDetail => Row.Detail.Length > 0 && !Row.IsReviewer;
     public string RepliesAccessibleName => $"{RepliesLabel} for {Row.Title}";
 

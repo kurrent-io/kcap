@@ -47,7 +47,7 @@ public sealed class UnifiedPullRequestPage : ReactiveObject {
     public PullRequestStatus ThreadStatus => Context.UnifiedThreadsStatus;
     public PullRequestStatus ConversationStatus => Context.UnifiedConversationStatus;
     public bool HasConversationJump => ShowContent && ConversationStatus.Text.Length > 0;
-    public bool HasFreshness => !Context.ShowsRefreshing && Context.OverviewFreshnessLabel.Length > 0;
+    public bool HasFreshness => Context is { ShowsRefreshing: false, OverviewFreshnessLabel.Length: > 0 };
     public bool HasNoticeActions => Context.ShowsSignIn || Context.ShowsLinkGitHub;
     public string? StaleNote => Context.HasStaleOverview ? Context.StaleReason ?? "Showing an earlier snapshot." : null;
     public bool ShowsCooldownNote => CoolingDown
@@ -102,8 +102,10 @@ public sealed class UnifiedPullRequestPage : ReactiveObject {
         this.RaisePropertyChanged(nameof(HasNoticeActions));
         this.RaisePropertyChanged(nameof(StaleNote));
         this.RaisePropertyChanged(nameof(ShowsCooldownNote));
-        if (ShowContent && (selectionChanged || !showedContent)) RestoreAnchor?.Invoke();
-        else if (ShowContent && !wasCanRead && _canRead) CanReadChanged?.Invoke();
+        if (ShowContent) {
+            if (selectionChanged || !showedContent) RestoreAnchor?.Invoke();
+            else if (!wasCanRead && _canRead) CanReadChanged?.Invoke();
+        }
         ApplyShortcut();
     }
 

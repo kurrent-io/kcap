@@ -145,7 +145,7 @@ public class PullRequestViewSmokeTests {
             var reader = host.Content;
             await Assert.That(reader).IsTypeOf<UnifiedPullRequestReader>();
             var page = (UnifiedPullRequestPage)((UnifiedPullRequestReader)reader!).DataContext!;
-            await Assert.That(((Control)reader!).IsEffectivelyVisible).IsTrue();
+            await Assert.That(((Control)reader).IsEffectivelyVisible).IsTrue();
             await Assert.That(vm.HasBannerNotice).IsFalse();
             await Assert.That(page.Description).IsEqualTo("Private description");
             await vm.ShowChatCommand.Execute();

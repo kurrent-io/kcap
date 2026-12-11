@@ -304,7 +304,6 @@ public class UnifiedPullRequestReaderTests {
     public Task Unloaded_visible_groups_reveal_when_cooldown_clears_and_reader_notes_offer_recheck() => RunOnUiAsync(async () => {
         await using var h = new PullRequestViewTestHost(unified: true);
         h.Window.Height = 980;
-        var retryAt = h.Time.GetUtcNow().UtcDateTime.AddSeconds(15);
         h.Source.ReaderNote = new("GitHub CLI is signed out.", "https://cli.github.com", "Open GitHub CLI");
         h.Source.OverviewResponses.Enqueue((subject, _) => {
             var read = h.Source.Overview(subject);
@@ -339,7 +338,7 @@ public class UnifiedPullRequestReaderTests {
         await Assert.That(h.Source.Lists).IsGreaterThan(listsBefore);
 
         // Switch to PR 1, enter a short cooldown before its visible groups can reveal, and verify they reveal once cooldown expires.
-        retryAt = h.Time.GetUtcNow().UtcDateTime.AddSeconds(15);
+        var retryAt = h.Time.GetUtcNow().UtcDateTime.AddSeconds(15);
         h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(
             h.Source.Overview(subject) with { Kind = PullRequestReadKind.Stale, Reason = "rate_limited", RetryAt = retryAt }));
         h.Model.Selected = h.Model.Choices.Single(choice => choice.Subject.Number == 1);
@@ -353,7 +352,7 @@ public class UnifiedPullRequestReaderTests {
         AppearanceScope.Pump(h.Window);
         await WorkspaceFixtures.WaitUntilAsync(() => {
             AppearanceScope.Pump(h.Window);
-            return h.Source.PageReads.Any(call => call.Number == 1 && call.Section == "reviewers") && !h.Model.IsReading;
+            return h.Source.PageReads.Any(call => call is { Number: 1, Section: "reviewers" }) && !h.Model.IsReading;
         }, what: "visible groups revealed after cooldown");
 
         // A single-group RequestPage right after the deadline clears page.CoolingDown via Notify() before TickCore runs;
@@ -369,14 +368,14 @@ public class UnifiedPullRequestReaderTests {
         await Assert.That(page.CoolingDown).IsTrue();
         await Assert.That(page.Threads.HasRows).IsFalse();
         await Assert.That(page.Threads.Note.Length).IsGreaterThan(0);
-        var threadReadsBeforeExpiry = h.Source.PageReads.Count(call => call.Number == 1 && call.Section == "threads");
+        var threadReadsBeforeExpiry = h.Source.PageReads.Count(call => call is { Number: 1, Section: "threads" });
         h.Source.PageFailure = null;
         h.Time.Advance(TimeSpan.FromSeconds(10));
         page.Conversation.LoadFirst(refresh: true);
         await Assert.That(page.CoolingDown).IsFalse();
         AppearanceScope.Pump(h.Window);
         await WorkspaceFixtures.WaitUntilAsync(
-            () => h.Source.PageReads.Count(call => call.Number == 1 && call.Section == "threads") > threadReadsBeforeExpiry && !h.Model.IsReading,
+            () => h.Source.PageReads.Count(call => call is { Number: 1, Section: "threads" }) > threadReadsBeforeExpiry && !h.Model.IsReading,
             what: "visited threads group reloaded on cooldown exit");
         AppearanceScope.Pump(h.Window);
         await Assert.That(page.Threads.HasRows).IsTrue();
@@ -404,7 +403,7 @@ public class UnifiedPullRequestReaderTests {
             new PullRequestRead<PullRequestOverviewDto>(PullRequestReadKind.Unavailable, Subject: subject,
                 AccessFailure: "denied", Reason: "github_access_denied", RetryAt: deniedRetryUntil)));
         recheck.Command!.Execute(null);
-        await WorkspaceFixtures.WaitUntilAsync(() => h.Model.HasNotice && !h.Model.IsReading, what: "access-denied notice during cooldown");
+        await WorkspaceFixtures.WaitUntilAsync(() => h.Model is { HasNotice: true, IsReading: false }, what: "access-denied notice during cooldown");
         AppearanceScope.Pump(h.Window);
         await Assert.That(page.CoolingDown).IsTrue();
         await Assert.That(h.Model.Notice).IsNotEqualTo(PullRequestContextViewModel.CooldownNote);
