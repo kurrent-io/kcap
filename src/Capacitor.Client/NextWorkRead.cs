@@ -1,4 +1,4 @@
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 public sealed record NextWorkRead<T>(NextWorkReadKind Kind, T? Value = null) where T : class {
     public static readonly NextWorkRead<T> Unavailable = new(NextWorkReadKind.Unavailable);
