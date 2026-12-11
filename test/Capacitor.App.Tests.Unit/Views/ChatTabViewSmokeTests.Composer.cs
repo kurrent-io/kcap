@@ -347,8 +347,7 @@ public partial class ChatTabViewSmokeTests {
                 await Assert.That(context.Offset.Y).IsGreaterThan(0);
 
                 var choice = context.GetVisualDescendants().OfType<Button>()
-                    .Single(b => b.DataContext is TerminalMenuChoiceViewModel { Label: "Ask your admin for more usage" }
-                        && b.Content is TextBlock);
+                    .Single(b => b is { DataContext: TerminalMenuChoiceViewModel { Label: "Ask your admin for more usage" }, Content: TextBlock });
                 choice.Focus(NavigationMethod.Tab);
                 host.Press(PhysicalKey.Enter);
                 await WaitUntilAsync(() => client.SentInput.Any(bytes => bytes is [(byte)'3']), what: "terminal choice written");

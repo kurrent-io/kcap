@@ -46,16 +46,16 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:UsageBar">
                                     <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="4">
-                                        <TextBlock Text="{Binding Label}" Foreground="{StaticResource KcapTextBrush}" />
-                                        <TextBlock Grid.Column="1" Text="{Binding PercentText}"
+                                        <TextBlock Grid.Row="0" Grid.Column="0" Text="{Binding Label}" Foreground="{StaticResource KcapTextBrush}" />
+                                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding PercentText}"
                                                    Foreground="{Binding Tone, Converter={x:Static views:UsageToneBrushConverter.Instance}, ConverterParameter=Text}" />
-                                        <Border Grid.Row="1" Grid.ColumnSpan="2" Height="4" CornerRadius="2"
+                                        <Border Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Height="4" CornerRadius="2"
                                                 HorizontalAlignment="Left" Width="250" Background="{StaticResource KcapBorderBrush}">
                                             <Border HorizontalAlignment="Left" CornerRadius="2"
                                                     Width="{Binding Converter={x:Static views:UsageBarFillConverter.Instance}, ConverterParameter=250}"
                                                     Background="{Binding Tone, Converter={x:Static views:UsageToneBrushConverter.Instance}}" />
                                         </Border>
-                                        <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="{Binding ResetText}" TextWrapping="Wrap"
+                                        <TextBlock Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2" Text="{Binding ResetText}" TextWrapping="Wrap"
                                                    IsVisible="{Binding ResetText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                                    FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" />
                                     </Grid>

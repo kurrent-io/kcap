@@ -1428,7 +1428,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         Observable.CombineLatest(
                 _input.WhenAnyValue(i => i.Availability, i => i.CanAcceptText),
                 this.WhenAnyValue(x => x.ShowsComposer, x => x.HasTerminalMenu),
-                (input, ui) => (input, ui))
+                (state, ui) => (state, ui))
             .DistinctUntilChanged().Skip(1)
             .Subscribe(_ => RaiseComposerFeedback())
             .DisposeWith(_disposables);

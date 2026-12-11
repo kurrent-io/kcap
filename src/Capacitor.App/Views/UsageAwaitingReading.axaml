@@ -7,9 +7,9 @@
     <!-- The detail runs under the icon, flush with the panel's other text, rather than indented
          under the title. -->
     <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="2">
-        <views:AppIcon Kind="Gauge" Size="14" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
-        <TextBlock Grid.Column="1" Classes="noticeTitle" Text="{x:Static vm:AccountUsage.NoReadingTitle}" VerticalAlignment="Center" />
-        <TextBlock x:Name="Detail" Grid.Row="1" Grid.ColumnSpan="2" Classes="noticeBody" Text="{x:Static vm:AccountUsage.NoReadingDetail}"
+        <views:AppIcon Grid.Row="0" Grid.Column="0" Kind="Gauge" Size="14" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
+        <TextBlock Grid.Row="0" Grid.Column="1" Classes="noticeTitle" Text="{x:Static vm:AccountUsage.NoReadingTitle}" VerticalAlignment="Center" />
+        <TextBlock x:Name="Detail" Grid.Row="1" Grid.Column="0" Grid.ColumnSpan="2" Classes="noticeBody" Text="{x:Static vm:AccountUsage.NoReadingDetail}"
                    IsVisible="{Binding $parent[views:UsageAwaitingReading].ShowsDetail}" />
     </Grid>
 </UserControl>

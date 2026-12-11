@@ -381,5 +381,7 @@
             <Setter Property="CornerRadius" Value="10" />
         </Style>
         <StyleInclude Source="avares://kcap-desktop/Design/Modern.axaml" />
+        <!-- After the looks: the session and hand-off composers size their regions from here. -->
+        <StyleInclude Source="avares://kcap-desktop/Views/ComposerStyles.axaml" />
     </Application.Styles>
 </Application>

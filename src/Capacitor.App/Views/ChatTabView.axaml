@@ -295,7 +295,6 @@
             <Setter Property="Margin" Value="6,0,0,0" />
             <Setter Property="Padding" Value="14,0,0,0" />
         </Style>
-        <StyleInclude Source="avares://kcap-desktop/Views/ComposerStyles.axaml" />
         <!-- Last, so a message's reveal outranks the resting state of the marks styled above. -->
         <StyleInclude Source="avares://kcap-desktop/Views/ChatMessageStyles.axaml" />
     </UserControl.Styles>
