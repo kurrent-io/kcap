@@ -304,15 +304,15 @@ public class PtyHostedAgentRuntimeFactoryTests {
         await Assert.That(log.IsSuspended).IsFalse();
     }
 
-    /// <summary>With no dispatch the prompt is the daemon's own text: its row still takes its entry, so the next row is
-    /// compared with the next message, and carries no stamp</summary>
+    /// <summary>With no dispatch the prompt is the daemon's own text: its row still takes its entry and carries no stamp,
+    /// so the next row is compared with the next message, and with none waiting is marked unplaced</summary>
     [Test]
     public async Task A_launch_from_an_older_server_stamps_nothing() {
         var (stamp, log, stamper) = await StampLaunchPromptAsync(null);
 
         await Assert.That(stamp).IsNull();
         await Assert.That(log.IsSuspended).IsFalse();
-        await Assert.That(stamper.StampFor(1, LaunchPromptRow.Replace("0000000000aa", "0000000000ab", StringComparison.Ordinal))).IsNull();
+        await Assert.That(stamper.StampFor(1, LaunchPromptRow.Replace("0000000000aa", "0000000000ab", StringComparison.Ordinal))).IsEqualTo(LineStamp.Unplaced(1));
         await Assert.That(log.IsSuspended).IsTrue();
     }
 
