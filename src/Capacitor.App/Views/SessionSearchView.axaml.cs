@@ -5,7 +5,6 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
-using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 
 namespace Capacitor.App.Views;

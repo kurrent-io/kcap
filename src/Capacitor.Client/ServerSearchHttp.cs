@@ -4,7 +4,7 @@ using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Remote.Models;
 
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 public static class ServerSearchHttp {
     public static Func<SearchRequest, CancellationToken, Task<SearchFetch>> Search(

@@ -1,5 +1,5 @@
 using Capacitor.Remote.Models;
 
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 public sealed record SearchFetch(ServerReadOutcome Outcome, SearchResponseDto? Response);

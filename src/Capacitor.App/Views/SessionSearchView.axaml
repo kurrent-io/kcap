@@ -2,7 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
              xmlns:views="clr-namespace:Capacitor.App.Views"
-             xmlns:svc="clr-namespace:Capacitor.App.Services"
+             xmlns:client="clr-namespace:Capacitor.Client;assembly=Capacitor.Client"
              x:Class="Capacitor.App.Views.SessionSearchView"
              x:DataType="vm:MainWindowViewModel">
     <UserControl.Styles>
@@ -86,7 +86,7 @@
                             <Classes.active>
                                 <MultiBinding Converter="{x:Static views:SameValueConverter.Same}">
                                     <Binding Path="Search.Tab" FallbackValue="{x:Null}" />
-                                    <Binding Source="{x:Static svc:SearchMode.Sidebar}" />
+                                    <Binding Source="{x:Static client:SearchMode.Sidebar}" />
                                 </MultiBinding>
                             </Classes.active>
                         </Button>
@@ -95,7 +95,7 @@
                             <Classes.active>
                                 <MultiBinding Converter="{x:Static views:SameValueConverter.Same}">
                                     <Binding Path="Search.Tab" FallbackValue="{x:Null}" />
-                                    <Binding Source="{x:Static svc:SearchMode.Sessions}" />
+                                    <Binding Source="{x:Static client:SearchMode.Sessions}" />
                                 </MultiBinding>
                             </Classes.active>
                         </Button>
@@ -104,7 +104,7 @@
                             <Classes.active>
                                 <MultiBinding Converter="{x:Static views:SameValueConverter.Same}">
                                     <Binding Path="Search.Tab" FallbackValue="{x:Null}" />
-                                    <Binding Source="{x:Static svc:SearchMode.Transcripts}" />
+                                    <Binding Source="{x:Static client:SearchMode.Transcripts}" />
                                 </MultiBinding>
                             </Classes.active>
                         </Button>
