@@ -12,6 +12,8 @@ using Capacitor.App.Services;
 using Capacitor.App.Services.Update;
 using Capacitor.App.Views;
 using Capacitor.App.ViewModels.Onboarding;
+using Capacitor.App.ViewModels.Pages;
+using Capacitor.App.ViewModels.Pages.WorkItemPage;
 using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.PullRequests;
 using Capacitor.Telemetry.Catalog;
@@ -194,7 +196,10 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     /// one's tracked teardown.
     public ISessionWorkspace? CurrentWorkspace {
         get;
-        private set => this.RaiseAndSetIfChanged(ref field, value);
+        private set {
+            this.RaiseAndSetIfChanged(ref field, value);
+            RaiseDock();
+        }
     }
 
     /// The session id of the open workspace, null while none is open or its session is unknown.
@@ -231,6 +236,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     /// and points the launcher at the repository of the session selected in the rail.
     /// Pressed over the launcher already showing, it nudges the launcher so the press visibly lands.
     public ReactiveCommand<Unit, Unit> NewSessionCommand { get; }
+    public ReactiveCommand<RailGroupViewModel, Unit> StartInWorkItemCommand { get; }
     public ReactiveCommand<Unit, Unit> OpenRailAlertCommand { get; }
     bool _localDaemonRecoveryAvailable;
     bool _daemonSignInRecoveryAvailable;
@@ -243,6 +249,10 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
 
     /// Fires when New session is pressed while the launcher is already showing.
     public IObservable<Unit> LauncherNudges => _launcherNudges.AsObservable();
+    /// Set by the window: docks the open page beside its main chat (true) or expands it over the main area (false) at
+    /// the user's asking, animating around the change it is handed.
+    public Func<WorkItemPageViewModel, bool, Action, Task>? PageDockTransition { get; set; }
+    Task _docking = Task.CompletedTask;
 
     /// Null without a server sessions service.
     public SessionSearchViewModel? Search { get; }
@@ -255,6 +265,44 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
 
     public ReactiveCommand<Unit, Unit> OpenSearchCommand { get; }
     public ReactiveCommand<Unit, Unit> DismissSearchCommand { get; }
+
+    /// The page drawn over the main area, the workspace open beneath it. Null while none is open.
+    public IPage? Page {
+        get;
+        private set {
+            this.RaiseAndSetIfChanged(ref field, value);
+            if (Rail is not null) Rail.OpenWorkItemId = (value?.Key as PageKey.WorkItem)?.Id;
+            RaiseDock();
+        }
+    }
+
+    readonly WorkItemMainSessions? _mainSessions;
+    bool _pageDocked;
+    /// The page drawn beside the open workspace, its work item's main chat; null while none is.
+    public IPage? DockedPage => _pageDocked && CurrentWorkspace is not null ? Page : null;
+    /// The work item whose main chat is open; its title heads the chat in place of the session's.
+    public WorkItemPageViewModel? DockedWorkItem => DockedPage as WorkItemPageViewModel;
+    /// The page drawn across the main area; null while none is, or while it is docked.
+    public IPage? ShownPage => DockedPage is null ? Page : null;
+
+    void SetPageDocked(bool docked) {
+        _pageDocked = docked;
+        RaiseDock();
+    }
+
+    void RaiseDock() {
+        this.RaisePropertyChanged(nameof(DockedPage));
+        this.RaisePropertyChanged(nameof(DockedWorkItem));
+        this.RaisePropertyChanged(nameof(ShownPage));
+        if (Page is WorkItemPageViewModel item) item.IsDocked = DockedPage is not null;
+    }
+
+    /// Null without a server sessions service; null for a page the server cannot serve.
+    readonly Func<PageKey, IPage?>? _pages;
+    public bool OffersPages => _pages is not null;
+
+    public ReactiveCommand<PageKey, Unit> OpenPageCommand { get; }
+    public ReactiveCommand<string, Unit> OpenWorkItemCommand { get; }
 
     readonly Subject<Unit> _searchFocusRequests = new();
     /// The shortcut or the rail field while the page is already open: focus the query, keep its state.
@@ -365,9 +413,11 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
             IObservable<bool>? movingToWindowsService = null,
             Func<string, RemoteSessionViewModel?>? serverWorkspaceFactory = null,
             Func<Func<string, PinPresentation, CancellationToken, Task<SearchOpenOutcome>>, SessionSearchViewModel>? searchFactory = null,
-            IServerSessionsService? sessions = null, string? appServerUrl = null, DesktopUsage? usage = null) {
+            IServerSessionsService? sessions = null, string? appServerUrl = null, DesktopUsage? usage = null,
+            Func<PageKey, IPage?>? pages = null, WorkItemMainSessions? mainSessions = null) {
         _service = service;
         _usage = usage ?? DesktopUsage.Off;
+        _mainSessions = mainSessions;
         _appServerUrl = appServerUrl ?? "";
         _serverFactory = serverWorkspaceFactory;
         Time = time;
@@ -387,6 +437,8 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
         TenantName = ProfileLabelForRail(tenantName);
         CloseWorkspaceCommand = ReactiveCommand.Create(CloseWorkspace);
         NewSessionCommand = ReactiveCommand.CreateFromTask(NewSessionAsync);
+        StartInWorkItemCommand = ReactiveCommand.CreateFromTask<RailGroupViewModel>(group =>
+            group.WorkItemId is { } id ? StartInWorkItemAsync(id, group.Label) : Task.CompletedTask);
         OpenRailAlertCommand = ReactiveCommand.CreateFromTask(OpenRailAlertAsync);
         GoBackCommand = ReactiveCommand.CreateFromTask(() => StepAsync(back: true), History.WhenAnyValue(h => h.CanGoBack));
         GoForwardCommand = ReactiveCommand.CreateFromTask(() => StepAsync(back: false), History.WhenAnyValue(h => h.CanGoForward));
@@ -394,7 +446,10 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
         Search?.Closed.Subscribe(_ => IsSearchOpen = false);
         if (Search is { } page) page.WhenAnyValue(x => x.ListState).Subscribe(_ => this.RaisePropertyChanged(nameof(SearchShowsSignIn)));
         OpenSearchCommand = ReactiveCommand.Create(OpenSearch);
-        DismissSearchCommand = ReactiveCommand.Create(CloseSearch);
+        DismissSearchCommand = ReactiveCommand.Create(ClosePages);
+        _pages = pages;
+        OpenPageCommand = ReactiveCommand.Create<PageKey>(key => OpenPage(key));
+        OpenWorkItemCommand = ReactiveCommand.Create<string>(id => OpenPage(new PageKey.WorkItem(id)));
         var canRefreshWork = Observable.Switch(this.WhenAnyValue(x => x.CurrentWorkspace)
             .Select(CanRefreshOpenWork))
             .ObserveOn(RxSchedulers.MainThreadScheduler);
@@ -463,6 +518,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
                 .ObserveOn(RxSchedulers.MainThreadScheduler));
 
         this.WhenActivated(disposables => {
+            Home?.WorkItemChatLaunches.Subscribe(NoteChatLaunch).DisposeWith(disposables);
             canStart.CombineLatest(canRetry, (startVisible, retryVisible) => startVisible || retryVisible)
                 .Subscribe(available => _localDaemonRecoveryAvailable = available)
                 .DisposeWith(disposables);
@@ -769,7 +825,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     bool Navigate(string agentId, AgentOrigin? origin, string? sessionId, bool record = true, AgentEntry entry = AgentEntry.Other) {
         var from = Here();
         if (!OpenSessionCore(agentId, origin, revealInRail: true, record ? entry : null)) return false;
-        CloseSearch();
+        ClosePages();
         ReleasePinUnless(sessionId ?? SessionOfOpen());
         if (record) RecordLeaving(from);
         return true;
@@ -789,7 +845,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
         }
         if (_navigation.ShutdownLatched) return;
         var from = Here();
-        CloseSearch();
+        ClosePages();
         CloseWorkspace();
         RecordLeaving(from);
         await home.SelectMachineAsync(_service.DaemonName, isLocal: true);
@@ -799,14 +855,24 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     // in-flight launch from opening its workspace over the next draft.
     async Task NewSessionAsync() {
         var onLauncher = CurrentWorkspace is null && !IsSearchOpen;
-        var selected = !onLauncher && Rail?.SelectedSessionKey is { } key && _directory?.Rows.Lookup(key) is { HasValue: true } row
+        var selected = !onLauncher && Rail?.OpenSessionKey is { } key && _directory?.Rows.Lookup(key) is { HasValue: true } row
             ? row.Value : null;
         var from = Here();
-        CloseSearch();
+        ClosePages();
         CloseWorkspace();
         RecordLeaving(from);
         if (onLauncher) _launcherNudges.OnNext(Unit.Default);
         if (selected is not null && Home is { } home) await home.SelectRepositoryOfAsync(selected);
+    }
+
+    /// Opens the launcher with the work item picked, so the session it starts is attached to it.
+    public async Task StartInWorkItemAsync(string workItemId, string title) {
+        if (Home?.NextWork is not { ServesLaunches: true } band) return;
+        var from = Here();
+        ClosePages();
+        CloseWorkspace();
+        RecordLeaving(from);
+        await band.PickWorkItemAsync(workItemId, title);
     }
 
     void OpenSearch() {
@@ -814,14 +880,40 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
             _searchFocusRequests.OnNext(Unit.Default);
             return;
         }
+        ClosePage();
         Search?.Reset();
         Search?.Refresh();
         IsSearchOpen = true;
         _navigation.Bump();
     }
 
-    /// A closed page keeps no query, so a reconnect or an access change has nothing to ask again.
-    void CloseSearch() {
+    void OpenPage(PageKey key, bool record = true) {
+        if (_pages is null || Page?.Key == key || _pages(key) is not { } page) return;
+        var from = Here();
+        ClosePages();
+        Page = page;
+        _navigation.Bump();
+        if (page is WorkItemPageViewModel item) AttachMainChat(item);
+        if (record) RecordLeaving(from);
+    }
+
+    void ClosePage() {
+        var page = Page;
+        _pageDocked = false;
+        Page = null;
+        page?.Dispose();
+    }
+
+    /// Opens what a rail click on the session would, pinning a session the rail does not list.
+    public Task<SearchOpenOutcome> OpenPageSessionAsync(string sessionId) {
+        var page = Page;
+        return OpenServerSessionAsync(sessionId, new PinPresentation(null, null, null),
+            () => page is not null && Page == page, CancellationToken.None);
+    }
+
+    /// A closed search page keeps no query, so a reconnect or an access change has nothing to ask again.
+    void ClosePages() {
+        ClosePage();
         IsSearchOpen = false;
         Search?.Reset();
         if (CurrentWorkspace is null) ReleasePinUnless(null);
@@ -969,7 +1061,93 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     /// the user opened while the launch was in flight.
     public void OpenSessionIfCurrent(string agentId, AgentOrigin origin, int generation) {
         if (generation != _navigation.Generation) return;
+        if (Page is WorkItemPageViewModel item && _mainSessions?.Get(item.WorkItemId) == agentId) {
+            DockMainChat(item, (agentId, origin));
+            return;
+        }
         OpenSession(agentId, origin);
+    }
+
+    /// A chat launched from a work item's Main chat pane is its question chat, wherever the person has gone since, and is
+    /// marked as not the work item's as soon as its session is known.
+    // ponytail: a chat whose session wasn't known before the app quit keeps its agent id and is never marked; watch stored
+    // agent ids on open if that matters.
+    void NoteChatLaunch((string WorkItemId, string AgentId) launch) {
+        if (_mainSessions is not { } chats) return;
+        chats.Set(launch.WorkItemId, launch.AgentId);
+        if (Page is WorkItemPageViewModel item && item.WorkItemId == launch.WorkItemId) item.MainChat = launch.AgentId;
+        var agent = AgentIds.Normalize(launch.AgentId);
+        _directory?.SessionAgents
+            .Select(agents => agents.FirstOrDefault(pair => AgentIds.Normalize(pair.Value) == agent).Key)
+            .Where(sessionId => sessionId is { Length: > 0 })
+            .Take(1)
+            .ObserveOn(RxSchedulers.MainThreadScheduler)
+            .Subscribe(sessionId => {
+                if (Page is WorkItemPageViewModel open && open.WorkItemId == launch.WorkItemId && open.MainChat == launch.AgentId) open.MainChat = sessionId;
+                _ = chats.SessionKnownAsync(launch.WorkItemId, launch.AgentId, sessionId);
+            });
+    }
+
+    (string Id, AgentOrigin Origin)? MainChatRow(string? id) {
+        if (id is null) return null;
+        if (_directory?.RowForSession(id) is { } row) return row;
+        return _originOf(id) is { } lane ? (id, lane) : null;
+    }
+
+    void AttachMainChat(WorkItemPageViewModel item) {
+        item.MainChat = _mainSessions?.Get(item.WorkItemId);
+        // A request made while a transition runs waits for it and is judged against where it left the page.
+        item.Dock = dock => _docking = DockAfterAsync(_docking, dock);
+        // The old chat stays one of the person's sessions; the next message in the empty pane starts another.
+        item.NewChat = () => {
+            if (Page != item) return;
+            _mainSessions?.Remove(item.WorkItemId);
+            item.MainChat = null;
+            SetPageDocked(false);
+        };
+        item.StartInLauncher = StartInWorkItemAsync;
+        DockMainChat(item);
+
+        async Task DockAfterAsync(Task previous, bool dock) {
+            await previous;
+            if (Page != item) return;
+            if ((DockedPage is not null) == dock || PageDockTransition is not { } transition) {
+                Change();
+                return;
+            }
+            await transition(item, dock, Change);
+
+            void Change() {
+                if (Page != item) return;
+                if (dock) DockMainChat(item);
+                else SetPageDocked(false);
+            }
+        }
+    }
+
+    /// Opens the work item's main chat with its page beside it; the page stays across the main area when the chat has no
+    /// row to open.
+    void DockMainChat(WorkItemPageViewModel item, (string Id, AgentOrigin Origin)? row = null) {
+        if ((row ?? MainChatRow(item.MainChat)) is not { } open || !OpenSessionCore(open.Id, open.Origin, revealInRail: false)) {
+            SetPageDocked(false);
+            if (row is null && item.MainChat is { } unlisted) _ = DockUnlistedMainChatAsync(item, unlisted);
+            return;
+        }
+        SetPageDocked(true);
+    }
+
+    /// A main chat the rail doesn't list, such as an older or a teammate's session, gets a row by pinning it, as opening
+    /// it from a search does.
+    async Task DockUnlistedMainChatAsync(WorkItemPageViewModel item, string sessionId) {
+        if (_sessions is null || _directory is null) return;
+        var previousPin = _searchPin;
+        _searchPin = sessionId;
+        if (await _sessions.PinAsync(sessionId, new PinPresentation(null, null, null), CancellationToken.None) is not PinOutcome.Pinned) {
+            if (_searchPin == sessionId) _searchPin = previousPin;
+            return;
+        }
+        if (Page != item || !SessionIds.SameSession(item.MainChat, sessionId) || _directory.RowForSession(sessionId) is not { } row) return;
+        DockMainChat(item, row);
     }
 
     /// The launcher words a launch failure, and an open workspace covers the launcher. Only a
@@ -1017,7 +1195,9 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
         ShowTab(parked.Entry);
     }
 
-    NavigationEntry Here() => CurrentWorkspace is { } open ? EntryFor(open) : NavigationEntry.Launcher;
+    NavigationEntry Here() =>
+        Page is { } page ? NavigationEntry.ForPage(page.Key)
+        : CurrentWorkspace is { } open ? EntryFor(open) : NavigationEntry.Launcher;
 
     NavigationEntry EntryFor(ISessionWorkspace open) {
         var (terminal, pullRequest, artefacts) = open switch {
@@ -1028,7 +1208,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
         var sessionId = SessionOfOpen();
         var pin = sessionId is not null && (_sessions?.PinnedSessionId ?? _searchPin) is { } pinned && SessionIds.SameSession(pinned, sessionId)
             ? _searchPinPresentation : null;
-        return new NavigationEntry(open.AgentId, sessionId, terminal, pullRequest, artefacts, open.PullRequests?.Selected?.Subject, pin);
+        return new NavigationEntry(open.AgentId, sessionId, terminal, pullRequest, artefacts, open.PullRequests?.Selected?.Subject, pin, null);
     }
 
     void ShowTab(NavigationEntry entry) {
@@ -1064,8 +1244,12 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     /// The lane is resolved afresh, so a session that has moved lanes opens where it is now; one no
     /// lane lists any longer is found again by its session, pinning it when the rail no longer has it.
     async Task<bool> ReturnToAsync(NavigationEntry target, int generation) {
+        if (target.Page is { } key) {
+            OpenPage(key, record: false);
+            return Page?.Key == key;
+        }
         if (target.IsLauncher) {
-            CloseSearch();
+            ClosePages();
             CloseWorkspace();
             return CurrentWorkspace is null;
         }
@@ -1116,7 +1300,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
         CurrentWorkspace = null;
         _rebind.Disposable = Disposable.Empty;
         _handoff.Disposable = Disposable.Empty;
-        if (Rail is not null) Rail.SelectedSessionKey = null;
+        if (Rail is not null) Rail.OpenSessionKey = null;
         _navigation.Latch();
         if (live is not null) _trackTeardown(live.TeardownAsync);
     }
@@ -1124,7 +1308,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     void SwapTo(ISessionWorkspace? next) {
         var outgoing = CurrentWorkspace;
         CurrentWorkspace = next;
-        if (Rail is not null) Rail.SelectedSessionKey = KeyOf(next);
+        if (Rail is not null) Rail.OpenSessionKey = KeyOf(next);
         _navigation.Bump();
         if (outgoing is not null) _trackTeardown(outgoing.TeardownAsync);
         _handoff.Disposable = Disposable.Empty;

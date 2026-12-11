@@ -18,19 +18,15 @@ public sealed record KcapTip(string Title, string? State = null, string? Tone = 
 
     public static KcapTip Session(AgentStatusPresentation status, string? title, string? machine, string? checkout,
             string? laneNote = null) {
-        var staleFact = status.Kind == AgentStatusKind.Stale && status.Facts is [{ HasCaption: false } first, ..]
-            ? first : null;
         var details = status.Facts
             .SelectMany(fact => Present(
-                !fact.HasCaption && (fact.Text == status.Label || ReferenceEquals(fact, staleFact))
+                !fact.HasCaption && fact.Text == status.Label
                     ? null : Field(fact.Caption, fact.Text),
                 Note(fact.Detail)))
             .Concat(Present(Note(laneNote), Field("Remote daemon", machine), Field("Checkout", checkout)))
             .ToArray();
         var tone = status.IsDanger ? "danger" : status.IsInFlight ? "active" : null;
-        return new(string.IsNullOrWhiteSpace(title) ? "Session" : title, status.Label, tone, details) {
-            StateDetail = staleFact?.Text,
-        };
+        return new(string.IsNullOrWhiteSpace(title) ? "Session" : title, status.Label, tone, details);
     }
 
     public static KcapTip PullRequest(int number, string? title, PullRequestStatus? lifecycle,

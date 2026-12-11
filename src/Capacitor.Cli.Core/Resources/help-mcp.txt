@@ -15,8 +15,8 @@ Subcommands:
   memory                  Start the MCP memory server (stdio) — team memory
                           tools (search, get, save, update, rescope, archive,
                           and the log-entry tools).
-  workitems               Start the MCP workitems server (stdio) — declare and
-                          list a session's work-item attachments and structure.
+  workitems               Start the MCP workitems server (stdio) — put a session
+                          on work items, shape them and hand in results.
   plans                   Start the MCP plans server (stdio) — declare the plan
                           document and task list a session executes.
   handoff                 Start the MCP handoff server (stdio) — continue a
@@ -166,6 +166,35 @@ mcp workitems:
   next-work suggestions. Breakdown and relations are declared, never
   inferred, so an item whose structure nobody declares has an empty
   topology. Requires `kcap login`.
+
+  On a server running work items version 2, the agent works in a loop: find
+  the work, get its context, do it, publish the result. These seven tools
+  replace declare_work_item, get_session_work_items, detach_work_item,
+  declare_work_incomplete and the breakdown, relation, topology and merge
+  tools; the next work, loose end and evaluation tools stay.
+
+    Version 2 tools:
+      create_work_item         Create a work item (title, goal) in the project
+                                the session was started in, else the one of
+                                this checkout's repository, or the one named
+                                (project_id), only when the user asks; the
+                                session stays where it is.
+      write_part               Create a part under a work item, or update one
+                                (part_id): title, goal and the whole list of
+                                parts it waits on (waits_on).
+      list_session_work        List the work items and parts a session is on,
+                                each with its status.
+      list_work                List a work item and its parts, each with its
+                                status, the parts it waits on and its links.
+      get_context              Start work: put the session on a work item or
+                                part and read its job, what to read first,
+                                what it waits on and your open loose ends.
+      publish                  Hand in the PRs and issues the work produced
+                                and what is left (result.links,
+                                result.unfinished); accepted, or rejected with
+                                feedback and nothing saved.
+      leave_work               Take the session off work get_context put it
+                                on by mistake.
 
     Tools:
       declare_work_item        Attach the current session to a work item by

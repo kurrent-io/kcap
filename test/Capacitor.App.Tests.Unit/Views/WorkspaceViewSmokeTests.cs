@@ -543,7 +543,6 @@ public class WorkspaceViewSmokeTests {
             await Assert.That(Visible(window, "StartingPanel")).IsTrue();
             await Assert.That(chatHost.IsVisible).IsFalse();
             await Assert.That(IsOffscreen(chatHost)).IsTrue();
-            await Assert.That(Visible(window, "OpenInWebButton")).IsFalse();
             await Assert.That(Visible(window, "StopButton")).IsTrue().Because("a starting launch can be cancelled");
             foreach (var name in new[] { "ChatActivityNote", "BackgroundTasksBanner", "QueuedMessagesBanner", "ComposerCard", "ReadOnlyBanner", "SendButton" })
                 await Assert.That(Visible(window, name)).IsFalse().Because($"{name} has nothing to show yet");
@@ -554,7 +553,6 @@ public class WorkspaceViewSmokeTests {
             window.UpdateLayout();
 
             await Assert.That(Visible(window, "StartingPanel")).IsFalse();
-            await Assert.That(Visible(window, "OpenInWebButton")).IsTrue();
             await Assert.That(Visible(window, "StopButton")).IsTrue();
             await Assert.That(chatHost.IsEffectivelyVisible).IsTrue();
             await Assert.That(Visible(window, "ComposerInput")).IsTrue();
@@ -652,80 +650,6 @@ public class WorkspaceViewSmokeTests {
         });
     }
 
-    /// The header mark is the session status: a word, the same sentence for the screen reader
-    /// and the tooltip's first line, and the extra fact only on hover.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task Header_status_names_working_idle_and_needs_you() {
-        await RunOnUiAsync(async () => {
-            var (window, vm, daemon, _) = await ShowPtyAsync();
-            try {
-                daemon.Agents.AddOrUpdate(Agent(AgentId, hasTerminal: true) with { AwaitingInput = false });
-                Dispatcher.UIThread.RunJobs();
-                window.UpdateLayout();
-                var working = StatusMark(window);
-                await Assert.That(working.IsEffectivelyVisible).IsTrue();
-                var workingWord = working.FindControl<TextBlock>("StatusWord")!;
-                await Assert.That(workingWord.Text).IsEqualTo("Working");
-                var peer = ControlAutomationPeer.CreatePeerForElement(workingWord);
-                var changes = new List<string?>();
-                peer.PropertyChanged += (_, e) => {
-                    if (e.Property == AutomationElementIdentifiers.NameProperty && peer.GetLiveSetting() == AutomationLiveSetting.Polite)
-                        changes.Add(e.NewValue as string);
-                };
-                var workingLines = TipLines(working);
-                await Assert.That(workingLines[0]).StartsWith("Working for ");
-                await Assert.That(AutomationProperties.GetName(working)).IsEqualTo(workingLines[0]);
-                await Assert.That(Visible(window, "ChatActivityNote")).IsFalse();
-
-                daemon.Agents.AddOrUpdate(Agent(AgentId, hasTerminal: true) with { AwaitingInput = true });
-                Dispatcher.UIThread.RunJobs();
-                window.UpdateLayout();
-                await AssertStatus(window, "Idle", "Idle");
-
-                var limit = new UsageLimitNoticeDto(
-                    UsageLimitKinds.Blocked, "Weekly limit reached", "Pick one", [new UsageLimitOptionDto(1, "Stop")]);
-                daemon.Agents.AddOrUpdate(Agent(AgentId, hasTerminal: true) with { AwaitingInput = false, UsageLimit = limit });
-                Dispatcher.UIThread.RunJobs();
-                window.UpdateLayout();
-                await AssertStatus(window, "Needs you", "Needs you");
-                await Assert.That(changes).IsEquivalentTo(new string?[] { "Idle", "Needs you" });
-                var needsYou = string.Join('\n', TipLines(StatusMark(window)));
-                await Assert.That(needsYou).Contains("Weekly limit reached");
-                await Assert.That(needsYou).Contains("Usage limit");
-            } finally {
-                window.Close();
-                Dispatcher.UIThread.RunJobs();
-                await vm.TeardownAsync();
-            }
-        });
-    }
-
-    static AgentStatusMark StatusMark(Window window) =>
-        window.GetVisualDescendants().OfType<AgentStatusMark>().Single(mark => mark.Name == "WorkspaceStatus");
-
-    static async Task AssertStatus(Window window, string word, string accessibleName) {
-        var mark = StatusMark(window);
-        await Assert.That(mark.IsEffectivelyVisible).IsTrue();
-        var text = mark.FindControl<TextBlock>("StatusWord")!;
-        await Assert.That(text.Text).IsEqualTo(word);
-        await Assert.That(AutomationProperties.GetName(mark)).IsEqualTo(accessibleName);
-        await Assert.That(TipLines(mark)[0]).IsEqualTo(accessibleName);
-    }
-
-    static string[] TipLines(Control control) {
-        ToolTip.SetIsOpen(control, true);
-        Dispatcher.UIThread.RunJobs();
-        var tip = (Control)ToolTip.GetTip(control)!;
-        tip.UpdateLayout();
-        var lines = tip.GetVisualDescendants().OfType<TextBlock>()
-            .Where(t => t.IsVisible)
-            .Select(t => t.Text ?? "")
-            .ToArray();
-        ToolTip.SetIsOpen(control, false);
-        return lines;
-    }
-
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task The_artefacts_position_shows_with_a_document_and_hosts_the_list_and_reader() {
@@ -810,20 +734,6 @@ public class WorkspaceViewSmokeTests {
                 window.Close();
                 await vm.TeardownAsync();
             }
-        });
-    }
-
-    /// The header's right side is icons: the segment is what grows.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task Open_in_web_names_itself_in_a_tooltip() {
-        await RunOnUiAsync(async () => {
-            var (window, vm, _, _) = await ShowPtyAsync();
-            var button = Find<Button>(window, "OpenInWebButton")!;
-            await Assert.That(button.Content).IsNotTypeOf<string>();
-            await Assert.That(ToolTip.GetTip(button)).IsEqualTo("Open in web");
-            window.Close();
-            await vm.TeardownAsync();
         });
     }
 

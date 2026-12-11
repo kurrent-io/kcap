@@ -11,11 +11,11 @@ using static Capacitor.Tests.Helpers.FakeDaemonClientService;
 
 namespace Capacitor.App.Tests.Unit.Views;
 
-/// A screen reader hears a stale row's state in the row's own name, not only in its hover tip.
+/// A screen reader hears that a row's server lane is down in the row's own name, not only in its hover tip.
 [NotInParallel("AvaloniaSession")]
 public class RailRowAccessibilitySmokeTests {
     [Test]
-    public Task A_stale_row_announces_what_stale_means_and_a_down_lane_in_its_name() => AvaloniaSession.RunOnUiAsync(async () => {
+    public Task A_row_announces_a_down_lane_in_its_name() => AvaloniaSession.RunOnUiAsync(async () => {
         var service = new FakeDaemonClientService();
         service.SnapshotsSubject.OnNext(Snap(connection: "connected"));
         service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, null));
@@ -25,7 +25,7 @@ public class RailRowAccessibilitySmokeTests {
         var now = DateTimeOffset.UtcNow;
         directory.Rows.AddOrUpdate(AgentRow.FromServer(new RepoSessionDto {
             SessionId = "s1", Status = "active", Vendor = "claude", Title = "Quiet session",
-            StartedAt = now.AddHours(-3), LastActivityAt = now.AddHours(-2), Stale = true,
+            StartedAt = now.AddHours(-3), LastActivityAt = now.AddHours(-2),
             Repo = new() { Hash = "h", Owner = "acme", Name = "alpha" },
         }, hostedPresentation: false));
         var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System, rail: rail);
@@ -33,14 +33,14 @@ public class RailRowAccessibilitySmokeTests {
         try {
             window.Show();
             Pump(window);
-            var row = window.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("railRow"));
+            var row = window.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("railRow") && b.DataContext is RailSessionViewModel);
             var peer = ControlAutomationPeer.CreatePeerForElement(row);
-            await Assert.That(peer.GetName()).IsEqualTo("Quiet session, Stale: No activity for over an hour");
+            await Assert.That(peer.GetName()).IsEqualTo("Quiet session");
 
             directory.RemoteStale.OnNext(true);
             Pump(window);
             await Assert.That(peer.GetName())
-                .IsEqualTo($"Quiet session, Stale: No activity for over an hour, {RailSessionViewModel.LaneStaleNote}");
+                .IsEqualTo($"Quiet session, {RailSessionViewModel.LaneStaleNote}");
         } finally { window.Close(); }
     });
 

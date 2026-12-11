@@ -2,7 +2,6 @@ using System.Collections.Frozen;
 using System.Globalization;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
-using System.Reactive.Threading.Tasks;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core.LocalIpc;
@@ -78,6 +77,30 @@ public class SessionRailViewModelTests {
         });
     }
 
+    /// A working session in a project the rail is not showing marks that project and the picker; a selected
+    /// project's own work, or an idle session elsewhere, marks neither.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Picker_marks_a_project_with_a_working_session_the_rail_is_not_showing() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            RailProject a = new("a", "A", ["ha"]), b = new("b", "B", ["hb"]);
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System,
+                preferences: RailPreferences.Default with { Project = a },
+                projects: Observable.Return<IReadOnlyList<RailProject>>([a, b]));
+            var inB = AgentRow.FromLocal(Dto("b1", "/b") with { AwaitingInput = true }, new RepoIdentity("b", "b")) with { RepoHash = "hb" };
+            directory.Rows.AddOrUpdate(inB);
+            await Assert.That(rail.HasRunningElsewhere).IsFalse();
+
+            directory.Rows.AddOrUpdate(inB with { AwaitingInput = false });
+            await Assert.That(rail.ProjectOptions.Select(o => o.HasRunning)).IsEquivalentTo(new[] { false, true }, CollectionOrdering.Matching);
+            await Assert.That(rail.HasRunningElsewhere).IsTrue();
+
+            rail.Project = b;
+            await Assert.That(rail.HasRunningElsewhere).IsFalse();
+        });
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Permission_and_answer_changes_count_each_present_row_once() {
@@ -131,7 +154,7 @@ public class SessionRailViewModelTests {
             service, remote, new FakeServerLane(), new RepoIdentityResolver(originUrl ?? (_ => null)),
             resolveRepoRoot ?? Resolve, null, null, TimeProvider.System);
         var rail = new SessionRailViewModel(
-            directory, open ?? (_ => { }), openRemote ?? (_ => { }), TimeProvider.System);
+            directory, open ?? (_ => { }), openRemote ?? (_ => { }), TimeProvider.System, afterPaint: run => run());
         return (service, remote, rail);
     }
 
@@ -145,18 +168,18 @@ public class SessionRailViewModelTests {
                 new Dictionary<string, RailPullRequestSummary> {
                     ["published"] = new([new(Cli.Core.PullRequests.PullRequestWire.Subject(FakePullRequestSource.Link(42)), null, "Open")])
                 });
-            using var rail = new SessionRailViewModel(directory, opened.Add, _ => { }, TimeProvider.System, pullRequests: prs);
+            using var rail = new SessionRailViewModel(directory, opened.Add, _ => { }, TimeProvider.System, pullRequests: prs, afterPaint: run => run());
             var row = AgentRow.FromLocal(Dto("a", "/repo") with { SessionId = null }, new RepoIdentity("path:/repo", "repo"));
             directory.Rows.AddOrUpdate(row);
             var session = rail.Groups.Single().Sessions.Single();
             var command = session.OpenCommand;
-            rail.SelectedSessionKey = "local:a";
+            rail.OpenSessionKey = "local:a";
             directory.Rows.AddOrUpdate(row with { Title = "Updated", Model = "new model", SessionId = "published", LiveSubagents = 2, AwaitingInput = false });
             await Assert.That(ReferenceEquals(session, rail.Groups.Single().Sessions.Single())).IsTrue();
             await Assert.That(ReferenceEquals(command, session.OpenCommand)).IsTrue();
             await Assert.That(session.Primary).IsEqualTo("Updated");
             await Assert.That(session.Model).IsEqualTo("new model");
-            await Assert.That(session.RunningSubagentsTip).IsEqualTo("2 subagents running");
+            await Assert.That(session.Tooltip).Contains("2 subagents running");
             await Assert.That(session.Status.Kind).IsEqualTo(AgentStatusKind.Working);
             await Assert.That(session.IsSelected).IsTrue();
             await Assert.That(session.PullRequestLabel).IsEqualTo("PR #42");
@@ -179,7 +202,7 @@ public class SessionRailViewModelTests {
             directory.Rows.AddOrUpdate(AgentRow.FromRemote(RemoteDto("same", "owner", "repo")));
             using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System);
 
-            rail.SelectedSessionKey = "local:same";
+            rail.OpenSessionKey = "local:same";
             await Assert.That(rail.Groups.SelectMany(repo => repo.Sessions).Single(row => row.IsSelected).Key).IsEqualTo("pending:same");
 
             directory.Rows.Edit(rows => {
@@ -188,36 +211,14 @@ public class SessionRailViewModelTests {
             });
             await Assert.That(rail.Groups.SelectMany(repo => repo.Sessions).Single(row => row.IsSelected).Key).IsEqualTo("local:same");
 
-            rail.SelectedSessionKey = "remote:same";
+            rail.OpenSessionKey = "remote:same";
             await Assert.That(rail.Groups.SelectMany(repo => repo.Sessions).Single(row => row.IsSelected).Key).IsEqualTo("remote:same");
         });
     }
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_collapsed_group_shows_a_local_rows_wake_up_only_while_the_daemon_reports_the_apps_server() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 13, 55, 0, TimeSpan.Zero));
-            time.SetLocalTimeZone(TimeZoneInfo.Utc);
-            using var directory = new FakeAgentDirectory();
-            directory.LocalOnAppServer.OnNext(false);
-            using var wakeUps = new BehaviorSubject<IReadOnlyDictionary<string, SessionWakeUps>>(new Dictionary<string, SessionWakeUps> {
-                ["s1"] = new([new PendingWakeUp(Guid.NewGuid(), time.GetUtcNow() + TimeSpan.FromMinutes(5), "Read CI", Claimed: false)], time.GetUtcNow()),
-            });
-            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, time, wakeUps: wakeUps);
-            directory.Rows.AddOrUpdate(AgentRow.FromLocal(Dto("a", "/a") with { SessionId = "s1" }, new RepoIdentity("path:/a", "a")) with { AwaitingInput = true });
-            var group = rail.Groups.Single();
-            await group.ToggleCommand.Execute();
-
-            await Assert.That(group.HeaderStatus!.Tip).DoesNotContain("Wake-up");
-            directory.LocalOnAppServer.OnNext(true);
-            await Assert.That(group.HeaderStatus!.Tip).Contains("Wake-up at 14:00");
-        });
-    }
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task Unrelated_pending_changes_leave_other_repository_and_session_presentations_untouched() {
+    public async Task Unrelated_pending_changes_leave_other_session_presentations_untouched() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             using var directory = new FakeAgentDirectory();
             using var pending = new BehaviorSubject<IReadOnlySet<string>>(new HashSet<string>());
@@ -226,12 +227,9 @@ public class SessionRailViewModelTests {
             directory.Rows.AddOrUpdate(AgentRow.FromLocal(Dto("b", "/b"), new RepoIdentity("path:/b", "b")));
             foreach (var repo in rail.Groups) await repo.ToggleCommand.Execute();
             var unaffected = rail.Groups.Single(repo => repo.Label == "b");
-            var header = unaffected.HeaderStatus;
             var status = unaffected.Sessions.Single().Status;
             pending.OnNext(new HashSet<string> { "a" });
-            await Assert.That(ReferenceEquals(header, unaffected.HeaderStatus)).IsTrue();
             await Assert.That(ReferenceEquals(status, unaffected.Sessions.Single().Status)).IsTrue();
-            await Assert.That(rail.Groups.Single(repo => repo.Label == "a").HeaderStatus!.Kind).IsEqualTo(AgentStatusKind.NeedsYou);
         });
     }
 
@@ -244,7 +242,7 @@ public class SessionRailViewModelTests {
             using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, time);
             directory.Rows.AddOrUpdate(AgentRow.FromLocal(Dto("a", "/repo", created: time.GetUtcNow().UtcDateTime), new RepoIdentity("path:/repo", "repo")));
             var session = rail.Groups.Single().Sessions.Single();
-            await Assert.That(session.Meta).IsEqualTo("<1m ago");
+            await Assert.That(session.Meta).IsEqualTo("just now");
             time.Advance(TimeSpan.FromMinutes(2));
             await Assert.That(session.Meta).IsEqualTo("2m ago");
         });
@@ -283,7 +281,7 @@ public class SessionRailViewModelTests {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             using var directory = new FakeAgentDirectory();
             var opened = new List<string>();
-            using var rail = new SessionRailViewModel(directory, opened.Add, _ => { }, TimeProvider.System);
+            using var rail = new SessionRailViewModel(directory, opened.Add, _ => { }, TimeProvider.System, afterPaint: run => run());
             var now = DateTime.UtcNow;
             void Add(string id, string repo, int minutesAgo) =>
                 directory.Rows.AddOrUpdate(AgentRow.FromLocal(Dto(id, $"/{repo}", created: now.AddMinutes(-minutesAgo)), new RepoIdentity($"path:/{repo}", repo)));
@@ -298,17 +296,17 @@ public class SessionRailViewModelTests {
             await Assert.That(opened).IsEquivalentTo(["a-new", "c-only"], CollectionOrdering.Matching);
 
             opened.Clear();
-            rail.SelectedSessionKey = "local:a-old";
+            rail.OpenSessionKey = "local:a-old";
             await rail.OpenNextSessionCommand.Execute();
-            rail.SelectedSessionKey = "local:c-only";
+            rail.OpenSessionKey = "local:c-only";
             await rail.OpenPreviousSessionCommand.Execute();
             await Assert.That(opened).IsEquivalentTo(["c-only", "a-old"], CollectionOrdering.Matching);
 
             opened.Clear();
             await Assert.That(rail.OpenAdjacent(1)).IsFalse();
-            rail.SelectedSessionKey = "local:b-only";
+            rail.OpenSessionKey = "local:b-only";
             await Assert.That(rail.OpenAdjacent(-1)).IsTrue();
-            rail.SelectedSessionKey = "local:a-new";
+            rail.OpenSessionKey = "local:a-new";
             await Assert.That(rail.OpenAdjacent(-1)).IsFalse();
             await Assert.That(opened).IsEquivalentTo(["a-old"], CollectionOrdering.Matching);
         });
@@ -413,7 +411,7 @@ public class SessionRailViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Counts_track_the_cache() {
+    public async Task Groups_track_the_cache() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var (service, _, rail) = Build();
             using (rail) {
@@ -421,29 +419,11 @@ public class SessionRailViewModelTests {
                 service.Agents.AddOrUpdate(Dto("a1", "/dev/alpha"));
                 service.Agents.AddOrUpdate(Dto("a2", "/dev/alpha/wt/feature-x"));
                 await Assert.That(rail.IsEmpty).IsFalse();
-                await Assert.That(rail.Groups[0].CountText).IsEqualTo("2 live");
+                await Assert.That(rail.Groups[0].Sessions.Count).IsEqualTo(2);
 
                 service.Agents.RemoveKey("a2");
-                await Assert.That(rail.Groups[0].CountText).IsEqualTo("1 live");
+                await Assert.That(rail.Groups[0].Sessions.Count).IsEqualTo(1);
             }
-        });
-    }
-
-    /// A stopped agent's row reads Done before the server lists its session ended; the group count
-    /// agrees with the row instead of calling it live, and the header counts only what runs.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task A_completed_local_row_counts_as_ended() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            using var directory = new FakeAgentDirectory();
-            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System);
-            var repo = new RepoIdentity("path:/repo", "repo");
-            directory.Rows.AddOrUpdate(AgentRow.FromLocal(Dto("a", "/repo"), repo));
-            directory.Rows.AddOrUpdate(AgentRow.FromLocal(Dto("b", "/repo", status: "Completed"), repo));
-
-            var group = rail.Groups.Single();
-            await Assert.That(group.CountText).IsEqualTo("1 live");
-            await Assert.That(group.Tooltip).Contains("1 live · 1 ended");
         });
     }
 
@@ -458,7 +438,7 @@ public class SessionRailViewModelTests {
                 service.Agents.AddOrUpdate(Dto("a2", "/dev/alpha", created: DateTime.UtcNow.AddHours(-1)));
                 await Assert.That(rail.Groups[0].Sessions[0].Id).IsEqualTo("a2");
                 await Assert.That(rail.Groups[0].Sessions[1].Id).IsEqualTo("a1");
-                rail.SelectedSessionKey = "local:a1";
+                rail.OpenSessionKey = "local:a1";
                 await Assert.That(rail.Groups[0].Sessions[1].Id).IsEqualTo("a1");
                 await Assert.That(rail.Groups[0].Sessions[1].IsSelected).IsTrue();
                 await Assert.That(rail.Groups[0].Sessions[0].Id).IsEqualTo("a2");
@@ -479,9 +459,9 @@ public class SessionRailViewModelTests {
                 await Assert.That(alpha.IsExpanded).IsTrue();
                 alpha.ToggleCommand.Execute().Subscribe();
                 service.Agents.AddOrUpdate(Dto("a2", "/dev/alpha"));
-                rail.SelectedSessionKey = "local:a2";
+                rail.OpenSessionKey = "local:a2";
                 await Assert.That(alpha.IsExpanded).IsFalse();
-                await Assert.That(alpha.CountText).IsEqualTo("2 live");
+                await Assert.That(alpha.Sessions.Count).IsEqualTo(2);
                 await Assert.That(rail.Groups.Single(g => g.Label == "beta").IsExpanded).IsTrue();
                 service.Agents.RemoveKeys(["a1", "a2"]);
                 service.Agents.AddOrUpdate(Dto("a3", "/dev/alpha"));
@@ -515,10 +495,10 @@ public class SessionRailViewModelTests {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var (directory, sessions, _, _, rail) = BuildWithControls();
             using (directory) using (sessions) {
-                rail.SelectedSessionKey = "server:s1";
+                rail.OpenSessionKey = "server:s1";
                 rail.Dispose();
-                rail.SelectedSessionKey = null;
-                rail.SelectedSessionKey = "local:a1";
+                rail.OpenSessionKey = null;
+                rail.OpenSessionKey = "local:a1";
                 await Assert.That(sessions.Kept).IsEqualTo("s1");
             }
         });
@@ -569,6 +549,69 @@ public class SessionRailViewModelTests {
                 await Assert.That(remoteSession.MachineBadge).IsEqualTo("work-mac");
             }
         });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_clicked_row_is_selected_before_its_open_runs_and_a_refused_open_reverts_it() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var paints = new Queue<Action>();
+            var opened = new List<string>();
+            var (directory, rail) = OpeningRail(paints, opened, refuse: "refused");
+            using (directory)
+            using (rail) {
+                RailSessionViewModel Row(string id) => rail.Groups.Single().Sessions.Single(s => s.Id == id);
+
+                Row("next").OpenCommand.Execute().Subscribe();
+                await Assert.That(Row("next").IsSelected).IsTrue();
+                await Assert.That(Row("open").IsSelected).IsFalse();
+                await Assert.That(opened).IsEmpty();
+                paints.Dequeue()();
+                await Assert.That(opened).IsEquivalentTo(["next"]);
+                await Assert.That(Row("next").IsSelected).IsTrue();
+
+                Row("refused").OpenCommand.Execute().Subscribe();
+                await Assert.That(Row("refused").IsSelected).IsTrue();
+                paints.Dequeue()();
+                await Assert.That(Row("refused").IsSelected).IsFalse();
+                await Assert.That(Row("next").IsSelected).IsTrue();
+            }
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_later_click_supersedes_an_open_not_yet_run() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var paints = new Queue<Action>();
+            var opened = new List<string>();
+            var (directory, rail) = OpeningRail(paints, opened, refuse: null);
+            using (directory)
+            using (rail) {
+                RailSessionViewModel Row(string id) => rail.Groups.Single().Sessions.Single(s => s.Id == id);
+
+                Row("next").OpenCommand.Execute().Subscribe();
+                Row("refused").OpenCommand.Execute().Subscribe();
+                while (paints.Count > 0) paints.Dequeue()();
+
+                await Assert.That(opened).IsEquivalentTo(["refused"]);
+                await Assert.That(Row("refused").IsSelected).IsTrue();
+                await Assert.That(Row("next").IsSelected).IsFalse();
+            }
+        });
+    }
+
+    static (FakeAgentDirectory Directory, SessionRailViewModel Rail) OpeningRail(Queue<Action> paints, List<string> opened, string? refuse) {
+        var directory = new FakeAgentDirectory();
+        SessionRailViewModel? rail = null;
+        rail = new SessionRailViewModel(directory, id => {
+            opened.Add(id);
+            if (id != refuse) rail!.OpenSessionKey = $"local:{id}";
+        }, _ => { }, TimeProvider.System, afterPaint: paints.Enqueue);
+        foreach (var id in new[] { "open", "next", "refused" })
+            directory.Rows.AddOrUpdate(AgentRow.FromLocal(Dto(id, "/repo"), new RepoIdentity("path:/repo", "repo")));
+        rail.OpenSessionKey = "local:open";
+        return (directory, rail);
     }
 
     [Test]
@@ -699,8 +742,8 @@ public class SessionRailViewModelTests {
             rail.State = RailState.Live;
             await Assert.That(current(ended)).IsFalse();
 
-            rail.SelectedSessionKey = ended.Key;
-            await Assert.That(current(ended)).IsTrue();
+            rail.OpenSessionKey = ended.Key;
+            await Assert.That(current!(ended)).IsTrue();
         });
     }
 
@@ -710,9 +753,9 @@ public class SessionRailViewModelTests {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var (directory, sessions, _, _, rail) = BuildWithControls();
             using (directory) using (sessions) using (rail) {
-                rail.SelectedSessionKey = "server:s1";
+                rail.OpenSessionKey = "server:s1";
                 await Assert.That(sessions.Kept).IsEqualTo("s1");
-                rail.SelectedSessionKey = "local:a1";
+                rail.OpenSessionKey = "local:a1";
                 await Assert.That(sessions.Kept).IsNull();
             }
         });
@@ -1019,7 +1062,7 @@ public class SessionRailViewModelTests {
 
                 rail.State = RailState.Live;
                 await Assert.That(Ids(rail.Groups.Single())).IsEquivalentTo(["a1"]);
-                rail.SelectedSessionKey = "server:e1";
+                rail.OpenSessionKey = "server:e1";
                 await Assert.That(Ids(rail.Groups.Single()).OrderBy(id => id, StringComparer.Ordinal)).IsEquivalentTo(["a1", "e1"], CollectionOrdering.Matching);
 
                 rail.State = RailState.Ended;
@@ -1030,126 +1073,23 @@ public class SessionRailViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Show_more_loads_ended_sessions_and_the_footer_names_what_is_counted() {
+    public async Task View_all_shows_while_the_listing_holds_older_ended_sessions_the_filter_admits() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var (directory, sessions, _, _, rail) = BuildWithControls();
             using (directory) using (sessions) using (rail) {
-                sessions.PagingSubject.OnNext(new ServerSessionsPaging(12, 212, 1, true, false));
-                await Assert.That(rail.LoadedText).IsEqualTo("12 of 212 ended sessions");
-                await Assert.That(rail.ShowsShowMore).IsTrue();
-                await Assert.That(rail.ShowMoreLabel).IsEqualTo("Load 20 more");
-                await Assert.That(rail.AtCap).IsFalse();
+                await Assert.That(rail.ShowsViewAll).IsFalse();
 
-                var gate = new TaskCompletionSource();
-                sessions.ShowMoreGate = gate.Task;
-                var loading = rail.ShowMoreCommand.Execute().ToTask();
-                await Assert.That(rail.ShowMoreLabel).IsEqualTo("Loading…");
-                await Assert.That(await rail.ShowMoreCommand.CanExecute.FirstAsync()).IsFalse();
-                gate.SetResult();
-                await loading;
-                await Assert.That(sessions.ShowMoreCalls).IsEqualTo(1);
-
-                sessions.PagingSubject.OnNext(new ServerSessionsPaging(204, 212, 11, true, false));
-                await Assert.That(rail.ShowMoreLabel).IsEqualTo("Load 8 more");
-
-                sessions.PagingSubject.OnNext(new ServerSessionsPaging(500, 1000, 25, false, true));
-                await Assert.That(rail.ShowsShowMore).IsFalse();
-                await Assert.That(rail.AtCap).IsTrue();
-                await Assert.That(SessionRailViewModel.CapNote).IsEqualTo("Loading limit reached · search or narrow the scope for older sessions");
-            }
-        });
-    }
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task Completed_ended_listing_hides_the_count_and_pagination() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var (directory, sessions, _, _, rail) = BuildWithControls();
-            using (directory) using (sessions) using (rail) {
-                sessions.PagingSubject.OnNext(new ServerSessionsPaging(4, 4, 1, false, false));
-                await Assert.That(rail.LoadedText).IsEqualTo("");
-                await Assert.That(rail.ShowsShowMore).IsFalse();
-                await Assert.That(rail.AtCap).IsFalse();
-
-                sessions.PagingSubject.OnNext(new ServerSessionsPaging(500, 500, 25, false, true));
-                await Assert.That(rail.LoadedText).IsEqualTo("");
-                await Assert.That(rail.AtCap).IsFalse();
-            }
-        });
-    }
-
-    /// A group with nothing running shows no header count; its tooltip's ended count says it covers
-    /// only what is loaded until every page of the ended list is in.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task An_ended_only_group_counts_in_its_tooltip_what_is_loaded_while_ended_pages_remain() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var (directory, sessions, _, _, rail) = BuildWithControls();
-            using (directory) using (sessions) using (rail) {
-                directory.Rows.AddOrUpdate([Server("e1"), Server("e2"), Server("e3"), Server("e4")]);
-                sessions.PagingSubject.OnNext(new ServerSessionsPaging(20, 106, 1, true, false));
-                var group = rail.Groups.Single();
-                await Assert.That(group.CountText).IsEqualTo("");
-                await Assert.That(group.Tooltip).Contains("4 ended loaded");
-
-                rail.State = RailState.Live;
-                rail.State = RailState.Ended;
-                await Assert.That(rail.Groups.Single().Tooltip).Contains("4 ended loaded");
-
-                sessions.PagingSubject.OnNext(new ServerSessionsPaging(106, 106, 6, false, false));
-                group = rail.Groups.Single();
-                await Assert.That(group.CountText).IsEqualTo("");
-                await Assert.That(group.Tooltip).Contains("4 ended");
-                await Assert.That(group.Tooltip).DoesNotContain("loaded");
-            }
-        });
-    }
-
-    /// A group with only live rows loaded can still have ended sessions on a later page; the live
-    /// count in the header is complete either way.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task A_live_only_group_counts_its_live_sessions_while_ended_pages_remain() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var (directory, sessions, _, _, rail) = BuildWithControls();
-            using (directory) using (sessions) using (rail) {
-                directory.Rows.AddOrUpdate([Local("a"), Local("b")]);
-                sessions.PagingSubject.OnNext(new ServerSessionsPaging(20, 106, 1, true, false));
-                var group = rail.Groups.Single();
-                await Assert.That(group.CountText).IsEqualTo("2 live");
-                await Assert.That(group.Tooltip).DoesNotContain("ended");
-
-                rail.State = RailState.Live;
-                await Assert.That(rail.Groups.Single().CountText).IsEqualTo("2 live");
-            }
-        });
-    }
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task Live_filter_hides_ended_pagination_and_switching_back_restores_it() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var (directory, sessions, _, _, rail) = BuildWithControls();
-            using (directory) using (sessions) using (rail) {
                 sessions.PagingSubject.OnNext(new ServerSessionsPaging(20, 84, 1, true, false));
+                await Assert.That(rail.ShowsViewAll).IsTrue();
+
                 rail.State = RailState.Live;
-                await Assert.That(rail.LoadedText).IsEqualTo("");
-                await Assert.That(rail.ShowsShowMore).IsFalse();
-                await Assert.That(await rail.ShowMoreCommand.CanExecute.FirstAsync()).IsFalse();
+                await Assert.That(rail.ShowsViewAll).IsFalse();
 
                 rail.State = RailState.Ended;
-                await Assert.That(rail.LoadedText).IsEqualTo("20 of 84 ended sessions");
-                await Assert.That(rail.ShowsShowMore).IsTrue();
-                await Assert.That(await rail.ShowMoreCommand.CanExecute.FirstAsync()).IsTrue();
+                await Assert.That(rail.ShowsViewAll).IsTrue();
 
-                sessions.PagingSubject.OnNext(new ServerSessionsPaging(500, 1000, 25, false, true));
-                rail.State = RailState.Live;
-                await Assert.That(rail.LoadedText).IsEqualTo("");
-                await Assert.That(rail.AtCap).IsFalse();
-
-                rail.State = RailState.All;
-                await Assert.That(rail.LoadedText).IsEqualTo("500 of 1000 ended sessions");
-                await Assert.That(rail.AtCap).IsTrue();
+                sessions.PagingSubject.OnNext(new ServerSessionsPaging(4, 4, 1, false, false));
+                await Assert.That(rail.ShowsViewAll).IsFalse();
             }
         });
     }
@@ -1189,6 +1129,33 @@ public class SessionRailViewModelTests {
         });
     }
 
+    /// One open group is enough to fold them all; once none is open the same command opens every one, persisting once per press.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Toggling_all_folds_every_group_while_any_is_open_then_opens_them_all() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var (directory, sessions, _, persisted, rail) = BuildWithControls();
+            using (directory) using (sessions) using (rail) {
+                rail.Grouping = RailGrouping.Date;
+                directory.Rows.AddOrUpdate([Local("a1"), Local("a2", created: Noon.AddDays(-10))]);
+                await Assert.That(rail.Groups.Count).IsEqualTo(2);
+                await rail.Groups[0].ToggleCommand.Execute();
+                await Assert.That(rail.AnyExpanded).IsTrue();
+
+                var writes = persisted.Count;
+                await rail.ToggleAllExpandedCommand.Execute();
+                await Assert.That(rail.Groups.Any(group => group.IsExpanded)).IsFalse();
+                await Assert.That(rail.AnyExpanded).IsFalse();
+                await Assert.That(persisted.Count).IsEqualTo(writes + 1);
+                await Assert.That(persisted[^1].Collapsed).IsEquivalentTo(rail.Groups.Select(group => group.Key));
+
+                await rail.ToggleAllExpandedCommand.Execute();
+                await Assert.That(rail.Groups.All(group => group.IsExpanded)).IsTrue();
+                await Assert.That(persisted[^1].Collapsed).IsEmpty();
+            }
+        });
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Apply_preferences_rearranges_without_persisting() {
@@ -1224,56 +1191,457 @@ public class SessionRailViewModelTests {
         });
     }
 
+    // ── work items ─────────────────────────────────────────────────────────────────────────────
+
+    static RepoSessionDto Tracked(string id, string? workItem, DateTime lastActivity, string status = "ended", DateTime? workItemCreated = null) => new() {
+        SessionId = id, Status = status, Vendor = "claude", Title = id,
+        Owner = new() { UserId = "me", DisplayName = "Alexey" },
+        StartedAt = new DateTimeOffset(lastActivity.AddHours(-1)), LastActivityAt = new DateTimeOffset(lastActivity),
+        EndedAt = status == "ended" ? new DateTimeOffset(lastActivity) : null,
+        Repo = new() { Hash = "h", Owner = "kurrent-io", Name = "kcap-cli" },
+        WorkItem = workItem is null ? null : new() { WorkItemId = workItem, Title = workItem, CreatedAt = workItemCreated is { } at ? new DateTimeOffset(at) : null },
+    };
+
+    static (FakeAgentDirectory Directory, FakeServerSessionsService Sessions, SessionRailViewModel Rail) BuildWithWorkItems(
+            Func<string, string, Task<bool>>? fileSession = null, Func<string, string, Task<bool>>? unfileSession = null,
+            Func<AgentRow, string, CancellationToken, Task<SessionRenameResult>>? renameSession = null,
+            Func<AgentRow, bool>? canRenameSession = null, Func<string, string, Task<bool>>? renameWorkItem = null,
+            IAppNotifier? notifier = null, Func<string, string, Task<string?>>? createWorkItem = null,
+            Action<string>? openWorkItem = null, Func<string, string, string?, Task<string?>>? createProjectWorkItem = null,
+            IReadOnlyList<RailWorkItem>? alsoListed = null) {
+        var directory = new FakeAgentDirectory();
+        var sessions = new FakeServerSessionsService();
+        sessions.ViewerIdsSubject.OnNext(FrozenSet.Create(StringComparer.Ordinal, "me"));
+        var rail = new SessionRailViewModel(directory, _ => { }, _ => { },
+            new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(Noon)),
+            openServerSession: _ => { }, sessions: sessions,
+            preferences: RailPreferences.Default with { Project = new RailProject("p", "P", ["h"]) },
+            readWorkItems: (_, _) => Task.FromResult<RailWorkItems?>(new(true, [.. ServerWorkItems(sessions), .. alsoListed ?? []])),
+            workItemsChanged: sessions.Snapshots.Select(_ => System.Reactive.Unit.Default),
+            fileSession: fileSession, unfileSession: unfileSession, renameSession: renameSession, canRenameSession: canRenameSession, renameWorkItem: renameWorkItem,
+            notifier: notifier, createWorkItem: createWorkItem, openWorkItem: openWorkItem, createProjectWorkItem: createProjectWorkItem);
+        return (directory, sessions, rail);
+    }
+
+    // The server's side: every work item a listed session sits in, newest created first.
+    static IReadOnlyList<RailWorkItem> ServerWorkItems(FakeServerSessionsService sessions) =>
+        [.. sessions.LiveCache.Items.Concat(sessions.EndedCache.Items).Where(dto => dto.WorkItem is not null)
+            .GroupBy(dto => dto.WorkItem!.WorkItemId, StringComparer.Ordinal)
+            .OrderByDescending(item => item.First().WorkItem!.CreatedAt).ThenBy(item => item.Key, StringComparer.Ordinal)
+            .Select(item => new RailWorkItem(item.Key, item.First().WorkItem!.Title, 0, 0,
+                item.ToFrozenDictionary(dto => dto.SessionId, _ => RailWorkItem.NoPart, StringComparer.Ordinal),
+                [.. item.OrderByDescending(dto => dto.LastActivityAt)
+                    .Select(dto => new WorkItemSessionDto { SessionId = dto.SessionId, Owner = dto.Owner, LastActivityAt = dto.LastActivityAt })]))];
+
+    static RailWorkItem Empty(string id) => new(id, id, 0, 0, FrozenDictionary<string, string>.Empty, []);
+
+    static void List(FakeAgentDirectory directory, FakeServerSessionsService sessions, params RepoSessionDto[] listed) {
+        foreach (var dto in listed) {
+            (dto.Status == "active" ? sessions.LiveCache : sessions.EndedCache).AddOrUpdate(dto);
+            directory.Rows.AddOrUpdate(AgentRow.FromServer(dto, hostedPresentation: false));
+        }
+    }
+
+    /// A work item renamed from its header shows its new title at once and keeps it while a listing still carries the old one.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Simplified_rail_projections_split_repo_headers_quiet_done_rows_and_reset_in_one_save() {
+    public async Task A_renamed_work_item_shows_its_new_title_ahead_of_the_listing() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var (directory, sessions, _, persisted, rail) = BuildWithControls();
+            var calls = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            var (directory, sessions, rail) = BuildWithWorkItems(
+                renameWorkItem: (item, title) => { calls.Enqueue($"{item} {title}"); return Task.FromResult(true); });
             using (directory) using (sessions) using (rail) {
-                directory.Rows.AddOrUpdate(Server("done1", title: "Finished work", lastActivity: Noon.AddHours(-5)));
-                directory.Rows.AddOrUpdate(Local("live1", awaiting: false));
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)));
+                var header = rail.Groups.Single(g => g.WorkItemId == "WI-1");
 
-                var group = rail.Groups.Single();
-                await Assert.That(group.OwnerPrefix).IsEqualTo("kurrent-io/");
-                await Assert.That(group.PrimaryLabel).IsEqualTo("kcap-cli");
+                rail.MenuFor(header).Single(item => item.Label == "Rename").Run();
+                var editor = header.TitleEditor!;
+                await Assert.That(editor.Draft).IsEqualTo("WI-1");
+                editor.Draft = "Checkout";
+                await editor.SaveCommand.Execute();
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)));
+                await WorkspaceFixtures.WaitUntilAsync(() => !calls.IsEmpty, what: "the rename sent");
 
-                var doneRow = group.Sessions.Single(r => r.Id == "done1");
-                var liveRow = group.Sessions.Single(r => r.Id == "live1");
-                await Assert.That(doneRow.ShowsActiveStatus).IsFalse();
-                await Assert.That(doneRow.HasSimplifiedSubline).IsFalse();
-                await Assert.That(doneRow.CompactAge).IsEqualTo("5h");
-                await Assert.That(liveRow.ShowsActiveStatus).IsTrue();
-                await Assert.That(liveRow.HasSimplifiedSubline).IsTrue();
-
-                rail.Scope = RailScope.Team;
-                rail.State = RailState.Live;
-                rail.Sort = RailSort.Created;
-                await Assert.That(rail.HasNarrowingFilters).IsTrue();
-                persisted.Clear();
-
-                await rail.ResetFiltersCommand.Execute();
-                await Assert.That(rail.FiltersDiffer).IsFalse();
-                await Assert.That(rail.HasNarrowingFilters).IsFalse();
-                await Assert.That(persisted.Count).IsEqualTo(1);
-
-                // Qualified host/owner/repo labels keep the repo leaf as PrimaryLabel and host/owner/ as OwnerPrefix.
-                directory.Rows.AddOrUpdate(AgentRow.FromLocal(
-                    Dto("q1", "/src/a") with { Status = "Running" },
-                    new RepoIdentity("repo:ghe.corp/acme/kcap-cli", "ghe.corp/acme/kcap-cli")));
-                var qualified = rail.Groups.Single(g => g.Key == "repo:ghe.corp/acme/kcap-cli");
-                await Assert.That(qualified.OwnerPrefix).IsEqualTo("ghe.corp/acme/");
-                await Assert.That(qualified.PrimaryLabel).IsEqualTo("kcap-cli");
-
-                rail.Grouping = RailGrouping.Date;
-                await Assert.That(rail.Groups.All(g => g is { IsDateGroup: true, HasOwnerPrefix: false })).IsTrue();
+                await Assert.That(calls).IsEquivalentTo(["WI-1 Checkout"]);
+                await Assert.That(header.TitleEditor).IsNull();
+                await Assert.That(rail.Groups.Single(g => g.WorkItemId == "WI-1").Label).IsEqualTo("Checkout");
             }
+        });
+    }
 
-            using var lockedDir = new FakeAgentDirectory();
-            using var lockedRail = new SessionRailViewModel(lockedDir, _ => { }, _ => { }, TimeProvider.System, scopeLocked: true);
-            lockedRail.State = RailState.Ended;
-            await lockedRail.ResetFiltersCommand.Execute();
-            await Assert.That(lockedRail.Scope).IsEqualTo(RailScope.Mine);
-            await Assert.That(lockedRail.State).IsEqualTo(RailState.All);
+    /// A rename the server refuses puts the old title back and says so.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_refused_rename_puts_the_old_title_back() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var refusal = new TaskCompletionSource<bool>();
+            var notifier = new RecordingNotifier();
+            var (directory, sessions, rail) = BuildWithWorkItems(renameWorkItem: (_, _) => refusal.Task, notifier: notifier);
+            using (directory) using (sessions) using (rail) {
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)));
+                RailGroupViewModel Header() => rail.Groups.Single(g => g.WorkItemId == "WI-1");
+
+                rail.MenuFor(Header()).Single(item => item.Label == "Rename").Run();
+                Header().TitleEditor!.Draft = "Checkout";
+                await Header().TitleEditor!.SaveCommand.Execute();
+                await Assert.That(Header().Label).IsEqualTo("Checkout");
+                refusal.SetResult(false);
+                await WorkspaceFixtures.WaitUntilAsync(() => notifier.Notified.Count > 0, what: "the refusal settled");
+
+                await Assert.That(Header().Label).IsEqualTo("WI-1");
+                await Assert.That(notifier.Notified).IsEquivalentTo(["Couldn't rename the work item"]);
+            }
+        });
+    }
+
+    /// A work item removed from the sidebar takes its sessions with it, including one filed under it later, and stays
+    /// removed across preferences until restored.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_work_item_removed_from_the_sidebar_leaves_with_its_sessions() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var (directory, sessions, rail) = BuildWithWorkItems();
+            using (directory) using (sessions) using (rail) {
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)), Tracked("b", "WI-1", Noon.AddHours(-2)));
+
+                rail.MenuFor(rail.Groups.Single(g => g.WorkItemId == "WI-1")).Single(item => item.Label == "Remove from sidebar").Run();
+                List(directory, sessions, Tracked("c", "WI-1", Noon.AddMinutes(-5)));
+
+                await Assert.That(rail.Groups).IsEmpty();
+                await Assert.That(rail.Preferences.Removed).IsEquivalentTo([SessionRailViewModel.WorkItemKey("WI-1")]);
+                await Assert.That(rail.RestoreRemovedText).IsEqualTo("Show 1 removed work item");
+                rail.RestoreRemovedCommand.Execute().Subscribe();
+                await Assert.That(rail.Groups.Single(g => g.WorkItemId == "WI-1").Sessions).Count().IsEqualTo(3);
+            }
+        });
+    }
+
+    /// Rename is offered only on a session the app says can be renamed, and renames that row.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Rename_is_offered_only_on_a_session_that_can_be_renamed() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var calls = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            var (directory, sessions, rail) = BuildWithWorkItems(renameSession: (row, title, _) => {
+                calls.Enqueue($"{row.SessionId} {title}");
+                return Task.FromResult(new SessionRenameResult(true, title, null));
+            }, canRenameSession: row => row.SessionId == "mine");
+            using (directory) using (sessions) using (rail) {
+                List(directory, sessions, Tracked("mine", null, Noon.AddHours(-1)), Tracked("theirs", null, Noon.AddHours(-2)));
+                RailSessionViewModel Row(string id) => rail.Groups.SelectMany(g => g.Sessions).Single(s => s.Row.SessionId == id);
+
+                await Assert.That(rail.MenuFor(Row("theirs")).Select(item => item.Label)).DoesNotContain("Rename");
+                rail.MenuFor(Row("mine")).Single(item => item.Label == "Rename").Run();
+                var editor = Row("mine").TitleEditor!;
+                editor.Draft = "Checkout";
+                await editor.SaveCommand.Execute();
+                await WorkspaceFixtures.WaitUntilAsync(() => !calls.IsEmpty, what: "the rename sent");
+
+                await Assert.That(calls).IsEquivalentTo(["mine Checkout"]);
+                await Assert.That(Row("mine").TitleEditor).IsNull();
+                await Assert.That(Row("mine").Primary).IsEqualTo("Checkout");
+            }
+        });
+    }
+
+    /// Convert is offered only on a session in no work item, and once converted the session is not offered it again;
+    /// a refusal says so.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Convert_to_work_item_is_offered_only_on_a_session_in_no_work_item() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var calls = new List<string>();
+            var notifier = new RecordingNotifier();
+            var (directory, sessions, rail) = BuildWithWorkItems(notifier: notifier, createWorkItem: (id, title) => {
+                calls.Add($"{id} {title}");
+                return Task.FromResult<string?>(id == "loose" ? "WI-9" : null);
+            });
+            using (directory) using (sessions) using (rail) {
+                List(directory, sessions, Tracked("filed", "WI-1", Noon.AddHours(-1)), Tracked("loose", null, Noon.AddHours(-2)), Tracked("refused", null, Noon.AddHours(-3)));
+                RailSessionViewModel Row(string id) => rail.Groups.SelectMany(g => g.Sessions).Single(s => s.Row.SessionId == id);
+                const string convert = "Convert to work item";
+
+                await Assert.That(rail.MenuFor(Row("filed")).Select(item => item.Label)).DoesNotContain(convert);
+                rail.MenuFor(Row("loose")).Single(item => item.Label == convert).Run();
+                rail.MenuFor(Row("refused")).Single(item => item.Label == convert).Run();
+
+                await Assert.That(calls).IsEquivalentTo(["loose loose", "refused refused"]);
+                await Assert.That(rail.MenuFor(Row("loose")).Select(item => item.Label)).DoesNotContain(convert);
+                await Assert.That(rail.MenuFor(Row("refused")).Select(item => item.Label)).Contains(convert);
+                await Assert.That(notifier.Notified).IsEquivalentTo(["Couldn't convert the session to a work item"]);
+            }
+        });
+    }
+
+    /// A new work item is created in the rail's project with its working directory, opened, and listed before it has a
+    /// session, while another session-less work item stays out; a refused one says so and gives the title and directory back.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_new_work_item_is_created_in_the_rails_project_and_opened() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var calls = new List<string>();
+            var opened = new List<string>();
+            var notifier = new RecordingNotifier();
+            var (directory, sessions, rail) = BuildWithWorkItems(notifier: notifier, openWorkItem: opened.Add,
+                createProjectWorkItem: (project, title, workingDirectory) => {
+                    calls.Add($"{project} {title} {workingDirectory}");
+                    return Task.FromResult<string?>(title == "Faster checkout" ? "WI-9" : null);
+                },
+                alsoListed: [Empty("WI-9"), Empty("WI-8")]);
+            using (directory) using (sessions) using (rail) {
+                await Assert.That(rail.OffersCreateWorkItem).IsTrue();
+                await Assert.That(rail.WorkItemGroups).IsEmpty();
+
+                rail.NewWorkItemTitle = "  Faster checkout ";
+                rail.NewWorkItemDirectory = "/src/shop";
+                rail.CreateWorkItemCommand.Execute().Subscribe();
+                await Assert.That(rail.NewWorkItemDirectory).IsNull();
+                rail.NewWorkItemTitle = "Refused";
+                rail.NewWorkItemDirectory = "/src/other";
+                rail.CreateWorkItemCommand.Execute().Subscribe();
+
+                await Assert.That(calls).IsEquivalentTo(["p Faster checkout /src/shop", "p Refused /src/other"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+                await Assert.That(opened).IsEquivalentTo(["WI-9"]);
+                await Assert.That(rail.WorkItemGroups.Select(group => group.Label)).IsEquivalentTo(["WI-9"]);
+                await Assert.That(rail.Preferences.Created).IsEquivalentTo(["WI-9"]);
+                await Assert.That(notifier.Notified).IsEquivalentTo(["Couldn't create the work item"]);
+                await Assert.That(rail.NewWorkItemTitle).IsEqualTo("Refused");
+                await Assert.That(rail.NewWorkItemDirectory).IsEqualTo("/src/other");
+            }
+        });
+    }
+
+    /// A work item holding none of the viewer's sessions is listed when the viewer created it, however long ago and
+    /// wherever they created it; one someone else or kcap created stays out.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task An_empty_work_item_the_viewer_created_is_listed() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var now = new DateTimeOffset(Noon);
+            var (directory, sessions, rail) = BuildWithWorkItems(alsoListed: [
+                Empty("WI-1") with { CreatedBy = "me", CreatedAt = now.AddDays(-1) },
+                Empty("WI-2") with { CreatedBy = "me", CreatedAt = now.AddDays(-4) },
+                Empty("WI-3") with { CreatedBy = "them", CreatedAt = now.AddDays(-1) },
+                Empty("WI-4") with { CreatedAt = now.AddDays(-1) }]);
+            using (directory) using (sessions) using (rail)
+                await Assert.That(rail.WorkItemGroups.Select(group => group.Label)).IsEquivalentTo(["WI-1", "WI-2"]);
+        });
+    }
+
+    /// A row dropped on another work item is filed there, dropped out it leaves its work item, and where it already is nothing happens.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Dropping_a_row_files_it_under_a_work_item_or_out_of_one() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var calls = new List<string>();
+            var (directory, sessions, rail) = BuildWithWorkItems(
+                (item, id) => { calls.Add($"file {item} {id}"); return Task.FromResult(true); },
+                (item, id) => { calls.Add($"unfile {item} {id}"); return Task.FromResult(true); });
+            using (directory) using (sessions) using (rail) {
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)), Tracked("b", "WI-2", Noon.AddHours(-2)),
+                    Tracked("loose", null, Noon.AddHours(-3)));
+                rail.DropOn(["a"], "WI-2")!();
+                rail.DropOn(["a"], null)!();
+                rail.DropOn(["loose"], "WI-1")!();
+
+                await Assert.That(rail.DropOn(["b"], "WI-2") is null).IsTrue();
+                await Assert.That(rail.DropOn(["loose"], "WI-1") is null).IsTrue();
+                await Assert.That(rail.DropOn(["a"], null) is null).IsTrue();
+                await Assert.That(calls).IsEquivalentTo(["file WI-2 a", "unfile WI-2 a", "file WI-1 loose"],
+                    TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            }
+        });
+    }
+
+    /// Every work item holding the viewer's sessions heads the rail however long ago they were worked on; the sessions
+    /// the rail does not list still count for its page.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Work_items_holding_the_viewers_sessions_head_the_rail_however_old() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var (directory, sessions, rail) = BuildWithWorkItems();
+            using (directory) using (sessions) using (rail) {
+                sessions.EndedCache.AddOrUpdate(Tracked("unlisted", "WI-2", Noon.AddDays(-20)));
+                List(directory, sessions, Tracked("old", "WI-1", Noon.AddDays(-10)), Tracked("listed", "WI-2", Noon.AddDays(-30)));
+
+                await Assert.That(rail.WorkItemGroups.Select(g => g.Label)).IsEquivalentTo(["WI-1", "WI-2"]);
+                await Assert.That(rail.SessionGroups.SelectMany(Ids)).IsEmpty();
+                var item = rail.WorkItemGroups.Single(g => g.Label == "WI-2");
+                await Assert.That(Ids(item)).IsEquivalentTo(["listed"]);
+                await Assert.That(item.MoreText).IsEqualTo("1 more");
+            }
+        });
+    }
+
+    /// The rail lists at most five work items, the latest worked on first whatever order the server sends, and offers the
+    /// rest through View all; a work item left out leaves its sessions among the rest.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_rail_lists_the_five_latest_work_items_and_offers_the_rest() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var (directory, sessions, rail) = BuildWithWorkItems();
+            using (directory) using (sessions) using (rail) {
+                List(directory, sessions, [.. Enumerable.Range(1, 5).Select(i =>
+                    Tracked($"s{i}", $"WI-{i}", Noon.AddDays(-i), workItemCreated: Noon.AddDays(i)))]);
+                await Assert.That(rail.ShowsViewAllWorkItems).IsFalse();
+
+                List(directory, sessions, Tracked("s6", "WI-6", Noon.AddDays(-6), workItemCreated: Noon.AddDays(6)));
+
+                await Assert.That(rail.WorkItemGroups.Select(g => g.Label)).IsEquivalentTo(["WI-1", "WI-2", "WI-3", "WI-4", "WI-5"],
+                    TUnit.Assertions.Enums.CollectionOrdering.Matching);
+                await Assert.That(rail.ShowsViewAllWorkItems).IsTrue();
+                await Assert.That(rail.SessionGroups.SelectMany(Ids)).IsEquivalentTo(["s6"]);
+            }
+        });
+    }
+
+    /// The work items' fold-all opens every work item while none is open, then folds them all, leaving the session groups alone.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Toggling_all_work_items_opens_then_folds_only_the_work_items() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var (directory, sessions, rail) = BuildWithWorkItems();
+            using (directory) using (sessions) using (rail) {
+                List(directory, sessions, Tracked("a", "WI-1", Noon), Tracked("b", "WI-2", Noon));
+                directory.Rows.AddOrUpdate(Local("loose"));
+                await Assert.That(rail.WorkItemGroups.Count).IsEqualTo(2);
+                await Assert.That(rail.AnyWorkItemExpanded).IsFalse();
+                var sessionsOpen = rail.SessionGroups.Select(group => group.IsExpanded).ToList();
+
+                await rail.ToggleAllWorkItemsExpandedCommand.Execute();
+                await Assert.That(rail.WorkItemGroups.All(group => group.IsExpanded)).IsTrue();
+                await Assert.That(rail.AnyWorkItemExpanded).IsTrue();
+
+                await rail.ToggleAllWorkItemsExpandedCommand.Execute();
+                await Assert.That(rail.WorkItemGroups.Any(group => group.IsExpanded)).IsFalse();
+                await Assert.That(rail.SessionGroups.Select(group => group.IsExpanded)).IsEquivalentTo(sessionsOpen);
+            }
+        });
+    }
+
+    /// A work item shows the viewer's latest sessions in it, so an older one the session list pages in stays counted
+    /// rather than joining it, the latest it has not paged in are asked for on their own, and a teammate's stays among
+    /// the sessions.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_work_item_shows_its_latest_sessions_whatever_the_list_paged_in() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var (directory, sessions, rail) = BuildWithWorkItems();
+            using (directory) using (sessions) using (rail) {
+                foreach (var i in Enumerable.Range(2, 4)) sessions.EndedCache.AddOrUpdate(Tracked($"u{i}", "WI-1", Noon.AddHours(-i)));
+                List(directory, sessions, Tracked("recent", "WI-1", Noon.AddHours(-1)), Tracked("older", "WI-1", Noon.AddDays(-1)),
+                    Tracked("theirs", "WI-1", Noon) with { Owner = new() { UserId = "teammate" } });
+
+                await Assert.That(Ids(rail.WorkItemGroups.Single())).IsEquivalentTo(["recent"]);
+                await Assert.That(rail.SessionGroups.SelectMany(Ids)).IsEquivalentTo(["theirs"]);
+                await Assert.That(sessions.Included.Keys).IsEquivalentTo(["recent", "u2", "u3", "u4", "u5"]);
+            }
+        });
+    }
+
+    /// A session in a work item sits only under it, and the Status filter, which is the sessions section's, leaves it there.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_work_items_sessions_sit_under_it_whatever_the_status_filter() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var (directory, sessions, rail) = BuildWithWorkItems();
+            using (directory) using (sessions) using (rail) {
+                List(directory, sessions, Tracked("filed", "WI-1", Noon.AddHours(-1)), Tracked("loose", null, Noon.AddHours(-2)));
+
+                rail.State = RailState.Live;
+
+                await Assert.That(Ids(rail.WorkItemGroups.Single())).IsEquivalentTo(["filed"]);
+                await Assert.That(rail.SessionGroups.SelectMany(Ids)).IsEmpty();
+                rail.State = RailState.All;
+                await Assert.That(rail.SessionGroups.SelectMany(Ids)).IsEquivalentTo(["loose"]);
+            }
+        });
+    }
+
+    /// A dropped row moves into its work item, opened, before the server answers, and moves back when the server refuses the drop.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_drop_shows_at_once_and_a_refused_one_moves_back() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var (directory, sessions, rail) = BuildWithWorkItems((_, _) => answer.Task);
+            using (directory) using (sessions) using (rail) {
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)), Tracked("loose", null, Noon.AddHours(-3)));
+                rail.DropOn(["loose"], "WI-1")!();
+                var shown = Ids(rail.Groups.Single(g => g.WorkItemId == "WI-1")).ToList();
+                var expanded = rail.Groups.Single(g => g.WorkItemId == "WI-1").IsExpanded;
+                answer.SetResult(false);
+
+                await Assert.That(shown).Contains("loose");
+                await Assert.That(expanded).IsTrue();
+                await WorkspaceFixtures.WaitUntilAsync(() => !Ids(rail.Groups.Single(g => g.WorkItemId == "WI-1")).Contains("loose"),
+                    what: "the refused drop moved back");
+            }
+        });
+    }
+
+    /// A read that changes a work item but not the order of work items leaves the groups in place rather than rebuilding them.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_work_item_change_that_keeps_their_order_does_not_rebuild_the_groups() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var (directory, sessions, rail) = BuildWithWorkItems();
+            using (directory) using (sessions) using (rail) {
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)), Tracked("b", "WI-2", Noon.AddHours(-2)));
+                var resets = 0;
+                ((System.Collections.Specialized.INotifyCollectionChanged)rail.WorkItemGroups).CollectionChanged += (_, e) => {
+                    if (e.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Reset) resets++;
+                };
+
+                List(directory, sessions, Tracked("c", "WI-2", Noon.AddHours(-3)));
+
+                await Assert.That(Ids(rail.Groups.Single(g => g.Label == "WI-2"))).Contains("c");
+                await Assert.That(resets).IsEqualTo(0);
+            }
+        });
+    }
+
+    /// A work item shows its five most recent sessions plus any live or open one, and counts the rest for its page.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_work_item_shows_its_recent_live_and_open_sessions() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var (directory, sessions, rail) = BuildWithWorkItems();
+            using (directory) using (sessions) using (rail) {
+                List(directory, sessions, [
+                    .. Enumerable.Range(1, 8).Select(i => Tracked($"s{i}", "WI-1", Noon.AddHours(-i))),
+                    Tracked("live", "WI-1", Noon.AddDays(-1), status: "active"),
+                ]);
+                rail.OpenSessionKey = "server:s8";
+
+                var group = rail.Groups.Single(g => g.IsWorkItem);
+                await Assert.That(Ids(group)).IsEquivalentTo(new[] { "s1", "s2", "s3", "s4", "s5", "live", "s8" });
+                await Assert.That(group.MoreText).IsEqualTo("2 more");
+            }
+        });
+    }
+
+    /// A work item's page over the open session selects the work item's row, and the session row
+    /// stays listed without reading selected until the page closes.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task An_open_work_item_page_selects_its_row_over_the_open_session() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var (directory, sessions, rail) = BuildWithWorkItems();
+            using (directory) using (sessions) using (rail) {
+                List(directory, sessions, [.. Enumerable.Range(1, 8).Select(i => Tracked($"s{i}", "WI-1", Noon.AddHours(-i)))]);
+                rail.OpenSessionKey = "server:s8";
+                var group = rail.Groups.Single(g => g.IsWorkItem);
+                RailSessionViewModel Open() => group.Sessions.Single(s => s.Id == "s8");
+
+                rail.OpenWorkItemId = "WI-1";
+                await Assert.That(group.IsSelected).IsTrue();
+                await Assert.That(Open().IsSelected).IsFalse();
+
+                rail.OpenWorkItemId = null;
+                await Assert.That(group.IsSelected).IsFalse();
+                await Assert.That(Open().IsSelected).IsTrue();
+            }
         });
     }
 
@@ -1369,35 +1737,5 @@ public class SessionRailViewModelTests {
             rail.Descending = false;
             await Assert.That(Labels(rail)).IsEquivalentTo(descDays.Reverse(), CollectionOrdering.Matching);
         });
-    }
-
-    [Test]
-    [Arguments(20, 20, 0, "Loaded 20 more ended sessions", "")]
-    [Arguments(1, 1, 0, "Loaded 1 more ended session", "")]
-    [Arguments(20, 20, 1, "Loaded 20 more ended sessions", "8 in collapsed group T")]
-    [Arguments(20, 20, 2, "Loaded 20 more ended sessions", "11 in collapsed groups T, kcap")]
-    [Arguments(20, 20, 4, "Loaded 20 more ended sessions", "15 in collapsed groups T, kcap and 2 more")]
-    [Arguments(20, 17, 0, "Loaded 20 more ended sessions", "3 hidden by filters")]
-    [Arguments(20, 0, 2, "Loaded 20 more ended sessions", "11 in collapsed groups T, kcap · 20 hidden by filters")]
-    [Arguments(0, 0, 0, "No more ended sessions to load", "")]
-    public async Task Load_more_confirms_how_many_sessions_arrived_and_where_they_are_out_of_sight(
-            int arrived, int shown, int folded, string title, string subtitle) {
-        (string, int)[] groups = [("T", 8), ("kcap", 3), ("server", 2), ("docs", 2)];
-        var notice = SessionRailViewModel.LoadMoreNotice(arrived, shown, groups[..folded], failed: false);
-        await Assert.That(notice).IsEqualTo(new AppNotice(subtitle, AppNoticeKind.Success, title));
-    }
-
-    [Test]
-    public async Task Load_more_warns_when_the_page_could_not_be_read() {
-        var notice = SessionRailViewModel.LoadMoreNotice(0, 0, [], failed: true);
-        await Assert.That(notice).IsEqualTo(new AppNotice("Try again in a moment.", AppNoticeKind.Warning, "Couldn't load more ended sessions"));
-    }
-
-    [Test]
-    public async Task Load_more_names_what_arrived_when_only_part_of_the_read_failed() {
-        var notice = SessionRailViewModel.LoadMoreNotice(2, 2, [("T", 2)], failed: true);
-        await Assert.That(notice).IsEqualTo(new AppNotice(
-            "Loaded 2 more ended sessions · 2 in collapsed group T · Try again in a moment.", AppNoticeKind.Warning,
-            "Couldn't load all the ended sessions"));
     }
 }

@@ -30,6 +30,7 @@ internal static class PtyEnvScrub {
         HostedAgent.BridgeUrlVar,
         HostedAgent.SessionKindVar,
         HostedAgent.FlowRoleVar,
-        HostedAgent.DaemonAgentIdVar
+        HostedAgent.DaemonAgentIdVar,
+        HostedAgent.ProjectIdVar
     ];
 }

@@ -186,6 +186,14 @@ public class LaunchRequestTests {
     }
 
     [Test]
+    public async Task A_picked_project_adds_the_project_id_key() {
+        var json = Payload(new LaunchRequest("kcap-dev", "/repo", "claude", "go", ProjectId: "proj-1"));
+
+        await Assert.That(json.EnumerateObject().Select(p => p.Name).ToArray()).IsEquivalentTo([.. TwelveKeys, "project_id"]);
+        await Assert.That(json.GetProperty("project_id").GetString()).IsEqualTo("proj-1");
+    }
+
+    [Test]
     public async Task A_blank_account_id_is_sent_as_no_key() {
         var json = Payload(new LaunchRequest("kcap-dev", "/repo", "claude", "go", AccountId: "  "));
         var keys = json.EnumerateObject().Select(p => p.Name).ToArray();

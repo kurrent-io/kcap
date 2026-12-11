@@ -278,7 +278,8 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             HandoffOutcomeReader? handoffOutcomes = null,
             IPageContentSource? pageContent = null, PageLinkRouter? pageLinks = null, IWebViewAvailability? webView = null,
             ComposerPickers? pickers = null,
-            Func<bool>? inAppPages = null, IObservable<SessionModelCatalog>? models = null,
+            Func<bool>? inAppPages = null, IWorkItemPageApi? workItems = null, Action<string>? openWorkItem = null,
+            IObservable<SessionModelCatalog>? models = null,
             PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null, ChatReadingPositions? readingPositions = null,
             DesktopUsage? usage = null) {
         AgentId = agentId;
@@ -364,11 +365,11 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                 if (!show && IsArtefactsActive) ActiveTab = WorkspaceTab.Chat;
             }).DisposeWith(_disposables);
         WorkContext = new WorkContextViewModel(presence.Select(p => p.Dto), workContext, time, opener, runs, requestSignIn, signInCompleted,
-            actions.OpenWorkItemInWeb, plans, planActivity, artefacts: Artefacts, serverLane: serverLane,
+            openWorkItem, plans, planActivity, artefacts: Artefacts, serverLane: serverLane,
             canSendToAgent: () => Chat is { ShowsComposer: true, CanSendText: true },
             sendToAgent: text => Chat?.SendTextAsync(text) ?? Task.FromResult(false),
             canDraftForAgent: () => Chat is { ShowsComposer: true }, draftForAgent: PrefillComposer, models: models,
-            layout: workContextLayout);
+            layout: workContextLayout, workItems: workItems, notifier: notifier);
         _showsProgressiveDisclosure = Observable.Switch(this.WhenAnyValue(w => w.IsChatActive, w => w.Chat, w => w.Subagent,
                 (active, chat, subagent) => active ? subagent?.Chat ?? chat : null)
             .Select(static chat => chat is null ? Observable.Return(false) : chat.WhenAnyValue(c => c.HasProgressiveDisclosureMarks)))
@@ -567,7 +568,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             var kind  = dto?.Kind ?? row?.Kind ?? UnresolvedKind;
             var label = dto?.Kind == AgentActionService.AttachedKind ? AttachedAgentCopy.SteeredSession
                       : dto is not null ? $"{dto.Kind} · {dto.Vendor} · {RepoLabel.Leaf(dto.RepoPath)}"
-                      : row is not null ? $"{row.Kind} · {row.Vendor} · {RepoLabel.Leaf(row.RepoPath)}"
+                      : row is not null ? AgentActionService.StopLabel(row)
                       : agentId;
             actions.RequestStop(agentId, label, kind);
         }, canStop);

@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using Capacitor.Cli.Core.LocalIpc;
-using Capacitor.Cli.Core.WorkItems;
 
 namespace Capacitor.App.Services;
 
@@ -82,6 +81,14 @@ public sealed class AgentActionService {
     /// A terminal session the daemon steers rather than hosts. Its stop only disconnects the steering, which strands
     /// no flow, so it confirms nothing.
     public const string AttachedKind = AgentKinds.Attached;
+
+    public void RequestStop(AgentRow row) => RequestStop(row.Id, StopLabel(row), row.Kind, row.Origin);
+
+    /// How a stop names the agent in its confirm and its failure toasts.
+    public static string StopLabel(AgentRow row) =>
+        row.IsAttached ? ViewModels.AttachedAgentCopy.SteeredSession
+        : row.Origin == AgentOrigin.Remote ? $"{row.Vendor} · {row.RepoGroupLabel}"
+        : $"{row.Kind} · {row.Vendor} · {RepoLabel.Leaf(row.RepoPath)}";
 
     /// Per-agent gating: a second Stop for the same agent no-ops while one is pending — including
     /// while a protected kind's confirm-then-force dialog is still open, since the agent stays
@@ -193,16 +200,6 @@ public sealed class AgentActionService {
     /// A session's own page, for a row no agent stands behind. Never throws.
     public void OpenSessionInWeb(string sessionId) =>
         OpenUrl(_remoteServerUrl, $"/sessions/{Uri.EscapeDataString(sessionId)}", "Not signed in to a server");
-
-    /// The work item's page, always on the app profile's own server: that is the server whose read
-    /// named the id, and a daemon snapshot's server may be a different one. Never throws.
-    public void OpenWorkItemInWeb(string workItemId) {
-        if (WorkContextIds.ValidWorkItemId(workItemId) is not { } id) {
-            _notifier.Notify("This work item has no usable id");
-            return;
-        }
-        OpenUrl(_remoteServerUrl, $"/work-items/{Uri.EscapeDataString(id)}", "Not signed in to a server");
-    }
 
     static string AgentPath(string agentId) => $"/agents/{Uri.EscapeDataString(agentId)}";
 

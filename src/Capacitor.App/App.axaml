@@ -37,12 +37,17 @@
         <Style Selector="Button.kcapPrimary.sendIdle">
             <Setter Property="views:FocusOutline.Brush" Value="{DynamicResource KcapMutedBrush}" />
         </Style>
+        <!-- Fluent shrinks a pressed button to 98%. -->
+        <Style Selector="Button:pressed, ToggleButton:pressed, RepeatButton:pressed">
+            <Setter Property="RenderTransform" Value="none" />
+        </Style>
         <StyleInclude Source="avares://MarkView.Avalonia/Themes/MarkdownTheme.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/MarkdownStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/PullRequestStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/ChatBubbleStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/Onboarding/OnboardingStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/StatusStyles.axaml" />
+        <StyleInclude Source="avares://kcap-desktop/Views/Pages/ListPageStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/NoticeStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Design/Overlays.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Design/Fields.axaml" />
@@ -171,6 +176,21 @@
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="Foreground" Value="{StaticResource KcapFaintBrush}" />
             <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />
+        </Style>
+        <!-- Every other pane splitter shows a grip centered on its divider, so the edge reads as draggable. -->
+        <Style Selector="GridSplitter:not(.sidebarSplitter)">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Panel Background="{TemplateBinding Background}">
+                        <Border x:Name="PART_Grip" Width="4" Height="32" CornerRadius="2"
+                                HorizontalAlignment="Center" VerticalAlignment="Center"
+                                Background="{StaticResource KcapBorderBrush}" />
+                    </Panel>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="GridSplitter:not(.sidebarSplitter):pointerover /template/ Border#PART_Grip, GridSplitter:not(.sidebarSplitter):pressed /template/ Border#PART_Grip">
+            <Setter Property="Background" Value="{StaticResource KcapFaintBrush}" />
         </Style>
         <StyleInclude Source="avares://kcap-desktop/Views/SettingsStyles.axaml" />
         <!-- The shell's panes take their role colours, shared with Modern (Design/Themes.axaml). -->
