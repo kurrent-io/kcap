@@ -19,7 +19,7 @@ namespace Capacitor.Cli.Ide;
 /// </summary>
 internal sealed class IdeHost : IDisposable {
     const int ProtocolVersion = 1;
-    static readonly string[] Capabilities = ["sessions/1", "context/1", "agents/1", "interrupts/1", "start/1", "resume/1", "next_work/1"];
+    static readonly string[] Capabilities = ["sessions/1", "context/1", "agents/1", "interrupts/1", "start/1", "resume/1", "next_work/1", "handoff/1"];
     static readonly TimeSpan BatchWindow = TimeSpan.FromMilliseconds(100);
 
     readonly IDaemonClientService _daemon;

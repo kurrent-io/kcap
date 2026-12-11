@@ -11,7 +11,8 @@
       "interrupts/1",
       "start/1",
       "resume/1",
-      "next_work/1"
+      "next_work/1",
+      "handoff/1"
     ],
     "scope": "mine"
   }

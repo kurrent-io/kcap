@@ -1,0 +1,29 @@
+{
+  "jsonrpc": "2.0",
+  "id": 16,
+  "result": {
+    "repository": "kurrent-io/app",
+    "checkouts": [
+      "/src/app",
+      "/src/app-two"
+    ],
+    "start": {
+      "checkout": "/src/app",
+      "needs_origin": false,
+      "branch": "feature",
+      "sha": "abc1234def",
+      "pull_request": 42,
+      "placement": "detached",
+      "detach_reason": "local_branch_diverged",
+      "requested_branch": "feature",
+      "completeness": "partly_missing",
+      "missing_commits": 2
+    },
+    "defaults": {
+      "vendor": "claude",
+      "model": "claude-opus-5",
+      "effort": "high",
+      "permission_mode": "acceptEdits"
+    }
+  }
+}

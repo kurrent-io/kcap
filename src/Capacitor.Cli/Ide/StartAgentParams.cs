@@ -12,6 +12,9 @@ namespace Capacitor.Cli.Ide;
 /// <param name="Visibility"><c>none</c> or <c>org</c>; absent leaves the agent to its owner.</param>
 /// <param name="Resume">Starts an ended session again where it ran, in place of a runner, repository and vendor, which it
 /// takes from the session. It sends the prompt alone.</param>
+/// <param name="Handoff">Starts a new agent carrying an ended session's context into a checkout of its repository on
+/// this machine, which <c>repository</c> names from <c>agents/prepare_handoff</c>'s checkouts. Its start is read from
+/// origin first, so it starts where origin says, not where the prepare's local read showed.</param>
 /// <param name="NextWork">Starts a next-work item beside an ordinary start, on a checkout <c>agents/prepare_next_work</c>
 /// offered. The server claims the item for the agent, or refuses the start with the claim's code.</param>
 internal sealed record StartAgentParams(
@@ -30,7 +33,47 @@ internal sealed record StartAgentParams(
     string[]? Attachments,
     string? Visibility,
     StartResume? Resume = null,
-    StartNextWork? NextWork = null);
+    StartNextWork? NextWork = null,
+    StartHandoff? Handoff = null);
+
+internal sealed record StartHandoff(string? SessionId);
+
+internal sealed record PrepareHandoffParams(string? SessionId);
+
+/// <param name="Refusal">Why it cannot be handed off: <c>session_not_found</c>, <c>not_ended</c>,
+/// <c>server_unsupported</c>, <c>daemon_not_running</c>, <c>daemon_unsupported</c>, <c>daemon_on_another_server</c>,
+/// <c>not_signed_in</c>, <c>no_vendor</c> (this machine offers none), <c>unknown</c> (the server did not answer),
+/// <c>no_repository</c>, <c>no_remote</c>,
+/// <c>no_checkout</c>, <c>not_allowed</c>, <c>invalid_target</c>, <c>checkout_unreadable</c> or
+/// <c>probe_failed</c>.</param>
+/// <param name="Repository">The session's repository, <c>owner/name</c>.</param>
+/// <param name="Checkouts">This machine's checkouts of it whose origin is the repository, the session's own first. Only
+/// the first that settles is probed here; <c>agents/start</c> probes the one it is given and may still refuse it.</param>
+/// <param name="Start">Where the new session would start in the first checkout that settles it.</param>
+/// <param name="Defaults">The session's own choices, where this machine still offers them.</param>
+internal sealed record PrepareHandoffResult(
+    string? Refusal, string? Repository, string[] Checkouts, HandoffStartPoint? Start, HandoffDefaults? Defaults);
+
+/// <param name="Checkout">The checkout it was read in.</param>
+/// <param name="NeedsOrigin">Only origin can say where it starts, which <c>agents/start</c> asks.</param>
+/// <param name="Branch">The branch it starts on, or is detached from.</param>
+/// <param name="Sha">The commit it starts at.</param>
+/// <param name="PullRequest">The pull request it continues, when it does.</param>
+/// <param name="ForkOwner">The owner of the fork the pull request's head is on, when it is on one.</param>
+/// <param name="Placement">How the new worktree takes the branch: <c>create_branch</c>, <c>checkout_branch</c>,
+/// <c>fast_forward_branch</c> or <c>detached</c>.</param>
+/// <param name="DetachReason">Why it is detached: <c>checked_out_elsewhere</c>, <c>local_branch_diverged</c>,
+/// <c>fork_head</c> or <c>branch_absent</c> (origin lacks the branch, so it starts on the default branch).</param>
+/// <param name="RequestedBranch">The branch the session was on, which <c>branch_absent</c> names as missing.</param>
+/// <param name="Completeness">Whether the session's work is all there: <c>complete</c>, <c>partly_missing</c> or
+/// <c>unconfirmed</c>, the session's commits not all found or not checked.</param>
+/// <param name="MissingCommits">How many of the session's commits are missing, with <c>partly_missing</c>.</param>
+internal sealed record HandoffStartPoint(
+    string Checkout, bool NeedsOrigin, string? Branch = null, string? Sha = null, int? PullRequest = null, string? ForkOwner = null,
+    string? Placement = null, string? DetachReason = null, string? RequestedBranch = null, string? Completeness = null,
+    int? MissingCommits = null);
+
+internal sealed record HandoffDefaults(string Vendor, string? Model, string? Effort, string? PermissionMode);
 
 /// <param name="TargetKey">A work item's or loose end's key from next work, <c>wi:</c> or <c>le:</c>.</param>
 internal sealed record StartNextWork(string? TargetKey);
@@ -61,7 +104,7 @@ internal sealed record StartResume(string? SessionId);
 internal sealed record PrepareResumeParams(string? SessionId);
 
 /// <param name="Refusal">Why it cannot: <c>session_not_found</c> where no session you can see has that id,
-/// <c>not_ended</c>, <c>not_recorded</c> (not yours, or recorded under no known store), <c>recorded_elsewhere</c>,
+/// <c>not_signed_in</c>, <c>not_ended</c>, <c>not_recorded</c> (not yours, or recorded under no known store), <c>recorded_elsewhere</c>,
 /// <c>server_unsupported</c>, <c>daemon_unsupported</c>, <c>daemon_on_another_server</c>, <c>unknown</c> where the server
 /// or the daemon did not answer or the server cannot read a session by id, or the daemon's own refusal.</param>
 internal sealed record PrepareResumeResult(bool CanResume, string? Refusal);
@@ -77,7 +120,10 @@ internal sealed record StartAgentResult(string AgentId);
 /// reply was lost, so the server may have started it; an agent that started appears on the agents stream), a launch
 /// failure's code: <c>denied_by_owner</c>, <c>at_capacity</c>, <c>missing_base_ref</c> or <c>other</c>, for a resume
 /// any refusal <c>agents/prepare_resume</c> answers, or for a next-work start <c>target_not_launchable</c> or the
-/// server's claim refusal, such as <c>already_in_progress</c> or <c>requested_checkout_unavailable</c>.</param>
+/// server's claim refusal, such as <c>already_in_progress</c> or <c>requested_checkout_unavailable</c>, or for a hand-off
+/// any refusal <c>agents/prepare_handoff</c> answers, an origin read that failed (<c>origin_sign_in</c>,
+/// <c>origin_timed_out</c>, <c>origin_offline</c>, <c>origin_unreadable</c>) or a checkout it did not offer
+/// (<c>checkout_not_offered</c>).</param>
 /// <param name="Reason">kcap's own words, for <c>upload_failed</c> and the launch failures.</param>
 internal sealed record StartRefusal(string Code, string? Reason);
 
