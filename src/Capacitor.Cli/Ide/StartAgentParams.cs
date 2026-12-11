@@ -37,7 +37,7 @@ internal sealed record PrepareResumeParams(string? SessionId);
 /// <param name="Refusal">Why it cannot: <c>session_not_found</c> where no session you can see has that id,
 /// <c>not_ended</c>, <c>not_recorded</c> (not yours, or recorded under no known store), <c>recorded_elsewhere</c>,
 /// <c>server_unsupported</c>, <c>daemon_unsupported</c>, <c>daemon_on_another_server</c>, <c>unknown</c> where the server
-/// or the daemon did not answer, or the daemon's own refusal.</param>
+/// or the daemon did not answer or the server cannot read a session by id, or the daemon's own refusal.</param>
 internal sealed record PrepareResumeResult(bool CanResume, string? Refusal);
 
 /// <param name="AgentId">The launch's id from here on: its entry on the agents stream, pending until the agent exists or
@@ -48,8 +48,9 @@ internal sealed record StartAgentResult(string AgentId);
 /// <param name="Code"><c>runner_not_found</c>, <c>not_signed_in</c>, <c>attachments_unsupported</c>, <c>attachment_unreadable</c>,
 /// <c>upload_failed</c>, <c>base_ref_unsupported</c> (the server would start from HEAD instead), <c>account_changed</c>
 /// (another account signed in before it was sent; prepare again), <c>unconfirmed</c> (the
-/// reply was lost, so the server may have started it; an agent that started appears on the agents stream), or a launch failure's code: <c>denied_by_owner</c>, <c>at_capacity</c>, <c>missing_base_ref</c> or
-/// <c>other</c>.</param>
+/// reply was lost, so the server may have started it; an agent that started appears on the agents stream), a launch
+/// failure's code: <c>denied_by_owner</c>, <c>at_capacity</c>, <c>missing_base_ref</c> or <c>other</c>, or for a resume
+/// any refusal <c>agents/prepare_resume</c> answers.</param>
 /// <param name="Reason">kcap's own words, for <c>upload_failed</c> and the launch failures.</param>
 internal sealed record StartRefusal(string Code, string? Reason);
 

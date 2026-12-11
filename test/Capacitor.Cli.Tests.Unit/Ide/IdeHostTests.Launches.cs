@@ -27,7 +27,12 @@ public partial class IdeHostTests {
             return Handler(request);
         }
 
-        public Task<IReadOnlySet<string>?> GetLaunchFeaturesAsync(CancellationToken ct) => Task.FromResult(Features);
+        public int FeatureReads;
+
+        public Task<IReadOnlySet<string>?> GetLaunchFeaturesAsync(CancellationToken ct) {
+            Interlocked.Increment(ref FeatureReads);
+            return Task.FromResult(Features);
+        }
     }
 
     internal sealed class ScriptedUploader : IAttachmentUploader {

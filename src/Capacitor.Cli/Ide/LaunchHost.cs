@@ -38,6 +38,7 @@ internal sealed class LaunchHost : IDisposable {
     readonly string? _localMachineId;
     readonly string? _appServerUrl;
     readonly Func<ResumeProbeRequestDto, CancellationToken, Task<ResumeProbeReplyDto?>> _probeResume;
+    readonly Func<string, CancellationToken, Task<SessionRowFetch>> _readSession;
     readonly TimeProvider _time;
     readonly Lock _lock = new();
     readonly Dictionary<string, AgentRow> _launched = new(StringComparer.Ordinal);
@@ -57,11 +58,14 @@ internal sealed class LaunchHost : IDisposable {
     /// <param name="knownRepositories">This machine's remembered repositories, most recent first.</param>
     /// <param name="appServerUrl">The server this host signs in to, which the daemon must be on to resume.</param>
     /// <param name="probeResume">The daemon's in-place resume probe.</param>
+    /// <param name="readSession">Reads one session from the server by id, for one the sessions listed here do not
+    /// hold.</param>
     public LaunchHost(
             IdeHost host, IDaemonClientService daemon, IServerLane lane, ILaunchClient launch, IAttachmentUploader uploader,
             IAgentDirectory directory, IServerSessionsService sessions, Func<Task<string[]>> knownRepositories,
             Func<string, string> resolveMainRoot, RepoIdentityResolver repoIdentity, string? localMachineId, string? appServerUrl,
-            Func<ResumeProbeRequestDto, CancellationToken, Task<ResumeProbeReplyDto?>> probeResume, TimeProvider time) {
+            Func<ResumeProbeRequestDto, CancellationToken, Task<ResumeProbeReplyDto?>> probeResume,
+            Func<string, CancellationToken, Task<SessionRowFetch>> readSession, TimeProvider time) {
         _host = host;
         _daemon = daemon;
         _lane = lane;
@@ -75,6 +79,7 @@ internal sealed class LaunchHost : IDisposable {
         _localMachineId = localMachineId;
         _appServerUrl = appServerUrl;
         _probeResume = probeResume;
+        _readSession = readSession;
         _time = time;
     }
 
@@ -223,15 +228,11 @@ internal sealed class LaunchHost : IDisposable {
             throw IdeHost.InvalidParams("a resume takes only its session and a prompt");
         if (request.Attachments is { Length: > 0 }) throw Refused("attachments_unsupported");
 
-        var session = SessionOf(resume.SessionId) ?? throw Refused("session_not_found");
+        var (session, missing) = await SessionAsync(resume.SessionId, ct);
+        if (session is null) throw Refused(missing!);
         if (await ResumeRefusalAsync(session, ct) is { } refusal) throw Refused(refusal);
 
-        var vendor = session.Vendor!;
-        return new LaunchRequest(
-            _daemon.DaemonName, session.Cwd!, vendor, request.Prompt,
-            PermissionMode: HostedHarnessCatalog.PermissionModeFor(vendor, HostedHarnessCatalog.DefaultPermissionMode),
-            CodexPosture: HostedHarnessCatalog.CodexPostureFor(vendor, HostedHarnessCatalog.DefaultCodexSandbox, HostedHarnessCatalog.DefaultCodexApproval),
-            Resume: new ResumeLaunchPayload(session.SessionId, session.Cwd!));
+        return ResumeInPlace.Launch(_daemon.DaemonName, session, request.Prompt);
     }
 
     async Task<JsonNode?> PrepareResumeAsync(JsonObject? parameters, CancellationToken ct) {
@@ -239,22 +240,39 @@ internal sealed class LaunchHost : IDisposable {
         var request = IdeHost.Read(parameters, IdeJsonContext.Default.PrepareResumeParams);
         if (string.IsNullOrEmpty(request.SessionId)) throw IdeHost.InvalidParams("session_id is required");
 
-        var refusal = SessionOf(request.SessionId) is { } session ? await ResumeRefusalAsync(session, ct) : "session_not_found";
+        int? account;
+        lock (_lock) account = _account;
+        var (session, missing) = await SessionAsync(request.SessionId, ct);
+        var refusal = session is null ? missing : await ResumeRefusalAsync(session, ct);
+        bool switched;
+        lock (_lock) switched = _account != account;
+        // A verdict read across an account switch is the last account's.
+        if (switched) return await PrepareResumeAsync(parameters, ct);
+
         return JsonSerializer.SerializeToNode(new PrepareResumeResult(refusal is null, refusal), IdeJsonContext.Default.PrepareResumeResult);
     }
 
-    /// <summary>A session the sessions you can see hold, live or ended.</summary>
-    RepoSessionDto? SessionOf(string sessionId) =>
-        new[] { _sessions.Ended, _sessions.MineLive, _sessions.Live }
-            .Select(cache => cache.Lookup(sessionId))
-            .FirstOrDefault(found => found.HasValue) is { HasValue: true } session ? session.Value : null;
+    /// <summary>The session from the ones listed here, live or ended, else from the server, which holds the ended ones
+    /// past the pages read. Where there is none, why not: <c>session_not_found</c>, or <c>unknown</c> where the server
+    /// did not answer or cannot read one by id.</summary>
+    async Task<(RepoSessionDto? Session, string? Missing)> SessionAsync(string sessionId, CancellationToken ct) {
+        foreach (var cache in new[] { _sessions.Ended, _sessions.MineLive, _sessions.Live })
+            if (cache.Lookup(sessionId) is { HasValue: true } listed) return (listed.Value, null);
+
+        var read = await _readSession(sessionId, ct);
+        return read switch {
+            { Outcome: ServerReadOutcome.Ok, Row: { } row } => (row, null),
+            { Outcome: ServerReadOutcome.Ok }               => (null, "session_not_found"),
+            _                                               => (null, ResumeInPlace.Unknown),
+        };
+    }
 
     async Task<string?> ResumeRefusalAsync(RepoSessionDto session, CancellationToken ct) {
         AttachStatus? attach;
         DaemonStatusDto? local;
         lock (_lock) (attach, local) = (_localStatus, _local);
-        var features = attach is null ? null : await _launch.GetLaunchFeaturesAsync(ct);
-        return await ResumeInPlace.RefusalAsync(session, _localMachineId, features, attach, local?.Daemon.ServerUrl, _appServerUrl, _probeResume, ct);
+        return await ResumeInPlace.RefusalAsync(
+            session, _localMachineId, _launch.GetLaunchFeaturesAsync, attach, local?.Daemon.ServerUrl, _appServerUrl, _probeResume, ct);
     }
 
     static string? ModelOf(LaunchRequest launch) => string.IsNullOrEmpty(launch.Model) ? null : launch.Model;

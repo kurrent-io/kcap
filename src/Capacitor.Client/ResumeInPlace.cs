@@ -19,19 +19,20 @@ public static class ResumeInPlace {
     /// <summary>The server or the daemon did not answer, so whether it can is not known.</summary>
     public const string Unknown = "unknown";
 
-    /// <param name="features">The server's launch features; null where it did not answer.</param>
+    /// <param name="features">Reads the server's launch features, null where it did not answer. Called only once the
+    /// session's own checks pass, so a session that plainly cannot resume costs no server read.</param>
     /// <param name="daemonServerUrl">The server the daemon is signed in to, from its snapshot; null before one.</param>
     /// <param name="probe">The daemon's probe; null where it did not answer.</param>
     /// <returns>Null where it can, otherwise why not: one of these, or the probe's own refusal.</returns>
     public static async Task<string?> RefusalAsync(
-            RepoSessionDto session, string? localMachineId, IReadOnlySet<string>? features, AttachStatus? daemon,
-            string? daemonServerUrl, string? appServerUrl,
+            RepoSessionDto session, string? localMachineId, Func<CancellationToken, Task<IReadOnlySet<string>?>> features,
+            AttachStatus? daemon, string? daemonServerUrl, string? appServerUrl,
             Func<ResumeProbeRequestDto, CancellationToken, Task<ResumeProbeReplyDto?>> probe, CancellationToken ct) {
         if (session is not { Status: "ended", Cwd: { Length: > 0 } cwd, Vendor: { Length: > 0 } vendor }) return NotEnded;
         if (session.Recording is not { MachineId: { Length: > 0 } machine, ConfigDir: { Length: > 0 } store } recording) return NotRecorded;
         if (localMachineId != machine) return RecordedElsewhere;
-        if (features is null) return Unknown;
-        if (!features.Contains(ResumeInPlaceWire.Capability)) return ServerUnsupported;
+        if (await features(ct) is not { } served) return Unknown;
+        if (!served.Contains(ResumeInPlaceWire.Capability)) return ServerUnsupported;
         if (!CanResume(daemon)) return DaemonUnsupported;
         if (daemonServerUrl is null || !ServerIdentity.SameServer(daemonServerUrl, appServerUrl)) return DaemonOnAnotherServer;
 
@@ -46,4 +47,15 @@ public static class ResumeInPlace {
 
     public static bool CanResume(AttachStatus? daemon) =>
         daemon is { State: AttachState.Connected } && daemon.Capabilities?.Contains(ResumeInPlaceWire.Capability) == true;
+
+    /// <summary>The session's own vendor in its own directory on this machine's daemon, with the launcher's defaults
+    /// and the prompt alone. For a session <see cref="RefusalAsync"/> passed.</summary>
+    public static LaunchRequest Launch(string daemonName, RepoSessionDto session, string? prompt) {
+        var vendor = session.Vendor!;
+        return new LaunchRequest(
+            daemonName, session.Cwd!, vendor, prompt,
+            PermissionMode: HostedHarnessCatalog.PermissionModeFor(vendor, HostedHarnessCatalog.DefaultPermissionMode),
+            CodexPosture: HostedHarnessCatalog.CodexPostureFor(vendor, HostedHarnessCatalog.DefaultCodexSandbox, HostedHarnessCatalog.DefaultCodexApproval),
+            Resume: new ResumeLaunchPayload(session.SessionId, session.Cwd!));
+    }
 }

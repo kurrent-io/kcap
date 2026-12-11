@@ -662,9 +662,9 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     /// nothing else re-checks while both stay connected.
     async Task<bool?> ResumeOfferedAsync(CancellationToken ct) {
         if (_drafts.ResumeFailed(_session.SessionId)) return false;
-        var features = _serverConnected ? await FeaturesAsync(ct) : null;
         var refusal = await ResumeInPlace.RefusalAsync(
-            _session, _localMachineId?.Invoke(), features, _attach, _snapshot?.Daemon.ServerUrl, _appServerUrl,
+            _session, _localMachineId?.Invoke(), token => _serverConnected ? FeaturesAsync(token) : Task.FromResult<IReadOnlySet<string>?>(null),
+            _attach, _snapshot?.Daemon.ServerUrl, _appServerUrl,
             (request, token) => Task.Run(() => _ops.ProbeResumeAsync(request, token), token), ct);
         return refusal switch {
             null                  => true,
@@ -676,7 +676,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     /// Relaunches the session's own vendor in its own directory with the launcher's defaults. No placeholder:
     /// the view stays on the session, which turns live when the daemon's row for it replaces the server's.
     async Task ResumeAsync() {
-        if (!ResumeOffered || IsLaunching || IsResuming || _session is not { Cwd: { Length: > 0 } directory, Vendor: { Length: > 0 } vendor })
+        if (!ResumeOffered || IsLaunching || IsResuming || _session is not { Cwd.Length: > 0, Vendor.Length: > 0 })
             return;
         if (Tray.Count > 0) {
             Error = ResumeSendsTextOnly;
@@ -688,11 +688,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         Progress = Resuming;
         try {
             var draft = _choices.Capture(Text, []);
-            var request = new LaunchRequest(
-                _daemon.DaemonName, directory, vendor, draft.Text,
-                PermissionMode: HostedHarnessCatalog.PermissionModeFor(vendor, HostedHarnessCatalog.DefaultPermissionMode),
-                CodexPosture: HostedHarnessCatalog.CodexPostureFor(vendor, HostedHarnessCatalog.DefaultCodexSandbox, HostedHarnessCatalog.DefaultCodexApproval),
-                Resume: new ResumeLaunchPayload(sourceId, directory));
+            var request = ResumeInPlace.Launch(_daemon.DaemonName, _session, draft.Text);
             var launchEpoch = _laneEpoch;
             var outcome = await _launch.StartAsync(request, _shutdown);
             if (!outcome.Started) {

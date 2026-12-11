@@ -59,7 +59,7 @@ public partial class IdeHostTests {
     [Arguments("daemon_unsupported")]
     [Arguments("daemon_on_another_server")]
     [Arguments("unknown")]
-    [Arguments("resume_store_missing")]
+    [Arguments("resume_store_changed")]
     public async Task Prepare_resume_says_why_a_session_cannot_resume(string refusal) {
         using var host = Resumable(refusal switch {
             "recorded_elsewhere" => Ended(machine: "mach-there"),
@@ -79,7 +79,7 @@ public partial class IdeHostTests {
             case "unknown":
                 host.ProbeResume = _ => Task.FromResult<ResumeProbeReplyDto?>(null);
                 break;
-            case "resume_store_missing":
+            case "resume_store_changed":
                 host.ProbeResume = _ => Task.FromResult<ResumeProbeReplyDto?>(new(refusal));
                 break;
         }
@@ -90,6 +90,86 @@ public partial class IdeHostTests {
 
         await Assert.That(result["can_resume"]!.GetValue<bool>()).IsFalse();
         await Assert.That(result["refusal"]!.GetValue<string>()).IsEqualTo(refusal);
+    }
+
+    [Test]
+    public async Task Prepare_resume_reads_a_session_the_listed_ones_do_not_hold_from_the_server() {
+        using var host = Resumable();
+        host.Sessions.EndedCache.Clear();
+        string? asked = null;
+        host.ReadSession = id => {
+            asked = id;
+            return Task.FromResult(new SessionRowFetch(ServerReadOutcome.Ok, Ended()));
+        };
+        await host.InitializeAsync();
+
+        var result = await PrepareResumeAsync(host);
+
+        await Assert.That(asked).IsEqualTo(EndedId);
+        await Assert.That(result["can_resume"]!.GetValue<bool>()).IsTrue();
+    }
+
+    [Test]
+    public async Task A_listed_session_is_not_read_from_the_server() {
+        using var host = Resumable();
+        var reads = 0;
+        host.ReadSession = _ => {
+            reads++;
+            return Task.FromResult(new SessionRowFetch(ServerReadOutcome.Ok, null));
+        };
+        await host.InitializeAsync();
+
+        await PrepareResumeAsync(host);
+
+        await Assert.That(reads).IsEqualTo(0);
+    }
+
+    /// <summary>A server that cannot read one session by id, or did not answer, says nothing about whether the session
+    /// exists.</summary>
+    [Test]
+    [Arguments(ServerReadOutcome.Unavailable)]
+    [Arguments(ServerReadOutcome.Failed)]
+    [Arguments(ServerReadOutcome.Unauthorized)]
+    public async Task A_session_the_server_could_not_read_is_unknown(ServerReadOutcome outcome) {
+        using var host = Resumable();
+        host.Sessions.EndedCache.Clear();
+        host.ReadSession = _ => Task.FromResult(new SessionRowFetch(outcome, null));
+        await host.InitializeAsync();
+
+        var result = await PrepareResumeAsync(host);
+
+        await Assert.That(result["refusal"]!.GetValue<string>()).IsEqualTo(ResumeInPlace.Unknown);
+    }
+
+    [Test]
+    public async Task A_session_that_plainly_cannot_resume_costs_no_server_read() {
+        using var host = Resumable(Ended(machine: "mach-there"));
+        host.Launch.Features = null;
+        await host.InitializeAsync();
+
+        var result = await PrepareResumeAsync(host);
+
+        await Assert.That(result["refusal"]!.GetValue<string>()).IsEqualTo(ResumeInPlace.RecordedElsewhere);
+        await Assert.That(host.Launch.FeatureReads).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Prepare_resume_read_across_an_account_switch_answers_for_the_next_account() {
+        using var host = Resumable();
+        var probes = 0;
+        host.ProbeResume = _ => {
+            if (++probes == 1) {
+                host.Sessions.IdentitySubject.OnNext(new(1, 2, true));
+                return Task.FromResult<ResumeProbeReplyDto?>(new("resume_store_changed"));
+            }
+            return Task.FromResult<ResumeProbeReplyDto?>(new(null));
+        };
+        await host.InitializeAsync();
+
+        var result = await PrepareResumeAsync(host);
+
+        await Assert.That(probes).IsEqualTo(2);
+        await Assert.That(result["can_resume"]!.GetValue<bool>()).IsTrue();
     }
 
     [Test]
@@ -112,12 +192,34 @@ public partial class IdeHostTests {
     [Test]
     public async Task A_resume_the_daemon_refuses_is_refused_with_its_reason_and_sends_nothing() {
         using var host = Resumable();
-        host.ProbeResume = _ => Task.FromResult<ResumeProbeReplyDto?>(new("resume_store_missing"));
+        host.ProbeResume = _ => Task.FromResult<ResumeProbeReplyDto?>(new("resume_store_changed"));
         await host.InitializeAsync();
 
         var refusal = await RefusedAsync(await host.CallAsync("agents/start", Resume()));
 
-        await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo("resume_store_missing");
+        await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo("resume_store_changed");
+        await Assert.That(host.Launch.Requests).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_resume_of_a_session_nobody_holds_is_refused_and_sends_nothing() {
+        using var host = Resumable();
+        await host.InitializeAsync();
+
+        var refusal = await RefusedAsync(await host.CallAsync("agents/start", Resume("sess-other")));
+
+        await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo("session_not_found");
+        await Assert.That(host.Launch.Requests).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_resume_with_no_session_is_invalid() {
+        using var host = Resumable();
+        await host.InitializeAsync();
+
+        var reply = await host.CallAsync("agents/start", Resume(""));
+
+        await Assert.That(reply["error"]!["code"]!.GetValue<int>()).IsEqualTo(IdeErrorCodes.InvalidParams);
         await Assert.That(host.Launch.Requests).IsEmpty();
     }
 
