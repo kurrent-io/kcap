@@ -15,9 +15,11 @@ public partial class IdeHostTests {
         public NextWorkRead<NextWorkLaunchPreparationDto> Preparation { get; set; } = new(NextWorkReadKind.Ready,
             new NextWorkLaunchPreparationDto(null, "kurrent-io/app", [new("daemon-a", "/src/app", ["claude", "codex"], "user-me")], [], "Do the item"));
 
+        public Func<NextWorkRead<NextWorkLaunchPreparationDto>, NextWorkRead<NextWorkLaunchPreparationDto>>? Answer { get; set; }
+
         public Task<NextWorkRead<NextWorkLaunchPreparationDto>> PrepareLaunchAsync(string targetKey, CancellationToken ct) {
             Prepared.Enqueue(targetKey);
-            return Task.FromResult(Preparation);
+            return Task.FromResult(Answer is { } answer ? answer(Preparation) : Preparation);
         }
 
         public Task<NextWorkRead<NextWorkSnapshotDto>> SnapshotAsync(CancellationToken ct) => throw new NotSupportedException();
@@ -39,9 +41,11 @@ public partial class IdeHostTests {
 
     [Test]
     public async Task Prepare_next_work_offers_the_servers_checkouts_and_prompt() {
+        using var dir = new TempDir();
         using var host = new Host();
+        host.KnownRepositories = [dir.Path];
         host.NextWork.Preparation = new(NextWorkReadKind.Ready, new NextWorkLaunchPreparationDto(null, "kurrent-io/app", [
-            new(host.Daemon.DaemonName, "/src/app", ["claude"], Viewer),
+            new(host.Daemon.DaemonName, dir.Path, ["claude"], Viewer),
             new("box", "/w/app", ["codex"], Viewer),
         ], [], "Do the item"));
         await host.InitializeAsync();
@@ -57,6 +61,24 @@ public partial class IdeHostTests {
         await Assert.That(checkouts[1]!["runner"]!.GetValue<string>()).IsEqualTo("box");
         await Assert.That(checkouts[1]!["local"]!.GetValue<bool>()).IsFalse();
         await Assert.That(Strings(checkouts[1]!["vendors"])).IsEquivalentTo(["codex"]);
+    }
+
+    [Test]
+    public async Task Prepare_next_work_drops_a_checkout_on_a_remote_daemon_named_like_this_one() {
+        using var dir = new TempDir();
+        using var host = new Host();
+        host.KnownRepositories = [dir.Path];
+        host.NextWork.Preparation = new(NextWorkReadKind.Ready, new NextWorkLaunchPreparationDto(null, "kurrent-io/app", [
+            new(host.Daemon.DaemonName, dir.Path, ["claude"], Viewer),
+            new(host.Daemon.DaemonName, "/elsewhere/app", ["claude"], Viewer),
+        ], [], "Do the item"));
+        await host.InitializeAsync();
+
+        var checkouts = (await PrepareNextWorkAsync(host))["checkouts"]!.AsArray();
+
+        await Assert.That(checkouts.Count).IsEqualTo(1);
+        await Assert.That(checkouts[0]!["repository"]!.GetValue<string>()).IsEqualTo(dir.Path);
+        await Assert.That(checkouts[0]!["local"]!.GetValue<bool>()).IsTrue();
     }
 
     [Test]
@@ -84,6 +106,24 @@ public partial class IdeHostTests {
         var result = await PrepareNextWorkAsync(host);
 
         await Assert.That(result["refusal"]!.GetValue<string>()).IsEqualTo(refusal);
+    }
+
+    [Test]
+    public async Task Prepare_next_work_read_across_an_account_switch_answers_for_the_next_account() {
+        using var host = new Host();
+        var reads = 0;
+        host.NextWork.Answer = preparation => {
+            if (++reads > 1) return preparation;
+            host.Sessions.IdentitySubject.OnNext(new(1, 2, true));
+            return new(NextWorkReadKind.Ready, new NextWorkLaunchPreparationDto("target_not_visible", null, [], [], null));
+        };
+        await host.InitializeAsync();
+
+        var result = await PrepareNextWorkAsync(host);
+
+        await Assert.That(reads).IsEqualTo(2);
+        await Assert.That(result["refusal"]).IsNull();
+        await Assert.That(result["prompt"]!.GetValue<string>()).IsEqualTo("Do the item");
     }
 
     [Test]

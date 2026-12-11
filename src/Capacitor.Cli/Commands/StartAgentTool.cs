@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
+using Capacitor.Client;
 
 namespace Capacitor.Cli.Commands;
 
@@ -112,7 +113,7 @@ static class StartAgentTool {
         var root = document?.RootElement ?? default;
 
         if (status is >= 200 and < 300)
-            return FormatStart(root, workItem.StartsWith("le:", StringComparison.Ordinal)) is { } result ? (result, false) : (UnreadableAnswer, true);
+            return FormatStart(root, workItem.StartsWith(NextWorkTargets.LooseEndPrefix, StringComparison.Ordinal)) is { } result ? (result, false) : (UnreadableAnswer, true);
 
         var code = root.Str("error") is { Length: > 0 } stated ? stated : null;
 

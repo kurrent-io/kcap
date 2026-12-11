@@ -122,9 +122,7 @@ internal sealed class LaunchHost : IDisposable {
         var daemons = await _lane.GetConnectedDaemonsAsync(ct) ?? [];
         var accounts = await _lane.GetDaemonAccountsAsync(ct);
         var features = await _launch.GetLaunchFeaturesAsync(ct);
-        var agentRepositories = _daemon.Agents.Items.Select(agent => agent.RepoPath).OfType<string>().Where(path => path.Length > 0).ToList();
-        var repositories = await LaunchTargets.ExistingRepositoriesAsync(
-            (await _knownRepositories()).Concat(agentRepositories.Select(_resolveMainRoot)));
+        var repositories = await LocalRepositoriesAsync();
 
         DaemonStatusDto? local;
         IReadOnlySet<string> viewers;
@@ -277,7 +275,13 @@ internal sealed class LaunchHost : IDisposable {
     }
 
     async Task<PrepareNextWorkResult> PreparedAsync(string targetKey, CancellationToken ct) {
+        int? account;
+        lock (_lock) account = _account;
         var read = await _nextWork.PrepareLaunchAsync(targetKey, ct);
+        bool switched;
+        lock (_lock) switched = _account != account;
+        // Next work is the viewer's own, so a read straddling an account switch answers for the previous account.
+        if (switched) return await PreparedAsync(targetKey, ct);
         if (read is not { Kind: NextWorkReadKind.Ready, Value: { } prepared })
             return new(read.Kind switch {
                 NextWorkReadKind.Unavailable => "unavailable",
@@ -285,12 +289,20 @@ internal sealed class LaunchHost : IDisposable {
                 _                            => ResumeInPlace.Unknown,
             }, null, [], null);
 
-        NextWorkCheckout[] checkouts = [
-            .. (prepared.Checkouts ?? []).Select(checkout => new NextWorkCheckout(
-                checkout.DaemonName, string.Equals(checkout.DaemonName, _daemon.DaemonName, StringComparison.Ordinal), checkout.RepoPath,
-                [.. checkout.Vendors ?? []])),
-        ];
-        return new(prepared.Refusal, prepared.Repo, checkouts, prepared.Prompt);
+        var local = new HashSet<string>(await LocalRepositoriesAsync(), PlatformPaths.Comparer);
+        List<NextWorkCheckout> checkouts = [];
+        foreach (var checkout in prepared.Checkouts ?? []) {
+            var named = string.Equals(checkout.DaemonName, _daemon.DaemonName, StringComparison.Ordinal);
+            // A launch names its daemon only by name, so a checkout on a remote daemon named like this one is unreachable.
+            if (named && !local.Contains(PlatformPaths.Normalize(checkout.RepoPath))) continue;
+            checkouts.Add(new(checkout.DaemonName, named, checkout.RepoPath, [.. checkout.Vendors ?? []]));
+        }
+        return new(prepared.Refusal, prepared.Repo, [.. checkouts], prepared.Prompt);
+    }
+
+    async Task<List<string>> LocalRepositoriesAsync() {
+        var agentRepositories = _daemon.Agents.Items.Select(agent => agent.RepoPath).OfType<string>().Where(path => path.Length > 0).ToList();
+        return await LaunchTargets.ExistingRepositoriesAsync((await _knownRepositories()).Concat(agentRepositories.Select(_resolveMainRoot)));
     }
 
     /// <summary>The session from the ones listed here, live or ended, else from the server, which holds the ended ones
