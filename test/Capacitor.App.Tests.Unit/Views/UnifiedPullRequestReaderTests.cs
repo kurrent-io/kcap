@@ -356,19 +356,35 @@ public class UnifiedPullRequestReaderTests {
             return h.Source.PageReads.Any(call => call.Number == 1 && call.Section == "reviewers") && !h.Model.IsReading;
         }, what: "visible groups revealed after cooldown");
 
-        // When a ready snapshot enters grace during a section rate-limit cooldown, both the stale snapshot and cooldown notes show.
+        // When a ready snapshot enters grace during a section retry cooldown, both the stale snapshot and cooldown notes show.
         recheck.Command!.Execute(null);
         await h.SettleAsync();
         await Assert.That(page.StaleNote).IsNull();
-        var sectionCooldownUntil = h.Time.GetUtcNow().UtcDateTime.AddSeconds(60);
+        var sectionCooldownUntil = h.Time.GetUtcNow().UtcDateTime.AddSeconds(90);
         h.Source.PageFailure = section => section == "threads"
-            ? (PullRequestReadKind.TransportFailure, "transient", "rate_limited", sectionCooldownUntil) : null;
+            ? (PullRequestReadKind.TransportFailure, "transient", "timeout", sectionCooldownUntil) : null;
         page.IncludeResolved = true;
         await h.SettleAsync();
         await Assert.That(page.CoolingDown).IsTrue();
         h.Time.Advance(TimeSpan.FromSeconds(31));
         AppearanceScope.Pump(h.Window);
         await Assert.That(page.StaleNote).IsEqualTo("Showing an earlier snapshot.");
+        await Assert.That(page.ShowsCooldownNote).IsTrue();
+
+        // An unrelated notice during cooldown must not hide the cooldown explanation for the disabled Refresh button.
+        h.Source.PageFailure = null;
+        h.Time.Advance(TimeSpan.FromSeconds(60));
+        await WorkspaceFixtures.WaitUntilAsync(() => !page.CoolingDown && !h.Model.IsReading, what: "section cooldown cleared");
+        h.Time.Advance(TimeSpan.FromSeconds(4));
+        var deniedRetryUntil = h.Time.GetUtcNow().UtcDateTime.AddSeconds(30);
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(
+            new PullRequestRead<PullRequestOverviewDto>(PullRequestReadKind.Unavailable, Subject: subject,
+                AccessFailure: "denied", Reason: "github_access_denied", RetryAt: deniedRetryUntil)));
+        recheck.Command!.Execute(null);
+        await WorkspaceFixtures.WaitUntilAsync(() => h.Model.HasNotice && !h.Model.IsReading, what: "access-denied notice during cooldown");
+        AppearanceScope.Pump(h.Window);
+        await Assert.That(page.CoolingDown).IsTrue();
+        await Assert.That(h.Model.Notice).IsNotEqualTo(PullRequestContextViewModel.CooldownNote);
         await Assert.That(page.ShowsCooldownNote).IsTrue();
     });
 }

@@ -50,7 +50,9 @@ public sealed class UnifiedPullRequestPage : ReactiveObject {
     public bool HasFreshness => !Context.ShowsRefreshing && Context.OverviewFreshnessLabel.Length > 0;
     public bool HasNoticeActions => Context.ShowsSignIn || Context.ShowsLinkGitHub;
     public string? StaleNote => Context.HasStaleOverview ? Context.StaleReason ?? "Showing an earlier snapshot." : null;
-    public bool ShowsCooldownNote => CoolingDown && !Context.HasNotice && StaleNote != PullRequestContextViewModel.CooldownNote;
+    public bool ShowsCooldownNote => CoolingDown
+        && Context.Notice != PullRequestContextViewModel.CooldownNote
+        && StaleNote != PullRequestContextViewModel.CooldownNote;
     public bool IncludeResolved {
         get => _position?.IncludeResolved == true;
         set {

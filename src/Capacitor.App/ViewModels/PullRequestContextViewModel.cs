@@ -384,7 +384,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
             _section = position.Section; _thread = position.Thread; _resolved = position.Resolved; ScrollOffset = position.Scroll;
         }
         if (choice is not null) _notice = ReadRetryAt > _time.GetUtcNow().UtcDateTime
-            ? "GitHub reads are paused temporarily. Retry after the cooldown." : "";
+            ? CooldownNote : "";
         this.RaisePropertyChanged(nameof(Selected));
         RememberPick();
         Notify();
