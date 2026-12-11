@@ -216,6 +216,31 @@ public class ModAttachmentsTests {
         await Assert.That(attachments.HoldsAs(agentId, Key)).IsTrue();
     }
 
+    /// <summary>A first attachment answered after its connection was lost was not live when the next connection
+    /// re-registered what was, so the sweep registers it there.</summary>
+    [Test]
+    public async Task A_first_attachment_answered_after_its_connection_was_lost_registers_on_the_next() {
+        var server = new CaptureServerConnection();
+        var lost   = false;
+        server.AttachedRegistrationAnswer = _ => {
+            if (!lost) {
+                lost = true;
+                server.RaiseConnectionLost();
+            }
+
+            return new AgentRegisteredResponse(true, RemoteApprovals: true);
+        };
+        await using var attachments = Attachments(server);
+        var canonical = SessionIds.Canonical(Session)!;
+        var agentId   = await AttachAsync(attachments);
+
+        await Assert.That(attachments.SteeredBy(canonical)).IsNull();
+
+        await attachments.SweepAsync();
+        await Assert.That(attachments.SteeredBy(canonical)).IsEqualTo((agentId, Key));
+        await Assert.That(server.AttachedRegistrations.Count).IsEqualTo(2);
+    }
+
     /// <summary>A registration that does not let the owner answer remotely withdraws what the session's hooks hold; one
     /// that does withdraws nothing.</summary>
     [Test]

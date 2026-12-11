@@ -405,7 +405,10 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
 
             Grant(current, remoteApprovals, connection);
 
-            _unregistered.Remove(record.AgentId);
+            // A reconnect re-registers only what was live then, so one answered on a connection since lost is the sweep's.
+            if (connection == _connections) _unregistered.Remove(record.AgentId);
+            else _unregistered.Add(record.AgentId);
+
             _unregisterPending.Remove(record.AgentId);
             _gone.Remove(record.AgentId);
             _replaced.Remove(record.AgentId);
