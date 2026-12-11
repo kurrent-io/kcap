@@ -118,9 +118,10 @@ For work **this session will do**:
    session. When abandoning unfinished work, call `release_loose_end(claim_id)`
    instead: it becomes available without being closed.
 4. A claim lapses after three days with no activity in the working session. A
-   pending `schedule_wakeup` counts as activity, so schedule one before a long
-   wait. A lapsed or moved claim answers `ownership_lost`: if you are still on
-   the work, call `claim_loose_end` again rather than closing without a claim.
+   hosted agent's pending `schedule_wakeup` counts as activity, so a hosted agent
+   waiting longer should schedule one. A lapsed or moved claim answers
+   `ownership_lost`: if you are still on the work, call `claim_loose_end` again;
+   `already_claimed` means someone else has picked it up.
 
 For a **separate hosted agent**, pass `work_item: "le:<id>"` to `start_agent` after
 user approval; launch reserves ownership automatically. Do not claim it for
