@@ -544,6 +544,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     void OnStoredDraftChanged(string text) {
         if (!string.Equals(_composerText, text, StringComparison.Ordinal)) {
             _composerEdits++;
+            SetComposerSendRejected(false);
             this.RaiseAndSetIfChanged(ref _composerText, text, nameof(ComposerText));
         }
         TakeBackReturnedSends();
@@ -912,6 +913,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         this.RaisePropertyChanged(nameof(AccountLabel));
         this.RaisePropertyChanged(nameof(AccountStripUsage));
         this.RaisePropertyChanged(nameof(AccountLimitsSummary));
+        this.RaisePropertyChanged(nameof(AccountLimitsHelp));
         this.RaisePropertyChanged(nameof(ShowsAccountUsage));
         this.RaisePropertyChanged(nameof(ShowsAccountDirectory));
         this.RaisePropertyChanged(nameof(AccountReadingNote));
@@ -927,6 +929,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     };
 
     internal const string NoUsageReading = "No usage reading available";
+
+    /// What the Limits button announces beside its mark: the account-wide hit, or that one model hit its own.
+    public string? AccountLimitsHelp => AccountStripUsage is { LimitHit: true } usage ? usage.BlockedText ?? ModelLimitHit : null;
+
+    internal const string ModelLimitHit = "A model’s limit is hit";
 
     public bool ShowsAccountDirectory => !ShowsAccountUsage;
 

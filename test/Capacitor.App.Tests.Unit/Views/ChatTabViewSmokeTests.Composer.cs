@@ -239,7 +239,8 @@ public partial class ChatTabViewSmokeTests {
                 await WaitUntilAsync(() => { host.Settle(); return host.Chat.ShowsAccountUsage; }, what: "the bars");
 
                 var account = LimitsButton(host);
-                await Assert.That(AutomationProperties.GetHelpText(account)).IsNull();
+                await Assert.That(AutomationProperties.GetHelpText(account)).IsEqualTo(ChatTabViewModel.ModelLimitHit);
+                await Assert.That(account.GetVisualDescendants().OfType<AppIcon>().Single(i => i.Name == "AccountLimitHitMark").IsEffectivelyVisible).IsTrue();
                 Click(host, account);
                 var texts = VisibleTexts((ScrollViewer)((Flyout)account.Flyout!).Content!);
                 await Assert.That(texts).Contains("+1 per model · 1 hit");

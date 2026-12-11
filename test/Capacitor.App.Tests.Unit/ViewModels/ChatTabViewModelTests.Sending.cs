@@ -184,6 +184,29 @@ public partial class ChatTabViewModelTests {
         });
     }
 
+    /// A refused send stays reported until the draft changes, including when the session's other lane
+    /// hands its draft over and replaces the refused text.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_refused_send_note_clears_when_the_stored_draft_replaces_it() {
+        await RunOnUiAsync(async () => {
+            var drafts = new ComposerDrafts();
+            var input = new ScriptedInput();
+            var h = new Harness(TranscriptChat.Journal, input: input, drafts: drafts);
+            h.Chat.ComposerText = "refused";
+            var send = h.Chat.SendCommand.Execute().ToTask();
+            input.Pending!.SetResult(ChatSendOutcome.Rejected);
+            await send;
+            await Assert.That(h.Chat.ComposerFeedback?.Title).IsEqualTo(ChatTabViewModel.SendRejectedNote);
+
+            drafts.Set(AgentOrigin.Remote, "a1", "from the other lane");
+            drafts.Move(AgentOrigin.Remote, AgentOrigin.Local, "a1");
+            await Assert.That(h.Chat.ComposerText).IsEqualTo("from the other lane");
+            await Assert.That(h.Chat.ComposerFeedback).IsNull();
+            await h.TeardownAsync();
+        });
+    }
+
     /// Pins that a draft outlives its tab, which navigation tears down, and that a sent one does not.
     [Test]
     [NotInParallel("AvaloniaSession")]

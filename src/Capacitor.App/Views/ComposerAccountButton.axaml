@@ -6,14 +6,14 @@
              x:DataType="vm:ChatTabViewModel">
     <Button x:Name="AccountLimitsButton" Classes="kcapGhost" Height="28" MinHeight="28" Padding="7,0"
             VerticalAlignment="Center" AutomationProperties.Name="Account limits"
-            AutomationProperties.HelpText="{Binding AccountStripUsage.BlockedText}"
+            AutomationProperties.HelpText="{Binding AccountLimitsHelp}"
             ToolTip.Tip="{Binding AccountLabel, StringFormat='Account limits · {0}'}">
         <StackPanel Orientation="Horizontal" Spacing="5">
             <ContentControl VerticalAlignment="Center"
                             Content="{Binding AccountVendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=12}" />
             <!-- A hit limit shows on the button, so it is seen without opening the panel. -->
-            <views:AppIcon Kind="CircleAlert" Size="12" VerticalAlignment="Center" Foreground="{StaticResource KcapDangerBrush}"
-                           IsVisible="{Binding AccountStripUsage.BlockedText, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
+            <views:AppIcon x:Name="AccountLimitHitMark" Kind="CircleAlert" Size="12" VerticalAlignment="Center" Foreground="{StaticResource KcapDangerBrush}"
+                           IsVisible="{Binding AccountStripUsage.LimitHit, FallbackValue=False}" />
             <TextBlock Text="Limits" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
             <views:AppIcon Kind="ChevronDown" Size="12" Foreground="{StaticResource KcapMutedBrush}" />
         </StackPanel>
