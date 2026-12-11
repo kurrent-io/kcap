@@ -1445,7 +1445,7 @@ public class MainWindowSmokeTests {
                 await Assert.That(workspace.IsPullRequestActive).IsTrue();
                 await Assert.That(card.Classes.Contains("selected")).IsTrue();
                 await Assert.That((card.Background as ISolidColorBrush)!.Color.A).IsGreaterThan((byte)0);
-                await Assert.That(window.GetVisualDescendants().OfType<PullRequestReader>().Any()).IsTrue();
+                await Assert.That(window.GetVisualDescendants().OfType<UnifiedPullRequestReader>().Any()).IsTrue();
                 await Assert.That(workspace.PullRequests!.Selected!.Subject.Number).IsEqualTo(142);
                 foreach (var lifecycle in new[] { "Draft", "Merged", "Closed", "Open" }) {
                     summaries.OnNext(new Dictionary<string, RailPullRequestSummary> {

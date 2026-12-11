@@ -51,10 +51,10 @@ public static class ExperimentalFeatures {
     public static ExperimentalFeature UnifiedPullRequestReader { get; } = new(
         "unified-pull-request-reader",
         "Unified pull request reader",
-        "Read a pull request's description, reviews, discussions and checks on one page instead of tabs.",
+        "Read a pull request's description, reviews, discussions and checks on one page instead of tabs. Turn this off for the tabbed view.",
         AppliesLive: true,
         DesktopAppOnly: true,
-        OnByDefault: false);
+        OnByDefault: true);
 
     public static IReadOnlyList<ExperimentalFeature> All { get; } = [CodexAppServer, InAppPages, LauncherNextWork, ChatMarks, SimplifiedSidebar, ChatTurnNavigator, UnifiedPullRequestReader];
 

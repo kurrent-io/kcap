@@ -8,7 +8,8 @@ namespace Capacitor.App.Tests.Unit;
 internal sealed class FakePullRequestSource(FakeTimeProvider time) : IPullRequestSource, IPullRequestReaders {
     public readonly List<(string Session, PullRequestRepository? Repository, string? Branch)> Descriptions = [];
     public void DescribeSession(string sessionId, PullRequestRepository? repository, string? branch) => Descriptions.Add((sessionId, repository, branch));
-    public PullRequestReaderNote? NoteFor(string provider, string host) => null;
+    public PullRequestReaderNote? ReaderNote;
+    public PullRequestReaderNote? NoteFor(string provider, string host) => ReaderNote;
     public string? PrLink(string? url, PullRequestSubjectDto subject) => PullRequestWire.PrLink(url, subject);
     public PullRequestLinkDto[] Links = [Link(1), Link(2)];
     public int AccessSeconds = 30;
@@ -29,6 +30,7 @@ internal sealed class FakePullRequestSource(FakeTimeProvider time) : IPullReques
     public string HeadSha = new('a', 40);
     /// The next page read answers Restart with this reason instead of a page.
     public string? RestartNextPage;
+    public Func<string, (PullRequestReadKind Kind, string? AccessFailure, string? Reason, DateTime? RetryAt)?>? PageFailure;
     public string? Failure;
     public string OverviewTitle = "Private PR";
     /// Lifecycle an overview reports per PR number; a number not listed reads as open.
@@ -74,6 +76,11 @@ internal sealed class FakePullRequestSource(FakeTimeProvider time) : IPullReques
         if (RestartNextPage is { } reason) {
             RestartNextPage = null;
             return Task.FromResult(new PullRequestRead<PullRequestPageDto<T>>(PullRequestReadKind.Restart, Subject: subject, Reason: reason));
+        }
+        if (PageFailure?.Invoke(section) is { } failure) {
+            var failed = new PullRequestRead<PullRequestPageDto<T>>(failure.Kind, Subject: subject,
+                AccessFailure: failure.AccessFailure, Reason: failure.Reason, RetryAt: failure.RetryAt);
+            return PageGate is { } failGate ? failGate.Task.ContinueWith(_ => failed, TaskScheduler.Default) : Task.FromResult(failed);
         }
         var page = cursor is null ? 0 : int.Parse(cursor[^8..], NumberStyles.HexNumber, CultureInfo.InvariantCulture);
         var id = "item-" + page.ToString(CultureInfo.InvariantCulture);

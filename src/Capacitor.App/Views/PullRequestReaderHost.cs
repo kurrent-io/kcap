@@ -3,16 +3,17 @@ using Avalonia.Controls;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.ViewModels;
+using Capacitor.Cli.Core.Config;
 
 namespace Capacitor.App.Views;
 
-/// Holds the workspace's pull request reader and swaps the tabbed reader for the unified page when
-/// the experiment is on. In Modern glass the unified page scrolls beneath the session header; the
-/// tabbed reader keeps starting below it.
+/// Holds the workspace's pull request reader and swaps the unified page for the tabbed reader when
+/// the switch is turned off. In Modern glass the unified page scrolls beneath the session header;
+/// the tabbed reader keeps starting below it.
 public sealed class PullRequestReaderHost : ContentControl, IHeaderOverlapHost {
     internal const string UnifiedReaderResource = "KcapUnifiedPullRequestReader";
     static readonly StyledProperty<bool> UnifiedProperty =
-        AvaloniaProperty.Register<PullRequestReaderHost, bool>("Unified");
+        AvaloniaProperty.Register<PullRequestReaderHost, bool>("Unified", ExperimentalFeatures.UnifiedPullRequestReader.OnByDefault);
 
     protected override Type StyleKeyOverride => typeof(ContentControl);
 
@@ -38,6 +39,7 @@ public sealed class PullRequestReaderHost : ContentControl, IHeaderOverlapHost {
     }
 
     internal void Show(PullRequestContextViewModel? model, bool active) {
+        if (model is not null && _model is not null && !ReferenceEquals(_model, model)) Reset();
         _active = active;
         if (active && model is not null && _model is null) {
             _model = model;
