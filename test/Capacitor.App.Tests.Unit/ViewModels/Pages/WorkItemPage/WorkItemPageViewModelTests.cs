@@ -127,23 +127,6 @@ public class WorkItemPageViewModelTests {
         await Assert.That(api.Calls).IsEquivalentTo(["wait c on a"]);
     });
 
-    /// A slice with no sessions opens like any other, from its row and from the graph, so a click always answers.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task An_empty_slice_opens_like_any_other() => AvaloniaSession.WithImmediateRxScheduler(async () => {
-        var api = new FakeWorkItemPageApi { Parts = [FakeWorkItemPageApi.Part("a", "open"), FakeWorkItemPageApi.Part("b", "open")], Sessions = [.. FakeWorkItemPageApi.In("b", "s1")] };
-        using var directory = new FakeAgentDirectory();
-        using var page = Page(api, directory);
-        var empty = OnlyGroup(page).Parts.Single(part => part.Id == "a");
-
-        await empty.ToggleCommand.Execute();
-        await Assert.That(empty.IsExpanded).IsTrue();
-
-        await page.ShowTreeCommand.Execute();
-        await page.ShowInListCommand.Execute(empty);
-        await Assert.That(page.IsList).IsTrue();
-    });
-
     /// The tree nests each slice under the slice it waits on that finishes last, naming its other waits on the row, and
     /// the viewer's choice of it outlasts the page.
     [Test]

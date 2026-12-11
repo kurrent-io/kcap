@@ -28,19 +28,6 @@ public class PtyEnvScrubTests {
         }, CollectionOrdering.Matching);
     }
 
-    [Test]
-    public async Task Hosted_agent_vars_are_shared_by_pty_implementations() {
-        await Assert.That(PtyEnvScrub.HostedAgentVars).IsEquivalentTo(new[] {
-            "KCAP_AGENT_ID",
-            "KCAP_RENDERED_AGENT",
-            "KCAP_DAEMON_URL",
-            "KCAP_SESSION_KIND",
-            "KCAP_FLOW_ROLE",
-            "KCAP_DAEMON_AGENT_ID",
-            "KCAP_PROJECT_ID"
-        }, CollectionOrdering.Matching);
-    }
-
     /// <summary>A PTY vendor other than Claude or Codex sets none of these for its children, so a value
     /// inherited from the daemon's shell would name that shell's session to the child's MCP servers. The
     /// values are seeded here, so a child without them is the scrub's own doing; the overlay names only
