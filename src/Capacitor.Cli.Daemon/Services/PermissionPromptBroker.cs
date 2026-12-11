@@ -224,14 +224,14 @@ internal sealed class PermissionPromptBroker {
         }
     }
 
-    /// <summary>Refuses every prompt the agent holds, its subagents' too, for an interrupt of its turn. The refused calls
-    /// never run, so nothing is owed for them.</summary>
+    /// <summary>Refuses every prompt the agent holds, its subagents' too, for an interrupt of its turn. Its terminal may
+    /// have allowed one first, so each call is owed its notice as after any other refusal.</summary>
     /// <returns>How many prompts were held.</returns>
     public int Interrupt(string agentId) {
         lock (_gate) {
             var settled = 0;
             foreach (var e in _pending.Values.Where(e => e.Dto.AgentId == agentId).ToList())
-                if (SettleLocked(e.Dto.RequestId, PermissionSettlements.DenyDecision, PermissionSettlements.Deny, PermissionSettlements.SourceInterrupted, owesCall: false)) settled++;
+                if (SettleLocked(e.Dto.RequestId, PermissionSettlements.DenyDecision, PermissionSettlements.Deny, PermissionSettlements.SourceInterrupted)) settled++;
             return settled;
         }
     }

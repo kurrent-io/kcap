@@ -624,13 +624,14 @@ public class PermissionPromptBrokerTests {
         await Assert.That(broker.OwedCountForTesting).IsEqualTo(0);
     }
 
-    /// An interrupt refuses every prompt the agent holds, a subagent's as well, since the turn they hold up ends; the
-    /// refused calls never run, so nothing is owed, and the agent may prompt again.
+    /// An interrupt refuses every prompt the agent holds, a subagent's as well, since the turn they hold up ends, and the
+    /// agent may prompt again. The terminal may have allowed a refused call first, so its notice is that call's own and
+    /// leaves an identical prompt held after it waiting.
     [Test]
     public async Task An_interrupt_refuses_the_agents_prompts_and_no_others() {
         var broker = new PermissionPromptBroker();
         var main   = broker.Register(Dto("r1", "a1", input: """{"command":"ls"}"""));
-        var sub    = broker.Register(Dto("r2", "a1"), subagentId: "sub-1");
+        var sub    = broker.Register(Dto("r2", "a1", input: """{"command":"pwd"}"""), subagentId: "sub-1");
         var other  = broker.Register(Dto("r3", "a2"));
 
         await Assert.That(broker.Interrupt("a1")).IsEqualTo(2);
@@ -643,9 +644,12 @@ public class PermissionPromptBrokerTests {
         }
 
         await Assert.That(other.IsCompleted).IsFalse();
-        await Assert.That(broker.OwedCountForTesting).IsEqualTo(0);
+        await Assert.That(broker.OwedCountForTesting).IsEqualTo(2);
         await Assert.That(broker.Interrupt("a1")).IsEqualTo(0);
-        await Assert.That(broker.Register(Dto("r4", "a1")).IsCompleted).IsFalse();
+
+        var later = broker.Register(Dto("r4", "a1", input: """{"command":"ls"}"""));
+        await Assert.That(broker.TryWithdrawTool("a1", "s1", "toolu_1", toolName: "Bash", toolInput: Json("""{"command":"ls"}"""))).IsFalse();
+        await Assert.That(later.IsCompleted).IsFalse();
     }
 
     /// A call whose hook went away was refused at its terminal and never runs, so no notice of it
