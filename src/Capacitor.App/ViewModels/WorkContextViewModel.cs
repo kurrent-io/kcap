@@ -118,20 +118,60 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
     /// The session's agent, as a vendor token; null until the session reports one.
     public string? AgentVendor { get; private set; }
     public string Tokens { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = SessionFactText.Unknown;
-    public string Cost { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = SessionFactText.Unknown;
-    public string ContextUse { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = SessionFactText.Unknown;
-    string? _currentContextUse;
-    /// The context in use now, or "compacted" while a compaction awaits its next reading; null
-    /// when the server reports neither.
-    public string? CurrentContextUse {
-        get => _currentContextUse;
+    public string TokenTotal {
+        get;
         private set {
-            if (_currentContextUse == value) return;
-            this.RaiseAndSetIfChanged(ref _currentContextUse, value);
-            this.RaisePropertyChanged(nameof(ShowsCurrentContext));
+            this.RaiseAndSetIfChanged(ref field, value);
+            this.RaisePropertyChanged(nameof(HasTokens));
+        }
+    } = SessionFactText.Unknown;
+    public bool HasTokens => TokenTotal != SessionFactText.Unknown;
+    public string Cost { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = SessionFactText.Unknown;
+    ContextGaugeReading? _contextGauge;
+    /// How full the context window is; null when the server reports no reading.
+    public ContextGaugeReading? ContextGauge {
+        get => _contextGauge;
+        private set {
+            if (_contextGauge == value) return;
+            this.RaiseAndSetIfChanged(ref _contextGauge, value);
+            this.RaisePropertyChanged(nameof(HasContextGauge));
+            RaiseUsageSummary();
         }
     }
-    public bool ShowsCurrentContext => _currentContextUse is not null;
+    public bool HasContextGauge => _contextGauge is not null;
+    /// Whether there is any usage figure to show outside the pane.
+    public bool HasUsage => _contextGauge is not null || HasCost || HasTokens;
+    public bool HasCost => Cost != SessionFactText.Unknown;
+    /// "80% · $6.03": the context gauge's percentage and the cost, whichever are known.
+    /// Tokens alone stand in when neither is known.
+    public string UsageHeadline =>
+        _contextGauge is null && !HasCost
+            ? HasTokens ? $"{TokenTotal} tokens" : ""
+            : string.Join(" · ", new[] { _contextGauge?.PercentText, HasCost ? Cost : null }.Where(part => part is not null));
+    /// The title bar's usage tooltip: the context window first, then cost and tokens on labelled rows.
+    public KcapTip UsageTip {
+        get {
+            var gauge = _contextGauge;
+            var known = gauge?.Fraction is not null;
+            KcapTipDetail[] rows = KcapTipDetail.Present(
+                KcapTipDetail.Note(gauge?.Note),
+                KcapTipDetail.Field("Cost", HasCost ? $"{Cost}, estimated from list prices" : null),
+                KcapTipDetail.Field("Tokens", HasTokens ? $"{TokenTotal} ({Tokens})" : null));
+            return gauge is null
+                ? new KcapTip("Usage", Details: rows)
+                : new KcapTip(gauge.Heading, known ? $"{gauge.PercentText} used" : gauge.Detail, Details: rows) {
+                    StateDetail = known ? gauge.Detail : null,
+                };
+        }
+    }
+    /// The usage in one line, for the title bar's accessible name.
+    public string UsageSummary => (_contextGauge, HasCost) switch {
+        ({ } gauge, true)  => $"{gauge.Description}. Estimated cost {Cost}",
+        ({ } gauge, false) => gauge.Description,
+        (null, true)       => $"Estimated cost {Cost}",
+        _ when HasTokens   => $"{TokenTotal} tokens, {Tokens}",
+        _                  => "No usage yet",
+    };
     public bool CurrentContextWarns => IsLive && ContextPercent >= CompactThreshold;
     public bool ShowsCompact =>
         CurrentContextWarns && _stats?.AwaitingContextReading != true && !_compactPending
@@ -493,6 +533,15 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
     void RaiseCompactState() {
         this.RaisePropertyChanged(nameof(CurrentContextWarns));
         this.RaisePropertyChanged(nameof(ShowsCompact));
+        ContextGauge = ContextGaugeReading.From(_stats, CurrentContextWarns);
+    }
+
+    void RaiseUsageSummary() {
+        this.RaisePropertyChanged(nameof(HasUsage));
+        this.RaisePropertyChanged(nameof(HasCost));
+        this.RaisePropertyChanged(nameof(UsageSummary));
+        this.RaisePropertyChanged(nameof(UsageHeadline));
+        this.RaisePropertyChanged(nameof(UsageTip));
     }
 
     async Task CompactAsync() {

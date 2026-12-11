@@ -401,7 +401,7 @@ public class WorkContextViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task A_summary_with_a_current_reading_fills_the_context_row() => RunOnUiAsync(async () => {
+    public Task A_summary_with_a_current_reading_fills_the_context_gauge() => RunOnUiAsync(async () => {
         var h = new Harness();
         h.Source.Enqueue(ReadyWith(null, summary: new SessionSummaryDto {
             SessionId = SessionA,
@@ -410,21 +410,25 @@ public class WorkContextViewModelTests {
 
         await h.PushAsync(Dto());
 
-        await Assert.That(h.Vm.CurrentContextUse).IsEqualTo("37k / 1M (4%)");
-        await Assert.That(h.Vm.ShowsCurrentContext).IsTrue();
+        await Assert.That(h.Vm.ContextGauge!.Detail).IsEqualTo("37k of 1M tokens");
+        await Assert.That(h.Vm.ContextGauge!.PercentText).IsEqualTo("4%");
+        await Assert.That(h.Vm.UsageHeadline).IsEqualTo("4%");
         await h.Vm.TeardownAsync();
     });
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task The_context_row_warns_from_80_percent_on_a_live_session() => RunOnUiAsync(async () => {
+    public Task The_context_gauge_warns_from_80_percent_on_a_live_session() => RunOnUiAsync(async () => {
         var h = new Harness();
         h.Source.Enqueue(ReadyWith(null, summary: ReadingSummary(79)), ReadyWith(null, summary: ReadingSummary(80)));
 
         await h.PushAsync(Dto());
         await Assert.That(h.Vm.CurrentContextWarns).IsFalse();
+        await Assert.That(h.Vm.ContextGauge!.Tone).IsEqualTo(UsageTone.Neutral);
         await h.TickAsync();
         await Assert.That(h.Vm.CurrentContextWarns).IsTrue();
+        await Assert.That(h.Vm.ContextGauge!.Tone).IsEqualTo(UsageTone.Warning);
+        await Assert.That(h.Vm.ContextGauge!.Note).IsEqualTo("Nearly full · 20k left");
         await h.Vm.TeardownAsync();
     });
 
@@ -436,8 +440,9 @@ public class WorkContextViewModelTests {
 
         await h.PushAsync(Dto() with { Status = "Completed" });
 
-        await Assert.That(h.Vm.ShowsCurrentContext).IsTrue();
+        await Assert.That(h.Vm.HasContextGauge).IsTrue();
         await Assert.That(h.Vm.CurrentContextWarns).IsFalse();
+        await Assert.That(h.Vm.ContextGauge!.Tone).IsEqualTo(UsageTone.Neutral);
         await Assert.That(h.Vm.ShowsCompact).IsFalse();
         await h.Vm.TeardownAsync();
     });
@@ -492,7 +497,7 @@ public class WorkContextViewModelTests {
         h.Time.Advance(WorkContextViewModel.CompactPollInterval);
         await (h.Vm.PendingReadForTesting ?? Task.CompletedTask);
         await Assert.That(h.Source.Requested.Count).IsEqualTo(before + 2);
-        await Assert.That(h.Vm.CurrentContextUse).IsEqualTo("compacted");
+        await Assert.That(h.Vm.ContextGauge!.Detail).IsEqualTo("Compacted");
 
         h.Time.Advance(WorkContextViewModel.CompactPollInterval);
         await Assert.That(h.Source.Requested.Count).IsEqualTo(before + 2);
@@ -584,9 +589,28 @@ public class WorkContextViewModelTests {
 
         await h.PushAsync(Dto());
 
-        await Assert.That(h.Vm.ContextUse).IsEqualTo("142k / 200k (71%)");
-        await Assert.That(h.Vm.ShowsCurrentContext).IsFalse();
+        await Assert.That(h.Vm.ContextGauge!.Heading).IsEqualTo("Peak context");
+        await Assert.That(h.Vm.ContextGauge!.Detail).IsEqualTo("142k of 200k tokens");
         await Assert.That(h.Vm.ShowsCompact).IsFalse();
+        await h.Vm.TeardownAsync();
+    });
+
+    /// A harness that reports tokens but neither cost nor context still has usage to show outside the pane.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Tokens_alone_still_make_a_usage_readout() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Enqueue(ReadyWith(null, summary: new SessionSummaryDto {
+            SessionId = SessionA,
+            Stats = new SessionStatsDto { TokenUsageByModel = [new SessionModelTokensDto { Model = "m", InputTokens = 40_000, OutputTokens = 2_000 }] },
+        }));
+
+        await h.PushAsync(Dto());
+
+        await Assert.That(h.Vm.HasContextGauge).IsFalse();
+        await Assert.That(h.Vm.HasUsage).IsTrue();
+        await Assert.That(h.Vm.UsageHeadline).IsEqualTo("42k tokens");
+        await Assert.That(h.Vm.UsageSummary).IsEqualTo("42k tokens, 40k in · 2k out");
         await h.Vm.TeardownAsync();
     });
 
@@ -611,8 +635,12 @@ public class WorkContextViewModelTests {
             await h.PushAsync(Dto());
 
             await Assert.That(h.Vm.Tokens).IsEqualTo("1M in · 200k out");
-            await Assert.That(h.Vm.Cost).IsEqualTo("≈ $3.46");
-            await Assert.That(h.Vm.ContextUse).IsEqualTo("142k / 200k (71%)");
+            await Assert.That(h.Vm.Cost).IsEqualTo("$3.46");
+            await Assert.That(h.Vm.TokenTotal).IsEqualTo("1.2M");
+            await Assert.That(h.Vm.UsageHeadline).IsEqualTo("71% · $3.46");
+            await Assert.That(h.Vm.UsageSummary).IsEqualTo("Peak context 71%, 142k of 200k tokens. Estimated cost $3.46");
+            await Assert.That(h.Vm.UsageTip.Description).IsEqualTo(
+                "Peak context\n71% used\n142k of 200k tokens\nCost · $3.46, estimated from list prices\nTokens · 1.2M (1M in · 200k out)");
             await Assert.That(h.Vm.SessionSharing).IsEqualTo("Org members");
             await Assert.That(h.Vm.AgentSharing).IsEqualTo("People & teams");
             await Assert.That(h.Vm.Created).IsEqualTo("3 Nov 2026, 09:05");
@@ -684,7 +712,7 @@ public class WorkContextViewModelTests {
             await h.TickAsync();
 
             await Assert.That(h.Vm.IsStale).IsTrue();
-            await Assert.That(h.Vm.Cost).IsEqualTo("≈ $3.46");
+            await Assert.That(h.Vm.Cost).IsEqualTo("$3.46");
             await h.Vm.TeardownAsync();
         });
     }

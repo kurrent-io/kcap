@@ -126,6 +126,12 @@ The standard transcript scrollbar follows the system’s visibility preference. 
 
 Keep a keyboard path back to Details as the inspector fits, collapses or reopens. If focus is inside a pane that must hide, move it to the visible Details control. Opening that control puts focus on the inspector's Hide details action.
 
+## Session usage
+
+The work-context pane's Usage section leads with the context window as a ring gauge: the percentage in the ring, then how many tokens are used of the window and how many are left. It fills in the shared usage tones (`UsageToneBrushConverter`), muted until a live session reaches 80%, then in the attention tone with Nearly full and a Compact context action. After a compaction the ring shows the new reading and a tick marks the session's peak; while the next reading is pending the ring fills whole in the unknown tone, never empty. Without a current reading it shows the peak, headed Peak context. Cost and tokens sit below as two figures with a caption each. Folded, the header keeps the percentage and cost at its end, where other sections show their counts. Cost and tokens keep their natural widths, so a wide pane keeps them together.
+
+While the pane is hidden, by its own toggle, by the window's width or by Focus mode, the session header shows the same two figures beside a small ring, ahead of the Chat switch, apart from the header's actions. A click or Enter opens the pane's usage card in a flyout; it closes when the pane returns. The ring eases to a new reading and holds still under Reduce motion.
+
 ## Pull request reader
 
 Enable **Unified pull request reader** in Settings → Experimental. The work-context card keeps the linked PR picker and status shortcuts. Each shortcut focuses its section on the page. The header shows lifecycle, checks, review decision, unresolved threads and mergeability separately. **Fix it** adds to the session's draft. GitHub handles replies, reviews and the full diff.
