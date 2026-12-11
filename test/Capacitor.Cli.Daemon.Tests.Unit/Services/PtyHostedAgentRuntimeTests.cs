@@ -67,6 +67,32 @@ public class PtyHostedAgentRuntimeTests {
         await Assert.That(pty.StringWrites.Skip(1)).IsEquivalentTo(Enumerable.Repeat("\r", expectedCrs));
     }
 
+    /// <summary>"/exit" typed into an open dialog answers it or goes nowhere, so a stop closes the dialog with Esc and
+    /// types "/exit" once it has gone.</summary>
+    [Test]
+    public async Task RequestGracefulStop_closes_an_open_dialog_before_typing_exit() {
+        var pty = new RecordingScriptedPtyProcess();
+        await using var runtime = new PtyHostedAgentRuntime("claude", pty, TimeProvider.System, approvalsDisabled: true);
+        pty.Written = write => { if (write == "\e") runtime.NoteTerminalDialog(false); };
+        runtime.NoteTerminalDialog(true);
+
+        await runtime.RequestGracefulStopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(pty.Writes.Take(2)).IsEquivalentTo(["\e", "/exit"], CollectionOrdering.Matching);
+    }
+
+    /// <summary>A dialog its Esc did not close still gets the "/exit": the stop's terminate is what follows a failed one.</summary>
+    [Test]
+    public async Task RequestGracefulStop_types_exit_after_one_esc_when_the_dialog_stays() {
+        var pty = new RecordingScriptedPtyProcess();
+        await using var runtime = new PtyHostedAgentRuntime("claude", pty, TimeProvider.System, approvalsDisabled: true);
+        runtime.NoteTerminalDialog(true);
+
+        await runtime.RequestGracefulStopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(pty.Writes.Take(2)).IsEquivalentTo(["\e", "/exit"], CollectionOrdering.Matching);
+    }
+
     [Test]
     public async Task SendSpecialKey_translates_via_SpecialKeyMap() {
         var pty     = new RecordingPty();
@@ -931,7 +957,7 @@ public class PtyHostedAgentRuntimeTests {
         await AdvanceAsync(time, TimeSpan.FromSeconds(1));
 
         await Assert.That(async () => await send).Throws<IOException>();
-        var expected = exits ? "\e[200~carry on\e[201~" : "\e[200~carry on\e[201~|/exit|\r";
+        var expected = exits ? "\e[200~carry on\e[201~" : "\e[200~carry on\e[201~|\e|/exit|\r";
         await Assert.That(string.Join("|", pty.Writes)).IsEqualTo(expected);
         pty.Exit();
     }
@@ -1312,7 +1338,7 @@ public class PtyHostedAgentRuntimeTests {
         var outcome = await runtime.LaunchPromptDelivery!.WaitAsync(TimeSpan.FromSeconds(5));
 
         await Assert.That(outcome).IsEqualTo(LaunchPromptOutcome.StopRequested);
-        await Assert.That(string.Join("|", pty.Writes)).IsEqualTo("/exit|\r");
+        await Assert.That(string.Join("|", pty.Writes)).IsEqualTo("\e|/exit|\r");
         pty.Exit();
     }
 
