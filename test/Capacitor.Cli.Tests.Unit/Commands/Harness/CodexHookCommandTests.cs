@@ -92,7 +92,7 @@ public class CodexHookCommandTests : IDisposable {
         await Assert.That(JsonElement.Parse(Stdout).GetProperty("continue").GetBoolean()).IsTrue();
     }
 
-    /// <summary>The hook answers and spools without waiting for the server. Timed against the server's delay, not the
+    /// <summary>The hook posts, then answers and spools without waiting for the server. Timed against the server's delay, not the
     /// hook's 5 s ceiling: a loaded runner overruns the ceiling by the spool write without the hook having waited.</summary>
     [Test]
     public async Task SessionStart_spools_when_the_post_outlives_the_hook_budget() {
@@ -112,6 +112,13 @@ public class CodexHookCommandTests : IDisposable {
         await Assert.That(elapsed.Elapsed).IsLessThan(serverDelay);
         await Assert.That(JsonElement.Parse(Stdout).GetProperty("continue").GetBoolean()).IsTrue();
         await Assert.That(new HookSpool(Config.Root, TimeProvider.System, _server.Url).HasBacklog(sessionId)).IsTrue();
+
+        // A hook that spent its budget before posting would pass the checks above too. WireMock logs a request once its
+        // delayed answer is written, so wait that out.
+        var posted = Request.Create().WithPath(route).UsingPost();
+        var until  = DateTime.UtcNow + serverDelay + TimeSpan.FromSeconds(10);
+        while (_server.FindLogEntries(posted).Count == 0 && DateTime.UtcNow < until) await Task.Delay(100);
+        await Assert.That(_server.FindLogEntries(posted).Count).IsEqualTo(1);
     }
 
     // Codex 'Stop' fires at turn end, not session end: the hook POSTs /hooks/stop for the idle-wait
