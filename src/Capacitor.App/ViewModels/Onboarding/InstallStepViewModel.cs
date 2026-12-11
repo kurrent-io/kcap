@@ -247,7 +247,10 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
     public bool CancelVisible   => Running || AutoRetrying;
     public bool BackVisible     => !Running && !AutoRetrying && !Repairing && Failure is not { LockedToLocal: true };
 
-    public bool ProgressVisible => RefusalMessage is null && !ChoiceVisible && !Repairing && !ClientProblemVisible && !NotPublished;
+    /// The rows belong to a run, and to the rows a failed one left behind. Before either exists the page is still
+    /// working out what to ask, and a checklist painted then reads as a run that started and did nothing.
+    public bool ProgressVisible => RefusalMessage is null && !ChoiceVisible && !Repairing && !ClientProblemVisible && !NotPublished
+        && (_controller.Running || Failure is not null);
 
     /// Another kcap is being brought up to date; nothing has been asked or installed yet.
     public bool Repairing {

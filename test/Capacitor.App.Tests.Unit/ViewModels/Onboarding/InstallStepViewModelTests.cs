@@ -429,6 +429,31 @@ public class InstallStepViewModelTests {
         await Assert.That(cli.SetupLocalEmbeddings).IsEquivalentTo([LocalEmbeddingChoice.KeywordOnly], CollectionOrdering.Matching);
     }
 
+    /// <summary>Entering the page decides what to ask before any run exists: the checklist must wait, or five idle
+    /// rows paint first and read as a run that started and did nothing.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_rows_wait_until_a_run_exists() {
+        var asking = new TaskCompletionSource<LocalEmbeddingModelManifest?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cli    = new FakeKcapCli { SetupLocalBehavior = LocalSetupScript.Prints(0, LocalSetupScript.Committed) };
+
+        var (whileAsking, afterAsking) = await AvaloniaSession.DispatchAsync(async () => {
+            var install = new InstallStepViewModel(Controller(cli, LocalSetupScript.NoSetup(Config), Probe()),
+                () => "default", () => "default", () => true, _ => asking.Task);
+            var entering = install.OnEnterAsync(CancellationToken.None);
+            var whileAsking = install.ProgressVisible;
+
+            asking.SetResult(Offered);
+            await entering;
+
+            return (whileAsking, install.ProgressVisible);
+        });
+
+        await Assert.That(whileAsking).IsFalse();
+        await Assert.That(afterAsking).IsFalse();
+        await Assert.That(cli.SetupLocalCallCount).IsEqualTo(0);
+    }
+
     /// A stack whose manifest names no built-in model cannot honour that choice, so the page neither offers nor
     /// recommends it, and an unchosen run still passes no flag.
     [Test]
