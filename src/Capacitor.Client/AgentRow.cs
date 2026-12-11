@@ -13,7 +13,7 @@ public sealed record AgentRow(
         string? WorktreePath, string? WorkLocation, string? BorrowedFrom,
         string? MachineBadge, // remote rows: the daemon name; local rows: null
         string RepoGroupKey, string RepoGroupLabel, string CheckoutKey, string CheckoutLabel,
-        // Null means unknown (the server registry carries no turn verdict), never "working".
+        // Null means unknown, never "working": the server reports a turn only for an agent the viewer holds in full.
         bool? AwaitingInput = null,
         // The runtime's latest handshake stage on a pending row; null on every published row.
         string? LaunchStage = null,
@@ -122,6 +122,7 @@ public sealed record AgentRow(
             WorktreePath: null, WorkLocation: null, BorrowedFrom: null,
             MachineBadge: attached ? null : dto.DaemonName, RepoGroupKey: repo.Key, RepoGroupLabel: repo.Label,
             CheckoutKey: attached ? "" : $"@{daemonKey}", CheckoutLabel: attached ? "" : $"on {dto.DaemonName}",
+            AwaitingInput: dto.AwaitingInput,
             TerminalDialog: dto.TerminalDialog is { } dialog
                 ? new TerminalDialogDto(dialog.Heading, dialog.Body, dialog.Options, dialog.Selected, dialog.Screen)
                 : null,

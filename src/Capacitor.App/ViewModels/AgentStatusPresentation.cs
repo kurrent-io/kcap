@@ -17,7 +17,8 @@ public sealed record AgentStatusPresentation(
     /// reported a turn end. Only this makes a mid-turn keystroke like Escape safe to send.
     public bool InForegroundTurn { get; init; }
 
-    /// The daemon says Running but the turn is unknown (a remote row): live, yet not claimed as Working.
+    /// Running with the turn unknown, as for a terminal session or a remote agent the viewer does not hold in full: live,
+    /// yet not claimed as Working.
     public bool IsRunningUnknownTurn => !Ended && Kind == AgentStatusKind.Other && Label == "Running";
     public bool IsInFlight => Kind is AgentStatusKind.Working or AgentStatusKind.Starting or AgentStatusKind.Resuming || IsRunningUnknownTurn;
     public bool IsWarning => Kind is AgentStatusKind.Idle or AgentStatusKind.Stale or AgentStatusKind.NeedsYou or AgentStatusKind.Answer

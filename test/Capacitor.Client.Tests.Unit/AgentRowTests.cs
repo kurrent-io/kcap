@@ -186,6 +186,14 @@ public class AgentRowTests {
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    [Arguments(null)]
+    public async Task FromRemote_carries_the_servers_turn_verdict(bool? awaiting) {
+        await Assert.That(AgentRow.FromRemote(Remote(null) with { AwaitingInput = awaiting }).AwaitingInput).IsEqualTo(awaiting);
+    }
+
+    [Test]
     public async Task FromRemote_carries_the_viewer_rights_and_none_from_a_server_without_them() {
         var rights = new AgentViewerRightsDto { Reaches = true, HoldMessages = true };
         await Assert.That(AgentRow.FromRemote(Remote(null) with { ViewerRights = rights }).ViewerRights).IsEqualTo(rights);
