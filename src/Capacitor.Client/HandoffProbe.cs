@@ -102,6 +102,6 @@ public static class HandoffProbe {
 
     static readonly string[] OriginNetworkMarkers = [
         "could not resolve host", "failed to connect", "connection refused", "network is unreachable", "no route to host",
-        "unable to access", "connection reset",
+        "connection reset",
     ];
 }

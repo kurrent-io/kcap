@@ -53,6 +53,7 @@ public partial class IdeHostTests {
 
     [Test]
     [Arguments("session_not_found")]
+    [Arguments("not_signed_in")]
     [Arguments("recorded_elsewhere")]
     [Arguments("not_ended")]
     [Arguments("server_unsupported")]
@@ -67,6 +68,9 @@ public partial class IdeHostTests {
             _                    => null,
         });
         switch (refusal) {
+            case "not_signed_in":
+                host.Lane.StatusSubject.OnNext(new(ServerLaneState.SignedOut));
+                break;
             case "server_unsupported":
                 host.Launch.Features = new HashSet<string>(StringComparer.Ordinal);
                 break;

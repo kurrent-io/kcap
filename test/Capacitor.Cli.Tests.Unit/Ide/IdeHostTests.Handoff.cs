@@ -97,6 +97,20 @@ public partial class IdeHostTests {
     }
 
     [Test]
+    public async Task Prepare_handoff_offers_an_effort_only_where_the_sessions_model_takes_it() {
+        using var host = Handoffable();
+        host.Daemon.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap(
+            daemon: host.Daemon.DaemonName, serverUrl: ServerUrl, supportedVendors: ["claude"],
+            vendorModels: new() { ["claude"] = [new("claude-opus-5", "Claude Opus 5", ["low", "medium"])] }));
+        await host.InitializeAsync();
+
+        var defaults = (await PrepareHandoffAsync(host))["defaults"]!;
+
+        await Assert.That(defaults["model"]!.GetValue<string>()).IsEqualTo("claude-opus-5");
+        await Assert.That(defaults["effort"]).IsNull();
+    }
+
+    [Test]
     public async Task Prepare_handoff_leaves_the_start_to_origin_where_the_daemon_cannot_probe_offline() {
         using var host = Handoffable();
         host.Daemon.StatusSubject.OnNext(new(AttachState.Connected, null, [HandoffWire.Capability]));
@@ -113,11 +127,13 @@ public partial class IdeHostTests {
 
     [Test]
     [Arguments("session_not_found")]
+    [Arguments("signed_out")]
     [Arguments("not_ended")]
     [Arguments("server_unsupported")]
     [Arguments("daemon_not_running")]
     [Arguments("daemon_unsupported")]
     [Arguments("daemon_on_another_server")]
+    [Arguments("no_vendor")]
     [Arguments("not_signed_in")]
     [Arguments("unknown")]
     [Arguments("no_repository")]
@@ -129,6 +145,10 @@ public partial class IdeHostTests {
         using var host = Handoffable(refusal == "not_ended" ? Ended(status: "active") : null);
         switch (refusal) {
             case "session_not_found": host.Sessions.EndedCache.Clear(); break;
+            case "signed_out": host.Lane.StatusSubject.OnNext(new(ServerLaneState.SignedOut)); break;
+            case "no_vendor":
+                host.Daemon.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap(daemon: host.Daemon.DaemonName, serverUrl: ServerUrl, supportedVendors: []));
+                break;
             case "server_unsupported": host.Launch.Features = new HashSet<string>(StringComparer.Ordinal); break;
             case "daemon_not_running": host.Daemon.StatusSubject.OnNext(new(AttachState.Unreachable, "down", null)); break;
             case "daemon_unsupported": host.Daemon.StatusSubject.OnNext(new(AttachState.Connected, null, [])); break;
@@ -151,7 +171,7 @@ public partial class IdeHostTests {
 
         var result = await PrepareHandoffAsync(host);
 
-        await Assert.That(result["refusal"]!.GetValue<string>()).IsEqualTo(refusal);
+        await Assert.That(result["refusal"]!.GetValue<string>()).IsEqualTo(refusal == "signed_out" ? "not_signed_in" : refusal);
         await Assert.That(result["start"]).IsNull();
     }
 

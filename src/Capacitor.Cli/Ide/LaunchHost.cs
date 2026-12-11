@@ -56,7 +56,7 @@ internal sealed class LaunchHost : IDisposable {
     IReadOnlySet<string> _viewerIds = FrozenSet<string>.Empty;
     DaemonStatusDto? _local;
     AttachStatus? _localStatus;
-    bool _localAttached, _disposed;
+    bool _localAttached, _disposed, _signedOut;
     /// <summary>The server lane's account, so work begun for one account never lands for the next.</summary>
     int? _account;
 
@@ -106,6 +106,7 @@ internal sealed class LaunchHost : IDisposable {
         loop.Handle("agents/prepare_handoff", PrepareHandoffAsync);
 
         _feeds.Add(_lane.LaunchFailures.Subscribe(OnFailure));
+        _feeds.Add(_lane.Status.Subscribe(status => { lock (_lock) _signedOut = status.State == ServerLaneState.SignedOut; }));
         _feeds.Add(_sessions.ViewerIds.Subscribe(ids => { lock (_lock) _viewerIds = ids; }));
         _feeds.Add(_sessions.Identity.Subscribe(OnIdentity));
         _feeds.Add(_daemon.Snapshots.Subscribe(snapshot => { lock (_lock) _local = snapshot; }));
@@ -256,6 +257,7 @@ internal sealed class LaunchHost : IDisposable {
             throw IdeHost.InvalidParams("a resume takes only its session and a prompt");
         if (request.Attachments is { Length: > 0 }) throw Refused("attachments_unsupported");
 
+        if (SignedOut()) throw Refused(NotSignedIn);
         var (session, missing) = await SessionAsync(resume.SessionId, ct);
         if (session is null) throw Refused(missing!);
         if (await ResumeRefusalAsync(session, ct) is { } refusal) throw Refused(refusal);
@@ -270,7 +272,7 @@ internal sealed class LaunchHost : IDisposable {
 
         int? account;
         lock (_lock) account = _account;
-        var (session, missing) = await SessionAsync(request.SessionId, ct);
+        var (session, missing) = SignedOut() ? (null, NotSignedIn) : await SessionAsync(request.SessionId, ct);
         var refusal = session is null ? missing : await ResumeRefusalAsync(session, ct);
         bool switched;
         lock (_lock) switched = _account != account;
@@ -403,6 +405,7 @@ internal sealed class LaunchHost : IDisposable {
 
     /// <summary>What the desktop checks before it offers a hand-off, in its order.</summary>
     async Task<HandoffGate> HandoffGateAsync(string sessionId, CancellationToken ct) {
+        if (SignedOut()) return new(NotSignedIn);
         var (session, missing) = await SessionAsync(sessionId, ct);
         if (session is null) return new(missing);
         if (session.Status != "ended") return new(ResumeInPlace.NotEnded, session);
@@ -416,10 +419,11 @@ internal sealed class LaunchHost : IDisposable {
         if (attach is not { State: AttachState.Connected }) return new("daemon_not_running", session);
         if (attach.Capabilities?.Contains(HandoffWire.Capability) != true) return new(ResumeInPlace.DaemonUnsupported, session);
         if (!ServerIdentity.SameServer(local?.Daemon.ServerUrl, _appServerUrl)) return new(ResumeInPlace.DaemonOnAnotherServer, session);
+        if (Vendors(local?.Daemon.SupportedVendors, null).Length == 0) return new("no_vendor", session);
 
         var read = await _sessions.ReadHandoffContextAsync(sessionId, ct);
         if (read is not { Outcome: ServerReadOutcome.Ok, Context: { } context })
-            return new(read.Outcome == ServerReadOutcome.Unauthorized ? "not_signed_in" : ResumeInPlace.Unknown, session);
+            return new(read.Outcome == ServerReadOutcome.Unauthorized ? NotSignedIn : ResumeInPlace.Unknown, session);
         if (context is not { RepoOwner: { Length: > 0 } owner, RepoName: { Length: > 0 } name }) return new("no_repository", session);
         var repository = $"{owner}/{name}";
         // The daemon proves a checkout by its origin, which a repository with no remote does not have.
@@ -439,6 +443,13 @@ internal sealed class LaunchHost : IDisposable {
             requestedBranch, Snake(completeness ?? nameof(HandoffCompleteness.Unconfirmed)),
             completeness == nameof(HandoffCompleteness.PartlyMissing) ? missing?.Count ?? 0 : null);
 
+    const string NotSignedIn = "not_signed_in";
+
+    /// <summary>Signed out of the server, which the desktop names before any other reason a session cannot move.</summary>
+    bool SignedOut() {
+        lock (_lock) return _signedOut;
+    }
+
     static string Snake(string name) => JsonNamingPolicy.SnakeCaseLower.ConvertName(name);
 
     /// <summary>The session's own vendor, model, effort and permission mode, each where this machine still offers it,
@@ -450,11 +461,12 @@ internal sealed class LaunchHost : IDisposable {
         if (vendors.FirstOrDefault(vendor => string.Equals(vendor.Id, session.Vendor, StringComparison.OrdinalIgnoreCase)) is not { } offered)
             return null;
         var summary = (await _sessions.ReadSummaryAsync(session.SessionId, ct)).Session;
-        var model = offered.Models.FirstOrDefault(listed => string.Equals(listed.Id, summary?.Model, StringComparison.OrdinalIgnoreCase))?.Id;
-        var effort = summary?.Effort is { } level && HostedHarnessCatalog.EffortLadder.Contains(level, StringComparer.Ordinal) ? level : null;
+        var model = offered.Models.FirstOrDefault(listed => string.Equals(listed.Id, summary?.Model, StringComparison.OrdinalIgnoreCase));
+        // A model can offer fewer efforts than the vendor's ladder.
+        var effort = summary?.Effort is { } level && model?.Efforts.Contains(level, StringComparer.Ordinal) == true ? level : null;
         var mode = summary?.PermissionMode;
         var permissionMode = HostedHarnessCatalog.SupportsPermissionMode(offered.Id) && mode is not null && ClaudePermissionModes.IsOffered(mode) ? mode : null;
-        return new(offered.Id, model, effort, permissionMode);
+        return new(offered.Id, model?.Id, effort, permissionMode);
     }
 
     /// <summary>The session from the ones listed here, live or ended, else from the server, which holds the ended ones

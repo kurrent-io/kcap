@@ -126,6 +126,7 @@ public class HandoffProbeTests {
     [Arguments("fatal: Authentication failed for 'https://github.com/x/y'", HandoffProbe.OriginSignIn)]
     [Arguments("fatal: unable to access: Operation timed out after 30000 ms", HandoffProbe.OriginTimedOut)]
     [Arguments("ssh: connect to host github.com port 22: Connection refused", HandoffProbe.OriginOffline)]
+    [Arguments("fatal: unable to access 'https://github.com/x/y/': The requested URL returned error: 500", HandoffProbe.OriginUnreadable)]
     [Arguments("fatal: something else", HandoffProbe.OriginUnreadable)]
     [Arguments(null, HandoffProbe.OriginUnreadable)]
     public async Task A_failed_read_of_origin_is_classified_by_what_git_said(string? detail, string refusal) =>

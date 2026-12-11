@@ -42,12 +42,13 @@ internal sealed record PrepareHandoffParams(string? SessionId);
 
 /// <param name="Refusal">Why it cannot be handed off: <c>session_not_found</c>, <c>not_ended</c>,
 /// <c>server_unsupported</c>, <c>daemon_not_running</c>, <c>daemon_unsupported</c>, <c>daemon_on_another_server</c>,
-/// <c>not_signed_in</c>, <c>unknown</c> (the server did not answer), <c>no_repository</c>, <c>no_remote</c>,
+/// <c>not_signed_in</c>, <c>no_vendor</c> (this machine offers none), <c>unknown</c> (the server did not answer),
+/// <c>no_repository</c>, <c>no_remote</c>,
 /// <c>no_checkout</c>, <c>not_allowed</c>, <c>invalid_target</c>, <c>checkout_unreadable</c> or
 /// <c>probe_failed</c>.</param>
 /// <param name="Repository">The session's repository, <c>owner/name</c>.</param>
-/// <param name="Checkouts">This machine's checkouts of it, the session's own first, each one <c>agents/start</c> can
-/// take.</param>
+/// <param name="Checkouts">This machine's checkouts of it whose origin is the repository, the session's own first. Only
+/// the first that settles is probed here; <c>agents/start</c> probes the one it is given and may still refuse it.</param>
 /// <param name="Start">Where the new session would start in the first checkout that settles it.</param>
 /// <param name="Defaults">The session's own choices, where this machine still offers them.</param>
 internal sealed record PrepareHandoffResult(
@@ -103,7 +104,7 @@ internal sealed record StartResume(string? SessionId);
 internal sealed record PrepareResumeParams(string? SessionId);
 
 /// <param name="Refusal">Why it cannot: <c>session_not_found</c> where no session you can see has that id,
-/// <c>not_ended</c>, <c>not_recorded</c> (not yours, or recorded under no known store), <c>recorded_elsewhere</c>,
+/// <c>not_signed_in</c>, <c>not_ended</c>, <c>not_recorded</c> (not yours, or recorded under no known store), <c>recorded_elsewhere</c>,
 /// <c>server_unsupported</c>, <c>daemon_unsupported</c>, <c>daemon_on_another_server</c>, <c>unknown</c> where the server
 /// or the daemon did not answer or the server cannot read a session by id, or the daemon's own refusal.</param>
 internal sealed record PrepareResumeResult(bool CanResume, string? Refusal);
