@@ -1,8 +1,6 @@
-using TUnit.Assertions.Enums;
 using System.Collections.Frozen;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
-using Capacitor.App.Services;
 using Capacitor.App.Tests.Unit.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core.LocalIpc;
@@ -96,58 +94,6 @@ public class RailSessionViewModelTests {
             row.OpenPullRequestCommand.Execute().Subscribe();
             await Assert.That(opened).IsEqualTo(AgentOrigin.Remote);
             await Assert.That(openedSubject).IsEqualTo(row.PullRequest!.Subject);
-        });
-    }
-
-    sealed class RecordingRowActions : IRailSessionActions {
-        public readonly List<string> Calls = [];
-        public void Rename(AgentRow row) => Calls.Add($"rename {row.Id}");
-        public Task MakePrivateAsync(AgentRow row, string label) { Calls.Add($"private {label}"); return Task.CompletedTask; }
-        public Task DeleteAsync(AgentRow row, string label) { Calls.Add($"delete {label}"); return Task.CompletedTask; }
-        public void Terminate(AgentRow row, string label) => Calls.Add($"terminate {label}");
-    }
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task A_row_without_actions_offers_no_menu() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            using var row = new RailSessionViewModel(Row() with { SessionId = "s1" },
-                new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
-            await Assert.That(row.HasMenu).IsFalse();
-            await Assert.That(((System.Windows.Input.ICommand)row.RenameCommand).CanExecute(null)).IsFalse();
-            await Assert.That(((System.Windows.Input.ICommand)row.TerminateCommand).CanExecute(null)).IsFalse();
-        });
-    }
-
-    /// The items follow the row as the directory revises it: a session id arriving enables the session items, and
-    /// the agent ending disables Terminate.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task Menu_items_follow_the_row_and_run_against_its_latest_state() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var actions = new RecordingRowActions();
-            using var row = new RailSessionViewModel(Row() with { SessionId = null },
-                new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System,
-                sessionActions: actions);
-            static bool Can(System.Windows.Input.ICommand command) => command.CanExecute(null);
-            await Assert.That(row.HasMenu).IsTrue();
-            await Assert.That(Can(row.RenameCommand)).IsFalse();
-            await Assert.That(Can(row.TerminateCommand)).IsTrue();
-
-            row.Update(Row() with { SessionId = "s1" });
-            await Assert.That(Can(row.RenameCommand)).IsTrue();
-            await Assert.That(Can(row.MakePrivateCommand)).IsTrue();
-            await Assert.That(Can(row.DeleteCommand)).IsTrue();
-            await row.RenameCommand.Execute();
-            await row.MakePrivateCommand.Execute();
-            await row.DeleteCommand.Execute();
-            await row.TerminateCommand.Execute();
-            await Assert.That(actions.Calls).IsEquivalentTo(new[] {
-                "rename a1", "private Fix the flaky test", "delete Fix the flaky test", "terminate Fix the flaky test",
-            }, CollectionOrdering.Matching);
-
-            row.Update(Row(status: "Completed") with { SessionId = "s1" });
-            await Assert.That(Can(row.TerminateCommand)).IsFalse();
         });
     }
 
@@ -323,28 +269,18 @@ public class RailSessionViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_pending_row_reads_its_launch_stage_and_opens_locally() {
+    public async Task A_pending_row_keeps_its_launch_stage_off_the_meta_line_and_opens_locally() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var pending = AgentRow.FromPending(
                 new PendingLaunchDto("p1", "claude", "/repo", "Fix the flaky test", DateTime.UtcNow, "session_created"), Repo);
             var opened = new List<string>();
             using var row = new RailSessionViewModel(pending, new BehaviorSubject<string?>(null), NoPending, NotStale, opened.Add, _ => throw new InvalidOperationException("remote"), TimeProvider.System);
 
-            await Assert.That(row.IsStarting).IsTrue();
-            await Assert.That(row.Meta).IsEqualTo("Session created");
+            await Assert.That(row.Meta).DoesNotContain("Session created");
             await Assert.That(row.Tooltip).Contains("Starting");
             await Assert.That(row.Primary).IsEqualTo("Fix the flaky test");
             row.OpenCommand.Execute().Subscribe();
             await Assert.That(opened).IsEquivalentTo(new[] { "p1" });
-        });
-    }
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task A_published_row_is_not_starting() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            using var row = new RailSessionViewModel(Row(status: "Starting"), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
-            await Assert.That(row.IsStarting).IsFalse();
         });
     }
 
@@ -424,12 +360,12 @@ public class RailSessionViewModelTests {
             await Assert.That(waiting.Tooltip).DoesNotContain("Waiting for input");
             await Assert.That(working.Status.Kind).IsEqualTo(AgentStatusKind.Working);
             await Assert.That(working.Status.Label).IsEqualTo("Working");
+            await Assert.That(working.Status.ShowsWorkingDots).IsTrue();
             await Assert.That(working.Tooltip).DoesNotContain("Waiting for input");
             await Assert.That(older.Status.Kind).IsEqualTo(AgentStatusKind.Other);
             await Assert.That(older.Status.Label).IsEqualTo("Running");
-            await Assert.That(older.Status.ShowsRing).IsTrue();
-            await Assert.That(older.Status.ShowsSettledMark).IsFalse();
-            await Assert.That(older.Status.Pulses).IsFalse();
+            await Assert.That(older.Status.ShowsWorkingDots).IsFalse();
+            await Assert.That(older.Status.HasGlyph).IsFalse();
         });
     }
 
@@ -456,6 +392,29 @@ public class RailSessionViewModelTests {
             await Assert.That(row.IsSelected).IsTrue();
             selected.OnNext("remote:a1");
             await Assert.That(row.IsSelected).IsFalse();
+        });
+    }
+
+    /// A turn that ends while the row is not open marks it unread; opening it or a new turn clears it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_finished_turn_is_unread_until_the_row_is_opened() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var selected = new BehaviorSubject<string?>(null);
+            using var row = new RailSessionViewModel(Row(awaitingInput: true), selected, NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
+            await Assert.That(row.IsUnread).IsFalse();
+            row.Update(Row(awaitingInput: false));
+            await Assert.That(row.IsUnread).IsFalse();
+            row.Update(Row(awaitingInput: true));
+            await Assert.That(row.IsUnread).IsTrue();
+            selected.OnNext("local:a1");
+            await Assert.That(row.IsUnread).IsFalse();
+            selected.OnNext(null);
+            row.Update(Row(awaitingInput: false));
+            row.Update(Row(awaitingInput: true));
+            await Assert.That(row.IsUnread).IsTrue();
+            row.Update(Row(awaitingInput: false));
+            await Assert.That(row.IsUnread).IsFalse();
         });
     }
 
@@ -537,68 +496,61 @@ public class RailSessionViewModelTests {
             await Assert.That(KcapTip.Session(remote.Status, remote.Primary, remote.MachineBadge, remote.CheckoutPath, remote.LaneNote).Description)
                 .Contains(RailSessionViewModel.LaneStaleNote);
             await Assert.That(local.LaneNote).IsNull();
-            await Assert.That(local.RowAccessibleName).IsEqualTo(local.SessionAccessibleName);
+            await Assert.That(local.RowAccessibleName).IsEqualTo(local.Primary);
 
             stale.OnNext(false);
             await Assert.That(remote.LaneNote).IsNull();
-            await Assert.That(remote.RowAccessibleName).IsEqualTo(remote.SessionAccessibleName);
+            await Assert.That(remote.RowAccessibleName).IsEqualTo(remote.Primary);
         });
     }
 
 
-    /// A background command under a finished turn leaves the row Idle and shows beside it, and goes
-    /// once the command ends. The count is keyed by lane: an unproven twin on the other lane is a
-    /// different session under the same id.
+    /// A background command under a finished turn leaves the row Idle and its tip names it until the
+    /// command ends. The count is keyed by lane: an unproven twin on the other lane is a different
+    /// session under the same id.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_running_background_command_shows_beside_an_idle_row() {
+    public async Task A_running_background_command_leaves_the_row_idle_and_names_it() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var commands = new BehaviorSubject<IReadOnlyDictionary<string, RunningWork>>(FrozenDictionary<string, RunningWork>.Empty);
             using var row = new RailSessionViewModel(Row(awaitingInput: true), new BehaviorSubject<string?>(null), NoPending, NotStale,
                 _ => { }, _ => { }, TimeProvider.System, agentsRunningWork: commands);
-            await Assert.That(row.HasRunningCommands).IsFalse();
+            await Assert.That(row.Tooltip).DoesNotContain("command");
 
             commands.OnNext(new Dictionary<string, RunningWork> { ["remote:a1"] = new(2, 0) });
-            await Assert.That(row.HasRunningCommands).IsFalse();
+            await Assert.That(row.Tooltip).DoesNotContain("command");
 
             commands.OnNext(new Dictionary<string, RunningWork> { ["local:a1"] = new(2, 0) });
             await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
-            await Assert.That(row.Status.Pulses).IsFalse();
-            await Assert.That(row.HasRunningCommands).IsTrue();
-            await Assert.That(row.RunningCommandsTip).IsEqualTo("2 commands running");
             await Assert.That(row.Tooltip).Contains("2 commands running");
-            await Assert.That(row.HasRunningSubagents).IsFalse();
+            await Assert.That(row.Meta).DoesNotContain("subagent");
 
             commands.OnNext(FrozenDictionary<string, RunningWork>.Empty);
-            await Assert.That(row.HasRunningCommands).IsFalse();
-            await Assert.That(row.RunningCommandsTip).IsNull();
+            await Assert.That(row.Tooltip).DoesNotContain("command");
         });
     }
 
     /// A subagent paused on its own background work has left the daemon's count, so the transcript
-    /// alone names it; the count stays keyed by lane, and the meta line never repeats it.
+    /// alone names it; the count stays keyed by lane.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_subagent_only_the_transcript_sees_shows_beside_an_idle_row() {
+    public async Task A_subagent_only_the_transcript_sees_is_named_on_an_idle_row() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var work = new BehaviorSubject<IReadOnlyDictionary<string, RunningWork>>(FrozenDictionary<string, RunningWork>.Empty);
             using var row = new RailSessionViewModel(Row(awaitingInput: true, liveSubagents: 0), new BehaviorSubject<string?>(null), NoPending, NotStale,
                 _ => { }, _ => { }, TimeProvider.System, agentsRunningWork: work);
-            await Assert.That(row.HasRunningSubagents).IsFalse();
+            await Assert.That(row.Meta).DoesNotContain("subagent");
 
             work.OnNext(new Dictionary<string, RunningWork> { ["remote:a1"] = new(0, 2) });
-            await Assert.That(row.HasRunningSubagents).IsFalse();
+            await Assert.That(row.Meta).DoesNotContain("subagent");
 
             work.OnNext(new Dictionary<string, RunningWork> { ["local:a1"] = new(0, 2) });
             await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
-            await Assert.That(row.HasRunningSubagents).IsTrue();
-            await Assert.That(row.RunningSubagentsTip).IsEqualTo("2 subagents running");
             await Assert.That(row.Tooltip).Contains("2 subagents running");
-            await Assert.That(row.Meta).DoesNotContain("subagent");
-            await Assert.That(row.CompactSubtleMeta).DoesNotContain("subagent");
+            await Assert.That(row.Meta).EndsWith(" · 2 subagents");
 
             work.OnNext(FrozenDictionary<string, RunningWork>.Empty);
-            await Assert.That(row.HasRunningSubagents).IsFalse();
+            await Assert.That(row.Meta).DoesNotContain("subagent");
         });
     }
 
@@ -618,8 +570,34 @@ public class RailSessionViewModelTests {
             using var row = new RailSessionViewModel(Row(awaitingInput: true, liveSubagents: daemon), new BehaviorSubject<string?>(null), NoPending, NotStale,
                 _ => { }, _ => { }, TimeProvider.System, agentsRunningWork: work);
 
-            await Assert.That(row.RunningSubagentsTip).IsEqualTo(shown);
-            await Assert.That(row.HasRunningSubagents).IsEqualTo(shown is not null);
+            if (shown is null) await Assert.That(row.Tooltip).DoesNotContain("subagent");
+            else await Assert.That(row.Tooltip).Contains(shown);
+        });
+    }
+
+    /// Live subagents add their count to the meta and the tip; only a running turn shows the working dots.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Live_subagents_name_the_count_and_only_a_running_turn_shows_the_working_dots() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var two   = new RailSessionViewModel(Row(awaitingInput: false, liveSubagents: 2), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
+            using var one   = new RailSessionViewModel(Row(liveSubagents: 1), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
+            using var none  = new RailSessionViewModel(Row(liveSubagents: 0), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
+            using var older = new RailSessionViewModel(Row(liveSubagents: null), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
+
+            await Assert.That(two.Status.Kind).IsEqualTo(AgentStatusKind.Working);
+            await Assert.That(two.Status.ShowsWorkingDots).IsTrue();
+            await Assert.That(two.Meta).EndsWith(" · 2 subagents");
+            await Assert.That(two.Tooltip).Contains("2 subagents running");
+            await Assert.That(one.Status.ShowsWorkingDots).IsFalse();
+            await Assert.That(one.Meta).EndsWith(" · 1 subagent");
+            await Assert.That(one.Tooltip).Contains("1 subagent running");
+            await Assert.That(none.Status.ShowsWorkingDots).IsFalse();
+            await Assert.That(none.Meta).DoesNotContain("subagent");
+            await Assert.That(none.Tooltip).DoesNotContain("subagent");
+            await Assert.That(older.Status.ShowsWorkingDots).IsFalse();
+            await Assert.That(older.Meta).DoesNotContain("subagent");
+            await Assert.That(older.Tooltip).DoesNotContain("subagent");
         });
     }
 
@@ -634,54 +612,29 @@ public class RailSessionViewModelTests {
             using var busy    = new RailSessionViewModel(Row(id: "a2", awaitingInput: false, liveSubagents: 2), new BehaviorSubject<string?>(null), pending, NotStale, _ => { }, _ => { }, TimeProvider.System);
 
             await Assert.That(waiting.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
-            await Assert.That(waiting.Status.Pulses).IsFalse();
             await Assert.That(waiting.Tooltip).Contains("2 subagents running");
-            await Assert.That(waiting.HasRunningSubagents).IsTrue();
             pending.OnNext(new HashSet<string> { "a1" });
             await Assert.That(waiting.Status.Kind).IsEqualTo(AgentStatusKind.NeedsYou);
 
             await Assert.That(busy.Status.Kind).IsEqualTo(AgentStatusKind.Working);
-            await Assert.That(busy.Status.Pulses).IsTrue();
-            await Assert.That(busy.HasRunningSubagents).IsTrue();
         });
     }
 
-    /// The bell sits on the subline beside the status, so a settled row with a wake-up still shows it.
+    /// A remote row carries no count, and a pending row reads as starting.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_wake_up_opens_the_subline_of_a_settled_row() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var time = WakeClock();
-            using var wakeUps = new BehaviorSubject<IReadOnlyDictionary<string, SessionWakeUps>>(new Dictionary<string, SessionWakeUps>());
-            using var row = new RailSessionViewModel(Row(status: "Completed") with { SessionId = "s1" },
-                new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, time, wakeUps: wakeUps);
-            await Assert.That(row.ShowsActiveStatus).IsFalse();
-            await Assert.That(row.HasSimplifiedSubline).IsFalse();
-
-            var notified = new List<string?>();
-            row.PropertyChanged += (_, e) => notified.Add(e.PropertyName);
-            wakeUps.OnNext(WakeUpAt(time, "s1", TimeSpan.FromMinutes(5)));
-
-            await Assert.That(row.HasSimplifiedSubline).IsTrue();
-            await Assert.That(notified).Contains(nameof(RailSessionViewModel.HasSimplifiedSubline));
-        });
-    }
-
-    /// A remote row carries no count, and a pending row pulses for its start.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task A_remote_row_is_unchanged_and_a_pending_row_still_pulses() {
+    public async Task A_remote_row_is_unchanged_and_a_pending_row_reads_starting() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             using var remote = new RailSessionViewModel(RemoteRow("r1"), new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
             var pendingRow = AgentRow.FromPending(new PendingLaunchDto("p1", "claude", "/repo", "t", DateTime.UtcNow, "spawned"), Repo);
             using var pending = new RailSessionViewModel(pendingRow, new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System);
 
-            await Assert.That(remote.Status.Pulses).IsFalse();
+            await Assert.That(remote.Status.ShowsWorkingDots).IsFalse();
             await Assert.That(remote.Status.Label).IsEqualTo("Running");
             await Assert.That(remote.Meta).DoesNotContain("subagent");
             await Assert.That(remote.Tooltip).DoesNotContain("subagent");
             await Assert.That(pending.Status.Kind).IsEqualTo(AgentStatusKind.Starting);
-            await Assert.That(pending.Status.Pulses).IsTrue();
+            await Assert.That(pending.Status.ShowsWorkingDots).IsTrue();
             await Assert.That(pending.Tooltip).Contains("Process started");
         });
     }
@@ -691,16 +644,36 @@ public class RailSessionViewModelTests {
     static readonly DateTime Started = new(2026, 10, 22, 13, 4, 24, DateTimeKind.Utc);
     static readonly DateTime Ended = new(2026, 10, 22, 16, 56, 41, DateTimeKind.Utc);
 
-    static AgentRow ServerRow(string status = "ended", string ownerName = "Tony Young", bool stale = false, string? repoName = "kcap-cli", bool hosted = false) =>
+    static AgentRow ServerRow(string status = "ended", string ownerName = "Tony Young", string? repoName = "kcap-cli", bool hosted = false,
+            bool? awaitingInput = null) =>
         AgentRow.FromServer(new RepoSessionDto {
             SessionId = "s1", Status = status, Vendor = "claude", Title = "Desktop app RAM growth",
+            AwaitingInput = awaitingInput,
             Owner = new() { UserId = "u2", DisplayName = ownerName, AvatarUrl = "https://avatars.example/u2" },
             StartedAt = new DateTimeOffset(Started), LastActivityAt = new DateTimeOffset(status == "ended" ? Ended : Started),
-            EndedAt = status == "ended" ? new DateTimeOffset(Ended) : null, Stale = stale,
+            EndedAt = status == "ended" ? new DateTimeOffset(Ended) : null,
             Repo = repoName is null ? null : new() { Hash = "h", Owner = "kurrent-io", Name = repoName },
         }, hostedPresentation: hosted);
 
     static Microsoft.Extensions.Time.Testing.FakeTimeProvider At(DateTime utc) => new(new DateTimeOffset(utc));
+
+    /// <summary>A terminal session's listed turn state drives the rail: working, then a finished turn reads idle and
+    /// unread; with no turn state it stays the plain "Running".</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_terminal_rows_listed_turn_state_drives_working_and_unread() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var row = new RailSessionViewModel(ServerRow("active"), new BehaviorSubject<string?>(null), NoPending, NotStale,
+                _ => { }, _ => { }, At(Started));
+            await Assert.That(row.Status.Label).IsEqualTo("Running");
+            await Assert.That(row.Status.ShowsWorkingDots).IsFalse();
+            row.Update(ServerRow("active", awaitingInput: false));
+            await Assert.That(row.Status.ShowsWorkingDots).IsTrue();
+            row.Update(ServerRow("active", awaitingInput: true));
+            await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
+            await Assert.That(row.IsUnread).IsTrue();
+        });
+    }
 
     [Test]
     [NotInParallel("AvaloniaSession")]
@@ -712,7 +685,7 @@ public class RailSessionViewModelTests {
             await Assert.That(row.IsServer).IsTrue();
             await Assert.That(row.IsEnded).IsTrue();
             await Assert.That(row.IsTerminalSession).IsFalse();
-            await Assert.That(row.Meta).IsEqualTo("2h ago · 3h 52m");
+            await Assert.That(row.Meta).IsEqualTo("2h ago");
             await Assert.That(row.Status.Ended).IsTrue();
             await Assert.That(row.Status.Kind).IsEqualTo(AgentStatusKind.Done);
         });
@@ -728,18 +701,7 @@ public class RailSessionViewModelTests {
             using var row = new RailSessionViewModel(local, new BehaviorSubject<string?>(null), NoPending, NotStale,
                 _ => { }, _ => { }, At(Ended.AddDays(3).AddMinutes(30)));
 
-            await Assert.That(row.Meta).IsEqualTo("3d ago · 3h 52m");
-        });
-    }
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task An_ended_row_ages_in_days_and_hours() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            using var row = new RailSessionViewModel(ServerRow(), new BehaviorSubject<string?>(null), NoPending, NotStale,
-                _ => { }, _ => { }, At(new DateTime(2026, 10, 25, 9, 0, 0, DateTimeKind.Utc)));
-
-            await Assert.That(row.Meta).IsEqualTo("2d 16h ago · 3h 52m");
+            await Assert.That(row.Meta).IsEqualTo("3d ago");
         });
     }
 
@@ -775,12 +737,12 @@ public class RailSessionViewModelTests {
             using var live = new RailSessionViewModel(ServerRow(status: "active") with { LastActivityAt = Ended },
                 new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, time, sort: sort);
 
-            await Assert.That(ended.Meta).IsEqualTo("2h ago · 3h 52m");
+            await Assert.That(ended.Meta).IsEqualTo("2h ago");
             await Assert.That(live.Meta).IsEqualTo("2h ago");
 
             sort.OnNext(RailSort.Created);
-            await Assert.That(ended.Meta).IsEqualTo("5h 52m ago · 3h 52m");
-            await Assert.That(live.Meta).IsEqualTo("5h 52m ago");
+            await Assert.That(ended.Meta).IsEqualTo("5h ago");
+            await Assert.That(live.Meta).IsEqualTo("5h ago");
         });
     }
 
@@ -793,23 +755,7 @@ public class RailSessionViewModelTests {
             using var row = new RailSessionViewModel(ServerRow() with { LastActivityAt = Ended.AddHours(-1) },
                 new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, At(Ended.AddHours(2)));
 
-            await Assert.That(row.Meta).IsEqualTo("3h ago · 3h 52m");
-        });
-    }
-
-    /// Past a day the rows still count hours, or neighbours started 25h and 30h ago would both read
-    /// "1d ago"; from a week on they count weeks.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task A_row_counts_hours_until_a_week() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            using var day = new RailSessionViewModel(ServerRow(), new BehaviorSubject<string?>(null), NoPending, NotStale,
-                _ => { }, _ => { }, At(Ended.AddHours(30)));
-            using var overAWeek = new RailSessionViewModel(ServerRow(), new BehaviorSubject<string?>(null), NoPending, NotStale,
-                _ => { }, _ => { }, At(Ended.AddDays(8)));
-
-            await Assert.That(day.Meta).IsEqualTo("1d 6h ago · 3h 52m");
-            await Assert.That(overAWeek.Meta).IsEqualTo("1w ago · 3h 52m");
+            await Assert.That(row.Meta).IsEqualTo("3h ago");
         });
     }
 
@@ -875,67 +821,6 @@ public class RailSessionViewModelTests {
             await Assert.That(server).IsEquivalentTo(["s1"]);
             await Assert.That(local).IsEmpty();
             await Assert.That(remote).IsEmpty();
-        });
-    }
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task A_stale_server_row_reads_stale_and_its_name_says_what_stale_means() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            using var laneStale = new BehaviorSubject<bool>(false);
-            using var fresh = new RailSessionViewModel(ServerRow(status: "active"), new BehaviorSubject<string?>(null), NoPending, laneStale,
-                _ => { }, _ => { }, At(Started));
-            using var idle = new RailSessionViewModel(ServerRow(status: "active", stale: true), new BehaviorSubject<string?>(null), NoPending, laneStale,
-                _ => { }, _ => { }, At(Started));
-
-            await Assert.That(fresh.Status.Label).IsEqualTo("Running");
-            await Assert.That(fresh.RowAccessibleName).IsEqualTo("Desktop app RAM growth");
-            await Assert.That(idle.Status.Label).IsEqualTo("Stale");
-            await Assert.That(idle.RowAccessibleName).IsEqualTo("Desktop app RAM growth, Stale: No activity for over an hour");
-            laneStale.OnNext(true);
-            await Assert.That(fresh.Status.Label).IsEqualTo("Running");
-            await Assert.That(fresh.RowAccessibleName).IsEqualTo($"Desktop app RAM growth, {RailSessionViewModel.LaneStaleNote}");
-            await Assert.That(idle.RowAccessibleName)
-                .IsEqualTo($"Desktop app RAM growth, Stale: No activity for over an hour, {RailSessionViewModel.LaneStaleNote}");
-        });
-    }
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task Simplified_row_updates_untitled_launch_stage_inline_pr_compact_age_buckets_and_terminal_notes() {
-        await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var pending = AgentRow.FromPending(
-                new PendingLaunchDto("p1", "claude", "/repo", null, Started, "session_created"), Repo);
-            using var pendingVm = new RailSessionViewModel(pending, new BehaviorSubject<string?>(null), NoPending, NotStale,
-                _ => { }, _ => { }, At(Started));
-            var stageTitleBefore = pendingVm.DisplayTitle;
-            var notified = new List<string?>();
-            pendingVm.PropertyChanged += (_, e) => notified.Add(e.PropertyName);
-            pendingVm.Update(AgentRow.FromPending(
-                new PendingLaunchDto("p1", "claude", "/repo", null, Started, "spawned"), Repo));
-            await Assert.That(pendingVm.DisplayTitle).IsNotEqualTo(stageTitleBefore);
-            await Assert.That(pendingVm.DisplayTitle).IsEqualTo(LaunchStages.Label("spawned"));
-            await Assert.That(notified).Contains(nameof(RailSessionViewModel.DisplayTitle));
-
-            using var summaries = new BehaviorSubject<IReadOnlyDictionary<string, RailPullRequestSummary>>(
-                new Dictionary<string, RailPullRequestSummary> {
-                    ["s1"] = new([new(PullRequestWire.Subject(FakePullRequestSource.Link(42)), "PR", "Open")]),
-                });
-            using var doneWithPr = new RailSessionViewModel(ServerRow(), new BehaviorSubject<string?>(null), NoPending, NotStale,
-                _ => { }, _ => { }, At(Ended.AddDays(95)), pullRequests: summaries);
-            await Assert.That(doneWithPr.HasSimplifiedSubline).IsFalse();
-            await Assert.That(doneWithPr.ShowsInlinePullRequest).IsTrue();
-            await Assert.That(doneWithPr.CompactAge).IsEqualTo("3mo");
-
-            doneWithPr.Update(ServerRow(status: "active"));
-            await Assert.That(doneWithPr.IsTerminalSession).IsTrue();
-            await Assert.That(doneWithPr.CompactSubtleMeta).Contains("terminal");
-            await Assert.That(doneWithPr.HasSimplifiedSubline).IsTrue();
-            await Assert.That(doneWithPr.ShowsInlinePullRequest).IsFalse();
-
-            using var yearOld = new RailSessionViewModel(ServerRow(), new BehaviorSubject<string?>(null), NoPending, NotStale,
-                _ => { }, _ => { }, At(Ended.AddDays(400)));
-            await Assert.That(yearOld.CompactAge).IsEqualTo("1y");
         });
     }
 }

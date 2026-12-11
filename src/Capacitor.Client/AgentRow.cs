@@ -59,6 +59,8 @@ public sealed record AgentRow(
         bool CreatedAtIsSessionStart = false,
         // The daemon's launch kind. Null from an older server, which still attaches files.
         string? LaunchKind = null,
+        // The listing's repository hash; null on a daemon row, whose repository is known by owner and name.
+        string? RepoHash = null,
         // The daemon hosting or steering a remote row, or the one a listed session was recorded by; null on a local or pending row.
         string? DaemonName = null,
         // The session's kcap id, the same on every lane; null until a daemon or the listing names it.
@@ -144,7 +146,7 @@ public sealed record AgentRow(
         var (repoPath, worktreePath, repo) = ListedCheckout(dto);
         return new(
             Key: $"server:{dto.SessionId}", Origin: AgentOrigin.Server, Id: dto.SessionId, SessionId: dto.SessionId,
-            Kind: "session", Vendor: dto.Vendor ?? "", Status: parked ? ParkedStatus : active ? "Running" : "Completed",
+            Kind: "session", Vendor: dto.Vendor ?? "", Status: parked ? ParkedStatus : !active ? "Completed" : dto.AwaitingInput == true ? "Idle" : "Running",
             CreatedAt: dto.StartedAt.UtcDateTime, RepoPath: repoPath, Title: dto.Title, Model: null, RequesterDisplay: null,
             WorktreePath: worktreePath, WorkLocation: null, BorrowedFrom: null,
             MachineBadge: null, RepoGroupKey: repo.Key, RepoGroupLabel: repo.Label,
@@ -153,7 +155,9 @@ public sealed record AgentRow(
             OwnerAvatarUrl: dto.Owner?.AvatarUrl,
             LastActivityAt: dto.LastActivityAt.UtcDateTime, EndedAt: dto.EndedAt?.UtcDateTime,
             IsStale: dto.Stale && !parked, IsTerminalSession: active && !parked && !hostedPresentation,
+            AwaitingInput: active && !parked ? dto.AwaitingInput : null,
             ListedPullRequests: dto.PullRequests, Branch: dto.Branch, Recording: dto.Recording, DaemonName: dto.Recording?.DaemonName,
+            RepoHash: dto.Repo?.Hash ?? dto.PrimaryRepoHash,
             KcapSessionId: ListedKcapSessionId(dto), ContinuesKcapSessionId: dto.ContinuesKcapSessionId, ListedSessionId: dto.SessionId);
     }
 

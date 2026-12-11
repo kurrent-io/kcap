@@ -17,12 +17,18 @@
                         Command="{Binding DismissPendingCommand}" />
             </Grid>
         </Border>
-        <StackPanel Grid.Row="1" IsVisible="{Binding !IsReady}" Margin="24,20" Spacing="12">
+        <StackPanel Grid.Row="1" IsVisible="{Binding Notice, Converter={x:Static ObjectConverters.IsNotNull}}" Margin="24,20" Spacing="12">
             <TextBlock x:Name="PageNotice" Text="{Binding Notice}"
                        FontSize="{StaticResource KcapFontSizeBody}" Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap" />
             <Button x:Name="Retry" Classes="kcapPrimary" Content="Retry" HorizontalAlignment="Left"
                     IsVisible="{Binding CanRetry}" Command="{Binding ReloadCommand}" />
         </StackPanel>
-        <ContentControl x:Name="WebHost" Grid.Row="1" IsVisible="{Binding IsReady}" />
+        <StackPanel x:Name="PageLoading" Grid.Row="1" IsVisible="False" Spacing="10"
+                    HorizontalAlignment="Center" VerticalAlignment="Center">
+            <views:AppIcon Kind="LoaderCircle" Size="20" views:BusyIndicator.IsBusy="True" HorizontalAlignment="Center"
+                           Foreground="{StaticResource KcapMutedBrush}" />
+            <TextBlock Text="Loading page…" FontSize="13" Foreground="{StaticResource KcapMutedBrush}" />
+        </StackPanel>
+        <Decorator x:Name="WebHost" Grid.Row="1" IsVisible="False" />
     </Grid>
 </UserControl>

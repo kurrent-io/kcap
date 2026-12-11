@@ -60,10 +60,10 @@ public sealed class AppMenuBar(IUrlOpener opener, Func<IReadOnlyList<Window>> wi
     NativeMenu BuildMacWindowMenu(Window window) {
         var menu = new NativeMenu {
             Item("Minimize", () => window.WindowState = WindowState.Minimized, new KeyGesture(Key.M, KeyModifiers.Meta)),
-            Item("Zoom", () => Toggle(window, WindowState.Maximized), enabled: window.CanResize),
+            Item("Zoom", () => WindowChrome.Toggle(window, WindowState.Maximized), enabled: window.CanResize),
             // A fixed label: renaming an exported item makes Avalonia rebuild the native menu, which
             // would drop the AppKit registration until the window next becomes key.
-            Item("Toggle Full Screen", () => Toggle(window, WindowState.FullScreen),
+            Item("Toggle Full Screen", () => WindowChrome.Toggle(window, WindowState.FullScreen),
                 new KeyGesture(Key.F, KeyModifiers.Control | KeyModifiers.Meta), window.CanResize),
         };
         AddNavigation(menu, window, new KeyGesture(Key.K, KeyModifiers.Meta));
@@ -86,7 +86,7 @@ public sealed class AppMenuBar(IUrlOpener opener, Func<IReadOnlyList<Window>> wi
         if (menu.Items.Count > 0) menu.Add(new NativeMenuItemSeparator());
         var fullScreen = window is MainWindow main
             ? Item("Toggle Full Screen", main.ToggleFullScreen, OperatingSystem.IsWindows() ? new KeyGesture(Key.F11) : null)
-            : Item("Toggle Full Screen", () => Toggle(window, WindowState.FullScreen), enabled: window.CanResize);
+            : Item("Toggle Full Screen", () => WindowChrome.Toggle(window, WindowState.FullScreen), enabled: window.CanResize);
         menu.Add(fullScreen);
         menu.Add(new NativeMenuItemSeparator());
         menu.Add(LaunchApprovalsItem(window));
@@ -145,9 +145,6 @@ public sealed class AppMenuBar(IUrlOpener opener, Func<IReadOnlyList<Window>> wi
             feedback,
         };
     }
-
-    static void Toggle(Window window, WindowState state) =>
-        window.WindowState = window.WindowState == state ? WindowState.Normal : state;
 
     void BringAllToFront(Window invoking) {
         foreach (var window in windows()) {

@@ -31,6 +31,9 @@ public static class WindowChrome {
         window.BeginMoveDrag(e);
     }
 
+    public static void Toggle(Window window, WindowState state) =>
+        window.WindowState = window.WindowState == state ? WindowState.Normal : state;
+
     /// A pane header stands in for the title bar under Classic only; Modern's islands float below their own drag strip.
     public static void BeginHeaderDrag(Visual host, PointerPressedEventArgs e) {
         if (TopLevel.GetTopLevel(host) is { } top && top.Classes.Contains(DesktopModernChrome.ModernClass)) return;

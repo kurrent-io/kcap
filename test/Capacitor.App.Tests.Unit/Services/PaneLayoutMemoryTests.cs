@@ -236,7 +236,7 @@ public class PaneLayoutMemoryTests {
             pane.HideButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             window.UpdateLayout();
             await Assert.That(window.Panes.ContextCollapsed).IsTrue();
-            await Assert.That(pane.IsVisible).IsFalse();
+            await Assert.That(pane.IsEffectivelyVisible).IsFalse();
             await Assert.That(show.IsVisible).IsTrue();
 
             show.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));

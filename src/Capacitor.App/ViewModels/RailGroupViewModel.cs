@@ -1,4 +1,3 @@
-using System.Collections.Frozen;
 using System.Collections.ObjectModel;
 using System.Reactive;
 using System.Reactive.Disposables;
@@ -13,8 +12,8 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
 
-/// One rail group and its sessions: a repository, a day, a status, or the single headerless group
-/// of an ungrouped rail. Streams arrive on the UI thread from the rail root.
+/// One rail group and its sessions: an open work item of the picked project, or a repository, a day, a status or
+/// the single headerless group of an ungrouped rail. Streams arrive on the UI thread from the rail root.
 public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
     public string Key { get; }
     public RailGrouping Kind { get; }
@@ -25,15 +24,19 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
     /// The label before another group with the same name made the rail qualify it.
     internal string BaseLabel { get; private set; }
     public string Label { get => _label; private set => this.RaiseAndSetIfChanged(ref _label, value); }
-    /// Leading <c>owner/</c> (or <c>host/owner/</c>) prefix for repository headers so the repo name keeps visual priority.
-    public string OwnerPrefix => Kind == RailGrouping.Repository && !IsFolder && !IsNoRepository && _label.LastIndexOf('/') is > 0 and var slash
-        ? _label[..(slash + 1)]
-        : "";
-    public bool HasOwnerPrefix => OwnerPrefix.Length > 0;
-    public string PrimaryLabel => OwnerPrefix is { Length: > 0 } prefix ? _label[prefix.Length..] : _label;
-    public bool IsDateGroup => Kind == RailGrouping.Date;
-    public bool IsStatusGroup => Kind == RailGrouping.Status;
-    public bool ShowsHeader => Kind != RailGrouping.None;
+    public bool ShowsHeader => !IsWorkItem && Kind != RailGrouping.None;
+    public bool IsWorkItem => WorkItemId is not null;
+    public string? WorkItemId { get; }
+
+    SessionTitleEditorViewModel? _titleEditor;
+    /// Set while the title is being renamed in place.
+    public SessionTitleEditorViewModel? TitleEditor { get => _titleEditor; internal set => this.RaiseAndSetIfChanged(ref _titleEditor, value); }
+    readonly ObservableAsPropertyHelper<bool> _isSelected;
+    public bool IsSelected => _isSelected.Value;
+    int _partsDone;
+    public int PartsDone { get => _partsDone; private set => this.RaiseAndSetIfChanged(ref _partsDone, value); }
+    int _partsTotal;
+    public int PartsTotal { get => _partsTotal; private set => this.RaiseAndSetIfChanged(ref _partsTotal, value); }
     public bool IsNoRepository { get; }
     /// Grouped by its folder rather than by a repository's remote, so the header must not read as one.
     public bool IsFolder => Kind == RailGrouping.Repository && !IsNoRepository && !Key.StartsWith("repo:", StringComparison.Ordinal);
@@ -61,32 +64,29 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
         private set => this.RaiseAndSetIfChanged(ref _isExpanded, value);
     }
     public ReactiveCommand<Unit, Unit> ToggleCommand { get; }
-    public string ToggleAccessibleName => $"{(IsExpanded ? "Collapse" : "Expand")} {(IsFolder ? "folder " : "")}{Label}{(HeaderStatus is { } status ? $", {status.AccessibleName}" : "")}";
-    readonly ObservableAsPropertyHelper<AgentStatusPresentation?> _headerStatus;
-    public AgentStatusPresentation? HeaderStatus => _headerStatus.Value;
-    readonly ObservableAsPropertyHelper<bool> _showsHeaderBadge;
-    public bool ShowsHeaderBadge => _showsHeaderBadge.Value;
+    public string ToggleAccessibleName => $"{(IsExpanded ? "Collapse" : "Expand")} {(IsFolder ? "folder " : "")}{Label}";
     public string Tooltip {
         get {
-            var root = IsFolder ? $"{RootDisplay}\nFolder, not a repository with a remote" : RootDisplay;
-            if (_countSummary.Length > 0) root += $"\n{_countSummary}";
-            return HeaderStatus is { } status ? $"{root}\n\n{status.Tip}" : root;
+            if (IsWorkItem) return $"{Label}\n{PartsDone} of {PartsTotal} parts done";
+            return IsFolder ? $"{RootDisplay}\nFolder, not a repository with a remote" : RootDisplay;
         }
     }
 
-    readonly ObservableAsPropertyHelper<string> _countText;
-    public string CountText => _countText.Value;
-    string _countSummary = "";
+    readonly ObservableAsPropertyHelper<string?> _moreText;
+    /// Counts a work item's sessions past the few shown, including the ones the rail has not listed; its page lists them all.
+    public string? MoreText => _moreText.Value;
 
     readonly ObservableCollectionExtended<RailSessionViewModel> _sessionsSource = new();
     public ReadOnlyObservableCollection<RailSessionViewModel> Sessions { get; }
+    /// Shows a session, or is a work item holding none yet; one whose sessions all sit outside the rail's rows is not listed.
+    public IObservable<bool> IsListed { get; }
 
     readonly CompositeDisposable _disposables = new();
-    readonly BehaviorSubject<bool> _expanded;
+    readonly BehaviorSubject<RailWorkItem?> _workItem;
     readonly Action<bool> _setExpanded;
 
     public RailGroupViewModel(
-            IGroup<AgentRow, string, string> group, RailGrouping kind, string label,
+            string key, IObservable<IChangeSet<AgentRow, string>> rows, RailGrouping kind, string label,
             IObservable<string?> selectedSessionKey, IObservable<IReadOnlySet<string>> agentsWithPending,
             IObservable<bool> remoteStale,
             Action<string> openLocal, Action<string> openRemote, TimeProvider time,
@@ -97,67 +97,51 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
             bool isExpanded, Action<bool> setExpanded, IObservable<Unit>? ageTicks,
             Action<string>? openServer, IObservable<RailGrouping> grouping,
             IObservable<IComparer<RailSessionViewModel>> rowComparer, IObservable<RailSort> sort,
-            IRailSessionActions? sessionActions = null,
-            IObservable<SessionModelCatalog>? models = null,
+            RailWorkItem? workItem = null,
+            IObservable<IReadOnlySet<string>>? suggested = null,
+            IObservable<IReadOnlySet<string>>? marked = null,
+            IObservable<string?>? selectedWorkItem = null, IObservable<string?>? openSessionKey = null,
             IObservable<IReadOnlyDictionary<string, SessionWakeUps>>? wakeUps = null,
-            IObservable<bool>? endedListPartial = null) {
-        Key = group.Key;
+            IObservable<SessionModelCatalog>? models = null) {
+        Key = key;
         Kind = kind;
+        WorkItemId = workItem?.Id;
+        _isSelected = (selectedWorkItem ?? Observable.Return<string?>(null))
+            .Select(id => id is not null && id == WorkItemId)
+            .ToProperty(this, x => x.IsSelected, initialValue: false)
+            .DisposeWith(_disposables);
         _label = label;
         BaseLabel = label;
         IsNoRepository = kind == RailGrouping.Repository && label == "No repository";
         _rootDisplay = kind == RailGrouping.Repository ? DisplayFor(Key, label) : label;
         _isExpanded = isExpanded;
         _setExpanded = setExpanded;
-        _expanded = new BehaviorSubject<bool>(isExpanded).DisposeWith(_disposables);
         ToggleCommand = ReactiveCommand.Create(() => SetExpanded(!IsExpanded)).DisposeWith(_disposables);
+        _workItem = new BehaviorSubject<RailWorkItem?>(workItem);
+        if (workItem is not null) UpdateWorkItem(workItem);
 
-        var query = group.Cache.Connect().QueryWhenChanged().Replay(1).RefCount();
-        var pendingHere = query.CombineLatest(agentsWithPending, (rows, pending) =>
-                rows.Items.Where(row => pending.Contains(row.Id)).Select(row => row.Id).ToHashSet(StringComparer.Ordinal))
-            .DistinctUntilChanged(EqualityComparer<HashSet<string>>.Create((a, b) => a!.SetEquals(b!)));
-        var answeringHere = query.CombineLatest(agentsAwaitingAnswer, (rows, answering) =>
-                rows.Items.Where(row => answering.Contains(row.Id)).Select(row => row.Id).ToHashSet(StringComparer.Ordinal))
-            .DistinctUntilChanged(EqualityComparer<HashSet<string>>.Create((a, b) => a!.SetEquals(b!)));
-        var workHere = query.CombineLatest(agentsRunningWork, (rows, work) =>
-                rows.Items.Where(row => work.ContainsKey(row.Key))
-                    .ToDictionary(row => row.Key, row => work[row.Key], StringComparer.Ordinal))
-            .DistinctUntilChanged(EqualityComparer<Dictionary<string, RunningWork>>.Create((a, b) => a!.Count == b!.Count && a.All(item => b.GetValueOrDefault(item.Key) == item.Value)));
-        var wakeUpMap = wakeUps ?? Observable.Return<IReadOnlyDictionary<string, SessionWakeUps>>(FrozenDictionary<string, SessionWakeUps>.Empty);
-        var wakeUpsHere = query.CombineLatest(wakeUpMap, localOnAppServer, (ageTicks ?? Observable.Empty<Unit>()).StartWith(Unit.Default), (rows, map, localReadable, _) =>
-                rows.Items.Where(row => row.SessionId is { Length: > 0 } sid && (row.Origin != AgentOrigin.Local || localReadable) && map.ContainsKey(sid))
-                    .ToDictionary(row => row.Key, row => WakeUpText.Fact(map[row.SessionId!], time)!, StringComparer.Ordinal))
-            .DistinctUntilChanged(EqualityComparer<Dictionary<string, string>>.Create((a, b) => a!.Count == b!.Count && a.All(item => b.GetValueOrDefault(item.Key) == item.Value)));
-        var header = query.CombineLatest(pendingHere, answeringHere, workHere, wakeUpsHere, _expanded,
-                (rows, pending, answering, work, wakeUpFacts, visible) => visible ? null
-                    : SessionStatusDots.Rollup(rows.Items, pending, answering, work, wakeUpFacts))
+        var group = rows.AsObservableCache().DisposeWith(_disposables);
+        IsListed = group.CountChanged.CombineLatest(_workItem, (count, item) => count > 0 || item?.Sessions.Count == 0).DistinctUntilChanged();
+        var query = group.Connect().QueryWhenChanged().Replay(1).RefCount();
+        var kept = query.CombineLatest(openSessionKey ?? selectedSessionKey, _workItem, (rows, open, item) => (Keys: KeptOfWorkItem(rows.Items, item!, open), rows.Count))
             .Replay(1).RefCount();
-        _headerStatus = header.ToProperty(this, x => x.HeaderStatus, initialValue: null).DisposeWith(_disposables);
-        _showsHeaderBadge = header.Select(status => status is not null)
-            .ToProperty(this, x => x.ShowsHeaderBadge, initialValue: false).DisposeWith(_disposables);
-        header.Subscribe(_ => {
-            this.RaisePropertyChanged(nameof(Tooltip));
-            this.RaisePropertyChanged(nameof(ToggleAccessibleName));
-        }).DisposeWith(_disposables);
-
-        var counts = query
-            .CombineLatest((endedListPartial ?? Observable.Return(false)).DistinctUntilChanged(),
-                (rows, partial) => CountFor(rows.Items, partial))
-            .Replay(1).RefCount();
-        _countText = counts.Select(count => count.Text)
-            .ToProperty(this, x => x.CountText, initialValue: "")
+        _moreText = (workItem is null ? Observable.Return(0)
+                : kept.CombineLatest(_workItem, (k, item) => Math.Max(k.Count, item!.Sessions.Count) - k.Keys.Count))
+            .Select(hidden => hidden > 0 ? $"{hidden} more" : null).DistinctUntilChanged()
+            .ToProperty(this, x => x.MoreText, initialValue: null)
             .DisposeWith(_disposables);
-        counts.Select(count => count.Summary).DistinctUntilChanged().Subscribe(summary => {
-            _countSummary = summary;
-            this.RaisePropertyChanged(nameof(Tooltip));
-        }).DisposeWith(_disposables);
+        var shown = workItem is null ? group.Connect()
+            : group.Connect().Filter(kept.Select(k => (Func<AgentRow, bool>)(row => k.Keys.Contains(row.Key))));
 
         Sessions = new ReadOnlyObservableCollection<RailSessionViewModel>(_sessionsSource);
         var needsYou = sort.Select(key => key == RailSort.NeedsYou).DistinctUntilChanged().Replay(1).RefCount();
-        group.Cache.Connect()
+        shown
             .TransformWithInlineUpdate(row => new RailSessionViewModel(row, selectedSessionKey, agentsWithPending, remoteStale,
                 openLocal, openRemote, time, agentsAwaitingAnswer, agentsRunningWork,
-                pullRequests, localOnAppServer, openPullRequest, ageTicks, openServer, grouping, sessionActions, models, wakeUps, sort), (vm, row) => vm.Update(row))
+                pullRequests, localOnAppServer, openPullRequest, ageTicks, openServer, grouping, sort,
+                workItem is null ? null : _workItem.Select(item => item!.PartBySession.GetValueOrDefault(row.SessionId ?? "", RailWorkItem.NoPart)).DistinctUntilChanged(),
+                workItem is null ? suggested : null, marked, wakeUps, models),
+                (vm, row) => vm.Update(row))
             .DisposeMany()
             // A status change arrives from the pending and answer feeds, not as a row update, so the
             // Needs you order would otherwise hold a row where it was until its row next changed.
@@ -168,6 +152,16 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
             .SortAndBind(_sessionsSource, rowComparer)
             .Subscribe()
             .DisposeWith(_disposables);
+        _workItem.DisposeWith(_disposables);
+    }
+
+    /// A later read of the same work item: its title, progress and the parts its sessions sit in.
+    internal void UpdateWorkItem(RailWorkItem item) {
+        Relabel(item.Title);
+        PartsDone = item.PartsDone;
+        PartsTotal = item.PartsTotal;
+        this.RaisePropertyChanged(nameof(Tooltip));
+        _workItem.OnNext(item);
     }
 
     internal void Expand() => SetExpanded(true);
@@ -176,7 +170,6 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
     internal void ApplyExpanded(bool expanded) {
         if (IsExpanded == expanded) return;
         IsExpanded = expanded;
-        _expanded.OnNext(expanded);
         this.RaisePropertyChanged(nameof(ToggleAccessibleName));
     }
 
@@ -185,36 +178,28 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
         if (!qualified) BaseLabel = label;
         if (Label == label) return;
         Label = label;
-        this.RaisePropertyChanged(nameof(OwnerPrefix));
-        this.RaisePropertyChanged(nameof(HasOwnerPrefix));
-        this.RaisePropertyChanged(nameof(PrimaryLabel));
         this.RaisePropertyChanged(nameof(RootDisplay));
         this.RaisePropertyChanged(nameof(Tooltip));
         this.RaisePropertyChanged(nameof(ToggleAccessibleName));
     }
 
-    void SetExpanded(bool expanded) {
+    internal void SetExpanded(bool expanded) {
         if (IsExpanded == expanded) return;
         IsExpanded = expanded;
         _setExpanded(expanded);
-        _expanded.OnNext(expanded);
         this.RaisePropertyChanged(nameof(ToggleAccessibleName));
     }
 
-    /// The header shows only what is running: an ended count only grows and, while ended pages remain
-    /// unloaded, covers only what is loaded. The tooltip carries both counts. A local row whose agent
-    /// completed is ended, as its row and its workspace header already say.
-    static (string Text, string Summary) CountFor(IEnumerable<AgentRow> rows, bool endedListPartial) {
-        int live = 0, ended = 0;
-        foreach (var row in rows) {
-            if (row.IsEndedSession || row is { Origin: AgentOrigin.Local, Status: "Completed" }) ended++;
-            else live++;
-        }
-        var text = live > 0 ? $"{live} live" : "";
-        var parts = new List<string>(2);
-        if (live > 0) parts.Add($"{live} live");
-        if (ended > 0) parts.Add(endedListPartial ? $"{ended} ended loaded" : $"{ended} ended");
-        return (text, string.Join(" · ", parts));
+    static bool IsEnded(AgentRow row) => row.IsEndedSession || row is { Origin: AgentOrigin.Local, Status: "Completed" };
+
+    // From the work item's own latest sessions, never from the rows the session list happens to have paged in. A row the
+    // server does not list under it yet was dropped there, and a drop shows at once.
+    static HashSet<string> KeptOfWorkItem(IEnumerable<AgentRow> rows, RailWorkItem item, string? openKey) {
+        var latest = item.Latest;
+        var listed = item.Sessions.Select(session => session.SessionId).ToHashSet(StringComparer.Ordinal);
+        return rows.Where(row => row.SessionId is { } id && (latest.ContainsKey(id) || !listed.Contains(id))
+                || !IsEnded(row) || RailSessionViewModel.SelectionKey(row) == openKey)
+            .Select(row => row.Key).ToHashSet(StringComparer.Ordinal);
     }
 
     // Key's own prefixes ("repo:", "path:", "daemon:{owner}/{daemon}:{path}") are a group identity,

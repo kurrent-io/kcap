@@ -33,8 +33,11 @@ public interface IServerSessionsService {
     IObservable<bool> Answered { get; }
     RailScope Scope { get; set; }
     IObservable<RailScope> ScopeChanges { get; }
-    /// Asks for one more page of ended sessions; refused silently at the offset cap.
-    Task ShowMoreAsync();
+    /// The project whose ended sessions are paged, or null for every project. Live sessions are listed
+    /// whatever the project. A server that does not know the filter pages every project's.
+    string? Project { get; set; }
+    /// One listing page read on its own: nothing it returns reaches the caches.
+    Task<ServerSessionsFetch> ReadPageAsync(ServerSessionsQuery query, CancellationToken ct);
     /// Re-reads the live listing and the whole ended prefix and replaces the caches with the result.
     Task ReconcileAsync();
     /// The session whose row is open in the rail: it stays in the snapshot's Ended set when a read
@@ -47,6 +50,9 @@ public interface IServerSessionsService {
     /// at once, any other only once its summary reads back. Nothing is pinned on a failure.
     Task<PinOutcome> PinAsync(string sessionId, PinPresentation presentation, CancellationToken ct);
     void Unpin();
+    /// Sessions the snapshot carries whether or not a listing pages them in, each read on its own once and dropped
+    /// when the next call leaves it out; the presentation names its owner.
+    void Include(IReadOnlyDictionary<string, PinPresentation> sessions);
     /// What a hand-off of an ended session starts from.
     Task<HandoffContextFetch> ReadHandoffContextAsync(string sessionId, CancellationToken ct);
     Task<SummaryFetch> ReadSummaryAsync(string sessionId, CancellationToken ct);

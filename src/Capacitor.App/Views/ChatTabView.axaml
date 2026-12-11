@@ -300,12 +300,7 @@
     </UserControl.Styles>
     <UserControl.Resources>
         <DataTemplate x:Key="ExpandChevron" x:DataType="vm:IExpandableItem">
-            <Panel Width="12" Height="12" VerticalAlignment="Center">
-                <views:AppIcon Kind="ChevronDown" Size="12" IsVisible="{Binding IsExpanded}"
-                               Foreground="{StaticResource KcapMutedBrush}" />
-                <views:AppIcon Kind="ChevronRight" Size="12" IsVisible="{Binding !IsExpanded}"
-                               Foreground="{StaticResource KcapMutedBrush}" />
-            </Panel>
+            <views:FoldChevron VerticalAlignment="Center" Size="12" Foreground="{StaticResource KcapMutedBrush}" IsOpen="{Binding IsExpanded}" />
         </DataTemplate>
     </UserControl.Resources>
     <Grid RowDefinitions="Auto,Auto,*,Auto">
@@ -594,12 +589,7 @@
                                             </MultiBinding>
                                         </TextBlock.IsVisible>
                                     </TextBlock>
-                                    <Panel Grid.Column="3" Width="12" Height="12" Margin="16,0,0,0" VerticalAlignment="Center">
-                                        <views:AppIcon Kind="ChevronDown" Size="12" IsVisible="{Binding IsExpanded}"
-                                                       Foreground="{StaticResource KcapMutedBrush}" />
-                                        <views:AppIcon Kind="ChevronRight" Size="12" IsVisible="{Binding !IsExpanded}"
-                                                       Foreground="{StaticResource KcapMutedBrush}" />
-                                    </Panel>
+                                    <views:FoldChevron Grid.Column="3" Margin="16,0,0,0" VerticalAlignment="Center" Size="12" Foreground="{StaticResource KcapMutedBrush}" IsOpen="{Binding IsExpanded}" />
                                 </Grid>
                             </Button>
                             <Border x:Name="ToolOpenWarning" Grid.Row="1" Classes="toolOpenWarning" IsVisible="{Binding IsConfirmingOpen}">
@@ -839,12 +829,7 @@
                                     <TextBlock Text="{Binding Count}" Margin="7,1" FontSize="{StaticResource KcapFontSizeSmall}" FontWeight="SemiBold"
                                                Foreground="{StaticResource KcapActivityBrush}" VerticalAlignment="Center" />
                                 </Panel>
-                                <Panel Grid.Column="3" Width="12" Height="12" VerticalAlignment="Center">
-                                    <views:AppIcon Kind="ChevronDown" Size="12" IsVisible="{Binding IsExpanded}"
-                                                   Foreground="{StaticResource KcapMutedBrush}" />
-                                    <views:AppIcon Kind="ChevronRight" Size="12" IsVisible="{Binding !IsExpanded}"
-                                                   Foreground="{StaticResource KcapMutedBrush}" />
-                                </Panel>
+                                <views:FoldChevron Grid.Column="3" VerticalAlignment="Center" Size="12" Foreground="{StaticResource KcapMutedBrush}" IsOpen="{Binding IsExpanded}" />
                             </Grid>
                         </Button>
                         <!-- 2px here plus a row's 6px padding: rows start where the title does. -->

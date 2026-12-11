@@ -8,7 +8,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.ViewModels.Onboarding;
-using Capacitor.App.Views;
+using Capacitor.App.Views.Rail;
 
 namespace Capacitor.App.Tests.Unit;
 
@@ -172,7 +172,7 @@ public sealed class DocsShots {
 
     [Test, DocsShot("desktop-launcher-next-work-filled")]
     public async Task A_next_work_row_fills_the_composer() {
-        await CaptureAsync(DocsShotScenes.LauncherFilledFromNextWorkAsync, "NextWorkSourceChip");
+        await CaptureAsync(DocsShotScenes.LauncherFilledFromNextWorkAsync, "WorkItemChip");
     }
 
     [Test, DocsShot("desktop-pull-request")]

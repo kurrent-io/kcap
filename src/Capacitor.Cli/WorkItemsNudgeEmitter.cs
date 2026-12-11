@@ -16,7 +16,7 @@ namespace Capacitor.Cli;
 /// state of those lanes — a cache READ preserves that, which a fetch would not.</para>
 ///
 /// <para>The current session id is rendered verbatim so a harness without an ambient
-/// <c>KCAP_SESSION_ID</c> can pass it to <c>declare_work_item</c> explicitly. Returns <c>null</c> when
+/// <c>KCAP_SESSION_ID</c> can pass it to the work items tools explicitly. Returns <c>null</c> when
 /// there is no usable session id, so the caller emits nothing.</para>
 /// </summary>
 static class WorkItemsNudgeEmitter {
@@ -42,7 +42,7 @@ static class WorkItemsNudgeEmitter {
         if (optedOut) return null;
         if (!plan.Allows(PlanFeature.WorkItems)) return null;
         if (!ToolsRegisteredFor(harness, harnesses, codexConfigPath, audience)) return null;
-        return Build(sessionId);
+        return Build(sessionId, workItemsV2: !plan.Allows(PlanFeature.WorkItemsV1));
     }
 
     /// <summary>Whether the harness has the <c>kcap-workitems</c> tools to call — fail closed, so
@@ -51,7 +51,7 @@ static class WorkItemsNudgeEmitter {
                                           string? codexConfigPath = null, SessionStartAudience? audience = null) =>
         McpServerNudgeAvailability.IsRegisteredFor(harness, harnesses, "kcap-workitems", codexConfigPath, audience);
 
-    public static string? Build(string? sessionId) {
+    public static string? Build(string? sessionId, bool workItemsV2 = false) {
         if (string.IsNullOrWhiteSpace(sessionId)) return null;
         var id = sessionId.Trim();
         if (id.Length is 0 or > MaxSessionIdLength) return null;
@@ -61,6 +61,18 @@ static class WorkItemsNudgeEmitter {
         // passes untouched; a pathological one just suppresses the nudge (fail-safe).
         foreach (var c in id)
             if (c == '`' || char.IsControl(c)) return null;
+
+        if (workItemsV2)
+            return
+                "## Work items\n" +
+                $"You are in a recorded kcap session (id: `{id}`). Work on a work item or one of its parts in a " +
+                "loop with the kcap-workitems MCP tools: find it with `list_session_work` or `list_work`, start it " +
+                "with `get_context`, which puts this session on it and answers its job, what to read first and what " +
+                "it waits on, do the work, then `publish` the PRs and issues it produced and what is left unfinished. " +
+                "A rejected `publish` says what to fix. Undo a wrong start with `leave_work`. Never invent a work " +
+                "item id. Only when the user asks, create a work item with `create_work_item` (then `get_context` " +
+                "to work on it), or split one with `write_part`. If a tool cannot resolve the session " +
+                "automatically, pass `session_id` explicitly.";
 
         return
             "## Work items\n" +

@@ -73,6 +73,8 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
     readonly SessionRuns _runs;
     readonly Func<bool> _canSendToAgent;
     readonly Func<string, Task<bool>> _sendToAgent;
+    readonly IWorkItemPageApi? _workItems;
+    readonly IAppNotifier? _notifier;
     readonly Func<bool> _canDraftForAgent;
     readonly Action<string> _draftForAgent;
     readonly BehaviorSubject<bool> _canOpenWorkItem = new(false);
@@ -84,7 +86,7 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
     long _compactStartedAt;
     AgentStatusDto? _dto;
 
-    public string Repository { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "—";
+    public string Repository { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = SessionFactText.Unknown;
     string? _repositoryPath;
     public string? RepositoryPath {
         get => _repositoryPath;
@@ -94,7 +96,7 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
         }
     }
     public bool CanCopyRepository => !string.IsNullOrEmpty(_repositoryPath);
-    public string Worktree { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "—";
+    public string Worktree { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = SessionFactText.Unknown;
     string? _worktreePath;
     public string? WorktreePath {
         get => _worktreePath;
@@ -104,7 +106,7 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
         }
     }
     public bool CanCopyWorktree => !string.IsNullOrEmpty(_worktreePath);
-    string _branch = "—";
+    string _branch = SessionFactText.Unknown;
     public string Branch {
         get => _branch;
         private set {
@@ -112,8 +114,8 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
             this.RaisePropertyChanged(nameof(CanCopyBranch));
         }
     }
-    public bool CanCopyBranch => _branch != "—";
-    public string Harness { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "—";
+    public bool CanCopyBranch => _branch != SessionFactText.Unknown;
+    public string Harness { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = SessionFactText.Unknown;
 
     /// The session's agent, as a vendor token; null until the session reports one.
     public string? AgentVendor { get; private set; }
@@ -262,7 +264,7 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
     // The daemon reports the branch the worktree was cut on; HEAD knows a switch made since.
     void ResolveBranch(bool refresh = false) {
         if (_isRemote) {
-            Branch = FirstNonBlank(_reportedBranch, _storedBranch) ?? "—";
+            Branch = FirstNonBlank(_reportedBranch, _storedBranch) ?? SessionFactText.Unknown;
             return;
         }
         var state = (Path: WorktreePath, Reported: _reportedBranch);
@@ -270,7 +272,7 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
             if (refresh) _branchReader.Refresh();
             return;
         }
-        Branch = string.IsNullOrWhiteSpace(_reportedBranch) ? "—" : _reportedBranch;
+        Branch = string.IsNullOrWhiteSpace(_reportedBranch) ? SessionFactText.Unknown : _reportedBranch;
         _branchReader.Switch(state);
     }
 
@@ -298,7 +300,7 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
     /// A read someone is waiting on: the first one, or a refresh they asked for. The poll re-reads behind the
     /// note already shown; animating a bar for each one keeps an idle window rendering every 30 seconds.
     public bool ShowsReadProgress => IsReading && (IsRefreshing || Phase is WorkContextPhase.Loading);
-    // Subject, not WhenAnyValue — same RxAppBuilder init trap as SessionRailViewModel.SelectedSessionKey.
+    // Subject, not WhenAnyValue — same RxAppBuilder init trap as SessionRailViewModel's selection.
     readonly BehaviorSubject<bool> _hasSessionChanges = new(false);
     public bool HasSession {
         get;
@@ -345,7 +347,7 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
             IObservable<ServerLaneStatus>? serverLane = null, Func<bool>? canSendToAgent = null,
             Func<string, Task<bool>>? sendToAgent = null, Func<bool>? canDraftForAgent = null,
             Action<string>? draftForAgent = null, IObservable<SessionModelCatalog>? models = null, ModelHost? modelHost = null,
-            WorkContextLayout? layout = null) {
+            WorkContextLayout? layout = null, IWorkItemPageApi? workItems = null, IAppNotifier? notifier = null) {
         _isRemote = isRemote;
         _modelHost = modelHost ?? (isRemote ? ModelHost.Unknown : ModelHost.Local);
         _canSendToAgent = canSendToAgent ?? (() => false);
@@ -357,9 +359,9 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
         _branchReader = new SingleFlightReader<(string? Path, string? Reported), string>(
             (state, ct) => Task.Run(() => {
                 var branch = GitRepository.CurrentBranch(state.Path) ?? state.Reported;
-                return string.IsNullOrWhiteSpace(branch) ? "—" : branch;
+                return string.IsNullOrWhiteSpace(branch) ? SessionFactText.Unknown : branch;
             }, ct),
-            _ => string.IsNullOrWhiteSpace(_reportedBranch) ? "—" : _reportedBranch,
+            _ => string.IsNullOrWhiteSpace(_reportedBranch) ? SessionFactText.Unknown : _reportedBranch,
             branch => Branch = branch,
             "checkout branch",
             UiReads.Post);
@@ -380,7 +382,13 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
         _openWorkItem = openWorkItem;
         _runs = runs;
         _runs.Changed += RefreshRuns;
+        _workItems = workItems;
+        _notifier = notifier;
+        workItems?.Changed.ObserveOn(RxSchedulers.MainThreadScheduler)
+            .Subscribe(_ => { if (!_tornDown && _reader.HasCurrent) _reader.Refresh(); })
+            .DisposeWith(_disposables);
         InitializeProjections();
+        InitializeSuggestion();
         OpenRunCommand = ReactiveCommand.Create<RunRow>(row => { if (row.CanOpen) RunOpened?.Invoke(row); });
         _disposables.Add(OpenRunCommand);
         _disposables.Add(_hasSessionChanges);
@@ -528,7 +536,7 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
         var checkout = _isRemote ? dto.WorktreePath : CheckoutLabel.CheckoutPathFor(dto);
         WorktreePath = checkout;
         Worktree = checkout is null
-            ? "—"
+            ? SessionFactText.Unknown
             : CheckoutLabel.Format(checkout, dto.RepoPath ?? "") + (dto.WorkLocation == WorkLocationText.Borrowed ? " · borrowed" : "");
         _reportedBranch = dto.Branch;
         ResolveBranch();
@@ -613,7 +621,10 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
                 break;
         }
         ShowCard(card, itemServed: read.Item is not null);
-        if (read.Kind == WorkContextReadKind.Ready) ApplyLinks(read);
+        if (read.Kind != WorkContextReadKind.Ready) return;
+        ApplyLinks(read);
+        if (read.Primary is null) ReadSuggestion();
+        else ClearSuggestion();
     }
 
     public async Task TeardownAsync() {

@@ -58,6 +58,8 @@ public sealed record AppState(
     bool CloseToTrayExplained = false,
     // Canonical session ids whose hand-off card the user closed, newest last; see HandoffOutcomeDismissals.
     IReadOnlyList<string>? DismissedHandoffOutcomes = null,
+    // Work item id -> its question chat: a session id, or a hosted agent id until the session is known.
+    IReadOnlyDictionary<string, string>? MainSessionByWorkItem = null,
     ProgressiveDisclosure.ProgressiveDisclosurePreferences? ProgressiveDisclosure = null,
     string? DesktopColorScheme = null,
     IReadOnlyDictionary<string, string>? DesktopAppearance = null,

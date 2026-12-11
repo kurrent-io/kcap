@@ -37,11 +37,7 @@ public static class SessionStatusDots {
             ended: row.IsEndedSession,
             liveCommands: work.Commands,
             terminalDialog: row.TerminalDialog is not null, interruption: row.Interruption, agentId: row.Id,
-            wakeUp: wakeUp, stale: row.IsStale);
-
-    /// The server flags only how long the session has been quiet, so the tip claims nothing about
-    /// whether the agent is still running: an agent killed without a session end stays stale.
-    public const string StaleNextStep = "No end has been recorded, so the agent may still be running. You can still open the session.";
+            wakeUp: wakeUp);
 
     public const string ParkedNextStep = "The flow resumes it for the next round.";
 
@@ -52,9 +48,9 @@ public static class SessionStatusDots {
             string? requester = null, string? borrowedFrom = null, bool answerExpected = false,
             string? model = null, string? harness = null, bool ended = false, int liveCommands = 0,
             bool terminalDialog = false, string? interruption = null, string? agentId = null,
-            bool turnAttested = false, string? wakeUp = null, bool stale = false) {
+            bool turnAttested = false, string? wakeUp = null) {
         var kind = AgentAttention.KindOf(
-            status, awaitingInput, waitsOnUser, pending, answerExpected, usageLimitSummary is not null, terminalDialog, stale);
+            status, awaitingInput, waitsOnUser, pending, answerExpected, usageLimitSummary is not null, terminalDialog);
         var label = kind switch {
             AgentStatusKind.Failed      => "Failed",
             AgentStatusKind.DaemonDown  => "Daemon not running",
@@ -66,7 +62,6 @@ public static class SessionStatusDots {
             AgentStatusKind.Working     => "Working",
             AgentStatusKind.Idle        => "Idle",
             AgentStatusKind.Parked      => "Parked",
-            AgentStatusKind.Stale       => "Stale",
             AgentStatusKind.Done        => "Done",
             _                           => status,
         };
@@ -81,7 +76,6 @@ public static class SessionStatusDots {
             : kind == AgentStatusKind.Answer ? "An answer is expected"
             : kind == AgentStatusKind.Resuming ? "Resuming after a daemon restart"
             : kind == AgentStatusKind.Interrupted ? "Not resumed after a daemon restart"
-            : kind == AgentStatusKind.Stale ? "No activity for over an hour"
             : kind == AgentStatusKind.Parked ? "Parked between review rounds"
             : label;
         var facts = new List<AgentStatusFact> { new(sentence, null) };
@@ -89,7 +83,6 @@ public static class SessionStatusDots {
         Add(facts, harness, "Harness");
         Add(facts, model, "Model");
         Add(facts, usageLimitSummary, "Usage limit");
-        if (kind == AgentStatusKind.Stale) Add(facts, StaleNextStep);
         if (kind == AgentStatusKind.Parked) Add(facts, ParkedNextStep);
         if (kind == AgentStatusKind.Interrupted) {
             Add(facts, InterruptionReasons.Describe(interruption), "Reason");
@@ -104,8 +97,7 @@ public static class SessionStatusDots {
         if (kind == AgentStatusKind.Starting && sentence == "Starting") Add(facts, launchStage, "Launch");
         Add(facts, requester, "Requester");
         Add(facts, borrowedFrom, "Borrowed from");
-        return new AgentStatusPresentation(kind, label, FormatTip(facts),
-            kind is AgentStatusKind.Working or AgentStatusKind.Starting or AgentStatusKind.Resuming, facts) {
+        return new AgentStatusPresentation(kind, label, FormatTip(facts), facts) {
             Ended = ended, InForegroundTurn = kind == AgentStatusKind.Working && turnAttested,
         };
     }
@@ -125,54 +117,6 @@ public static class SessionStatusDots {
             if (fact.HasDetail) lines.Add(fact.Detail!);
         }
         return string.Join('\n', lines);
-    }
-
-    /// Dominant surfaced status for a collapsed session group. Null when every child is settled or
-    /// only carrying the daemon's own word. The accessible name counts the dominant kind; the tip
-    /// lists only the sessions that surfaced, one line each, so a busy group's hover stays short.
-    public static AgentStatusPresentation? Rollup(
-            IEnumerable<AgentRow> rows, IReadOnlySet<string> pending, IReadOnlySet<string>? answering = null,
-            IReadOnlyDictionary<string, RunningWork>? work = null, IReadOnlyDictionary<string, string>? wakeUps = null) {
-        var presented = rows
-            .Select(row => (Row: row, Status: ForRow(row, pending.Contains(row.Id), answering?.Contains(row.Id) ?? false,
-                work?.GetValueOrDefault(row.Key) ?? default)))
-            .Where(item => item.Status.HasLabel)
-            .OrderBy(item => (int)item.Status.Kind)
-            .ThenBy(item => item.Row.Id, StringComparer.Ordinal)
-            .ToList();
-        var surfaced = presented.Where(item => item.Status.Kind is not AgentStatusKind.Stale and not AgentStatusKind.Done and not AgentStatusKind.Other).ToList();
-        if (surfaced.Count == 0) return null;
-        var dominant = surfaced[0].Status.Kind;
-        var count = surfaced.Count(item => item.Status.Kind == dominant);
-        var name = RollupName(dominant, count);
-        var facts = new List<AgentStatusFact> { new(name, null) };
-        foreach (var item in surfaced.Take(RollupTipSessions)) {
-            var who = string.IsNullOrEmpty(item.Row.Title) ? item.Row.Id : item.Row.Title;
-            var sentence = item.Status.Facts.Count > 0 ? item.Status.Facts[0].Text : item.Status.Label;
-            var wakeUp = wakeUps?.GetValueOrDefault(item.Row.Key) is { } fact ? $" · {fact}" : "";
-            facts.Add(new($"{who} — {sentence}{wakeUp}", null));
-        }
-        if (surfaced.Count > RollupTipSessions) facts.Add(new($"and {surfaced.Count - RollupTipSessions} more", null));
-        return surfaced[0].Status with { Tip = string.Join('\n', facts.Select(fact => fact.Text)), Facts = facts };
-    }
-
-    const int RollupTipSessions = 4;
-
-    static string RollupName(AgentStatusKind kind, int count) {
-        var sessions = count == 1 ? "session" : "sessions";
-        var state = kind switch {
-            AgentStatusKind.Failed      => "failed",
-            AgentStatusKind.DaemonDown  => count == 1 ? "has no daemon running" : "have no daemon running",
-            AgentStatusKind.Answer      => count == 1 ? "needs an answer" : "need an answer",
-            AgentStatusKind.NeedsYou    => count == 1 ? "needs you" : "need you",
-            AgentStatusKind.Interrupted => "interrupted",
-            AgentStatusKind.Starting    => "starting",
-            AgentStatusKind.Resuming    => "resuming",
-            AgentStatusKind.Working     => "working",
-            AgentStatusKind.Idle        => "idle",
-            _                           => "active",
-        };
-        return $"{count} {sessions} {state}";
     }
 
     static string? UsageLimitSummary(UsageLimitNoticeDto? notice) =>

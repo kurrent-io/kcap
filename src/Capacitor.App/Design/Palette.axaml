@@ -39,6 +39,7 @@
     <SolidColorBrush x:Key="KcapBorderBrush" />
     <SolidColorBrush x:Key="KcapChoiceBorderBrush" />
     <SolidColorBrush x:Key="KcapBorderStrongBrush" />
+    <SolidColorBrush x:Key="KcapScrimBrush" Color="#8C05060A" />
     <SolidColorBrush x:Key="KcapTextBrush" />
     <SolidColorBrush x:Key="KcapMutedBrush" />
     <SolidColorBrush x:Key="KcapFaintBrush" />
@@ -72,6 +73,8 @@
     <SolidColorBrush x:Key="KcapControlPressedBrush" />
     <SolidColorBrush x:Key="KcapSelectionBrush" />
     <SolidColorBrush x:Key="KcapFindCurrentBrush" />
+    <SolidColorBrush x:Key="KcapRowHoverBrush" />
+    <SolidColorBrush x:Key="KcapRowActiveBrush" />
     <SolidColorBrush x:Key="KcapTextSelectionBrush" />
     <SolidColorBrush x:Key="KcapTranscriptSelectionBrush" />
     <SolidColorBrush x:Key="KcapNavigatorTrackBrush" />

@@ -57,10 +57,19 @@ public static class ApiRoutes {
     public const string AgentInstances = "api/agent-instances";
     public const string Daemons        = "api/daemons";
     public const string ModelOptions   = "api/agents/model-options";
+    public const string Projects       = "api/projects";
+    public const string WorkItems = "api/work-items";
+    public const string WorkItemDeclare = "api/work-items/declare";
+    public static string ProjectWorkItems(string projectId) => $"api/work-items?project_id={Uri.EscapeDataString(projectId)}";
+    public static string WorkItem(string workItemId, string action) => $"api/work-items/{Uri.EscapeDataString(workItemId)}/{action}";
+    public static string SessionSuggestion(string sessionId) => $"api/work-items/session/{Uri.EscapeDataString(sessionId)}/suggestion";
+    public static string LooseEndPart(string workItemId, string looseEndId) =>
+        $"api/work-items/{Uri.EscapeDataString(workItemId)}/loose-ends/{Uri.EscapeDataString(looseEndId)}/part";
     public const string SessionOwners  = "api/sessions/owners";
-    public static string SessionListing(string state, string? owner, int limit, int offset) =>
+    public static string SessionListing(string state, string? owner, int limit, int offset, string? projectId = null) =>
         $"api/sessions/listing?state={state}&limit={limit}&offset={offset}"
-        + (owner is null ? "" : $"&owner={Uri.EscapeDataString(owner)}");
+        + (owner is null ? "" : $"&owner={Uri.EscapeDataString(owner)}")
+        + (projectId is null ? "" : $"&project_id={Uri.EscapeDataString(projectId)}");
     /// One session by id, shaped as the listing shapes it. A server that predates the filter ignores it and answers
     /// its newest session instead.
     public static string SessionById(string sessionId) =>

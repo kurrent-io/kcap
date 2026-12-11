@@ -11,4 +11,8 @@ public sealed record NextWorkFill(string Key, string Label, string Goal, string?
     /// <summary>A work item or loose end, whose launch the server claims and attaches.</summary>
     public bool IsLaunchTarget =>
         Key.StartsWith(NextWorkLaneLogic.WorkItemPrefix, StringComparison.Ordinal) || Key.StartsWith(NextWorkLaneLogic.LooseEndPrefix, StringComparison.Ordinal);
+
+    public bool IsChat => Key.StartsWith(NextWorkLaneLogic.WorkItemChatPrefix, StringComparison.Ordinal);
+
+    public bool IsWorkItem => Key.StartsWith(NextWorkLaneLogic.WorkItemPrefix, StringComparison.Ordinal);
 }

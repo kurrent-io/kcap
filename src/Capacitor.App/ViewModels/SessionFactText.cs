@@ -5,7 +5,7 @@ namespace Capacitor.App.ViewModels;
 
 /// The SESSION section's server-derived facts in words, matching the web's session figures.
 public static class SessionFactText {
-    public const string Unknown = "—";
+    public const string Unknown = "Unknown";
 
     /// "10 Nov 2026, 14:32" in the viewer's zone.
     public static string Timestamp(DateTimeOffset? at, TimeZoneInfo zone) =>

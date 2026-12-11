@@ -10,6 +10,7 @@ using Capacitor.App.ViewModels;
 using Capacitor.App.ViewModels.Inbox;
 using Capacitor.App.Views;
 using Capacitor.App.Views.Inbox;
+using Capacitor.App.Views.Rail;
 using Capacitor.Remote.Models;
 using RxUnit = System.Reactive.Unit;
 
