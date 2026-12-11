@@ -80,7 +80,7 @@ public class McpPassServerTests {
     }
 
     /// <summary>An agent offers a message only as a reply to something the colleague sent, never unprompted, while passing
-    /// an item stays on offer.</summary>
+    /// an item stays on offer and a message the user asks for still goes.</summary>
     [Test]
     public async Task Offered_SteersMessagesToRepliesOnly() {
         var (init, tools) = await StartAsync(Server(new FakePassesApi()));
@@ -92,6 +92,8 @@ public class McpPassServerTests {
         await Assert.That(instructions).Contains("Offer to message a colleague only as a reply to a pass or message that colleague sent the user");
         await Assert.That(instructions).Contains("never suggest sending anyone a message otherwise");
         await Assert.That(message).Contains("never suggest messaging a colleague who has sent the user nothing to answer");
+        await Assert.That(instructions).Contains("Send a message that answers nothing only when the user asks for it in their own words");
+        await Assert.That(message).Contains("Without reply_to it sends a note only the user asked for in their own words");
     }
 
     /// <summary>A server that never answers the offer check holds start-up only for the offer budget, well inside a

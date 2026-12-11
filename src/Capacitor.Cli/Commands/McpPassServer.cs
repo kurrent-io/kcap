@@ -111,10 +111,11 @@ sealed class McpPassServer(IPassesApi passes, string serverUrl, TimeProvider tim
     }
 
     internal const string ServerInstructions =
-        "Use these tools when the user asks to pass work to a colleague (\"pass this to Sam and ask him X\") or to answer " +
-        "one. You may offer to pass an item. Offer to message a colleague only as a reply to a pass or message that " +
+        "Use these tools when the user asks to pass work to a colleague (\"pass this to Sam and ask him X\"), to message " +
+        "one, or to answer one. You may offer to pass an item. Offer to message a colleague only as a reply to a pass or message that " +
         "colleague sent the user, with its pass_id as reply_to; never suggest sending anyone a message otherwise, since " +
-        "the user has their own chat for that. Find the person with find_colleague; when it returns several candidates, " +
+        "the user has their own chat for that. Send a message that answers nothing only when the user asks for it in " +
+        "their own words (\"message Tony that the chart is wrong\"). Find the person with find_colleague; when it returns several candidates, " +
         "ask the user which one they mean. Before calling pass, write the brief with the user as the pass tool describes, and " +
         "show them the exact text. If the colleague cannot see the item, pass returns needs_approval with a question: ask the " +
         "user that question, quoted exactly, with your question tool (AskUserQuestion in Claude Code, plain chat elsewhere), " +
@@ -551,7 +552,7 @@ sealed class McpPassServer(IPassesApi passes, string serverUrl, TimeProvider tim
         new("message",
             "Reply to a pass or message a colleague sent the user, with a short note, optionally about an item. Offer it "
           + "only as such a reply; never suggest messaging a colleague who has sent the user nothing to answer. Show the "
-          + "user the exact text first. A note about an item the colleague cannot see returns needs_approval, handled as for pass.",
+          + "user the exact text first. Without reply_to it sends a note only the user asked for in their own words. A note about an item the colleague cannot see returns needs_approval, handled as for pass.",
             new("object", new() {
                 ["recipient_id"]    = new("string", "The colleague's recipient_id from find_colleague."),
                 ["text"]            = new("string", "The note, exactly as the user approved it."),
