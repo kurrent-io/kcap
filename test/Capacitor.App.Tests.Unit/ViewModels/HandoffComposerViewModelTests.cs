@@ -1818,7 +1818,7 @@ public class HandoffComposerViewModelTests {
     [NotInParallel("AvaloniaSession")]
     public Task An_immediate_refusal_falls_back_too() => Run(async rig => {
         OfferResume(rig);
-        rig.Launch.Next = new(false, null, "resume_source_active: The session is active again.");
+        rig.Launch.Next = new(false, null, "resume_directory_missing: The session's directory is gone.");
         var vm = await rig.ReadyAsync();
         vm.Text = "carry on";
 
@@ -1827,8 +1827,48 @@ public class HandoffComposerViewModelTests {
 
         await Assert.That(vm.Text).IsEqualTo("carry on");
         await Assert.That(vm.Error).IsEqualTo(
-            "Couldn't resume this session here (it's active again). Hand off starts a new session with its context.");
+            "Couldn't resume this session here (its directory is gone). Hand off starts a new session with its context.");
         await Assert.That((vm.ResumeOffered, vm.IsStripOpen)).IsEqualTo((false, true));
+    });
+
+    /// <summary>A session still running, or one another resume or hand-off holds, can be resumed once that is over,
+    /// as when Resume is sent while a stop is still ending the session's agent.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments("resume_source_active: The session is active again.", "it's still active")]
+    [Arguments("An unexpected error occurred invoking 'RequestLaunchAgentV2' on the server. HubException: resume_source_active: The session is active again.", "it's still active")]
+    [Arguments("resume_source_reserved: The session is being resumed.", "it's being resumed or handed off elsewhere")]
+    public Task A_refusal_that_holds_only_for_now_keeps_resume_offered(string refusal, string why) => Run(async rig => {
+        OfferResume(rig);
+        rig.Launch.Next = new(false, null, refusal);
+        var vm = await rig.ReadyAsync();
+        vm.Text = "carry on";
+
+        await vm.ResumeCommand.Execute().ToTask();
+        await vm.PendingEvaluationForTesting;
+
+        await Assert.That(vm.Text).IsEqualTo("carry on");
+        await Assert.That(vm.Error).IsEqualTo($"Couldn't resume this session yet ({why}). Try again in a moment.");
+        await Assert.That((vm.ResumeOffered, vm.IsStripOpen)).IsEqualTo((true, false));
+        await Assert.That(rig.Drafts.ResumeFailed(SessionId)).IsFalse();
+    });
+
+    /// <summary>The daemon refuses a launch it was sent through the server as a failure of the launched agent.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_still_active_failure_after_the_launch_keeps_resume_offered() => Run(async rig => {
+        OfferResume(rig);
+        var vm = await rig.ReadyAsync();
+        vm.Text = "carry on";
+        await vm.ResumeCommand.Execute().ToTask();
+
+        rig.Failures.OnNext(new LaunchFailure(LaunchedId, "resume_source_active"));
+        await vm.PendingEvaluationForTesting;
+
+        await Assert.That(vm.Text).IsEqualTo("carry on");
+        await Assert.That(vm.Error).IsEqualTo("Couldn't resume this session yet (it's still active). Try again in a moment.");
+        await Assert.That((vm.ResumeOffered, vm.IsResuming)).IsEqualTo((true, false));
+        await Assert.That(rig.Drafts.ResumeFailed(SessionId)).IsFalse();
     });
 
     /// <summary>A hub refusal reaches the app behind SignalR's own lead, and is worded and remembered all the same.</summary>
@@ -1837,7 +1877,7 @@ public class HandoffComposerViewModelTests {
     public Task A_refusal_behind_the_hub_lead_is_worded_and_remembered() => Run(async rig => {
         OfferResume(rig);
         rig.Launch.Next = new(false, null,
-            "An unexpected error occurred invoking 'RequestLaunchAgentV2' on the server. HubException: resume_source_active: The session is active again.");
+            "An unexpected error occurred invoking 'RequestLaunchAgentV2' on the server. HubException: resume_not_resumable: The session cannot be resumed.");
         var vm = await rig.ReadyAsync();
         vm.Text = "carry on";
 
@@ -1845,7 +1885,7 @@ public class HandoffComposerViewModelTests {
         await vm.PendingEvaluationForTesting;
 
         await Assert.That(vm.Error).IsEqualTo(
-            "Couldn't resume this session here (it's active again). Hand off starts a new session with its context.");
+            "Couldn't resume this session here (what it ran under isn't available here). Hand off starts a new session with its context.");
         await Assert.That(rig.Drafts.ResumeFailed(SessionId)).IsTrue();
     });
 

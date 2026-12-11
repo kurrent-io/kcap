@@ -75,7 +75,7 @@ public sealed class HandoffDrafts : IDisposable {
             var now = _time.GetUtcNow();
             if (_recentFailures.Remove(id, out var failure) && now - failure.At <= PendingTtl) {
                 StoreFailed(sourceSessionId, Failed(draft, failure.Reason, resume));
-                if (resume) _resumeFailed.Add(sourceSessionId);
+                if (resume && !HandoffFailureText.RefusesOnlyForNow(failure.Reason)) _resumeFailed.Add(sourceSessionId);
                 return HandoffHold.AlreadyFailed;
             }
             var held = _pending[id] = new Held(sourceSessionId, draft, now, onFailed, resume);
@@ -214,7 +214,7 @@ public sealed class HandoffDrafts : IDisposable {
                 var failed = Failed(held.Draft, failure.Reason, held.Resume);
                 var worded = failed.Error!;
                 StoreFailed(held.SourceSessionId, failed);
-                if (held.Resume) _resumeFailed.Add(held.SourceSessionId);
+                if (held.Resume && !HandoffFailureText.RefusesOnlyForNow(failure.Reason)) _resumeFailed.Add(held.SourceSessionId);
                 return () => {
                     _directory?.RemovePlaceholder(id);
                     held.OnFailed?.Invoke(worded);

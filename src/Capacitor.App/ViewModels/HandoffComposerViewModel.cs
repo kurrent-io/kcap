@@ -657,8 +657,8 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
             if (!outcome.Started) {
                 if (outcome.Unauthorized) _onUnauthorized?.Invoke(launchEpoch);
                 var notice = outcome.Unauthorized ? SignInToHandOff : HandoffFailureText.ResumeFallback(outcome.Error);
-                // Only a refusal rules Resume out: after a sign-in or a dropped connection, nothing was tried.
-                if (!outcome.Unauthorized && HandoffFailureText.IsResumeRefusal(outcome.Error)) _drafts.MarkResumeFailed(sourceId);
+                // Only a lasting refusal rules Resume out: after a sign-in or a dropped connection, nothing was tried.
+                if (!outcome.Unauthorized && HandoffFailureText.RulesOutResume(outcome.Error)) _drafts.MarkResumeFailed(sourceId);
                 if (_disposed) _drafts.HoldFailed(sourceId, draft with { Error = notice });
                 else Error = notice;
                 _recheckAfterLaunch = true;

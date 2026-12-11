@@ -144,6 +144,17 @@ internal record AgentInstance(
     /// only after it.
     public TaskCompletionSource StopSettled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    /// A stop marks the agent Completed as it starts, but its process can run on until the stop settles.
+    public bool                 StopUnsettled     => StopRequested && !StopSettled.Task.IsCompleted;
+
+    /// The status a stop found when it marked the agent Completed.
+    public string?              StatusBeforeStop  { get; set; }
+
+    /// The status a client is shown: one marked Completed by a stop still under way shows what it was, so the client
+    /// does not take a session that is still running for ended.
+    public string               ShownStatus       =>
+        this is { Status: "Completed", StopUnsettled: true, StatusBeforeStop: { } before } ? before : Status;
+
     int _reopenedTranscript;
 
     /// Whether the server records the ACP session this agent reopened. Pending until it accepts the
@@ -1199,6 +1210,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     internal void SetAgentStatus(AgentInstance agent, string status) {
         lock (_membership) {
             agent.Status = status;
+            _activeCountVersion++;
+        }
+        _statusNotifier.Pulse();
+    }
+
+    /// Completed at a stop's start, so nothing here treats the agent as live while it ends.
+    void MarkStopping(AgentInstance agent) {
+        lock (_membership) {
+            agent.StatusBeforeStop ??= agent.Status;
+            agent.Status = "Completed";
             _activeCountVersion++;
         }
         _statusNotifier.Pulse();
@@ -2788,6 +2809,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
 
         if (inPlace is { } refused && await InPlaceLaunchRefusalAsync(cmd, refused.Launch) is { } inPlaceRefusal) {
+            LogInPlaceResumeFailed(cmd.AgentId, refused.Launch.SourceSessionId, inPlaceRefusal);
             await _server.LaunchFailedAsync(cmd.AgentId, inPlaceRefusal);
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
@@ -4963,9 +4985,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // unregistered agent has no server-side row.
             if (!agent.IsServerSilent) ClaimRunReport(agent, RunReportOwedByStop);
 
-            // Set status BEFORE cancelling ReadCts so the read loop's finally
-            // block sees "Completed" and skips its own status change / event append.
-            if (!suppressCompleted) SetAgentStatus(agent, "Completed");
+            if (!suppressCompleted) MarkStopping(agent);
             // Mark this as a user-initiated stop so the read-loop's finally-block
             // EndAgentSessionAsync call uses "agent_stopped" if it ends up being
             // the only successful call (e.g., transient SignalR failure here).
@@ -5047,7 +5067,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 claimed = last && ClaimOwedStopReport(agent);
             }
             if (claimed) SendStopReport(agent);
-            if (last) agent.StopSettled.TrySetResult();
+            if (last) {
+                var shown = agent.ShownStatus;
+                agent.StopSettled.TrySetResult();
+                if (agent.ShownStatus != shown) _statusNotifier.Pulse();
+            }
         }
     }
 

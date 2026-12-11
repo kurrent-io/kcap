@@ -376,7 +376,8 @@ internal partial class AgentOrchestrator {
     }
 
     bool HostsSession(SessionId session) =>
-        _agents.Values.Any(a => a.Status is not ("Completed" or "Failed") && SessionId.Parse(SessionIds.Canonical(a.SessionId)) == session);
+        _agents.Values.Any(a => (a.Status is not ("Completed" or "Failed") || a.StopUnsettled)
+                             && SessionId.Parse(SessionIds.Canonical(a.SessionId)) == session);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Hand-off: agent {AgentId} session {Successor} took over {Source}: {State} {Detail}")]
     partial void LogHandoffTakeover(string agentId, string source, string successor, string state, string? detail);
