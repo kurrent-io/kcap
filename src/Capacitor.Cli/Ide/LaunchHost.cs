@@ -356,7 +356,10 @@ internal sealed class LaunchHost : IDisposable {
         if (verdict is not { Start: { } start }) throw Refused(verdict.Refusal ?? HandoffProbe.ProbeFailed);
 
         var files = request.Attachments ?? [];
+        if (files.Length > 0) RequireLocalAttachments();
         var attachmentIds = files.Length > 0 ? await UploadAsync(files, account, ct) : null;
+        // The upload takes long enough for the daemon to go or be replaced under it.
+        if (files.Length > 0) RequireLocalAttachments();
         return new LaunchRequest(
             _daemon.DaemonName, checkout, request.Vendor, request.Prompt, request.Model ?? "", request.Effort,
             HostedHarnessCatalog.PermissionModeFor(
@@ -444,6 +447,15 @@ internal sealed class LaunchHost : IDisposable {
             completeness == nameof(HandoffCompleteness.PartlyMissing) ? missing?.Count ?? 0 : null);
 
     const string NotSignedIn = "not_signed_in";
+
+    /// <summary>Checked before the files leave, since an upload the launch then cannot use is not taken back.</summary>
+    void RequireLocalAttachments() {
+        DaemonStatusDto? local;
+        AttachStatus? attach;
+        lock (_lock) (local, attach) = (_local, _localStatus);
+        if (attach is not { State: AttachState.Connected } || !LaunchAttachments.IsCapable(local?.Daemon.Version))
+            throw Refused("attachments_unsupported");
+    }
 
     /// <summary>Signed out of the server, which the desktop names before any other reason a session cannot move.</summary>
     bool SignedOut() {

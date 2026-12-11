@@ -237,6 +237,44 @@ public partial class IdeHostTests {
     }
 
     [Test]
+    public async Task A_handoff_start_with_files_for_a_daemon_too_old_for_them_uploads_nothing() {
+        using var dir = new TempDir();
+        var file = Path.Combine(dir.Path, "notes.md");
+        await File.WriteAllTextAsync(file, "# notes");
+        using var host = Handoffable();
+        host.Daemon.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap(
+            daemon: host.Daemon.DaemonName, version: "1.0.0", serverUrl: ServerUrl, supportedVendors: ["claude"]));
+        await host.InitializeAsync();
+        var parameters = Handoff();
+        parameters["attachments"] = new JsonArray(file);
+
+        var refusal = await RefusedAsync(await host.CallAsync("agents/start", parameters));
+
+        await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo("attachments_unsupported");
+        await Assert.That(host.Uploader.Uploads).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_handoff_start_whose_daemon_goes_during_the_upload_sends_no_launch() {
+        using var dir = new TempDir();
+        var file = Path.Combine(dir.Path, "notes.md");
+        await File.WriteAllTextAsync(file, "# notes");
+        using var host = Handoffable();
+        host.Uploader.Handler = files => {
+            host.Daemon.StatusSubject.OnNext(new(AttachState.Unreachable, "down", null));
+            return new UploadOutcome(UploadKind.Uploaded, [.. files.Select((_, i) => $"att-{i}")], null);
+        };
+        await host.InitializeAsync();
+        var parameters = Handoff();
+        parameters["attachments"] = new JsonArray(file);
+
+        var refusal = await RefusedAsync(await host.CallAsync("agents/start", parameters));
+
+        await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo("attachments_unsupported");
+        await Assert.That(host.Launch.Requests).IsEmpty();
+    }
+
+    [Test]
     public async Task A_handoff_start_naming_a_runner_is_invalid() {
         using var host = Handoffable();
         await host.InitializeAsync();
