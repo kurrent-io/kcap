@@ -39,7 +39,10 @@ public class PollingServiceVerifyTests {
         public bool SupervisorLagsBoot;
         public Func<bool> DaemonAnswered = () => true;
         public bool PutBackFails;
+        public bool CaptureFails;
         public IUnitCapture? Captured;   // what a capture hands back, once
+
+        public bool RestoresUnits => true;
 
         public string Describe() => "fake task";
         public string UnitDirectory => "";
@@ -59,7 +62,7 @@ public class PollingServiceVerifyTests {
 
         public IUnitCapture? CaptureUnit(string serviceId) {
             Calls.Add($"capture:{serviceId}");
-            return UnitPresent ? Captured ??= new FakeCapture() : null;
+            return UnitPresent && !CaptureFails ? Captured ??= new FakeCapture() : null;
         }
 
         public bool PutBackUnit(string serviceId, IUnitCapture capture, out string? error) {
@@ -593,6 +596,20 @@ public class PollingServiceVerifyTests {
         await Assert.That(stderr).Contains("is back as it was before this run, its daemon stopped");
         await Assert.That(stderr.IndexOf("is back as it was before", StringComparison.Ordinal))
             .IsLessThan(stderr.IndexOf(VerifyExit.ReadinessTimeoutToken, StringComparison.Ordinal));
+    }
+
+    /// <summary>A unit that is there but cannot be read is not one a rollback could put back, and the rollback
+    /// would delete it: the replace is refused while nothing has been written.</summary>
+    [Test, NotInParallel]
+    public async Task A_replace_over_a_unit_that_cannot_be_captured_is_refused_before_it_writes() {
+        var manager = new FakeManager { Registered = true, UnitPresent = true, JobPidOnStart = null, CaptureFails = true };
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var exit = await Verify(manager).InstallVerifiedAsync(Spec(), replace: true, expectedVersion: null);
+
+        await Assert.That(exit).IsEqualTo(VerifyExit.Viability);
+        await Assert.That(manager.Calls).IsEquivalentTo([$"capture:{Id}"]);
+        await Assert.That(console.GetCapturedError()).Contains(VerifyExit.ViabilityToken);
     }
 
     [Test, NotInParallel]

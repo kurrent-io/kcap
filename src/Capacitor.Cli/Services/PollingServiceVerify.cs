@@ -133,6 +133,13 @@ sealed class PollingServiceVerify(
         // user already had, and a rollback that deletes what it wrote would leave them with no unit at all.
         var displaced = replace && (pre.Probe == LabelProbe.Loaded || pre.UnitPresent) ? CaptureUnit(id) : null;
 
+        // A unit that is there but was not captured cannot be put back, and the rollback would delete the one the
+        // user had: refuse while nothing has been written yet.
+        if (displaced is null && replace && manager.RestoresUnits && (pre.Probe == LabelProbe.Loaded || pre.UnitPresent)) {
+            Say($"capture: '{id}' is installed and could not be read, so a rollback could not put it back");
+            return Fail(VerifyExit.Viability, VerifyExit.ViabilityToken);
+        }
+
         if (replace && pre.Probe == LabelProbe.Loaded && !await StopConfirmedAsync(id))
             return Fail(VerifyExit.StopUnconfirmed, VerifyExit.StopUnconfirmedToken);
 
@@ -397,7 +404,17 @@ sealed class PollingServiceVerify(
     /// </summary>
     int RollBackInstall(string id, IUnitCapture? displaced, int reasonExit, string reasonToken) {
         if (displaced is not null) {
-            if (!manager.PutBackUnit(id, displaced, out var restoreError)) {
+            // A put-back that throws is a restore that reported nothing: the coded token and the state the
+            // machine is left in still have to reach the caller.
+            string? restoreError;
+            bool restored;
+            try {
+                restored = manager.PutBackUnit(id, displaced, out restoreError);
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) {
+                (restored, restoreError) = (false, ex.Message);
+            }
+
+            if (!restored) {
                 Say($"The service unit this install replaced could not be put back: {restoreError}");
                 return Fail(VerifyExit.RestoreVerification, VerifyExit.RestoreVerificationToken);
             }

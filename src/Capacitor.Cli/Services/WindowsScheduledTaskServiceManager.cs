@@ -311,6 +311,8 @@ sealed class WindowsScheduledTaskServiceManager(
         return error is null;
     }
 
+    public bool RestoresUnits => true;
+
     /// <summary>
     /// The task as an install over the same id found it: the wrapper its own definition runs, and that
     /// definition. Null when there is no such task, or its action is not one kcap wrote — there is then
@@ -354,7 +356,9 @@ sealed class WindowsScheduledTaskServiceManager(
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             error = ex.Message;
         } finally {
-            if (File.Exists(xmlPath)) File.Delete(xmlPath);
+            // A temp file left behind is nothing; an exception escaping here would lose the restore's own outcome.
+            try { if (File.Exists(xmlPath)) File.Delete(xmlPath); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
 
         return error is null;

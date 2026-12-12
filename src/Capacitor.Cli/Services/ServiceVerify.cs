@@ -17,8 +17,9 @@ public static class VerifyExit {
     public const string ContendedToken = "verify_contended";
 
     /// <summary>Pre-mutation viability failed before anything on disk was touched: the daemon binary
-    /// is missing, the pinned profile does not resolve to a valid http/https server URL, or the plist
-    /// could not be rendered (e.g. an XML-unrepresentable captured env value). Nothing is touched.</summary>
+    /// is missing, the pinned profile does not resolve to a valid http/https server URL, the plist
+    /// could not be rendered (e.g. an XML-unrepresentable captured env value), or a <c>--replace</c>'s
+    /// existing unit could not be captured for the rollback to put back. Nothing is touched.</summary>
     public const int Viability = 21;
     public const string ViabilityToken = "verify_viability";
 
@@ -34,8 +35,9 @@ public static class VerifyExit {
     public const string StopUnconfirmedToken = "verify_stop_unconfirmed";
 
     /// <summary>Forward cutoff hit and rollback restored the verified-safe state (start: unloaded,
-    /// plist retained; install: label absent and the unit file removed, or — over a <c>--replace</c> of an
-    /// existing unit — that unit back, stopped).</summary>
+    /// plist retained; install: label absent and the unit file removed). Only a manager that restores units
+    /// — the Windows Scheduled Task one — also puts a <c>--replace</c>'s displaced unit back, stopped; the
+    /// others remove what they wrote.</summary>
     public const int ReadinessTimeout = 24;
     public const string ReadinessTimeoutToken = "verify_readiness_timeout";
 
