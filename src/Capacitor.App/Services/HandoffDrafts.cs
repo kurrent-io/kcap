@@ -101,7 +101,15 @@ public sealed class HandoffDrafts : IDisposable {
     /// on the UI thread, so a composer the source already reopened hears of it through FailedFor.
     public void HoldFailed(string sourceSessionId, HandoffDraft draft) {
         lock (_lock) StoreFailed(sourceSessionId, draft);
-        _failedFor.OnNext(sourceSessionId);
+        Publish(sourceSessionId);
+    }
+
+    /// Under the lock disposal takes, so a notification queued past disposal does nothing. The lock is reentrant for a
+    /// subscriber that takes the draft back.
+    void Publish(string sourceSessionId) {
+        lock (_lock) {
+            if (!_disposed) _failedFor.OnNext(sourceSessionId);
+        }
     }
 
     /// Kept without telling FailedFor: a composer that cannot fit the draft yet takes it back itself.
@@ -157,14 +165,7 @@ public sealed class HandoffDrafts : IDisposable {
                     timer.Dispose();
                 }
             }
-            // Under the lock disposal takes, so a notification queued past disposal does nothing. The lock is reentrant
-            // for a subscriber that takes the draft back.
-            if (unsettled)
-                RxSchedulers.MainThreadScheduler.Schedule(() => {
-                    lock (_lock) {
-                        if (!_disposed) _failedFor.OnNext(held.SourceSessionId);
-                    }
-                });
+            if (unsettled) RxSchedulers.MainThreadScheduler.Schedule(() => Publish(held.SourceSessionId));
         }, null, PendingTtl, Timeout.InfiniteTimeSpan);
     }
 
@@ -218,7 +219,7 @@ public sealed class HandoffDrafts : IDisposable {
                 return () => {
                     _directory?.RemovePlaceholder(id);
                     held.OnFailed?.Invoke(worded);
-                    _failedFor.OnNext(held.SourceSessionId);
+                    Publish(held.SourceSessionId);
                 };
             }
             string? cleared = null;
@@ -231,7 +232,7 @@ public sealed class HandoffDrafts : IDisposable {
                 _recentFailures.Remove(stale);
             foreach (var stale in _pending.Where(kv => now - kv.Value.At > PendingTtl).Select(kv => kv.Key).ToList())
                 _pending.Remove(stale);
-            return cleared is null ? null : () => _failedFor.OnNext(cleared);
+            return cleared is null ? null : () => Publish(cleared);
         }
     }
 

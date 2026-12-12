@@ -129,6 +129,24 @@ public class HandoffDraftsTests {
         });
     }
 
+    /// <summary>A failure's notification does nothing once the drafts are disposed, even when disposal lands after the UI
+    /// thread has picked the notification up.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_failure_notification_running_past_disposal_does_not_throw() {
+        var time = new FakeTimeProvider();
+        using var failures = new Subject<LaunchFailure>();
+        var drafts = new HandoffDrafts(failures, directory: null, time);
+        drafts.Hold("source-1", "agent-1", Draft, onFailed: _ => drafts.Dispose());
+
+        failures.OnNext(new LaunchFailure("agent-1", "launch_failed"));
+
+        await AvaloniaSession.DispatchAsync(() => {
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            return 0;
+        });
+    }
+
     /// <summary>A silent expiry offers only the hand-off, but only until that resume's agent turns up after all.</summary>
     [Test]
     public async Task A_resume_that_turns_up_after_its_expiry_is_offered_again() {
