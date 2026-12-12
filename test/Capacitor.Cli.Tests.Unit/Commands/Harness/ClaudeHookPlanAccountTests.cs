@@ -67,7 +67,7 @@ public class ClaudeHookPlanAccountTests {
     public async Task Plan_is_read_from_a_symlinked_account_when_the_transcript_names_the_link() {
         var real = Home.CreateDir("data", "cw");
         var link = Home.PathTo(".claude-work");
-        Directory.CreateSymbolicLink(link, real);
+        DirectoryLink.Create(link, real);
         Home.CreateFile(["data", "cw", "plans", "my-plan.md"], "# Plan Linked");
         Home.CreateFile(["data", "cw", "projects", "-repo", "s1.jsonl"]);
         var store = StoreWith(new VendorAccount("work", HarnessId.Claude, AccountDirectory.Normalize(link), "work", DateTimeOffset.UnixEpoch));
