@@ -598,8 +598,8 @@ public class PollingServiceVerifyTests {
             .IsLessThan(stderr.IndexOf(VerifyExit.ReadinessTimeoutToken, StringComparison.Ordinal));
     }
 
-    /// <summary>A unit that is there but cannot be read is not one a rollback could put back, and the rollback
-    /// would delete it: the replace is refused while nothing has been written.</summary>
+    /// <summary>A registered unit that cannot be read is not one a rollback could put back, and the rollback
+    /// would delete it: the replace is refused while nothing has been written, naming the step that clears it.</summary>
     [Test, NotInParallel]
     public async Task A_replace_over_a_unit_that_cannot_be_captured_is_refused_before_it_writes() {
         var manager = new FakeManager { Registered = true, UnitPresent = true, JobPidOnStart = null, CaptureFails = true };
@@ -609,7 +609,23 @@ public class PollingServiceVerifyTests {
 
         await Assert.That(exit).IsEqualTo(VerifyExit.Viability);
         await Assert.That(manager.Calls).IsEquivalentTo([$"capture:{Id}"]);
-        await Assert.That(console.GetCapturedError()).Contains(VerifyExit.ViabilityToken);
+        var stderr = console.GetCapturedError();
+        await Assert.That(stderr).Contains($"`kcap daemon service uninstall --name {Id}`");
+        await Assert.That(stderr).Contains(VerifyExit.ViabilityToken);
+    }
+
+    /// <summary>A wrapper file with no registration behind it is not a unit: installing over it and letting a
+    /// rollback uninstall it both leave no unit, so the replace installs as a fresh one does.</summary>
+    [Test, NotInParallel]
+    public async Task A_replace_over_a_stray_wrapper_with_no_registration_installs_over_it() {
+        var manager = new FakeManager { UnitPresent = true };
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var exit = await Verify(manager).InstallVerifiedAsync(Spec(), replace: true, expectedVersion: null);
+
+        await Assert.That(exit).IsEqualTo(VerifyExit.Ok);
+        await Assert.That(manager.Calls).IsEquivalentTo(["install"]);
+        await Assert.That(console.GetCapturedError()).DoesNotContain(VerifyExit.ViabilityToken);
     }
 
     [Test, NotInParallel]

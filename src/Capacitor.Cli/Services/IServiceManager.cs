@@ -68,8 +68,8 @@ interface IServiceManager {
     /// back. Null when there is none or this manager cannot read it, and the rollback then removes what it wrote.</summary>
     IUnitCapture? CaptureUnit(string serviceId) => null;
     /// <summary>True when <see cref="CaptureUnit"/> and <see cref="PutBackUnit"/> are real. A replace over a unit
-    /// this manager could not then capture must refuse, because its rollback deletes what it wrote and would
-    /// leave the user with no unit at all.</summary>
+    /// this manager has registered but could not then capture must refuse, because its rollback deletes what it
+    /// wrote and would leave the user with no unit at all.</summary>
     bool RestoresUnits => false;
     /// <summary>Puts a captured unit back, its daemon stopped, and names in <paramref name="error"/> why it
     /// could not. A manager with no capture cannot restore, and says so.</summary>

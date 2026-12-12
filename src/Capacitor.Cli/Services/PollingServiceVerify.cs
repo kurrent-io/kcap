@@ -131,12 +131,15 @@ sealed class PollingServiceVerify(
 
         // Read before anything replaces it: a `--replace` over the same id is a take-over of the unit the
         // user already had, and a rollback that deletes what it wrote would leave them with no unit at all.
-        var displaced = replace && (pre.Probe == LabelProbe.Loaded || pre.UnitPresent) ? CaptureUnit(id) : null;
+        // Only a registered unit counts: a wrapper left with no registration behind it is nothing a rollback
+        // could lose, since installing over it and uninstalling it again both leave no unit.
+        var displaced = replace && pre.Probe == LabelProbe.Loaded ? CaptureUnit(id) : null;
 
-        // A unit that is there but was not captured cannot be put back, and the rollback would delete the one the
+        // A registered unit that was not captured cannot be put back, and the rollback would delete the one the
         // user had: refuse while nothing has been written yet.
-        if (displaced is null && replace && manager.RestoresUnits && (pre.Probe == LabelProbe.Loaded || pre.UnitPresent)) {
-            Say($"capture: '{id}' is installed and could not be read, so a rollback could not put it back");
+        if (displaced is null && replace && manager.RestoresUnits && pre.Probe == LabelProbe.Loaded) {
+            Say($"capture: '{id}' is installed and could not be read, so a rollback could not put it back; "
+              + $"run `kcap daemon service uninstall --name {id}` and install again");
             return Fail(VerifyExit.Viability, VerifyExit.ViabilityToken);
         }
 
