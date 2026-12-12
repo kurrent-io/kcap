@@ -15,8 +15,8 @@ public class WindowsScheduledTaskSetEnvironmentTests {
 
     string Wrapper => WindowsTaskUnit.WrapperPath(Config.Root, "laptop");
 
-    void Install(Dictionary<string, string> env) =>
-        File.WriteAllText(Wrapper, WindowsTaskUnit.Wrapper(new ServiceSpec("laptop", @"C:\kcap\kcap-daemon.exe", @"C:\logs\daemon.log", env, [])));
+    void Install(Dictionary<string, string> env, string binary = @"C:\kcap\kcap-daemon.exe") =>
+        File.WriteAllText(Wrapper, WindowsTaskUnit.Wrapper(new ServiceSpec("laptop", binary, @"C:\logs\daemon.log", env, [])));
 
     WindowsScheduledTaskServiceManager Manager(bool running, int? daemon = LiveDaemon) => new(
         Config.Root,
@@ -73,6 +73,19 @@ public class WindowsScheduledTaskSetEnvironmentTests {
         await Assert.That(error).IsNull();
         await Assert.That(_log.SkipWhile(e => e != "/End")).IsEquivalentTo(["/End", "write", "/Run"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(WindowsTaskUnit.EnvFromWrapper(File.ReadAllText(Wrapper))["PATH"]).IsEqualTo(@"C:\bin;C:\npm");
+    }
+
+    /// <summary>With the daemon binary in place, a pid probe that finds nothing may have missed a live daemon,
+    /// so the task is not ended until the daemon accepts the stop.</summary>
+    [Test]
+    public async Task A_running_task_whose_binary_is_there_still_asks_its_daemon() {
+        Install(new() { ["PATH"] = @"C:\bin" }, Environment.ProcessPath!);
+
+        var outcome = Manager(running: true, daemon: null).SetEnvironment("laptop", "PATH", @"C:\bin;C:\npm", () => false, out _);
+
+        await Assert.That(outcome).IsEqualTo(UnitRefresh.Deferred);
+        await Assert.That(_log).DoesNotContain("/End");
+        await Assert.That(WindowsTaskUnit.EnvFromWrapper(File.ReadAllText(Wrapper))["PATH"]).IsEqualTo(@"C:\bin");
     }
 
     /// <summary>A unit installed before the search path was captured on Windows has none; it gets one.</summary>

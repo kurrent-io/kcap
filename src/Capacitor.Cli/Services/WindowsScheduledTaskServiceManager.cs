@@ -195,9 +195,10 @@ sealed class WindowsScheduledTaskServiceManager(
 
     /// <summary>
     /// Rewrites a task's wrapper, ending and running the task again when it is running: cmd reads a running
-    /// batch file by byte offset, so the loop has to be gone before the text changes. Only a live daemon is
-    /// asked to stop first — a task still running with no daemon in it is its wrapper relooping on a binary an
-    /// update has already deleted, and nothing inside it could acknowledge the stop.
+    /// batch file by byte offset, so the loop has to be gone before the text changes. The daemon is asked to
+    /// stop first unless the binary its wrapper names is gone and no daemon pid is found: that task is its
+    /// wrapper relooping on a deleted file, and nothing inside it could acknowledge the stop. With the binary
+    /// in place, a missed pid may be a live daemon, so it is still asked.
     /// </summary>
     /// <param name="amend">The wrapper's new text from its path and current text; the same text when it is current.</param>
     UnitRefresh RewriteWrapper(string serviceId, Func<bool> stopDaemon, out string? error, Func<string, string, string> amend) {
@@ -222,7 +223,9 @@ sealed class WindowsScheduledTaskServiceManager(
             return UnitRefresh.NotLoaded;
         }
 
-        if (_daemonPid(serviceId) is not null && !stopDaemon()) return UnitRefresh.Deferred;
+        var relooping = WindowsTaskUnit.BinaryFromWrapper(previous) is { } binary && !File.Exists(binary)
+            && _daemonPid(serviceId) is null;
+        if (!relooping && !stopDaemon()) return UnitRefresh.Deferred;
 
         var (endCode, _, endErr) = _schtasks(WindowsTaskUnit.EndArgs(serviceId));
         if (endCode != 0) {
