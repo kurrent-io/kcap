@@ -60,6 +60,11 @@ Options:
              hint) keep tracking beta until you pass --stable.
   --stable   Switch back to the stable channel. This is the default for
              a fresh profile.
+  --save-channel
+             Record --beta or --stable where the next run reads it, along
+             with --check, without upgrading. The npm launcher passes it to
+             the probe it runs before npm installs the switch itself; a
+             plain --check still records nothing.
 
 Beta releases correspond to server versions rolled out to internal
 tenants first. Most users should stay on the default stable channel.

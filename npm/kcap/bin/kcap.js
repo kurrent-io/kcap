@@ -39,9 +39,11 @@ function npmUpdateArgs(spec) {
 // the channel-switch flags (`--beta`/`--stable`) from the user's `kcap update`
 // invocation. Nothing else is forwarded — the probe already supplies `--check`
 // and `--no-update-check` itself, so this is a controlled call.
+// `--save-channel` is ours: npm does the install here, so this probe is the
+// only place a switch can be recorded for the checks that follow.
 function probeArgs(updArgs) {
   const channelFlags = (updArgs || []).filter((a) => a === "--beta" || a === "--stable");
-  return ["update", "--check", "--no-update-check", ...channelFlags];
+  return ["update", "--check", "--no-update-check", "--save-channel", ...channelFlags];
 }
 
 // After the CLI moves, `kcap update` runs the new binary's `kcap local upgrade`, the one coordinator that

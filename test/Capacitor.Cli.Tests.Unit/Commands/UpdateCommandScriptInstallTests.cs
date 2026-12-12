@@ -148,6 +148,23 @@ public class UpdateCommandScriptInstallTests : IDisposable {
         await Assert.That(File.Exists(AppConfig.GetConfigPath(Config.Root))).IsFalse();
     }
 
+    /// <summary>What the npm launcher's probe asks for: npm installs the version itself, so this run is the only
+    /// one that can record the channel the install goes on tracking.</summary>
+    [Test]
+    public async Task A_check_that_asks_for_it_records_the_channel_the_launcher_installs() {
+        Skip.When(OperatingSystem.IsWindows(), "the fixture's current is a symlink");
+        using var f = new ScriptReleaseFixture();
+        f.RecordChannel("latest");
+        f.Publish("999.0.0", channel: "beta");
+
+        using var output = ConsoleOutput.StartFullCapture();
+        var exit = await Command(f, []).HandleAsync(["--check", "--beta", UpdateCommand.SaveChannelFlag]);
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output.GetCapturedOutput()).Contains("\"channel\":\"beta\"");
+        await Assert.That(f.Layout.RecordedChannel()).IsEqualTo("beta");
+    }
+
     /// <summary>A run that installs switches both: the marker the installer reads, and the profile the
     /// non-script surfaces read.</summary>
     [Test]
