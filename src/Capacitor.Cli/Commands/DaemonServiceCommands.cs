@@ -546,11 +546,15 @@ sealed class DaemonServiceCommands(
 
         foreach (var unit in units) {
             try {
-                if (!Stale(tasks.Status(unit).BinaryPath)) continue;
+                var stalePath = tasks.Status(unit).BinaryPath;
+                if (!Stale(stalePath)) continue;
 
                 using var txn = await ServiceTxnLock.TryAcquireAsync(store, unit, TimeSpan.Zero, time);
                 if (txn is null) {
-                    await Console.Out.WriteLineAsync($"Daemon '{unit}': another service operation is in progress, so its service unit change waits for the next update.");
+                    // A deferral, not a pass: a run that reports 0 makes the app drop its pending marker, and this
+                    // task may still name the binary the update removed.
+                    await Console.Error.WriteLineAsync($"Daemon '{unit}' is busy with another service operation, so it still runs {stalePath}, which this update removed; the next refresh repoints it.");
+                    deferred++;
                     continue;
                 }
 
