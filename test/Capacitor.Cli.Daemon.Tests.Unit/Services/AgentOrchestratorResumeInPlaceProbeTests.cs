@@ -107,6 +107,52 @@ public class AgentOrchestratorResumeInPlaceProbeTests {
             .IsEqualTo(ResumeInPlaceRefusals.StoreChanged);
     }
 
+    /// <summary>A stop marks its agent Completed as it starts, while the process can run on for the whole stop: the
+    /// session stays hosted here until the stop settles.</summary>
+    [Test]
+    public async Task A_session_whose_agent_is_being_stopped_is_active_until_the_process_is_gone() {
+        await using var orch = Build();
+        var pty = new SlowToDiePtyProcess();
+        orch.SeedAgentForTest("stopping-1", pty: pty, vendor: "claude").SessionId = Session;
+        await using var client = new DuplexTestStream(new MemoryStream(), new MemoryStream());
+
+        var stop = orch.HandleLocalStopAsync("stopping-1", client, default);
+        await pty.Killing.WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(await orch.InPlaceResumeRefusalAsync("claude", Session, Repo, null, ClaudeDefault))
+            .IsEqualTo(ResumeInPlaceRefusals.SourceActive);
+
+        pty.Die();
+        await stop.WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(await orch.InPlaceResumeRefusalAsync("claude", Session, Repo, null, ClaudeDefault)).IsNull();
+    }
+
+    /// <summary>A stop retried after one that left the process running settles on its own: the session stays hosted
+    /// here until the retry does.</summary>
+    [Test]
+    public async Task A_session_whose_agent_is_stopped_again_is_active_until_the_retry_settles() {
+        await using var orch = Build();
+        var pty = new SlowToDiePtyProcess();
+        orch.SeedAgentForTest("stopping-1", pty: pty, vendor: "claude").SessionId = Session;
+        await using var client = new DuplexTestStream(new MemoryStream(), new MemoryStream());
+
+        var failed = orch.HandleLocalStopAsync("stopping-1", client, default);
+        await pty.Killing.WaitAsync(TimeSpan.FromSeconds(30));
+        pty.Outlast();
+        await failed.WaitAsync(TimeSpan.FromSeconds(30));
+        await Assert.That(orch.GetAgentForTest("stopping-1")!.Status).IsEqualTo("Failed");
+
+        var retry = orch.HandleLocalStopAsync("stopping-1", client, default);
+        await pty.Killing.WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(await orch.InPlaceResumeRefusalAsync("claude", Session, Repo, null, ClaudeDefault))
+            .IsEqualTo(ResumeInPlaceRefusals.SourceActive);
+
+        pty.Die();
+        await retry.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
     [Test]
     [Arguments(null)]
     [Arguments("")]
