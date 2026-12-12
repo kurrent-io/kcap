@@ -176,6 +176,10 @@ internal record AgentInstance(
     /// The select dialog on this agent's screen, or null. Written only from the PTY read loop.
     public TerminalDialogDto? TerminalDialog { get; set; }
 
+    /// True while Claude's sign-in has lapsed on screen and the success screen is not yet acknowledged.
+    /// Written only from the PTY read loop.
+    public bool SignInRequired { get; set; }
+
     /// The last dialog report sent to the server, which the next one waits behind; guarded by
     /// <see cref="TerminalDialogReportGate"/>.
     public Task TerminalDialogReport { get; set; } = Task.CompletedTask;
@@ -4175,10 +4179,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// and must not wait, and only a real change pulses status.</summary>
     void NoteScreen(AgentInstance agent, ClaudeScreenWatcher screen, byte[] data) {
         screen.Resize(agent.CurrentCols, agent.CurrentRows);
-        var (usageLimit, dialog, promptShown) = screen.Observe(data);
+        var (usageLimit, dialog, promptShown, signedOut, signInKeys) = screen.Observe(data);
         agent.Runtime.NoteTerminalDialog(dialog is not null);
         agent.Runtime.NotePromptShown(promptShown);
-        if (Equals(agent.UsageLimit, usageLimit) && Equals(agent.TerminalDialog, dialog)) return;
+        if (signInKeys is not null) _ = SendSignInKeysAsync(agent, signInKeys);
+        var signInChanged = agent.SignInRequired != signedOut;
+        agent.SignInRequired = signedOut;
+        if (Equals(agent.UsageLimit, usageLimit) && Equals(agent.TerminalDialog, dialog) && !signInChanged) return;
         var limitReached = agent.UsageLimit is null && usageLimit is not null;
         var dialogChanged = !Equals(agent.TerminalDialog, dialog);
         agent.UsageLimit     = usageLimit;
@@ -4190,6 +4197,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 LimitReachedReported: false, LimitStateKnown: false));
         _statusNotifier.Pulse();
         if (dialogChanged && !agent.IsServerSilent) _ = ReportTerminalDialogAsync(agent, dialog);
+    }
+
+    /// <summary>Writes the sign-in watch's keys off the PTY read loop. A failed write leaves the screen
+    /// as it is, and the watch has already moved on, so the user can answer in the terminal.</summary>
+    async Task SendSignInKeysAsync(AgentInstance agent, byte[] keys) {
+        try {
+            await agent.Runtime.SendRawInputAsync(keys);
+        } catch (Exception ex) {
+            LogSignInKeysFailed(ex, agent.Id);
+        }
     }
 
     /// <summary>Sends one agent's dialog reports one at a time, in call order: the server keeps whichever lands
@@ -7577,6 +7594,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Error reading output for agent {AgentId}")]
     partial void LogOutputReadError(Exception ex, string agentId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not write the sign-in keys to agent {AgentId}")]
+    partial void LogSignInKeysFailed(Exception ex, string agentId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Stopping the terminal mirror for agent {AgentId} failed")]
     partial void LogCloudSinkStopFailed(Exception ex, string agentId);

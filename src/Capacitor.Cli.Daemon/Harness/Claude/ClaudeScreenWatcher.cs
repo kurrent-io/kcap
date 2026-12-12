@@ -9,6 +9,7 @@ namespace Capacitor.Cli.Daemon.Harness.Claude;
 internal sealed class ClaudeScreenWatcher {
     readonly AnsiScreen _screen;
     TerminalDialogDto? _dialog;
+    readonly ClaudeSignInWatch _signIn = new();
 
     public ClaudeScreenWatcher(int cols = PtyDefaults.Cols, int rows = PtyDefaults.Rows) {
         if (!AnsiScreen.Fits(cols, rows)) (cols, rows) = (PtyDefaults.Cols, PtyDefaults.Rows);
@@ -22,9 +23,12 @@ internal sealed class ClaudeScreenWatcher {
         if (AnsiScreen.Fits(cols, rows)) _screen.Resize(cols, rows);
     }
 
-    public (UsageLimitNoticeDto? UsageLimit, TerminalDialogDto? Dialog, bool PromptShown) Observe(ReadOnlySpan<byte> chunk) {
+    /// <summary>What the screen shows after <paramref name="chunk"/>. <c>SignInKeys</c> are the keys the
+    /// sign-in watch answers with, to be written to the PTY; null when there are none.</summary>
+    public (UsageLimitNoticeDto? UsageLimit, TerminalDialogDto? Dialog, bool PromptShown, bool SignedOut, byte[]? SignInKeys) Observe(ReadOnlySpan<byte> chunk) {
         _screen.Write(chunk);
         var text = _screen.Text();
+        var signInKeys = _signIn.Observe(text);
         var read = ClaudeTerminalDialogDetector.Read(text, _screen.Cols);
         var dialog = read.Dialog;
         // A chunk can end with the cursor on its new row and still on the old one, so the choices
@@ -36,6 +40,6 @@ internal sealed class ClaudeScreenWatcher {
         else if (read.IncompleteRedraw && dialog is null)
             dialog = _dialog;
         _dialog = dialog;
-        return (ClaudeUsageLimitDetector.Parse(text), dialog, ClaudePromptBox.IsShown(text));
+        return (ClaudeUsageLimitDetector.Parse(text), dialog, ClaudePromptBox.IsShown(text), _signIn.SignedOut, signInKeys);
     }
 }

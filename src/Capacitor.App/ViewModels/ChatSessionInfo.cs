@@ -27,7 +27,9 @@ public sealed record ChatSessionInfo(
         // The local daemon's proof that a turn is running. Null on the remote lane and from an older daemon.
         bool? TurnAttested = null,
         // The local daemon saw no turn follow the launch prompt. Null on the remote lane and from an older daemon.
-        bool? LaunchPromptUnconfirmed = null) {
+        bool? LaunchPromptUnconfirmed = null,
+        // Claude's sign-in lapsed on the local daemon's screen and has not yet succeeded. Null from an older daemon or the remote lane.
+        bool? SignInRequired = null) {
     /// True when this session is waiting on the user. Independent of the status word.
     public bool WaitsOnUser { get; init; }
 
@@ -57,7 +59,7 @@ public sealed record ChatSessionInfo(
         dto.WorktreePath ?? dto.RepoPath, dto.AwaitingInput,
         ended || SessionStatusDots.IsTerminal(dto.Status), ChatTabViewModel.ParticipantNotice(dto), dto.TranscriptPath,
         dto.LiveSubagents, dto.UsageLimit, dto.TerminalDialog, dto.Interruption, dto.WorkingSince,
-        dto.AccountDirectory, dto.AccountId, dto.AccountLabel, dto.TurnAttested, dto.LaunchPromptUnconfirmed) {
+        dto.AccountDirectory, dto.AccountId, dto.AccountLabel, dto.TurnAttested, dto.LaunchPromptUnconfirmed, dto.SignInRequired) {
         WaitsOnUser = AgentAttention.WaitsOnUser(dto), TakesAttachments = dto.Kind == "agent",
         IsAttached = dto.Kind == AgentActionService.AttachedKind, Host = ModelHost.Local,
     };
