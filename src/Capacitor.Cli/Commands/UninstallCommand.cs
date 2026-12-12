@@ -152,12 +152,8 @@ sealed class UninstallCommand(
         foreach (var profile in profiles)
             await console.Out.WriteLineAsync($"  • Remove the PATH line kcap added to {profile}");
 
-        if (projectRoot is not null) {
-            await console.Out.WriteLineAsync(
-                $"  • Remove kcap entries from {Path.Combine(projectRoot, ".claude", "settings.local.json")}");
-            await console.Out.WriteLineAsync(
-                $"  • Remove kcap entries from {Path.Combine(projectRoot, ".codex", "hooks.json")}");
-        }
+        if (projectRoot is not null)
+            foreach (var line in UninstallPlan.ProjectLines(projectRoot)) await console.Out.WriteLineAsync($"  • {line}");
 
         if (!keepConfig) {
             // A local server removed here is purged, which records its port as retired under the unit lock.

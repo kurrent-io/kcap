@@ -122,6 +122,21 @@ sealed class UninstallPlan(HarnessRegistry harnesses, UserHome home) {
         return lines;
     }
 
+    /// <summary>The project-scope files <c>--project</c> will edit, probed as the cleanup that edits them is: a file
+    /// kcap never wired is not named.</summary>
+    public static IReadOnlyList<string> ProjectLines(string projectRoot) {
+        var lines = new List<string>();
+
+        var claude = Path.Combine(projectRoot, ".claude", "settings.local.json");
+        // The same gate as removal: an install marker beside the file is kcap's to take back out too.
+        if (ClaudePluginInstaller.IsInstalled(claude)) lines.Add(From([claude]));
+
+        var codex = Path.Combine(projectRoot, ".codex", "hooks.json");
+        if (CodexHooksInstaller.ReferencesKcapHook(codex)) lines.Add(From([codex]));
+
+        return lines;
+    }
+
     /// <summary>What removing the git hook edits, as one phrase for the plan and the run's output: the hook file,
     /// and the include or the entry each global config file that actually holds one. Null when nothing there holds
     /// or references the hook.</summary>

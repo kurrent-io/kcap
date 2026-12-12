@@ -1197,6 +1197,45 @@ public class UninstallCommandTests {
         await Assert.That(output).DoesNotContain(cursor.UserMcpJson);
     }
 
+    /// <summary>A project file holding no kcap entry is not edited by the cleanup, so `--project` does not name
+    /// it even though the file exists.</summary>
+    [Test]
+    public async Task The_project_plan_names_only_the_files_that_hold_kcap_entries() {
+        await using var fixture = await Fixture.CreateAsync();
+        using var tmp = new TempDir();
+        tmp.CreateDir(".git");
+
+        var projectClaude = tmp.CreateFile([".claude", "settings.local.json"], """
+            {"enabledPlugins": {"kcap@kcap": true}}
+            """);
+        // A Codex hooks file the user wired by hand: kcap has nothing in it to remove.
+        tmp.CreateFile([".codex", "hooks.json"], """
+            {"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"user-script"}]}]}}
+            """);
+
+        var exit = await NewCommand(fixture, stdin: "n\n", workdir: tmp.Path).HandleAsync(["uninstall", "--project"]);
+
+        var output = fixture.Out.ToString();
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).Contains(projectClaude);
+        await Assert.That(output).DoesNotContain(Path.Combine(tmp.Path, ".codex", "hooks.json"));
+    }
+
+    /// <summary>Nothing project-scope is wired in a fresh repo, so `--project` adds no line for it.</summary>
+    [Test]
+    public async Task The_project_plan_names_no_file_the_repo_does_not_have() {
+        await using var fixture = await Fixture.CreateAsync();
+        using var tmp = new TempDir();
+        tmp.CreateDir(".git");
+
+        var exit = await NewCommand(fixture, stdin: "n\n", workdir: tmp.Path).HandleAsync(["uninstall", "--project"]);
+
+        var output = fixture.Out.ToString();
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).DoesNotContain("settings.local.json");
+        await Assert.That(output).DoesNotContain(Path.Combine(tmp.Path, ".codex", "hooks.json"));
+    }
+
     /// <summary>Kiro's Crew hook is a file `plugin remove --kiro` deletes on its own, so the plan has to name it
     /// even when nothing else of Kiro's is installed.</summary>
     [Test]
