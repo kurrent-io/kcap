@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Core.Harness.Claude;
@@ -12,6 +13,7 @@ using Capacitor.Cli.Core.Harness.Muse;
 using Capacitor.Cli.Core.Harness.OpenCode;
 using Capacitor.Cli.Core.Harness.Pi;
 using Capacitor.Cli.Core.Instructions;
+using Capacitor.Cli.Core.Mcp;
 using Capacitor.Cli.LocalEdition;
 
 namespace Capacitor.Cli.Commands;
@@ -22,11 +24,12 @@ namespace Capacitor.Cli.Commands;
 /// names every file that vendor's removal edits.
 /// </summary>
 /// <remarks>
-/// The probes are the ones <c>kcap plugin remove</c> branches on, and they stay here rather than on
+/// The probes are the ones <c>kcap plugin remove</c> branches on, the MCP ownership marker included: a "tools only"
+/// install registers MCP servers and no hooks, and the removal still unregisters them. They stay here rather than on
 /// <see cref="IHarness.IntegrationFiles"/>: adding the instructions markdown to the interface would also make the
 /// desktop app's adoption scan treat those files as reference sites.
 /// </remarks>
-sealed class UninstallPlan(HarnessRegistry harnesses) {
+sealed class UninstallPlan(HarnessRegistry harnesses, UserHome home) {
     public IReadOnlyList<string> HarnessLines() {
         var lines = new List<string>();
 
@@ -41,11 +44,13 @@ sealed class UninstallPlan(HarnessRegistry harnesses) {
             lines.Add(From([codex.UserHooksJson, codex.ConfigToml]));
 
         var cursor = harnesses.Of<CursorHarness>().Paths;
-        if (CursorHooksInstaller.IsInstalled(cursor.UserHooksJson))
+        if (CursorHooksInstaller.IsInstalled(cursor.UserHooksJson)
+         || HarnessMcpProjections.Cursor.OwnsAnything(cursor.UserMcpJson, home))
             lines.Add(From([cursor.UserHooksJson, cursor.UserMcpJson]));
 
         var copilot = harnesses.Of<CopilotHarness>().Paths;
         if (CopilotHooksInstaller.IsInstalled(copilot.KcapHooksJson)
+         || HarnessMcpProjections.Copilot.OwnsAnything(copilot.McpConfigJson, home)
          || AgentInstructionsWriter.IsInstalled(copilot.InstructionsMd))
             lines.Add(From([copilot.KcapHooksJson, copilot.McpConfigJson, copilot.InstructionsMd]));
         // Only kcap's own marker makes the setting kcap's to take back out.
@@ -54,11 +59,13 @@ sealed class UninstallPlan(HarnessRegistry harnesses) {
 
         var gemini = harnesses.Of<GeminiHarness>().Paths;
         if (GeminiHooksInstaller.IsInstalled(gemini.SettingsJson)
+         || HarnessMcpProjections.Gemini.OwnsAnything(gemini.SettingsJson, home)
          || AgentInstructionsWriter.IsInstalled(gemini.GeminiMd))
             lines.Add(From([gemini.SettingsJson, gemini.GeminiMd]));
 
         var kiro = harnesses.Of<KiroHarness>().Paths;
-        if (KiroHooksInstaller.IsInstalled(kiro.KcapAgentJson))
+        if (KiroHooksInstaller.IsInstalled(kiro.KcapAgentJson)
+         || HarnessMcpProjections.Kiro.OwnsAnything(kiro.SettingsMcpJson, home))
             lines.Add($"Remove {kiro.KcapAgentJson} and kcap entries from {kiro.SettingsMcpJson}, and restore the previous default Kiro agent");
 
         var pi = harnesses.Of<PiHarness>().Paths;
@@ -69,6 +76,7 @@ sealed class UninstallPlan(HarnessRegistry harnesses) {
 
         var openCode = harnesses.Of<OpenCodeHarness>().Paths;
         if (OpenCodeExtensionInstaller.IsInstalled(openCode.KcapPlugin)
+         || HarnessMcpProjections.OpenCode.OwnsAnything(openCode.McpConfigJson, home)
          || AgentInstructionsWriter.IsInstalled(openCode.AgentsMd))
             lines.Add(From([openCode.KcapPlugin, openCode.McpConfigJson, openCode.AgentsMd]));
 
@@ -77,7 +85,8 @@ sealed class UninstallPlan(HarnessRegistry harnesses) {
             lines.Add(From([antigravity.GlobalHooksJson, antigravity.McpConfigJson]));
 
         var vibe = harnesses.Of<MistralVibeHarness>().Paths;
-        if (MistralVibeHooksInstaller.IsInstalled(vibe.HooksToml))
+        if (MistralVibeHooksInstaller.IsInstalled(vibe.HooksToml)
+         || MistralVibeConfigToml.OwnsAnything(vibe.ConfigToml))
             lines.Add(From([vibe.HooksToml, vibe.ConfigToml]));
 
         var grok = harnesses.Of<GrokHarness>().Paths;
@@ -85,7 +94,8 @@ sealed class UninstallPlan(HarnessRegistry harnesses) {
             lines.Add(From([grok.KcapHooksJson]));
 
         var muse = harnesses.Of<MuseHarness>().Paths;
-        if (MuseHooksInstaller.IsWired(muse.SettingsJson))
+        if (MuseHooksInstaller.IsWired(muse.SettingsJson)
+         || MuseSettingsJson.OwnsAnything(muse.SettingsJson, home))
             lines.Add(From([muse.SettingsJson]));
 
         return lines;

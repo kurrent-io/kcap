@@ -1137,6 +1137,32 @@ public class UninstallCommandTests {
         }
     }
 
+    /// <summary>A "tools only" install registers MCP servers and no hooks, and the removal unregisters them
+    /// anyway, so the plan has to name those files too.</summary>
+    [Test]
+    public async Task The_plan_names_a_vendor_that_only_registered_MCP_servers() {
+        await using var fixture = await Fixture.CreateAsync();
+        var harnesses = TestHarnesses.Under(fixture.UserHome);
+
+        var cursor = harnesses.Of<CursorHarness>().Paths;
+        Directory.CreateDirectory(Path.GetDirectoryName(cursor.UserMcpJson)!);
+        HarnessMcpProjections.Cursor.Register(cursor.UserMcpJson, fixture.UserHome);
+
+        var kiro = harnesses.Of<KiroHarness>().Paths;
+        Directory.CreateDirectory(Path.GetDirectoryName(kiro.SettingsMcpJson)!);
+        HarnessMcpProjections.Kiro.Register(kiro.SettingsMcpJson, fixture.UserHome);
+
+        await Assert.That(File.Exists(cursor.UserHooksJson)).IsFalse();
+        await Assert.That(File.Exists(kiro.KcapAgentJson)).IsFalse();
+
+        var exit = await NewCommand(fixture, stdin: "n\n").HandleAsync(["uninstall"]);
+
+        var output = fixture.Out.ToString();
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).Contains(cursor.UserMcpJson);
+        await Assert.That(output).Contains(kiro.SettingsMcpJson);
+    }
+
     [Test]
     public async Task The_plan_names_the_git_hook_and_the_config_that_includes_it() {
         await using var fixture = await Fixture.CreateAsync();

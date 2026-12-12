@@ -106,7 +106,7 @@ sealed class UninstallCommand(
         }
 
         var configDir = config.Directory;
-        var plan      = new UninstallPlan(harnesses);
+        var plan      = new UninstallPlan(harnesses, home);
         // Captured before Remove(), which can leave git choosing the other global config file.
         var gitHook       = new GitHookInstaller(home);
         var gitHookConfig = gitHook.ConfigFilePath;
