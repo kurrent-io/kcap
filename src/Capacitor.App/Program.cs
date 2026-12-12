@@ -37,15 +37,23 @@ internal static class Program
         // no Velopack install to hook: snapd updates it.
         var updateRelaunch = false;
         if (SnapLayout.OfRunningBinary() is null) {
+            // An in-place update replaces the files a first run made: current\kcap.exe and the user PATH entry
+            // both name this install, so the launch that finishes an update stands them up again. Both are
+            // no-ops when there is nothing to put back, whatever ended the prior process.
+            void StandUpWindowsInstall() {
+                if (!OperatingSystem.IsWindows()) return;
+                InstallPathEntry.Add(AppContext.BaseDirectory);
+                PreviousCliPath.Restore(AppContext.BaseDirectory);
+            }
             var velopack = VelopackApp.Build()
                 .SetAutoApplyOnStartup(false)
-                .OnRestarted(_ => updateRelaunch = true);
+                .OnRestarted(_ => {
+                    updateRelaunch = true;
+                    StandUpWindowsInstall();
+                });
             if (OperatingSystem.IsWindows())
                 velopack = velopack
-                    .OnFirstRun(_ => {
-                        if (OperatingSystem.IsWindows()) InstallPathEntry.Add(AppContext.BaseDirectory);
-                        PreviousCliPath.Restore(AppContext.BaseDirectory);
-                    })
+                    .OnFirstRun(_ => StandUpWindowsInstall())
                     .OnBeforeUninstallFastCallback(_ => {
                         if (OperatingSystem.IsWindows()) WindowsUninstallCleanup.Run(AppContext.BaseDirectory, UserHome.FromEnvironment());
                     });
