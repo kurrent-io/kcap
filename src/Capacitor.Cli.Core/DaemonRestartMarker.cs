@@ -47,7 +47,9 @@ public sealed record DaemonRestartMarker(string RunningVersion, string Reason, D
         var path = store.RestartPendingPath(daemonName);
         if (!File.Exists(path)) return null;
         try {
-            var node = JsonNode.Parse(File.ReadAllText(path));
+            // Shared sharing so a reader never denies the successor's clear (or a writer's atomic replace) on
+            // Windows, where an open FileShare.Read handle makes File.Delete fail with a sharing violation.
+            var node = JsonNode.Parse(File.ReadAllTextShared(path));
             var ver  = node?["running_version"]?.GetValue<string>();
             var why  = node?["reason"]?.GetValue<string>() ?? Requested;
             var when = node?["queued_at"]?.GetValue<DateTimeOffset>() ?? DateTimeOffset.UnixEpoch;
@@ -61,14 +63,15 @@ public sealed record DaemonRestartMarker(string RunningVersion, string Reason, D
         try { File.Delete(store.RestartPendingPath(daemonName)); } catch { /* best-effort */ }
     }
 
-    /// <summary>One-line status text for <c>kcap daemon status</c>.</summary>
+    /// <summary>One-line status text for <c>kcap daemon status</c>. The sentence carries the reason, so the raw
+    /// <see cref="Reason"/> code is not appended after it: those two read as separate reasons.</summary>
     public string Describe() =>
-        $"restart pending: running {RunningVersion}, "
+        $"restart pending: running {RunningVersion}; "
       + Reason switch {
-            SelfDetected => "newer binary detected on disk",
-            TurnBoundary => "restart requested at the next turn boundary",
-            WhenIdle     => "restart requested once no agents are left",
-            _            => "restart requested",
+            SelfDetected => "a newer binary detected on disk, so it restarts at the next turn boundary",
+            TurnBoundary => "restarts at the next turn boundary",
+            WhenIdle     => "restarts once no agents are left",
+            _            => "a restart was requested",
         }
-      + $" (queued {QueuedAt.LocalDateTime:yyyy-MM-dd HH:mm}, {Reason})";
+      + $" (queued {QueuedAt.LocalDateTime:yyyy-MM-dd HH:mm})";
 }
