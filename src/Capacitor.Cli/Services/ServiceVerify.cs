@@ -34,7 +34,9 @@ public static class VerifyExit {
     public const string StopUnconfirmedToken = "verify_stop_unconfirmed";
 
     /// <summary>Forward cutoff hit and rollback restored the verified-safe state (start: unloaded,
-    /// plist retained; install: label absent AND unit file removed).</summary>
+    /// plist retained; install: label absent and the unit file removed). Only a manager that restores units
+    /// — the Windows Scheduled Task one — also puts a <c>--replace</c>'s displaced unit back, stopped; the
+    /// others remove what they wrote.</summary>
     public const int ReadinessTimeout = 24;
     public const string ReadinessTimeoutToken = "verify_readiness_timeout";
 
@@ -86,6 +88,13 @@ public static class VerifyExit {
     /// selection, though a refusal after the replace matrix leaves the old owner stopped.</summary>
     public const int ActivationRefused = 31;
     public const string ActivationRefusedToken = "verify_activation_refused";
+
+    /// <summary><c>--replace</c>'s registered unit could not be read, so a rollback could not put it back and
+    /// would delete it instead. Nothing is written. The step that clears it is <c>kcap daemon service uninstall
+    /// --name &lt;id&gt;</c>, then an install. Distinct from <see cref="Viability"/> because nothing about the
+    /// install or the profile is wrong and retrying it unchanged cannot help.</summary>
+    public const int UnitUnreadable = 32;
+    public const string UnitUnreadableToken = "verify_unit_unreadable";
 }
 
 /// <summary>Why <see cref="ServiceVerify.EvaluateStartGate"/> refused a gated start. Reported on

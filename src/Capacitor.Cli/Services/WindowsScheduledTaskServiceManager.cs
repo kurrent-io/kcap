@@ -193,6 +193,13 @@ sealed class WindowsScheduledTaskServiceManager(
                 : WindowsTaskUnit.WithDaemonBinary(previous, daemonBinary)
                   ?? throw new InvalidOperationException($"{wrapper} names no daemon binary, so it was left unchanged"));
 
+    /// <summary>
+    /// Rewrites a task's wrapper, ending and running the task again when it is running: cmd reads a running
+    /// batch file by byte offset, so the loop has to be gone before the text changes. The daemon is asked to
+    /// stop first unless the binary its wrapper names is gone and no daemon pid is found: that task is its
+    /// wrapper relooping on a deleted file, and nothing inside it could acknowledge the stop. With the binary
+    /// in place, a missed pid may be a live daemon, so it is still asked.
+    /// </summary>
     /// <param name="amend">The wrapper's new text from its path and current text; the same text when it is current.</param>
     UnitRefresh RewriteWrapper(string serviceId, Func<bool> stopDaemon, out string? error, Func<string, string, string> amend) {
         error = null;
@@ -216,7 +223,9 @@ sealed class WindowsScheduledTaskServiceManager(
             return UnitRefresh.NotLoaded;
         }
 
-        if (!stopDaemon()) return UnitRefresh.Deferred;
+        var relooping = WindowsTaskUnit.BinaryFromWrapper(previous) is { } binary && !File.Exists(binary)
+            && _daemonPid(serviceId) is null;
+        if (!relooping && !stopDaemon()) return UnitRefresh.Deferred;
 
         var (endCode, _, endErr) = _schtasks(WindowsTaskUnit.EndArgs(serviceId));
         if (endCode != 0) {
@@ -227,8 +236,10 @@ sealed class WindowsScheduledTaskServiceManager(
             }
         }
 
-        // A daemon still exiting has accepted the stop and kept its agents for the next one to resume.
-        if (_daemonPid(serviceId) is { } pid && pid != Environment.ProcessId && _killTree(pid) is { } killError) {
+        // A daemon still exiting has accepted the stop and kept its agents for the next one to resume. Through
+        // KillDaemon, so a kill that fails leaves the record the next stop or uninstall ends it by: /End has just
+        // taken the task's console host, and nothing else ties that daemon to the task any more.
+        if (_daemonPid(serviceId) is { } pid && pid != Environment.ProcessId && KillDaemon(serviceId, pid) is { } killError) {
             error = killError;
             return UnitRefresh.Failed;
         }
@@ -268,22 +279,7 @@ sealed class WindowsScheduledTaskServiceManager(
             return false;
         }
 
-        var owned = TaskOwnedDaemon(serviceId);
-        var (endCode, _, endErr) = _schtasks(WindowsTaskUnit.EndArgs(serviceId));
-        // /End fails for a task that is not running. Going ahead takes a query that succeeds and shows it
-        // stopped: one still running, or one that cannot be read, keeps its registration and wrapper.
-        if (endCode != 0) {
-            var (stateCode, state, _) = _schtasks(WindowsTaskUnit.QueryArgs(serviceId));
-            if (stateCode != 0 || WindowsTaskUnit.StatusFromQuery(stateCode, state) == ServiceState.Running) {
-                error = $"schtasks /End failed (exit {endCode}): {endErr.Trim()}";
-                return false;
-            }
-        }
-
-        if (owned is { } pid && _killTree(pid) is { } killError) {
-            error = killError;
-            return false;
-        }
+        if (!EndDaemon(serviceId, out error)) return false;
 
         var (code, _, err) = _schtasks(WindowsTaskUnit.DeleteArgs(serviceId));
         // A failed delete counts as done only when a listing shows the task gone; one that cannot be read
@@ -296,6 +292,148 @@ sealed class WindowsScheduledTaskServiceManager(
         if (File.Exists(wrapper)) File.Delete(wrapper);
         error = null;
         return true;
+    }
+
+    /// <summary>
+    /// Ends the task and the daemon it owns; a task that is not running is already ended. The owned daemon is
+    /// read before <c>/End</c>, because nothing ties it to the task afterwards.
+    /// </summary>
+    bool EndDaemon(string serviceId, out string? error) {
+        var owned = TaskOwnedDaemon(serviceId) ?? OrphanedDaemon(serviceId);
+
+        var (endCode, _, endErr) = _schtasks(WindowsTaskUnit.EndArgs(serviceId));
+        // /End fails for a task that is not running. Going ahead takes a query that succeeds and shows it
+        // stopped: one still running, or one that cannot be read, keeps its registration and wrapper.
+        if (endCode != 0) {
+            var (stateCode, state, _) = _schtasks(WindowsTaskUnit.QueryArgs(serviceId));
+            if (stateCode != 0 || WindowsTaskUnit.StatusFromQuery(stateCode, state) == ServiceState.Running) {
+                error = $"schtasks /End failed (exit {endCode}): {endErr.Trim()}";
+                return false;
+            }
+        }
+
+        error = KillDaemon(serviceId, owned);
+        return error is null;
+    }
+
+    /// <summary>
+    /// Ends <paramref name="owned"/>, and records one that survived: once <c>/End</c> has taken the task's
+    /// console host away, <see cref="TaskOwnedDaemon"/> can never find that daemon again, so the record is what
+    /// lets a later stop end it before an uninstall deletes the task and leaves it running unsupervised.
+    /// </summary>
+    string? KillDaemon(string serviceId, int? owned) {
+        if (owned is not { } pid) {
+            ForgetOrphan(serviceId);
+            return null;
+        }
+
+        var error = _killTree(pid);
+        if (error is null) ForgetOrphan(serviceId);
+        else RememberOrphan(serviceId, pid);
+        return error;
+    }
+
+    internal static string OrphanPath(ConfigRoot config, string id) => config.Path($"daemon-service-{id}.stop-failed");
+
+    /// <summary>
+    /// The daemon a failed stop left behind, when it is still the process that was recorded: a pid a later
+    /// process reuses carries a different start token, and a daemon that is gone leaves nothing to end. A
+    /// record that no longer names a live daemon is dropped.
+    /// </summary>
+    int? OrphanedDaemon(string serviceId) {
+        var path = OrphanPath(config, serviceId);
+        if (!File.Exists(path)) return null;
+
+        try {
+            var lines = File.ReadAllText(path).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var recorded = lines.Length > 1 ? lines[1] : null;
+            if (!int.TryParse(lines.FirstOrDefault(), out var pid) || pid == Environment.ProcessId
+                || ProcessStartToken.ForPid(pid) is not { } live || recorded is null
+                || !string.Equals(live, recorded, StringComparison.Ordinal)) {
+                ForgetOrphan(serviceId);
+                return null;
+            }
+
+            return pid;
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            return null;
+        }
+    }
+
+    void RememberOrphan(string serviceId, int pid) {
+        try {
+            _writeUnit(OrphanPath(config, serviceId), $"{pid}\n{ProcessStartToken.ForPid(pid)}\n", WrapperEncoding);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    void ForgetOrphan(string serviceId) {
+        try {
+            var path = OrphanPath(config, serviceId);
+            if (File.Exists(path)) File.Delete(path);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    public bool RestoresUnits => true;
+
+    /// <summary>
+    /// The task as an install over the same id found it: the wrapper its own definition runs, and that
+    /// definition. Null when there is no such task, or its action is not one kcap wrote — there is then
+    /// nothing kcap may put back.
+    /// </summary>
+    public IUnitCapture? CaptureUnit(string serviceId) {
+        var (code, _, _) = _schtasks(WindowsTaskUnit.QueryArgs(serviceId));
+        if (code != 0) return null;
+
+        try {
+            // One read of the definition: the wrapper path and the XML a restore registers have to describe the
+            // same registration, and a second query could answer with the one that replaced it.
+            var (xmlCode, xml, _) = _schtasks(WindowsTaskUnit.QueryXmlArgs(serviceId));
+            if (xmlCode != 0 || string.IsNullOrWhiteSpace(xml)) return null;
+
+            return WindowsTaskUnit.WrapperFromTaskXml(xml) is { } wrapper && File.Exists(wrapper)
+                ? new WindowsTaskUnitSnapshot(wrapper, File.ReadAllText(wrapper), xml)
+                : null;
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Puts a captured task back: the failed install's daemon is ended first, since its wrapper relaunches
+    /// whatever it started, then the predecessor's wrapper and registration return. It is left stopped — a
+    /// task whose daemon is not running is not started by writing it.
+    /// </summary>
+    public bool PutBackUnit(string serviceId, IUnitCapture capture, out string? error) {
+        if (capture is not WindowsTaskUnitSnapshot snapshot) {
+            error = "the unit was not captured by a Scheduled Task";
+            return false;
+        }
+
+        if (!EndDaemon(serviceId, out error)) return false;
+
+        var xmlPath = TaskXmlTempPath(config, serviceId);
+        var written = false;
+        var restored = false;
+        try {
+            _writeUnit(snapshot.WrapperPath, snapshot.Wrapper, WrapperEncoding);
+            _writeUnit(xmlPath, snapshot.TaskXml, Encoding.Unicode);
+            written = true;
+            error = Schtasks(WindowsTaskUnit.CreateArgs(serviceId, xmlPath));
+            restored = error is null;
+            // A registration the supervisor refused leaves the definition as the wrapper's only readable copy.
+            if (!restored) error = $"{error} The task's definition is kept at {xmlPath}.";
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            error = ex.Message;
+        } finally {
+            // Nothing is lost by deleting the temp file once it registered, or when it was never written whole;
+            // an exception escaping here would lose the restore's own outcome.
+            if (!written || restored) {
+                try { if (File.Exists(xmlPath)) File.Delete(xmlPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
+
+        return error is null;
     }
 
     // The task runs one instance at a time and drops a /Run that arrives while one is live, reporting success all
@@ -333,9 +471,9 @@ sealed class WindowsScheduledTaskServiceManager(
     /// the daemon with it: a daemon the wrapper restarted outlives its console host. So the daemon is stopped
     /// by pid once the loop that would restart it is gone.
     public bool Stop(string serviceId, out string? error) {
-        var owned = TaskOwnedDaemon(serviceId);
+        var owned = TaskOwnedDaemon(serviceId) ?? OrphanedDaemon(serviceId);
         CheckSchtasks(WindowsTaskUnit.EndArgs(serviceId));
-        error = owned is { } pid ? _killTree(pid) : null;
+        error = KillDaemon(serviceId, owned);
         return error is null;
     }
 

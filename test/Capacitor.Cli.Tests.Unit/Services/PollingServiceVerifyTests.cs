@@ -34,19 +34,50 @@ public class PollingServiceVerifyTests {
         public Exception? OldEnvFailure;
         public readonly List<string> Calls = [];
 
+        /// <summary>A supervisor whose own reading lags the daemon it started: it reports Stopped until
+        /// the daemon answers, as a task between wrapper relaunches does.</summary>
+        public bool SupervisorLagsBoot;
+        public Func<bool> DaemonAnswered = () => true;
+        public bool PutBackFails;
+        public bool CaptureFails;
+        public IUnitCapture? Captured;   // what a capture hands back, once
+
+        public bool RestoresUnits => true;
+
         public string Describe() => "fake task";
         public string UnitDirectory => "";
         public IReadOnlyList<GeneratedFile> GenerateFiles(ServiceSpec spec) => [];
         public IReadOnlyList<string> ListInstalled() => Registered ? [Id] : [];
         public ServiceStatus Status(string serviceId) => new(State, null);
         public IReadOnlyDictionary<string, string>? UnitEnvironment(string serviceId) => serviceId == Id ? null : OldEnvFailure is { } failure ? throw failure : OldEnv;
-        ServiceState State => !Registered ? ServiceState.NotInstalled : Running ? ServiceState.Running : ServiceState.Installed;
+        ServiceState State => !Registered ? ServiceState.NotInstalled : Running && ReportsRunning ? ServiceState.Running : ServiceState.Installed;
+        bool ReportsRunning => !SupervisorLagsBoot || (Running && DaemonAnswered());
 
         public ServiceQuery Query(string serviceId) => serviceId == Id
-            ? new(Unanswered ? LabelProbe.Unknown : Registered ? LabelProbe.Loaded : LabelProbe.Absent, UnitPresent, State, null, Running ? JobPid : null)
+            ? new(Unanswered ? LabelProbe.Unknown : Registered ? LabelProbe.Loaded : LabelProbe.Absent, UnitPresent, State, null,
+                State == ServiceState.Running ? JobPid : null)
             : new(OldUnanswered ? LabelProbe.Unknown : OldRegistered ? LabelProbe.Loaded : LabelProbe.Absent, OldRegistered,
                 !OldRegistered ? ServiceState.NotInstalled : OldRunning ? ServiceState.Running : ServiceState.Installed,
                 null, OldRunning ? OldJobPid : null);
+
+        public IUnitCapture? CaptureUnit(string serviceId) {
+            Calls.Add($"capture:{serviceId}");
+            return UnitPresent && !CaptureFails ? Captured ??= new FakeCapture() : null;
+        }
+
+        public bool PutBackUnit(string serviceId, IUnitCapture capture, out string? error) {
+            Stop(serviceId, out _);   // the failed install's daemon goes before the predecessor's unit returns
+            Calls.Add($"put-back:{serviceId}");
+            if (PutBackFails) {
+                error = "Access is denied.";
+                return false;
+            }
+            Registered = UnitPresent = true;
+            error = null;
+            return true;
+        }
+
+        sealed class FakeCapture : IUnitCapture { }
 
         public bool Install(ServiceSpec spec, bool startNow, out string? error) {
             Calls.Add("install");
@@ -276,10 +307,11 @@ public class PollingServiceVerifyTests {
         var exit = await Verify(manager).InstallVerifiedAsync(Spec(), replace: true, expectedVersion: null);
 
         await Assert.That(exit).IsEqualTo(VerifyExit.Ok);
-        await Assert.That(manager.Calls).IsEquivalentTo(["stop", "install"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(manager.Calls).IsEquivalentTo([$"capture:{Id}", "stop", "install"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
-    /// A daemon that is not the task's own — started by hand, so no job pid — never counts as ready.
+    /// A daemon that is not the task's own — started by hand, so no job pid — never counts as ready. A unit
+    /// that was not there before leaves nothing to put back, so the rollback removes what it wrote.
     [Test]
     public async Task A_daemon_the_task_did_not_start_is_not_ready_and_the_install_is_rolled_back() {
         var manager = new FakeManager { JobPidOnStart = null };
@@ -528,6 +560,83 @@ public class PollingServiceVerifyTests {
 
         await Assert.That(exit).IsEqualTo(VerifyExit.Ok);
         await Assert.That(manager.Calls).IsEquivalentTo(["install"]);
+    }
+
+    /// A task's own reading lags the daemon it started — it reports Stopped while the wrapper is between
+    /// relaunches — so the boot extension must rest on the daemon pid the name lock names.
+    [Test]
+    public async Task A_task_that_reads_stopped_while_its_daemon_boots_is_still_waited_on() {
+        var manager = new FakeManager { SupervisorLagsBoot = true };
+        var clock   = System.Diagnostics.Stopwatch.StartNew();
+        manager.DaemonAnswered = () => clock.Elapsed > TimeSpan.FromMilliseconds(1500);
+
+        var exit = await SlowBootVerify(manager, () => manager.DaemonAnswered() ? Hello() : NoAnswer, TimeSpan.FromSeconds(30))
+            .InstallVerifiedAsync(Spec(), replace: false, expectedVersion: "1.0.0");
+
+        await Assert.That(exit).IsEqualTo(VerifyExit.Ok);
+        await Assert.That(clock.Elapsed).IsGreaterThanOrEqualTo(TimeSpan.FromMilliseconds(1500));
+        await Assert.That(manager.Calls).IsEquivalentTo(["install"]);
+    }
+
+    /// A `--replace` over the same id is a take-over of the unit the user already had. A rollback that
+    /// deleted what it wrote would leave them with no unit at all, so the displaced one comes back, stopped,
+    /// and the sentence naming it arrives before the coded token.
+    [Test, NotInParallel]
+    public async Task A_rolled_back_replace_puts_the_unit_it_displaced_back_stopped() {
+        var manager = new FakeManager { Registered = true, UnitPresent = true, JobPidOnStart = null };
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var exit = await Verify(manager).InstallVerifiedAsync(Spec(), replace: true, expectedVersion: null);
+
+        await Assert.That(exit).IsEqualTo(VerifyExit.ReadinessTimeout);
+        await Assert.That(manager.Calls).IsEquivalentTo(
+            [$"capture:{Id}", "stop", "install", "stop", $"put-back:{Id}"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(manager.Registered).IsTrue();
+        var stderr = console.GetCapturedError();
+        await Assert.That(stderr).Contains("is back as it was before this run, its daemon stopped");
+        await Assert.That(stderr.IndexOf("is back as it was before", StringComparison.Ordinal))
+            .IsLessThan(stderr.IndexOf(VerifyExit.ReadinessTimeoutToken, StringComparison.Ordinal));
+    }
+
+    /// <summary>A registered unit that cannot be read is not one a rollback could put back, and the rollback
+    /// would delete it: the replace is refused while nothing has been written, naming the step that clears it.</summary>
+    [Test, NotInParallel]
+    public async Task A_replace_over_a_unit_that_cannot_be_captured_is_refused_before_it_writes() {
+        var manager = new FakeManager { Registered = true, UnitPresent = true, JobPidOnStart = null, CaptureFails = true };
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var exit = await Verify(manager).InstallVerifiedAsync(Spec(), replace: true, expectedVersion: null);
+
+        await Assert.That(exit).IsEqualTo(VerifyExit.UnitUnreadable);
+        await Assert.That(manager.Calls).IsEquivalentTo([$"capture:{Id}"]);
+        var stderr = console.GetCapturedError();
+        await Assert.That(stderr).Contains($"`kcap daemon service uninstall --name {Id}`");
+        await Assert.That(stderr).Contains(VerifyExit.UnitUnreadableToken);
+    }
+
+    /// <summary>A wrapper file with no registration behind it is not a unit: installing over it and letting a
+    /// rollback uninstall it both leave no unit, so the replace installs as a fresh one does.</summary>
+    [Test, NotInParallel]
+    public async Task A_replace_over_a_stray_wrapper_with_no_registration_installs_over_it() {
+        var manager = new FakeManager { UnitPresent = true };
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var exit = await Verify(manager).InstallVerifiedAsync(Spec(), replace: true, expectedVersion: null);
+
+        await Assert.That(exit).IsEqualTo(VerifyExit.Ok);
+        await Assert.That(manager.Calls).IsEquivalentTo(["install"]);
+        await Assert.That(console.GetCapturedError()).DoesNotContain(VerifyExit.UnitUnreadableToken);
+    }
+
+    [Test, NotInParallel]
+    public async Task A_replace_whose_unit_cannot_be_put_back_reports_the_restore_failure() {
+        var manager = new FakeManager { Registered = true, UnitPresent = true, JobPidOnStart = null, PutBackFails = true };
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var exit = await Verify(manager).InstallVerifiedAsync(Spec(), replace: true, expectedVersion: null);
+
+        await Assert.That(exit).IsEqualTo(VerifyExit.RestoreVerification);
+        await Assert.That(console.GetCapturedError()).Contains("could not be put back: Access is denied.");
     }
 
     /// The wait ends once the task stops running: a daemon that exited is not starting.

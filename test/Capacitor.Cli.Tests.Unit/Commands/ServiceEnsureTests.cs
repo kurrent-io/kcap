@@ -428,6 +428,7 @@ public class EnsureFlowMapTests {
             [VerifyExit.RetireRefused]       = FirstRunMachineActionReasons.NotConfigured,
             // An activation can stop after the matrix has already stopped the old owner.
             [VerifyExit.ActivationRefused]   = null,
+            [VerifyExit.UnitUnreadable]      = FirstRunMachineActionReasons.NeedsAttention,
         };
 
         var codes = typeof(VerifyExit)

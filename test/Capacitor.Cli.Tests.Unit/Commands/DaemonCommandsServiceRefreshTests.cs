@@ -1,3 +1,4 @@
+using System.Text;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
@@ -7,7 +8,8 @@ using Microsoft.Extensions.Time.Testing;
 namespace Capacitor.Cli.Tests.Unit.Commands;
 
 /// <summary>A forced refresh targets one daemon, stops it for the reload, and reports exactly one
-/// machine-readable outcome line; the unforced run keeps iterating every installed unit.</summary>
+/// machine-readable outcome line; the unforced run keeps iterating every installed unit. On Windows the
+/// unforced run repairs a task a previous layout of this install left running a daemon path an update moved.</summary>
 [NotInParallel]
 public class DaemonCommandsServiceRefreshTests {
     [TempHome] public required TempHome Home { get; init; }
@@ -308,6 +310,130 @@ public class DaemonCommandsServiceRefreshTests {
         await Assert.That(calls.Count(c => c[0] == "bootstrap")).IsEqualTo(1);
         await Assert.That(console.GetCapturedOutput()).Contains("reloaded with its updated service unit");
         await Assert.That(console.GetCapturedOutput()).Contains("ended by the reload");
+    }
+
+    // ── the Windows unattended pass ──
+
+    const string AppRoot = "kcap";
+    static readonly Encoding WrapperEncoding = WindowsScheduledTaskServiceManager.WrapperEncoding;
+
+    string Wrapper(string id) => WindowsTaskUnit.WrapperPath(Config.Root, id);
+
+    void Install(string id, string binary) =>
+        File.WriteAllText(Wrapper(id), WindowsTaskUnit.Wrapper(new ServiceSpec(id, binary, Config.Root.Path($"daemon-{id}.log"),
+            new Dictionary<string, string>(), [])), WrapperEncoding);
+
+    WindowsScheduledTaskServiceManager Tasks(params string[] ids) => ScheduledTasks("Status: Ready", daemon: null, ids);
+
+    /// <param name="status">What schtasks answers for the task's own state: the wrapper of a removed daemon
+    /// loops on the missing file, so the task reads Running with nothing in it.</param>
+    /// <param name="daemon">The live daemon the pid probe names, or null when the task runs none.</param>
+    WindowsScheduledTaskServiceManager ScheduledTasks(string status, int? daemon, params string[] ids) => new(
+        Config.Root,
+        writeUnit: (path, content, encoding) => File.WriteAllText(path, content, encoding ?? WrapperEncoding),
+        daemonPid: _ => daemon,
+        killTree: _ => null,
+        schtasks: args => args switch {
+            ["/Query", "/FO", "LIST"] => (0, string.Concat(ids.Select(id => $"TaskName: \\{WindowsTaskUnit.TaskName(id)}\n")), ""),
+            ["/Query", "/TN", var task, "/XML"] => (0, WindowsTaskUnit.TaskXml(
+                new ServiceSpec("x", "d", "l", new Dictionary<string, string>(), []), Wrapper(WindowsTaskUnit.IdFromTaskName(task)!), @"PC\u"), ""),
+            ["/Query", ..] => (0, status, ""),
+            _ => (0, "", ""),
+        });
+
+    DaemonServiceCommands WindowsCommands(WindowsScheduledTaskServiceManager manager, string? daemonBinary) =>
+        new(Daemons.Store, Config.Root, Resolutions.None(Config.Root), manager, "unused", Home, TimeProvider.System) {
+            DaemonBinary = () => daemonBinary,
+        };
+
+    /// <summary>A task a previous layout of this install wrote names <c>current\kcap-daemon.exe</c> while this
+    /// build ships <c>current\bin\kcap-daemon.exe</c>; the wrapper is repointed with every other byte kept, and
+    /// a task running another install's daemon — also gone from disk — is none of this install's business.</summary>
+    [Test]
+    public async Task A_task_a_previous_layout_left_is_repointed_and_another_installs_is_left_alone() {
+        var daemon = Home.PathTo(AppRoot, "current", "bin", "kcap-daemon.exe");
+        var moved  = Home.PathTo(AppRoot, "current", "kcap-daemon.exe");
+        var other  = Home.PathTo("npm", "kcap", "current", "bin", "kcap-daemon.exe");
+        Install("own", moved);
+        Install("npm", other);
+        var owned = File.ReadAllText(Wrapper("own"));
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var exit = await WindowsCommands(Tasks("own", "npm"), daemon).Refresh();
+
+        await Assert.That(exit).IsEqualTo(0);
+        var rewritten = File.ReadAllText(Wrapper("own"));
+        await Assert.That(WindowsTaskUnit.BinaryFromWrapper(rewritten)).IsEqualTo(daemon);
+        await Assert.That(rewritten.Replace(daemon, moved)).IsEqualTo(owned);
+        await Assert.That(WindowsTaskUnit.BinaryFromWrapper(File.ReadAllText(Wrapper("npm")))).IsEqualTo(other);
+        await Assert.That(console.GetCapturedOutput()).Contains($"Daemon 'own': runs {daemon} from its next start.");
+        await Assert.That(console.GetCapturedOutput()).DoesNotContain("npm");
+    }
+
+    /// <summary>A wrapper relooping a daemon binary the update removed reads Running with no daemon in it, so
+    /// the stop it can never acknowledge is not asked and the repair still finishes the run.</summary>
+    [Test]
+    public async Task A_task_running_with_no_daemon_of_its_own_is_repointed_and_the_run_succeeds() {
+        var daemon = Home.PathTo(AppRoot, "current", "bin", "kcap-daemon.exe");
+        var moved  = Home.PathTo(AppRoot, "current", "kcap-daemon.exe");
+        Install("own", moved);
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var exit = await WindowsCommands(ScheduledTasks("Status: Running", daemon: null, "own"), daemon).Refresh();
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(WindowsTaskUnit.BinaryFromWrapper(File.ReadAllText(Wrapper("own")))).IsEqualTo(daemon);
+        await Assert.That(console.GetCapturedOutput()).Contains($"Daemon 'own': now runs {daemon}");
+        await Assert.That(console.GetCapturedError()).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_task_whose_daemon_is_still_there_is_not_rewritten() {
+        var daemon = Home.PathTo(AppRoot, "current", "bin", "kcap-daemon.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(daemon)!);
+        File.WriteAllText(daemon, "");
+        Install("own", daemon);
+        var owned = File.ReadAllText(Wrapper("own"));
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var exit = await WindowsCommands(Tasks("own"), daemon).Refresh();
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(File.ReadAllText(Wrapper("own"))).IsEqualTo(owned);
+        await Assert.That(console.GetCapturedOutput().Trim()).IsEqualTo("");
+    }
+
+    /// <summary>Without this install's daemon there is nothing to repoint a task at, and the run says so once.</summary>
+    [Test]
+    public async Task No_daemon_binary_beside_this_cli_fails_the_run_with_one_line() {
+        Install("own", Home.PathTo(AppRoot, "current", "kcap-daemon.exe"));
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var exit = await WindowsCommands(Tasks("own"), daemonBinary: null).Refresh();
+
+        await Assert.That(exit).IsEqualTo(1);
+        await Assert.That(console.GetCapturedError()).Contains("kcap-daemon binary not found next to");
+    }
+
+    /// <summary>A listing that does not answer proves nothing about the tasks, and reporting it as a finished
+    /// refresh lets the caller drop its pending marker while a task still runs the removed binary.</summary>
+    [Test]
+    public async Task An_unreadable_task_list_fails_the_run_instead_of_reporting_success() {
+        var daemon = Home.PathTo(AppRoot, "current", "bin", "kcap-daemon.exe");
+        var moved  = Home.PathTo(AppRoot, "current", "kcap-daemon.exe");
+        Install("own", moved);
+        var unreadable = new WindowsScheduledTaskServiceManager(Config.Root,
+            writeUnit: (path, content, encoding) => File.WriteAllText(path, content, encoding ?? WrapperEncoding),
+            daemonPid: _ => null,
+            killTree: _ => null,
+            schtasks: args => args is ["/Query", "/FO", "LIST"] ? (1, "", "ERROR: Access is denied.") : (0, "", ""));
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var exit = await WindowsCommands(unreadable, daemon).Refresh();
+
+        await Assert.That(exit).IsEqualTo(1);
+        await Assert.That(WindowsTaskUnit.BinaryFromWrapper(File.ReadAllText(Wrapper("own")))).IsEqualTo(moved);
+        await Assert.That(console.GetCapturedError()).Contains("Could not list the installed services");
     }
 
     [Test]

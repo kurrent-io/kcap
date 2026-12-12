@@ -32,6 +32,13 @@ record ServiceSpec(
     IReadOnlyDictionary<string, string> Environment,
     IReadOnlyList<string>               ExtraArgs);
 
+/// <summary>
+/// An installed unit as it stood before an install replaced it, so a rollback can put that unit back instead
+/// of leaving the machine with none. Opaque to the transaction carrying it: only the manager that captured
+/// it reads it.
+/// </summary>
+interface IUnitCapture;
+
 /// <summary>How a manager writes a unit to disk. Production is
 /// <see cref="ServiceFiles.WriteOwnerOnly"/>; tests inject a spy so the wiring is assertable without
 /// registering a real OS service.</summary>
@@ -57,6 +64,17 @@ interface IServiceManager {
     ServiceQuery                 Query(string serviceId);
     /// <summary>False when the OS tool refused the registration, with its reason in <paramref name="error"/>.</summary>
     bool Install(ServiceSpec spec, bool startNow, out string? error);
+    /// <summary>The unit installed under <paramref name="serviceId"/> as it stands now, for a rollback to put
+    /// back. Null when there is none or this manager cannot read it, and the rollback then removes what it wrote.</summary>
+    IUnitCapture? CaptureUnit(string serviceId) => null;
+    /// <summary>True when <see cref="CaptureUnit"/> and <see cref="PutBackUnit"/> are real. A replace over a unit
+    /// this manager has registered but could not then capture must refuse, because its rollback deletes what it
+    /// wrote and would leave the user with no unit at all.</summary>
+    bool RestoresUnits => false;
+    /// <summary>Puts a captured unit back, its daemon stopped, and names in <paramref name="error"/> why it
+    /// could not. A manager with no capture cannot restore, and says so.</summary>
+    bool PutBackUnit(string serviceId, IUnitCapture capture, out string? error) =>
+        throw new NotSupportedException($"{Describe()} cannot restore a service unit.");
     /// <summary>Write + activate only, no leading bootout — the fresh-install half of <see cref="Install"/>
     /// for the verify engine, which classifies the label itself via <see cref="Query"/> and only calls
     /// this on a positive Absent (so there is nothing to boot out). Managers with no distinct verify path

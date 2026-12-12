@@ -37,6 +37,29 @@ public sealed class WindowsUserPathInstaller(IUserPathStore store, ILoginShellPr
         };
     }
 
+    /// <summary>
+    /// The PATH edit alone, without the login shell <see cref="InstallAsync"/> starts to confirm it. An
+    /// installer's own hook runs before any terminal exists and under that installer's budget, so it takes the
+    /// entry and leaves the confirmation to the first shell; an entry that is there already is left untouched.
+    /// </summary>
+    public bool AddToPath(string target, out string? error) {
+        error = null;
+        var dir = CliDirectory(target);
+        if (dir is null || dir.Contains(';') || dir.Contains('\n') || dir.Contains('\r')) {
+            error = $"the CLI's folder cannot be added to PATH: {target}";
+            return false;
+        }
+
+        try {
+            var current = store.Read();
+            if (!Contains(current, dir)) store.Replace(Leading(current, dir));
+            return true;
+        } catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException) {
+            error = $"could not update your user PATH: {ex.Message}";
+            return false;
+        }
+    }
+
     /// Takes the CLI's folder back off the user PATH, keeping every other entry byte for byte.
     /// False when it was not there.
     public bool Remove(string target) {

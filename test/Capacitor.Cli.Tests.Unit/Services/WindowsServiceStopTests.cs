@@ -65,9 +65,9 @@ public class WindowsServiceStopTests {
 
     static readonly ServiceSpec Spec = new("laptop", "kcap-daemon.exe", "daemon.log", new Dictionary<string, string>(), []);
 
-    WindowsScheduledTaskServiceManager Manager(FakeHost host) {
+    WindowsScheduledTaskServiceManager Manager(FakeHost host, int daemonPid = DaemonPid) {
         host.TaskXml ??= WindowsTaskUnit.TaskXml(Spec, WindowsTaskUnit.WrapperPath(Config.Root, "laptop"));
-        return new(Config.Root, daemonPid: _ => DaemonPid, schtasks: host.Schtasks,
+        return new(Config.Root, daemonPid: _ => daemonPid, schtasks: host.Schtasks,
             processTable: () => new Dictionary<int, WindowsProcessEntry>(host.Table), killTree: host.Kill);
     }
 
@@ -119,6 +119,49 @@ public class WindowsServiceStopTests {
         await Assert.That(error).IsEqualTo("access is denied");
         await Assert.That(host.Verbs).DoesNotContain("/Delete");
         await Assert.That(File.Exists(wrapper)).IsTrue();
+    }
+
+    /// <summary>/End takes the task's console host with it, so nothing ties the daemon it ran to the task any
+    /// more and the next uninstall could delete the task under a daemon still running: the failed stop keeps
+    /// the daemon's identity, and the retry ends it before the task goes.</summary>
+    [Test]
+    public async Task A_stop_whose_kill_fails_leaves_the_daemon_for_the_next_uninstall_to_end() {
+        using var daemon = DummyProcess.StartSleep(120);
+        var host = new FakeHost { KillError = "access is denied" };
+        host.Table[40]            = new(1, "conhost.exe");
+        host.Table[50]            = new(40, "cmd.exe");
+        host.Table[daemon.Pid]    = new(50, "kcap-daemon.exe");
+        var manager = Manager(host, daemon.Pid);
+        var record  = WindowsScheduledTaskServiceManager.OrphanPath(Config.Root, "laptop");
+
+        await Assert.That(manager.Stop("laptop", out var stopError)).IsFalse();
+        await Assert.That(stopError).IsEqualTo("access is denied");
+        await Assert.That(File.Exists(record)).IsTrue();
+
+        // The /End above took the console host and wrapper, and nothing but the record names the daemon now.
+        host.KillError = null;
+
+        await Assert.That(manager.Uninstall("laptop", out var uninstallError)).IsTrue();
+        await Assert.That(uninstallError).IsNull();
+        await Assert.That(host.Killed).IsEquivalentTo(new[] { daemon.Pid, daemon.Pid });
+        await Assert.That(host.Verbs).Contains("/Delete");
+        await Assert.That(File.Exists(record)).IsFalse();
+    }
+
+    /// <summary>A record whose process is gone, or is no longer the one it named, ends nothing: a pid another
+    /// process picked up must not be killed, and the stale record goes.</summary>
+    [Test]
+    public async Task A_record_of_a_daemon_that_is_gone_kills_nothing_and_is_dropped() {
+        var host = new FakeHost();
+        host.DaemonStartedByHand();
+        var record = WindowsScheduledTaskServiceManager.OrphanPath(Config.Root, "laptop");
+        await File.WriteAllTextAsync(record, "424242\nlx:0:1\n");
+
+        var ok = Manager(host).Uninstall("laptop", out _);
+
+        await Assert.That(ok).IsTrue();
+        await Assert.That(host.Killed).IsEmpty();
+        await Assert.That(File.Exists(record)).IsFalse();
     }
 
     [Test]
