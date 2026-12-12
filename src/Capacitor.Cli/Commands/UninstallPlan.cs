@@ -137,7 +137,7 @@ sealed class UninstallPlan(HarnessRegistry harnesses, UserHome home) {
         if (includes.Count > 0) parts.Add($"its include from {Join(includes)}");
         if (older.Count > 0) parts.Add($"its entry in {Join(older)}");
 
-        return Join(parts);
+        return JoinClauses(parts);
     }
 
     /// <summary>What runs the local server, named by the service that manages it: on Windows that is a Scheduled
@@ -150,6 +150,12 @@ sealed class UninstallPlan(HarnessRegistry harnesses, UserHome home) {
         [.. probes.Where(probe => probe.Found).Select(probe => probe.File)];
 
     static string From(IReadOnlyList<string> files) => $"Remove kcap entries from {Join(files)}";
+
+    /// <summary>Phrases joined as clauses, with a serial comma: without it the last phrase reads as part of the path
+    /// the phrase before it ends with.</summary>
+    static string JoinClauses(IReadOnlyList<string> phrases) =>
+        phrases.Count <= 1 ? string.Concat(phrases)
+        : $"{string.Join(", ", phrases.Take(phrases.Count - 1))}, and {phrases[^1]}";
 
     static string Join(IReadOnlyList<string> files) =>
         files.Count <= 1 ? string.Concat(files) : $"{string.Join(", ", files.Take(files.Count - 1))} and {files[^1]}";
