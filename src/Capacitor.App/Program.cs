@@ -40,7 +40,7 @@ internal static class Program
             // An in-place update replaces the files a first run made: current\kcap.exe and the user PATH entry
             // both name this install, so the launch that finishes an update stands them up again. Both are
             // no-ops when there is nothing to put back, whatever ended the prior process.
-            void StandUpWindowsInstall() {
+            static void StandUpWindowsInstall() {
                 if (!OperatingSystem.IsWindows()) return;
                 InstallPathEntry.Add(AppContext.BaseDirectory);
                 PreviousCliPath.Restore(AppContext.BaseDirectory);
