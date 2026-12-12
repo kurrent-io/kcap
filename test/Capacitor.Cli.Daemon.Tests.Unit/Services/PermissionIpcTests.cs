@@ -105,12 +105,12 @@ public class PermissionIpcTests {
         }
     }
 
-    /// A withdraw is the app reporting the tool already ran (its result is in the transcript), so
-    /// the settlement is withdrawn under the tool_settled source and the hook is answered deny —
-    /// a decision nothing reads any more, never an allow that could apply to a later call. The
-    /// tool's own hook may still report that run, so the broker is left owing that report.
+    /// A withdraw is the app reporting the call's result is in the transcript, which a terminal deny
+    /// writes as well as an allow, so it is withdrawn under its own source rather than as a finished
+    /// call. The hook is answered deny, never an allow that could apply to a later call, and the
+    /// broker is left owing the call's own notice.
     [Test]
-    public async Task Resolve_withdraw_settles_as_withdrawn_by_tool_settled_and_pushes_resolved() {
+    public async Task Resolve_withdraw_settles_as_withdrawn_by_the_transcript_and_pushes_resolved() {
         var broker = new PermissionPromptBroker();
         var settlement = broker.Register(Dto("r1") with { ToolInput = JsonElement.Parse("""{"command":"ls"}""") });
         var (_, reader) = broker.Subscribe();
@@ -125,11 +125,11 @@ public class PermissionIpcTests {
 
         var s = await settlement;
         await Assert.That(s.Outcome).IsEqualTo("withdrawn");
-        await Assert.That(s.Source).IsEqualTo("tool_settled");
+        await Assert.That(s.Source).IsEqualTo("transcript");
         await Assert.That(s.Decision.Behavior).IsEqualTo("deny");
         var resolved = ((PermissionStreamItem.Resolved)await reader.ReadAsync(new CancellationTokenSource(5000).Token)).Dto;
         await Assert.That(resolved.Outcome).IsEqualTo("withdrawn");
-        await Assert.That(resolved.Source).IsEqualTo("tool_settled");
+        await Assert.That(resolved.Source).IsEqualTo("transcript");
         await Assert.That(broker.OwedCountForTesting).IsEqualTo(1);
     }
 

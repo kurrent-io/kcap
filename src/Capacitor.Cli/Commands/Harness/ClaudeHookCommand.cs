@@ -32,7 +32,7 @@ public sealed class ClaudeHookCommand(
         ConfigRoot config, ProfileContext profiles, HookClock clock, UserHome home,
         HarnessRegistry harnesses, HostedAgent hosted, ICapacitorHttpClient http, WatcherManager watchers,
         IProcessStarter starter, GitProviderRouter router, WorkingDirectory workdir, AccountStore accounts,
-        Func<ProcessIncarnation?>? endingProcess = null) {
+        Func<ProcessIncarnation?>? endingProcess = null, SteeringSocketClient? steering = null) {
 
     string Url => profiles.Resolution.ServerUrl!;
 
@@ -502,18 +502,26 @@ public sealed class ClaudeHookCommand(
         // its own expiry. A finished tool names itself, with its name and input as well, since
         // Claude's permission prompt carries no tool id; a finished turn covers a terminal deny,
         // which runs no tool; a finished subagent covers its own prompts, since the parent's turn
-        // ending says nothing about a background subagent's.
+        // ending says nothing about a background subagent's. A turn's end also frees what the
+        // daemon keeps of calls it is still owed, so a steered session sends it too.
         if (command is "post-tool-use" or "post-tool-use-failure" && toolUseId is not null && agentsCall)
-            await DaemonBridgeRelay.NotifyToolSettledAsync(hosted, "claude", sessionId, cwd, toolUseId, subagentId, budget, toolName, toolInput,
-                clock.Time.GetUtcNow().ToUnixTimeMilliseconds());
+            await NotifySettledAsync(toolUseId, subagentId, toolName, toolInput);
 
         if (command == "stop" && agentId is null)
-            await DaemonBridgeRelay.NotifyToolSettledAsync(hosted, "claude", sessionId, cwd, toolUseId: null, subagentId: null, budget,
-                sentAtMs: clock.Time.GetUtcNow().ToUnixTimeMilliseconds());
+            await NotifySettledAsync(callId: null, subagent: null);
 
         if (command == "subagent-stop" && subagentId is not null)
-            await DaemonBridgeRelay.NotifyToolSettledAsync(hosted, "claude", sessionId, cwd, toolUseId: null, subagentId: subagentId, budget,
-                sentAtMs: clock.Time.GetUtcNow().ToUnixTimeMilliseconds());
+            await NotifySettledAsync(callId: null, subagentId);
+
+        Task NotifySettledAsync(string? callId, string? subagent, string? name = null, JsonNode? input = null) {
+            // Claude runs PostToolUse in the background, so the next call's prompt can be raised before this one sends.
+            var sentAt = clock.StartedAt.ToUnixTimeMilliseconds();
+
+            return hosted.IsHosted
+                ? DaemonBridgeRelay.NotifyToolSettledAsync(hosted, "claude", sessionId, cwd, callId, subagent, budget, name, input, sentAt)
+                : steering?.NotifySettledAsync(DaemonBridgeRelay.ToolSettledBody(sessionId, cwd, callId, subagent, name, input, sentAt), budget)
+                  ?? Task.CompletedTask;
+        }
 
         // A subagent's hook (agent_id set) runs with the parent's environment but is not the
         // parent's turn: it reports the subagent alive or gone and never touches the parent's
@@ -878,7 +886,7 @@ public sealed class ClaudeHookCommand(
             var selfHeal    = !excludedRun && !await IsSessionExcludedAsync(permProfile, body, budget);
 
             // Read after the watcher self-heal inside Handle, which spends from the same budget.
-            return await new PermissionRequestCommand(config, profiles, hosted, http, watchers, clock.Time)
+            return await new PermissionRequestCommand(config, profiles, hosted, http, watchers, clock.Time, steering)
                 .Handle(body, selfHeal, stdout, () => JudgeShare(budget));
         }
 

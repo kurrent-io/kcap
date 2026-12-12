@@ -70,6 +70,15 @@ public abstract class PendingCardViewModel : ReactiveObject, IDisposable {
         }
     } = true;
 
+    /// A steered session shows the same prompt itself, and whichever answers first decides it.
+    public bool AlsoAtTerminal {
+        get;
+        private set {
+            if (IsDisposed) return;
+            this.RaiseAndSetIfChanged(ref field, value);
+        }
+    }
+
     /// Every answering command's canExecute: not in flight, and the viewer may answer.
     protected IObservable<bool> Ready { get; }
 
@@ -84,7 +93,8 @@ public abstract class PendingCardViewModel : ReactiveObject, IDisposable {
                 if (IsDisposed) return;
                 CanAnswer = viewer.CanAnswer(entry);
                 WaitingOn = viewer.WaitingOn(entry);
-                OffersAnswers = !viewer.AtTerminal;
+                OffersAnswers = !viewer.WaitsAtTerminal(entry);
+                AlsoAtTerminal = viewer.AtTerminal && OffersAnswers;
                 _answerable.OnNext(CanAnswer);
             }));
         Disposables.Add(_answerable);

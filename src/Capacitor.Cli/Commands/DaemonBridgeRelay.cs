@@ -63,7 +63,12 @@ internal static class DaemonBridgeRelay {
     /// </summary>
     public static Task NotifyToolSettledAsync(
             HostedAgent hosted, string vendor, string? sessionId, string? cwd, string? toolUseId, string? subagentId, HookBudget budget,
-            string? toolName = null, JsonNode? toolInput = null, long? sentAtMs = null) {
+            string? toolName = null, JsonNode? toolInput = null, long? sentAtMs = null) =>
+        PostAsync(hosted, vendor, "tool-settled", ToolSettledBody(sessionId, cwd, toolUseId, subagentId, toolName, toolInput, sentAtMs), budget);
+
+    /// <summary>The tool-settled notice, which the steering socket's <c>/settled</c> takes as well.</summary>
+    internal static JsonObject ToolSettledBody(
+            string? sessionId, string? cwd, string? toolUseId, string? subagentId, string? toolName, JsonNode? toolInput, long? sentAtMs) {
         var payload = new JsonObject { ["session_id"] = sessionId, ["cwd"] = cwd };
         if (toolUseId is not null) payload["tool_use_id"] = toolUseId;
         if (subagentId is not null) payload["subagent_id"] = subagentId;
@@ -77,7 +82,7 @@ internal static class DaemonBridgeRelay {
         }
         if (sentAtMs is { } sent) payload["sent_at"] = sent;
 
-        return PostAsync(hosted, vendor, "tool-settled", payload, budget);
+        return payload;
     }
 
     static async Task PostAsync(HostedAgent hosted, string vendor, string route, JsonObject payload, HookBudget budget) {

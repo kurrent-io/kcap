@@ -1250,6 +1250,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(PermissionDecision))]
 [JsonSerializable(typeof(RespondToPermissionRequest))]
 [JsonSerializable(typeof(HostedPermissionRequest))]
+[JsonSerializable(typeof(PermissionAnsweredAtTerminalRequest))]
 [JsonSerializable(typeof(PermissionResolution))]
 [JsonSerializable(typeof(EndAgentSessionResult))]
 [JsonSerializable(typeof(MachineIdFile))]
@@ -2517,7 +2518,9 @@ public readonly record struct AgentRegistered(
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProcessKey      = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReplacesAgentId = null,
         // The kcap session id of the session the agent launched in, when the daemon knows it.
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? KcapSessionId   = null
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? KcapSessionId   = null,
+        // What an attached agent's mod does besides taking text, from AttachedAgentControls.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Controls = null
     );
 
 public readonly record struct AgentStatusChanged(

@@ -1141,13 +1141,15 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     /// <summary>Registers an attached agent and returns the server's answer. Only <c>AgentRegisteredAcked</c> says
     /// whether the server took it, so a server without that method reads as one that takes no attached agents. A
     /// failed call throws.</summary>
+    /// <param name="interrupts">Whether the agent's mod stops the turn when kcap interrupts it.</param>
     public virtual async Task<AgentRegisteredResponse> AttachedAgentRegisteredAsync(
-            string agentId, string sessionId, string processKey, string? replacesAgentId) {
+            string agentId, string sessionId, string processKey, string? replacesAgentId, bool interrupts = false) {
         var activeCount  = GetActiveCount?.Invoke();
         var registration = new AgentRegistered(
             agentId, null, null, null, null, RuntimeTransport: ModTransport,
             ActiveCount: activeCount?.Count, ActiveCountVersion: activeCount?.Version, Vendor: "claude",
-            SessionId: sessionId, ProcessKey: processKey, ReplacesAgentId: replacesAgentId);
+            SessionId: sessionId, ProcessKey: processKey, ReplacesAgentId: replacesAgentId,
+            Controls: interrupts ? [AttachedAgentControls.Interrupt] : null);
 
         try {
             return await InvokeAgentRegisteredAckedRawAsync(registration)
@@ -1617,6 +1619,28 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
             return ClassifyRespondFailure(ex);
         }
     }
+
+    public enum TerminalAnswerOutcome { Settled, NotSettled, Unsupported, Failed }
+
+    /// <summary>Tells the server the agent's terminal answered <paramref name="serverRequestId"/> with
+    /// <paramref name="behavior"/>, settling it as the call's transcript result would. A server without the method
+    /// settles it from the transcript alone. Never throws.</summary>
+    public virtual async Task<TerminalAnswerOutcome> PermissionAnsweredAtTerminalAsync(string sessionId, string serverRequestId, string behavior) {
+        try {
+            return await _hub.InvokeAsync<bool>(PermissionAnsweredAtTerminalMethod,
+                    new PermissionAnsweredAtTerminalRequest(sessionId, serverRequestId, behavior), _ct)
+                ? TerminalAnswerOutcome.Settled
+                : TerminalAnswerOutcome.NotSettled;
+        } catch (Exception ex) when (IsUnknownHubMethod(ex, PermissionAnsweredAtTerminalMethod)) {
+            return TerminalAnswerOutcome.Unsupported;
+        } catch (Exception ex) {
+            _logger.LogDebug(ex, "Terminal answer to permission request {RequestId} not reported", serverRequestId);
+
+            return TerminalAnswerOutcome.Failed;
+        }
+    }
+
+    const string PermissionAnsweredAtTerminalMethod = "PermissionAnsweredAtTerminal";
 
     internal static RespondOutcome ClassifyRespondFailure(Exception ex) =>
         ex is Microsoft.AspNetCore.SignalR.HubException he && he.Message.Contains("no longer pending", StringComparison.Ordinal)

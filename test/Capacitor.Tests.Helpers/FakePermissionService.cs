@@ -17,10 +17,10 @@ public static class PermissionEntries {
     public static PendingPermissionRequest Entry(
             string requestId = "r1", string agentId = "a1", string vendor = "claude", string toolName = "Bash",
             string? toolInputJson = """{"command":"ls"}""", bool omitted = false, string requestedAt = "2026-08-28T10:00:00.0000000+00:00",
-            string? toolUseId = null, string? serverRequestId = null) {
+            string? toolUseId = null, string? serverRequestId = null, string sessionId = "s1") {
         System.Text.Json.JsonElement? input = null;
         if (toolInputJson is not null) { using var d = System.Text.Json.JsonDocument.Parse(toolInputJson); input = d.RootElement.Clone(); }
-        return new PendingPermissionRequest(new PermissionPendingDto(requestId, agentId, "s1", vendor, toolName, input, null, omitted, false, requestedAt, toolUseId, serverRequestId));
+        return new PendingPermissionRequest(new PermissionPendingDto(requestId, agentId, sessionId, vendor, toolName, input, null, omitted, false, requestedAt, toolUseId, serverRequestId));
     }
 
     public static PendingPermissionRequest Question(
@@ -34,6 +34,12 @@ public static class PermissionEntries {
             IReadOnlyList<AcpInteractionOption>? options = null, DateTimeOffset? requestedAt = null) =>
         PendingPermissionRequest.FromServer(new ServerPermissionRequest(sessionId, requestId, toolName, null, options), vendor,
             requestedAt ?? new DateTimeOffset(2026, 8, 28, 10, 0, 0, TimeSpan.Zero));
+
+    /// A Claude permission read back from the session's events, as the server recorded it.
+    public static PendingPermissionRequest Recorded(string requestId = "srv-r1", string sessionId = "s1", bool answerable = false) =>
+        PendingPermissionRequest.FromReconciled(sessionId, new PendingInterrupt(
+            requestId, PendingInterruptKind.ClaudePermission, "Bash", null, "", [], false, null, null,
+            new DateTimeOffset(2026, 8, 28, 10, 0, 0, TimeSpan.Zero), answerable))!;
 
     public static PendingPermissionRequest ServerQuestion(
             string requestId = "srv-q1", string sessionId = "s1",

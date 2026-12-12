@@ -30,7 +30,7 @@ public sealed class PendingCardsViewModel : ReactiveObject, IDisposable {
     /// </param>
     /// <param name="localDaemonOnAppServer">
     /// IAgentDirectory's verdict, which must replay on subscribe. Null is a caller with no
-    /// directory, and admits server items unscoped.
+    /// directory: a local workspace admits server items unscoped, and a remote one no local item.
     /// </param>
     public PendingCardsViewModel(
             string agentId, AgentOrigin origin, IObservable<string?> sessionId,
@@ -44,19 +44,23 @@ public sealed class PendingCardsViewModel : ReactiveObject, IDisposable {
         var scoped = origin == AgentOrigin.Remote
             ? Observable.Return(true)
             : localDaemonOnAppServer ?? Observable.Return(true);
+        var localOnAppServer = localDaemonOnAppServer ?? Observable.Return(false);
 
         // Lane and identity, never the agent id alone: an unproven local/remote pair shares one id
         // while carrying two different agents, so the id alone would render the other lane's card
         // under this header, and answering it would act on a process the user never opened. A
         // server item belongs to whichever workspace holds its session — an ACP question for a
-        // local agent included.
+        // local agent included. A steered session opens as a server row while this machine's daemon
+        // holds its prompts, and the daemon's copy hides the server's: on the same server, the same
+        // agent in the same session is that row's.
         // Marshalled like the cache below, because a predicate change moves cards too: the scope
         // flag is published from the directory's own recompute and the session id from the daemon
         // client's pump, and Filter emits the resulting add or remove on whichever thread delivered
         // the predicate — straight into the bound collection and into Requests' subscribers.
-        var admits = sessionId.CombineLatest(scoped, (sid, onAppServer) =>
+        var admits = sessionId.CombineLatest(scoped, localOnAppServer, (sid, onAppServer, localHere) =>
             (Func<PendingPermissionRequest, bool>)(p => p.Lane switch {
-                PermissionLane.Local => origin == AgentOrigin.Local && p.AgentId == agentId,
+                PermissionLane.Local => p.AgentId == agentId
+                    && (origin == AgentOrigin.Local || localHere && sid is { Length: > 0 } && p.SessionId == sid),
                 _ => onAppServer && sid is { Length: > 0 } && p.SessionId == sid,
             }))
             .ObserveOn(RxSchedulers.MainThreadScheduler);
@@ -67,15 +71,11 @@ public sealed class PendingCardsViewModel : ReactiveObject, IDisposable {
             .ObserveOn(RxSchedulers.MainThreadScheduler)
             .Filter(admits);
 
-        // The viewer's rights bind only a server item: the local lane is this machine's own daemon.
         var cards = Requests
-            .Transform(p => {
-                var rights = p.Lane == PermissionLane.Server ? access : null;
-                return p switch {
-                    { Questions: not null } => (PendingCardViewModel)new QuestionCardViewModel(p, permissions, rights),
-                    { AcpQuestion: not null } => new AcpQuestionCardViewModel(p, permissions, rights),
-                    _ => new PermissionCardViewModel(p, permissions, root, rights),
-                };
+            .Transform(p => p switch {
+                { Questions: not null } => (PendingCardViewModel)new QuestionCardViewModel(p, permissions, access),
+                { AcpQuestion: not null } => new AcpQuestionCardViewModel(p, permissions, access),
+                _ => new PermissionCardViewModel(p, permissions, root, access),
             })
             .DisposeMany()
             .SortAndBind(out var pendingCards, Comparer<PendingCardViewModel>.Create((a, b) => {

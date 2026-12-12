@@ -27,7 +27,7 @@ public sealed record AgentViewerAccess(
             HasRights: true);
     }
 
-    /// A session the daemon steers: only the session itself can answer its prompts, whoever the viewer is.
+    /// A session the daemon steers: the session itself shows every prompt too.
     public bool AtTerminal { get; init; }
 
     /// The viewer's messages wait for the owner, and they may neither press keys, stop nor resize the agent.
@@ -47,12 +47,20 @@ public sealed record AgentViewerAccess(
         _ => "Your messages wait for the owner's approval",
     };
 
-    /// A question needs Answer questions; a permission needs Approve tool use.
-    public bool CanAnswer(PendingPermissionRequest request) => !AtTerminal && (request.IsQuestion ? AnswerQuestions : ApproveToolUse);
+    /// Only the steered session itself can answer the prompt: a question, or a permission no hook waits on kcap to
+    /// answer. The server takes an answer to no other prompt of such a session.
+    public bool WaitsAtTerminal(PendingPermissionRequest request) =>
+        AtTerminal && (request.IsQuestion || !request.Answerable);
+
+    /// A question needs Answer questions; a permission needs Approve tool use, and on a steered session the server takes
+    /// it from the owner alone. The rights are the server's, and bind nothing this machine's own daemon holds.
+    public bool CanAnswer(PendingPermissionRequest request) => !WaitsAtTerminal(request)
+        && (request.Lane == PermissionLane.Local
+            || (request.IsQuestion ? AnswerQuestions : ApproveToolUse && (!AtTerminal || IsOwner || !HasRights)));
 
     /// Who a prompt the viewer cannot answer waits on; null when they can answer it.
     public string? WaitingOn(PendingPermissionRequest request) =>
-        AtTerminal ? request.IsQuestion ? ViewModels.AttachedAgentCopy.WaitingForAnswer : ViewModels.AttachedAgentCopy.WaitingForApproval
+        WaitsAtTerminal(request) ? request.IsQuestion ? ViewModels.AttachedAgentCopy.WaitingForAnswer : ViewModels.AttachedAgentCopy.WaitingForApproval
         : CanAnswer(request) ? null
         : request.IsQuestion ? "Waiting for the owner to answer"
         : "Waiting for the owner to decide";

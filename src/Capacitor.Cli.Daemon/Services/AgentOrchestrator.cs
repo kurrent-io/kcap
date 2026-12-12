@@ -1353,11 +1353,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// The bridge's attributed notice that a prompt was answered where the daemon cannot see:
     /// the vendor's own terminal. Keyed on the broker alone, so a request outliving its agent's
     /// table entry is still retired.
-    void HandleToolSettled(string agentId, ToolSettledNotice notice) {
-        if (notice.ToolUseId is { } toolUseId)
-            _permissionBroker.TryWithdrawTool(agentId, notice.SessionId, toolUseId, notice.SubagentId, notice.ToolName, notice.ToolInput, notice.SentAt);
-        else _permissionBroker.WithdrawTurn(agentId, notice.SessionId, notice.SubagentId, notice.SentAt);
-    }
+    void HandleToolSettled(string agentId, ToolSettledNotice notice) => _permissionBroker.WithdrawSettled(agentId, notice);
 
     /// The bridge's subagent report for a hosted Claude session: applied to the attributed agent's
     /// clock, then the shared expiry timer is rescheduled, announcing when the clock said the
@@ -5742,6 +5738,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 : StringComparison.Ordinal);
 
     async Task HandleSendSpecialKey(string agentId, string key) {
+        if (_attachments?.TakeKey(agentId, key) == true) return;
+
         if (!_agents.TryGetValue(agentId, out var agent)) {
             LogSendSpecialKeyUnknownAgent(agentId, key, _agents.Count);
             return;

@@ -24,7 +24,8 @@ internal sealed partial class SteeringEndpoint(
 
     public int MaxHeaderBytes { get; init; } = 8 * 1024;
 
-    public int MaxBodyBytes { get; init; } = 64 * 1024;
+    /// <summary>Room for a permission request, the largest thing sent here.</summary>
+    public int MaxBodyBytes { get; init; } = LocalPermissionBridge.MaxPermissionRequestBodyBytes;
 
     /// <summary>From accept to the last byte of the request, and again for writing the answer.</summary>
     public TimeSpan RequestDeadline { get; init; } = TimeSpan.FromSeconds(10);
@@ -218,13 +219,36 @@ internal sealed partial class SteeringEndpoint(
         if (!postRoutes.TryGetValue(request.Path, out var route)) return SteeringHttpResponse.Error(404, "not_found");
         if (request.Method != "POST") return SteeringHttpResponse.Error(405, "method_not_allowed");
 
+        using var closed   = new CancellationTokenSource();
+        using var watching = new CancellationTokenSource();
+        var watcher = WatchCloseAsync(stream, closed, watching.Token);
+
         try {
-            return await route(request, ct);
+            return await route(request with { Closed = closed.Token }, ct);
         } catch (Exception ex) when (!ct.IsCancellationRequested) {
             LogRouteFaulted(request.Path, ex);
 
             return SteeringHttpResponse.Error(500, "internal_error");
+        } finally {
+            // Stopped before the answer is written, which needs the stream to itself.
+            await watching.CancelAsync();
+            await watcher;
         }
+    }
+
+    /// <summary>Reads past the request until the client closes: a client sends nothing more while it waits.</summary>
+    static async Task WatchCloseAsync(Stream stream, CancellationTokenSource closed, CancellationToken stop) {
+        var one = new byte[1];
+
+        try {
+            while (await stream.ReadAsync(one, stop) > 0) { }
+        } catch (OperationCanceledException) when (stop.IsCancellationRequested) {
+            return;
+        } catch (Exception) {
+            // A connection that can't be read can't be answered either.
+        }
+
+        await closed.CancelAsync();
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Steering socket listening at {Path}")]

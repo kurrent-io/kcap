@@ -449,6 +449,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
                 canCopySession: () => CanCopyTranscript(key)),
             // A session-only chat has no agent here to answer for it: no session, no cards, no send.
             opener, time, permissions, runs, missingNote: MissingNote, sessionId: IsSessionOnly ? Observable.Return<string?>(null) : _sessionIds,
+            localDaemonOnAppServer: directory.LocalDaemonOnAppServer,
             serverQueue: Observable.Switch(_sessionIds
                 .Select(sid => sid is null
                     ? Observable.Empty<IReadOnlyList<QueuedInputItem>>()

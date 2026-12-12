@@ -330,6 +330,13 @@ Steering:
   new conversation and drops the waiting message, so send it again
   afterwards.
 
+  A steered session's permission prompts can also be answered from the web,
+  mobile or desktop app while the terminal shows them, and the first answer
+  decides. Questions are answered at the terminal only. Interrupt in the web
+  or desktop app stops the session's running turn. Both need a kcap server
+  that supports them; against an older one, a prompt waits at the terminal
+  and Interrupt stays off.
+
   Steering needs a kcap server that takes steered sessions. The daemon asks
   its server once per connection, before it registers any; against one that
   doesn't, it steers nothing, and the plugin asks again every ten seconds, so

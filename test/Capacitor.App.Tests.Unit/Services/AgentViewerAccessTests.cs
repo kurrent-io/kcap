@@ -56,4 +56,19 @@ public class AgentViewerAccessTests {
         await Assert.That(access.WaitingOn(question)).IsEqualTo(answersQuestion ? null : "Waiting for the owner to answer");
         await Assert.That(access.WaitingOn(permission)).IsEqualTo(approvesTool ? null : "Waiting for the owner to decide");
     }
+
+    /// The server takes a steered session's permission from the agent's owner alone, whatever rights it grants. With no
+    /// rights sent, the viewer is the owner.
+    [Test]
+    [Arguments(false, true, false)]
+    [Arguments(true, true, true)]
+    [Arguments(false, false, true)]
+    public async Task A_steered_sessions_permission_is_the_owners(bool owner, bool hasRights, bool answers) {
+        var granted = AgentViewerAccess.From(new AgentViewerRightsDto { IsOwner = owner, Reaches = true, ApproveToolUse = true });
+        var access = (hasRights ? granted : AgentViewerAccess.Unrestricted) with { AtTerminal = true };
+        var permission = PermissionEntries.ServerEntry();
+        await Assert.That(access.CanAnswer(permission)).IsEqualTo(answers);
+        await Assert.That(access.WaitingOn(permission)).IsEqualTo(answers ? null : "Waiting for the owner to decide");
+        await Assert.That((access with { AtTerminal = false }).CanAnswer(permission)).IsTrue();
+    }
 }
