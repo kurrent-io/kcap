@@ -193,6 +193,13 @@ internal record AgentInstance(
     /// The select dialog on this agent's screen, or null. Written only from the PTY read loop.
     public TerminalDialogDto? TerminalDialog { get; set; }
 
+    /// True while Claude's sign-in has lapsed on screen and the success screen is not yet acknowledged.
+    /// Written only from the PTY read loop.
+    public bool SignInRequired { get; set; }
+    /// The sign-in watch the user's request from the chat goes to. Null for a non-Claude agent and for a review flow,
+    /// whose Claude is driven only through its flow protocol.
+    public ClaudeSignInWatch? SignIn { get; set; }
+
     /// The last dialog report sent to the server, which the next one waits behind; guarded by
     /// <see cref="TerminalDialogReportGate"/>.
     public Task TerminalDialogReport { get; set; } = Task.CompletedTask;
@@ -4109,6 +4116,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     static readonly TimeSpan GitGuardTimeout = TimeSpan.FromSeconds(10);
 
+    // Writes tried for one sign-in key before the watch waits for the next screen; bounded so a dead PTY cannot retry forever.
+    const int SignInKeyAttempts = 3;
+
     /// <summary>
     /// Reads <c>git remote get-url origin</c> at <paramref name="repoPath"/>
     /// and normalises it to <c>host/owner/repo</c> form (or null if missing
@@ -4171,6 +4181,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         var screen = agent is { Vendor: "claude", Runtime.EmitsTerminalOutput: true }
             ? new ClaudeScreenWatcher(agent.CurrentCols, agent.CurrentRows)
             : null;
+        agent.SignIn = agent.Kind == LaunchKind.ReviewFlow ? null : screen?.SignIn;
 
         try {
             await foreach (var data in agent.Runtime.ReadOutputAsync(agent.ReadCts.Token)) {
@@ -4239,10 +4250,15 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// and must not wait, and only a real change pulses status.</summary>
     void NoteScreen(AgentInstance agent, ClaudeScreenWatcher screen, byte[] data) {
         screen.Resize(agent.CurrentCols, agent.CurrentRows);
-        var (usageLimit, dialog, promptShown) = screen.Observe(data);
+        var (usageLimit, dialog, promptShown, watchedSignIn, signInKeys) = screen.Observe(data);
         agent.Runtime.NoteTerminalDialog(dialog is not null);
         agent.Runtime.NotePromptShown(promptShown);
-        if (Equals(agent.UsageLimit, usageLimit) && Equals(agent.TerminalDialog, dialog)) return;
+        // A review flow never consents, so its watch hands out no keys.
+        var signedOut = agent.Kind != LaunchKind.ReviewFlow && watchedSignIn;
+        if (signInKeys is not null) _ = SendSignInKeysAsync(agent, screen.SignIn, signInKeys);
+        var signInChanged = agent.SignInRequired != signedOut;
+        agent.SignInRequired = signedOut;
+        if (Equals(agent.UsageLimit, usageLimit) && Equals(agent.TerminalDialog, dialog) && !signInChanged) return;
         var limitReached = agent.UsageLimit is null && usageLimit is not null;
         var dialogChanged = !Equals(agent.TerminalDialog, dialog);
         agent.UsageLimit     = usageLimit;
@@ -4254,6 +4270,39 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 LimitReachedReported: false, LimitStateKnown: false));
         _statusNotifier.Pulse();
         if (dialogChanged && !agent.IsServerSilent) _ = ReportTerminalDialogAsync(agent, dialog);
+    }
+
+    /// <summary>Answers the user's sign-in choice from the chat. The watch types only what the agent's screen asks for,
+    /// and the reply says whether anything reached it.</summary>
+    internal async Task<string> ConfirmSignInAsync(string agentId) {
+        if (!_agents.TryGetValue(agentId, out var agent)) return SignInIpc.Unknown;
+        if (agent.SignIn is not { } watch || watch.Confirm() is not { } keys) return SignInIpc.NotWaiting;
+        return await SendSignInKeysAsync(agent, watch, keys) ? SignInIpc.Sent : SignInIpc.NotWaiting;
+    }
+
+    /// <summary>Writes the sign-in watch's keys off the PTY read loop, only while the screen they answer is still up.
+    /// A refused write is retried while that screen stays up, because a success screen that does not redraw
+    /// produces no further observation to send the Enter again. Returns whether the keys reached the agent.</summary>
+    async Task<bool> SendSignInKeysAsync(AgentInstance agent, ClaudeSignInWatch watch, byte[] keys) {
+        for (var attempt = 0; attempt < SignInKeyAttempts && SignInKeysWanted(agent, watch, keys); attempt++)
+            if (await TryWriteSignInKeysAsync(agent, watch, keys)) return true;
+        return false;
+    }
+
+    static bool SignInKeysWanted(AgentInstance agent, ClaudeSignInWatch watch, byte[] keys) =>
+        !IsClosingToInput(agent) && watch.Accepts(keys);
+
+    /// The key is claimed under the input lane, so two senders of one key cannot both write it; only a claimed write
+    /// that failed is refused back to the watch.
+    async Task<bool> TryWriteSignInKeysAsync(AgentInstance agent, ClaudeSignInWatch watch, byte[] keys) {
+        try {
+            return await agent.Runtime.SendRawInputIfAsync(keys, () => !IsClosingToInput(agent) && watch.Claim(keys));
+        } catch (OperationCanceledException) {
+        } catch (Exception ex) {
+            LogSignInKeysFailed(ex, agent.Id);
+        }
+        watch.Refused(keys);
+        return false;
     }
 
     /// <summary>Sends one agent's dialog reports one at a time, in call order: the server keeps whichever lands
@@ -7692,6 +7741,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Error reading output for agent {AgentId}")]
     partial void LogOutputReadError(Exception ex, string agentId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not write the sign-in keys to agent {AgentId}")]
+    partial void LogSignInKeysFailed(Exception ex, string agentId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Stopping the terminal mirror for agent {AgentId} failed")]
     partial void LogCloudSinkStopFailed(Exception ex, string agentId);

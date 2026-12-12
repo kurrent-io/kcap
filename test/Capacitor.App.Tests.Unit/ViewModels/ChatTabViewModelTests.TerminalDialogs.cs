@@ -675,6 +675,204 @@ public partial class ChatTabViewModelTests {
             Writes.Add(System.Text.Encoding.ASCII.GetString(keys));
             return true;
         }
+        public int SignInRequests { get; private set; }
+        public bool ConfirmSignIn { get; set; } = true;
+        public Task? SignInGate { get; set; }
+        public override async Task<bool> ConfirmSignInAsync(CancellationToken ct) {
+            SignInRequests++;
+            if (SignInGate is { } gate) await gate;
+            return ConfirmSignIn;
+        }
+        public Task? SendGate { get; set; }
+        public override async Task<ChatSendOutcome> SendAsync(string text, IReadOnlyList<string> attachmentIds, CancellationToken ct) {
+            if (SendGate is { } gate) await gate;
+            return ChatSendOutcome.Accepted;
+        }
+    }
+
+    /// Pins the restore after a lapse: the send the transcript never echoed is what the lapse stopped, so it goes back
+    /// to a blank composer, and the card's one choice asks the daemon to sign in.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_lapse_puts_the_unechoed_send_back_and_the_card_asks_for_the_sign_in() {
+        await RunOnUiAsync(async () => {
+            var input = new KeyRecordingInput();
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            try {
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running" });
+                h.Chat.ComposerText = "fix the build";
+                await h.Chat.SendCommand.Execute().ToTask();
+                await Assert.That(h.Chat.ComposerText).IsEqualTo("");
+                await Assert.That(h.Chat.QueuedMessages).HasSingleItem();
+
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running", SignInRequired = true });
+
+                await Assert.That(h.Chat.ComposerText).IsEqualTo("fix the build");
+                await Assert.That(h.Chat.QueuedMessages).IsEmpty();
+                await Assert.That(h.Chat.TerminalMenuSummary).Contains("back in the composer");
+                await Assert.That(h.Chat.TerminalMenuChoices.Select(c => c.Label).ToArray())
+                    .IsEquivalentTo(new[] { "Sign in to Claude" }, CollectionOrdering.Matching);
+
+                await h.Chat.TerminalMenuChoices[0].Choose.Execute().ToTask();
+                await Assert.That(input.SignInRequests).IsEqualTo(1);
+                await Assert.That(input.Keys).IsEmpty();
+                await Assert.That(await h.Chat.TerminalMenuChoices[0].Choose.CanExecute.FirstAsync()).IsFalse();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// Pins that a draft typed before the lapse is kept, and the card does not claim a restore.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_lapse_keeps_a_draft_in_the_composer() {
+        await RunOnUiAsync(async () => {
+            var h = new Harness(TranscriptChat.For("claude"), input: new KeyRecordingInput());
+            try {
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running" });
+                h.Chat.ComposerText = "fix the build";
+                await h.Chat.SendCommand.Execute().ToTask();
+                h.Chat.ComposerText = "next idea";
+
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running", SignInRequired = true });
+
+                await Assert.That(h.Chat.ComposerText).IsEqualTo("next idea");
+                await Assert.That(h.Chat.TerminalMenuSummary).DoesNotContain("back in the composer");
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// Pins that a file staged before the lapse counts as a draft: the send stays queued with its own files.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_lapse_keeps_a_staged_file_and_the_send_queued() {
+        await RunOnUiAsync(async () => {
+            var h = new Harness(TranscriptChat.For("claude"), input: new KeyRecordingInput());
+            try {
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running" });
+                h.Chat.ComposerText = "fix the build";
+                await h.Chat.SendCommand.Execute().ToTask();
+                h.Chat.Tray.AddAll([new StagedAttachment("note.txt", "text/plain", "hi"u8.ToArray())]);
+
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running", SignInRequired = true });
+
+                await Assert.That(h.Chat.ComposerText).IsEqualTo("");
+                await Assert.That(h.Chat.QueuedMessages).HasSingleItem();
+                await Assert.That(h.Chat.TerminalMenuSummary).DoesNotContain("back in the composer");
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// Pins that restoring a resent row does not also queue the attempt it replaced: the composer holds that text.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_lapse_restoring_a_resend_does_not_queue_the_attempt_it_replaced() {
+        await RunOnUiAsync(async () => {
+            var h = new Harness(TranscriptChat.For("claude"), input: new KeyRecordingInput());
+            try {
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running" });
+                h.Chat.ComposerText = "fix the build";
+                await h.Chat.SendCommand.Execute().ToTask();
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running", AwaitingInput = true });
+                await h.Chat.SendQueuedCommand.Execute(h.Chat.QueuedMessages.Single()).ToTask();
+
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running", SignInRequired = true });
+
+                await Assert.That(h.Chat.ComposerText).IsEqualTo("fix the build");
+                await Assert.That(h.Chat.QueuedMessages).IsEmpty();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// Pins that a lapse arriving while the send is in flight still restores it: the composer holds the sent text
+    /// until the send settles, so it must not read as the user's draft.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_lapse_during_the_send_restores_it_once_the_send_settles() {
+        await RunOnUiAsync(async () => {
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var input = new KeyRecordingInput { SendGate = release.Task };
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            try {
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running" });
+                h.Chat.ComposerText = "fix the build";
+                var sending = h.Chat.SendCommand.Execute().ToTask();
+
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running", SignInRequired = true });
+                release.SetResult();
+                await sending;
+
+                await Assert.That(h.Chat.ComposerText).IsEqualTo("fix the build");
+                await Assert.That(h.Chat.TerminalMenuSummary).Contains("back in the composer");
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// Pins that a dialog left on screen once the sign-in card clears offers its choices, though the card's click
+    /// closed the menu while the card stood in for it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_dialog_left_after_the_sign_in_card_offers_its_choices() {
+        await RunOnUiAsync(async () => {
+            var input = new KeyRecordingInput();
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            var dialog = new TerminalDialogDto("Select login method:", "", ["Console account", "3rd-party platform"], selected: 0, screen: "");
+            try {
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running", SignInRequired = true, TerminalDialog = dialog });
+                await h.Chat.TerminalMenuChoices[0].Choose.Execute().ToTask();
+
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running", TerminalDialog = dialog });
+
+                await Assert.That(await h.Chat.TerminalMenuChoices[0].Choose.CanExecute.FirstAsync()).IsTrue();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// Pins that a sign-in request failing after the card cleared puts no error on the dialog the card stood in for.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_late_sign_in_failure_leaves_the_dialog_under_the_card_alone() {
+        await RunOnUiAsync(async () => {
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var input = new KeyRecordingInput { ConfirmSignIn = false, SignInGate = release.Task };
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            var dialog = new TerminalDialogDto("Select login method:", "", ["Console account", "3rd-party platform"], selected: 0, screen: "");
+            try {
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running", SignInRequired = true, TerminalDialog = dialog });
+                var signingIn = h.Chat.TerminalMenuChoices[0].Choose.Execute().ToTask();
+
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running", TerminalDialog = dialog });
+                release.SetResult();
+                await signingIn;
+
+                await Assert.That(h.Chat.TerminalMenuError).IsEqualTo("");
+                await Assert.That(await h.Chat.TerminalMenuChoices[0].Choose.CanExecute.FirstAsync()).IsTrue();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// Pins that a sign-in request failing after another menu replaced the card leaves the answered menu closed.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_late_sign_in_failure_does_not_reopen_the_menu_that_replaced_the_card() {
+        await RunOnUiAsync(async () => {
+            var input = new KeyRecordingInput { ConfirmSignIn = false };
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            input.SignInGate = release.Task;
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            var dialog = new TerminalDialogDto("Trust this folder?", "", ["Yes", "No"], selected: 0, screen: "");
+            try {
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running", SignInRequired = true });
+                var signingIn = h.Chat.TerminalMenuChoices[0].Choose.Execute().ToTask();
+
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running", TerminalDialog = dialog });
+                await h.Chat.TerminalMenuChoices[0].Choose.Execute().ToTask();
+                release.SetResult();
+                await signingIn;
+
+                await Assert.That(h.Chat.TerminalMenuError).IsEqualTo("");
+                await Assert.That(await h.Chat.TerminalMenuChoices[1].Choose.CanExecute.FirstAsync()).IsFalse();
+            } finally { await h.TeardownAsync(); }
+        });
     }
 
     /// Pins the remote card: the server relays the dialog a hosted agent shows, and a channel that

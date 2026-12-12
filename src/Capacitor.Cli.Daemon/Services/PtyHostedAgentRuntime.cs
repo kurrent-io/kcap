@@ -768,20 +768,37 @@ internal sealed partial class PtyHostedAgentRuntime(
 
     bool MayRestorePrompt(ReadOnlySpan<byte> key, bool answersDialog) => vendor == "claude" && !answersDialog && key is [0x1b];
 
+    public async Task<bool> SendRawInputIfAsync(byte[] data, Func<bool> stillWanted) {
+        await _lane.WaitAsync();
+
+        try {
+            if (Ending || !stillWanted()) return false;
+            await WriteRawInputAsync(data);
+            return true;
+        } finally {
+            _lane.Release();
+        }
+    }
+
     public async Task SendRawInputAsync(byte[] data) {
         await _lane.WaitAsync();
 
         try {
-            if (data.Length > 0 && !TerminalReply.IsOnlyReplies(data)) {
-                Interlocked.Increment(ref _keystrokes);
-                var answersDialog = OnlyAnswersDialog(TerminalInput.CarriesText(data));
-                if (!answersDialog) SuspendIfSubmits(data, "raw input that can submit reached the terminal");
-                _interruptMayRestore = MayRestorePrompt(data, answersDialog);
-            }
-            await pty.WriteAsync(data);
+            await WriteRawInputAsync(data);
         } finally {
             _lane.Release();
         }
+    }
+
+    /// Runs under the lane.
+    async Task WriteRawInputAsync(byte[] data) {
+        if (data.Length > 0 && !TerminalReply.IsOnlyReplies(data)) {
+            Interlocked.Increment(ref _keystrokes);
+            var answersDialog = OnlyAnswersDialog(TerminalInput.CarriesText(data));
+            if (!answersDialog) SuspendIfSubmits(data, "raw input that can submit reached the terminal");
+            _interruptMayRestore = MayRestorePrompt(data, answersDialog);
+        }
+        await pty.WriteAsync(data);
     }
 
     /// <summary>Keys sent while a dialog shows, with no text typed since it appeared, can only move through and answer it,
