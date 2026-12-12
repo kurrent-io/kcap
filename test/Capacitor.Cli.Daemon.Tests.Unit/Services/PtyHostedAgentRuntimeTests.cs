@@ -2038,6 +2038,66 @@ public class PtyHostedAgentRuntimeTests {
         await Assert.That(log.IsSuspended).IsTrue();
     }
 
+    /// <summary>Answering a dialog writes no person's row, so an Enter that can do nothing else leaves stamping running</summary>
+    [Test]
+    public async Task An_Enter_that_can_only_answer_a_dialog_does_not_suspend() {
+        using var tmp = new TempDir();
+        var log     = new InputLog(tmp.PathTo("log.json"), TimeProvider.System);
+        var runtime = new PtyHostedAgentRuntime("claude", new RecordingPty(), TimeProvider.System, inputLog: log, agentId: Agent);
+
+        runtime.NoteTerminalDialog(true);
+        await runtime.SendSpecialKeyAsync("ArrowDown");
+        await runtime.SendSpecialKeyAsync("Enter");
+        await runtime.SendRawInputAsync("\e[B\r"u8.ToArray());
+
+        await Assert.That(log.IsSuspended).IsFalse();
+    }
+
+    [Test]
+    [Arguments("1\r")]
+    [Arguments("no, read the other file\r")]
+    public async Task Text_typed_into_a_dialog_with_its_Enter_suspends(string typed) {
+        using var tmp = new TempDir();
+        var log     = new InputLog(tmp.PathTo("log.json"), TimeProvider.System);
+        var runtime = new PtyHostedAgentRuntime("claude", new RecordingPty(), TimeProvider.System, inputLog: log, agentId: Agent);
+
+        runtime.NoteTerminalDialog(true);
+        await runtime.SendRawInputAsync(System.Text.Encoding.UTF8.GetBytes(typed));
+
+        await Assert.That(log.IsSuspended).IsTrue();
+    }
+
+    [Test]
+    public async Task Text_typed_into_a_dialog_ends_the_exemption_until_the_next_dialog_appears() {
+        using var tmp = new TempDir();
+        var log     = new InputLog(tmp.PathTo("log.json"), TimeProvider.System);
+        var runtime = new PtyHostedAgentRuntime("claude", new RecordingPty(), TimeProvider.System, inputLog: log, agentId: Agent);
+
+        runtime.NoteTerminalDialog(true);
+        await runtime.SendRawInputAsync("other file"u8.ToArray());
+        runtime.NoteTerminalDialog(false);
+        runtime.NoteTerminalDialog(true);
+        await runtime.SendSpecialKeyAsync("Enter");
+        await Assert.That(log.IsSuspended).IsFalse();
+
+        await runtime.SendRawInputAsync("x"u8.ToArray());
+        await runtime.SendSpecialKeyAsync("Enter");
+        await Assert.That(log.IsSuspended).IsTrue();
+    }
+
+    [Test]
+    public async Task An_Enter_after_the_dialog_closes_suspends() {
+        using var tmp = new TempDir();
+        var log     = new InputLog(tmp.PathTo("log.json"), TimeProvider.System);
+        var runtime = new PtyHostedAgentRuntime("claude", new RecordingPty(), TimeProvider.System, inputLog: log, agentId: Agent);
+
+        runtime.NoteTerminalDialog(true);
+        runtime.NoteTerminalDialog(false);
+        await runtime.SendSpecialKeyAsync("Enter");
+
+        await Assert.That(log.IsSuspended).IsTrue();
+    }
+
     [Test]
     [Arguments("ls -la")]
     [Arguments("\e[A")]
