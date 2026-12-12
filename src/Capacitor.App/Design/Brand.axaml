@@ -9,8 +9,9 @@
     <SolidColorBrush x:Key="OnboardingAccentWashBrush" Color="#1ADED9FF" />
     <SolidColorBrush x:Key="OnboardingAtmosphereBrush" Color="#FF4A80" />
     <SolidColorBrush x:Key="OnboardingMutedBrush" Color="#C3B5C7" />
-    <!-- Card body text: #C3B5C7 is Lc 63 on the card, under the 75 a 13px line of body text needs. -->
-    <SolidColorBrush x:Key="OnboardingBodyBrush" Color="#D9CFDD" />
+    <!-- Card body text: #C3B5C7 is Lc 63 on the card, and the checked option's wash lifts the surface under it,
+         so this is the tone that clears 75 for a 13px line on the card and on that wash. -->
+    <SolidColorBrush x:Key="OnboardingBodyBrush" Color="#DFD5E2" />
     <SolidColorBrush x:Key="OnboardingDimBrush" Color="#AD9AB2" />
     <SolidColorBrush x:Key="OnboardingNeutralBrush" Color="#C7BBCD" />
     <SolidColorBrush x:Key="OnboardingSurfaceBrush" Color="#2A1B2D" />
@@ -34,7 +35,6 @@
          each host maps these to the colours of the surface it draws on. Aliases, so a theme change reaches them. -->
     <StaticResource x:Key="SearchChoiceInkBrush" ResourceKey="KcapTextBrush" />
     <StaticResource x:Key="SearchChoiceDetailBrush" ResourceKey="KcapMutedBrush" />
-    <StaticResource x:Key="SearchChoiceErrorBrush" ResourceKey="KcapDangerBrush" />
     <RadialGradientBrush x:Key="OnboardingBloomBrush" GradientOrigin="50%,50%" Center="50%,50%" RadiusX="50%" RadiusY="50%">
         <GradientStop Offset="0" Color="#8C631B3A" />
         <GradientStop Offset="0.4" Color="#38631B3A" />

@@ -66,6 +66,8 @@
     <SolidColorBrush x:Key="KcapPrMergedTipBrush" />
     <SolidColorBrush x:Key="KcapDangerBrush" />
     <SolidColorBrush x:Key="KcapDangerDimBrush" />
+    <!-- The search card's error line, on a card rather than a badge: its dark ink is lighter than the danger tone. -->
+    <SolidColorBrush x:Key="SearchChoiceErrorBrush" />
     <SolidColorBrush x:Key="KcapInfoBrush" />
     <SolidColorBrush x:Key="KcapInfoDimBrush" />
     <SolidColorBrush x:Key="KcapControlHoverBrush" />

@@ -53,6 +53,7 @@
         <Color x:Key="KcapWarningDimBrush">#FBF2DC</Color>
         <Color x:Key="KcapDangerBrush">#A62B40</Color>
         <Color x:Key="KcapDangerDimBrush">#FCE9EC</Color>
+        <Color x:Key="SearchChoiceErrorBrush">#A62B40</Color>
         <Color x:Key="KcapPurpleBrush">#644397</Color>
         <Color x:Key="KcapPurpleDimBrush">#F1ECFA</Color>
         <Color x:Key="KcapActivityBrush">#24232A</Color>
@@ -144,6 +145,8 @@
         <Color x:Key="KcapWarningDimBrush">#382F22</Color>
         <Color x:Key="KcapDangerBrush">#FFA8A0</Color>
         <Color x:Key="KcapDangerDimBrush">#3E282A</Color>
+        <!-- #FFA8A0 is Lc 64 on KcapCardBrush, under what a 13px line of error text needs. -->
+        <Color x:Key="SearchChoiceErrorBrush">#FFD2CD</Color>
         <Color x:Key="KcapPurpleBrush">#D0B1F8</Color>
         <Color x:Key="KcapPurpleDimBrush">#342B40</Color>
         <Color x:Key="KcapActivityBrush">#E2E2E0</Color>
