@@ -47,17 +47,6 @@ sealed partial class GitHookInstaller(UserHome home, Func<string?>? resolveBinar
 
     public bool IsInstalled() => GlobalFiles().Any(file => Includes(file) == true || HasOlderEntry(file) == true);
 
-    /// <summary>The global config files whose <c>include.path</c> names the hook file; empty when git cannot read
-    /// them or none does. Named rather than assumed, because the file git would write is not necessarily the one
-    /// holding the include.</summary>
-    public IReadOnlyList<string> ConfigFilesWithInclude() =>
-        [.. GlobalFiles().Where(file => Includes(file) == true)];
-
-    /// <summary>The global config files holding an entry older kcap wrote into the config itself, which has no
-    /// include to remove.</summary>
-    public IReadOnlyList<string> ConfigFilesWithOlderEntry() =>
-        [.. GlobalFiles().Where(file => HasOlderEntry(file) == true)];
-
     bool Apply(bool optIn, out bool changed) {
         changed = false;
 
@@ -103,53 +92,21 @@ sealed partial class GitHookInstaller(UserHome home, Func<string?>? resolveBinar
         // No git reads an entry when none runs, so there is nothing to remove. With a working git, a
         // config it cannot read is a failure.
         if (InstalledGitVersion(gitTimeout) is null) return DeleteHookFile();
-        if (Scan() is not { } scan) return false;
 
-        var (files, included, older, commands, _) = scan;
+        var files = GlobalFiles().ToList();
+        if (files.Any(file => Git(file, "--list") is null)) return false;
+
+        var included = files.Select(Includes).ToList();
+        var older    = files.Select(HasOlderEntry).ToList();
+        var commands = files.Select((file, i) => older[i] == true ? false : HasCommand(file)).ToList();
+        if (included.Contains(null) || older.Contains(null) || commands.Contains(null)) return false;
 
         // Events go before the include whose command they run, unless a command of the user's own stays to run them.
         if (!commands.Contains(true) && !files.All(RemoveEvents)) return false;
-        if (!files.Where((_, i) => older[i]).All(RemoveOlderEntry)) return false;
-        if (!files.Where((_, i) => included[i]).All(file => Git(file, "--unset-all", "include.path", Exactly(HookFilePath)) is not null)) return false;
+        if (!files.Where((_, i) => older[i] == true).All(RemoveOlderEntry)) return false;
+        if (!files.Where((_, i) => included[i] == true).All(file => Git(file, "--unset-all", "include.path", Exactly(HookFilePath)) is not null)) return false;
 
         return DeleteHookFile();
-    }
-
-    /// <summary>The global config files whose kcap event entries <see cref="Remove"/> clears: none while a command
-    /// of the user's own stays to run them, and none when git cannot read the config.</summary>
-    public IReadOnlyList<string> ConfigFilesWithRemovableEvents() {
-        if (InstalledGitVersion(gitTimeout) is null || Scan() is not { } scan) return [];
-
-        var (files, _, _, commands, events) = scan;
-        if (commands.Contains(true)) return [];
-
-        return [.. files.Where((_, i) => events[i])];
-    }
-
-    // What each global config file holds, once git has read them all; null when it could not read one, which says
-    // nothing either way.
-    (List<string> Files, bool[] Included, bool[] Older, bool[] Commands, bool[] Events)? Scan() {
-        var files = GlobalFiles().ToList();
-        if (files.Any(file => Git(file, "--list") is null)) return null;
-
-        if (Known(files.Select(Includes))       is not { } included
-         || Known(files.Select(HasOlderEntry)) is not { } older) return null;
-
-        if (Known(files.Select((file, i) => older[i] ? false : HasCommand(file))) is not { } commands
-         || Known(files.Select(HasEvent)) is not { } events) return null;
-
-        return (files, included, older, commands, events);
-    }
-
-    // A reading git could not take says nothing either way, so one unknown fails them all.
-    static bool[]? Known(IEnumerable<bool?> readings) {
-        var known = new List<bool>();
-        foreach (var reading in readings) {
-            if (reading is not { } value) return null;
-            known.Add(value);
-        }
-
-        return [.. known];
     }
 
     // The native binary rather than the npm launcher on PATH, which adds half a second to every commit
@@ -216,12 +173,6 @@ sealed partial class GitHookInstaller(UserHome home, Func<string?>? resolveBinar
     private static partial Regex OlderCommand();
 
     bool? HasCommand(string file) => Read(file, "--get", $"{Section}.command") switch {
-        (0, _) => true,
-        (1, _) => false,
-        _      => null,
-    };
-
-    bool? HasEvent(string file) => Read(file, "--get-all", $"{Section}.event") switch {
         (0, _) => true,
         (1, _) => false,
         _      => null,
