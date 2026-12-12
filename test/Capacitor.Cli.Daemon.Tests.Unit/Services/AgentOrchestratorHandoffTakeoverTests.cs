@@ -785,14 +785,19 @@ public class AgentOrchestratorHandoffTakeoverTests : IDisposable {
         await PumpUntilAsync(f, () => pty.Killing.IsCompleted, TimeSpan.FromSeconds(1));
 
         await f.Orch.HandleLaunchAgentForTest(Launch(f.Repo));
+        var takeover   = f.Orch.HandoffTakeoversForTest();
         var relaunched = f.Orch.GetAgentForTest(AgentId)!;
+        var entry      = f.Orch.ResumeLedger!.TryRead(AgentId)!;
         relaunched.SessionId = "0f0f0f0f333343338333000000000003";
+        f.Orch.ResumeLedger.Write(entry with { SessionId = relaunched.SessionId });
 
         pty.Die();
         await stop.WaitAsync(TimeSpan.FromSeconds(30));
         await SettledAsync(f);
+        await takeover.WaitAsync(TimeSpan.FromSeconds(30));
 
-        await Assert.That(relaunched.HandoffSource).IsNotNull();
+        await Assert.That(relaunched.HandoffSource).IsEqualTo(SourceContext);
+        await Assert.That(f.Orch.ResumeLedger.TryRead(AgentId)!.Launch.HandoffSource).IsEqualTo(SourceContext);
     }
 
     /// <summary>Stopping a source agent that had already ended does not make it run its session again, so the takeover

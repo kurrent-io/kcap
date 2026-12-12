@@ -170,6 +170,11 @@ internal partial class AgentOrchestrator {
     /// <summary>Replaces the takeover run, given the run's client, the source, the successor and the run's token.</summary>
     internal Func<HttpClient, string, string, CancellationToken, Task<TakeoverResult>>? RunHandoffTakeoverForTest { get; set; }
 
+    /// <summary>Completes once every takeover run started so far has finished, its cleanup included.</summary>
+    internal Task HandoffTakeoversForTest() {
+        lock (_handoffTakeoversLock) return Task.WhenAll(_handoffTakeovers);
+    }
+
     /// <summary>Answers with the outcome kept for a successor session, or none. The store outlives the agent, so a
     /// session that has ended is answered too.</summary>
     public async Task HandleLocalHandoffOutcomeQueryAsync(string sessionId, Stream stream, CancellationToken ct) {
