@@ -772,6 +772,51 @@ public class AgentOrchestratorHandoffTakeoverTests : IDisposable {
         await Assert.That(outcome.State).IsEqualTo("done");
     }
 
+    /// <summary>A takeover that settles after its agent id was relaunched with another session leaves that run's hand-off
+    /// source, which its own takeover recovers from.</summary>
+    [Test]
+    public async Task A_takeover_settling_after_a_relaunch_keeps_the_new_runs_source() {
+        ServeSource();
+        await using var f = Build();
+        var pty = new SlowToDiePtyProcess();
+        f.Orch.SeedAgentForTest("source-agent", pty: pty).SessionId = SourceWire;
+        await using var client = new DuplexTestStream(new MemoryStream(), new MemoryStream());
+        var stop = f.Orch.HandleLocalStopAsync("source-agent", client, default);
+        await PumpUntilAsync(f, () => pty.Killing.IsCompleted, TimeSpan.FromSeconds(1));
+
+        await f.Orch.HandleLaunchAgentForTest(Launch(f.Repo));
+        var relaunched = f.Orch.GetAgentForTest(AgentId)!;
+        relaunched.SessionId = "0f0f0f0f333343338333000000000003";
+
+        pty.Die();
+        await stop.WaitAsync(TimeSpan.FromSeconds(30));
+        await SettledAsync(f);
+
+        await Assert.That(relaunched.HandoffSource).IsNotNull();
+    }
+
+    /// <summary>Stopping a source agent that had already ended does not make it run its session again, so the takeover
+    /// goes on without waiting for that stop.</summary>
+    [Test]
+    public async Task A_source_that_had_ended_is_taken_over_while_a_stop_ends_its_process() {
+        ServeSource();
+        await using var f = Build();
+        var pty   = new SlowToDiePtyProcess();
+        var ended = f.Orch.SeedAgentForTest("source-agent", pty: pty);
+        ended.SessionId = SourceWire;
+        ended.Status    = "Completed";
+        await using var client = new DuplexTestStream(new MemoryStream(), new MemoryStream());
+        var stop = f.Orch.HandleLocalStopAsync("source-agent", client, default);
+        await PumpUntilAsync(f, () => pty.Killing.IsCompleted, TimeSpan.FromSeconds(1));
+
+        await f.Orch.HandleLaunchAgentForTest(Launch(f.Repo));
+        var outcome = await SettledAsync(f);
+
+        await Assert.That(outcome.State).IsEqualTo("done");
+        pty.Die();
+        await stop.WaitAsync(TimeSpan.FromSeconds(30));
+    }
+
     void WriteResumableEntry(Fixture f, HandoffSourceContext? source) {
         var stamp    = TimeProvider.System.GetUtcNow();
         var worktree = Tmp.CreateDir("wt-successor");
