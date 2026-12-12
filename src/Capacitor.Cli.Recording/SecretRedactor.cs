@@ -13,7 +13,7 @@ public static partial class SecretRedactor {
     internal const int MaxRedactableLineChars = 64 * 1024;
     internal const int MaxRecordBytes = CaptureRule.MaxRecordBytes;
 
-    internal const string RedactedMarker = "[REDACTED]";
+    public const string RedactedMarker = "[REDACTED]";
 
     internal const string OversizeLinePlaceholder =
         $$"""{"type":"{{CaptureLossLine.OversizeType}}","reason":"line exceeded SecretRedactor size limit"}""";
@@ -86,6 +86,13 @@ public static partial class SecretRedactor {
 
     internal static RedactionOutcome RedactLineWithOutcome(string rawJsonlLine, TimeProvider time) =>
         RedactLineWithOutcome(rawJsonlLine, new RedactionBudget(time), WatcherPatterns);
+
+    /// <summary>
+    /// Redacts one JSON line under a caller's budget. A transient loss means the caller holds the line
+    /// and retries under a longer budget; it is never sent raw.
+    /// </summary>
+    public static RedactionOutcome RedactLineWithOutcome(string rawJsonlLine, RedactionBudget budget) =>
+        RedactLineWithOutcome(rawJsonlLine, budget, OutOfProcessPatterns);
 
     internal static RedactionOutcome RedactLineWithOutcome(string rawJsonlLine, RedactionBudget budget, SecretPatterns patterns) {
         var bytes = Encoding.UTF8.GetByteCount(rawJsonlLine);
