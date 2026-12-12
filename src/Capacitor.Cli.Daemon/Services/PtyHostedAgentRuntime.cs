@@ -62,6 +62,14 @@ internal sealed partial class PtyHostedAgentRuntime(
     /// </summary>
     internal static readonly TimeSpan GracefulStopLaneWait = TimeSpan.FromSeconds(1);
 
+    /// <summary>How long a stop waits for a dialog it sent Esc to close, and for the redraw after it.
+    /// Two dialogs at most, with the lane wait, stay inside the orchestrator's graceful-stop bound.</summary>
+    internal static readonly TimeSpan StopDialogCloseWait = TimeSpan.FromSeconds(2);
+
+    const int StopDialogLimit = 2;
+
+    static readonly byte[] EscapeKey = SpecialKeyMap.ToBytes("Escape");
+
     /// <summary>How long a resubmit waits for the input lane: past a submit spray, and well inside the
     /// round's confirmation window, so a lane freed only after the verdict never gets an Enter the
     /// verdict did not count.</summary>
@@ -106,6 +114,8 @@ internal sealed partial class PtyHostedAgentRuntime(
     long                             _lastOutputAt;
     volatile bool                    _sawOutput;
     volatile bool                    _stopRequested;
+    readonly Lock                    _gracefulStopGate = new();
+    Task?                            _gracefulStop;
     volatile bool                    _stopRequestedDuringDialog;
     bool                             _deliveryHoldsLane;
     TaskCompletionSource?            _dialogGone;
@@ -593,16 +603,21 @@ internal sealed partial class PtyHostedAgentRuntime(
         var started = time.GetTimestamp();
 
         while (DialogGone is null && !pty.HasExited && !_stopRequested && time.GetElapsedTime(started) < LaunchPromptMaxWait) {
-            var quietFor = time.GetElapsedTime(Volatile.Read(ref _lastOutputAt));
-            // Quiet alone is no proof: Claude can go silent between erasing a dialog and drawing its prompt again.
-            // A turn the dialog interrupted keeps drawing once it is answered, so a prompt box that has stood
-            // through the quiet window is enough.
-            var prompt = Volatile.Read(ref _promptShown);
-            if (LooksReadyForInput && prompt != 2
-             && (quietFor >= LaunchPromptQuietWindow || prompt == 1 && time.GetElapsedTime(Volatile.Read(ref _promptShownAt)) >= LaunchPromptQuietWindow)) return;
+            if (ComposerSettled(out var quietFor)) return;
 
             await Task.Delay(quietFor < LaunchPromptQuietWindow ? LaunchPromptQuietWindow - quietFor : LaunchPromptPoll, time, _disposal.Token);
         }
+    }
+
+    /// <summary>Quiet alone is no proof: Claude can go silent between erasing a dialog and drawing its prompt again. A
+    /// turn the dialog interrupted keeps drawing once it is answered, so a prompt box that has stood through the quiet
+    /// window is enough.</summary>
+    bool ComposerSettled(out TimeSpan quietFor) {
+        quietFor = time.GetElapsedTime(Volatile.Read(ref _lastOutputAt));
+        var prompt = Volatile.Read(ref _promptShown);
+
+        return LooksReadyForInput && prompt != 2
+            && (quietFor >= LaunchPromptQuietWindow || prompt == 1 && time.GetElapsedTime(Volatile.Read(ref _promptShownAt)) >= LaunchPromptQuietWindow);
     }
 
     /// <summary>
@@ -773,11 +788,30 @@ internal sealed partial class PtyHostedAgentRuntime(
     public void Resize(ushort cols, ushort rows) => pty.Resize(cols, rows);
 
     /// <summary>
-    /// Writes "/exit" and submits it. Takes the input lane when it can, but gives up after
-    /// <see cref="GracefulStopLaneWait"/> and writes anyway: on a real PTY both writers share the
-    /// master fd regardless, and the lane must never be what keeps the stop from being asked for.
+    /// Closes any dialog on screen, then writes "/exit" and submits it. Takes the input lane when it
+    /// can, but gives up after <see cref="GracefulStopLaneWait"/> and writes anyway: on a real PTY
+    /// both writers share the master fd regardless, and the lane must never be what keeps the stop
+    /// from being asked for. Without the lane it leaves a dialog alone, since the writer holding the
+    /// lane judges its own Enter by that dialog. A stop asked for while one is under way shares that one,
+    /// and how it ends, rather than pressing its own Esc, which would open the rewind menu.
     /// </summary>
-    public async Task RequestGracefulStopAsync() {
+    public Task RequestGracefulStopAsync() {
+        var shared = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gracefulStopGate) {
+            if (_gracefulStop is { IsCompleted: false } running) return running;
+            _gracefulStop = shared.Task;
+        }
+
+        _ = GracefulStopAsync().ContinueWith(stop => {
+            if (stop.Exception is { } failed) shared.TrySetException(failed.InnerExceptions);
+            else if (stop.IsCanceled) shared.TrySetCanceled();
+            else shared.TrySetResult();
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+        return shared.Task;
+    }
+
+    async Task GracefulStopAsync() {
         if (DialogGone is not null) _stopRequestedDuringDialog = true;
         _stopRequested = true;
         var holdsLane  = await TakeLaneWithinAsync(GracefulStopLaneWait);
@@ -786,6 +820,7 @@ internal sealed partial class PtyHostedAgentRuntime(
         var   submitted = false;
 
         try {
+            if (holdsLane) await CloseDialogsForStopAsync();
             // Without the lane the write can land inside another message's, and neither row is then the one written.
             if (holdsLane) entry = Pending(InputAuthor.Daemon, "/exit");
             else inputLog?.Suspend("a stop wrote to the terminal without the input lane");
@@ -797,6 +832,31 @@ internal sealed partial class PtyHostedAgentRuntime(
             Settle(entry, pasted: true, submitted);
             if (holdsLane) _lane.Release();
         }
+    }
+
+    /// <summary>"/exit" typed into a dialog answers it or goes nowhere, and every dialog Claude shows
+    /// closes with Esc. One still up after its Esc gets the "/exit" anyway, and the stop's terminate
+    /// follows.</summary>
+    async Task CloseDialogsForStopAsync() {
+        for (var closed = 0; closed < StopDialogLimit && DialogGone is { } gone && !pty.HasExited; closed++) {
+            await pty.WriteAsync(EscapeKey);
+            try {
+                await gone.WaitAsync(StopDialogCloseWait, time, _disposal.Token);
+            } catch (TimeoutException) {
+                return;
+            }
+            await WaitForComposerAsync(StopDialogCloseWait);
+        }
+    }
+
+    /// <summary>Keys typed while Claude redraws after a dialog are lost, and a second Esc inside its
+    /// double-press window opens the rewind menu: waits, up to <paramref name="limit"/>, for the composer
+    /// a held message waits for, or for another dialog.</summary>
+    async Task WaitForComposerAsync(TimeSpan limit) {
+        var started = time.GetTimestamp();
+
+        while (DialogGone is null && !pty.HasExited && time.GetElapsedTime(started) < limit && !ComposerSettled(out var quietFor))
+            await Task.Delay(quietFor < LaunchPromptQuietWindow ? LaunchPromptQuietWindow - quietFor : LaunchPromptPoll, time, _disposal.Token);
     }
 
     async Task<bool> TakeLaneWithinAsync(TimeSpan wait) {
