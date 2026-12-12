@@ -115,15 +115,6 @@ sealed class PollingServiceVerify(
         if (retireServiceId is not null && validatedDaemonPid(id) is not null)
             return Fail(VerifyExit.Contended, VerifyExit.ContendedToken);
 
-        // An activation must not leave the previous profile's daemon running once the selection has moved, so
-        // its unit goes before anything is written for the new one.
-        if (activation is not null && retireServiceId is not null && retiredPresent) {
-            // A target the supervisor cannot read is refused while the old unit still stands.
-            if (manager.Query(id).Probe == LabelProbe.Unknown) return Unanswered(id);
-            if (await RetireAsync(retireServiceId, fence) is { } retireExit) return retireExit;
-            if (validatedDaemonPid(id) is not null) return Fail(VerifyExit.Contended, VerifyExit.ContendedToken);
-        }
-
         var pre = manager.Query(id);
         if (pre.Probe == LabelProbe.Unknown) return Unanswered(id);
         if (!replace && (pre.Probe == LabelProbe.Loaded || pre.UnitPresent))
@@ -136,11 +127,18 @@ sealed class PollingServiceVerify(
         var displaced = replace && pre.Probe == LabelProbe.Loaded ? CaptureUnit(id) : null;
 
         // A registered unit that was not captured cannot be put back, and the rollback would delete the one the
-        // user had: refuse while nothing has been written yet.
+        // user had: refuse before anything is written, and while a unit a rename retires still stands.
         if (displaced is null && replace && manager.RestoresUnits && pre.Probe == LabelProbe.Loaded) {
             Say($"capture: '{id}' is installed and could not be read, so a rollback could not put it back; "
               + $"run `kcap daemon service uninstall --name {id}` and install again");
             return Fail(VerifyExit.UnitUnreadable, VerifyExit.UnitUnreadableToken);
+        }
+
+        // An activation must not leave the previous profile's daemon running once the selection has moved, so
+        // its unit goes before anything is written for the new one.
+        if (activation is not null && retireServiceId is not null && retiredPresent) {
+            if (await RetireAsync(retireServiceId, fence) is { } retireExit) return retireExit;
+            if (validatedDaemonPid(id) is not null) return Fail(VerifyExit.Contended, VerifyExit.ContendedToken);
         }
 
         if (replace && pre.Probe == LabelProbe.Loaded && !await StopConfirmedAsync(id))
