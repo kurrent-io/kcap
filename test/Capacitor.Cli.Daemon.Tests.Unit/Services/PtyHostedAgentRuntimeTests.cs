@@ -143,6 +143,24 @@ public class PtyHostedAgentRuntimeTests {
         await Assert.That(pty.Writes.Count(w => w == "/exit")).IsEqualTo(1);
     }
 
+    /// <summary>A stop that joins one under way learns how that one ended, a failed write included, so it falls back to
+    /// the terminate as the first does.</summary>
+    [Test]
+    public async Task Overlapping_graceful_stops_both_see_a_failed_exit_write() {
+        var time = new FakeTimeProvider();
+        var pty  = new RecordingScriptedPtyProcess();
+        await using var runtime = new PtyHostedAgentRuntime("claude", pty, time, approvalsDisabled: true);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        pty.Hold = write => write == "/exit" ? release.Task : Task.CompletedTask;
+
+        var first  = runtime.RequestGracefulStopAsync();
+        var second = runtime.RequestGracefulStopAsync();
+        release.SetException(new IOException("the terminal closed"));
+
+        await Assert.That(async () => await first.WaitAsync(TimeSpan.FromSeconds(5))).Throws<IOException>();
+        await Assert.That(async () => await second.WaitAsync(TimeSpan.FromSeconds(5))).Throws<IOException>();
+    }
+
     /// <summary>A message holding the lane judges its Enter by the dialog on screen, so a stop that could not take the
     /// lane leaves the dialog alone, and the message reports it was not sent rather than submitting into the redraw.</summary>
     [Test]

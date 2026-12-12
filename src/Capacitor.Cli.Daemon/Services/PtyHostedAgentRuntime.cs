@@ -792,8 +792,8 @@ internal sealed partial class PtyHostedAgentRuntime(
     /// can, but gives up after <see cref="GracefulStopLaneWait"/> and writes anyway: on a real PTY
     /// both writers share the master fd regardless, and the lane must never be what keeps the stop
     /// from being asked for. Without the lane it leaves a dialog alone, since the writer holding the
-    /// lane judges its own Enter by that dialog. A stop asked for while one is under way waits for that
-    /// one rather than pressing its own Esc, which would open the rewind menu.
+    /// lane judges its own Enter by that dialog. A stop asked for while one is under way shares that one,
+    /// and how it ends, rather than pressing its own Esc, which would open the rewind menu.
     /// </summary>
     public Task RequestGracefulStopAsync() {
         var shared = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -802,10 +802,13 @@ internal sealed partial class PtyHostedAgentRuntime(
             _gracefulStop = shared.Task;
         }
 
-        var stop = GracefulStopAsync();
-        _ = stop.ContinueWith(_ => shared.TrySetResult(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        _ = GracefulStopAsync().ContinueWith(stop => {
+            if (stop.Exception is { } failed) shared.TrySetException(failed.InnerExceptions);
+            else if (stop.IsCanceled) shared.TrySetCanceled();
+            else shared.TrySetResult();
+        }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
-        return stop;
+        return shared.Task;
     }
 
     async Task GracefulStopAsync() {
