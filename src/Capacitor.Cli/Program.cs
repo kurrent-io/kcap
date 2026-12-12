@@ -167,7 +167,7 @@ if (isHook && args.Contains("--claude")) {
     HookTiming.DescribeFrom(claudeHookBody);
     HookTiming.Mark("stdin");
 
-    // Which shell Claude runs our commands in decides both the env-file form and the title prompt.
+    // Claude sends the title prompt through whichever shell it has, PowerShell when it has no Bash.
     var posixShell = ClaudeStatusLineCommand.PosixShell(Environment.GetEnvironmentVariable);
 
     if (args.Contains(ClaudeTitlePrompt.Flag)) {
@@ -190,7 +190,7 @@ if (isHook && args.Contains("--claude")) {
 
     if ((args.Contains(ClaudeTitlePrompt.Flag) || args.Contains(ClaudePassNotices.Flag)) && claudeSideFlags.Count == 0) return claudeSideExit;
 
-    ClaudeSessionEnv.Persist(claudeHookBody, Environment.GetEnvironmentVariable(ClaudeSessionEnv.EnvFileVar), posixShell, Console.Error);
+    ClaudeSessionEnv.Persist(claudeHookBody, Environment.GetEnvironmentVariable(ClaudeSessionEnv.EnvFileVar), Console.Error);
 
     if (ClaudeSessionEndHandoff.ShouldHandOff(args, claudeHookBody) && SessionEndFence.ShouldHold(HostedAgent.FromEnvironment(), ClaudeSessionEndHandoff.SessionIdOf(claudeHookBody)))
         return 0;

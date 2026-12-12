@@ -12,11 +12,11 @@ namespace Capacitor.Cli.Harness.Claude;
 static partial class ClaudeSessionEnv {
     public const string EnvFileVar = "CLAUDE_ENV_FILE";
 
-    /// <summary>The shell that sources the file decides the line's form — <c>export</c> for Bash, and
-    /// <c>$env:</c> for the PowerShell Claude falls back to — and the line ends in a bare LF on every
-    /// platform: a CR would become part of the value. The id is checked rather than escaped, so the
-    /// one form it is quoted in cannot be broken out of.</summary>
-    public static void Persist(string body, string? envFile, bool posixShell, TextWriter stderr) {
+    /// <summary>Claude parses the file as plain assignments, an optional <c>export</c> prefix allowed, so
+    /// every line takes that form: a <c>$env:</c> line is not an assignment. It ends in a bare LF on every
+    /// platform, because a CR would become part of the value, and the id is checked rather than escaped,
+    /// so it cannot be broken out of.</summary>
+    public static void Persist(string body, string? envFile, TextWriter stderr) {
         if (string.IsNullOrEmpty(envFile)) return;
 
         JsonObject? hook;
@@ -37,9 +37,8 @@ static partial class ClaudeSessionEnv {
                 file.Seek(-1, SeekOrigin.End);
                 unterminated = file.ReadByte() != '\n';
             }
-            var line = posixShell ? $"export KCAP_SESSION_ID={sessionId}" : $"$env:KCAP_SESSION_ID='{sessionId}'";
             file.Seek(0, SeekOrigin.End);
-            file.Write(Encoding.UTF8.GetBytes($"{(unterminated ? "\n" : "")}{line}\n"));
+            file.Write(Encoding.UTF8.GetBytes($"{(unterminated ? "\n" : "")}export KCAP_SESSION_ID={sessionId}\n"));
         } catch (Exception e) {
             stderr.WriteLine($"kcap: KCAP_SESSION_ID not exported to {envFile}: {e.Message}");
         }
