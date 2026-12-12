@@ -275,10 +275,6 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     public ReactiveCommand<Unit, Unit> OpenSettingsCommand { get; }
     volatile Action? _openSettings;
 
-    /// Whether that Settings action exists, so the rail's help flyout can leave the row out instead of
-    /// showing one that does nothing.
-    public bool CanOpenSettings => _openSettings is not null;
-
     /// Off macOS no native menu bar is drawn, so the window carries its own menu button.
     public bool AppMenuInWindow { get; }
 
@@ -409,10 +405,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
         OpenChangelogCommand = ReactiveCommand.Create(() => LinkPolicy.Open(opener ?? new ShellUrlOpener(), AppMenuBar.ChangelogUrl));
         AppMenuInWindow     = appMenuInWindow ?? !OperatingSystem.IsMacOS();
         var settings        = settingsAction ?? Observable.Return<Action?>(null);
-        settings.Subscribe(open => {
-            _openSettings = open;
-            this.RaisePropertyChanged(nameof(CanOpenSettings));
-        });
+        settings.Subscribe(open => _openSettings = open);
         OpenSettingsCommand = ReactiveCommand.Create(
             () => _openSettings?.Invoke(),
             settings.Select(open => open is not null).ObserveOn(RxSchedulers.MainThreadScheduler));

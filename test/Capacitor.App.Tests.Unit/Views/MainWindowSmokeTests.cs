@@ -1768,42 +1768,6 @@ public class MainWindowSmokeTests {
         }
     });
 
-    /// <summary>Settings is offered from the rail's help flyout once the app has a window to open, and left out while
-    /// it has none, so the row the walkthrough asks for never does nothing.</summary>
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task The_help_flyout_offers_settings_only_while_there_is_one() => AvaloniaSession.RunOnUiAsync(async () => {
-        var service = new FakeDaemonClientService();
-        var settings = new BehaviorSubject<Action?>(null);
-        var opened = 0;
-        var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System, settingsAction: settings);
-        var window = new MainWindow { DataContext = vm };
-        try {
-            window.Show();
-            Dispatcher.UIThread.RunJobs();
-            var rail = window.FindDescendantOfType<SessionRailView>()!;
-            var help = rail.FindControl<Button>("RailHelpButton")!;
-            var flyout = (Flyout)help.Flyout!;
-            flyout.ShowAt(help);
-            Dispatcher.UIThread.RunJobs();
-            var row = rail.FindControl<Button>("RailHelpSettingsButton")!;
-            await Assert.That(row.IsEffectivelyVisible).IsFalse();
-
-            settings.OnNext(() => opened++);
-            Dispatcher.UIThread.RunJobs();
-
-            await Assert.That(row.IsEffectivelyVisible).IsTrue();
-            await Assert.That(AutomationProperties.GetName(row)).IsEqualTo("Settings");
-            ClickFlyoutButton(row);
-            Dispatcher.UIThread.RunJobs();
-            await Assert.That(opened).IsEqualTo(1);
-            await Assert.That(flyout.IsOpen).IsFalse();
-        } finally {
-            window.Close();
-            Dispatcher.UIThread.RunJobs();
-        }
-    });
-
     /// Opened with a key, the menu's first item shows the focus ring; opened with the pointer it takes focus without one.
     [Test]
     [NotInParallel("AvaloniaSession")]
