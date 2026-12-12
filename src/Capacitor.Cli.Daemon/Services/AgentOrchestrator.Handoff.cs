@@ -265,8 +265,10 @@ internal partial class AgentOrchestrator {
     /// that fails cancels the run at once, since the server may already have given the source to someone else.</summary>
     async Task<HandoffOutcomeDto> TakeOverHandoffAsync(string agentId, HandoffSourceContext source, string successor, CancellationToken ct) {
         var sourceWire = SessionIds.Canonical(source.SessionId) ?? source.SessionId;
-        if (SessionId.Parse(sourceWire) is { } sourceId && HostsSession(sourceId))
-            return HandoffOutcomeDto.Refused(source.SessionId, source.Title, SourceActive);
+        if (SessionId.Parse(sourceWire) is { } sourceId) {
+            await StopsSettledAsync(sourceId, ct);
+            if (HostsSession(sourceId)) return HandoffOutcomeDto.Refused(source.SessionId, source.Title, SourceActive);
+        }
 
         HandoffTakeoverAdmission admission;
         switch (await BeginHandoffTakeoverAsync(sourceWire, successor, ct)) {
@@ -373,6 +375,18 @@ internal partial class AgentOrchestrator {
             LogHandoffOutcomeNotSaved(ex, successor);
             return false;
         }
+    }
+
+    /// <summary>A stop under way decides whether the session still runs here, so its refusal would hold only until the
+    /// stop settles: the takeover waits for that instead of being refused for good.</summary>
+    async Task StopsSettledAsync(SessionId session, CancellationToken ct) {
+        var settling = _agents.Values
+            .Where(a => a.StopUnsettled && SessionId.Parse(SessionIds.Canonical(a.SessionId)) == session)
+            .Select(a => a.StopSettled.Task)
+            .ToArray();
+        if (settling.Length == 0) return;
+
+        try { await Task.WhenAll(settling).WaitAsync(StopSettleWait, _time, ct); } catch (TimeoutException) { /* judged as it stands */ }
     }
 
     bool HostsSession(SessionId session) =>

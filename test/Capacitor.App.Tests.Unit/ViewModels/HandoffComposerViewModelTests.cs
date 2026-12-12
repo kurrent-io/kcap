@@ -1954,6 +1954,24 @@ public class HandoffComposerViewModelTests {
         await WaitUntilAsync(() => vm.ResumeOffered, what: "the retried resume probe");
     });
 
+    /// <summary>A refusal that holds only while the session still runs, such as while a stop ends its agent, is asked
+    /// again later: nothing else re-checks once the stop settles.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(ResumeInPlaceRefusals.SourceActive)]
+    [Arguments("resume_source_reserved")]
+    public Task A_resume_probe_refused_only_for_now_is_retried(string refusal) => Run(async rig => {
+        OfferResume(rig);
+        rig.Ops.ResumeNext = new(refusal);
+        var vm = await rig.ReadyAsync();
+        await Assert.That(vm.ResumeOffered).IsFalse();
+
+        rig.Ops.ResumeNext = new(null);
+        rig.Time.Advance(HandoffComposerViewModel.TransientRetry);
+
+        await WaitUntilAsync(() => vm.ResumeOffered, what: "the retried resume probe");
+    });
+
     /// <summary>A server out of reach says nothing about Resume: the composer keeps it, disabled and saying why, rather
     /// than turning into a new session's form, and Resume works again once the server is back.</summary>
     [Test]

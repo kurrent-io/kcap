@@ -6,13 +6,23 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Pty;
 /// <summary>A process that ignores the graceful stop and dies only when the test calls <see cref="Die"/>, so a test
 /// can look at the daemon while a stop is still terminating it.</summary>
 sealed class SlowToDiePtyProcess : IPtyProcess {
-    readonly TaskCompletionSource _killing = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    readonly TaskCompletionSource _dead    = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly TaskCompletionSource _dead = New();
+    TaskCompletionSource          _killing = New();
+    TaskCompletionSource          _givenUp = New();
 
-    /// <summary>Completes once the stop has given up on the graceful exit and is terminating the process.</summary>
+    /// <summary>Completes once the current stop has given up on the graceful exit and is terminating the process.</summary>
     public Task Killing => _killing.Task;
 
     public void Die() => _dead.TrySetResult();
+
+    /// <summary>Ends the current terminate with the process still running, as a kill that does not land does; the
+    /// next stop terminates it afresh.</summary>
+    public void Outlast() {
+        var attempt = _givenUp;
+        _killing = New();
+        _givenUp = New();
+        attempt.TrySetResult();
+    }
 
     public int  Pid       => 6161;
     public bool HasExited => _dead.Task.IsCompleted;
@@ -24,7 +34,7 @@ sealed class SlowToDiePtyProcess : IPtyProcess {
     public Task TerminateAsync(TimeSpan? _) {
         _killing.TrySetResult();
 
-        return _dead.Task;
+        return Task.WhenAny(_dead.Task, _givenUp.Task);
     }
 
 #pragma warning disable CS1998
@@ -37,4 +47,6 @@ sealed class SlowToDiePtyProcess : IPtyProcess {
     public Task WriteAsync(byte[] _) => Task.CompletedTask;
     public void Resize(ushort     _, ushort __) { }
     public void SendInterrupt() { }
+
+    static TaskCompletionSource New() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 }

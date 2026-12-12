@@ -723,6 +723,30 @@ public class AgentOrchestratorHandoffTakeoverTests : IDisposable {
         await Assert.That(Writes()).IsEmpty();
     }
 
+    /// <summary>A source whose agent a stop is still ending is judged once the stop settles, rather than refused for
+    /// good while the process runs out.</summary>
+    [Test]
+    public async Task A_source_whose_agent_is_being_stopped_is_taken_over_once_the_stop_settles() {
+        ServeSource();
+        await using var f = Build();
+        var pty = new SlowToDiePtyProcess();
+        f.Orch.SeedAgentForTest("source-agent", pty: pty).SessionId = SourceWire;
+        await using var client = new DuplexTestStream(new MemoryStream(), new MemoryStream());
+        var stop = f.Orch.HandleLocalStopAsync("source-agent", client, default);
+        await PumpUntilAsync(f, () => pty.Killing.IsCompleted, TimeSpan.FromSeconds(1));
+
+        await f.Orch.HandleLaunchAgentForTest(Launch(f.Repo));
+        await Assert.That((await QueryAsync(f.Orch, Successor))?.State).IsEqualTo("running");
+        await Assert.That(f.Server.HandoffBegins).IsEmpty();
+
+        pty.Die();
+        await stop.WaitAsync(TimeSpan.FromSeconds(30));
+        var outcome = await SettledAsync(f);
+
+        await Assert.That(outcome.State).IsEqualTo("done");
+        await Assert.That(f.Server.HandoffBegins.Count).IsEqualTo(1);
+    }
+
     void WriteResumableEntry(Fixture f, HandoffSourceContext? source) {
         var stamp    = TimeProvider.System.GetUtcNow();
         var worktree = Tmp.CreateDir("wt-successor");

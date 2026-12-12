@@ -165,4 +165,21 @@ public class HandoffDraftsTests {
 
         await Assert.That(drafts.ResumeFailed("source-1")).IsTrue();
     }
+
+    /// <summary>A refusal that holds only while the session is still active, arriving after the hold expired, settles
+    /// that nothing started and leaves Resume offered.</summary>
+    [Test]
+    public async Task A_late_still_active_refusal_for_an_expired_resume_does_not_rule_it_out() {
+        var time = new FakeTimeProvider();
+        using var failures = new Subject<LaunchFailure>();
+        using var drafts = new HandoffDrafts(failures, new FakeAgentDirectory(), time);
+
+        drafts.HoldResume("source-1", "agent-1", Draft);
+        time.Advance(TimeSpan.FromMinutes(10));
+        await Assert.That(drafts.ResumeFailed("source-1")).IsTrue();
+
+        failures.OnNext(new LaunchFailure("agent-1", "resume_source_active"));
+
+        await Assert.That(drafts.ResumeFailed("source-1")).IsFalse();
+    }
 }

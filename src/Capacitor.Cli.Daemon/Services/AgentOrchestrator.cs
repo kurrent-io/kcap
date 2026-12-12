@@ -144,8 +144,10 @@ internal record AgentInstance(
     /// only after it.
     public TaskCompletionSource StopSettled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    /// A stop marks the agent Completed as it starts, but its process can run on until the stop settles.
-    public bool                 StopUnsettled     => StopRequested && !StopSettled.Task.IsCompleted;
+    /// A stop marks the agent Completed as it starts, but its process can run on until the stop settles. A stop retried
+    /// after a failed one runs past the first settlement, so stops still in flight count too.
+    public bool                 StopUnsettled     =>
+        Volatile.Read(ref StopsInFlight) > 0 || StopRequested && !StopSettled.Task.IsCompleted;
 
     /// The status a stop found when it marked the agent Completed.
     public string?              StatusBeforeStop  { get; set; }
@@ -5061,17 +5063,15 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         } finally {
             // The last stop to settle reports what it found, a stop that threw included. Decided and claimed
             // under the lock that registers a stop, so no stop already under way is missed.
+            var shown = agent.ShownStatus;
             bool last, claimed;
             lock (_ledgerLock) {
                 last    = --agent.StopsInFlight == 0;
                 claimed = last && ClaimOwedStopReport(agent);
             }
             if (claimed) SendStopReport(agent);
-            if (last) {
-                var shown = agent.ShownStatus;
-                agent.StopSettled.TrySetResult();
-                if (agent.ShownStatus != shown) _statusNotifier.Pulse();
-            }
+            if (last) agent.StopSettled.TrySetResult();
+            if (agent.ShownStatus != shown) _statusNotifier.Pulse();
         }
     }
 

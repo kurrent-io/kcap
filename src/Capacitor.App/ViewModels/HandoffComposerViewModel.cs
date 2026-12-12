@@ -621,8 +621,8 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         return _features = read;
     }
 
-    /// The table's Resume row, by <see cref="ResumeInPlace"/>. Null when the server or the daemon did not answer, which
-    /// nothing else re-checks while both stay connected.
+    /// The table's Resume row, by <see cref="ResumeInPlace"/>. Null when the server or the daemon did not answer, or
+    /// refused only while the session still runs, which nothing else re-checks while both stay connected.
     async Task<bool?> ResumeOfferedAsync(CancellationToken ct) {
         if (_drafts.ResumeFailed(_session.SessionId)) return false;
         var refusal = await ResumeInPlace.RefusalAsync(
@@ -632,6 +632,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         return refusal switch {
             null                  => true,
             ResumeInPlace.Unknown => null,
+            _ when HandoffFailureText.RefusesOnlyForNow(refusal) => null,
             _                     => false,
         };
     }

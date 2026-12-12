@@ -221,7 +221,8 @@ public sealed class HandoffDrafts : IDisposable {
                     _failedFor.OnNext(held.SourceSessionId);
                 };
             }
-            if (_resumesExpired.Remove(id, out var expiredResume)) _resumeFailed.Add(expiredResume.Source);
+            if (_resumesExpired.Remove(id, out var expiredResume) && !HandoffFailureText.RefusesOnlyForNow(failure.Reason))
+                _resumeFailed.Add(expiredResume.Source);
             _recentFailures[id] = (failure.Reason, now);
             foreach (var stale in _recentFailures.Where(kv => now - kv.Value.At > PendingTtl).Select(kv => kv.Key).ToList())
                 _recentFailures.Remove(stale);
