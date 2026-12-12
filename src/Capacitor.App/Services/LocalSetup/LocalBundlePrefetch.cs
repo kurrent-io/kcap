@@ -48,6 +48,9 @@ public sealed class LocalBundlePrefetch(Func<IKcapCli> cli, CancellationToken li
         lock (_lock) {
             var cancelled = _interrupt is { IsCancellationRequested: true };
             if (_started && !cancelled) return;
+            // A cancelled run still holds archive.partial, which Windows refuses a second writer: the replacement
+            // fetch waits for it to exit rather than racing it and failing the cache step setup needs.
+            var ended = Completion;
             if (cancelled) {
                 // Only the announcement the cancelled run made is stale: the new fetch announces its own.
                 Volatile.Write(ref _announcedDownload, null);
@@ -56,7 +59,10 @@ public sealed class LocalBundlePrefetch(Func<IKcapCli> cli, CancellationToken li
             _started = true;
             var interrupt = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
             _interrupt  = interrupt;
-            Completion = Task.Run(() => RunAsync(interrupt.Token), CancellationToken.None);
+            Completion = Task.Run(async () => {
+                await ended.ConfigureAwait(false);
+                await RunAsync(interrupt.Token).ConfigureAwait(false);
+            }, CancellationToken.None);
         }
     }
 
