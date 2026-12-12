@@ -105,12 +105,11 @@ sealed class UninstallCommand(
             }
         }
 
-        var configDir = config.Directory;
-        var plan      = new UninstallPlan(harnesses, home);
-        // Captured before Remove(), which can leave git choosing the other global config file.
-        var gitHook       = new GitHookInstaller(home);
-        var gitHookConfig = gitHook.ConfigFilePath;
-        var gitHookLine   = UninstallPlan.GitHookLine(gitHook, gitHookConfig);
+        var configDir      = config.Directory;
+        var plan           = new UninstallPlan(harnesses, home);
+        var gitHook        = new GitHookInstaller(home);
+        // Read before Remove(): the include and any older entry it names are gone afterwards.
+        var gitHookTargets = UninstallPlan.GitHookTargets(gitHook);
 
         await console.Out.WriteLineAsync("This will remove kcap from your machine:");
         await console.Out.WriteLineAsync("  • Stop any running daemons and watcher processes");
@@ -138,7 +137,7 @@ sealed class UninstallCommand(
 
         foreach (var line in plan.HarnessLines()) await console.Out.WriteLineAsync($"  • {line}");
 
-        if (gitHookLine is not null) await console.Out.WriteLineAsync($"  • {gitHookLine}");
+        if (gitHookTargets is not null) await console.Out.WriteLineAsync($"  • Remove {gitHookTargets}");
 
         await console.Out.WriteLineAsync($"  • Remove agent skills under {agents.UserSkillsDir} and vendor-specific skill trees");
         await console.Out.WriteLineAsync($"  • Remove {Path.Combine(home.Path, ".cache", "kcap")} and legacy Cursor pending recordings");
@@ -306,8 +305,8 @@ sealed class UninstallCommand(
             if (!gitHook.Remove()) {
                 await console.Error.WriteLineAsync("Could not remove the kcap git hook. Fix the global git configuration and retry.");
                 hadFailures = true;
-            } else if (gitHookLine is not null) {
-                await console.Out.WriteLineAsync($"Removed the kcap git hook: {gitHook.HookFilePath}, and its include from {gitHookConfig}.");
+            } else if (gitHookTargets is not null) {
+                await console.Out.WriteLineAsync($"Removed {gitHookTargets}.");
             }
 
             // These installers drop their marker only when they changed the JSON, so a marker beside

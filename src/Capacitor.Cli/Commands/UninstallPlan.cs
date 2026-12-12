@@ -20,8 +20,8 @@ namespace Capacitor.Cli.Commands;
 
 /// <summary>
 /// The per-harness lines <c>kcap uninstall</c> prints, built from the machine rather than from the list of
-/// vendors kcap knows: a vendor whose own probe finds nothing kcap left there produces no line, and a line
-/// names every file that vendor's removal edits.
+/// vendors kcap knows: a vendor whose own probes find nothing kcap left there produces no line, and a line names
+/// only the files whose probe did.
 /// </summary>
 /// <remarks>
 /// The probes are the ones <c>kcap plugin remove</c> branches on, the MCP ownership marker included: a "tools only"
@@ -38,57 +38,77 @@ sealed class UninstallPlan(HarnessRegistry harnesses, UserHome home) {
             lines.Add(From([claude.UserSettings]));
 
         var codex = harnesses.Of<CodexHarness>().Paths;
-        if (CodexHooksInstaller.ReferencesKcapHook(codex.UserHooksJson)
-         || CodexConfigToml.HasMcpInstallRecord(codex.ConfigToml)
-         || CodexConfigToml.HasHookTrustClaim(codex.ConfigToml))
-            lines.Add(From([codex.UserHooksJson, codex.ConfigToml]));
+        var codexFiles = Touched(
+            (codex.UserHooksJson, CodexHooksInstaller.ReferencesKcapHook(codex.UserHooksJson)),
+            (codex.ConfigToml, CodexConfigToml.HasMcpInstallRecord(codex.ConfigToml)
+                            || CodexConfigToml.HasHookTrustClaim(codex.ConfigToml)));
+        if (codexFiles.Count > 0) lines.Add(From(codexFiles));
 
         var cursor = harnesses.Of<CursorHarness>().Paths;
-        if (CursorHooksInstaller.IsInstalled(cursor.UserHooksJson)
-         || HarnessMcpProjections.Cursor.OwnsAnything(cursor.UserMcpJson, home))
-            lines.Add(From([cursor.UserHooksJson, cursor.UserMcpJson]));
+        var cursorFiles = Touched(
+            (cursor.UserHooksJson, CursorHooksInstaller.IsInstalled(cursor.UserHooksJson)),
+            (cursor.UserMcpJson, HarnessMcpProjections.Cursor.OwnsAnything(cursor.UserMcpJson, home)));
+        if (cursorFiles.Count > 0) lines.Add(From(cursorFiles));
 
         var copilot = harnesses.Of<CopilotHarness>().Paths;
-        if (CopilotHooksInstaller.IsInstalled(copilot.KcapHooksJson)
-         || HarnessMcpProjections.Copilot.OwnsAnything(copilot.McpConfigJson, home)
-         || AgentInstructionsWriter.IsInstalled(copilot.InstructionsMd))
-            lines.Add(From([copilot.KcapHooksJson, copilot.McpConfigJson, copilot.InstructionsMd]));
+        var copilotFiles = Touched(
+            (copilot.KcapHooksJson, CopilotHooksInstaller.IsInstalled(copilot.KcapHooksJson)),
+            (copilot.McpConfigJson, HarnessMcpProjections.Copilot.OwnsAnything(copilot.McpConfigJson, home)),
+            (copilot.InstructionsMd, AgentInstructionsWriter.IsInstalled(copilot.InstructionsMd)));
+        if (copilotFiles.Count > 0) lines.Add(From(copilotFiles));
         // Only kcap's own marker makes the setting kcap's to take back out.
         if (File.Exists(CopilotToolSearch.MarkerPath(copilot.SettingsJson)))
             lines.Add($"Turn Copilot tool search back off in {copilot.SettingsJson}");
 
         var gemini = harnesses.Of<GeminiHarness>().Paths;
-        if (GeminiHooksInstaller.IsInstalled(gemini.SettingsJson)
-         || HarnessMcpProjections.Gemini.OwnsAnything(gemini.SettingsJson, home)
-         || AgentInstructionsWriter.IsInstalled(gemini.GeminiMd))
-            lines.Add(From([gemini.SettingsJson, gemini.GeminiMd]));
+        var geminiFiles = Touched(
+            (gemini.SettingsJson, GeminiHooksInstaller.IsInstalled(gemini.SettingsJson)
+                               || HarnessMcpProjections.Gemini.OwnsAnything(gemini.SettingsJson, home)),
+            (gemini.GeminiMd, AgentInstructionsWriter.IsInstalled(gemini.GeminiMd)));
+        if (geminiFiles.Count > 0) lines.Add(From(geminiFiles));
 
-        var kiro = harnesses.Of<KiroHarness>().Paths;
-        if (KiroHooksInstaller.IsInstalled(kiro.KcapAgentJson)
-         || HarnessMcpProjections.Kiro.OwnsAnything(kiro.SettingsMcpJson, home))
-            lines.Add($"Remove {kiro.KcapAgentJson} and kcap entries from {kiro.SettingsMcpJson}, and restore the previous default Kiro agent");
+        var kiro  = harnesses.Of<KiroHarness>().Paths;
+        var crew  = harnesses.Of<KiroHarness>().Crew;
+        var agent = KiroHooksInstaller.IsInstalled(kiro.KcapAgentJson);
+        var kiroParts = new List<string>();
+        if (agent) kiroParts.Add($"kcap's Kiro agent {kiro.KcapAgentJson}");
+        if (HarnessMcpProjections.Kiro.OwnsAnything(kiro.SettingsMcpJson, home))
+            kiroParts.Add($"kcap entries in {kiro.SettingsMcpJson}");
+        if (KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript))
+            kiroParts.Add($"the Kiro Crew hook {crew.SpawnHookScript}");
+        // The restore edits the settings file only for an agent kcap installed.
+        if (kiroParts.Count > 0)
+            lines.Add(agent ? $"Remove {Join(kiroParts)}, and restore the previous default Kiro agent" : $"Remove {Join(kiroParts)}");
 
         var pi = harnesses.Of<PiHarness>().Paths;
-        if (PiExtensionInstaller.IsInstalled(pi.KcapExtension)
-         || PiMcpExtensionInstaller.IsInstalled(pi.KcapMcpExtension)
-         || AgentInstructionsWriter.IsInstalled(pi.AgentsMd))
-            lines.Add(From([pi.KcapExtension, pi.KcapMcpExtension, pi.AgentsMd]));
+        var piFiles = Touched(
+            (pi.KcapExtension, PiExtensionInstaller.IsInstalled(pi.KcapExtension)),
+            (pi.KcapMcpExtension, PiMcpExtensionInstaller.IsInstalled(pi.KcapMcpExtension)),
+            (pi.AgentsMd, AgentInstructionsWriter.IsInstalled(pi.AgentsMd)));
+        if (piFiles.Count > 0) lines.Add(From(piFiles));
 
         var openCode = harnesses.Of<OpenCodeHarness>().Paths;
-        if (OpenCodeExtensionInstaller.IsInstalled(openCode.KcapPlugin)
-         || HarnessMcpProjections.OpenCode.OwnsAnything(openCode.McpConfigJson, home)
-         || AgentInstructionsWriter.IsInstalled(openCode.AgentsMd))
-            lines.Add(From([openCode.KcapPlugin, openCode.McpConfigJson, openCode.AgentsMd]));
+        var openCodeFiles = Touched(
+            (openCode.KcapPlugin, OpenCodeExtensionInstaller.IsInstalled(openCode.KcapPlugin)),
+            (openCode.McpConfigJson, HarnessMcpProjections.OpenCode.OwnsAnything(openCode.McpConfigJson, home)),
+            (openCode.AgentsMd, AgentInstructionsWriter.IsInstalled(openCode.AgentsMd)));
+        if (openCodeFiles.Count > 0) lines.Add(From(openCodeFiles));
 
         var antigravity = harnesses.Of<AntigravityHarness>().Paths;
-        if (AntigravityHooksInstaller.IsInstalled(antigravity.GlobalHooksJson)
-         || HarnessMcpProjections.Antigravity.OwnsAnything(antigravity.McpConfigJson, home))
-            lines.Add($"Remove {antigravity.PluginDir} (hooks.json, and plugin.json unless other hooks remain) and kcap entries from {antigravity.McpConfigJson}");
+        var antigravityHooks = AntigravityHooksInstaller.IsInstalled(antigravity.GlobalHooksJson);
+        var antigravityMcp   = HarnessMcpProjections.Antigravity.OwnsAnything(antigravity.McpConfigJson, home);
+        if (antigravityHooks)
+            lines.Add(antigravityMcp
+                ? $"Remove {antigravity.PluginDir} (hooks.json, and plugin.json unless other hooks remain) and kcap entries from {antigravity.McpConfigJson}"
+                : $"Remove {antigravity.PluginDir} (hooks.json, and plugin.json unless other hooks remain)");
+        else if (antigravityMcp)
+            lines.Add(From([antigravity.McpConfigJson]));
 
         var vibe = harnesses.Of<MistralVibeHarness>().Paths;
-        if (MistralVibeHooksInstaller.IsInstalled(vibe.HooksToml)
-         || MistralVibeConfigToml.OwnsAnything(vibe.ConfigToml))
-            lines.Add(From([vibe.HooksToml, vibe.ConfigToml]));
+        var vibeFiles = Touched(
+            (vibe.HooksToml, MistralVibeHooksInstaller.IsInstalled(vibe.HooksToml)),
+            (vibe.ConfigToml, MistralVibeConfigToml.OwnsAnything(vibe.ConfigToml)));
+        if (vibeFiles.Count > 0) lines.Add(From(vibeFiles));
 
         var grok = harnesses.Of<GrokHarness>().Paths;
         if (GrokHooksInstaller.IsInstalled(grok.KcapHooksJson))
@@ -102,17 +122,32 @@ sealed class UninstallPlan(HarnessRegistry harnesses, UserHome home) {
         return lines;
     }
 
-    /// <summary>The git hook's line, when a global git config includes kcap's file or holds an entry older kcap
-    /// wrote into it; null when there is nothing there.</summary>
-    public static string? GitHookLine(GitHookInstaller gitHook, string configFile) =>
-        gitHook.IsInstalled()
-            ? $"Remove the kcap git hook in {gitHook.HookFilePath}, and its include from {configFile}"
-            : null;
+    /// <summary>What removing the git hook edits, as one phrase for the plan and the run's output: the hook file,
+    /// and the include or the entry each global config file that actually holds one. Null when nothing there holds
+    /// or references the hook.</summary>
+    public static string? GitHookTargets(GitHookInstaller gitHook) {
+        var includes = gitHook.ConfigFilesWithInclude();
+        // A file can hold both; its include already names it.
+        var older    = gitHook.ConfigFilesWithOlderEntry().Where(file => !includes.Contains(file)).ToList();
+
+        // The hook file is deleted even when no git is installed to read the config files, so it counts on its own.
+        if (includes.Count == 0 && older.Count == 0 && !File.Exists(gitHook.HookFilePath)) return null;
+
+        var parts = new List<string> { $"the kcap git hook in {gitHook.HookFilePath}" };
+        if (includes.Count > 0) parts.Add($"its include from {Join(includes)}");
+        if (older.Count > 0) parts.Add($"its entry in {Join(older)}");
+
+        return Join(parts);
+    }
 
     /// <summary>What runs the local server, named by the service that manages it: on Windows that is a Scheduled
     /// Task or <c>kcap-service</c>, whichever this installation left in charge.</summary>
     public static string ServerUnit(LocalStack local) =>
         $"the {local.Service.Describe} {local.Service.Name(LocalServerUnit.ForInstallation(local.Root, 0))}";
+
+    /// <summary>The files whose own probe found something, so a line names no file the removal leaves alone.</summary>
+    static List<string> Touched(params (string File, bool Found)[] probes) =>
+        [.. probes.Where(probe => probe.Found).Select(probe => probe.File)];
 
     static string From(IReadOnlyList<string> files) => $"Remove kcap entries from {Join(files)}";
 

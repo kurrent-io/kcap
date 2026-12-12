@@ -1102,6 +1102,7 @@ public class UninstallCommandTests {
         await File.WriteAllTextAsync(codex.UserHooksJson, """
             {"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kcap codex-hook","timeout":30}]}]}}
             """);
+        CodexConfigToml.RegisterKcapMcpServers(codex.ConfigToml, () => "/opt/kcap/kcap");
 
         var pi = harnesses.Of<PiHarness>().Paths;
         Directory.CreateDirectory(Path.GetDirectoryName(pi.KcapExtension)!);
@@ -1112,7 +1113,7 @@ public class UninstallCommandTests {
         var openCode = harnesses.Of<OpenCodeHarness>().Paths;
         Directory.CreateDirectory(Path.GetDirectoryName(openCode.KcapPlugin)!);
         await File.WriteAllTextAsync(openCode.KcapPlugin, "export default function() {}");
-        await File.WriteAllTextAsync(openCode.McpConfigJson, "{}");
+        HarnessMcpProjections.OpenCode.Register(openCode.McpConfigJson, fixture.UserHome);
         AgentInstructionsWriter.Write(openCode.AgentsMd, "kcap steering");
 
         var exit = await NewCommand(fixture, stdin: "n\n").HandleAsync(["uninstall"]);
@@ -1162,6 +1163,54 @@ public class UninstallCommandTests {
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(output).Contains(cursor.UserMcpJson);
         await Assert.That(output).Contains(kiro.SettingsMcpJson);
+        // No agent file, so there is no default agent to restore.
+        await Assert.That(output).DoesNotContain("restore the previous default Kiro agent");
+    }
+
+    /// <summary>Each line names only the files whose own probe found something: an install that wrote hooks and
+    /// nothing else has no entries in the vendor's other files.</summary>
+    [Test]
+    public async Task The_plan_leaves_out_a_vendor_file_kcap_never_touched() {
+        await using var fixture = await Fixture.CreateAsync();
+        var harnesses = TestHarnesses.Under(fixture.UserHome);
+
+        var copilot = harnesses.Of<CopilotHarness>().Paths;
+        Directory.CreateDirectory(Path.GetDirectoryName(copilot.KcapHooksJson)!);
+        await File.WriteAllTextAsync(copilot.KcapHooksJson, """
+            {"version":1,"hooks":{"sessionStart":[{"type":"command","command":"kcap hook --copilot --event sessionStart","timeoutSec":30}]}}
+            """);
+
+        var cursor = harnesses.Of<CursorHarness>().Paths;
+        Directory.CreateDirectory(Path.GetDirectoryName(cursor.UserHooksJson)!);
+        await File.WriteAllTextAsync(cursor.UserHooksJson, """
+            {"version":1,"hooks":{"sessionStart":[{"command":"kcap hook --cursor"}]}}
+            """);
+
+        var exit = await NewCommand(fixture, stdin: "n\n").HandleAsync(["uninstall"]);
+
+        var output = fixture.Out.ToString();
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).Contains(copilot.KcapHooksJson);
+        await Assert.That(output).DoesNotContain(copilot.InstructionsMd);
+        await Assert.That(output).DoesNotContain(copilot.McpConfigJson);
+        await Assert.That(output).Contains(cursor.UserHooksJson);
+        await Assert.That(output).DoesNotContain(cursor.UserMcpJson);
+    }
+
+    /// <summary>Kiro's Crew hook is a file `plugin remove --kiro` deletes on its own, so the plan has to name it
+    /// even when nothing else of Kiro's is installed.</summary>
+    [Test]
+    public async Task The_plan_names_the_kiro_crew_hook() {
+        await using var fixture = await Fixture.CreateAsync();
+        var crew = TestHarnesses.Under(fixture.UserHome).Of<KiroHarness>().Crew;
+        Directory.CreateDirectory(crew.HooksDir);
+        await File.WriteAllTextAsync(crew.SpawnHookScript, KiroCrewHookInstaller.Render("/opt/kcap"));
+
+        var exit = await NewCommand(fixture, stdin: "n\n").HandleAsync(["uninstall"]);
+
+        var output = fixture.Out.ToString();
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).Contains(crew.SpawnHookScript);
     }
 
     /// <summary>Antigravity's plugin.json is load-bearing and its removal deletes it, so the line names the plugin
@@ -1191,6 +1240,49 @@ public class UninstallCommandTests {
         var output = fixture.Out.ToString();
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(output).Contains($"Remove the kcap git hook in {gitHook.HookFilePath}, and its include from {gitHook.ConfigFilePath}");
+    }
+
+    /// <summary>An entry older kcap wrote straight into the config has no include to name, so the plan names the
+    /// file that holds it instead.</summary>
+    [Test]
+    public async Task The_plan_names_a_config_file_holding_an_entry_older_kcap_wrote() {
+        await using var fixture = await Fixture.CreateAsync();
+        var dotfile = Path.Combine(fixture.Home, ".gitconfig");
+        await File.WriteAllTextAsync(dotfile, """
+            [hook "kcap"]
+            command = "'/opt/kcap/kcap' git-hook"
+            event = post-commit
+            """);
+
+        var exit = await NewCommand(fixture, stdin: "n\n").HandleAsync(["uninstall"]);
+
+        var output = fixture.Out.ToString();
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).Contains($"its entry in {dotfile}");
+        await Assert.That(output).DoesNotContain("its include from");
+    }
+
+    /// <summary>The include is named from the file that holds it: a <c>~/.gitconfig</c> created after the install
+    /// is the one git would write from then on, not the one carrying the line.</summary>
+    [Test]
+    public async Task The_plan_names_the_global_config_file_that_holds_the_include() {
+        await using var fixture = await Fixture.CreateAsync();
+        var xdg = Path.Combine(fixture.Home, ".config", "git", "config");
+        Directory.CreateDirectory(Path.GetDirectoryName(xdg)!);
+        await File.WriteAllTextAsync(xdg, "");
+
+        var gitHook = new GitHookInstaller(fixture.UserHome, () => "/opt/kcap/kcap", gitTimeout: TimeSpan.FromMinutes(1));
+        await Assert.That(gitHook.Install()).IsTrue();
+
+        var dotfile = Path.Combine(fixture.Home, ".gitconfig");
+        await File.WriteAllTextAsync(dotfile, "# written after the hook was installed\n");
+
+        var exit = await NewCommand(fixture, stdin: "n\n").HandleAsync(["uninstall"]);
+
+        var output = fixture.Out.ToString();
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).Contains($"its include from {xdg}");
+        await Assert.That(output).DoesNotContain($"its include from {dotfile}");
     }
 
     /// <summary>The server's line is the supervisor this machine actually has — on Windows the Scheduled Task or
@@ -1225,7 +1317,7 @@ public class UninstallCommandTests {
 
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(fixture.Out.ToString()).Contains(
-            $"Removed the kcap git hook: {gitHook.HookFilePath}, and its include from {gitHook.ConfigFilePath}.");
+            $"Removed the kcap git hook in {gitHook.HookFilePath}, and its include from {gitHook.ConfigFilePath}.");
         await Assert.That(gitHook.IsInstalled()).IsFalse();
     }
 

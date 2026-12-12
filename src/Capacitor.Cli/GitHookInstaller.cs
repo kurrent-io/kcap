@@ -47,6 +47,17 @@ sealed partial class GitHookInstaller(UserHome home, Func<string?>? resolveBinar
 
     public bool IsInstalled() => GlobalFiles().Any(file => Includes(file) == true || HasOlderEntry(file) == true);
 
+    /// <summary>The global config files whose <c>include.path</c> names the hook file; empty when git cannot read
+    /// them or none does. Named rather than assumed, because the file git would write is not necessarily the one
+    /// holding the include.</summary>
+    public IReadOnlyList<string> ConfigFilesWithInclude() =>
+        [.. GlobalFiles().Where(file => Includes(file) == true)];
+
+    /// <summary>The global config files holding an entry older kcap wrote into the config itself, which has no
+    /// include to remove.</summary>
+    public IReadOnlyList<string> ConfigFilesWithOlderEntry() =>
+        [.. GlobalFiles().Where(file => HasOlderEntry(file) == true)];
+
     bool Apply(bool optIn, out bool changed) {
         changed = false;
 
