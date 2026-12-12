@@ -349,16 +349,25 @@ sealed class WindowsScheduledTaskServiceManager(
         if (!EndDaemon(serviceId, out error)) return false;
 
         var xmlPath = TaskXmlTempPath(config, serviceId);
+        var written = false;
+        var restored = false;
         try {
             _writeUnit(snapshot.WrapperPath, snapshot.Wrapper, WrapperEncoding);
             _writeUnit(xmlPath, snapshot.TaskXml, Encoding.Unicode);
+            written = true;
             error = Schtasks(WindowsTaskUnit.CreateArgs(serviceId, xmlPath));
+            restored = error is null;
+            // A registration the supervisor refused leaves the definition as the wrapper's only readable copy.
+            if (!restored) error = $"{error} The task's definition is kept at {xmlPath}.";
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             error = ex.Message;
         } finally {
-            // A temp file left behind is nothing; an exception escaping here would lose the restore's own outcome.
-            try { if (File.Exists(xmlPath)) File.Delete(xmlPath); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            // Nothing is lost by deleting the temp file once it registered, or when it was never written whole;
+            // an exception escaping here would lose the restore's own outcome.
+            if (!written || restored) {
+                try { if (File.Exists(xmlPath)) File.Delete(xmlPath); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
         }
 
         return error is null;
