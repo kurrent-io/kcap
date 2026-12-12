@@ -167,13 +167,10 @@ if (isHook && args.Contains("--claude")) {
     HookTiming.DescribeFrom(claudeHookBody);
     HookTiming.Mark("stdin");
 
-    // Claude sends the title prompt through whichever shell it has, PowerShell when it has no Bash.
-    var posixShell = ClaudeStatusLineCommand.PosixShell(Environment.GetEnvironmentVariable);
-
     if (args.Contains(ClaudeTitlePrompt.Flag)) {
         var titleOutput = new StringWriter();
         var titled = ClaudeTitlePrompt.Handle(claudeHookBody, config, WatcherPaths.FromEnvironment(config),
-            posixShell, titleOutput, Console.Error);
+            ClaudeStatusLineCommand.PosixShell(Environment.GetEnvironmentVariable), titleOutput, Console.Error);
         HookTiming.Mark("title-prompt");
 
         claudeSideOutputs.Add(titleOutput.ToString());
