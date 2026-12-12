@@ -114,6 +114,8 @@ internal sealed partial class PtyHostedAgentRuntime(
     long                             _lastOutputAt;
     volatile bool                    _sawOutput;
     volatile bool                    _stopRequested;
+    readonly Lock                    _gracefulStopGate = new();
+    Task?                            _gracefulStop;
     volatile bool                    _stopRequestedDuringDialog;
     bool                             _deliveryHoldsLane;
     TaskCompletionSource?            _dialogGone;
@@ -601,16 +603,21 @@ internal sealed partial class PtyHostedAgentRuntime(
         var started = time.GetTimestamp();
 
         while (DialogGone is null && !pty.HasExited && !_stopRequested && time.GetElapsedTime(started) < LaunchPromptMaxWait) {
-            var quietFor = time.GetElapsedTime(Volatile.Read(ref _lastOutputAt));
-            // Quiet alone is no proof: Claude can go silent between erasing a dialog and drawing its prompt again.
-            // A turn the dialog interrupted keeps drawing once it is answered, so a prompt box that has stood
-            // through the quiet window is enough.
-            var prompt = Volatile.Read(ref _promptShown);
-            if (LooksReadyForInput && prompt != 2
-             && (quietFor >= LaunchPromptQuietWindow || prompt == 1 && time.GetElapsedTime(Volatile.Read(ref _promptShownAt)) >= LaunchPromptQuietWindow)) return;
+            if (ComposerSettled(out var quietFor)) return;
 
             await Task.Delay(quietFor < LaunchPromptQuietWindow ? LaunchPromptQuietWindow - quietFor : LaunchPromptPoll, time, _disposal.Token);
         }
+    }
+
+    /// <summary>Quiet alone is no proof: Claude can go silent between erasing a dialog and drawing its prompt again. A
+    /// turn the dialog interrupted keeps drawing once it is answered, so a prompt box that has stood through the quiet
+    /// window is enough.</summary>
+    bool ComposerSettled(out TimeSpan quietFor) {
+        quietFor = time.GetElapsedTime(Volatile.Read(ref _lastOutputAt));
+        var prompt = Volatile.Read(ref _promptShown);
+
+        return LooksReadyForInput && prompt != 2
+            && (quietFor >= LaunchPromptQuietWindow || prompt == 1 && time.GetElapsedTime(Volatile.Read(ref _promptShownAt)) >= LaunchPromptQuietWindow);
     }
 
     /// <summary>
@@ -784,9 +791,24 @@ internal sealed partial class PtyHostedAgentRuntime(
     /// Closes any dialog on screen, then writes "/exit" and submits it. Takes the input lane when it
     /// can, but gives up after <see cref="GracefulStopLaneWait"/> and writes anyway: on a real PTY
     /// both writers share the master fd regardless, and the lane must never be what keeps the stop
-    /// from being asked for.
+    /// from being asked for. Without the lane it leaves a dialog alone, since the writer holding the
+    /// lane judges its own Enter by that dialog. A stop asked for while one is under way waits for that
+    /// one rather than pressing its own Esc, which would open the rewind menu.
     /// </summary>
-    public async Task RequestGracefulStopAsync() {
+    public Task RequestGracefulStopAsync() {
+        var shared = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gracefulStopGate) {
+            if (_gracefulStop is { IsCompleted: false } running) return running;
+            _gracefulStop = shared.Task;
+        }
+
+        var stop = GracefulStopAsync();
+        _ = stop.ContinueWith(_ => shared.TrySetResult(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+
+        return stop;
+    }
+
+    async Task GracefulStopAsync() {
         if (DialogGone is not null) _stopRequestedDuringDialog = true;
         _stopRequested = true;
         var holdsLane  = await TakeLaneWithinAsync(GracefulStopLaneWait);
@@ -795,7 +817,7 @@ internal sealed partial class PtyHostedAgentRuntime(
         var   submitted = false;
 
         try {
-            await CloseDialogsForStopAsync();
+            if (holdsLane) await CloseDialogsForStopAsync();
             // Without the lane the write can land inside another message's, and neither row is then the one written.
             if (holdsLane) entry = Pending(InputAuthor.Daemon, "/exit");
             else inputLog?.Suspend("a stop wrote to the terminal without the input lane");
@@ -820,19 +842,18 @@ internal sealed partial class PtyHostedAgentRuntime(
             } catch (TimeoutException) {
                 return;
             }
-            await WaitForQuietAsync(StopDialogCloseWait);
+            await WaitForComposerAsync(StopDialogCloseWait);
         }
     }
 
     /// <summary>Keys typed while Claude redraws after a dialog are lost, and a second Esc inside its
-    /// double-press window opens the rewind menu.</summary>
-    async Task WaitForQuietAsync(TimeSpan limit) {
+    /// double-press window opens the rewind menu: waits, up to <paramref name="limit"/>, for the composer
+    /// a held message waits for, or for another dialog.</summary>
+    async Task WaitForComposerAsync(TimeSpan limit) {
         var started = time.GetTimestamp();
-        while (!pty.HasExited && time.GetElapsedTime(started) < limit) {
-            var quietFor = time.GetElapsedTime(Volatile.Read(ref _lastOutputAt));
-            if (quietFor >= LaunchPromptQuietWindow) return;
-            await Task.Delay(LaunchPromptQuietWindow - quietFor, time, _disposal.Token);
-        }
+
+        while (DialogGone is null && !pty.HasExited && time.GetElapsedTime(started) < limit && !ComposerSettled(out var quietFor))
+            await Task.Delay(quietFor < LaunchPromptQuietWindow ? LaunchPromptQuietWindow - quietFor : LaunchPromptPoll, time, _disposal.Token);
     }
 
     async Task<bool> TakeLaneWithinAsync(TimeSpan wait) {
