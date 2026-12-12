@@ -415,7 +415,8 @@ The daemon side stays as the spec's Part 2 designs it, with one change: what tel
 **Where entries come from.** The PTY runtime makes them, because it alone knows when bytes reach the PTY and in what order. It appends Pending under the lock that orders its writes, writes the paste, and marks the entry Written once the submit Enter is out. A paste that never started is abandoned. One that failed after the paste suspends stamping, because nobody can say whether a row will come
 - A server dispatch makes an entry with its dispatch id. A local `SendText` or `SendTextWithAttachments` makes one for the owner, stamped local. A launch prompt makes one with its dispatch id (Task 13), or the daemon's own text from a server that sends none. Compaction's `/compact` makes one with the compaction request's dispatch id. A resume nudge and a dispatch with no id make the daemon's own text
 - An entry is made only for text `PersonRows.IsPersonText` calls a person's, so a message whose row will never be compared doesn't wait at the head of the log
-- A raw chunk holding a CR or LF, terminal replies aside, and a special key whose bytes hold one, suspend stamping. The runtime's own repeated submit Enters belong to their entry and suspend nothing
+- A raw chunk holding a CR or LF, terminal replies aside, and a special key whose bytes hold one, suspend stamping, unless the dialog detector sees a dialog and no text has been typed since it appeared (`TerminalInput.CarriesText`). The runtime's own repeated submit Enters belong to their entry and suspend nothing
+- A slash command a hosted Claude agent can't paste safely is refused before it reaches the runtime, so it makes no entry: `ClaudeComposerCommands` in `Harness/Claude/`, fed by the launch's `ClaudeCommandProbe`, decides from Claude's command list as the spec's Part 2 Decision says. A remote message with no text and no files is refused there too
 - The text hashed is the text pasted, the attachment trailer included
 
 **Matching.** For each line it is asked about, the stamper:
@@ -424,7 +425,7 @@ The daemon side stays as the spec's Part 2 designs it, with one change: what tel
 - runs `PersonRows.Text` on the raw line. Raw rather than redacted, because the entry's hash is of what was pasted, while the batch carries the redacted line's events. A line that isn't a person-authored row returns nothing and changes nothing
 - compares the row's text with the oldest open entry, Pending or Written, because the row can be read before the write's completion is recorded. A match persists a match record (line number, line hash, and the stamp, or none for the daemon's own text) and retires the entry in one write. A mismatch, or a person-authored row with no entry, suspends
 
-The match rule is unproven on real sessions, because G2 hasn't run. What it decides sits in `PersonRows.Text` and `InputLog.Match`, so narrowing it there is all G2 can ask for, and the rows it narrows out go unstamped to the FIFO matcher
+G2 found order holding and text not, so both sides compare in the server's receipt form (`ReceiptText.Of`) rather than as pasted. What the rule decides still sits in `PersonRows.Text` and `InputLog.Match`, and the rows it leaves out go unstamped to the FIFO matcher
 
 **Suspension, crash and replay** stay as the spec says. Only a new process ends suspension. `ResetForNewProcess` discards open entries and stamps from the first line the old process didn't write, counted from the transcript as the new process starts. A Pending entry at load suspends. A match record goes once its line is acknowledged, spooled and final-drain lines included
 
@@ -449,6 +450,9 @@ The match rule is unproven on real sessions, because G2 hasn't run. What it deci
   - `A_text_no_person_row_would_carry_makes_no_entry`
   - `Person_rows_come_from_the_projection`, in `PersonRowsTests`: a human prompt, a queued prompt and a slash command give their text; a tool result, a meta row, a task notification, a compact summary and an assistant row give none
   - `TerminalChatInput_sends_plain_text_through_SendText`, in the app tests
+  - `A_paste_Claude_rewrites_still_takes_its_entry`, in `InputLogTests`, with `ReceiptTextTests` pinning the receipt form
+  - `An_Enter_that_can_only_answer_a_dialog_does_not_suspend`, and `Text_typed_into_a_dialog_ends_the_exemption_until_the_next_dialog_appears`
+  - `ClaudeComposerCommandsTests`, and `A_terminal_only_command_is_refused_with_its_sentence_and_a_pasted_one_lands` on both lanes
 - [ ] **Implement:** the log is one file per session in the daemon's owner-only state directory, rewritten whole through `AtomicFile` before the PTY write. Honour whatever G2 narrowed. The daemon writes a log only for a session it records, so nothing changes while `DaemonConfig.RecordHostedClaude` is off, which is its default
 - [ ] **Verify:** the suites. Then, the owner's to run: turn `RecordHostedClaude` on for hosted Claude on one VM and compare stamped attribution with FIFO on the same sessions for a week, from Task 11's log
 - [ ] **Commit:** `Stamp hosted rows from a persisted input log`, then `Send composer text through SendText from the terminal tab`
