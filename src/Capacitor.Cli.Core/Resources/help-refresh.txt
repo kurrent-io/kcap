@@ -17,7 +17,3 @@ run it yourself when one of them reports a step that failed.
 Exits non-zero when any step fails, listing each one. A daemon unit that
 only waits for its busy daemon is not a failure: the run names it and
 exits 3, and the next run repoints it.
-
-Rewritten Codex hooks are untrusted until you accept Codex's prompt, and
-Codex records nothing meanwhile. The run ends by naming them, and
-`kcap plugin install --codex` has Codex trust them.

@@ -1,7 +1,4 @@
 using Capacitor.Cli.Core;
-using Capacitor.Cli.Core.Accounts;
-using Capacitor.Cli.Core.Harness;
-using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Install;
 using Capacitor.Cli.Core.Mcp;
 
@@ -16,13 +13,8 @@ namespace Capacitor.Cli.Commands;
 /// stops the others. Every step is a no-op unless the user opted in earlier: the plugin steps carry
 /// <c>--if-installed</c>, and the daemon step acts only on service units that are already installed.</para>
 /// </summary>
-public sealed class RefreshCommand(IProcessRunner runner, Func<CodexHooksTrust>? codexTrust = null) {
-    /// <summary>The install's own runner, with the trust answer that needs no network and no <c>codex</c>
-    /// child, so the refresh keeps its budget.</summary>
-    public static RefreshCommand ForInstall(TimeProvider time, HarnessRegistry harnesses, AccountStore accounts) =>
-        new(new ProcessRunner(time), () => harnesses.ById(HarnessId.Codex) is CodexHarness codex
-            ? CodexHooksTrustCheck.Offline(accounts.TryLoad(), codex.Paths)
-            : CodexHooksTrust.Unknown);
+public sealed class RefreshCommand(IProcessRunner runner) {
+    public RefreshCommand(TimeProvider time) : this(new ProcessRunner(time)) { }
 
     internal static readonly IReadOnlyList<string[]> Steps = [
         ["plugin", "install", "--skills",      "--if-installed"],
@@ -108,12 +100,6 @@ public sealed class RefreshCommand(IProcessRunner runner, Func<CodexHooksTrust>?
         // Where the app reads the notices it shows: a unit still running a binary the update removed is worth
         // saying, even though nothing about it failed.
         if (deferred is not null) await stdout.WriteLineAsync(deferred);
-
-        // A refresh that rewrote Codex's hooks leaves them untrusted, which Codex reports as nothing being
-        // recorded and nothing else at this moment says. Failing steps still get the line: it is about what
-        // the harness now does, not about whether the refresh itself succeeded.
-        if (codexTrust?.Invoke() == CodexHooksTrust.Untrusted)
-            await stdout.WriteLineAsync(StatusGlyphs.ForConsole(StatusCommand.CodexUntrustedLine()));
 
         return failed.Count > 0 ? 1 : deferred is not null ? DeferredExit : 0;
     }

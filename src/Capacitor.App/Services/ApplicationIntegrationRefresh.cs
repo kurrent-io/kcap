@@ -41,9 +41,9 @@ internal sealed class ApplicationIntegrationRefresh(ConfigRoot config, IProcessR
             if (bundleRoot is null || cli is null || !File.Exists(config.Path(FileName))) return null;
             var result = await RunLockedAsync(cli, bundleRoot, requireMarker: true, ct);
             if (result is null) return null;
-            // The refresh's app-migration stdout is the notices it wrote for the app to show: today the one
-            // naming Codex hooks it left untrusted, which Codex then refuses to run. The steps that rewrote them
-            // have done so whatever the run's exit code says, so the notices ride with a failure as well.
+            // The refresh's app-migration stdout is the notices it wrote for the app to show, such as a daemon
+            // still running a binary the update removed. They stand whatever the exit code, so they ride with a
+            // failure as well.
             var notices = result.Stdout.Trim();
             if (!result.TimedOut && result.ExitCode == DeferredExit) return notices.Length > 0 ? notices : null;
             if (result.TimedOut || result.ExitCode != 0) {

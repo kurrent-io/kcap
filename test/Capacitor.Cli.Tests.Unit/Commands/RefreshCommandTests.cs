@@ -1,6 +1,5 @@
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
-using Capacitor.Cli.Core.Harness.Codex;
 
 namespace Capacitor.Cli.Tests.Unit.Commands;
 
@@ -91,36 +90,17 @@ public class RefreshCommandTests {
         await Assert.That(daemon).IsEquivalentTo(expected);
     }
 
-    /// <summary>The line a Codex-untrusted run writes is about what the harness now does, not about the refresh's
-    /// own success, so it keeps standing after the refresh's own line.</summary>
+    /// <summary>The app's own run shows what the refresh wrote to stdout, so a clean run leaves it empty rather
+    /// than carrying the human success line.</summary>
     [Test]
-    [Arguments(CodexHooksTrust.Untrusted, true)]
-    [Arguments(CodexHooksTrust.Trusted, false)]
-    [Arguments(CodexHooksTrust.Unknown, false)]
-    public async Task An_untrusted_codex_is_named_after_the_refresh(CodexHooksTrust trust, bool named) {
+    public async Task App_migration_stdout_leaves_out_the_success_line() {
         var stdout = new StringWriter();
 
-        var exit = await new RefreshCommand(new RecordingRunner(), () => trust)
-            .RunAsync("/x/bin/kcap", InstallKind.Unknown, () => null, stdout, TextWriter.Null);
-
-        await Assert.That(exit).IsEqualTo(0);
-        await Assert.That(stdout.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Length).IsEqualTo(named ? 2 : 1);
-        await Assert.That(stdout.ToString().Contains("kcap plugin install --codex")).IsEqualTo(named);
-        await Assert.That(stdout.ToString().StartsWith("Refreshed agent integrations.")).IsTrue();
-    }
-
-    /// <summary>The app's own run shows what the refresh wrote to stdout, so the human success line is not
-    /// among it: the notices are.</summary>
-    [Test]
-    public async Task App_migration_stdout_carries_only_the_notices_the_app_shows() {
-        var stdout = new StringWriter();
-
-        var exit = await new RefreshCommand(new RecordingRunner(), () => CodexHooksTrust.Untrusted)
+        var exit = await new RefreshCommand(new RecordingRunner())
             .RunAsync("/app/kcap", InstallKind.Unknown, () => null, stdout, TextWriter.Null, appMigration: true);
 
         await Assert.That(exit).IsEqualTo(0);
-        await Assert.That(stdout.ToString()).DoesNotContain("Refreshed agent integrations.");
-        await Assert.That(stdout.ToString()).Contains("kcap plugin install --codex");
+        await Assert.That(stdout.ToString()).IsEmpty();
     }
 
     /// <summary>A daemon unit waiting for its busy daemon is not a failed step: it names what waits on stdout,

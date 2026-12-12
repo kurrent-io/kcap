@@ -115,13 +115,13 @@ public class ApplicationIntegrationRefreshTests {
         await Assert.That(File.Exists(Tmp.PathTo("home/.codex/hooks.json"))).IsFalse();
     }
 
-    /// The refresh's app-migration stdout is the notices the app shows, so the line naming the Codex hooks it
-    /// left untrusted reaches a launch that finishes an update, not only a terminal.
+    /// The refresh's app-migration stdout is the notices the app shows, so a daemon still running a binary the
+    /// update removed is named to a launch that finishes an update, not only a terminal.
     [Test]
     public async Task A_Windows_refresh_returns_the_notice_the_refresh_wrote_for_the_app() {
         var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var root = Tmp.CreateDir("kcap");
-        var line = "Codex: kcap's hooks are installed, not trusted - Codex records nothing until you trust them.";
+        var line = "Daemon 'a' is busy, so it still runs /gone/kcap, which this update removed; the next refresh repoints it.";
         var refresh = new ApplicationIntegrationRefresh(config, new Runner((_, _) => new ProcessResult(0, line + "\n", "", false)));
         refresh.Schedule(root);
 
@@ -154,13 +154,13 @@ public class ApplicationIntegrationRefreshTests {
         await Assert.That(File.Exists(config.Path(ApplicationIntegrationRefresh.FileName))).IsFalse();
     }
 
-    /// <summary>A step that failed did not undo the hooks an earlier step rewrote, so the notice about them
+    /// <summary>A step that failed leaves the daemon another step deferred still waiting, so the notice about it
     /// rides with the warning rather than waiting for a run that exits 0.</summary>
     [Test]
     public async Task A_failed_Windows_refresh_keeps_the_notices_it_still_wrote() {
         var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var root = Tmp.CreateDir("kcap");
-        var line = "Codex: kcap's hooks are installed, not trusted - Codex records nothing until you trust them.";
+        var line = "Daemon 'a' is busy, so it still runs /gone/kcap, which this update removed; the next refresh repoints it.";
         var refresh = new ApplicationIntegrationRefresh(config, new Runner((_, _) => new ProcessResult(1, line + "\n", "hooks failed", false)));
         refresh.Schedule(root);
 
