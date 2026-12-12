@@ -134,7 +134,7 @@ public class RefreshCommandTests {
         var (stdout, stderr) = (new StringWriter(), new StringWriter());
 
         var exit = await new RefreshCommand(runner).RunAsync("/x/bin/kcap", InstallKind.Unknown, () => null,
-            stdout, stderr, appMigration: true);
+            stdout, stderr);
 
         await Assert.That(exit).IsEqualTo(RefreshCommand.DeferredExit);
         await Assert.That(stderr.ToString()).IsEqualTo("");
