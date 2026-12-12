@@ -23,14 +23,14 @@ public class WindowsScheduledTaskRepointTests {
         File.WriteAllText(Wrapper, WindowsTaskUnit.Wrapper(new ServiceSpec("laptop", binary, @"C:\logs\daemon.log",
             new Dictionary<string, string> { ["KCAP_PROFILE"] = "work" }, ["--max-agents", "4"])));
 
-    WindowsScheduledTaskServiceManager Manager(bool running, int? daemon = LiveDaemon) => new(
+    WindowsScheduledTaskServiceManager Manager(bool running, int? daemon = LiveDaemon, Func<int, string?>? killTree = null) => new(
         Config.Root,
         writeUnit: (path, content, encoding) => {
             _log.Add("write");
             File.WriteAllText(path, content, encoding ?? Encoding.UTF8);
         },
         daemonPid: _ => daemon,
-        killTree: _ => null,
+        killTree: killTree ?? (_ => null),
         schtasks: args => {
             _log.Add(args[0] == "/Query" && args.Contains("/XML") ? "/Query /XML" : args[0]);
             return args switch {
@@ -80,6 +80,23 @@ public class WindowsScheduledTaskRepointTests {
         await Assert.That(error).IsNull();
         await Assert.That(_log.SkipWhile(e => e != "/End")).IsEquivalentTo(["/End", "write", "/Run"], CollectionOrdering.Matching);
         await Assert.That(WindowsTaskUnit.BinaryFromWrapper(File.ReadAllText(Wrapper))).IsEqualTo(Moved);
+    }
+
+    /// <summary>`/End` takes the task's console host, so nothing else ties its daemon to the task any more: a kill
+    /// that fails must leave the record a later stop or uninstall ends it by, or it keeps the name lock and the
+    /// next start is refused it.</summary>
+    [Test]
+    public async Task A_daemon_that_survives_the_end_is_recorded_for_the_next_stop() {
+        Install(Legacy);
+
+        var outcome = Manager(running: true, killTree: _ => "access is denied")
+            .RepointDaemon("laptop", Moved, () => true, out var error);
+
+        await Assert.That(outcome).IsEqualTo(UnitRefresh.Failed);
+        await Assert.That(error).IsEqualTo("access is denied");
+        var record = WindowsScheduledTaskServiceManager.OrphanPath(Config.Root, "laptop");
+        await Assert.That(File.ReadAllText(record).Split('\n')[0]).IsEqualTo($"{LiveDaemon}");
+        await Assert.That(WindowsTaskUnit.BinaryFromWrapper(File.ReadAllText(Wrapper))).IsEqualTo(Legacy);
     }
 
     [Test]

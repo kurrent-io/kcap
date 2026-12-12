@@ -236,8 +236,10 @@ sealed class WindowsScheduledTaskServiceManager(
             }
         }
 
-        // A daemon still exiting has accepted the stop and kept its agents for the next one to resume.
-        if (_daemonPid(serviceId) is { } pid && pid != Environment.ProcessId && _killTree(pid) is { } killError) {
+        // A daemon still exiting has accepted the stop and kept its agents for the next one to resume. Through
+        // KillDaemon, so a kill that fails leaves the record the next stop or uninstall ends it by: /End has just
+        // taken the task's console host, and nothing else ties that daemon to the task any more.
+        if (_daemonPid(serviceId) is { } pid && pid != Environment.ProcessId && KillDaemon(serviceId, pid) is { } killError) {
             error = killError;
             return UnitRefresh.Failed;
         }

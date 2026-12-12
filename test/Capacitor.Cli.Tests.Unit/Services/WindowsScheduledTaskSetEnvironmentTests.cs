@@ -18,14 +18,14 @@ public class WindowsScheduledTaskSetEnvironmentTests {
     void Install(Dictionary<string, string> env, string binary = @"C:\kcap\kcap-daemon.exe") =>
         File.WriteAllText(Wrapper, WindowsTaskUnit.Wrapper(new ServiceSpec("laptop", binary, @"C:\logs\daemon.log", env, [])));
 
-    WindowsScheduledTaskServiceManager Manager(bool running, int? daemon = LiveDaemon) => new(
+    WindowsScheduledTaskServiceManager Manager(bool running, int? daemon = LiveDaemon, Func<int, string?>? killTree = null) => new(
         Config.Root,
         writeUnit: (path, content, encoding) => {
             _log.Add("write");
             File.WriteAllText(path, content, encoding ?? Encoding.UTF8);
         },
         daemonPid: _ => daemon,
-        killTree: _ => null,
+        killTree: killTree ?? (_ => null),
         schtasks: args => {
             _log.Add(args[0] == "/Query" && args.Contains("/XML") ? "/Query /XML" : args[0]);
             return args switch {
@@ -85,6 +85,22 @@ public class WindowsScheduledTaskSetEnvironmentTests {
 
         await Assert.That(outcome).IsEqualTo(UnitRefresh.Deferred);
         await Assert.That(_log).DoesNotContain("/End");
+        await Assert.That(WindowsTaskUnit.EnvFromWrapper(File.ReadAllText(Wrapper))["PATH"]).IsEqualTo(@"C:\bin");
+    }
+
+    /// <summary>`/End` has just taken the task's console host, so a daemon that survives the kill is reachable only
+    /// through the record: without it the next start is refused the name lock.</summary>
+    [Test]
+    public async Task A_daemon_that_survives_the_end_is_recorded_for_the_next_stop() {
+        Install(new() { ["PATH"] = @"C:\bin" });
+
+        var outcome = Manager(running: true, killTree: _ => "access is denied")
+            .SetEnvironment("laptop", "PATH", @"C:\bin;C:\npm", () => true, out var error);
+
+        await Assert.That(outcome).IsEqualTo(UnitRefresh.Failed);
+        await Assert.That(error).IsEqualTo("access is denied");
+        var record = WindowsScheduledTaskServiceManager.OrphanPath(Config.Root, "laptop");
+        await Assert.That(File.ReadAllText(record).Split('\n')[0]).IsEqualTo($"{LiveDaemon}");
         await Assert.That(WindowsTaskUnit.EnvFromWrapper(File.ReadAllText(Wrapper))["PATH"]).IsEqualTo(@"C:\bin");
     }
 
