@@ -13,9 +13,14 @@ public sealed class PersonRows(ITranscriptProjection projection, string sessionI
         if (projected.Events.Select(e => e.Payload).OfType<UserMessageReceived>().FirstOrDefault() is not { } message) return null;
         if (SchemaExtensions.Flag(SchemaExtensions.Slug(message, ClaudeCodeExtension.Slug), ClaudeCodeExtension.IsSidechain)) return null;
 
+        // A row recorded with another origin, such as a plugin's prompt, was typed by nobody, though the classifier may
+        // class its text as a person's, so it answers nothing pasted into the terminal
+        var origin = UserMessageOrigin.Of(message);
+        if (origin?.Kind is not (null or "human")) return null;
+
         // The classifier calls a receipt the harness carrying on, since it opens no turn, but Claude Code records a
         // command the person ran in nothing else, and the projection keeps only a person's receipts
-        if (UserMessageOrigin.Of(message)?.LocalCommand is { } receipt) return receipt;
+        if (origin?.LocalCommand is { } receipt) return receipt;
         if (UserMessageClassifier.Classify(message, vendor).Kind != UserMessageKind.Person) return null;
 
         var content = message.Content ?? "";

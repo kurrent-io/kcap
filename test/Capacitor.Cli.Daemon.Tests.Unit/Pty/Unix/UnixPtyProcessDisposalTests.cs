@@ -1,5 +1,9 @@
 using Capacitor.Cli.Daemon.Pty.Unix;
+using Capacitor.Cli.Daemon.Services;
+using Capacitor.Cli.Daemon.Tests.Unit.Services;
+using Microsoft.Extensions.Time.Testing;
 using Microsoft.Win32.SafeHandles;
+using TUnit.Core.Enums;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Pty.Unix;
 
@@ -133,6 +137,58 @@ public class UnixPtyProcessDisposalTests {
 
         await Assert.That(written).IsEqualTo(2);
         await Assert.That(reuse.WrittenBytes).IsEqualTo(2L);
+    }
+
+    /// <summary>A leader that outlives its disposal is still reaped once it exits: nothing else reaps it, and its
+    /// zombie would hold its pid for the daemon's lifetime. On macOS a session leader's exit waits for its terminal's
+    /// output to drain, so stopping that output (^S) holds the exit past any terminate, and closing the master at the
+    /// end of the disposal releases it.</summary>
+    [Test, RunOn(OS.MacOs)]
+    public async Task A_leader_that_outlives_its_disposal_is_reaped_once_it_exits() {
+        var       time    = new FakeTimeProvider();
+        using var spawner = new UnixSpawnerThread();
+        var proc = UnixPtyProcess.Spawn(
+            spawner, "/bin/sh",
+            ["-c", "echo \"CHILD:$$:DONE\"; sleep 0.5; while :; do echo 'output held by flow control'; done"],
+            AppContext.BaseDirectory, time);
+        var pid = proc.Pid;
+
+        using var stopClock = new CancellationTokenSource();
+        var clock = Task.Run(async () => {
+                while (!stopClock.IsCancellationRequested) {
+                    time.Advance(TimeSpan.FromMilliseconds(100));
+                    await Task.Delay(1);
+                }
+            }
+        );
+        try {
+            await ReadUntilAsync(proc, $"CHILD:{pid}:DONE");
+            await proc.WriteAsync("\u0013");
+            await Task.Delay(TimeSpan.FromSeconds(1));
+
+            await proc.TerminateAsync(TimeSpan.FromMilliseconds(500));
+            // The exit is held past the kill, or nothing here happens after the disposal.
+            await Assert.That(proc.HasExited).IsFalse();
+
+            await proc.DisposeAsync().AsTask().WaitAsync(Bound);
+
+            // Seen to exit and no longer a zombie is reaped. The unreaped child pins its pid until then.
+            await WaitHarness.SpinUntilAsync(() => proc.HasExited && !ProcessIdentity.IsZombie(pid), Bound);
+        } finally {
+            await proc.DisposeAsync();
+            await stopClock.CancelAsync();
+            await clock;
+        }
+    }
+
+    static async Task ReadUntilAsync(UnixPtyProcess proc, string marker) {
+        using var cts    = new CancellationTokenSource(Bound);
+        var       output = new System.Text.StringBuilder();
+
+        await foreach (var chunk in proc.ReadOutputAsync(cts.Token)) {
+            output.Append(System.Text.Encoding.UTF8.GetString(chunk));
+            if (output.ToString().Contains(marker, StringComparison.Ordinal)) return;
+        }
     }
 
     static UnixPtyProcess Spawn(UnixSpawnerThread spawner, string command, params string[] args)

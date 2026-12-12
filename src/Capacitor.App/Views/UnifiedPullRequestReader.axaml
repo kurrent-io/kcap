@@ -6,7 +6,7 @@
              AutomationProperties.LandmarkType="Main">
     <Grid RowDefinitions="*,Auto">
         <ScrollViewer x:Name="PageScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
-                      AutomationProperties.Name="Pull request">
+                      BringIntoViewOnFocusChange="False" AutomationProperties.Name="Pull request">
             <StackPanel x:Name="PageContent" MaxWidth="820" Margin="24,20,24,28" Spacing="28">
                 <StackPanel x:Name="Overview" Spacing="10">
                     <StackPanel Spacing="7" IsVisible="{Binding Context.HasChoice}">
@@ -14,16 +14,17 @@
                             <TextBlock Classes="prMuted" TextWrapping="Wrap" VerticalAlignment="Center">
                                 <Run Text="{Binding Context.RepositoryLabel}" /><Run Text=" " /><Run Text="{Binding Context.NumberLabel}" />
                             </TextBlock>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                <Button Command="{Binding Context.OpenGitHubCommand}"
-                                        Classes="kcapGhost kcapQuiet" IsEnabled="{Binding Context.CanOpenSource}"
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Button Command="{Binding Context.OpenGitHubCommand}" VerticalAlignment="Center"
+                                        Classes="kcapGhost kcapQuiet opens" IsEnabled="{Binding Context.CanOpenSource}"
                                         AutomationProperties.Name="Open pull request in browser">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <TextBlock Text="{Binding Context.ProviderLabel}" VerticalAlignment="Center" />
                                         <views:AppIcon Kind="ExternalLink" Size="14" Classes="prExternal" />
                                     </StackPanel>
                                 </Button>
-                                <Button Content="Fix it" Command="{Binding Context.FixCommand}" Classes="kcapPrimary"
+                                <Button x:Name="FixPullRequestButton" Content="Fix it" Command="{Binding Context.FixCommand}"
+                                        Classes="kcapPrimary" VerticalAlignment="Center"
                                         IsVisible="{Binding Context.ShowsFix}" AutomationProperties.Name="Ask the agent to fix this pull request"
                                         ToolTip.Tip="Draft a fix request in the session composer" />
                             </StackPanel>
@@ -38,34 +39,54 @@
                     <TextBlock Text="Loading pull request…" Classes="prNote" IsVisible="{Binding Context.IsSelectionLoading}"
                                AutomationProperties.LiveSetting="Polite" />
                     <TextBlock Text="{Binding Context.Notice}" Classes="prNote" IsVisible="{Binding Context.HasNotice}" AutomationProperties.LiveSetting="Polite" />
-                    <WrapPanel ItemSpacing="8" LineSpacing="6">
+                    <WrapPanel ItemSpacing="8" LineSpacing="6" IsVisible="{Binding HasNoticeActions}">
                         <Button Content="Sign in" Classes="kcapPrimary" Command="{Binding Context.SignInCommand}" IsVisible="{Binding Context.ShowsSignIn}" />
                         <Button Content="Link GitHub" Classes="kcapPrimary" Command="{Binding Context.LinkGitHubCommand}" IsVisible="{Binding Context.ShowsLinkGitHub}" />
-                        <Button Content="{Binding Context.InstallToolLabel}" Classes="kcapPrimary" Command="{Binding Context.InstallToolCommand}"
-                                IsVisible="{Binding Context.ShowsInstallTool}" />
                     </WrapPanel>
-                    <TextBlock Text="{Binding Context.ReaderNote}" Classes="prNote" IsVisible="{Binding Context.HasReaderNote}" />
+                    <StackPanel Spacing="8" IsVisible="{Binding Context.HasReaderNote}">
+                        <TextBlock Text="{Binding Context.ReaderNote}" Classes="prNote" AutomationProperties.LiveSetting="Polite" />
+                        <WrapPanel ItemSpacing="8" LineSpacing="6">
+                            <Button Content="Recheck" Command="{Binding Context.RefreshCommand}" IsEnabled="{Binding !CoolingDown}"
+                                    Classes.kcapChip="{Binding Context.ShowsInstallTool}" Classes.kcapPrimary="{Binding !Context.ShowsInstallTool}" />
+                            <Button Content="{Binding Context.InstallToolLabel}" Classes="kcapPrimary opens"
+                                    Command="{Binding Context.InstallToolCommand}" IsVisible="{Binding Context.ShowsInstallTool}" />
+                        </WrapPanel>
+                    </StackPanel>
                     <TextBlock Text="{Binding StaleNote}" Classes="prNote" AutomationProperties.LiveSetting="Polite"
                                IsVisible="{Binding StaleNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                    <TextBlock Text="GitHub reads are paused. Retry after the cooldown." Classes="prNote" IsVisible="{Binding CoolingDown}" />
+                    <TextBlock Text="GitHub reads are paused. Retry after the cooldown." Classes="prNote"
+                               IsVisible="{Binding ShowsCooldownNote}" AutomationProperties.LiveSetting="Polite" />
                     <Border IsVisible="{Binding ShowContent}" Classes="prSection" Padding="16,12" Margin="0,4,0,0">
                         <StackPanel Spacing="5">
                             <TextBlock Text="Merge status" FontWeight="SemiBold" Foreground="{StaticResource KcapTextBrush}" />
                             <WrapPanel ItemSpacing="8" LineSpacing="4">
-                                <Button Classes="kcapGhost readerJump" Tag="checks" Click="OnJump" AutomationProperties.Name="{Binding ChecksStatus.Text, StringFormat='Checks, {0}'}">
+                                <Button Classes="kcapGhost readerJump" Tag="checks" Click="OnJump"
+                                        ToolTip.Tip="{Binding ChecksStatus.LabelTip}"
+                                        AutomationProperties.Name="{Binding ChecksStatus.Text, StringFormat='Checks, {0}'}">
                                     <views:PullRequestStatusLabel DataContext="{Binding ChecksStatus}" />
                                 </Button>
-                                <Button Classes="kcapGhost readerJump" Tag="reviewers" Click="OnJump" AutomationProperties.Name="{Binding Context.ReviewStatus.Text, StringFormat='Reviews, {0}'}">
+                                <Button Classes="kcapGhost readerJump" Tag="reviewers" Click="OnJump"
+                                        ToolTip.Tip="{Binding Context.ReviewStatus.LabelTip}"
+                                        AutomationProperties.Name="{Binding Context.ReviewStatus.Text, StringFormat='Reviews, {0}'}">
                                     <views:PullRequestStatusLabel DataContext="{Binding Context.ReviewStatus}" />
                                 </Button>
-                                <Button Classes="kcapGhost readerJump" Tag="threads" Click="OnJump" AutomationProperties.Name="{Binding ThreadStatus.Text, StringFormat='File discussions, {0}'}">
+                                <Button Classes="kcapGhost readerJump" Tag="threads" Click="OnJump"
+                                        ToolTip.Tip="{Binding ThreadStatus.LabelTip}"
+                                        AutomationProperties.Name="{Binding ThreadStatus.Text, StringFormat='File discussions, {0}'}">
                                     <views:PullRequestStatusLabel DataContext="{Binding ThreadStatus}" />
                                 </Button>
+                                <Button Classes="kcapGhost readerJump" Tag="conversation" Click="OnJump"
+                                        IsVisible="{Binding HasConversationJump}" ToolTip.Tip="{Binding ConversationStatus.LabelTip}"
+                                        AutomationProperties.Name="{Binding ConversationStatus.Text, StringFormat='General comments, {0}'}">
+                                    <views:PullRequestStatusLabel DataContext="{Binding ConversationStatus}" />
+                                </Button>
                                 <Button Classes="kcapGhost readerJump" Tag="conflicts" Click="OnJump" IsVisible="{Binding ShowConflictDetails}"
+                                        ToolTip.Tip="{Binding Mergeability.LabelTip}"
                                         AutomationProperties.Name="{Binding Mergeability.Text}">
                                     <views:PullRequestStatusLabel DataContext="{Binding Mergeability}" />
                                 </Button>
-                                <Panel IsVisible="{Binding ShowCleanMergeability}" VerticalAlignment="Center" Margin="8,0">
+                                <Panel IsVisible="{Binding ShowCleanMergeability}" VerticalAlignment="Center" Margin="8,0"
+                                       ToolTip.Tip="{Binding Mergeability.LabelTip}">
                                     <views:PullRequestStatusLabel DataContext="{Binding Mergeability}" />
                                 </Panel>
                             </WrapPanel>
@@ -75,12 +96,6 @@
                 <!-- Each section is its own card, so where one ends and the next begins never rests on a rule
                      that looks like the dividers between rows. -->
                 <StackPanel Spacing="28" IsVisible="{Binding ShowContent}">
-                    <Border x:Name="Conflicts" Classes="prSection" IsVisible="{Binding ShowConflictDetails}">
-                        <StackPanel Spacing="6">
-                            <TextBlock x:Name="ConflictsHeading" Text="{Binding Mergeability.Text}" Classes="readerHeading" AutomationProperties.HeadingLevel="2" />
-                            <TextBlock Text="{Binding Context.ConflictsNote}" Classes="prNote" />
-                        </StackPanel>
-                    </Border>
                     <Border x:Name="DescriptionSection" Classes="prSection">
                     <StackPanel Spacing="10">
                         <TextBlock x:Name="DescriptionHeading" Text="Description" Classes="readerHeading" AutomationProperties.HeadingLevel="2" />
@@ -93,6 +108,7 @@
                                    IsVisible="{Binding DescriptionTruncated}" Classes="prNote" />
                     </StackPanel>
                     </Border>
+                    <views:UnifiedPullRequestGroupView x:Name="Checks" DataContext="{Binding Checks}" />
                     <StackPanel Spacing="12">
                         <TextBlock Text="Reviews &amp; discussion" Classes="readerHeading readerGroupHeading" AutomationProperties.HeadingLevel="2" />
                         <views:UnifiedPullRequestGroupView x:Name="Reviewers" DataContext="{Binding Reviewers}" />
@@ -100,20 +116,37 @@
                         <views:UnifiedPullRequestGroupView x:Name="FileThreads" DataContext="{Binding Threads}" />
                         <views:UnifiedPullRequestGroupView x:Name="GeneralComments" DataContext="{Binding Conversation}" />
                     </StackPanel>
-                    <views:UnifiedPullRequestGroupView x:Name="Checks" DataContext="{Binding Checks}" />
+                    <Border x:Name="Conflicts" Classes="prSection" IsVisible="{Binding ShowConflictDetails}">
+                        <StackPanel Spacing="6">
+                            <TextBlock x:Name="ConflictsHeading" Text="{Binding Mergeability.Text}" Classes="readerHeading" AutomationProperties.HeadingLevel="2" />
+                            <TextBlock Text="{Binding Context.ConflictsNote}" Classes="prNote" />
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>
-        <Border Grid.Row="1" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,1,0,0" Padding="18,4">
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                <TextBlock Text="{Binding Context.OverviewFreshnessLabel}" IsVisible="{Binding !Context.ShowsRefreshing}" Classes="prNote" VerticalAlignment="Center"
-                           ToolTip.Tip="{Binding Context.AccessLabel}" />
-                <Button Grid.Column="1" Content="Overview" Classes="kcapGhost kcapQuiet" Tag="overview" Click="OnJump" IsVisible="{Binding ShowContent}" />
-                <Button Grid.Column="2" Content="Refresh" Classes="kcapGhost kcapQuiet" Command="{Binding Context.RefreshCommand}"
-                        IsEnabled="{Binding !CoolingDown}" />
-                <TextBlock Grid.Column="0" Text="Refreshing…" Classes="prNote" VerticalAlignment="Center"
-                           IsVisible="{Binding Context.ShowsRefreshing}" AutomationProperties.LiveSetting="Polite" />
-            </Grid>
+        <Border Grid.Row="1" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,1,0,0" Padding="24,6">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" MinHeight="26">
+                <TextBlock Text="{Binding Context.OverviewFreshnessLabel}" IsVisible="{Binding HasFreshness}"
+                           Classes="prNote" VerticalAlignment="Center">
+                    <ToolTip.Tip>
+                        <StackPanel Spacing="2" MaxWidth="280">
+                            <TextBlock Text="{Binding Context.AccessLabel}" TextWrapping="Wrap" />
+                            <TextBlock Text="Read here; reply, resolve, review and see the full diff on GitHub" Classes="kcapTipCaption" />
+                        </StackPanel>
+                    </ToolTip.Tip>
+                </TextBlock>
+                <Button Content="Refresh" Classes="kcapGhost kcapQuiet" Classes.prFlushLeft="{Binding !HasFreshness}"
+                        FontSize="{StaticResource KcapFontSizeBody}" Command="{Binding Context.RefreshCommand}"
+                        IsVisible="{Binding !Context.ShowsRefreshing}" IsEnabled="{Binding !CoolingDown}"
+                        VerticalAlignment="Center" />
+                <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center"
+                            IsVisible="{Binding Context.ShowsRefreshing}">
+                    <views:AppIcon Kind="LoaderCircle" Size="12"
+                                   views:BusyIndicator.IsBusy="{Binding Context.ShowsRefreshing}" Foreground="{StaticResource KcapMutedBrush}" />
+                    <TextBlock Text="Refreshing…" Classes="prNote" AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+            </StackPanel>
         </Border>
     </Grid>
 </UserControl>

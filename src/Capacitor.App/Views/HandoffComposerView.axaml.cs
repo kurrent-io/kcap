@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Capacitor.App.ViewModels;
 
 namespace Capacitor.App.Views;
@@ -17,8 +18,16 @@ public partial class HandoffComposerView : UserControl {
 
     internal Task? PendingIntakeForTesting => _composer.PendingIntakeForTesting;
 
+    internal void FocusComposer() => HandoffInput.Focus();
+
+    void OnComposerOverflowChanged(object? sender, ScrollChangedEventArgs e) => ComposerOverflow.Update(sender, e);
+
+    /// A launch keeps the caret in the prompt, so a failure's reason reads beside the text to fix.
+    void OnLaunchClick(object? sender, RoutedEventArgs e) => FocusComposer();
+
     protected override void OnKeyDown(KeyEventArgs e) {
-        if (e.Key == Key.Escape && DataContext is HandoffComposerViewModel { CanCloseStrip: true } vm) {
+        // Escape during preedit cancels the candidate, never the hand-off settings.
+        if (!e.Handled && !_composer.IsComposing && e.Key == Key.Escape && DataContext is HandoffComposerViewModel { CanCloseStrip: true } vm) {
             vm.CloseStrip();
             e.Handled = true;
             return;

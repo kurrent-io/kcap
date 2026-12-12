@@ -11,7 +11,9 @@ namespace Capacitor.Cli.Daemon.Services;
 /// <summary>
 /// The messages this daemon wrote to one hosted session's terminal, in the order it wrote them, and the rows already
 /// placed against them, so a person-authored row can carry the message it came from. Exact or nothing: a row it can't
-/// account for suspends it, and only the session's next process ends a suspension. Its file holds hashes, never text,
+/// account for suspends it, and only the session's next process ends a suspension. Every person-authored row it can't
+/// place, suspended or not, is marked unplaced, so the server credits it to no one rather than to the session's owner
+/// when nothing else claims it. Its file holds hashes, never text,
 /// and is rewritten whole after every change, so a crash leaves the last state whole. Each suspension and each reset is
 /// logged once, so the sessions it gave up on can be counted from the daemon's log
 /// </summary>
@@ -82,28 +84,31 @@ internal sealed partial class InputLog {
         }
     }
 
-    /// <summary>Whether a line with no match record would be compared, so a caller can skip reading one that won't</summary>
-    public bool Compares(int lineNumber) {
-        lock (_gate) return ComparesLocked(lineNumber);
+    /// <summary>Whether a line with no match record is this log's to answer for: one of the process it follows that the
+    /// server does not hold yet. A caller can skip reading any other</summary>
+    public bool Covers(int lineNumber) {
+        lock (_gate) return CoversLocked(lineNumber);
     }
 
     /// <summary>The stamp for the row <paramref name="rawLine"/> records, or null. A line placed before answers from its
-    /// match record and consumes nothing. Otherwise a person-authored row, given by <paramref name="personText"/>, is
-    /// compared with the oldest open entry, Pending or Written, since the row can be read before the write is marked: a
-    /// match retires the entry, and anything else suspends</summary>
+    /// match record and consumes nothing. Otherwise a person-authored row the log covers, given by
+    /// <paramref name="personText"/>, is compared with the oldest open entry, Pending or Written, since the row can be read
+    /// before the write is marked: a match retires the entry, and anything else suspends. A row that takes no entry is
+    /// marked unplaced, and so is every one while the log is suspended</summary>
     public LineStamp? Match(int lineNumber, string rawLine, string? personText) {
         lock (_gate) {
             if (_matches.Find(match => match.Line == lineNumber) is { } placed) {
                 if (placed.LineHash == Hash(rawLine)) return Stamp(lineNumber, placed.DispatchId, placed.AgentId, placed.Local);
 
-                return SuspendWithNoStamp("a line already placed came back changed");
+                if (SuspendLocked("a line already placed came back changed")) Persist();
             }
 
-            if (personText is null || !ComparesLocked(lineNumber)) return null;
-            if (_entries.Count == 0) return SuspendWithNoStamp("a person-authored row has no message to match");
+            if (personText is null || !CoversLocked(lineNumber)) return null;
+            if (_suspended is not null) return LineStamp.Unplaced(lineNumber);
+            if (_entries.Count == 0) return Unplace(lineNumber, "a person-authored row has no message to match");
 
             var next = _entries[0];
-            if (next.TextHash != TextHash(personText)) return SuspendWithNoStamp("a person-authored row is not the next message");
+            if (next.TextHash != TextHash(personText)) return Unplace(lineNumber, "a person-authored row is not the next message");
 
             _entries.RemoveAt(0);
             _matches.Add(new InputLogMatch(lineNumber, Hash(rawLine), next.DispatchId, next.AgentId, next.Local));
@@ -148,10 +153,10 @@ internal sealed partial class InputLog {
         }
     }
 
-    bool ComparesLocked(int lineNumber) {
+    bool CoversLocked(int lineNumber) {
         if (_unfollowed) FollowLocked(lineNumber);
 
-        return _suspended is null && lineNumber >= _firstLine && lineNumber > _acknowledgedThrough;
+        return lineNumber >= _firstLine && lineNumber > _acknowledgedThrough;
     }
 
     // The first line a recorder asks about is where it started reading.
@@ -173,10 +178,10 @@ internal sealed partial class InputLog {
         }
     }
 
-    LineStamp? SuspendWithNoStamp(string reason) {
+    LineStamp Unplace(int lineNumber, string reason) {
         if (SuspendLocked(reason)) Persist();
 
-        return null;
+        return LineStamp.Unplaced(lineNumber);
     }
 
     bool SuspendLocked(string reason) {

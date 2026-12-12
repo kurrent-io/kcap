@@ -7,7 +7,12 @@ public sealed partial class PullRequestContextViewModel {
     bool _usesUnifiedReader;
     // Sections restored from the page cache stay unchecked until an overview confirms their account and commit.
     bool _restoredUnchecked;
+    bool _unifiedRefreshPending;
+    bool _unifiedChecksChanged;
+    bool _unifiedRenewSinglePages;
+    bool _unifiedCoolingDown;
     bool UnifiedReaderVisible => _usesUnifiedReader && _readerVisible;
+    internal UnifiedPullRequestPage? UnifiedPage => _usesUnifiedReader ? _unifiedPage : null;
 
     internal UnifiedPullRequestPage? SetUnifiedReader(bool enabled) {
         if (_disposed) return null;
@@ -21,12 +26,13 @@ public sealed partial class PullRequestContextViewModel {
             InvalidateUnifiedHead(_overview?.HeadSha);
         }
         else {
+            ClearUnifiedPending();
             _unifiedPage?.ReleasePages();
             // The tabbed reader does not check restored sections, so they cannot outlive the unified reader.
             if (_restoredUnchecked) { _sections.Clear(); _restoredUnchecked = false; }
         }
         Notify();
-        if (enabled) _unifiedPage?.LoadVisited();
+        if (enabled) ReloadUnifiedVisited(renewStaleSinglePages: true);
         else if (_readerVisible && CanReveal && ReadsRows) LoadOrRefreshSection();
         return enabled ? _unifiedPage : null;
     }
@@ -46,6 +52,13 @@ public sealed partial class PullRequestContextViewModel {
     internal PullRequestStatus UnifiedThreadsStatus => HasThreadsStatus ? ThreadsStatus
         : _overview?.Threads?.Availability.Status == "ready" ? new("Unresolved threads unknown")
         : new("Thread status unavailable");
+    internal PullRequestStatus UnifiedConversationStatus =>
+        CanDisplay && _overview?.Conversation is { Availability.Status: "ready", Count: { Value: > 0 and var count } total }
+            ? new($"{count}{(total.Kind == "exact" ? "" : "+")} comment{(count == 1 && total.Kind == "exact" ? "" : "s")}",
+                "commented", "Jump to general comments on this pull request.")
+            : new("");
+    internal bool IsUnifiedSectionStale(PullRequestSectionState state) =>
+        state.Completed is not { } at || _time.GetUtcNow().UtcDateTime - at >= RowsFreshFor;
 
     internal PullRequestSectionState? UnifiedSection(string key) => UnifiedCanDisplay ? _sections.GetValueOrDefault(key) : null;
     internal bool UnifiedPagePending(string key) => _pageRequests.Contains(key);
@@ -54,9 +67,20 @@ public sealed partial class PullRequestContextViewModel {
         if (UnifiedCanRead) RequestPage(section, filter, thread, cursor, refresh, earlier);
     }
 
+    internal void ReloadUnifiedVisited(bool renewStaleSinglePages = false) {
+        if (!UnifiedCanRead || _unifiedPage is not { } page) return;
+        var refresh = _unifiedRefreshPending || _refreshPage;
+        var checksChanged = _unifiedChecksChanged;
+        var renewSinglePages = _unifiedRenewSinglePages;
+        _refreshPage = false;
+        ClearUnifiedPending();
+        page.LoadVisited(refresh, checksChanged, renewSinglePages, renewStaleSinglePages);
+    }
+
     internal void SaveUnifiedPages() {
-        if (_usesUnifiedReader && CanReveal && _selected is { } choice && _sections.Count > 0)
-            _unifiedPage?.SavePages(choice.Subject, _sections, OverviewAccount(_overviewRead));
+        if (!_usesUnifiedReader || _selected is not { } choice || _sections.Count == 0) return;
+        if (CanReveal) _unifiedPage?.SavePages(choice.Subject, _sections, OverviewAccount(_overviewRead));
+        else if (_restoredUnchecked) _unifiedPage?.ReturnUncheckedPages(choice.Subject, _sections);
     }
 
     internal void RestoreUnifiedPages() {
@@ -93,5 +117,15 @@ public sealed partial class PullRequestContextViewModel {
     bool IsUnifiedReadCurrent(string key, string? head) =>
         (key != "checks" && head is null) || head == _overview?.HeadSha;
 
-    void ResetUnifiedReader() => _unifiedPage?.Reset();
+    void ClearUnifiedPending() {
+        _unifiedRefreshPending = false;
+        _unifiedChecksChanged = false;
+        _unifiedRenewSinglePages = false;
+        _unifiedCoolingDown = false;
+    }
+
+    void ResetUnifiedReader() {
+        ClearUnifiedPending();
+        _unifiedPage?.Reset();
+    }
 }

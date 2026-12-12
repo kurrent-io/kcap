@@ -9,6 +9,5 @@ namespace Capacitor.App.ViewModels.NextWork;
 public sealed record NextWorkFill(string Key, string Label, string Goal, string? Machine, bool MachineIsLocal, string? RepoPath,
     string? Context = null, string? ContextSummary = null, bool AwaitsCheckout = false) {
     /// <summary>A work item or loose end, whose launch the server claims and attaches.</summary>
-    public bool IsLaunchTarget =>
-        Key.StartsWith(NextWorkLaneLogic.WorkItemPrefix, StringComparison.Ordinal) || Key.StartsWith(NextWorkLaneLogic.LooseEndPrefix, StringComparison.Ordinal);
+    public bool IsLaunchTarget => NextWorkTargets.IsLaunchTarget(Key);
 }

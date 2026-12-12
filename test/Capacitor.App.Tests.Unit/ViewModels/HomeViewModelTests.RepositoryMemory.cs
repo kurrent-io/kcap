@@ -114,7 +114,7 @@ public partial class HomeViewModelTests {
             await vm.SelectRepositoryAsync("/repo/a");
             await vm.ChoosePermissionModeAsync(ClaudePermissionModes.BypassPermissions);
             await vm.SelectRepositoryAsync("/repo/b");
-            await Assert.That(vm.SelectedPermissionMode).IsEqualTo(HomeViewModel.DefaultPermissionMode);
+            await Assert.That(vm.SelectedPermissionMode).IsEqualTo(HostedHarnessCatalog.DefaultPermissionMode);
 
             await vm.SelectRepositoryAsync("/repo/a");
             await Assert.That(vm.SelectedPermissionMode).IsEqualTo(ClaudePermissionModes.BypassPermissions);
@@ -135,7 +135,7 @@ public partial class HomeViewModelTests {
                 PermissionModeByRepo = new Dictionary<string, string> { ["/repo/a"] = "yolo" } });
 
             await vm.SelectRepositoryAsync("/repo/a");
-            await Assert.That(vm.SelectedPermissionMode).IsEqualTo(HomeViewModel.DefaultPermissionMode);
+            await Assert.That(vm.SelectedPermissionMode).IsEqualTo(HostedHarnessCatalog.DefaultPermissionMode);
         });
     }
 
@@ -159,7 +159,7 @@ public partial class HomeViewModelTests {
             await vm.EnterRemoteRepositoryAsync("/srv/a");
             await vm.ChoosePermissionModeAsync(ClaudePermissionModes.BypassPermissions);
             await vm.EnterRemoteRepositoryAsync("/srv/A");
-            await Assert.That(vm.SelectedPermissionMode).IsEqualTo(HomeViewModel.DefaultPermissionMode);
+            await Assert.That(vm.SelectedPermissionMode).IsEqualTo(HostedHarnessCatalog.DefaultPermissionMode);
 
             await vm.EnterRemoteRepositoryAsync("/srv/a");
             await Assert.That(vm.SelectedPermissionMode).IsEqualTo(ClaudePermissionModes.BypassPermissions);
@@ -209,7 +209,7 @@ public partial class HomeViewModelTests {
             await vm.SelectMachineAsync(daemon.DaemonName, isLocal: true);
             await vm.SelectRepositoryAsync("/srv/a");
 
-            await Assert.That(vm.SelectedPermissionMode).IsEqualTo(HomeViewModel.DefaultPermissionMode);
+            await Assert.That(vm.SelectedPermissionMode).IsEqualTo(HostedHarnessCatalog.DefaultPermissionMode);
         });
     }
 }

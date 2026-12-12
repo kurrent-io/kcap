@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 13,
+  "method": "agents/prepare_next_work",
+  "params": {
+    "target_key": "wi:item-1"
+  }
+}

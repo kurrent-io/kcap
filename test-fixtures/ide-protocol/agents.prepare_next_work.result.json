@@ -1,0 +1,19 @@
+{
+  "jsonrpc": "2.0",
+  "id": 13,
+  "result": {
+    "repository": "kurrent-io/app",
+    "checkouts": [
+      {
+        "runner": "laptop",
+        "local": true,
+        "repository": "/src/app",
+        "vendors": [
+          "claude",
+          "codex"
+        ]
+      }
+    ],
+    "prompt": "Do the item"
+  }
+}

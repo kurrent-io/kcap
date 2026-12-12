@@ -813,9 +813,14 @@
                 IsVisible="{Binding ShowsComposerBand}" />
         <Border x:Name="ComposerBand" Classes="composerBand" Grid.Row="3" ZIndex="4" Padding="22,15,22,16"
                 IsVisible="{Binding ShowsComposerBand}">
-            <Grid x:Name="ComposerColumn" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+            <Grid x:Name="ComposerColumn" RowDefinitions="Auto,Auto" SizeChanged="OnComposerColumnSizeChanged"
                   AutomationProperties.Name="Message composer" AutomationProperties.ControlTypeOverride="Group"
                   AutomationProperties.LandmarkType="Form">
+                <!-- Everything above the draft scrolls within a cap, so a busy session never pushes the
+                     draft off a short window. The bleed lets Modern's card shadows clear the clip. -->
+                <ScrollViewer x:Name="ComposerActivity" Classes="composerOverflow composerBleed" ScrollChanged="OnComposerOverflowChanged"
+                              AutomationProperties.Name="Session activity and queued messages">
+                <Grid Classes="composerBleed" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
                 <!-- The subagents and commands that outlive the turn, folded to a count until opened. 5px
                      here plus the toggle's 8px puts the title where the queue banner puts its text. -->
                 <StackPanel Grid.Row="0">
@@ -1030,7 +1035,7 @@
                                             <views:AppIcon Kind="Check" Size="12" Foreground="{StaticResource KcapSuccessBrush}" IsVisible="{Binding IsDelivered}" />
                                             <views:AppIcon Kind="CircleAlert" Size="12" Foreground="{StaticResource KcapWarningBrush}" IsVisible="{Binding DeliveryNeedsSender}" />
                                         </Panel>
-                                        <TextBlock DockPanel.Dock="Right" Text="{Binding DeliveryNote}" Classes="deliveryNote"
+                                        <views:ComposerLiveText DockPanel.Dock="Right" Text="{Binding DeliveryNote}" Classes="deliveryNote"
                                                    AutomationProperties.LiveSetting="Assertive"
                                                    Classes.needsSender="{Binding DeliveryNeedsSender}" Classes.delivered="{Binding IsDelivered}"
                                                    FontSize="{StaticResource KcapFontSizeSmall}" Margin="12,0,0,0" MaxWidth="320" TextWrapping="Wrap" VerticalAlignment="Center" />
@@ -1168,17 +1173,19 @@
                         </Button>
                     </StackPanel>
                 </StackPanel>
+                </Grid>
+                </ScrollViewer>
 
-                <Panel Grid.Row="5" IsVisible="{Binding ShowsReadOnlyBanner}" IsHitTestVisible="False">
+                <Panel Grid.Row="1" IsVisible="{Binding ShowsReadOnlyBanner}" IsHitTestVisible="False">
                     <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.68" />
                 </Panel>
-                <Border x:Name="ReadOnlyBanner" Classes="readOnlyComposerBanner" Grid.Row="5" IsVisible="{Binding ShowsReadOnlyBanner}">
-                    <TextBlock Text="{Binding ReadOnlyNotice, StringFormat='Read-only: {0}'}"
-                               Foreground="{StaticResource KcapWarningBrush}" TextWrapping="Wrap" />
+                <Border x:Name="ReadOnlyBanner" Classes="readOnlyComposerBanner" Grid.Row="1" IsVisible="{Binding ShowsReadOnlyBanner}">
+                    <views:ComposerLiveText Text="{Binding ReadOnlyBannerText}" AutomationProperties.LiveSetting="Polite"
+                                            Foreground="{StaticResource KcapWarningBrush}" TextWrapping="Wrap" />
                 </Border>
                 <!-- Why nothing can be sent takes the composer's place and shape, so the band keeps its
                      footprint instead of shrinking to a stray line under the transcript. -->
-                <Panel x:Name="EndedComposerSlot" Grid.Row="5">
+                <Panel x:Name="EndedComposerSlot" Grid.Row="1">
                     <Panel.IsVisible>
                         <MultiBinding Converter="{x:Static BoolConverters.And}">
                             <Binding Path="!ShowsComposer" />
@@ -1199,90 +1206,144 @@
                         </Grid>
                     </Border>
                 </Panel>
-                <Panel Grid.Row="5" IsVisible="{Binding Handoff, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <Panel Grid.Row="1" IsVisible="{Binding Handoff, Converter={x:Static ObjectConverters.IsNotNull}}">
                     <views:BackdropBlur Kind="Card" CornerRadius="{DynamicResource KcapModernComposerRadius}" TintOpacity="0.82" IsHitTestVisible="False" />
                     <views:HandoffComposerView x:Name="HandoffComposer" DataContext="{Binding Handoff}" />
                 </Panel>
-                <Panel Grid.Row="5" IsVisible="{Binding ShowsComposer}" IsHitTestVisible="False">
+                <Panel Grid.Row="1" IsVisible="{Binding ShowsComposer}" IsHitTestVisible="False">
                     <views:BackdropBlur Kind="Card" CornerRadius="{DynamicResource KcapModernComposerRadius}" TintOpacity="0.82" />
                 </Panel>
-                <Border x:Name="ComposerCard" Classes="composerCard attachTarget" Grid.Row="5" IsVisible="{Binding ShowsComposer}">
-                    <StackPanel Spacing="8">
-                        <TextBlock x:Name="ComposerControlNote" Text="{Binding ControlNote}" FontSize="{StaticResource KcapFontSizeSmall}" TextWrapping="Wrap"
-                                   Margin="5,2,5,0" Foreground="{StaticResource KcapMutedBrush}"
-                                   IsVisible="{Binding ControlNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                        <Border x:Name="TerminalMenuCard" Classes="composerSubCard" IsVisible="{Binding ShowsTerminalMenu}"
-                                Background="{StaticResource KcapWarningDimBrush}" BorderBrush="{StaticResource KcapWarningBrush}"
-                                BorderThickness="1" Padding="12,10">
+                <Border x:Name="ComposerCard" Classes="composerCard attachTarget" Grid.Row="1" IsVisible="{Binding ShowsComposer}">
+                    <StackPanel Spacing="6">
+                        <!-- A terminal question or a full tray scrolls within a cap, so its choices and the
+                             action row stay on a short window. -->
+                        <ScrollViewer x:Name="ComposerPromptContext" Classes="composerOverflow" ScrollChanged="OnComposerOverflowChanged"
+                                      AutomationProperties.Name="Terminal choices and attachments">
+                            <ScrollViewer.IsVisible>
+                                <MultiBinding Converter="{x:Static BoolConverters.Or}">
+                                    <Binding Path="ControlNote" Converter="{x:Static StringConverters.IsNotNullOrEmpty}" />
+                                    <Binding Path="ShowsTerminalMenu" />
+                                    <Binding Path="Tray.HasAttachments" />
+                                </MultiBinding>
+                            </ScrollViewer.IsVisible>
                             <StackPanel Spacing="8">
-                                <TextBlock x:Name="TerminalMenuTitle" Text="{Binding TerminalMenuTitle}" FontSize="{StaticResource KcapFontSizeSmall}" FontWeight="SemiBold"
-                                           Foreground="{StaticResource KcapWarningBrush}"
-                                           IsVisible="{Binding TerminalMenuTitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                <TextBlock Text="{Binding TerminalMenuHeading}" FontSize="{StaticResource KcapFontSizeLarge}" FontWeight="SemiBold" TextWrapping="Wrap"
-                                           Foreground="{StaticResource KcapTextBrush}"
-                                           IsVisible="{Binding TerminalMenuHeading, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                <TextBlock Text="{Binding TerminalMenuSummary}" FontSize="{StaticResource KcapFontSizeBody}" TextWrapping="Wrap"
-                                           Foreground="{StaticResource KcapTextBrush}"
-                                           IsVisible="{Binding TerminalMenuSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                <TextBlock Text="{Binding TerminalMenuPrompt}" FontSize="{StaticResource KcapFontSizeLarge}" FontWeight="SemiBold" TextWrapping="Wrap"
-                                           Foreground="{StaticResource KcapTextBrush}"
-                                           IsVisible="{Binding TerminalMenuPrompt, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                <SelectableTextBlock x:Name="TerminalMenuFallback" Text="{Binding TerminalMenuScreen}" FontSize="{StaticResource KcapFontSizeSmall}" TextWrapping="Wrap"
-                                                     FontFamily="{StaticResource KcapFontFamilyMono}"
-                                                     Foreground="{StaticResource KcapTextBrush}"
-                                                     IsVisible="{Binding TerminalMenuScreen, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                <ItemsControl ItemsSource="{Binding TerminalMenuChoices}">
-                                    <ItemsControl.ItemsPanel>
-                                        <ItemsPanelTemplate><StackPanel Spacing="6" /></ItemsPanelTemplate>
-                                    </ItemsControl.ItemsPanel>
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:TerminalMenuChoiceViewModel">
-                                            <Button Classes="kcapChip" Command="{Binding Choose}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                    Padding="12,8" BorderThickness="1">
-                                                <TextBlock Text="{Binding Label}" FontSize="{StaticResource KcapFontSizeBody}" TextWrapping="Wrap"
-                                                           Foreground="{StaticResource KcapTextBrush}" />
-                                            </Button>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left"
-                                            IsVisible="{Binding TerminalMenuTitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                                    <Button x:Name="TerminalMenuClose" Classes="kcapGhost" Content="{Binding TerminalMenuClose.Label}"
-                                            Command="{Binding TerminalMenuClose.Choose}"
-                                            IsVisible="{Binding TerminalMenuClose, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                                    <Button x:Name="TerminalMenuOpenTerminal" Classes="kcapPrimary" Content="Open Terminal"
-                                            Command="{Binding ShowTerminalCommand}" />
-                                </StackPanel>
-                                <TextBlock Text="{Binding TerminalMenuError}" FontSize="{StaticResource KcapFontSizeSmall}" TextWrapping="Wrap"
-                                           Foreground="{StaticResource KcapDangerBrush}"
-                                           IsVisible="{Binding TerminalMenuError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                <TextBlock x:Name="ComposerControlNote" Text="{Binding ControlNote}" FontSize="{StaticResource KcapFontSizeSmall}" TextWrapping="Wrap"
+                                           Margin="5,2,5,0" Foreground="{StaticResource KcapMutedBrush}"
+                                           IsVisible="{Binding ControlNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                <Border x:Name="TerminalMenuCard" Classes="composerSubCard" IsVisible="{Binding ShowsTerminalMenu}"
+                                        Background="{StaticResource KcapWarningDimBrush}" BorderBrush="{StaticResource KcapWarningBrush}"
+                                        BorderThickness="1" Padding="12,10">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock x:Name="TerminalMenuTitle" Text="{Binding TerminalMenuTitle}" FontSize="{StaticResource KcapFontSizeSmall}" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource KcapWarningBrush}"
+                                                   IsVisible="{Binding TerminalMenuTitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                        <TextBlock Text="{Binding TerminalMenuHeading}" FontSize="{StaticResource KcapFontSizeLarge}" FontWeight="SemiBold" TextWrapping="Wrap"
+                                                   Foreground="{StaticResource KcapTextBrush}"
+                                                   IsVisible="{Binding TerminalMenuHeading, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                        <TextBlock Text="{Binding TerminalMenuSummary}" FontSize="{StaticResource KcapFontSizeBody}" TextWrapping="Wrap"
+                                                   Foreground="{StaticResource KcapTextBrush}"
+                                                   IsVisible="{Binding TerminalMenuSummary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                        <TextBlock Text="{Binding TerminalMenuPrompt}" FontSize="{StaticResource KcapFontSizeLarge}" FontWeight="SemiBold" TextWrapping="Wrap"
+                                                   Foreground="{StaticResource KcapTextBrush}"
+                                                   IsVisible="{Binding TerminalMenuPrompt, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                        <SelectableTextBlock x:Name="TerminalMenuFallback" Text="{Binding TerminalMenuScreen}" FontSize="{StaticResource KcapFontSizeSmall}" TextWrapping="Wrap"
+                                                             FontFamily="{StaticResource KcapFontFamilyMono}"
+                                                             Foreground="{StaticResource KcapTextBrush}"
+                                                             IsVisible="{Binding TerminalMenuScreen, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                        <ItemsControl ItemsSource="{Binding TerminalMenuChoices}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate><StackPanel Spacing="6" /></ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:TerminalMenuChoiceViewModel">
+                                                    <Button Classes="kcapChip" Command="{Binding Choose}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                                            Padding="12,8" BorderThickness="1">
+                                                        <TextBlock Text="{Binding Label}" FontSize="{StaticResource KcapFontSizeBody}" TextWrapping="Wrap"
+                                                                   Foreground="{StaticResource KcapTextBrush}" />
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left"
+                                                    IsVisible="{Binding TerminalMenuTitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                            <Button x:Name="TerminalMenuClose" Classes="kcapGhost" Content="{Binding TerminalMenuClose.Label}"
+                                                    Command="{Binding TerminalMenuClose.Choose}"
+                                                    IsVisible="{Binding TerminalMenuClose, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                            <Button x:Name="TerminalMenuOpenTerminal" Classes="kcapPrimary" Content="Open Terminal"
+                                                    Command="{Binding ShowTerminalCommand}" />
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding TerminalMenuError}" FontSize="{StaticResource KcapFontSizeSmall}" TextWrapping="Wrap"
+                                                   Foreground="{StaticResource KcapDangerBrush}"
+                                                   IsVisible="{Binding TerminalMenuError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                    </StackPanel>
+                                </Border>
+                                <views:AttachmentChipStrip x:Name="ChipStrip" Tray="{Binding Tray}"
+                                                           IsVisible="{Binding Tray.HasAttachments}" />
                             </StackPanel>
-                        </Border>
-                        <views:AttachmentChipStrip x:Name="ChipStrip" Tray="{Binding Tray}"
-                                                   IsVisible="{Binding Tray.HasAttachments}" />
+                        </ScrollViewer>
                         <TextBox x:Name="ComposerInput" Classes="kcapEmbedded composerInput" Text="{Binding ComposerText}" AcceptsReturn="True" TextWrapping="Wrap"
-                                 AutomationProperties.Name="Message the agent" MinHeight="44" MaxHeight="160" PlaceholderText="Write a message" IsVisible="{Binding ShowsComposerInput}"
+                                 AutomationProperties.Name="Message the agent" AutomationProperties.HelpText="Enter sends. Shift+Enter inserts a new line."
+                                 PlaceholderText="Write a message" IsVisible="{Binding ShowsComposerInput}"
                                  IsEnabled="{Binding !HasTerminalMenu}" />
-                        <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                        <!-- Why Send is waiting, or what went wrong, with the one action that recovers it.
+                             The ready hint lives in the input's help text instead. -->
+                        <ContentControl x:Name="ComposerFeedback" Content="{Binding ComposerFeedback}" Focusable="False"
+                                        IsVisible="{Binding ComposerFeedback, Converter={x:Static ObjectConverters.IsNotNull}}">
+                            <ContentControl.ContentTemplate>
+                                <DataTemplate x:DataType="vm:SessionConnectionPresentation">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" Margin="5,0">
+                                        <views:AppIcon Kind="CircleAlert" Size="14" IsVisible="{Binding ShowsAlert}"
+                                                       Foreground="{StaticResource KcapWarningBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
+                                        <views:ComposerLiveText Grid.Column="1" x:Name="ComposerFeedbackText" Text="{Binding Title}"
+                                                                TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2"
+                                                                FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}"
+                                                                views:TrimmedTextTooltip.ShowOnlyWhenTrimmed="True" ToolTip.Tip="{Binding Title}"
+                                                                VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
+                                        <Button x:Name="ComposerFeedbackAction" Grid.Column="2" Classes="kcapChip" Content="{Binding ActionLabel}"
+                                                Command="{Binding Action}" Click="OnComposerActionClick" IsVisible="{Binding HasAction}"
+                                                Height="28" MinHeight="28" Padding="11,0" VerticalContentAlignment="Center"
+                                                FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
+                                                Margin="8,0,0,0" ToolTip.Tip="{Binding Detail}" AutomationProperties.HelpText="{Binding Detail}" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ContentControl.ContentTemplate>
+                        </ContentControl>
+                        <Grid x:Name="ComposerActions" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto">
                             <!-- The hint exists only while the gate is shut, which is exactly when a tooltip
                                  is suppressed by default. -->
                             <Button x:Name="AttachButton" Classes="kcapGhost kcapIcon composerIcon" IsVisible="{Binding ShowsComposer}"
                                     IsEnabled="{Binding Attachments.CanAttach}" ToolTip.Tip="{Binding Attachments.AttachHint}"
                                     ToolTip.ShowOnDisabled="True" AutomationProperties.Name="Attach files"
-                                    Margin="0,0,6,0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                    Margin="0,0,4,0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
                                 <views:AppIcon Kind="Paperclip" Size="16" />
                             </Button>
-                            <TextBlock Grid.Column="1" Text="{Binding ComposerHint}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapFaintBrush}"
-                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                            <Button x:Name="InterruptButton" Grid.Column="2" Classes="kcapChip" Content="{Binding InterruptLabel}"
-                                    Command="{Binding InterruptCommand}" IsVisible="{Binding ShowsInterrupt}"
+                            <!-- The account and its quota describe the next message, so Limits leaves with the composer. -->
+                            <views:ComposerAccountButton x:Name="ComposerAccount" Grid.Column="1" IsVisible="{Binding ShowsAccountStrip}" />
+                            <Button x:Name="InterruptButton" Grid.Column="3" Classes="kcapChip" Content="{Binding InterruptLabel}"
+                                    Command="{Binding InterruptCommand}"
                                     ToolTip.Tip="{Binding InterruptTip}" ToolTip.ShowOnDisabled="True" Margin="8,0,0,0"
                                     Height="28" MinHeight="28" Padding="11,0" VerticalContentAlignment="Center"
                                     FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
-                            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="1" Margin="8,0,0,0" IsVisible="{Binding ShowsComposer}">
+                            <!-- On a narrow pane Interrupt folds in here, so Send never loses its room. -->
+                            <Button x:Name="ComposerMoreButton" Grid.Column="4" Classes="kcapGhost kcapIcon composerIcon" Margin="8,0,0,0"
+                                    HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                    ToolTip.Tip="More composer actions" AutomationProperties.Name="More composer actions">
+                                <views:AppIcon Kind="Ellipsis" Size="16" />
+                                <Button.Flyout>
+                                    <Flyout Placement="TopEdgeAlignedRight" VerticalOffset="-6" FlyoutPresenterClasses="kcapPanel"
+                                            Opened="OnComposerMoreOpened">
+                                        <Button x:Name="ComposerMoreInterrupt" Classes="kcapGhost" Margin="5" Padding="12,6"
+                                                Content="{Binding InterruptLabel}" Command="{Binding InterruptCommand}"
+                                                ToolTip.Tip="{Binding InterruptTip}" ToolTip.ShowOnDisabled="True"
+                                                Click="OnComposerMoreInterrupt" />
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                            <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="1" Margin="8,0,0,0" IsVisible="{Binding ShowsComposer}">
                                 <Button x:Name="SendButton" Classes="kcapPrimary" Classes.alone="{Binding !ShowsMarks}" Content="{Binding SendLabel}" Command="{Binding SendCommand}"
+                                        Click="OnComposerActionClick"
                                         Height="28" MinHeight="28" Padding="12,0" VerticalContentAlignment="Center" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
-                                <Button x:Name="SendModeButton" Classes="kcapPrimary" IsVisible="{Binding ShowsMarks}" Classes.sendIdle="{Binding !#SendButton.IsEffectivelyEnabled}" Width="26" Height="28" MinWidth="26" MinHeight="28" Padding="0"
+                                <Button x:Name="SendModeButton" Classes="kcapPrimary" IsVisible="{Binding ShowsMarks}" IsEnabled="{Binding CanChooseSendMode}" Classes.sendIdle="{Binding !#SendButton.IsEffectivelyEnabled}" Width="26" Height="28" MinWidth="26" MinHeight="28" Padding="0"
                                         HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                                         ToolTip.Tip="Send, or start or end a topic with this message"
                                         AutomationProperties.Name="Choose what Send does">
@@ -1306,77 +1367,6 @@
                             </StackPanel>
                         </Grid>
                     </StackPanel>
-                </Border>
-
-                <!-- The account and its quota describe the next message, so the strip leaves with the composer. -->
-                <Border x:Name="AccountStrip" Grid.Row="6" Margin="0,6,0,0">
-                    <Border.IsVisible>
-                        <MultiBinding Converter="{x:Static BoolConverters.And}">
-                            <Binding Path="ShowsAccountStrip" />
-                            <Binding Path="ShowsComposer" />
-                        </MultiBinding>
-                    </Border.IsVisible>
-                    <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
-                        <ContentControl VerticalAlignment="Center"
-                                        Content="{Binding AccountVendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=12}" />
-                        <TextBlock Grid.Column="1" Text="{Binding AccountLabel}" FontSize="{StaticResource KcapFontSizeSmall}" VerticalAlignment="Center"
-                                   Foreground="{StaticResource KcapTextBrush}" />
-                        <!-- Docked left so the note sits right after the directory until the directory has to trim. -->
-                        <DockPanel Grid.Column="2" HorizontalAlignment="Left" IsVisible="{Binding ShowsAccountDirectory}">
-                            <TextBlock DockPanel.Dock="Right" Text="{Binding AccountReadingNote}" FontSize="{StaticResource KcapFontSizeSmall}" VerticalAlignment="Center"
-                                       Margin="6,0,0,0" Foreground="{StaticResource KcapFaintBrush}"
-                                       IsVisible="{Binding AccountReadingNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                            <TextBlock x:Name="AccountStripDirectory" Text="{Binding AccountDirectory}" FontSize="{StaticResource KcapFontSizeSmall}" VerticalAlignment="Center"
-                                       Foreground="{StaticResource KcapMutedBrush}" TextTrimming="CharacterEllipsis" />
-                        </DockPanel>
-                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" ClipToBounds="True"
-                                    IsVisible="{Binding ShowsAccountUsage}">
-                            <Border x:Name="AccountStripBlocked" Background="{StaticResource KcapDangerDimBrush}" CornerRadius="999"
-                                    Padding="8,2" VerticalAlignment="Center"
-                                    IsVisible="{Binding AccountStripUsage.BlockedText, Converter={x:Static ObjectConverters.IsNotNull}}">
-                                <TextBlock Text="{Binding AccountStripUsage.BlockedText}" FontSize="{StaticResource KcapFontSizeCaption}" FontWeight="SemiBold"
-                                           Foreground="{StaticResource KcapDangerBrush}" />
-                            </Border>
-                            <ItemsControl ItemsSource="{Binding AccountStripUsage.Bars}" VerticalAlignment="Center">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <StackPanel Orientation="Horizontal" Spacing="8" />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:UsageBar">
-                                        <StackPanel Orientation="Horizontal" Spacing="5">
-                                            <TextBlock Text="{Binding Label}" FontSize="{StaticResource KcapFontSizeSmall}" VerticalAlignment="Center"
-                                                       Foreground="{StaticResource KcapMutedBrush}" />
-                                            <Border Width="56" Height="4" CornerRadius="2" VerticalAlignment="Center"
-                                                    Background="{StaticResource KcapBorderBrush}">
-                                                <Border HorizontalAlignment="Left" CornerRadius="2"
-                                                        Width="{Binding Converter={x:Static views:UsageBarFillConverter.Instance}, ConverterParameter=56}"
-                                                        Background="{Binding Tone, Converter={x:Static views:UsageToneBrushConverter.Instance}}" />
-                                            </Border>
-                                            <TextBlock Text="{Binding PercentText}" FontSize="{StaticResource KcapFontSizeSmall}" VerticalAlignment="Center"
-                                                       Foreground="{Binding Tone, Converter={x:Static views:UsageToneBrushConverter.Instance}, ConverterParameter=Text}" />
-                                        </StackPanel>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                            <TextBlock x:Name="AccountStripPerModel" Text="{Binding AccountStripUsage.PerModelText}" FontSize="{StaticResource KcapFontSizeSmall}"
-                                       VerticalAlignment="Center" Foreground="{StaticResource KcapFaintBrush}"
-                                       IsVisible="{Binding AccountStripUsage.PerModelText, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                            <TextBlock Text="{Binding AccountStripUsage.LineText}" FontSize="{StaticResource KcapFontSizeSmall}" VerticalAlignment="Center"
-                                       Foreground="{StaticResource KcapFaintBrush}"
-                                       IsVisible="{Binding AccountStripUsage.LineText, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                            <TextBlock x:Name="AccountStripReset" Text="{Binding AccountStripUsage.NextResetText}" FontSize="{StaticResource KcapFontSizeSmall}"
-                                       VerticalAlignment="Center" Foreground="{StaticResource KcapFaintBrush}">
-                                <TextBlock.IsVisible>
-                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                        <Binding Path="AccountStripUsage.NextResetText" Converter="{x:Static ObjectConverters.IsNotNull}" />
-                                        <Binding Path="AccountStripUsage.BlockedText" Converter="{x:Static ObjectConverters.IsNull}" />
-                                    </MultiBinding>
-                                </TextBlock.IsVisible>
-                            </TextBlock>
-                        </StackPanel>
-                    </Grid>
                 </Border>
             </Grid>
         </Border>

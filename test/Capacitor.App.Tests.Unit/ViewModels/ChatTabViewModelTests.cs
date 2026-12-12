@@ -95,7 +95,7 @@ public partial class ChatTabViewModelTests {
         public List<(string Text, IReadOnlyList<string> Ids, CancellationToken Ct)> Sends { get; } = [];
         public override SendAvailability Availability => Pending is null ? SendAvailability.Ready : SendAvailability.Sending;
         public override bool CanAcceptText => Pending is null;
-        public override string Hint => "scripted";
+        public override string Hint => ReadyHint;
         public override bool CanAttach => true;
         public override string? AttachHint => null;
         public bool CanResubmitValue;

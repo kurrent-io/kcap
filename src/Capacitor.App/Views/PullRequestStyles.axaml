@@ -172,31 +172,131 @@
         <Setter Property="Padding" Value="8,4" />
     </Style>
     <Style Selector="ToggleButton.readerDisclosure">
-        <Setter Property="Padding" Value="8,3" />
+        <Setter Property="Padding" Value="10,4" />
         <Setter Property="MinHeight" Value="26" />
-        <Setter Property="CornerRadius" Value="5" />
-        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="VerticalAlignment" Value="Center" />
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
+        <Setter Property="FontWeight" Value="Medium" />
     </Style>
     <Style Selector="ToggleButton.readerDisclosure /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapChipBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapChipRimBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector="ToggleButton.readerDisclosure:pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapChipHoverRimBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector="ToggleButton.readerDisclosure:pressed /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapControlPressedBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapChipRimBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
-    <Style Selector="ToggleButton.readerDisclosure:checked /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="ToggleButton.readerDisclosure:checked /template/ ContentPresenter#PART_ContentPresenter,
+                     ToggleButton.readerDisclosure:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.readerDisclosure:checked:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapControlPressedBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.readerDisclosure:disabled /template/ ContentPresenter#PART_ContentPresenter,
+                     ToggleButton.readerDisclosure:checked:disabled /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource KcapFaintBrush}" />
+        <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />
     </Style>
     <Style Selector="ToggleButton.readerDisclosure:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapTextBrush}" />
-        <Setter Property="BorderThickness" Value="2" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.readerExpand">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Padding" Value="7,5,9,5" />
+        <Setter Property="Margin" Value="-8,2,0,-2" />
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="HorizontalAlignment" Value="Left" />
+        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="ContentTemplate">
+            <DataTemplate x:DataType="x:String">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <views:AppIcon Kind="ChevronRight" Size="12" Classes="prChevron" IsVisible="{Binding !$parent[ToggleButton].IsChecked}" />
+                    <views:AppIcon Kind="ChevronDown" Size="12" Classes="prChevron" IsVisible="{Binding $parent[ToggleButton].IsChecked}" />
+                    <TextBlock Text="{Binding}" VerticalAlignment="Center" />
+                </StackPanel>
+            </DataTemplate>
+        </Setter>
+    </Style>
+    <Style Selector="ToggleButton.readerExpand /template/ ContentPresenter#PART_ContentPresenter,
+                     ToggleButton.readerExpand:checked /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.readerExpand:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     ToggleButton.readerExpand:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.readerExpand:pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     ToggleButton.readerExpand:checked:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapControlPressedBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+    </Style>
+    <Style Selector="views|AppIcon.prExternal">
+        <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Kind" Value="ExternalLink" />
+    </Style>
+    <Style Selector="Button.prRowOpen:pointerover views|AppIcon.prExternal,
+                     Button.prRowOpen:pressed views|AppIcon.prExternal">
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+    </Style>
+    <Style Selector="views|AppIcon.prChevron">
+        <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Kind" Value="ChevronRight" />
+    </Style>
+    <Style Selector="ToggleButton.readerExpand:pointerover views|AppIcon.prChevron,
+                     ToggleButton.readerExpand:pressed views|AppIcon.prChevron,
+                     ToggleButton.readerExpand:checked views|AppIcon.prChevron">
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.readerExpand:disabled /template/ ContentPresenter#PART_ContentPresenter,
+                     ToggleButton.readerExpand:checked:disabled /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+        <Setter Property="Foreground" Value="{StaticResource KcapFaintBrush}" />
+        <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />
+    </Style>
+    <Style Selector="ToggleButton.readerExpand:disabled views|AppIcon.prChevron">
+        <Setter Property="Foreground" Value="{StaticResource KcapFaintBrush}" />
+    </Style>
+    <Style Selector="ToggleButton.readerExpand:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
+    </Style>
+    <Style Selector="TextBlock.readerItemHeading">
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.prRowOpen">
+        <Setter Property="VerticalAlignment" Value="Top" />
+        <Setter Property="Margin" Value="8,0,0,0" />
+    </Style>
+    <Style Selector="Button.prRowOpen.rowCenter">
+        <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
     <!-- One section of the unified pull request page. Its last row needs no divider: the card's edge ends it. -->
     <Style Selector="Border.prSection">
@@ -206,21 +306,18 @@
         <Setter Property="CornerRadius" Value="8" />
         <Setter Property="Padding" Value="16,14" />
     </Style>
-    <Style Selector="Border.prSection ContentPresenter:nth-last-child(1) > Border.prRow:not(.thread)">
+    <Style Selector="ItemsControl#PassedRows > ContentPresenter:nth-child(1) > Border.prRow:not(.thread)">
+        <Setter Property="Padding" Value="0,6,0,12" />
+    </Style>
+    <Style Selector="ItemsControl.endsList > ContentPresenter:nth-last-child(1) > Border.prRow:not(.thread)">
         <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Padding" Value="0,12,0,0" />
     </Style>
-    <Style Selector="Border.prSection ContentPresenter:nth-last-child(1) > Border.prDiscussion.thread">
+    <Style Selector="ItemsControl#PassedRows.endsList > ContentPresenter:nth-child(1):nth-last-child(1) > Border.prRow:not(.thread)">
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="Padding" Value="0,6,0,0" />
+    </Style>
+    <Style Selector="Border.prSection ItemsControl.endsList > ContentPresenter:nth-last-child(1) > Border.prDiscussion.thread">
         <Setter Property="Margin" Value="0,6,0,0" />
-    </Style>
-    <Style Selector="views|AppIcon.prExternal">
-        <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
-        <Setter Property="VerticalAlignment" Value="Center" />
-        <Setter Property="Kind" Value="ExternalLink" />
-    </Style>
-    <Style Selector="views|AppIcon.prChevron">
-        <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
-        <Setter Property="VerticalAlignment" Value="Center" />
-        <Setter Property="Kind" Value="ChevronRight" />
     </Style>
 </Styles>

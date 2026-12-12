@@ -154,7 +154,8 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
 
     bool HasPending(AgentRow row) => _pending.Any(p => RowFor(p, allowStale: true)?.Key == row.Key);
 
-    static bool Idle(AgentRow row) => row.Status == "Running" && AgentAttention.WaitsOnUser(row);
+    /// The server's registry turns a remote agent's waiting Running into Idle after a quiet spell.
+    static bool Idle(AgentRow row) => row.Status is "Running" or "Idle" && AgentAttention.WaitsOnUser(row);
 
     static bool Question(PendingPermissionRequest request) => request.IsQuestion || request.ToolName == ClaudeElicitation.ToolName;
 

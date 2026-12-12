@@ -19,8 +19,15 @@ public sealed class UnifiedPullRequestItem : ReactiveObject {
         get => HasReplies;
         set { if (value != HasReplies && CanToggleReplies) Group.Page.ToggleReplies(Row.Id); }
     }
-    public string RepliesLabel => HasReplies ? "Hide replies" : "Show replies";
+    public bool ShowsRepliesToggle => Row.IsThread && (HasReplies || Row.ReplyCount is null or > 0 || !Row.ReplyCountExact);
+    public string RepliesLabel => HasReplies ? "Hide replies" : Row.ReplyCount switch {
+        > 0 and var count when !Row.ReplyCountExact => $"Show {count}+ replies",
+        1 => "Show 1 reply",
+        > 1 and var count => $"Show {count} replies",
+        _ => "Show replies",
+    };
     public bool HasStatus => Row.Status is not null;
+    public bool EmphasizeTitle => Row is { IsReviewer: false, IsCheck: false };
     public bool ShowDetail => Row.Detail.Length > 0 && !Row.IsReviewer;
     public string RepliesAccessibleName => $"{RepliesLabel} for {Row.Title}";
 
@@ -36,6 +43,7 @@ public sealed class UnifiedPullRequestItem : ReactiveObject {
         Replies?.Update();
         this.RaisePropertyChanged(nameof(Replies));
         this.RaisePropertyChanged(nameof(HasReplies));
+        this.RaisePropertyChanged(nameof(ShowsRepliesToggle));
         this.RaisePropertyChanged(nameof(RepliesExpanded));
         this.RaisePropertyChanged(nameof(RepliesLabel));
         this.RaisePropertyChanged(nameof(RepliesAccessibleName));

@@ -40,6 +40,8 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
             // The pane is drawn over these too, and a control that is only covered is still read out and still
             // answers to its name: the pane has a Back button of its own.
             WindowControls.IsVisible   = value is null;
+            UpdateCommandPaletteAvailability();
+            UpdateFocusModeAvailability();
             ApplyMinimumSize();
         }
     }
@@ -63,22 +65,36 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
 
     void OnRailToggleClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => ToggleRail();
 
-    void ToggleRail() => Panes.RailCollapsed = !Panes.RailCollapsed;
+    void ToggleRail() {
+        if (IsInFocusMode) ExitFocusMode();
+        else Panes.RailCollapsed = !Panes.RailCollapsed;
+    }
+
+    /// Whether the session rail is hidden, by its toggle or by Focus mode.
+    internal bool IsRailHidden => IsInFocusMode || Panes.RailCollapsed;
+
+    /// Raised after the rail is laid out again: shown, hidden or resized.
+    internal event EventHandler? RailChanged;
 
     void ApplyRail() {
-        var collapsed = Panes.RailCollapsed;
+        var collapsed = IsRailHidden;
         RailColumn.Width = new GridLength(collapsed ? 0 : Panes.RailWidth);
         SessionRail.IsVisible = !collapsed;
         RailSplitter.IsVisible = !collapsed;
         RailToggleIcon.Kind = collapsed ? LucideIconKind.PanelLeftOpen : LucideIconKind.PanelLeftClose;
         ApplyRailAttention();
         ApplyRailClearance();
+        RailChanged?.Invoke(this, EventArgs.Empty);
     }
 
     void ApplyRailAttention() {
-        var collapsed = Panes.RailCollapsed;
+        var collapsed = IsRailHidden;
         var attention = ViewModel?.RailAttention ?? RailAttentionSummary.None;
         RailAttentionMark.IsVisible = collapsed && attention.HasAttention;
+        if (_focusModeExit is { } exit) {
+            ToolTip.SetTip(exit, attention.HasAttention ? attention.Text : null);
+            AutomationProperties.SetName(exit, attention.HasAttention ? $"Exit Focus mode. {attention.Text}" : "Exit Focus mode");
+        }
         var tip = $"{(collapsed ? "Show" : "Hide")} sidebar";
         var summary = collapsed && attention.HasAttention ? attention.Text : null;
         ToolTip.SetTip(RailToggleButton, summary is null
@@ -92,7 +108,7 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
 
     /// How far down from the content pane's top a header pads to clear the window controls; zero while
     /// the rail shows.
-    public double RailClearanceTop => Panes.RailCollapsed
+    public double RailClearanceTop => IsRailHidden
         ? RailClearance.Top(_scale, IsModern, Math.Max(_captionTop / _scale, IsModern ? RailClearance.ModernIslandTop : 0))
         : 0;
 
@@ -206,6 +222,8 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
 
     public MainWindow() {
         InitializeComponent();
+        BindCommandPalette();
+        BindFocusMode();
         PaneCycle.Attach(this);
         WindowControls.Spacing = RailClearance.Spacing;
         RailToggleButton.Margin = new Thickness(0, 0, RailClearance.ToggleGap - RailClearance.Spacing, 0);

@@ -405,13 +405,20 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             this.RaiseAndSetIfChanged(ref field, value);
             RaisePhaseNote();
             this.RaisePropertyChanged(nameof(ComposerHint));
+            this.RaisePropertyChanged(nameof(ComposerFeedback));
         }
     }
     public bool HasWorkspaceNotice => WorkspaceNotice is not null;
     public bool HasMessages => _items.Count > 0;
-    public bool ShowsConnectionBanner => HasWorkspaceNotice && HasMessages;
+    public bool ShowsConnectionBanner => HasWorkspaceNotice && HasMessages && !HasInlineWorkspaceRecovery;
+    /// A composer that cannot take text while a failure notice offers the fix carries that fix beside
+    /// the draft, so the notice over the chat keeps its reason but not a second copy of the button. A
+    /// notice still in progress, such as a session starting, keeps its offer where it is.
+    bool HasInlineWorkspaceRecovery => _showsComposer is { Value: true } && _input is { CanAcceptText: false }
+        && WorkspaceNotice is { IsBusy: false, Action: not null };
     public bool ShowsEmptyState => EmptyState is not null;
-    public SessionConnectionPresentation? EmptyState => HasMessages ? null : WorkspaceNotice ??
+    public SessionConnectionPresentation? EmptyState => HasMessages ? null :
+        (HasInlineWorkspaceRecovery ? WorkspaceNotice! with { Action = null } : WorkspaceNotice) ??
         (ShowsNotResumed ? TerminalNotices.NotResumed(_interruption) :
          PhaseNote.Length == 0 ? null : new SessionConnectionPresentation(PhaseNote,
             ShowsTerminalOffer ? "The agent may be waiting for input in Terminal." : "",
@@ -508,6 +515,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         set {
             if (string.Equals(_composerText, value, StringComparison.Ordinal)) return;
             _composerEdits++;
+            SetComposerSendRejected(false);
             Notice(null);
             this.RaiseAndSetIfChanged(ref _composerText, value);
             _drafts?.Set(_origin, _agentId, value);
@@ -536,6 +544,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     void OnStoredDraftChanged(string text) {
         if (!string.Equals(_composerText, text, StringComparison.Ordinal)) {
             _composerEdits++;
+            SetComposerSendRejected(false);
             this.RaiseAndSetIfChanged(ref _composerText, text, nameof(ComposerText));
         }
         TakeBackReturnedSends();
@@ -610,6 +619,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     }
 
     public ReactiveCommand<Unit, Unit> SendCommand { get; }
+
+    readonly ObservableAsPropertyHelper<bool> _canChooseSendMode;
+    /// The mode caret follows Send, except while a topic mode is chosen: that mode can be what holds
+    /// Send back, so the caret stays open for a return to a plain send.
+    public bool CanChooseSendMode => _canChooseSendMode.Value;
     public ReactiveCommand<QueuedChatMessage, Unit> SendQueuedCommand { get; }
     public ReactiveCommand<QueuedChatMessage, Unit> DiscardQueuedCommand { get; }
     public ReactiveCommand<Unit, Unit> InterruptCommand { get; }
@@ -667,6 +681,41 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// A notice over the chat already says why nothing can be sent, so the composer does not repeat it.
     public string ComposerHint =>
         (HasWorkspaceNotice || ShowsNotResumedNotice) && _input.Availability != SendAvailability.Ready ? "" : _composerHint.Value;
+
+    bool _composerSendRejected;
+    void SetComposerSendRejected(bool rejected) {
+        if (_composerSendRejected == rejected) return;
+        _composerSendRejected = rejected;
+        this.RaisePropertyChanged(nameof(ComposerFeedback));
+    }
+
+    /// The line between the draft and its actions: why Send is waiting or what went wrong, with the
+    /// one action that recovers it. Null while Send is open, whose hint is the input's help text.
+    public SessionConnectionPresentation? ComposerFeedback {
+        get {
+            if (HasInlineWorkspaceRecovery) return WorkspaceNotice;
+            if (_input.Availability == SendAvailability.Reattach && !HasTerminalMenu && _input.ReattachCommand is { } reattach)
+                return new(_composerHint.Value, "", false, "Reattach", reattach);
+            if (_composerHint.Value is { Length: > 0 } hint && hint != ChatInput.ReadyHint) {
+                var needsAttention = _composerSendRejected || _intakeNotice.Value is not null || HasTerminalMenu
+                    || _input.Availability is SendAvailability.Unsupported or SendAvailability.ReadOnly;
+                return new(hint, "", false, IsPlain: !needsAttention);
+            }
+            if (_composerSendRejected) return new(SendRejectedNote, "", false);
+            // A notice over the chat already says what the session is waiting for.
+            return !CanSendBeforeSeed && !HasWorkspaceNotice ? new(WaitingForHistoryNote, "", true) : null;
+        }
+    }
+
+    internal const string SendRejectedNote = "Message wasn’t sent. Try Send again.";
+    internal const string WaitingForHistoryNote = "Waiting for session history before sending…";
+
+    void RaiseComposerFeedback() {
+        this.RaisePropertyChanged(nameof(ShowsConnectionBanner));
+        this.RaisePropertyChanged(nameof(EmptyState));
+        this.RaisePropertyChanged(nameof(ShowsEmptyState));
+        this.RaisePropertyChanged(nameof(ComposerFeedback));
+    }
 
     /// A session no restart resumed has no process to message, so while its notice stands in for an
     /// empty chat the band under it leaves rather than reserving the space, unless it still holds
@@ -874,12 +923,28 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _accountStrip = next;
         this.RaisePropertyChanged(nameof(AccountLabel));
         this.RaisePropertyChanged(nameof(AccountStripUsage));
+        this.RaisePropertyChanged(nameof(AccountLimitsSummary));
+        this.RaisePropertyChanged(nameof(AccountLimitsHelp));
         this.RaisePropertyChanged(nameof(ShowsAccountUsage));
         this.RaisePropertyChanged(nameof(ShowsAccountDirectory));
         this.RaisePropertyChanged(nameof(AccountReadingNote));
     }
 
     public bool ShowsAccountUsage => _accountStrip.Usage is { } usage && usage.LineText != AccountUsage.NoReading;
+
+    /// The Limits panel's summary line: the reading's own state, or why there is none to show.
+    public string? AccountLimitsSummary => AccountStripUsage switch {
+        { AwaitingReading: true } => null,
+        { } usage => usage.LineText,
+        null => NoUsageReading,
+    };
+
+    internal const string NoUsageReading = "No usage reading available";
+
+    /// What the Limits button announces beside its mark: the account-wide hit, or that one model hit its own.
+    public string? AccountLimitsHelp => AccountStripUsage is { LimitHit: true } usage ? usage.BlockedText ?? ModelLimitHit : null;
+
+    internal const string ModelLimitHit = "A model’s limit is hit";
 
     public bool ShowsAccountDirectory => !ShowsAccountUsage;
 
@@ -1072,7 +1137,16 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// What the hand-off carried over from the previous session, shown above the transcript.
     public HandoffOutcomeViewModel? HandoffOutcome { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
 
-    public string ReadOnlyNotice { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
+    public string ReadOnlyNotice {
+        get;
+        private set {
+            if (field == value) return;
+            this.RaiseAndSetIfChanged(ref field, value);
+            this.RaisePropertyChanged(nameof(ReadOnlyBannerText));
+        }
+    } = "";
+    /// Empty rather than a bare "Read-only: " prefix, so its live region falls quiet with the notice.
+    public string ReadOnlyBannerText => string.IsNullOrWhiteSpace(ReadOnlyNotice) ? "" : $"Read-only: {ReadOnlyNotice}";
 
     /// Why this session cannot be messaged, or "" when it can. Mirrors the wording of the daemon's
     /// attach-time ProtectionReason so the chat banner and the terminal banner name the same block
@@ -1364,6 +1438,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                             : hint))
             .ToProperty(this, x => x.ComposerHint, initialValue: IsReadOnlyParticipant ? "" : _input.Hint)
             .DisposeWith(_disposables);
+        // The feedback reads the hint beneath ComposerHint, which a notice over the chat blanks; a
+        // value filter on ComposerHint would miss one refusal replacing another under that notice.
+        PropertyChanged += (_, e) => {
+            if (e.PropertyName is nameof(ComposerHint) or nameof(HasSeed)) this.RaisePropertyChanged(nameof(ComposerFeedback));
+        };
 
         _showsComposer = Observable.CombineLatest(
                 _input.WhenAnyValue(i => i.Availability),
@@ -1375,6 +1454,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             .DisposeWith(_disposables);
         this.WhenAnyValue(x => x.ShowsComposer)
             .Subscribe(_ => this.RaisePropertyChanged(nameof(ShowsComposerInput)))
+            .DisposeWith(_disposables);
+        Observable.CombineLatest(
+                _input.WhenAnyValue(i => i.Availability, i => i.CanAcceptText),
+                this.WhenAnyValue(x => x.ShowsComposer, x => x.HasTerminalMenu),
+                (state, ui) => (state, ui))
+            .DistinctUntilChanged().Skip(1)
+            .Subscribe(_ => RaiseComposerFeedback())
             .DisposeWith(_disposables);
 
         _controlNote = _input.WhenAnyValue(i => i.ControlNote)
@@ -1444,11 +1530,19 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 ChatSendMode.EndTopic => Topics.End(IsEcho),
                 _ => null,
             };
+            var edits = _composerEdits;
+            SetComposerSendRejected(false);
             var outcome = await SendComposerAsync(ComposerText, includeTray: true, bypassRecall: false, onQueued: queued => sent = queued);
+            // An edit since Send is a new draft, which the refusal no longer describes.
+            if (outcome == ChatSendOutcome.Rejected && _composerEdits == edits) SetComposerSendRejected(true);
             if (outcome is ChatSendOutcome.Accepted or ChatSendOutcome.Unconfirmed) SendMode = ChatSendMode.Send;
             else if (opened is not null) Topics.Discard(opened);
         }, canSend);
         _disposables.Add(SendCommand);
+        _canChooseSendMode = Observable.CombineLatest(SendCommand.CanExecute, this.WhenAnyValue(x => x.SendMode),
+                (can, mode) => can || mode != ChatSendMode.Send)
+            .ToProperty(this, x => x.CanChooseSendMode, initialValue: false)
+            .DisposeWith(_disposables);
         SendCommand.IsExecuting
             .Subscribe(executing => {
                 _sendCommandExecuting = executing;
@@ -2127,8 +2221,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
         // The upload can finish after the menu is on screen. The text would be typed into
         // that menu, so the draft and the chips stay where they are. Or after the pane moved to a
-        // feed not yet seeded; the draft waits for Send to open again.
-        if (HasTerminalMenu || !CanSendBeforeSeed) return null;
+        // feed not yet seeded, or the input gate shut; the draft waits for Send to open again.
+        if (HasTerminalMenu || IsReadOnlyParticipant || !_input.CanAcceptText || !CanSendBeforeSeed) return null;
         var chipIds = files.Select(f => f.Id).ToList();
         var sender = _input.SenderIdentity;
         var queued = new QueuedChatMessage(snapshot, ownsDraft ? edits : -1, _inputGeneration, CurrentOffset, chipIds) {

@@ -82,6 +82,30 @@ public class LocalEmbeddingOfferTests {
         await Assert.That(await Offer(key, _ => throw new HttpRequestException("down")).LookupAsync(Version, CancellationToken.None)).IsNull();
     }
 
+    public enum Publication { NoModel, OtherKey, ServerError, NetworkDown }
+
+    /// <summary>A version that offers no model is not a manifest that could not be read, though both offer none</summary>
+    [Test]
+    [Arguments(Publication.NoModel,     false)]
+    [Arguments(Publication.OtherKey,    true)]
+    [Arguments(Publication.ServerError, true)]
+    [Arguments(Publication.NetworkDown, true)]
+    public async Task A_read_tells_no_model_from_a_manifest_that_could_not_be_read(Publication publication, bool failed) {
+        using var key   = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var other = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        Func<HttpRequestMessage, HttpResponseMessage> reply = publication switch {
+            Publication.NoModel     => Publishing(key, ""),
+            Publication.OtherKey    => Publishing(other, ModelEntry),
+            Publication.ServerError => _ => new HttpResponseMessage(HttpStatusCode.InternalServerError),
+            _                       => _ => throw new HttpRequestException("down"),
+        };
+
+        var read = await Offer(key, reply).ReadAsync(Version, CancellationToken.None);
+
+        await Assert.That(read.Model).IsNull();
+        await Assert.That(read.Failure is not null).IsEqualTo(failed);
+    }
+
     sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> reply) : HttpMessageHandler {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) => Task.FromResult(reply(request));
     }

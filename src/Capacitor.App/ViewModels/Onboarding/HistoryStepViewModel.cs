@@ -582,7 +582,9 @@ public sealed class HistoryStepViewModel : ReactiveObject, IWizardStep {
         if (outcome is IntelligenceSetupOutcome.Applied) _summariseUnknown = false;
         else if (outcome is IntelligenceSetupOutcome.Failed) _summariseUnknown = true;
 
+        // A stored choice that left search on Cohere holds the page once to say so; the next Next imports.
         SummariseError = outcome switch {
+            IntelligenceSetupOutcome.Applied { SearchNotReset: { } failure } => SearchNotResetText.For(failure),
             IntelligenceSetupOutcome.Applied                         => null,
             IntelligenceSetupOutcome.Refused { Error: var code }     => IntelligenceRefusals.Describe(code),
             IntelligenceSetupOutcome.Failed { Problem: var problem } => $"Could not reach the local server: {problem}",

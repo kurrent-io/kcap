@@ -110,8 +110,16 @@
                                                                                 </DataTemplate>
                                                                             </ItemsControl.ItemTemplate>
                                                                         </ItemsControl>
-                                                                        <TextBlock Classes="kcapHint" Text="{Binding LineText}" TextWrapping="Wrap"
-                                                                                   IsVisible="{Binding LineText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                                                        <views:UsageAwaitingReading Name="AccountAwaitingReading" IsVisible="{Binding AwaitingReading}"
+                                                                                                    ShowsDetail="{Binding $parent[ContentControl].((vm:AccountSettingsRow)DataContext).ShowsStateBadge, FallbackValue=True}" />
+                                                                        <TextBlock Classes="kcapHint" Text="{Binding LineText}" TextWrapping="Wrap">
+                                                                            <TextBlock.IsVisible>
+                                                                                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                                                                    <Binding Path="LineText" Converter="{x:Static StringConverters.IsNotNullOrEmpty}" />
+                                                                                    <Binding Path="!AwaitingReading" />
+                                                                                </MultiBinding>
+                                                                            </TextBlock.IsVisible>
+                                                                        </TextBlock>
                                                                         <TextBlock Classes="kcapHint" Text="{Binding PerModelText}" TextWrapping="Wrap"
                                                                                    IsVisible="{Binding PerModelText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                                                         <TextBlock Classes="kcapHint" Text="{Binding AgeText}" TextWrapping="Wrap"

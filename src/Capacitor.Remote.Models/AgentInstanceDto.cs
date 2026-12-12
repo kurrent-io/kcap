@@ -52,6 +52,9 @@ public sealed record AgentInstanceDto {
     [JsonPropertyName("launch_kind")]       public string? LaunchKind { get; init; }
     /// The kcap id of the session the agent runs. Absent from an older server, and while it is not known.
     [JsonPropertyName("kcap_session_id")]   public string? KcapSessionId { get; init; }
+    /// The agent ended its turn and nothing has reached it since; false while a turn runs. Status turns idle only after a
+    /// quiet spell. Null for an agent the viewer does not hold in full, while the server cannot tell, and from an older server.
+    [JsonPropertyName("awaiting_input")]    public bool? AwaitingInput { get; init; }
 }
 
 public sealed record AccessGrant {

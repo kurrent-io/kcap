@@ -120,10 +120,12 @@ public sealed partial class PullRequestContextViewModel {
                     if (learned && ReconsiderDefault()) return;
                     if (_usesUnifiedReader) {
                         TrimUnifiedPageCache(ActivePageBytes);
-                        var refresh = _refreshPage;
+                        _unifiedRefreshPending |= _refreshPage;
+                        _unifiedChecksChanged |= rollupMoved;
+                        _unifiedRenewSinglePages = true;
                         _refreshPage = false;
                         Notify();
-                        _unifiedPage?.LoadVisited(refresh, rollupMoved, renewSinglePages: true);
+                        ReloadUnifiedVisited();
                         return;
                     }
                     // Pending check rows can disagree with the refreshed summary.
@@ -169,12 +171,14 @@ public sealed partial class PullRequestContextViewModel {
         return;
 
         void Page<T>(Func<T, PullRequestSubjectDto, PullRequestRow> project) where T : class => Start(async ct => {
+            var started = _time.GetTimestamp();
             var read = await _source.PageAsync<T>(session, choice.Subject, section, cursor, filter, thread, ct).ConfigureAwait(false);
             return () => {
+                var requestStarted = read.RequestStarted > 0 ? read.RequestStarted : started;
                 if ((_usesUnifiedReader || startedUnified) && read.Subject == choice.Subject && read.AccessFailure is null
                     && read.Kind is PullRequestReadKind.Ready or PullRequestReadKind.Stale && read.Data is { } payload) {
                     // An expired read from before the latest grant must not end that grant.
-                    if (CanReveal && read.RequestStarted < _accessStarted && !read.CanReveal(_time)) {
+                    if (CanReveal && requestStarted < _accessStarted && !read.CanReveal(_time)) {
                         reloadTabbed = !_usesUnifiedReader;
                         return;
                     }
@@ -221,6 +225,16 @@ public sealed partial class PullRequestContextViewModel {
                     var state = _sections.GetValueOrDefault(key) ?? new PullRequestSectionState(key);
                     state.Stopped = true; state.Error = read.Reason == "head_changed" ? "Catching up with a new commit." : "This snapshot can no longer load pages. Refresh to start again.";
                     _sections[key] = state;
+                } else if (!IsGlobalPageFailure(read) && (_usesUnifiedReader || startedUnified) && read.Subject == choice.Subject) {
+                    RememberRetry(read);
+                    if (_usesUnifiedReader && CanDisplay) {
+                        var state = _sections.GetValueOrDefault(key) ?? new PullRequestSectionState(key);
+                        state.Stopped = false;
+                        state.Error = Reason(read);
+                        _sections[key] = state;
+                    } else if (!_usesUnifiedReader && CanReveal && requestStarted < _accessStarted) {
+                        reloadTabbed = true;
+                    } else Fail(read);
                 } else Fail(read);
             };
         }, () => {
@@ -270,6 +284,14 @@ public sealed partial class PullRequestContextViewModel {
             section.Earlier.Add(page.Cursor);
         }
     }
+    static bool IsGlobalPageFailure<T>(PullRequestRead<T> read) where T : class =>
+        read.Kind is PullRequestReadKind.SignedOut or PullRequestReadKind.SubjectUnavailable or PullRequestReadKind.InvalidProtocol
+        || read.AccessFailure is "invalid" or "denied"
+        || read is { Kind: PullRequestReadKind.Restart, Reason: "identity_changed" or "integration_changed" }
+        || read.Reason is "no_reader" or "github_not_linked" or "github_access_denied" or "disabled"
+            or "not_configured" or "integration_capability_unavailable" or "not_found"
+            or "tool_signed_out" or "tool_denied";
+
     void Fail<T>(PullRequestRead<T> read) where T : class {
         RememberRetry(read);
         var reason = Reason(read);

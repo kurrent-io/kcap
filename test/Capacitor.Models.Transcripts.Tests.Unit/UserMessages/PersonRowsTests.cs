@@ -29,6 +29,21 @@ public class PersonRowsTests {
     public async Task Every_other_row_gives_no_text(string line) =>
         await Assert.That(Rows.Text(line, 3)).IsNull();
 
+    /// A row recorded with any origin but typed, such as a plugin's prompt, was typed by nobody, whatever the classifier
+    /// makes of its text, so it never answers a message pasted into the terminal
+    [Test]
+    [Arguments(null, true)]
+    [Arguments("human", true)]
+    [Arguments("plugin", false)]
+    public async Task Only_a_row_typed_or_of_no_origin_is_a_persons(string? origin, bool person) {
+        var kind     = origin is null ? "" : $$""","origin":{"kind":"{{origin}}"}""";
+        var user     = $$$"""{"type":"user","uuid":"{{{Uuid}}}"{{{kind}}},"message":{"role":"user","content":"Fix the login bug"}}""";
+        var queued   = $$$"""{"type":"attachment","uuid":"{{{Uuid}}}","attachment":{"type":"queued_command","commandMode":"prompt","prompt":"also check the docs"{{{kind}}}}}""";
+
+        await Assert.That(Rows.Text(user, 3)).IsEqualTo(person ? "Fix the login bug" : null);
+        await Assert.That(Rows.Text(queued, 3)).IsEqualTo(person ? "also check the docs" : null);
+    }
+
     /// A line answers the same whatever came before it, so a line asked about again after others answers as it did
     [Test]
     public async Task A_line_projects_the_same_whatever_was_asked_before() {

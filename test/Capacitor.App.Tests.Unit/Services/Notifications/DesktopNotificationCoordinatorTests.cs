@@ -536,6 +536,23 @@ public class DesktopNotificationCoordinatorTests {
         await Assert.That(h.Sink.Closed).IsEquivalentTo([localIdle.Id, remoteIdle.Id]);
     }
 
+    /// The server's registry turns a remote agent's status to Idle a while after its turn ended: the agent still waits, so
+    /// the notice for that turn stays.
+    [Test]
+    public async Task A_remote_idle_notice_outlasts_the_servers_idle_status() {
+        using var h = new Harness();
+        h.Directory.Rows.Clear();
+        var remote = Row() with { Key = "remote:a1", Origin = AgentOrigin.Remote };
+        h.Directory.Rows.AddOrUpdate(remote);
+        h.Directory.Rows.AddOrUpdate(remote with { AwaitingInput = true });
+        var idle = h.Sink.Shown.Single();
+
+        h.Directory.Rows.AddOrUpdate(remote with { AwaitingInput = true, Status = "Idle" });
+
+        await Assert.That(h.Sink.Closed).IsEmpty();
+        await Assert.That(h.Sink.Shown).IsEquivalentTo([idle]);
+    }
+
     [Test]
     public async Task Unknown_initial_idle_and_pending_requests_do_not_notify_idle() {
         using var h = new Harness();

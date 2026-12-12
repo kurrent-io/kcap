@@ -1,6 +1,3 @@
-using Capacitor.App.Services;
-using Capacitor.App.ViewModels;
-
 namespace Capacitor.App.Tests.Unit;
 
 /// A scripted IAttachmentUploader. Setting <see cref="Pending"/> suspends the next upload so a

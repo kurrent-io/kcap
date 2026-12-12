@@ -1858,6 +1858,256 @@ public class PullRequestContextViewModelTests {
         }
     });
 
+    /// Polls and manual refreshes that run while the PR tab is hidden keep their signals so returning
+    /// to the page renews stale one-page groups and checks without pulling paged snapshots out from under the reader.
+    [Test]
+    public Task Unified_hidden_polls_and_manual_refreshes_renew_stale_single_pages_and_checks_on_return() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        try {
+            var body = "Initial review";
+            var rollup = "failure";
+            var outcome = "failure";
+            var review = new PullRequestReviewDto { Id = "review", State = "commented", Availability = "available" };
+            var comment = new PullRequestCommentDto { Id = "first", Availability = "available" };
+            var check = new PullRequestCheckDto { Id = "check", Name = "Build", Status = "completed", Availability = "available" };
+            h.Source.RollupFor = _ => rollup;
+            h.Source.PageItems = (section, cursor, _) => section switch {
+                "reviews" => cursor is null ? [review with { Body = body }] : [],
+                "conversation" => [comment with { Id = cursor ?? "first", Body = body }],
+                "checks" => [check with { Id = cursor ?? "check", Outcome = outcome }],
+                _ => null,
+            };
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            // Make reviews a single-page group while conversation and checks have multiple pages.
+            h.Source.TotalPages = 1;
+            page.Reviews.FirstCommand.Execute(null);
+            await h.Show();
+            h.Source.TotalPages = 2;
+            page.Conversation.FirstCommand.Execute(null);
+            page.Checks.FirstCommand.Execute(null);
+            await h.Show();
+            page.Conversation.MoreCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Conversation.Rows.Count).IsEqualTo(2);
+
+            h.Vm.SetReaderVisible(false);
+            body = "Updated while hidden";
+            rollup = "success";
+            outcome = "success";
+            h.Time.Advance(TimeSpan.FromSeconds(35));
+            await WaitUntilAsync(() => h.Source.Overviews == 2 && !h.Vm.IsReading, what: "hidden poll");
+            var pagesWhileHidden = h.Source.Pages;
+
+            h.Vm.SetReaderVisible(true);
+            await WaitUntilAsync(() => h.Source.Pages > pagesWhileHidden && !h.Vm.IsReading, what: "deferred reload on return");
+            await Assert.That(page.Reviews.Rows.Single().Row.Body).IsEqualTo("Updated while hidden");
+            await Assert.That(page.Checks.Rows).IsEmpty();
+            page.Checks.PassingExpanded = true;
+            await Assert.That(page.Checks.PassingRows.Single().Row.Title).IsEqualTo("Build");
+            // Multi-page discussion keeps its snapshot until an explicit refresh.
+            await Assert.That(page.Conversation.Rows.Count).IsEqualTo(2);
+            await Assert.That(page.Conversation.Rows[0].Row.Body).IsEqualTo("Initial review");
+
+            h.Vm.SetReaderVisible(false);
+            h.Time.Advance(TimeSpan.FromSeconds(16));
+            await h.Vm.RefreshCommand.Execute();
+            await WaitUntilAsync(() => !h.Vm.IsReading, what: "manual refresh while hidden");
+            h.Vm.SetReaderVisible(true);
+            await WaitUntilAsync(() => page.Conversation.Rows.Count == 1 && !h.Vm.IsReading, what: "deferred manual refresh");
+            await Assert.That(page.Conversation.Rows.Single().Row.Body).IsEqualTo("Updated while hidden");
+        } finally { await h.Dispose(); }
+    });
+
+    /// A transient or tool failure on one unified group leaves the overview and sibling groups live,
+    /// and a pre-grant failure landing after rolling back to tabs keeps the newer grant intact.
+    [Test]
+    public Task Unified_section_failure_stays_local_and_a_late_pre_grant_failure_keeps_the_tabbed_grant() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var lateGate = new TaskCompletionSource();
+        try {
+            h.Source.TotalPages = 2;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            page.Reviews.FirstCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Reviews.Rows.Count).IsEqualTo(1);
+
+            h.Source.PageFailure = section => section == "threads"
+                ? (PullRequestReadKind.TransportFailure, "transient", "timeout", null)
+                : null;
+            page.Threads.FirstCommand.Execute(null);
+            await WaitUntilAsync(() => !h.Vm.IsReading, what: "threads failed locally");
+            await Assert.That(h.Vm.CanReveal).IsTrue();
+            await Assert.That(h.Vm.HasStaleOverview).IsFalse();
+            await Assert.That(page.Reviews.Rows.Count).IsEqualTo(1);
+            await Assert.That(page.Threads.Note).IsNotEmpty();
+            await Assert.That(page.Threads.CanLoad).IsTrue();
+
+            h.Source.PageFailure = null;
+            page.Threads.FirstCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Threads.Rows.Count).IsEqualTo(1);
+            await Assert.That(page.Threads.Note).IsEmpty();
+
+            // Now start a unified page read that fails after a newer grant is acquired and the user switches to tabs.
+            h.Source.PageFailure = section => section == "conversation"
+                ? (PullRequestReadKind.TransportFailure, "transient", "timeout", null)
+                : null;
+            h.Source.PageGate = lateGate;
+            page.Conversation.FirstCommand.Execute(null);
+            await WaitUntilAsync(() => h.Source.PageReads.Any(call => call.Section == "conversation"), what: "late page started");
+            h.Source.PageGate = null;
+            h.Source.PageFailure = null;
+
+            h.Source.OverviewTitle = "Renewed grant";
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            await WaitUntilAsync(() => h.Vm is { Title: "Renewed grant", CanReveal: true }, what: "newer grant");
+            h.Vm.SetUnifiedReader(false);
+            await h.Vm.ShowSectionCommand.Execute("conversation");
+            lateGate.SetResult();
+            await WaitUntilAsync(() => h.Vm.Rows.Count == 1 && !h.Vm.IsReading, what: "tabbed conversation reloaded");
+            await Assert.That(h.Vm.CanReveal).IsTrue();
+            await Assert.That(h.Vm.HasStaleOverview).IsFalse();
+        } finally {
+            lateGate.TrySetResult();
+            await h.Dispose();
+        }
+    });
+
+    /// A RetryAt deadline wakes the clock on expiry, clears CoolingDown, and runs deferred group reloads
+    /// even when a background poll starts in the same tick.
+    [Test]
+    public Task Unified_cooldown_expiry_wakes_the_timer_and_reloads_deferred_groups() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var slowList = new TaskCompletionSource();
+        try {
+            h.Source.AccessSeconds = 60;
+            h.Source.TotalPages = 1;
+            var body = "Before cooldown";
+            var review = new PullRequestReviewDto { Id = "review", State = "commented", Availability = "available" };
+            h.Source.PageItems = (section, _, _) => section == "reviews"
+                ? [review with { Body = body }]
+                : null;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            page.Reviews.FirstCommand.Execute(null);
+            await h.Show();
+
+            var retryAt = h.Time.GetUtcNow().UtcDateTime.AddSeconds(35);
+            h.Source.PageFailure = section => section == "checks"
+                ? (PullRequestReadKind.Unavailable, "transient", "rate_limited", retryAt)
+                : null;
+            page.Checks.FirstCommand.Execute(null);
+            await WaitUntilAsync(() => page.CoolingDown && !h.Vm.IsReading, what: "cooldown entered");
+            await Assert.That(page.ShowsCooldownNote).IsTrue();
+
+            h.Source.PageFailure = null;
+            h.Source.ListGate = slowList;
+            body = "After cooldown";
+            await h.Vm.RefreshCommand.Execute();
+            await Assert.That(page.CoolingDown).IsTrue();
+
+            // At 36s the 30s poll starts (calling Notify while ListGate holds the list), yet cooldown recovery must still reload visited groups immediately.
+            h.Time.Advance(TimeSpan.FromSeconds(36));
+            Dispatcher.UIThread.RunJobs();
+            await WaitUntilAsync(() => !page.CoolingDown && page.Checks.Rows.Count + page.Checks.PassingRows.Count > 0
+                && page.Reviews.Rows.Single().Row.Body == "After cooldown", what: "cooldown cleared and deferred refresh applied");
+            slowList.SetResult();
+            await WaitUntilAsync(() => !h.Vm.IsReading, what: "poll list settled");
+        } finally {
+            slowList.TrySetResult();
+            await h.Dispose();
+        }
+    });
+
+    /// Leaving a PR while its restored cached pages are still waiting on overview verification puts those pages back.
+    [Test]
+    public Task Unified_switching_away_before_restored_pages_are_verified_preserves_the_cached_pages() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var slowOverview = new TaskCompletionSource<PullRequestRead<PullRequestOverviewDto>>();
+        try {
+            h.Source.TotalPages = 2;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            var first = h.Vm.Selected!;
+            var second = h.Vm.Choices.Single(choice => choice != first);
+            page.Reviews.FirstCommand.Execute(null);
+            await h.Show();
+            page.Reviews.MoreCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Reviews.Rows.Count).IsEqualTo(2);
+            var readsOnFirst = h.Source.PageReads.Count(call => call.Number == first.Subject.Number && call.Section == "reviews");
+
+            h.Vm.Selected = second;
+            await h.Show();
+
+            // Select first while its overview is slow, then immediately switch back to second before overview finishes.
+            h.Source.OverviewResponses.Enqueue((_, _) => slowOverview.Task);
+            h.Vm.Selected = first;
+            h.Vm.Selected = second;
+            slowOverview.TrySetResult(h.Source.Overview(first.Subject));
+            await h.Show();
+
+            // Returning to first again must still find its two cached review pages intact.
+            h.Vm.Selected = first;
+            await h.Show();
+            await Assert.That(page.Reviews.Rows.Count).IsEqualTo(2);
+            await Assert.That(h.Source.PageReads.Count(call => call.Number == first.Subject.Number && call.Section == "reviews"))
+                .IsEqualTo(readsOnFirst);
+        } finally {
+            slowOverview.TrySetResult(h.Source.Overview(h.Vm.Choices[0].Subject));
+            await h.Dispose();
+        }
+    });
+
+    [Test]
+    public Task Unified_thread_reply_counts_and_passing_check_labels_reflect_exact_and_partial_totals() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        try {
+            h.Source.TotalPages = 2;
+            var root = new PullRequestCommentDto { Id = "root", Body = "Root", Availability = "available" };
+            PullRequestThreadDto[] threadItems = [
+                new() { Id = "zero", Path = "a.cs", Availability = "available", RootComment = root, Comments = new() { Kind = "exact", Value = 1 } },
+                new() { Id = "two", Path = "b.cs", Availability = "available", RootComment = root, Comments = new() { Kind = "exact", Value = 3 } },
+                new() { Id = "many", Path = "c.cs", Availability = "available", RootComment = root, Comments = new() { Kind = "lower_bound", Value = 6 } },
+            ];
+            var passingCheck = new PullRequestCheckDto { Id = "pass-1", Name = "Unit", Outcome = "success", Status = "completed", Availability = "available" };
+            h.Source.PageItems = (section, cursor, _) => section switch {
+                "threads" => [.. threadItems],
+                "checks" => [passingCheck with { Id = cursor ?? "pass-1" }],
+                _ => null,
+            };
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            page.Threads.FirstCommand.Execute(null);
+            page.Checks.FirstCommand.Execute(null);
+            await h.Show();
+
+            var rows = page.Threads.Rows;
+            await Assert.That(rows[0].ShowsRepliesToggle).IsFalse();
+            await Assert.That(rows[1].ShowsRepliesToggle).IsTrue();
+            await Assert.That(rows[1].RepliesLabel).IsEqualTo("Show 2 replies");
+            await Assert.That(rows[2].ShowsRepliesToggle).IsTrue();
+            await Assert.That(rows[2].RepliesLabel).IsEqualTo("Show 5+ replies");
+
+            await Assert.That(page.Checks.PassingLabel).IsEqualTo("Passing checks (1 loaded)");
+            page.Checks.MoreCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Checks.PassingLabel).IsEqualTo("Passing checks (2)");
+        } finally { await h.Dispose(); }
+    });
+
     static PullRequestLinkDto Link(int number, string? lifecycle = null) => FakePullRequestSource.Link(number) with { Lifecycle = lifecycle };
 
     sealed class Harness {

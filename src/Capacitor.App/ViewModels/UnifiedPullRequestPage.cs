@@ -15,17 +15,18 @@ public sealed class UnifiedPullRequestPage : ReactiveObject {
     long _visit;
     bool _showContent;
     bool _cooldown;
+    bool _canRead;
     bool _validateCachedAccount;
     (string? Reader, string? Account) _cachedAccount;
 
     internal UnifiedPullRequestPage(PullRequestContextViewModel context) {
         Context = context;
+        Checks = new(this, "checks", "Checks");
         Reviewers = new(this, "reviewers", "Reviewers");
         Reviews = new(this, "reviews", "Submitted reviews");
         Threads = new(this, "threads", "File discussions");
         Conversation = new(this, "conversation", "General comments");
-        Checks = new(this, "checks", "Checks");
-        _groups = [Reviewers, Reviews, Threads, Conversation, Checks];
+        _groups = [Checks, Reviewers, Reviews, Threads, Conversation];
     }
 
     public PullRequestContextViewModel Context { get; }
@@ -44,7 +45,14 @@ public sealed class UnifiedPullRequestPage : ReactiveObject {
     public PullRequestStatus Mergeability => Context.UnifiedConflictStatus;
     public PullRequestStatus ChecksStatus => Context.UnifiedChecksStatus;
     public PullRequestStatus ThreadStatus => Context.UnifiedThreadsStatus;
+    public PullRequestStatus ConversationStatus => Context.UnifiedConversationStatus;
+    public bool HasConversationJump => ShowContent && ConversationStatus.Text.Length > 0;
+    public bool HasFreshness => Context is { ShowsRefreshing: false, OverviewFreshnessLabel.Length: > 0 };
+    public bool HasNoticeActions => Context.ShowsSignIn || Context.ShowsLinkGitHub;
     public string? StaleNote => Context.HasStaleOverview ? Context.StaleReason ?? "Showing an earlier snapshot." : null;
+    public bool ShowsCooldownNote => CoolingDown
+        && Context.Notice != PullRequestContextViewModel.CooldownNote
+        && StaleNote != PullRequestContextViewModel.CooldownNote;
     public bool IncludeResolved {
         get => _position?.IncludeResolved == true;
         set {
@@ -63,6 +71,7 @@ public sealed class UnifiedPullRequestPage : ReactiveObject {
     internal string? PendingJumpFocus { get; private set; }
     internal void AcknowledgeJumpFocus() => PendingJumpFocus = null;
     internal event Action? RestoreAnchor;
+    internal event Action? CanReadChanged;
     internal event Action<string>? JumpRequested;
 
     internal void Update() {
@@ -75,6 +84,8 @@ public sealed class UnifiedPullRequestPage : ReactiveObject {
             this.RaisePropertyChanged(nameof(IncludeResolved));
         }
         var showedContent = ShowContent;
+        var wasCanRead = _canRead;
+        _canRead = Context.UnifiedCanRead;
         this.RaiseAndSetIfChanged(ref _showContent, Context.UnifiedCanDisplay, nameof(ShowContent));
         this.RaiseAndSetIfChanged(ref _cooldown, Context.UnifiedCoolingDown, nameof(CoolingDown));
         UpdateGroups();
@@ -85,8 +96,16 @@ public sealed class UnifiedPullRequestPage : ReactiveObject {
         this.RaisePropertyChanged(nameof(Mergeability));
         this.RaisePropertyChanged(nameof(ThreadStatus));
         this.RaisePropertyChanged(nameof(ChecksStatus));
+        this.RaisePropertyChanged(nameof(ConversationStatus));
+        this.RaisePropertyChanged(nameof(HasConversationJump));
+        this.RaisePropertyChanged(nameof(HasFreshness));
+        this.RaisePropertyChanged(nameof(HasNoticeActions));
         this.RaisePropertyChanged(nameof(StaleNote));
-        if (ShowContent && (selectionChanged || !showedContent)) RestoreAnchor?.Invoke();
+        this.RaisePropertyChanged(nameof(ShowsCooldownNote));
+        if (ShowContent) {
+            if (selectionChanged || !showedContent) RestoreAnchor?.Invoke();
+            else if (!wasCanRead && _canRead) CanReadChanged?.Invoke();
+        }
         ApplyShortcut();
     }
 
@@ -94,7 +113,7 @@ public sealed class UnifiedPullRequestPage : ReactiveObject {
         foreach (var group in _groups) group.Update();
     }
 
-    internal void LoadVisited(bool refresh = false, bool checksChanged = false, bool renewSinglePages = false) {
+    internal void LoadVisited(bool refresh = false, bool checksChanged = false, bool renewSinglePages = false, bool renewStaleSinglePages = false) {
         if (!Context.UnifiedCanRead || _position is not { } position) return;
         foreach (var group in _groups) {
             if (position.Visited.Contains(group.Key)) Reload(group);
@@ -107,7 +126,8 @@ public sealed class UnifiedPullRequestPage : ReactiveObject {
             // Any one-page group renews with the overview, as the tabbed reader's section does; a paged
             // group keeps its snapshot, since reloading it would pull rows out from under the reader.
             var singlePage = state is { Pages.Count: 1, Earlier.Count: 0 };
-            var reload = refresh || renewSinglePages && singlePage
+            var staleSinglePage = renewStaleSinglePages && singlePage && state is not null && Context.IsUnifiedSectionStale(state);
+            var reload = refresh || renewSinglePages && singlePage || staleSinglePage
                 || group.Section == "checks" && (checksChanged || state is { StaleReason: not null }
                 || state?.Pages.Any(page => page.Rows.Any(row => row.Outcome == "pending")) == true);
             if (state is null || reload || state is { Stopped: false, Error: not null, Pages.Count: 0 })
@@ -178,6 +198,16 @@ public sealed class UnifiedPullRequestPage : ReactiveObject {
         TrimPages(0);
     }
 
+    internal void ReturnUncheckedPages(PullRequestSubjectDto subject, Dictionary<string, PullRequestSectionState> pages) {
+        if (!_validateCachedAccount) return;
+        var position = PositionFor(subject);
+        position.Pages = new(pages, StringComparer.Ordinal);
+        position.Account = _cachedAccount;
+        _validateCachedAccount = false;
+        _cachedAccount = default;
+        TrimPages(0);
+    }
+
     internal Dictionary<string, PullRequestSectionState>? TakePages(PullRequestSubjectDto subject) {
         _validateCachedAccount = false;
         _cachedAccount = default;
@@ -213,6 +243,7 @@ public sealed class UnifiedPullRequestPage : ReactiveObject {
         _subject = _shortcutSubject = null;
         _shortcut = null;
         PendingJumpFocus = null;
+        _canRead = false;
         _cachedAccount = default;
         _validateCachedAccount = false;
     }

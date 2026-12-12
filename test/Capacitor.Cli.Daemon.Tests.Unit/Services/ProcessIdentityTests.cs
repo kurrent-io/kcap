@@ -1,3 +1,4 @@
+using Capacitor.Cli.Daemon.Pty.Unix;
 using Capacitor.Cli.Daemon.Services;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
@@ -21,6 +22,26 @@ public class ProcessIdentityTests {
         dummy.WaitForExit(TimeSpan.FromSeconds(8));
 
         await Assert.That(ProcessIdentity.Matches(dummy.Pid, identity!)).IsFalse();
+    }
+
+    /// <summary>A child that has exited but is not reaped yet is not alive. Its pid still answers a signal,
+    /// and a kill retry that took that answer would never confirm the death.</summary>
+    [Test]
+    public async Task An_exited_child_not_yet_reaped_is_not_alive() {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+
+        using var spawner = new UnixSpawnerThread();
+        var       proc    = new UnixPtyProcessFactory(spawner, TimeProvider.System).Spawn("/bin/sh", ["-c", "exit 0"], AppContext.BaseDirectory);
+        try {
+            await proc.WaitForExitAsync(TimeSpan.FromSeconds(10));
+            await Assert.That(proc.HasExited).IsTrue();
+            // The unreaped child pins its pid, so this answer is its own.
+            await Assert.That(UnixPtyInterop.kill(proc.Pid, 0)).IsEqualTo(0);
+
+            await Assert.That(ProcessIdentity.IsAlive(proc.Pid)).IsFalse();
+        } finally {
+            await proc.DisposeAsync();
+        }
     }
 
     [Test]

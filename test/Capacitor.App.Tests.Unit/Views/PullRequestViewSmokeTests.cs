@@ -143,10 +143,11 @@ public class PullRequestViewSmokeTests {
             await vm.ShowPullRequestCommand.Execute();
             Dispatcher.UIThread.RunJobs(); window.UpdateLayout();
             var reader = host.Content;
-            await Assert.That(reader).IsTypeOf<PullRequestReader>();
-            await Assert.That(((Control)reader!).IsEffectivelyVisible).IsTrue();
+            await Assert.That(reader).IsTypeOf<UnifiedPullRequestReader>();
+            var page = (UnifiedPullRequestPage)((UnifiedPullRequestReader)reader!).DataContext!;
+            await Assert.That(((Control)reader).IsEffectivelyVisible).IsTrue();
             await Assert.That(vm.HasBannerNotice).IsFalse();
-            await Assert.That(vm.PullRequests.Description).IsEqualTo("Private description");
+            await Assert.That(page.Description).IsEqualTo("Private description");
             await vm.ShowChatCommand.Execute();
             await vm.ShowPullRequestCommand.Execute();
             Dispatcher.UIThread.RunJobs();
@@ -156,7 +157,7 @@ public class PullRequestViewSmokeTests {
             await Assert.That(ReferenceEquals(chat, vm.Chat)).IsTrue();
             if (chat is not null) await Assert.That(chat.ComposerText).IsEqualTo("Unsent draft");
             vm.PullRequests.SetForeground(false);
-            await Assert.That(vm.PullRequests.Description).IsNull();
+            await Assert.That(page.Description).IsNull();
         } finally { window.Close(); await vm.TeardownAsync(); }
     });
 
@@ -213,7 +214,7 @@ public class PullRequestViewSmokeTests {
 
             checks.Focus(NavigationMethod.Tab);
             AppearanceScope.Press(window, PhysicalKey.Enter);
-            window.Resources.Remove(PullRequestReaderHost.UnifiedReaderResource);
+            window.Resources[PullRequestReaderHost.UnifiedReaderResource] = false;
             AppearanceScope.Pump(window);
             var classic = (PullRequestReader)host.Content!;
             var tabs = classic.FindControl<TabStrip>("ReaderTabs")!;
@@ -254,7 +255,7 @@ public class PullRequestViewSmokeTests {
         var draft = workspace.Chat.ComposerText;
         ((MainWindowViewModel)window.DataContext!).OpenSessionPullRequest("a1", AgentOrigin.Local, PullRequestWire.Subject(NorthwindPullRequestSource.Link));
         await WaitUntilAsync(() => window.GetVisualDescendants().OfType<UnifiedPullRequestReader>().Any());
-        window.Resources.Remove(PullRequestReaderHost.UnifiedReaderResource);
+        window.Resources[PullRequestReaderHost.UnifiedReaderResource] = false;
         AppearanceScope.Pump(window);
         await Assert.That(window.GetVisualDescendants().OfType<PullRequestReader>().Any()).IsTrue();
         await Assert.That(workspace.Chat.ComposerText).IsEqualTo(draft);

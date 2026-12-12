@@ -604,6 +604,48 @@ public class LauncherPaneViewSmokeTests {
         await Assert.That(goalAfter).IsEqualTo("");
     }
 
+    /// Enter while an input method is composing confirms its candidate; only the Enter after it starts.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Enter_during_preedit_does_not_start() {
+        await AvaloniaSession.DispatchAsync(async () => {
+            var (vm, _, launch, tmp) = Build();
+            using var _tmp = tmp;
+            var window = new Window { Content = new LauncherPaneView { DataContext = vm }, Width = 900, Height = 600 };
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            try {
+                await vm.SelectRepositoryAsync("/repos/kcap-cli");
+                var goal = Find<TextBox>(window, "GoalInput")!;
+                goal.Focus();
+                window.KeyTextInput("ship it");
+                Dispatcher.UIThread.RunJobs();
+                var presenter = goal.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.TextPresenter>().Single();
+                presenter.SetValue(Avalonia.Controls.Presenters.TextPresenter.PreeditTextProperty, "候補");
+
+                window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(50);
+                Dispatcher.UIThread.RunJobs();
+                await Assert.That(launch.StartCount).IsEqualTo(0);
+                await Assert.That(vm.Goal).IsEqualTo("ship it");
+
+                presenter.ClearValue(Avalonia.Controls.Presenters.TextPresenter.PreeditTextProperty);
+                window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                for (var i = 0; i < 50 && launch.StartCount == 0; i++) {
+                    await Task.Delay(10);
+                    Dispatcher.UIThread.RunJobs();
+                }
+                await Assert.That(launch.StartCount).IsEqualTo(1);
+            } finally {
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+                vm.Dispose();
+            }
+            return true;
+        });
+    }
+
     /// Without a repository, Enter is consumed and starts nothing — same gate as the Start button.
     [Test]
     [NotInParallel("AvaloniaSession")]

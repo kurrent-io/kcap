@@ -1,7 +1,6 @@
 using System.Collections.Specialized;
 using System.Reactive.Concurrency;
 using System.Reactive.Subjects;
-using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Remote.Models;
 using Microsoft.Extensions.Time.Testing;

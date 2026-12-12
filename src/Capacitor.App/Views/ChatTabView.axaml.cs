@@ -4,7 +4,6 @@ using System.Reactive.Linq;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -32,7 +31,6 @@ public partial class ChatTabView : UserControl, IHeaderOverlapHost {
     ScrollBar? _verticalScrollBar;
     double _effectiveTopInset;
     double _effectiveBottomInset;
-    TextPresenter? _composerPresenter;
     readonly Composer _composer;
     bool FollowTail {
         get;
@@ -106,8 +104,6 @@ public partial class ChatTabView : UserControl, IHeaderOverlapHost {
         ComposerBand.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) UpdateModernScrollInsets(); };
         HandoffOutcomeCard.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) UpdateModernScrollInsets(); };
         ChatConnectionBanner.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) UpdateModernScrollInsets(); };
-        ComposerInput.TemplateApplied += (_, e) =>
-            _composerPresenter = e.NameScope.Find<TextPresenter>("PART_TextPresenter");
         // The ScrollViewer is the list template's; it exists only once the list is first measured,
         // which for a surface built before its first layout is later than the first rows.
         ChatItems.TemplateApplied += (_, e) => {
@@ -904,7 +900,7 @@ public partial class ChatTabView : UserControl, IHeaderOverlapHost {
     (int Line, int Lines) ComposerCaretLine() {
         var text = ComposerInput.Text ?? "";
         var caret = Math.Clamp(ComposerInput.CaretIndex, 0, text.Length);
-        var layout = _composerPresenter?.TextLayout;
+        var layout = _composer.Presenter?.TextLayout;
         if (layout is { TextLines.Count: > 0 })
             return (layout.GetLineIndexFromCharacterIndex(caret, false), layout.TextLines.Count);
         return (text.AsSpan(0, caret).Count('\n'), text.AsSpan().Count('\n') + 1);
@@ -916,6 +912,11 @@ public partial class ChatTabView : UserControl, IHeaderOverlapHost {
     /// leaves the caret at the start and a newer one at the end, so a repeated key walks history
     /// one entry per press.
     void OnComposerKeyDown(object? sender, KeyEventArgs e) {
+        if (_composer.IsComposing) {
+            // The input method owns keys during preedit: Enter commits its candidate, never the draft.
+            if (e.Key == Key.Enter) e.Handled = true;
+            return;
+        }
         if (e.Key is Key.PageUp or Key.PageDown && e.KeyModifiers == KeyModifiers.None) {
             if (PageTranscript(e.Key == Key.PageUp)) e.Handled = true;
             return;
@@ -925,8 +926,7 @@ public partial class ChatTabView : UserControl, IHeaderOverlapHost {
             var (line, lines) = ComposerCaretLine();
             var length = ComposerInput.Text?.Length ?? 0;
             var caret = Math.Clamp(ComposerInput.CaretIndex, 0, length);
-            var composing = !string.IsNullOrEmpty(_composerPresenter?.PreeditText);
-            switch (ComposerArrowKey.Decide(e.Key == Key.Up, caret, length, line, lines, composing)) {
+            switch (ComposerArrowKey.Decide(e.Key == Key.Up, caret, length, line, lines, _composer.IsComposing)) {
                 case ComposerArrowAction.MoveToStart:
                     ComposerInput.CaretIndex = 0;
                     break;
@@ -986,8 +986,9 @@ public partial class ChatTabView : UserControl, IHeaderOverlapHost {
         if (e.Handled || e.Key != Key.Escape || e.KeyModifiers != KeyModifiers.None || OriginatesFromPendingCard(e)) return;
         // A composer Escape stops here even with nothing to interrupt, so an ancestor's Escape
         // binding never fires while the user is typing.
-        if (TryInterrupt() || e.Source is Visual source && (source == ComposerInput || ComposerInput.IsVisualAncestorOf(source)))
-            e.Handled = true;
+        // Escape during preedit cancels the candidate, never the turn.
+        var fromComposer = e.Source is Visual source && (source == ComposerInput || ComposerInput.IsVisualAncestorOf(source));
+        if (fromComposer && _composer.IsComposing || TryInterrupt() || fromComposer) e.Handled = true;
     }
 
     bool TryInterrupt() {
@@ -997,7 +998,52 @@ public partial class ChatTabView : UserControl, IHeaderOverlapHost {
         return true;
     }
 
-    public void FocusComposer() => ComposerInput.Focus();
+    void OnComposerOverflowChanged(object? sender, ScrollChangedEventArgs e) => ComposerOverflow.Update(sender, e);
+
+    void OnComposerMoreOpened(object? sender, EventArgs e) => ComposerMoreInterrupt.Focus(NavigationMethod.Tab);
+
+    void OnComposerMoreInterrupt(object? sender, RoutedEventArgs e) {
+        // Closing detaches the row and clears its command binding before Button invokes it.
+        Dispatcher.UIThread.Post(() => ComposerMoreButton.Flyout?.Hide());
+    }
+
+    /// Send and the feedback row's recovery leave the caret in the draft, so typing carries on.
+    void OnComposerActionClick(object? sender, RoutedEventArgs e) => ComposerInput.Focus();
+
+    void OnComposerColumnSizeChanged(object? sender, SizeChangedEventArgs e) {
+        if (e.WidthChanged) UpdateComposerSize();
+    }
+
+    protected override void OnSizeChanged(SizeChangedEventArgs e) {
+        base.OnSizeChanged(e);
+        UpdateComposerSize();
+    }
+
+    /// A short window caps the draft and the regions above it lower; a narrow pane folds Interrupt
+    /// into More, so Send and the draft keep their room.
+    void UpdateComposerSize() {
+        var narrow = ComposerColumn.Bounds.Width is > 0 and < NarrowComposerWidth;
+        if (!narrow && Classes.Contains("narrowComposer")) ComposerMoreButton.Flyout?.Hide();
+        Classes.Set("shortComposer", Bounds.Height is > 0 and < ShortComposerHeight);
+        Classes.Set("narrowComposer", narrow);
+    }
+
+    const double NarrowComposerWidth = 360;
+    const double ShortComposerHeight = 430;
+
+    /// The hand-off composer stands in for this one once the session has ended.
+    public void FocusComposer() {
+        if (HandoffComposer.IsEffectivelyVisible) HandoffComposer.FocusComposer();
+        else ComposerInput.Focus();
+    }
+
+    /// Focuses the composer, or the transcript when the session takes no input; false if neither took focus.
+    internal bool FocusChat() {
+        if (ComposerInput is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true }) return ComposerInput.Focus();
+        // A reading action can take the transcript out of the tab order once a row holds focus.
+        ChatItems.Focusable = true;
+        return ChatItems.Focus();
+    }
 
     void ObserveTopics() {
         if (_topics is not null) _topics.Revealing -= OnTopicRevealing;

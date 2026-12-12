@@ -36,8 +36,8 @@ public class InputLogTests {
         Time.Advance(TimeSpan.FromHours(6));
         log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(Second, Agent), "and the linter"));
 
-        await Assert.That(log.Match(4, "line 4", "run the tests")).IsNull();
-        await Assert.That(log.Match(5, "line 5", "and the linter")).IsNull();
+        await Assert.That(log.Match(4, "line 4", "run the tests")).IsEqualTo(LineStamp.Unplaced(4));
+        await Assert.That(log.Match(5, "line 5", "and the linter")).IsEqualTo(LineStamp.Unplaced(5));
         await Assert.That(log.IsSuspended).IsTrue();
         await Assert.That(Open().IsSuspended).IsTrue();
     }
@@ -64,8 +64,8 @@ public class InputLogTests {
         log.ResetForNewProcess(firstLine: 10, claimed: false);
         log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(First, Agent), "run the tests"));
 
-        await Assert.That(log.Compares(8)).IsFalse();
-        await Assert.That(log.Compares(10)).IsTrue();
+        await Assert.That(log.Covers(8)).IsFalse();
+        await Assert.That(log.Covers(10)).IsTrue();
         await Assert.That(log.Match(10, "line 10", "run the tests")).IsEqualTo(new LineStamp(10, First, Agent, IsLocal: false));
     }
 
@@ -78,8 +78,7 @@ public class InputLogTests {
         log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(First, Agent), "run the tests"));
         log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(Second, Agent), "run the tests"));
 
-        await Assert.That(log.Compares(12)).IsFalse();
-        await Assert.That(log.Match(12, "line 12", "run the tests")).IsNull();
+        await Assert.That(log.Match(12, "line 12", "run the tests")).IsEqualTo(LineStamp.Unplaced(12));
         await Assert.That(log.IsSuspended).IsTrue();
     }
 
@@ -91,7 +90,7 @@ public class InputLogTests {
 
         var restarted = Open();
 
-        await Assert.That(restarted.Compares(11)).IsFalse();
+        await Assert.That(restarted.Match(11, "line 11", "run the tests")).IsEqualTo(LineStamp.Unplaced(11));
         await Assert.That(restarted.IsSuspended).IsTrue();
     }
 
@@ -109,7 +108,7 @@ public class InputLogTests {
         var log = Open();
 
         await Assert.That(log.IsSuspended).IsTrue();
-        await Assert.That(log.Compares(10)).IsFalse();
+        await Assert.That(log.Match(10, "line 10", "run the tests")).IsEqualTo(LineStamp.Unplaced(10));
     }
 
     /// <summary>Its file is from a launch the daemon claimed, which no other recorder reads first</summary>
@@ -121,7 +120,7 @@ public class InputLogTests {
 
         var log = Open();
 
-        await Assert.That(log.Compares(12)).IsTrue();
+        await Assert.That(log.Covers(12)).IsTrue();
         await Assert.That(log.IsSuspended).IsFalse();
     }
 
@@ -148,7 +147,7 @@ public class InputLogTests {
         var restarted = Open();
 
         await Assert.That(restarted.IsSuspended).IsTrue();
-        await Assert.That(restarted.Match(3, "line 3", "run the tests")).IsNull();
+        await Assert.That(restarted.Match(3, "line 3", "run the tests")).IsEqualTo(LineStamp.Unplaced(3));
     }
 
     /// <summary>Nothing shows whether a write recorded as Pending reached the terminal, so its row may or may not come.
@@ -191,10 +190,10 @@ public class InputLogTests {
         var log = Written((InputAuthor.Dispatch(First, Agent), "run the tests"), (InputAuthor.Dispatch(Second, Agent), "and the linter"));
         await Assert.That(log.Match(7, "line 7", "run the tests")).IsNotNull();
 
-        await Assert.That(log.Match(7, "line 7, rewritten", "run the tests")).IsNull();
+        await Assert.That(log.Match(7, "line 7, rewritten", "run the tests")).IsEqualTo(LineStamp.Unplaced(7));
         await Assert.That(log.IsSuspended).IsTrue();
         await Assert.That(log.Match(7, "line 7", "run the tests")).IsEqualTo(new LineStamp(7, First, Agent, IsLocal: false));
-        await Assert.That(log.Match(8, "line 8", "and the linter")).IsNull();
+        await Assert.That(log.Match(8, "line 8", "and the linter")).IsEqualTo(LineStamp.Unplaced(8));
     }
 
     [Test]
@@ -257,9 +256,9 @@ public class InputLogTests {
         var log    = new InputLog(LogPath, Time, logger, "session-1");
         log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(First, Agent), "run the tests"));
 
-        await Assert.That(log.Match(3, "line 3", "typed at the terminal")).IsNull();
-        await Assert.That(log.Match(4, "line 4", "run the tests")).IsNull();
-        await Assert.That(log.Match(5, "line 5", "and again")).IsNull();
+        await Assert.That(log.Match(3, "line 3", "typed at the terminal")).IsEqualTo(LineStamp.Unplaced(3));
+        await Assert.That(log.Match(4, "line 4", "run the tests")).IsEqualTo(LineStamp.Unplaced(4));
+        await Assert.That(log.Match(5, "line 5", "and again")).IsEqualTo(LineStamp.Unplaced(5));
         log.Suspend("a raw Enter reached the terminal");
 
         var suspended = Informed(logger);

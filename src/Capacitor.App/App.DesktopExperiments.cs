@@ -15,6 +15,7 @@ public partial class App {
     /// Publishes a live experiment as an application resource, so views bind to it and follow a
     /// change saved in Settings or made in another process while the app was in the background.
     void WatchDesktopExperiment(ExperimentalFeature feature, string? profile, string resource) {
+        Resources[resource] = feature.OnByDefault;
         if (string.IsNullOrEmpty(profile)) return;
         var flag = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profile, feature);
         var changes = _experimentalSaved.Merge(
@@ -22,9 +23,6 @@ public partial class App {
         _desktopExperimentSubscriptions.Add(changes.StartWith(Unit.Default)
             .ObserveOn(TaskPoolScheduler.Default).Select(_ => flag.IsOn).DistinctUntilChanged()
             .ObserveOn(RxSchedulers.MainThreadScheduler)
-            .Subscribe(enabled => {
-                if (enabled) Resources[resource] = true;
-                else Resources.Remove(resource);
-            }));
+            .Subscribe(enabled => Resources[resource] = enabled));
     }
 }

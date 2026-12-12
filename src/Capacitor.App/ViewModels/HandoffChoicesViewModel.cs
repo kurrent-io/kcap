@@ -193,7 +193,7 @@ public sealed class HandoffChoicesViewModel : ReactiveObject, ILaunchChoices, ID
 
     void SetEffort(string? effort) => this.RaiseAndSetIfChanged(ref _selectedEffort, effort, nameof(SelectedEffort));
 
-    string _selectedPermissionMode = HomeViewModel.DefaultPermissionMode;
+    string _selectedPermissionMode = HostedHarnessCatalog.DefaultPermissionMode;
     public string SelectedPermissionMode {
         get => _selectedPermissionMode;
         set {

@@ -1,0 +1,83 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
+             xmlns:views="clr-namespace:Capacitor.App.Views"
+             x:Class="Capacitor.App.Views.SessionUsageView"
+             x:DataType="vm:WorkContextViewModel">
+    <UserControl.Styles>
+        <Style Selector="TextBlock.usageLabel">
+            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="LetterSpacing" Value="0.8" />
+            <Setter Property="Foreground" Value="{StaticResource KcapFaintBrush}" />
+        </Style>
+        <Style Selector="SelectableTextBlock.usageFigure">
+            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+            <Setter Property="FontFeatures" Value="+tnum" />
+        </Style>
+        <Style Selector="TextBlock.usageCaption">
+            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
+            <Setter Property="LineHeight" Value="16" />
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+    </UserControl.Styles>
+
+    <StackPanel Spacing="12">
+        <!-- The context window leads: it is the one figure that changes what the user does next. -->
+        <StackPanel x:Name="ContextBlock" Spacing="8" IsVisible="{Binding HasContextGauge}">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                <Panel Width="48" Height="48" VerticalAlignment="Center"
+                       ToolTip.Tip="Highest use this session. Compaction does not lower it"
+                       ToolTip.IsEnabled="{Binding ContextGauge.PeakFraction, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}">
+                    <views:UsageRing x:Name="ContextRing" Thickness="4"
+                                     Value="{Binding ContextGauge.Fraction, FallbackValue={x:Null}}"
+                                     Peak="{Binding ContextGauge.PeakFraction, FallbackValue={x:Null}}"
+                                     TrackBrush="{StaticResource KcapTextBrush}" TrackOpacity="0.16"
+                                     PeakBrush="{StaticResource KcapTextBrush}"
+                                     FillBrush="{Binding ContextGauge.Tone, Converter={x:Static views:UsageToneBrushConverter.Instance}, FallbackValue={x:Null}}" />
+                    <TextBlock x:Name="ContextPercent" Text="{Binding ContextGauge.PercentText, FallbackValue={x:Null}}"
+                               FontSize="{StaticResource KcapFontSizeSmall}" FontWeight="SemiBold" FontFeatures="+tnum"
+                               Foreground="{StaticResource KcapTextBrush}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Panel>
+                <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                    <TextBlock x:Name="ContextHeading" Text="{Binding ContextGauge.Heading, FallbackValue={x:Null}}"
+                               FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
+                               Foreground="{StaticResource KcapTextBrush}" AutomationProperties.HeadingLevel="3" />
+                    <SelectableTextBlock x:Name="ContextDetail" Text="{Binding ContextGauge.Detail, FallbackValue={x:Null}}"
+                                         FontSize="{StaticResource KcapFontSizeBody}" LineHeight="18" TextWrapping="Wrap"
+                                         Foreground="{StaticResource KcapTextBrush}" />
+                    <TextBlock x:Name="ContextNote" Text="{Binding ContextGauge.Note, FallbackValue={x:Null}}" Classes="usageCaption"
+                               Foreground="{Binding ContextGauge.Tone, Converter={x:Static views:UsageToneBrushConverter.Instance}, ConverterParameter=Text, FallbackValue={x:Null}}"
+                               IsVisible="{Binding ContextGauge.Note, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
+                </StackPanel>
+            </Grid>
+            <Button x:Name="CompactButton" Classes="kcapPrimary" HorizontalAlignment="Left" Padding="10,5"
+                    Command="{Binding CompactCommand}" IsVisible="{Binding ShowsCompact}" AutomationProperties.Name="Compact context"
+                    ToolTip.Tip="Ask the agent to summarise the conversation and free up context">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                    <views:AppIcon Kind="{x:Static views:ToolCategoryIcons.CompactIcon}" Size="14" VerticalAlignment="Center" />
+                    <TextBlock Text="Compact context" FontSize="{StaticResource KcapFontSizeBody}" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
+        </StackPanel>
+
+        <!-- Natural widths, so a wide pane keeps the two figures together. -->
+        <WrapPanel x:Name="UsageFigures" ItemSpacing="32" LineSpacing="10">
+            <StackPanel MinWidth="88" Spacing="2">
+                <TextBlock Text="COST" Classes="usageLabel" />
+                <SelectableTextBlock x:Name="CostFigure" Text="{Binding Cost}" Classes="usageFigure" ToolTip.Tip="Estimated from list prices" />
+                <TextBlock Text="Estimated" Classes="usageCaption" IsVisible="{Binding HasCost}" />
+            </StackPanel>
+            <StackPanel Spacing="2">
+                <TextBlock Text="TOKENS" Classes="usageLabel" />
+                <SelectableTextBlock x:Name="TokenFigure" Text="{Binding TokenTotal}" Classes="usageFigure" />
+                <TextBlock x:Name="TokenSplit" Text="{Binding Tokens}" Classes="usageCaption"
+                           IsVisible="{Binding HasTokens}" />
+            </StackPanel>
+        </WrapPanel>
+    </StackPanel>
+</UserControl>

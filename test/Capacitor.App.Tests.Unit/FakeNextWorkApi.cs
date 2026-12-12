@@ -1,4 +1,3 @@
-using Capacitor.App.Services;
 using Capacitor.Remote.Models;
 
 namespace Capacitor.App.Tests.Unit;

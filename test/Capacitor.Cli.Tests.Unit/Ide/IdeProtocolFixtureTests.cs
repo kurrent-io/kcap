@@ -137,6 +137,72 @@ public class IdeProtocolFixtureTests {
 
     /// <summary>No params, so no type to round-trip: the envelope is the whole message.</summary>
     [Test]
+    public Task Agents_prepare_start_request() =>
+        EnvelopeAsync(Fixture("agents.prepare_start.request.json"), Kind.Request, "agents/prepare_start", withParams: false);
+
+    [Test]
+    public Task Agents_prepare_start_result() =>
+        RoundTripsAsync("agents.prepare_start.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.PrepareStartResult);
+
+    [Test]
+    public Task Agents_start_request() =>
+        RoundTripsAsync("agents.start.request.json", Kind.Request, "agents/start", Params, IdeJsonContext.Default.StartAgentParams);
+
+    [Test]
+    public Task Agents_start_resume_request() =>
+        RoundTripsAsync("agents.start.resume.request.json", Kind.Request, "agents/start", Params, IdeJsonContext.Default.StartAgentParams);
+
+    [Test]
+    public Task Agents_prepare_resume_request() =>
+        RoundTripsAsync("agents.prepare_resume.request.json", Kind.Request, "agents/prepare_resume", Params, IdeJsonContext.Default.PrepareResumeParams);
+
+    [Test]
+    public Task Agents_prepare_resume_result() =>
+        RoundTripsAsync("agents.prepare_resume.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.PrepareResumeResult);
+
+    [Test]
+    public Task Agents_start_next_work_request() =>
+        RoundTripsAsync("agents.start.next_work.request.json", Kind.Request, "agents/start", Params, IdeJsonContext.Default.StartAgentParams);
+
+    [Test]
+    public Task Agents_prepare_next_work_request() =>
+        RoundTripsAsync("agents.prepare_next_work.request.json", Kind.Request, "agents/prepare_next_work", Params, IdeJsonContext.Default.PrepareNextWorkParams);
+
+    [Test]
+    public Task Agents_prepare_next_work_result() =>
+        RoundTripsAsync("agents.prepare_next_work.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.PrepareNextWorkResult);
+
+    [Test]
+    public Task Agents_prepare_next_work_no_matching_daemon_result() =>
+        RoundTripsAsync("agents.prepare_next_work.no_matching_daemon.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.PrepareNextWorkResult);
+
+    [Test]
+    public Task Agents_start_handoff_request() =>
+        RoundTripsAsync("agents.start.handoff.request.json", Kind.Request, "agents/start", Params, IdeJsonContext.Default.StartAgentParams);
+
+    [Test]
+    public Task Agents_prepare_handoff_request() =>
+        RoundTripsAsync("agents.prepare_handoff.request.json", Kind.Request, "agents/prepare_handoff", Params, IdeJsonContext.Default.PrepareHandoffParams);
+
+    [Test]
+    public Task Agents_prepare_handoff_result() =>
+        RoundTripsAsync("agents.prepare_handoff.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.PrepareHandoffResult);
+
+    [Test]
+    public Task Agents_prepare_handoff_refused_result() =>
+        RoundTripsAsync("agents.prepare_handoff.refused.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.PrepareHandoffResult);
+
+    [Test]
+    public Task Agents_start_result() =>
+        RoundTripsAsync("agents.start.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.StartAgentResult);
+
+    [Test]
+    public Task Start_refused_error() =>
+        RoundTripsAsync("error.start_refused.json", Kind.Error, null, m => m["error"]!["data"]!, IdeJsonContext.Default.StartRefusal,
+            error: (IdeErrorCodes.StartRefused, "start_refused", true));
+
+    /// <summary>No params, so no type to round-trip: the envelope is the whole message.</summary>
+    [Test]
     public Task Connection_retry_request() =>
         EnvelopeAsync(Fixture("connection.retry.request.json"), Kind.Request, "connection/retry", withParams: false);
 

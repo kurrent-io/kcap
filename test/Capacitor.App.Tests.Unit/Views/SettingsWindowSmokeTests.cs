@@ -6,6 +6,7 @@ using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Automation.Provider;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
@@ -352,6 +353,57 @@ public class SettingsWindowSmokeTests {
             var pills = tabs.GetVisualDescendants().OfType<Border>().Where(b => b.Name == "AccountBlocked").ToArray();
             await Assert.That(pills).IsNotEmpty();
             await Assert.That(pills.Any(b => b.IsEffectivelyVisible)).IsFalse();
+        } finally {
+            window.Close();
+        }
+    });
+
+    /// An account no session has reported limits for says so and what brings the first reading; a row
+    /// whose banner already says sessions are not recorded keeps only the heading.
+    [Test]
+    public Task An_account_without_a_reading_explains_when_its_limits_appear() => AvaloniaSession.RunOnUiAsync(async () => {
+        ConfigMutator.Mutate(Config.Root, c => c with { Profiles = new() {
+            ["work"] = new Profile { ServerUrl = "https://work.example", Daemon = new DaemonSettings { Name = "daemon-a", MaxAgents = 5 } }
+        } });
+        var service = new FakeDaemonClientService();
+        service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, ["settings/1", "accounts/1"]));
+        service.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap());
+        var accounts = new FakeAccountsService();
+        accounts.Publish(new AccountsSnapshotDto("host-1", 3, [
+            new("a1", "claude", "/u/.claude", "/u/.claude", "home", "recording"),
+            new("a2", "claude", "/u/.claude-work", "/u/.claude-work", "work", RecordingStates.Token(RecordingState.NotWired)),
+        ], []));
+        var accountsVm = new AccountsSettingsViewModel(accounts,
+            (_, _) => Task.FromResult<MutationOutcome>(new MutationOutcome.Succeeded()),
+            "daemon-a", "work", () => [], _ => Task.FromResult<string?>(null), service.Status,
+            usageClock: new BehaviorSubject<DateTimeOffset>(DateTimeOffset.UtcNow));
+        using var vm = new SettingsViewModel(new SettingsProfileStore(Config.Root, "work", "https://work.example"),
+            service, new ScriptedLocalControlOps(), (_, _) => Task.FromResult(false),
+            (_, _) => Task.FromResult<MutationOutcome>(new MutationOutcome.Succeeded()),
+            (_, _) => Task.FromResult(false), _ => Task.FromResult(false), true, Task.CompletedTask, (_, _) => Task.FromResult(true)) {
+            Accounts = accountsVm,
+        };
+        var window = new SettingsWindow { DataContext = vm };
+        try {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var tabs = window.FindControl<TabControl>("SettingsTabs")!;
+            tabs.SelectedItem = window.FindControl<TabItem>("AccountsTab")!;
+            Settle(window);
+
+            string[] Texts(string label) {
+                var row = tabs.GetVisualDescendants().OfType<ContentPresenter>()
+                    .First(p => p.DataContext is AccountSettingsRow r && r.Label == label);
+                return row.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && !string.IsNullOrEmpty(t.Text))
+                    .Select(t => t.Text!).ToArray();
+            }
+            var recording = Texts("home");
+            await Assert.That(recording).Contains(AccountUsage.NoReadingTitle);
+            await Assert.That(recording).Contains(AccountUsage.NoReadingDetail);
+            await Assert.That(recording).DoesNotContain(AccountUsage.NoReading);
+            var unwired = Texts("work");
+            await Assert.That(unwired).Contains(AccountUsage.NoReadingTitle);
+            await Assert.That(unwired).DoesNotContain(AccountUsage.NoReadingDetail);
         } finally {
             window.Close();
         }

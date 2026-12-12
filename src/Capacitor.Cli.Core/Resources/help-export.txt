@@ -27,9 +27,14 @@ not downloadable image attachments. A Pi session started from another session re
 its parent's session id at extra.kcap.parent_session_id; the export does not follow that
 link.
 
+The recorded session title, when there is one, is extra.kcap.title, and agent.name is the
+harness's display name. session_id and trajectory_id use the dashed GUID form the caller
+passes in rather than the server's undashed one.
+
 A tool call gains extra.kcap.action when the event stored a tool kind, a shell command,
 a path, or a working directory. A result gains extra.kcap.status when the event stored
 an error flag or an exit code, and a stored error flag is repeated at extra.is_error.
-The vendor tool name, arguments, and result text are left as recorded. A flag the event
-did not store, or stored as null, is left absent. Any ATIF reader can use these fields;
-they are not tied to one task builder.
+The vendor tool name, arguments, and result text are left as recorded, and only once: the
+extra.kcap record beside them holds what ATIF has no field for. A flag the event did not
+store, or stored as null, is left absent. Any ATIF reader can use these fields; they are
+not tied to one task builder.

@@ -7,8 +7,8 @@ namespace Capacitor.App.ViewModels.NextWork;
 /// <summary>How the band reads one engine row: its group, glyph, marks, receipts and wording. Mirrors the web Home
 /// band so both surfaces say the same thing about the same row.</summary>
 public static partial class NextWorkLaneLogic {
-    public const string WorkItemPrefix = "wi:";
-    public const string LooseEndPrefix = "le:";
+    public const string WorkItemPrefix = NextWorkTargets.WorkItemPrefix;
+    public const string LooseEndPrefix = NextWorkTargets.LooseEndPrefix;
 
     public static IReadOnlyList<NextWorkRow> Kept(NextWorkSnapshot? snapshot) =>
         snapshot is null ? [] : [.. snapshot.Candidates.Where(c => c.Rank is not null).OrderBy(c => c.Rank)];

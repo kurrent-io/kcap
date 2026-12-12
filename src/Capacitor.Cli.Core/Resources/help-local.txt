@@ -48,6 +48,11 @@ Subcommands:
                             A provider's key is read from its variable (ANTHROPIC_API_KEY, OPENAI_API_KEY,
                             OPENROUTER_API_KEY, COHERE_API_KEY) or asked for, never taken from the command
                             line; the server tries it once before storing anything.
+                            When search by meaning embeds with Cohere (setup's --cohere-embeddings), any answer
+                            other than cohere puts search back to the built-in model, or to keyword search when
+                            this version offers none, and restarts the server; --json reports it as "search", or why
+                            it could not as "search_error" and "search_error_kind" (not_moved, lookup_failed, or
+                            unfinished: the setting changed but setup did not finish).
       --model <model>       A provider's model. Without it the server's default runs (gpt-6-luna for OpenAI).
       --base-url <url>      With cohere: your own Cohere endpoint, such as https://cohere.internal, instead of
                             the hosted API. The key is then optional: COHERE_API_KEY is sent when set, and
@@ -87,7 +92,9 @@ before the switch, 2 when it failed after the switch, 3 when nothing is installe
 published for this version yet. fetch exits 0 when the
 bundle is in the cache, 1 when it failed, 3 when the installation already runs this version, and 4 when no
 bundle is published for it yet. intelligence exits 0 when the server took the answer or answered the read, 1 when
-it could not be asked, and 2 when the arguments or the server refused it, storing nothing.
+it could not be asked, 2 when the arguments or the server refused it, storing nothing, and 3 when the server took
+the answer but search was not moved off Cohere: either search by meaning still uses Cohere and works by keyword
+only, or the search setting changed but setup did not finish, so run kcap setup --local again.
 
 The installation lives in ~/.config/kcap/local (%USERPROFILE%\.config\kcap\local on Windows), or in
 KCAP_LOCAL_ROOT when it is set; its logs are in the logs directory under it. The root must leave room

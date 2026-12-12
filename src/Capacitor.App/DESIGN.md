@@ -51,6 +51,22 @@ Appearance also offers **Classic** and **Modern** under **Look and feel**, both 
 
 Appearance offers Comfortable and Compact density. Compact reduces padding and row gaps while preserving minimum targets. Transcript prose uses 24 DIP line height in Comfortable and 22 DIP in Compact. Density and font changes remeasure visible rows and preserve the user's reading anchor. Inter is the default reading face. Monospace uses embedded Spline Sans Mono with platform fallbacks and leaves code and terminal metrics intact. Higher contrast strengthens text and edges and honors system contrast when the OS reports it. These preferences apply across profiles.
 
+## Composer
+
+The session and hand-off composers share one layout on the `composerCard` surface. The draft starts at one writing line, grows upward to a capped height, then scrolls inside the field, so the action row never moves while typing. Attach and **Limits** sit at the leading edge; Interrupt, Send and its topic caret at the trailing edge. The caret is enabled with Send, and also while a topic mode is chosen, so a plain send can always be picked again. On a pane under 360 px Interrupt folds into **More composer actions**, which takes keyboard focus on open. Under a 430 px window the draft and the regions above it cap lower.
+
+Background tasks, wake-ups, the agent's task list, delivery notices, queued and held messages scroll within one bounded region above the draft; terminal choices and attachments within another. Each becomes a tab stop only while it holds more than it shows, so Page Up and Page Down reach the rest. In Modern the activity region bleeds past its cards so their shadows are not clipped.
+
+Between the draft and its actions, one line says why Send is waiting or what went wrong: reconnecting, reattaching, a refused send, an upload or a terminal menu. When the fix is one action (Retry, Reattach, Start daemon) it sits on that line, and the notice over the chat drops its copy of the button. The ready hint, Enter sends and Shift+Enter inserts a new line, is the input's help text rather than a line on screen. Recovery keeps the draft and its attachments.
+
+**Limits** opens the active account's usage windows, reset times and reading age. A hit limit marks the button itself. Keyboard and pointer openings both focus the panel's scroll region; Page Up and Page Down scroll it and Escape returns to the button. Before any session on the account has reported its limits, the panel, like the account's row in Settings → Accounts, says there is no reading yet and that one arrives with the next reply; a row whose banner already says its sessions are not recorded keeps only the heading. Launcher account comparisons and recorded session usage in Work context stay separate.
+
+Composer feedback, delivery status, the read-only reason and hand-off errors are polite or assertive live regions while visible and fall quiet when their text clears or the view closes. While an input method is composing, Enter, Escape and the / and @ picker leave the preedit text to it.
+
+## Focus mode
+
+Window → Toggle Focus Mode, or Enter focus mode in the command palette, temporarily hides the rail and inspector without changing saved pane preferences, and so widens the chat's reading column from 100 to 140 average characters. The column widens whenever the rail and the work context are both hidden, by their own toggles too; Focus mode is not entered automatically, since those toggles save the layout and Focus mode only borrows it. Entering moves keyboard focus to the composer, or to the transcript when the session takes no input. The Exit Focus action takes the rail toggle's place, remains in pane traversal and keeps the attention badge. Exiting restores the panes that fit the current width; focus left in the chat stays there, and focus on Exit Focus returns to where it was before entering. The column and focus follow whichever chat the session shows, a subagent's included. Choosing it from the menu or the palette keeps the composer's selection: the composer keeps it when the menu button or the palette's query takes focus, and a menu opened with the pointer hands focus back to where it was before the press, not to its own button.
+
 ## Transcript message metadata
 
 Right-aligned inset prompts and left-aligned assistant prose distinguish roles by shape and placement. Ordinary author labels are hidden. When the transcript identifies a different participant, their name stays visible beside their prompt.
@@ -110,8 +126,26 @@ The standard transcript scrollbar follows the system’s visibility preference. 
 
 Keep a keyboard path back to Details as the inspector fits, collapses or reopens. If focus is inside a pane that must hide, move it to the visible Details control. Opening that control puts focus on the inspector's Hide details action.
 
+## Session usage
+
+The work-context pane's Usage section leads with the context window as a ring gauge: the percentage in the ring, then how many tokens are used of the window and how many are left. It fills in the shared usage tones (`UsageToneBrushConverter`), muted until a live session reaches 80%, then in the attention tone with Nearly full and a Compact context action. After a compaction the ring shows the new reading and a tick marks the session's peak; while the next reading is pending the ring fills whole in the unknown tone, never empty. Without a current reading it shows the peak, headed Peak context. Cost and tokens sit below as two figures with a caption each. Folded, the header keeps the percentage and cost at its end, where other sections show their counts. Cost and tokens keep their natural widths, so a wide pane keeps them together.
+
+While the pane is hidden, by its own toggle, by the window's width or by Focus mode, the session header shows the same two figures beside a small ring, ahead of the Chat switch, apart from the header's actions. A click or Enter opens the pane's usage card in a flyout; it closes when the pane returns. The ring eases to a new reading and holds still under Reduce motion.
+
 ## Pull request reader
 
 Enable **Unified pull request reader** in Settings → Experimental. The work-context card keeps the linked PR picker and status shortcuts. Each shortcut focuses its section on the page. The header shows lifecycle, checks, review decision, unresolved threads and mergeability separately. **Fix it** adds to the session's draft. GitHub handles replies, reviews and the full diff.
 
 Reviews, comments and checks load as their headings come into view. File replies open beneath their thread. Failed and running checks lead, with passing checks collapsed. Groups page independently, and each linked PR keeps its reading position, filter and open replies. The reader masks protected rows when access is lost and refreshes check evidence for the current head. Turning off the experiment returns to the tabbed reader and moves focus there if it was inside the page.
+
+## Command palette
+
+Open it from the Window menu or with ⌘⇧P (Ctrl+Shift+P elsewhere) outside terminal input; the shortcut closes it again, and ⌘K still opens session search, from the palette too.
+
+It follows session search's interaction: a search glyph and borderless query box, an `esc` chip with a 24 DIP target, and a footer of key hints. The query box keeps focus. Rows are not focusable; Up and Down move the selection, and the pointer moves it on hover. Selection is the selection fill, rim and ink, with the rim reserved at rest so rows do not shift. Enter or a click runs the row, and Escape, the shortcut, the chip or a click on the backdrop scrim closes the palette and returns focus to where it was. A new query scrolls back to the top, and a selection that changes is brought into view.
+
+The card is opaque `KcapSurfaceBrush` with the card rim, not glass: it floats over every pane at once, and glass would take on whichever pane lies beneath each part of it. It carries no focus rim, since its query box always holds focus. It grows with the window, keeping 44 DIP clear above and below, and scrolls its results beyond that.
+
+Results fall into three groups, each under the shared `eyebrow` heading with a divider between groups: **General** for the window (search, new, next and previous session, back, forward, the sidebar, focus mode, refresh), **Session** for the open session, with its title beside the heading, trimmed to the space (the header's switches, open in web, stop, find in chat, the turn outline), and **App** (settings, launch approvals, documentation, changelog). Each row leads with the Lucide icon the app already uses for that action (Search for both search and find, Cog for settings, CircleQuestionMark for documentation, as the help button), muted until selected, and ends with its shortcut where one exists, written as the app writes shortcuts elsewhere (⌘[ on macOS, Alt+Left elsewhere). Rows that open the browser carry the external-link mark after their label, as the rail's help menu does. Focus mode's row uses the Focus icon and reads Enter focus mode or Exit focus mode; it is listed only while a session is open, and in Focus mode the sidebar row gives way to it, since Exit Focus has taken the sidebar toggle's place.
+
+Screen readers hear what Enter would run when the palette opens, when the selection moves, and when typing changes it, read with its group: "Show chat, Session: <title>". The palette lists only what can run now: each row reuses an existing command and its availability check, session actions follow the visible header control, and Find in chat and Show turn outline follow the chat that had focus. A row is checked again when it runs.

@@ -64,8 +64,11 @@ public record TranscriptBatch {
 }
 
 /// <summary>Who wrote a transcript line, when the recorder can place it: the dispatch that produced it, with the agent it
-/// was sent to, or a person at the terminal.</summary>
-public sealed record LineStamp(int LineNumber, Guid? DispatchId, string? AgentId, bool IsLocal);
+/// was sent to, or a person at the terminal. An unplaced line is a person's row the recorder could not place against any
+/// input it sent, which keeps the server from crediting it to the session's owner by default.</summary>
+public sealed record LineStamp(int LineNumber, Guid? DispatchId, string? AgentId, bool IsLocal, bool IsUnplaced = false) {
+    public static LineStamp Unplaced(int lineNumber) => new(lineNumber, null, null, IsLocal: false, IsUnplaced: true);
+}
 
 public record ErrorEntry(
         string         SessionId,

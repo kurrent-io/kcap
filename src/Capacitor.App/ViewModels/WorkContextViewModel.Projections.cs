@@ -392,10 +392,10 @@ public sealed partial class WorkContextViewModel {
     void ApplySessionFacts(SessionSummaryDto? summary) {
         _hasSessionFacts = summary is not null;
         Tokens = SessionFactText.Tokens(summary?.Stats);
+        TokenTotal = SessionFactText.TokenTotal(summary?.Stats);
         Cost = SessionFactText.Cost(summary?.Stats);
-        ContextUse = SessionFactText.Context(summary?.Stats);
+        RaiseUsageSummary();
         _stats = summary?.Stats;
-        CurrentContextUse = SessionFactText.CurrentContext(_stats);
         if (!(ContextPercent >= CompactThreshold) || _stats?.AwaitingContextReading == true) EndCompact();
         RaiseCompactState();
         Created = SessionFactText.Timestamp(summary?.StartedAt, _time.LocalTimeZone);

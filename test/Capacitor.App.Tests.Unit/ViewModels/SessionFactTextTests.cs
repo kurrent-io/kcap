@@ -15,7 +15,7 @@ public class SessionFactTextTests {
     public async Task No_stats_reads_unknown_everywhere() {
         await Assert.That(SessionFactText.Tokens(null)).IsEqualTo(SessionFactText.Unknown);
         await Assert.That(SessionFactText.Cost(null)).IsEqualTo(SessionFactText.Unknown);
-        await Assert.That(SessionFactText.Context(null)).IsEqualTo(SessionFactText.Unknown);
+        await Assert.That(SessionFactText.TokenTotal(null)).IsEqualTo(SessionFactText.Unknown);
     }
 
     [Test]
@@ -30,35 +30,24 @@ public class SessionFactTextTests {
         await Assert.That(SessionFactText.Tokens(stats)).IsEqualTo("12.3k in · 2.5k out");
     }
 
-    /// An older server sends no resolved window; a reported one still makes the fraction.
     [Test]
-    public async Task Context_falls_back_to_the_reported_window() {
-        var stats = new SessionStatsDto { PeakContextTokens = 50_000, PeakContextWindow = 100_000 };
+    public async Task Token_total_adds_input_and_output_without_the_cache() {
+        var stats = new SessionStatsDto {
+            TokenUsageByModel = [
+                new() { Model = "opus", InputTokens = 400_000, OutputTokens = 90_000, CacheReadTokens = 5_000_000 },
+                new() { Model = "haiku", InputTokens = 3_500, OutputTokens = 4_200 },
+            ],
+        };
 
-        await Assert.That(SessionFactText.Context(stats)).IsEqualTo("50k / 100k (50%)");
+        await Assert.That(SessionFactText.TokenTotal(stats)).IsEqualTo("497.7k");
     }
 
     [Test]
-    public async Task Context_with_only_a_percentage_says_so() {
-        var stats = new SessionStatsDto { ContextUsagePercent = 42.4, PeakContextWindow = 0 };
-
-        await Assert.That(SessionFactText.Context(stats)).IsEqualTo("42% ctx");
-    }
+    public async Task Cost_reads_dollars_and_cents() =>
+        await Assert.That(SessionFactText.Cost(new SessionStatsDto { EstimatedCostUsd = 6.031 })).IsEqualTo("$6.03");
 
     [Test]
-    [Arguments(37_040L, 1_000_000L, null, false, "37k / 1M (4%)")]
-    [Arguments(null, null, null, true, "compacted")]
-    [Arguments(null, null, 42.0, false, "42% ctx")]
-    [Arguments(null, null, null, false, null)]
-    public async Task Current_context_reads_the_reading_or_the_wait(long? tokens, long? window, double? percent, bool awaiting, string? expected) {
-        var stats = new SessionStatsDto { CurrentContextTokens = tokens, CurrentContextWindow = window, CurrentContextPercent = percent, AwaitingContextReading = awaiting };
-
-        await Assert.That(SessionFactText.CurrentContext(stats)).IsEqualTo(expected);
-    }
-
-    [Test]
-    public async Task Current_context_is_null_without_stats_and_exposes_the_percent() {
-        await Assert.That(SessionFactText.CurrentContext(null)).IsNull();
+    public async Task Current_context_percent_is_null_without_stats_and_derived_from_the_reading() {
         await Assert.That(SessionFactText.CurrentContextPercent(null)).IsNull();
         await Assert.That(SessionFactText.CurrentContextPercent(new SessionStatsDto { CurrentContextPercent = 42.0 })).IsEqualTo(42.0);
         await Assert.That(SessionFactText.CurrentContextPercent(new SessionStatsDto { CurrentContextTokens = 850_000, CurrentContextWindow = 1_000_000 })).IsEqualTo(85.0);

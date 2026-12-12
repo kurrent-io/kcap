@@ -16,7 +16,7 @@ using TUnit.Core.Enums;
 namespace Capacitor.Cli.Tests.Unit.Ide;
 
 /// <summary>The host over a live loop: requests go in one line at a time and every message it writes is read back in order.</summary>
-public class IdeHostTests {
+public partial class IdeHostTests {
     const string CliVersion = "9.8.7";
     const string MachineHere = "mach-here";
     const string ServerUrl = "https://kcap.example.com";
@@ -71,6 +71,12 @@ public class IdeHostTests {
                 root => { OnResolveRoot?.Invoke(); return root; }, MachineHere, ServerUrl, () => Reconnect(), Time, CliVersion);
             _loop = new IdeRpcLoop(Input, Output);
             Ide.Attach(_loop);
+            Launches = new LaunchHost(
+                Ide, Daemon, Lane, Launch, Uploader, Directory, Sessions, () => { OnListRepositories?.Invoke(); return Task.FromResult(KnownRepositories); }, root => root,
+                new RepoIdentityResolver(_ => origin), MachineHere, ServerUrl, (request, _) => ProbeResume(request), (id, _) => ReadSession(id), NextWork, Time,
+                (request, _) => ProbeHandoff(request), path => Origins.GetValueOrDefault(path),
+                new LocalCheckoutFinder(new RepoIdentityResolver(path => Origins.GetValueOrDefault(path)), path => path));
+            Launches.Attach(_loop);
             _run = _loop.RunAsync(CancellationToken.None);
         }
 
@@ -84,8 +90,21 @@ public class IdeHostTests {
         public Requests Input { get; } = new();
         public Messages Output { get; } = new();
         public IdeHost Ide { get; }
+        public LaunchHost Launches { get; }
+        public ScriptedLaunchClient Launch { get; } = new();
+        public ScriptedUploader Uploader { get; } = new();
+        public string[] KnownRepositories { get; set; } = [];
         public Action? OnResolveRoot { get; set; }
         public Func<Task> Reconnect { get; set; } = () => Task.CompletedTask;
+        public ScriptedNextWork NextWork { get; } = new();
+        public Dictionary<string, string> Origins { get; } = [];
+        public Action? OnListRepositories { get; set; }
+        public Func<HandoffProbeRequestDto, Task<HandoffProbeReplyDto?>> ProbeHandoff { get; set; } =
+            _ => Task.FromResult<HandoffProbeReplyDto?>(null);
+        public Func<string, Task<SessionRowFetch>> ReadSession { get; set; } =
+            _ => Task.FromResult(new SessionRowFetch(ServerReadOutcome.Ok, null));
+        public Func<ResumeProbeRequestDto, Task<ResumeProbeReplyDto?>> ProbeResume { get; set; } =
+            _ => Task.FromResult<ResumeProbeReplyDto?>(new ResumeProbeReplyDto(null));
 
         /// <summary>Notifications read while waiting for something else, in the order they arrived.</summary>
         public List<JsonObject> Seen { get; } = [];
@@ -159,6 +178,7 @@ public class IdeHostTests {
 
         public void Dispose() {
             Input.End();
+            Launches.Dispose();
             Ide.Dispose();
             _loop.Dispose();
             Directory.Dispose();
@@ -735,6 +755,7 @@ public class IdeHostTests {
         await host.SubscribeAsync("sub-1", App);
         host.Directory.Rows.AddOrUpdate(Row("a1", App));
 
+        host.Launches.Dispose();
         host.Ide.Dispose();
         host.Directory.Rows.AddOrUpdate(Row("a2", App));
         host.Daemon.StatusSubject.OnNext(new(AttachState.Connected, null, null));

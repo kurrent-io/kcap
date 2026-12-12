@@ -10,6 +10,7 @@ public partial class ComposerPickerPopup : UserControl {
     readonly Flyout _flyout;
     TextBox _input = null!;
     Func<ComposerPicker?> _picker = () => null;
+    Func<bool> _isComposing = () => false;
     int _active;
     int _updates;
     IReadOnlyList<object> _rows = [];
@@ -26,8 +27,9 @@ public partial class ComposerPickerPopup : UserControl {
     /// The picker takes keys on <paramref name="card"/>, an ancestor of <paramref name="input"/>: a tunnelling key
     /// reaches the card before the input, so the picker takes Enter before a host handler on the input sends
     /// the query unpicked. Handlers on one element give no such promise; Avalonia tunnels them last-added first.
-    public static void Attach(Control card, TextBox input, Func<ComposerPicker?> picker) {
-        var popup = new ComposerPickerPopup { _input = input, _picker = picker };
+    /// While <paramref name="isComposing"/> holds, the keys belong to the input method, not the picker.
+    public static void Attach(Control card, TextBox input, Func<ComposerPicker?> picker, Func<bool> isComposing) {
+        var popup = new ComposerPickerPopup { _input = input, _picker = picker, _isComposing = isComposing };
         card.AddHandler(KeyDownEvent, (_, e) => e.Handled |= e.Source == input && popup.HandleKey(e), RoutingStrategies.Tunnel);
         // Posted: the caret moves after TextChanged, and the query is the text before it.
         input.TextChanged += (_, _) => Dispatcher.UIThread.Post(popup.Update);
@@ -73,7 +75,7 @@ public partial class ComposerPickerPopup : UserControl {
     }
 
     bool HandleKey(KeyEventArgs e) {
-        if (!_flyout.IsOpen || e.KeyModifiers != KeyModifiers.None || _rows is not { Count: > 0 and var count }) return false;
+        if (_isComposing() || !_flyout.IsOpen || e.KeyModifiers != KeyModifiers.None || _rows is not { Count: > 0 and var count }) return false;
         switch (e.Key) {
             case Key.Up or Key.Down:
                 Rows.ContainerFromIndex(_active)?.Classes.Set("active", false);
@@ -99,7 +101,7 @@ public partial class ComposerPickerPopup : UserControl {
 
     /// Rows answer the text, caret and picker they were listed for. Until a pending update catches up, a pick does nothing.
     void Pick(object row) {
-        if (Current() != _shownFor) return;
+        if (_isComposing() || Current() != _shownFor) return;
         if (row is not FileMention { Path: [.., '/'] }) _flyout.Hide();
         var (text, caret) = ComposerPicker.Insert(row, _input.Text ?? "", _input.CaretIndex);
         _input.Text = text;

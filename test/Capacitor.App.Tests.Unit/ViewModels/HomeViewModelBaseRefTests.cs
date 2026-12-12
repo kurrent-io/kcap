@@ -16,7 +16,7 @@ public class HomeViewModelBaseRefTests {
     const string AgentId = "0123456789abcdef0123456789abcdef";
 
     sealed class LaunchClient : ILaunchClient {
-        public IReadOnlySet<string>? Features = new HashSet<string> { HomeViewModel.BaseRefLaunchFeature };
+        public IReadOnlySet<string>? Features = new HashSet<string> { ILaunchClient.BaseRefFeature };
         public LaunchRequest? Last;
         /// Publishes the agent's row before the call returns, as a launch that started at once does.
         public FakeDaemonClientService? RowOn;
@@ -241,14 +241,6 @@ public class HomeViewModelBaseRefTests {
         "There's no branch, tag or commit “0123abcd” on that machine or its origin. Choose another starting point or push the ref to origin.")]
     public async Task Base_ref_failures_read_as_sentences(string reason, string expected) {
         await Assert.That(HomeViewModel.FriendlyLaunchFailure(reason, machine: "box")).IsEqualTo(expected);
-    }
-
-    [Test]
-    public async Task Only_a_ref_that_resolves_nowhere_counts_as_missing() {
-        await Assert.That(HomeViewModel.IsMissingBaseRef("invalid_base_ref: x")).IsTrue();
-        await Assert.That(HomeViewModel.IsMissingBaseRef("git fetch origin x:y failed: fatal: couldn't find remote ref x")).IsTrue();
-        await Assert.That(HomeViewModel.IsMissingBaseRef("git fetch origin x:y failed: fatal: unable to access")).IsFalse();
-        await Assert.That(HomeViewModel.IsMissingBaseRef("launch_denied_by_owner: default")).IsFalse();
     }
 
     [Test]

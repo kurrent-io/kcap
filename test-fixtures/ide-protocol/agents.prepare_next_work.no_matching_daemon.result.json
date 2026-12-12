@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": 15,
+  "result": {
+    "refusal": "no_matching_daemon",
+    "repository": "kurrent-io/app",
+    "checkouts": [],
+    "prompt": "Do the item",
+    "local_checkout": "/src/app"
+  }
+}

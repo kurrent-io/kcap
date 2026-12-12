@@ -85,8 +85,7 @@ public partial class UnixPtyProcessSpawnTests {
     }
 
     /// <summary>A leader that ignores SIGTERM is only stopped by the SIGKILL fallback, and Terminate
-    /// must return with it reaped: a disposed runtime never checks again, so a leader still unreaped
-    /// at that point stays a zombie for the daemon's lifetime.</summary>
+    /// must return with its exit seen: a stop reports a leader it did not see exit as a failure.</summary>
     [Test]
     public async Task Terminate_reaps_a_leader_that_only_the_kill_fallback_stops() {
         if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
@@ -102,6 +101,30 @@ public partial class UnixPtyProcessSpawnTests {
             await proc.TerminateAsync(TimeSpan.FromMilliseconds(300));
 
             // Waiting on the pid here could steal a recycled pid from another test's child.
+            await Assert.That(proc.HasExited).IsTrue();
+        } finally {
+            await proc.DisposeAsync();
+        }
+    }
+
+    /// <summary>A leader whose last output nobody reads still stops when terminated. Until the terminal is drained its
+    /// writes block, and on macOS so does its exit, kill included.</summary>
+    [Test]
+    public async Task Terminate_stops_a_leader_whose_last_output_nobody_reads() {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+
+        using var spawner = new UnixSpawnerThread();
+        var       factory = new UnixPtyProcessFactory(spawner, TimeProvider.System);
+        var proc = factory.Spawn(
+            "/bin/sh",
+            ["-c", "trap 'i=0; while [ $i -lt 3000 ]; do echo \"last words $i, padded to fill the terminal\"; i=$((i+1)); done; exit 0' TERM; "
+                 + "echo \"CHILD:$$:DONE\"; while :; do sleep 0.1; done"],
+            AppContext.BaseDirectory);
+        try {
+            await Assert.That(await ReadReportedChildPidAsync(proc)).IsEqualTo(proc.Pid);
+
+            await proc.TerminateAsync(TimeSpan.FromSeconds(1));
+
             await Assert.That(proc.HasExited).IsTrue();
         } finally {
             await proc.DisposeAsync();

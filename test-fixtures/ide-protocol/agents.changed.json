@@ -34,6 +34,25 @@
           "send_without_approval": false,
           "hold_messages": false
         }
+      },
+      {
+        "id": "0f8fad5bd9cb469fa16570867728950e",
+        "origin": "pending",
+        "kind": "agent",
+        "vendor": "codex",
+        "status": "failed",
+        "attention": "failed",
+        "title": "Fix the flaky test",
+        "repo_key": "repo:acme/app",
+        "repo_label": "acme/app",
+        "created_at": "2026-01-01T05:06:07Z",
+        "terminal_input": false,
+        "daemon_name": "laptop",
+        "launch_failure": {
+          "code": "at_capacity",
+          "reason": "Daemon 'laptop' is at capacity.",
+          "details": "engine log tail"
+        }
       }
     ],
     "removes": [

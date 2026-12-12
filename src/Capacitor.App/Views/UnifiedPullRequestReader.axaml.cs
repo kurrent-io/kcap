@@ -6,6 +6,7 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.ViewModels;
+using MarkView.Avalonia;
 
 namespace Capacitor.App.Views;
 
@@ -16,6 +17,7 @@ public sealed partial class UnifiedPullRequestReader : UserControl {
     bool _layoutQueued;
     bool _restore;
     bool _positioning;
+    bool _suppressFocusScroll;
     double _headerOverlap;
     ScrollBar? _verticalScrollBar;
 
@@ -40,16 +42,16 @@ public sealed partial class UnifiedPullRequestReader : UserControl {
 
     public UnifiedPullRequestReader() {
         InitializeComponent();
-        _groups = [Reviewers, SubmittedReviews, FileThreads, GeneralComments, Checks];
+        _groups = [Checks, Reviewers, SubmittedReviews, FileThreads, GeneralComments];
         _sections = [
             ("overview", Overview, OverviewHeading),
-            ("conflicts", Conflicts, ConflictsHeading),
             ("description", DescriptionSection, DescriptionHeading),
+            ("checks", Checks, Checks.Heading),
             ("reviewers", Reviewers, Reviewers.Heading),
             ("reviews", SubmittedReviews, SubmittedReviews.Heading),
             ("threads", FileThreads, FileThreads.Heading),
             ("conversation", GeneralComments, GeneralComments.Heading),
-            ("checks", Checks, Checks.Heading),
+            ("conflicts", Conflicts, ConflictsHeading),
         ];
         DataContextChanged += (_, _) => SetPage(DataContext as UnifiedPullRequestPage);
         PageScroll.TemplateApplied += (_, _) => {
@@ -64,6 +66,10 @@ public sealed partial class UnifiedPullRequestReader : UserControl {
                 QueueLayout();
             }
         };
+        PageScroll.AddHandler(GotFocusEvent, OnScrollGotFocus);
+        PageScroll.AddHandler(RequestBringIntoViewEvent, OnRequestBringIntoView, RoutingStrategies.Bubble, handledEventsToo: true);
+        PageContent.AddHandler(PointerPressedEvent, OnContentPress, RoutingStrategies.Tunnel, handledEventsToo: true);
+        PageContent.AddHandler(KeyDownEvent, OnContentKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
     }
 
     bool CanTrack => _page is { ShowContent: true } && this.IsAttachedToVisualTree() && IsEffectivelyVisible;
@@ -71,14 +77,18 @@ public sealed partial class UnifiedPullRequestReader : UserControl {
     void SetPage(UnifiedPullRequestPage? page) {
         if (_page is { } old) {
             old.RestoreAnchor -= RestoreAnchor;
+            old.CanReadChanged -= OnCanReadChanged;
             old.JumpRequested -= OnJumpRequested;
         }
         _page = page;
         if (page is null) return;
         page.RestoreAnchor += RestoreAnchor;
+        page.CanReadChanged += OnCanReadChanged;
         page.JumpRequested += OnJumpRequested;
         RestoreAnchor();
     }
+
+    void OnCanReadChanged() => QueueLayout();
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
         base.OnAttachedToVisualTree(e);
@@ -93,8 +103,7 @@ public sealed partial class UnifiedPullRequestReader : UserControl {
     /// Puts focus back in the page without moving it: the restored reading position wins over
     /// bringing the focused heading into view. Keyboard focus elsewhere still scrolls as usual.
     internal void FocusReader() {
-        var bringIntoView = PageScroll.BringIntoViewOnFocusChange;
-        PageScroll.BringIntoViewOnFocusChange = false;
+        _suppressFocusScroll = true;
         try {
             if (_page is { ShowContent: true } page) {
                 var heading = _sections.FirstOrDefault(item => item.Key == page.Anchor.Section).Heading;
@@ -103,7 +112,7 @@ public sealed partial class UnifiedPullRequestReader : UserControl {
             if (!OverviewHeading.IsEffectivelyVisible || !OverviewHeading.Focus(NavigationMethod.Tab))
                 PageScroll.Focus(NavigationMethod.Tab);
         } finally {
-            PageScroll.BringIntoViewOnFocusChange = bringIntoView;
+            _suppressFocusScroll = false;
         }
     }
 
@@ -117,9 +126,70 @@ public sealed partial class UnifiedPullRequestReader : UserControl {
     }
 
     void FocusDestination(string destination) {
-        var section = _sections.FirstOrDefault(item => item.Key == destination);
-        if (section.Heading is { IsEffectivelyVisible: true } heading && heading.Focus(NavigationMethod.Tab))
-            _page?.AcknowledgeJumpFocus();
+        _suppressFocusScroll = true;
+        try {
+            var section = _sections.FirstOrDefault(item => item.Key == destination);
+            if (section.Heading is { IsEffectivelyVisible: true } heading && heading.Focus(NavigationMethod.Tab))
+                _page?.AcknowledgeJumpFocus();
+        } finally {
+            _suppressFocusScroll = false;
+        }
+    }
+
+    void OnContentPress(object? sender, PointerPressedEventArgs e) {
+        if (!IsJumpControl(e.Source) && CanTrack && !_positioning && !_restore) RecordAnchor();
+    }
+
+    void OnContentKeyDown(object? sender, KeyEventArgs e) {
+        if (e.Key is Key.Enter or Key.Space && !IsJumpControl(e.Source) && CanTrack && !_positioning && !_restore)
+            RecordAnchor();
+    }
+
+    static bool IsJumpControl(object? source) =>
+        (source as Visual)?.GetSelfAndVisualAncestors().OfType<Button>().Any(button => button.Classes.Contains("readerJump")) == true;
+
+    void OnScrollGotFocus(object? sender, FocusChangedEventArgs e) {
+        if (_suppressFocusScroll || _positioning || !CanTrack) return;
+        if (e.NavigationMethod is not (NavigationMethod.Tab or NavigationMethod.Directional)) return;
+        if (e.Source is not Control control || control is MarkdownViewer || ReferenceEquals(control, PageScroll)) return;
+        ScrollIntoClearBand(control, new Rect(control.Bounds.Size));
+    }
+
+    void OnRequestBringIntoView(object? sender, RequestBringIntoViewEventArgs e) {
+        if (_suppressFocusScroll || _positioning || !CanTrack || e.TargetObject is not { } target) return;
+        _positioning = true;
+        try {
+            PageScroll.UpdateLayout();
+        } finally {
+            _positioning = false;
+        }
+        if (_headerOverlap > 0 && ScrollIntoClearBand(target, e.TargetRect)) return;
+        RecordAnchor();
+        QueueLayout();
+    }
+
+    bool ScrollIntoClearBand(Visual target, Rect rect) {
+        if (target.TranslatePoint(rect.Position, PageScroll) is not { } point) return false;
+        var clearTop = _headerOverlap + 8;
+        var clearBottom = Math.Max(clearTop + 24, PageScroll.Viewport.Height - 8);
+        if (point.Y >= clearTop && point.Y + rect.Height <= clearBottom) return false;
+        if (point.Y <= clearTop && point.Y + rect.Height >= clearBottom) return false;
+        var delta = point.Y < clearTop
+            ? point.Y - clearTop
+            : point.Y + rect.Height - clearBottom;
+        var maxOffset = Math.Max(0, PageScroll.Extent.Height - PageScroll.Viewport.Height);
+        var next = Math.Clamp(PageScroll.Offset.Y + delta, 0, maxOffset);
+        if (Math.Abs(next - PageScroll.Offset.Y) < 0.5) return false;
+        _positioning = true;
+        try {
+            PageScroll.Offset = new Vector(PageScroll.Offset.X, next);
+            PageScroll.UpdateLayout();
+        } finally {
+            _positioning = false;
+        }
+        RecordAnchor();
+        QueueLayout();
+        return true;
     }
 
     void RestoreAnchor() => QueueLayout(restore: true);
@@ -151,6 +221,7 @@ public sealed partial class UnifiedPullRequestReader : UserControl {
             var offset = (row ?? target).TranslatePoint(default, PageScroll)?.Y ?? 0;
             PageScroll.Offset = new Vector(0, anchor is { Section: "overview", Row: null, Offset: 0 }
                 ? 0 : Math.Max(0, PageScroll.Offset.Y + offset - _headerOverlap + (anchor.Row is null || row is not null ? anchor.Offset : 0)));
+            PageScroll.UpdateLayout();
         } finally {
             _positioning = false;
         }
@@ -173,9 +244,11 @@ public sealed partial class UnifiedPullRequestReader : UserControl {
     }
 
     void RevealVisibleGroups() {
+        if (PageScroll.Viewport.Height <= _headerOverlap) return;
         foreach (var group in _groups) {
-            if (group.Heading.TranslatePoint(default, PageScroll) is not { } point) continue;
-            if (point.Y + group.Heading.Bounds.Height >= _headerOverlap && point.Y <= PageScroll.Viewport.Height)
+            if (!group.IsEffectivelyVisible || group.TranslatePoint(default, PageScroll) is not { } point) continue;
+            var height = Math.Max(group.Bounds.Height, group.Heading.Bounds.Height);
+            if (point.Y + height > _headerOverlap && point.Y < PageScroll.Viewport.Height)
                 (group.DataContext as UnifiedPullRequestGroup)?.RevealIfUnloaded();
         }
     }
