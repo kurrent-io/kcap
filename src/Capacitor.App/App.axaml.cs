@@ -385,7 +385,7 @@ public partial class App : Application {
         if (SnapLayout.OfRunningBinary() is not null) return InertAppUpdater.Instance;
 
         try {
-            return new VelopackAppUpdater(settings.Read().EffectiveFeed, () => betaUpdates.FollowsBeta);
+            return new VelopackAppUpdater(settings.Read().EffectiveFeed, () => betaUpdates.Choice);
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap app: updater unavailable: {ex.Message}");
             return InertAppUpdater.Instance;
@@ -514,11 +514,6 @@ public partial class App : Application {
                 if (await RunLegacyInstallGuardAsync(desktop)) return;
             }
             _updater = CreateUpdater(_betaUpdates, UpdateSettings);
-            // Every launch: the build that applies an update is the last one that knows it is a beta, since the
-            // update replaces the version this reads. A write the store could not land is logged: this run still
-            // follows betas, but only the persisted answer outlives the version an update brings.
-            if (!await _betaUpdates.RecordDerivedAsync(_updater.AllowsPrerelease))
-                LifecycleLog.Write("beta_derivation_not_saved", ("follows_beta", "true"));
             if (UpdateCoordinator.TryApplyPendingAtStartup(_updater, Program.Host.UpdateRelaunch,
                     HandOver(AppUpdateTransition.PendingAtStartup), LifecycleLog)) return; // the process is being replaced
             TakeUpdateTransition();
@@ -1889,8 +1884,7 @@ public partial class App : Application {
     }
 
     async Task SetBetaUpdatesAsync(bool enabled) {
-        if (!await _betaUpdates.SetAsync(enabled))
-            LifecycleLog.Write("beta_choice_not_saved", ("choice", enabled ? "beta" : "stable"));
+        await _betaUpdates.SetAsync(enabled);
         if (_updates is { } updates) await updates.RecheckAsync();
     }
 
