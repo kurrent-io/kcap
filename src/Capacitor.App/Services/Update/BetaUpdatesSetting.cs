@@ -39,9 +39,9 @@ public sealed class BetaUpdatesSetting {
     /// decision the user did not make. An install that follows stable records nothing, and a choice makes the
     /// derivation obsolete.
     /// </summary>
-    public Task RecordDerivedAsync(bool followsBeta) {
+    public Task<bool> RecordDerivedAsync(bool followsBeta) {
         lock (_lock) {
-            if (!followsBeta || _choice is not null || _derived == true) return Task.CompletedTask;
+            if (!followsBeta || _choice is not null || _derived == true) return Task.FromResult(true);
             _derived = true;
         }
         return _store.UpdateAsync(state => state with { BetaUpdatesDerived = true });
@@ -49,7 +49,7 @@ public sealed class BetaUpdatesSetting {
 
     /// A failed write keeps the choice for this run. Each write stores the choice current when it
     /// runs, so overlapping changes cannot leave an older one on disk.
-    public Task SetAsync(bool enabled) {
+    public Task<bool> SetAsync(bool enabled) {
         lock (_lock) {
             _choice  = enabled;
             _derived = null;

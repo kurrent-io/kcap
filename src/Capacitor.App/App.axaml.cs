@@ -515,8 +515,10 @@ public partial class App : Application {
             }
             _updater = CreateUpdater(_betaUpdates, UpdateSettings);
             // Every launch: the build that applies an update is the last one that knows it is a beta, since the
-            // update replaces the version this reads.
-            await _betaUpdates.RecordDerivedAsync(_updater.AllowsPrerelease);
+            // update replaces the version this reads. A write the store could not land is logged: this run still
+            // follows betas, but only the persisted answer outlives the version an update brings.
+            if (!await _betaUpdates.RecordDerivedAsync(_updater.AllowsPrerelease))
+                LifecycleLog.Write("beta_derivation_not_saved", ("follows_beta", "true"));
             if (UpdateCoordinator.TryApplyPendingAtStartup(_updater, Program.Host.UpdateRelaunch,
                     HandOver(AppUpdateTransition.PendingAtStartup), LifecycleLog)) return; // the process is being replaced
             TakeUpdateTransition();
@@ -1887,7 +1889,8 @@ public partial class App : Application {
     }
 
     async Task SetBetaUpdatesAsync(bool enabled) {
-        await _betaUpdates.SetAsync(enabled);
+        if (!await _betaUpdates.SetAsync(enabled))
+            LifecycleLog.Write("beta_choice_not_saved", ("choice", enabled ? "beta" : "stable"));
         if (_updates is { } updates) await updates.RecheckAsync();
     }
 
