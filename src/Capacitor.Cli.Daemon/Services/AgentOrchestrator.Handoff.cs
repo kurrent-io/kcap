@@ -378,19 +378,25 @@ internal partial class AgentOrchestrator {
     }
 
     /// <summary>A stop under way decides whether the session still runs here, so its refusal would hold only until the
-    /// stop settles: the takeover waits for that instead of being refused for good.</summary>
+    /// stop settles: the takeover waits for that instead of being refused for good, and for a retry that starts as one
+    /// settles, within one deadline.</summary>
     async Task StopsSettledAsync(SessionId session, CancellationToken ct) {
-        Task[] settling;
-        lock (_ledgerLock) {
-            settling = [
-                .. _agents.Values
-                    .Where(a => a.StopUnsettled && SessionId.Parse(SessionIds.Canonical(a.SessionId)) == session)
-                    .Select(a => a.StopAttempt.Task),
-            ];
-        }
-        if (settling.Length == 0) return;
+        var deadline = _time.GetUtcNow() + StopSettleWait;
 
-        try { await Task.WhenAll(settling).WaitAsync(StopSettleWait, _time, ct); } catch (TimeoutException) { /* judged as it stands */ }
+        while (true) {
+            Task[] settling;
+            lock (_ledgerLock) {
+                settling = [
+                    .. _agents.Values
+                        .Where(a => a.StopUnsettled && SessionId.Parse(SessionIds.Canonical(a.SessionId)) == session)
+                        .Select(a => a.StopAttempt.Task),
+                ];
+            }
+            var left = deadline - _time.GetUtcNow();
+            if (settling.Length == 0 || left <= TimeSpan.Zero) return;
+
+            try { await Task.WhenAll(settling).WaitAsync(left, _time, ct); } catch (TimeoutException) { return; }
+        }
     }
 
     bool HostsSession(SessionId session) =>
