@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Accounts;
 
@@ -66,6 +67,20 @@ public static class ClaudeStatusLine {
         }, createIfMissing: false);
 
         return (edit, missing);
+    }
+
+    /// <summary>Whether the installed status line is kcap's, which removal would rewrite.</summary>
+    public static bool IsInstalled(string settingsPath) {
+        try {
+            if (!File.Exists(settingsPath)) return false;
+            return JsonNode.Parse(File.ReadAllTextShared(settingsPath)) is JsonObject root
+                && root[Key] is JsonObject line
+                && line[Command] is JsonValue value
+                && value.TryGetValue(out string? command)
+                && ClaudeStatusLineCommand.IsOurs(command);
+        } catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) {
+            return false;
+        }
     }
 
     static string? CommandOf(JsonObject root) =>

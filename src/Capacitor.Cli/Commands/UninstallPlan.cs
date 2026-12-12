@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Core.Harness.Claude;
@@ -29,20 +30,23 @@ namespace Capacitor.Cli.Commands;
 /// <see cref="IHarness.IntegrationFiles"/>: adding the instructions markdown to the interface would also make the
 /// desktop app's adoption scan treat those files as reference sites.
 /// </remarks>
-sealed class UninstallPlan(HarnessRegistry harnesses, UserHome home) {
+sealed class UninstallPlan(HarnessRegistry harnesses, UserHome home, AccountStore accounts) {
     public IReadOnlyList<string> HarnessLines() {
         var lines = new List<string>();
 
         var claude = harnesses.Of<ClaudeHarness>().Paths;
-        if (ClaudePluginInstaller.IsInstalled(claude.UserSettings))
-            lines.Add(From([claude.UserSettings]));
+        // Registered accounts are unwired through their own layouts, so their settings files are the plan's too.
+        var claudeFiles = ClaudeLayouts(claude).SelectMany(layout => Touched(
+            (layout.UserSettings, ClaudePluginInstaller.IsInstalled(layout.UserSettings)
+                                || ClaudeStatusLine.IsInstalled(layout.UserSettings)))).ToList();
+        if (claudeFiles.Count > 0) lines.Add(From(Deduped(claudeFiles)));
 
         var codex = harnesses.Of<CodexHarness>().Paths;
-        var codexFiles = Touched(
-            (codex.UserHooksJson, CodexHooksInstaller.ReferencesKcapHook(codex.UserHooksJson)),
-            (codex.ConfigToml, CodexConfigToml.HasMcpInstallRecord(codex.ConfigToml)
-                            || CodexConfigToml.HasHookTrustClaim(codex.ConfigToml)));
-        if (codexFiles.Count > 0) lines.Add(From(codexFiles));
+        var codexFiles = CodexLayouts(codex).SelectMany(layout => Touched(
+            (layout.UserHooksJson, CodexHooksInstaller.ReferencesKcapHook(layout.UserHooksJson)),
+            (layout.ConfigToml, CodexConfigToml.HasMcpInstallRecord(layout.ConfigToml)
+                             || CodexConfigToml.HasHookTrustClaim(layout.ConfigToml)))).ToList();
+        if (codexFiles.Count > 0) lines.Add(From(Deduped(codexFiles)));
 
         var cursor = harnesses.Of<CursorHarness>().Paths;
         var cursorFiles = Touched(
@@ -69,16 +73,21 @@ sealed class UninstallPlan(HarnessRegistry harnesses, UserHome home) {
 
         var kiro  = harnesses.Of<KiroHarness>().Paths;
         var crew  = harnesses.Of<KiroHarness>().Crew;
-        var agent = KiroHooksInstaller.IsInstalled(kiro.KcapAgentJson);
         var kiroParts = new List<string>();
-        if (agent) kiroParts.Add($"kcap's Kiro agent {kiro.KcapAgentJson}");
+        if (KiroHooksInstaller.IsInstalled(kiro.KcapAgentJson))
+            kiroParts.Add($"kcap's Kiro agent {kiro.KcapAgentJson}");
         if (HarnessMcpProjections.Kiro.OwnsAnything(kiro.SettingsMcpJson, home))
             kiroParts.Add($"kcap entries in {kiro.SettingsMcpJson}");
         if (KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript))
             kiroParts.Add($"the Kiro Crew hook {crew.SpawnHookScript}");
-        // The restore edits the settings file only for an agent kcap installed.
-        if (kiroParts.Count > 0)
-            lines.Add(agent ? $"Remove {Join(kiroParts)}, and restore the previous default Kiro agent" : $"Remove {Join(kiroParts)}");
+
+        var kiroLine = new List<string>();
+        if (kiroParts.Count > 0) kiroLine.Add($"Remove {Join(kiroParts)}");
+        // Kiro names its default agent after its agents/<name>.json file. The removal resets that key whenever it
+        // still names kcap's agent, which a stale default does even with the agent file already gone.
+        if (KiroSettings.ReadDefaultAgent(kiro.SettingsFile) == Path.GetFileNameWithoutExtension(kiro.KcapAgentJson))
+            kiroLine.Add($"restore the previous default Kiro agent in {kiro.SettingsFile}");
+        if (kiroLine.Count > 0) lines.Add(JoinClauses(kiroLine));
 
         var pi = harnesses.Of<PiHarness>().Paths;
         var piFiles = Touched(
@@ -138,19 +147,22 @@ sealed class UninstallPlan(HarnessRegistry harnesses, UserHome home) {
     }
 
     /// <summary>What removing the git hook edits, as one phrase for the plan and the run's output: the hook file,
-    /// and the include or the entry each global config file that actually holds one. Null when nothing there holds
-    /// or references the hook.</summary>
+    /// and the include, entry or event entries each global config file that actually holds one. Null when nothing
+    /// there holds or references the hook.</summary>
     public static string? GitHookTargets(GitHookInstaller gitHook) {
         var includes = gitHook.ConfigFilesWithInclude();
         // A file can hold both; its include already names it.
         var older    = gitHook.ConfigFilesWithOlderEntry().Where(file => !includes.Contains(file)).ToList();
+        var events   = gitHook.ConfigFilesWithRemovableEvents()
+            .Where(file => !includes.Contains(file) && !older.Contains(file)).ToList();
 
         // The hook file is deleted even when no git is installed to read the config files, so it counts on its own.
-        if (includes.Count == 0 && older.Count == 0 && !File.Exists(gitHook.HookFilePath)) return null;
+        if (includes.Count == 0 && older.Count == 0 && events.Count == 0 && !File.Exists(gitHook.HookFilePath)) return null;
 
         var parts = new List<string> { $"the kcap git hook in {gitHook.HookFilePath}" };
         if (includes.Count > 0) parts.Add($"its include from {Join(includes)}");
         if (older.Count > 0) parts.Add($"its entry in {Join(older)}");
+        if (events.Count > 0) parts.Add($"its event entries in {Join(events)}");
 
         return JoinClauses(parts);
     }
@@ -160,9 +172,27 @@ sealed class UninstallPlan(HarnessRegistry harnesses, UserHome home) {
     public static string ServerUnit(LocalStack local) =>
         $"the {local.Service.Describe} {local.Service.Name(LocalServerUnit.ForInstallation(local.Root, 0))}";
 
+    /// <summary>The harness's own layout and every registered account's, which the removal unwires in turn.</summary>
+    IEnumerable<ClaudePaths> ClaudeLayouts(ClaudePaths layout) =>
+        [layout, .. Registered(HarnessId.Claude, layout.Home).Select(account => AccountLayouts.Claude(home, account.Directory))];
+
+    /// <summary>The harness's own Codex layout and every registered account's.</summary>
+    IEnumerable<CodexPaths> CodexLayouts(CodexPaths layout) =>
+        [layout, .. Registered(HarnessId.Codex, layout.Home).Select(account => AccountLayouts.Codex(home, account.Directory))];
+
+    /// <summary>The registry's accounts of a vendor other than its default directory, which the harness's own
+    /// layout covers. An unreadable registry names none: the removal warns and leaves what it cannot read.</summary>
+    IReadOnlyList<VendorAccount> Registered(HarnessId vendor, string defaultDirectory) =>
+        [.. (accounts.TryLoad()?.Accounts ?? [])
+            .Where(account => account.Vendor == vendor && !AccountDirectory.Same(account.Directory, defaultDirectory))];
+
     /// <summary>The files whose own probe found something, so a line names no file the removal leaves alone.</summary>
     static List<string> Touched(params (string File, bool Found)[] probes) =>
         [.. probes.Where(probe => probe.Found).Select(probe => probe.File)];
+
+    /// <summary>One path per file, however many layouts name it.</summary>
+    static List<string> Deduped(IEnumerable<string> files) =>
+        [.. files.Distinct(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase)];
 
     static string From(IReadOnlyList<string> files) => $"Remove kcap entries from {Join(files)}";
 

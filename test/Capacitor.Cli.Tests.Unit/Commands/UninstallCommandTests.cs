@@ -1163,7 +1163,7 @@ public class UninstallCommandTests {
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(output).Contains(cursor.UserMcpJson);
         await Assert.That(output).Contains(kiro.SettingsMcpJson);
-        // No agent file, so there is no default agent to restore.
+        // The settings name no kcap agent, so there is no default to restore.
         await Assert.That(output).DoesNotContain("restore the previous default Kiro agent");
     }
 
@@ -1299,6 +1299,42 @@ public class UninstallCommandTests {
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(output).Contains($"its entry in {dotfile}");
         await Assert.That(output).DoesNotContain("its include from");
+    }
+
+    /// <summary>A config holding only kcap's event entries is edited by the removal even with no include and no hook
+    /// file left, so the plan names it.</summary>
+    [Test]
+    public async Task The_plan_names_a_config_file_holding_only_kcap_event_entries() {
+        await using var fixture = await Fixture.CreateAsync();
+        var dotfile = Path.Combine(fixture.Home, ".gitconfig");
+        await File.WriteAllTextAsync(dotfile, """
+            [hook "kcap"]
+            event = post-commit
+            """);
+
+        var exit = await NewCommand(fixture, stdin: "n\n").HandleAsync(["uninstall"]);
+
+        var output = fixture.Out.ToString();
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).Contains($"its event entries in {dotfile}");
+    }
+
+    /// <summary>Event entries a command of the user's own runs stay, so the plan does not name their file.</summary>
+    [Test]
+    public async Task The_plan_leaves_event_entries_a_user_command_runs() {
+        await using var fixture = await Fixture.CreateAsync();
+        var dotfile = Path.Combine(fixture.Home, ".gitconfig");
+        await File.WriteAllTextAsync(dotfile, """
+            [hook "kcap"]
+            command = "my-own-hook"
+            event = post-commit
+            """);
+
+        var exit = await NewCommand(fixture, stdin: "n\n").HandleAsync(["uninstall"]);
+
+        var output = fixture.Out.ToString();
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).DoesNotContain("its event entries in");
     }
 
     /// <summary>The include is named from the file that holds it: a <c>~/.gitconfig</c> created after the install
@@ -1556,6 +1592,20 @@ public class UninstallCommandTests {
         await Assert.That(Directory.Exists(accounts.Directory)).IsFalse();
     }
 
+    /// <summary>A registered account is unwired through its own layout, so the plan names that settings file too.</summary>
+    [Test]
+    public async Task The_plan_names_a_registered_accounts_settings_file() {
+        await using var fixture = await Fixture.CreateAsync();
+        var work = RegisterWiredClaudeAccount(AccountStore.Beside(Daemons.Store), fixture, ".claude-work");
+        var settings = AccountLayouts.Claude(fixture.UserHome, work.Directory).UserSettings;
+
+        var exit = await NewCommand(fixture, stdin: "n\n").HandleAsync(["uninstall"]);
+
+        var output = fixture.Out.ToString();
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).Contains(settings);
+    }
+
     [Test]
     public async Task Uninstall_restores_the_default_directory_status_line() {
         await using var fixture = await Fixture.CreateAsync();
@@ -1729,6 +1779,23 @@ public class UninstallCommandTests {
 
         await Assert.That(await RunUninstall(fixture)).IsEqualTo(0);
         await Assert.That(KiroSettings.ReadDefaultAgent(kiro.SettingsFile)).IsEqualTo("kiro_default");
+    }
+
+    /// <summary>A stale default is reset even with no agent file left, so the plan names the settings file the
+    /// restore edits.</summary>
+    [Test]
+    public async Task The_plan_names_the_kiro_settings_file_it_restores() {
+        await using var fixture = await Fixture.CreateAsync();
+        var kiro = TestHarnesses.Under(fixture.UserHome).Of<KiroHarness>().Paths;
+        fixture.Temp.CreateFile(Path.GetRelativePath(fixture.Home, kiro.SettingsFile), "{\"chat.defaultAgent\": \"kcap\"}");
+
+        await Assert.That(File.Exists(kiro.KcapAgentJson)).IsFalse();
+
+        var exit = await NewCommand(fixture, stdin: "n\n").HandleAsync(["uninstall"]);
+
+        var output = fixture.Out.ToString();
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).Contains($"restore the previous default Kiro agent in {kiro.SettingsFile}");
     }
 
     [Test]

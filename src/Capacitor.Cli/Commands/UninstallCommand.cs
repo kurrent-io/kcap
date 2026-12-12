@@ -106,7 +106,7 @@ sealed class UninstallCommand(
         }
 
         var configDir      = config.Directory;
-        var plan           = new UninstallPlan(harnesses, home);
+        var plan           = new UninstallPlan(harnesses, home, AccountStore.Beside(store));
         var gitHook        = new GitHookInstaller(home);
         // Read before Remove(): the include and any older entry it names are gone afterwards.
         var gitHookTargets = UninstallPlan.GitHookTargets(gitHook);
