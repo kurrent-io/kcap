@@ -148,6 +148,31 @@ public class WindowsServiceStopTests {
         await Assert.That(File.Exists(record)).IsFalse();
     }
 
+    /// <summary>A retry after a stop whose kill failed still reaches the recorded daemon when `/End` now
+    /// fails: the task it was recorded under is already stopped, and that is not a reason to leave it running.</summary>
+    [Test]
+    public async Task A_second_stop_ends_the_recorded_daemon_of_a_task_that_is_already_stopped() {
+        using var daemon = DummyProcess.StartSleep(120);
+        var host = new FakeHost { KillError = "access is denied" };
+        host.Table[40]         = new(1, "conhost.exe");
+        host.Table[50]         = new(40, "cmd.exe");
+        host.Table[daemon.Pid] = new(50, "kcap-daemon.exe");
+        var manager = Manager(host, daemon.Pid);
+        var record  = WindowsScheduledTaskServiceManager.OrphanPath(Config.Root, "laptop");
+
+        await Assert.That(manager.Stop("laptop", out _)).IsFalse();
+        await Assert.That(File.Exists(record)).IsTrue();
+
+        // The task is Ready now, so /End refuses; nothing but the record names the daemon.
+        host.KillError = null;
+        host.EndExit   = 1;
+
+        await Assert.That(manager.Stop("laptop", out var error)).IsTrue();
+        await Assert.That(error).IsNull();
+        await Assert.That(host.Killed).IsEquivalentTo(new[] { daemon.Pid, daemon.Pid });
+        await Assert.That(File.Exists(record)).IsFalse();
+    }
+
     /// <summary>A record whose process is gone, or is no longer the one it named, ends nothing: a pid another
     /// process picked up must not be killed, and the stale record goes.</summary>
     [Test]

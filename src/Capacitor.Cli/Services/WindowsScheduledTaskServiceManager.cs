@@ -469,13 +469,10 @@ sealed class WindowsScheduledTaskServiceManager(
 
     /// `schtasks /End` ends the wrapper, which is what stops the restart loop, but it does not reliably take
     /// the daemon with it: a daemon the wrapper restarted outlives its console host. So the daemon is stopped
-    /// by pid once the loop that would restart it is gone.
-    public bool Stop(string serviceId, out string? error) {
-        var owned = TaskOwnedDaemon(serviceId) ?? OrphanedDaemon(serviceId);
-        CheckSchtasks(WindowsTaskUnit.EndArgs(serviceId));
-        error = KillDaemon(serviceId, owned);
-        return error is null;
-    }
+    /// by pid once the loop that would restart it is gone. `/End` fails for a task that is not running, which
+    /// is the state a stop whose kill failed leaves behind, so the retry goes through <see cref="EndDaemon"/>:
+    /// a task already stopped is not a reason to leave its recorded daemon alive.
+    public bool Stop(string serviceId, out string? error) => EndDaemon(serviceId, out error);
 
     /// Read before `/End`: once the task's console host is gone nothing ties the daemon to the task, and a
     /// daemon the user started by hand under the same name must survive a service stop.
