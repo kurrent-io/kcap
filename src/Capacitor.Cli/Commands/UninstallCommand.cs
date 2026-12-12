@@ -5,14 +5,9 @@ using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Harness.Codex;
-using Capacitor.Cli.Core.Harness.Copilot;
 using Capacitor.Cli.Core.Harness.Cursor;
 using Capacitor.Cli.Core.Harness.Gemini;
 using Capacitor.Cli.Core.Harness.Kiro;
-using Capacitor.Cli.Core.Harness.Muse;
-using Capacitor.Cli.Core.Harness.MistralVibe;
-using Capacitor.Cli.Core.Harness.OpenCode;
-using Capacitor.Cli.Core.Harness.Pi;
 using Capacitor.Cli.Core.Install;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.Setup;
@@ -111,39 +106,38 @@ sealed class UninstallCommand(
         }
 
         var configDir = config.Directory;
+        var plan      = new UninstallPlan(harnesses);
+        // Captured before Remove(), which can leave git choosing the other global config file.
+        var gitHook       = new GitHookInstaller(home);
+        var gitHookConfig = gitHook.ConfigFilePath;
+        var gitHookLine   = UninstallPlan.GitHookLine(gitHook, gitHookConfig);
 
         await console.Out.WriteLineAsync("This will remove kcap from your machine:");
         await console.Out.WriteLineAsync("  • Stop any running daemons and watcher processes");
 
+        var serverUnit = UninstallPlan.ServerUnit();
+
         switch (localState) {
             case LocalStackState.Installed { Installation.ServerUrl: var url }:
                 await console.Out.WriteLineAsync(keepConfig
-                    ? $"  • Remove the local server at {url}, keeping its data"
-                    : $"  • Delete the local server at {url} and every session it recorded");
+                    ? $"  • Remove the local server at {url}, in {local!.Root.Directory}, run by {serverUnit}, keeping its data"
+                    : $"  • Delete the local server at {url} and every session it recorded in {local!.Root.Directory}, run by {serverUnit}");
                 break;
             case LocalStackState.Interrupted(var operation, _):
                 // An interrupted purge is always finished, whatever --keep-config says.
                 await console.Out.WriteLineAsync(keepConfig && operation != LocalPurgeJournal.Operation
-                    ? $"  • Finish an interrupted {operation} of the local server in {local!.Root.Directory}, then remove it, keeping its data"
-                    : $"  • Finish an interrupted {operation} of the local server in {local!.Root.Directory}, then delete it and every session it recorded");
+                    ? $"  • Finish an interrupted {operation} of the local server in {local!.Root.Directory}, run by {serverUnit}, then remove it, keeping its data"
+                    : $"  • Finish an interrupted {operation} of the local server in {local!.Root.Directory}, run by {serverUnit}, then delete it and every session it recorded");
                 break;
         }
 
         if (keptLocal is not null)
             await console.Out.WriteLineAsync($"  • Keep the local server in {keptLocal} and every session it recorded: this kcap cannot remove a local server on this platform");
 
-        await console.Out.WriteLineAsync($"  • Remove kcap entries from {harnesses.Of<ClaudeHarness>().Paths.UserSettings}");
-        await console.Out.WriteLineAsync($"  • Remove kcap entries from {harnesses.Of<CodexHarness>().Paths.UserHooksJson}");
-        await console.Out.WriteLineAsync($"  • Remove kcap entries from {harnesses.Of<CursorHarness>().Paths.UserHooksJson}");
-        await console.Out.WriteLineAsync($"  • Remove {harnesses.Of<CopilotHarness>().Paths.KcapHooksJson}");
-        await console.Out.WriteLineAsync($"  • Turn Copilot tool search back off in {harnesses.Of<CopilotHarness>().Paths.SettingsJson} if kcap turned it on");
-        await console.Out.WriteLineAsync($"  • Remove kcap entries from {harnesses.Of<GeminiHarness>().Paths.SettingsJson}");
-        await console.Out.WriteLineAsync($"  • Remove {harnesses.Of<KiroHarness>().Paths.KcapAgentJson} and restore the previous default Kiro agent");
-        await console.Out.WriteLineAsync($"  • Remove {harnesses.Of<PiHarness>().Paths.KcapExtension}");
-        await console.Out.WriteLineAsync($"  • Remove {harnesses.Of<OpenCodeHarness>().Paths.KcapPlugin}");
-        await console.Out.WriteLineAsync($"  • Remove the kcap plugin from {harnesses.Of<AntigravityHarness>().Paths.PluginDir}");
-        await console.Out.WriteLineAsync($"  • Remove kcap entries from {harnesses.Of<MuseHarness>().Paths.SettingsJson}");
-        await console.Out.WriteLineAsync($"  • Remove kcap entries from {harnesses.Of<MistralVibeHarness>().Paths.HooksToml} and {harnesses.Of<MistralVibeHarness>().Paths.ConfigToml}");
+        foreach (var line in plan.HarnessLines()) await console.Out.WriteLineAsync($"  • {line}");
+
+        if (gitHookLine is not null) await console.Out.WriteLineAsync($"  • {gitHookLine}");
+
         await console.Out.WriteLineAsync($"  • Remove agent skills under {agents.UserSkillsDir} and vendor-specific skill trees");
         await console.Out.WriteLineAsync($"  • Remove {Path.Combine(home.Path, ".cache", "kcap")} and legacy Cursor pending recordings");
 
@@ -307,9 +301,11 @@ sealed class UninstallCommand(
                 hadFailures = true;
             }
 
-            if (!new GitHookInstaller(home).Remove()) {
+            if (!gitHook.Remove()) {
                 await console.Error.WriteLineAsync("Could not remove the kcap git hook. Fix the global git configuration and retry.");
                 hadFailures = true;
+            } else if (gitHookLine is not null) {
+                await console.Out.WriteLineAsync($"Removed the kcap git hook: {gitHook.HookFilePath}, and its include from {gitHookConfig}.");
             }
 
             // These installers drop their marker only when they changed the JSON, so a marker beside

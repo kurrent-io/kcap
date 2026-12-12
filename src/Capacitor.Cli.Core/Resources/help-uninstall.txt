@@ -16,6 +16,9 @@ next time git runs it.
 
 Non-kcap entries in shared files (settings.json, hooks.json) are preserved.
 
+The plan lists only the agents kcap is wired into on this machine, naming
+every file it will edit for each; a file kcap never touched is not listed.
+
 kcap itself stays installed: the installer, npm, the snap or the desktop app
 owns the program, so uninstall leaves it. The plan ends by naming where it
 is and how to remove it.

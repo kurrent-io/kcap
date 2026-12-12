@@ -7,10 +7,15 @@ using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Harness.Codex;
+using Capacitor.Cli.Core.Harness.Copilot;
 using Capacitor.Cli.Core.Harness.Cursor;
 using Capacitor.Cli.Core.Harness.Gemini;
 using Capacitor.Cli.Core.Harness.Kiro;
+using Capacitor.Cli.Core.Harness.MistralVibe;
 using Capacitor.Cli.Core.Harness.Muse;
+using Capacitor.Cli.Core.Harness.OpenCode;
+using Capacitor.Cli.Core.Harness.Pi;
+using Capacitor.Cli.Core.Instructions;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.Mcp;
 using Capacitor.Cli.Core.Setup;
@@ -1082,6 +1087,102 @@ public class UninstallCommandTests {
         await Assert.That(output.IndexOf("It keeps kcap itself", StringComparison.Ordinal))
             .IsLessThan(output.IndexOf("Proceed?", StringComparison.Ordinal));
         await Assert.That(output).Contains(UninstallCommand.CancelledLine);
+    }
+
+    /// <summary>A vendor kcap never wired produces no line, and a wired one names every file its removal edits,
+    /// not just the hook file.</summary>
+    [Test]
+    public async Task The_plan_names_only_the_wired_vendors_and_every_file_their_removal_edits() {
+        await using var fixture = await Fixture.CreateAsync();
+        var harnesses = TestHarnesses.Under(fixture.UserHome);
+
+        var codex = harnesses.Of<CodexHarness>().Paths;
+        Directory.CreateDirectory(Path.GetDirectoryName(codex.UserHooksJson)!);
+        await File.WriteAllTextAsync(codex.UserHooksJson, """
+            {"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"kcap codex-hook","timeout":30}]}]}}
+            """);
+
+        var pi = harnesses.Of<PiHarness>().Paths;
+        Directory.CreateDirectory(Path.GetDirectoryName(pi.KcapExtension)!);
+        await File.WriteAllTextAsync(pi.KcapExtension, "export default function(pi){}");
+        await File.WriteAllTextAsync(pi.KcapMcpExtension, "export default function(pi){}");
+        AgentInstructionsWriter.Write(pi.AgentsMd, "kcap steering");
+
+        var openCode = harnesses.Of<OpenCodeHarness>().Paths;
+        Directory.CreateDirectory(Path.GetDirectoryName(openCode.KcapPlugin)!);
+        await File.WriteAllTextAsync(openCode.KcapPlugin, "export default function() {}");
+        await File.WriteAllTextAsync(openCode.McpConfigJson, "{}");
+        AgentInstructionsWriter.Write(openCode.AgentsMd, "kcap steering");
+
+        var exit = await NewCommand(fixture, stdin: "n\n").HandleAsync(["uninstall"]);
+
+        var output = fixture.Out.ToString();
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).Contains(codex.UserHooksJson);
+        await Assert.That(output).Contains(codex.ConfigToml);
+        await Assert.That(output).Contains(pi.KcapMcpExtension);
+        await Assert.That(output).Contains(pi.AgentsMd);
+        await Assert.That(output).Contains(openCode.McpConfigJson);
+        await Assert.That(output).Contains(openCode.AgentsMd);
+
+        foreach (var unwired in new[] {
+                     harnesses.Of<CursorHarness>().Paths.UserHooksJson,
+                     harnesses.Of<CopilotHarness>().Paths.KcapHooksJson,
+                     harnesses.Of<GeminiHarness>().Paths.SettingsJson,
+                     harnesses.Of<KiroHarness>().Paths.KcapAgentJson,
+                     harnesses.Of<MuseHarness>().Paths.SettingsJson,
+                     harnesses.Of<MistralVibeHarness>().Paths.HooksToml,
+                 }) {
+            await Assert.That(output).DoesNotContain(unwired);
+        }
+    }
+
+    [Test]
+    public async Task The_plan_names_the_git_hook_and_the_config_that_includes_it() {
+        await using var fixture = await Fixture.CreateAsync();
+        var gitHook = new GitHookInstaller(fixture.UserHome, () => "/opt/kcap/kcap", gitTimeout: TimeSpan.FromMinutes(1));
+        await Assert.That(gitHook.Install()).IsTrue();
+
+        var exit = await NewCommand(fixture, stdin: "n\n").HandleAsync(["uninstall"]);
+
+        var output = fixture.Out.ToString();
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).Contains($"Remove the kcap git hook in {gitHook.HookFilePath}, and its include from {gitHook.ConfigFilePath}");
+    }
+
+    [Test]
+    public async Task The_plan_names_the_local_servers_folder_and_the_unit_that_runs_it() {
+        await using var fixture = await Fixture.CreateAsync();
+        var root = LocalRoot.Resolve(null, fixture.UserHome);
+        Directory.CreateDirectory(root.Directory);
+        LocalStateFiles.PublishRegistry(root, InstallRegistry.Empty.WithActive(new("0123456789abcdef0123456789abcdef", 9473, LocalUrl, "1.2.3")));
+        var service = new FakeLocalServerService([], fixture.UserHome);
+        var stacks = new StackFactory(() => new(root, fixture.UserHome, service, new HttpClient(), TimeProvider.System,
+            new FakeOutgoingRecorders([], fixture.Temp.PathTo("watchers")), fixture.Root));
+
+        var exit = await NewCommand(fixture, stacks: stacks, stdin: "n\n").HandleAsync(["uninstall"]);
+
+        var output = fixture.Out.ToString();
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).Contains(root.Directory);
+        await Assert.That(output).Contains(OperatingSystem.IsWindows() ? "kcap-local Scheduled Task"
+            : OperatingSystem.IsMacOS() ? "io.kurrent.kcap.local launchd label"
+            : "kcap-local.service unit");
+    }
+
+    /// <summary>A run reports the git hook file it deleted and the global config its include came out of.</summary>
+    [Test]
+    public async Task A_run_says_which_git_hook_and_include_it_removed() {
+        await using var fixture = await Fixture.CreateAsync();
+        var gitHook = new GitHookInstaller(fixture.UserHome, () => "/opt/kcap/kcap", gitTimeout: TimeSpan.FromMinutes(1));
+        await Assert.That(gitHook.Install()).IsTrue();
+
+        var exit = await NewCommand(fixture, stdin: "").HandleAsync(["uninstall", "--yes", "--keep-config"]);
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(fixture.Out.ToString()).Contains(
+            $"Removed the kcap git hook: {gitHook.HookFilePath}, and its include from {gitHook.ConfigFilePath}.");
+        await Assert.That(gitHook.IsInstalled()).IsFalse();
     }
 
     [Test]
