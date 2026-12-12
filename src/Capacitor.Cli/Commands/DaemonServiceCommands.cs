@@ -527,8 +527,14 @@ sealed class DaemonServiceCommands(
     /// is still the next one.
     /// </summary>
     async Task<int> RefreshWindowsAsync(WindowsScheduledTaskServiceManager tasks) {
-        var units = tasks.TryListInstalled();
-        if (units is not { Count: > 0 }) return 0;
+        // A listing that does not answer is not an absence of tasks: reporting 0 there makes the app drop its
+        // pending marker, and a task naming the removed binary then never gets repaired.
+        if (tasks.TryListInstalled() is not { } units) {
+            await Console.Error.WriteLineAsync($"Could not list the installed services ({tasks.Describe()}); nothing was refreshed.");
+            return 1;
+        }
+
+        if (units.Count == 0) return 0;
 
         var daemonPath = (DaemonBinary ?? UnitIdentity.ResolveDaemonBinary)();
         if (daemonPath is null) {

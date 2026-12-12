@@ -415,6 +415,27 @@ public class DaemonCommandsServiceRefreshTests {
         await Assert.That(console.GetCapturedError()).Contains("kcap-daemon binary not found next to");
     }
 
+    /// <summary>A listing that does not answer proves nothing about the tasks, and reporting it as a finished
+    /// refresh lets the caller drop its pending marker while a task still runs the removed binary.</summary>
+    [Test]
+    public async Task An_unreadable_task_list_fails_the_run_instead_of_reporting_success() {
+        var daemon = Home.PathTo(AppRoot, "current", "bin", "kcap-daemon.exe");
+        var moved  = Home.PathTo(AppRoot, "current", "kcap-daemon.exe");
+        Install("own", moved);
+        var unreadable = new WindowsScheduledTaskServiceManager(Config.Root,
+            writeUnit: (path, content, encoding) => File.WriteAllText(path, content, encoding ?? WrapperEncoding),
+            daemonPid: _ => null,
+            killTree: _ => null,
+            schtasks: args => args is ["/Query", "/FO", "LIST"] ? (1, "", "ERROR: Access is denied.") : (0, "", ""));
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var exit = await WindowsCommands(unreadable, daemon).Refresh();
+
+        await Assert.That(exit).IsEqualTo(1);
+        await Assert.That(WindowsTaskUnit.BinaryFromWrapper(File.ReadAllText(Wrapper("own")))).IsEqualTo(moved);
+        await Assert.That(console.GetCapturedError()).Contains("Could not list the installed services");
+    }
+
     [Test]
     public async Task Token_mapping_and_exit_codes_follow_the_table() {
         await Assert.That(DaemonServiceCommands.RefreshToken(UnitRefresh.Reloaded)).IsEqualTo("reloaded");
