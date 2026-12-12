@@ -294,4 +294,23 @@ public class InputLogTests {
         await Assert.That(log.Match(3, "line 3", "run the tests")).IsEqualTo(new LineStamp(3, First, Agent, IsLocal: false));
         await Assert.That(log.Match(4, "line 4", "and the linter\r\n")).IsEqualTo(new LineStamp(4, Second, Agent, IsLocal: false));
     }
+
+    /// <summary>Claude Code records a long paste in a block, with tabs expanded, CRLF folded and zero-width characters
+    /// dropped, so the row and its message compare in the receipt form</summary>
+    [Test]
+    public async Task A_paste_Claude_rewrites_still_takes_its_entry() {
+        var log = Written((InputAuthor.Dispatch(First, Agent), "step one\r\n\tstep two\r\nstep\u200B three\r\nstep four"));
+        const string recorded = "\n\n<pasted_content id=\"9f1c\">\nstep one\n    step two\nstep three\nstep four\n</pasted_content id=\"9f1c\">";
+
+        await Assert.That(log.Match(5, "line 5", recorded)).IsEqualTo(new LineStamp(5, First, Agent, IsLocal: false));
+        await Assert.That(log.IsSuspended).IsFalse();
+    }
+
+    [Test]
+    public async Task A_row_that_differs_beyond_Claudes_rewrites_still_suspends() {
+        var log = Written((InputAuthor.Dispatch(First, Agent), "step one\nstep two"));
+
+        await Assert.That(log.Match(5, "line 5", "step one step two")).IsEqualTo(LineStamp.Unplaced(5));
+        await Assert.That(log.IsSuspended).IsTrue();
+    }
 }
