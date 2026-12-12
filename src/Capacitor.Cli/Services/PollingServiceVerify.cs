@@ -140,7 +140,7 @@ sealed class PollingServiceVerify(
         if (displaced is null && replace && manager.RestoresUnits && pre.Probe == LabelProbe.Loaded) {
             Say($"capture: '{id}' is installed and could not be read, so a rollback could not put it back; "
               + $"run `kcap daemon service uninstall --name {id}` and install again");
-            return Fail(VerifyExit.Viability, VerifyExit.ViabilityToken);
+            return Fail(VerifyExit.UnitUnreadable, VerifyExit.UnitUnreadableToken);
         }
 
         if (replace && pre.Probe == LabelProbe.Loaded && !await StopConfirmedAsync(id))

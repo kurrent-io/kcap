@@ -17,9 +17,8 @@ public static class VerifyExit {
     public const string ContendedToken = "verify_contended";
 
     /// <summary>Pre-mutation viability failed before anything on disk was touched: the daemon binary
-    /// is missing, the pinned profile does not resolve to a valid http/https server URL, the plist
-    /// could not be rendered (e.g. an XML-unrepresentable captured env value), or a <c>--replace</c>'s
-    /// existing unit could not be captured for the rollback to put back. Nothing is touched.</summary>
+    /// is missing, the pinned profile does not resolve to a valid http/https server URL, or the plist
+    /// could not be rendered (e.g. an XML-unrepresentable captured env value). Nothing is touched.</summary>
     public const int Viability = 21;
     public const string ViabilityToken = "verify_viability";
 
@@ -89,6 +88,13 @@ public static class VerifyExit {
     /// selection, though a refusal after the replace matrix leaves the old owner stopped.</summary>
     public const int ActivationRefused = 31;
     public const string ActivationRefusedToken = "verify_activation_refused";
+
+    /// <summary><c>--replace</c>'s registered unit could not be read, so a rollback could not put it back and
+    /// would delete it instead. Nothing is written. The step that clears it is <c>kcap daemon service uninstall
+    /// --name &lt;id&gt;</c>, then an install. Distinct from <see cref="Viability"/> because nothing about the
+    /// install or the profile is wrong and retrying it unchanged cannot help.</summary>
+    public const int UnitUnreadable = 32;
+    public const string UnitUnreadableToken = "verify_unit_unreadable";
 }
 
 /// <summary>Why <see cref="ServiceVerify.EvaluateStartGate"/> refused a gated start. Reported on

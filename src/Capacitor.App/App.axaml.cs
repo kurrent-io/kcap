@@ -3424,6 +3424,11 @@ public partial class App : Application {
             or "verify_restore_verification" or "verify_stop_unconfirmed" or "verify_bootout_unknown"
             => "Daemon setup didn't finish in time. Press Start daemon to try again.",
 
+        // Nothing was written: the existing unit could not be read, so no install over it would be rolled back.
+        "verify_unit_unreadable"
+            => "The daemon service unit couldn't be read, so nothing was replaced. "
+             + "Run `kcap daemon service uninstall --name <name>`, then press Start daemon.",
+
         "stale_txn_marker"
             => "A previous daemon setup didn't finish. Press Start daemon to try again.",
 

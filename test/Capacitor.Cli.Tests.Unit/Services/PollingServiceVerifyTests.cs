@@ -607,11 +607,11 @@ public class PollingServiceVerifyTests {
 
         var exit = await Verify(manager).InstallVerifiedAsync(Spec(), replace: true, expectedVersion: null);
 
-        await Assert.That(exit).IsEqualTo(VerifyExit.Viability);
+        await Assert.That(exit).IsEqualTo(VerifyExit.UnitUnreadable);
         await Assert.That(manager.Calls).IsEquivalentTo([$"capture:{Id}"]);
         var stderr = console.GetCapturedError();
         await Assert.That(stderr).Contains($"`kcap daemon service uninstall --name {Id}`");
-        await Assert.That(stderr).Contains(VerifyExit.ViabilityToken);
+        await Assert.That(stderr).Contains(VerifyExit.UnitUnreadableToken);
     }
 
     /// <summary>A wrapper file with no registration behind it is not a unit: installing over it and letting a
@@ -625,7 +625,7 @@ public class PollingServiceVerifyTests {
 
         await Assert.That(exit).IsEqualTo(VerifyExit.Ok);
         await Assert.That(manager.Calls).IsEquivalentTo(["install"]);
-        await Assert.That(console.GetCapturedError()).DoesNotContain(VerifyExit.ViabilityToken);
+        await Assert.That(console.GetCapturedError()).DoesNotContain(VerifyExit.UnitUnreadableToken);
     }
 
     [Test, NotInParallel]
