@@ -81,8 +81,9 @@ sealed class UninstallPlan(HarnessRegistry harnesses, UserHome home) {
             lines.Add(From([openCode.KcapPlugin, openCode.McpConfigJson, openCode.AgentsMd]));
 
         var antigravity = harnesses.Of<AntigravityHarness>().Paths;
-        if (AntigravityHooksInstaller.IsInstalled(antigravity.GlobalHooksJson))
-            lines.Add(From([antigravity.GlobalHooksJson, antigravity.McpConfigJson]));
+        if (AntigravityHooksInstaller.IsInstalled(antigravity.GlobalHooksJson)
+         || HarnessMcpProjections.Antigravity.OwnsAnything(antigravity.McpConfigJson, home))
+            lines.Add($"Remove {antigravity.PluginDir} (hooks.json, and plugin.json unless other hooks remain) and kcap entries from {antigravity.McpConfigJson}");
 
         var vibe = harnesses.Of<MistralVibeHarness>().Paths;
         if (MistralVibeHooksInstaller.IsInstalled(vibe.HooksToml)

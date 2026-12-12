@@ -5,6 +5,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Harness.Copilot;
@@ -1161,6 +1162,22 @@ public class UninstallCommandTests {
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(output).Contains(cursor.UserMcpJson);
         await Assert.That(output).Contains(kiro.SettingsMcpJson);
+    }
+
+    /// <summary>Antigravity's plugin.json is load-bearing and its removal deletes it, so the line names the plugin
+    /// directory rather than only the hooks file inside it.</summary>
+    [Test]
+    public async Task The_plan_names_the_antigravity_plugin_manifest() {
+        await using var fixture = await Fixture.CreateAsync();
+        var antigravity = TestHarnesses.Under(fixture.UserHome).Of<AntigravityHarness>().Paths;
+        AntigravityHooksInstaller.Install(antigravity.GlobalHooksJson);
+
+        var exit = await NewCommand(fixture, stdin: "n\n").HandleAsync(["uninstall"]);
+
+        var output = fixture.Out.ToString();
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).Contains(antigravity.PluginDir);
+        await Assert.That(output).Contains(AntigravityHooksInstaller.PluginManifestFileName);
     }
 
     [Test]
