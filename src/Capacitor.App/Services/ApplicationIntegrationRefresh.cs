@@ -5,6 +5,10 @@ namespace Capacitor.App.Services;
 /// <summary>Persists the handoff so interrupted or failed integration repair retries on the next launch.</summary>
 internal sealed class ApplicationIntegrationRefresh(ConfigRoot config, IProcessRunner runner) {
     internal const string FileName = "app-integration-refresh-pending";
+    /// The exit `kcap refresh` reports when its only unfinished work is a daemon unit waiting for its daemon to
+    /// go idle, as `kcap daemon service repoint` reports a deferral. The marker stays for the next launch.
+    const int DeferredExit = 3;
+    const string RetryNotice = "Some agent integrations could not be refreshed. kcap will retry the next time it opens.";
     static readonly TimeSpan RefreshTimeout = TimeSpan.FromMinutes(3);
     static readonly TimeSpan LockWait = RefreshTimeout + TimeSpan.FromSeconds(30);
 
@@ -37,14 +41,21 @@ internal sealed class ApplicationIntegrationRefresh(ConfigRoot config, IProcessR
             if (bundleRoot is null || cli is null || !File.Exists(config.Path(FileName))) return null;
             var result = await RunLockedAsync(cli, bundleRoot, requireMarker: true, ct);
             if (result is null) return null;
-            if (result.TimedOut || result.ExitCode != 0)
-                throw new IOException(result.TimedOut ? "The integration refresh timed out." : result.Stderr.Trim());
             // The refresh's app-migration stdout is the notices it wrote for the app to show: today the one
-            // naming Codex hooks it left untrusted, which Codex then refuses to run.
-            return result.Stdout.Trim() is { Length: > 0 } notices ? notices : null;
+            // naming Codex hooks it left untrusted, which Codex then refuses to run. The steps that rewrote them
+            // have done so whatever the run's exit code says, so the notices ride with a failure as well.
+            var notices = result.Stdout.Trim();
+            if (!result.TimedOut && result.ExitCode == DeferredExit) return notices.Length > 0 ? notices : null;
+            if (result.TimedOut || result.ExitCode != 0) {
+                Console.Error.WriteLine(result.TimedOut
+                    ? "kcap: integration refresh timed out."
+                    : $"kcap: integration refresh failed: {result.Stderr.Trim()}");
+                return notices.Length > 0 ? $"{notices} {RetryNotice}" : RetryNotice;
+            }
+            return notices.Length > 0 ? notices : null;
         } catch (Exception ex) when (ex is not OperationCanceledException) {
             Console.Error.WriteLine($"kcap: integration refresh failed: {ex}");
-            return "Some agent integrations could not be refreshed. kcap will retry the next time it opens.";
+            return RetryNotice;
         }
     }
 

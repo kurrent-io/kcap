@@ -154,6 +154,39 @@ public class ApplicationIntegrationRefreshTests {
         await Assert.That(File.Exists(config.Path(ApplicationIntegrationRefresh.FileName))).IsFalse();
     }
 
+    /// <summary>A step that failed did not undo the hooks an earlier step rewrote, so the notice about them
+    /// rides with the warning rather than waiting for a run that exits 0.</summary>
+    [Test]
+    public async Task A_failed_Windows_refresh_keeps_the_notices_it_still_wrote() {
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
+        var root = Tmp.CreateDir("kcap");
+        var line = "Codex: kcap's hooks are installed, not trusted - Codex records nothing until you trust them.";
+        var refresh = new ApplicationIntegrationRefresh(config, new Runner((_, _) => new ProcessResult(1, line + "\n", "hooks failed", false)));
+        refresh.Schedule(root);
+
+        var warning = await refresh.RunPendingAsync(root, Path.Combine(root, "current", "bin", "kcap.exe"), CancellationToken.None);
+
+        await Assert.That(warning!).StartsWith(line);
+        await Assert.That(warning!).Contains("retry");
+        await Assert.That(File.Exists(config.Path(ApplicationIntegrationRefresh.FileName))).IsTrue();
+    }
+
+    /// <summary>A unit that only waits for its busy daemon is not a failed refresh: the run names what waits, and
+    /// the marker stays for the launch that retries it.</summary>
+    [Test]
+    public async Task A_deferred_Windows_refresh_names_what_waits_and_keeps_the_marker() {
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
+        var root = Tmp.CreateDir("kcap");
+        var line = "Daemon 'a' is busy, so it still runs C:\\gone\\kcap.exe, which this update removed; the next refresh repoints it.";
+        var refresh = new ApplicationIntegrationRefresh(config, new Runner((_, _) => new ProcessResult(3, line + "\n", line + "\n", false)));
+        refresh.Schedule(root);
+
+        var warning = await refresh.RunPendingAsync(root, Path.Combine(root, "current", "bin", "kcap.exe"), CancellationToken.None);
+
+        await Assert.That(warning).IsEqualTo(line);
+        await Assert.That(File.Exists(config.Path(ApplicationIntegrationRefresh.FileName))).IsTrue();
+    }
+
     [Test]
     public async Task A_failed_Windows_refresh_warns_and_keeps_the_marker_for_the_next_launch() {
         var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
