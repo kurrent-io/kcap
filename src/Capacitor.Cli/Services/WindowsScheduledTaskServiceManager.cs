@@ -383,11 +383,12 @@ sealed class WindowsScheduledTaskServiceManager(
         if (code != 0) return null;
 
         try {
-            var wrapper = WrapperOf(serviceId, taskExists: true);
-            if (!File.Exists(wrapper)) return null;
-
+            // One read of the definition: the wrapper path and the XML a restore registers have to describe the
+            // same registration, and a second query could answer with the one that replaced it.
             var (xmlCode, xml, _) = _schtasks(WindowsTaskUnit.QueryXmlArgs(serviceId));
-            return xmlCode == 0 && !string.IsNullOrWhiteSpace(xml)
+            if (xmlCode != 0 || string.IsNullOrWhiteSpace(xml)) return null;
+
+            return WindowsTaskUnit.WrapperFromTaskXml(xml) is { } wrapper && File.Exists(wrapper)
                 ? new WindowsTaskUnitSnapshot(wrapper, File.ReadAllText(wrapper), xml)
                 : null;
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) {
