@@ -115,20 +115,22 @@ sealed class UninstallCommand(
         await console.Out.WriteLineAsync("This will remove kcap from your machine:");
         await console.Out.WriteLineAsync("  • Stop any running daemons and watcher processes");
 
-        var serverUnit = UninstallPlan.ServerUnit();
-
         switch (localState) {
-            case LocalStackState.Installed { Installation.ServerUrl: var url }:
+            case LocalStackState.Installed { Installation.ServerUrl: var url }: {
+                var serverUnit = UninstallPlan.ServerUnit(local!);
                 await console.Out.WriteLineAsync(keepConfig
                     ? $"  • Remove the local server at {url}, in {local!.Root.Directory}, run by {serverUnit}, keeping its data"
                     : $"  • Delete the local server at {url} and every session it recorded in {local!.Root.Directory}, run by {serverUnit}");
                 break;
-            case LocalStackState.Interrupted(var operation, _):
+            }
+            case LocalStackState.Interrupted(var operation, _): {
+                var serverUnit = UninstallPlan.ServerUnit(local!);
                 // An interrupted purge is always finished, whatever --keep-config says.
                 await console.Out.WriteLineAsync(keepConfig && operation != LocalPurgeJournal.Operation
                     ? $"  • Finish an interrupted {operation} of the local server in {local!.Root.Directory}, run by {serverUnit}, then remove it, keeping its data"
                     : $"  • Finish an interrupted {operation} of the local server in {local!.Root.Directory}, run by {serverUnit}, then delete it and every session it recorded");
                 break;
+            }
         }
 
         if (keptLocal is not null)

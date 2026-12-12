@@ -1176,6 +1176,8 @@ public class UninstallCommandTests {
         await Assert.That(output).Contains($"Remove the kcap git hook in {gitHook.HookFilePath}, and its include from {gitHook.ConfigFilePath}");
     }
 
+    /// <summary>The server's line is the supervisor this machine actually has — on Windows the Scheduled Task or
+    /// <c>kcap-service</c> — so it is read off the service rather than a fixed name.</summary>
     [Test]
     public async Task The_plan_names_the_local_servers_folder_and_the_unit_that_runs_it() {
         await using var fixture = await Fixture.CreateAsync();
@@ -1188,12 +1190,11 @@ public class UninstallCommandTests {
 
         var exit = await NewCommand(fixture, stacks: stacks, stdin: "n\n").HandleAsync(["uninstall"]);
 
+        ILocalServerService seam = service;
         var output = fixture.Out.ToString();
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(output).Contains(root.Directory);
-        await Assert.That(output).Contains(OperatingSystem.IsWindows() ? "kcap-local Scheduled Task"
-            : OperatingSystem.IsMacOS() ? "io.kurrent.kcap.local launchd label"
-            : "kcap-local.service unit");
+        await Assert.That(output).Contains($"the {seam.Describe} {seam.Name(LocalServerUnit.ForInstallation(root, 0))}");
     }
 
     /// <summary>A run reports the git hook file it deleted and the global config its include came out of.</summary>

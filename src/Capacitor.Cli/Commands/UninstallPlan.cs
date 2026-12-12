@@ -108,11 +108,10 @@ sealed class UninstallPlan(HarnessRegistry harnesses, UserHome home) {
             ? $"Remove the kcap git hook in {gitHook.HookFilePath}, and its include from {configFile}"
             : null;
 
-    /// <summary>What runs the local server, as the plan names it.</summary>
-    public static string ServerUnit() =>
-        OperatingSystem.IsWindows() ? $"the {LocalServerUnit.ProductionTaskName} Scheduled Task"
-      : OperatingSystem.IsMacOS() ? $"the {LocalServerUnit.ProductionLabel} launchd label"
-      : $"the {LocalServerUnit.ProductionSystemdName} unit";
+    /// <summary>What runs the local server, named by the service that manages it: on Windows that is a Scheduled
+    /// Task or <c>kcap-service</c>, whichever this installation left in charge.</summary>
+    public static string ServerUnit(LocalStack local) =>
+        $"the {local.Service.Describe} {local.Service.Name(LocalServerUnit.ForInstallation(local.Root, 0))}";
 
     static string From(IReadOnlyList<string> files) => $"Remove kcap entries from {Join(files)}";
 
