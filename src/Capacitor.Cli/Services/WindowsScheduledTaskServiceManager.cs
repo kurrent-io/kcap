@@ -297,7 +297,7 @@ sealed class WindowsScheduledTaskServiceManager(
     /// read before <c>/End</c>, because nothing ties it to the task afterwards.
     /// </summary>
     bool EndDaemon(string serviceId, out string? error) {
-        var owned = TaskOwnedDaemon(serviceId);
+        var owned = TaskOwnedDaemon(serviceId) ?? OrphanedDaemon(serviceId);
 
         var (endCode, _, endErr) = _schtasks(WindowsTaskUnit.EndArgs(serviceId));
         // /End fails for a task that is not running. Going ahead takes a query that succeeds and shows it
@@ -310,8 +310,65 @@ sealed class WindowsScheduledTaskServiceManager(
             }
         }
 
-        error = owned is { } pid ? _killTree(pid) : null;
+        error = KillDaemon(serviceId, owned);
         return error is null;
+    }
+
+    /// <summary>
+    /// Ends <paramref name="owned"/>, and records one that survived: once <c>/End</c> has taken the task's
+    /// console host away, <see cref="TaskOwnedDaemon"/> can never find that daemon again, so the record is what
+    /// lets a later stop end it before an uninstall deletes the task and leaves it running unsupervised.
+    /// </summary>
+    string? KillDaemon(string serviceId, int? owned) {
+        if (owned is not { } pid) {
+            ForgetOrphan(serviceId);
+            return null;
+        }
+
+        var error = _killTree(pid);
+        if (error is null) ForgetOrphan(serviceId);
+        else RememberOrphan(serviceId, pid);
+        return error;
+    }
+
+    internal static string OrphanPath(ConfigRoot config, string id) => config.Path($"daemon-service-{id}.stop-failed");
+
+    /// <summary>
+    /// The daemon a failed stop left behind, when it is still the process that was recorded: a pid a later
+    /// process reuses carries a different start token, and a daemon that is gone leaves nothing to end. A
+    /// record that no longer names a live daemon is dropped.
+    /// </summary>
+    int? OrphanedDaemon(string serviceId) {
+        var path = OrphanPath(config, serviceId);
+        if (!File.Exists(path)) return null;
+
+        try {
+            var lines = File.ReadAllText(path).Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var recorded = lines.Length > 1 ? lines[1] : null;
+            if (!int.TryParse(lines.FirstOrDefault(), out var pid) || pid == Environment.ProcessId
+                || ProcessStartToken.ForPid(pid) is not { } live || recorded is null
+                || !string.Equals(live, recorded, StringComparison.Ordinal)) {
+                ForgetOrphan(serviceId);
+                return null;
+            }
+
+            return pid;
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            return null;
+        }
+    }
+
+    void RememberOrphan(string serviceId, int pid) {
+        try {
+            _writeUnit(OrphanPath(config, serviceId), $"{pid}\n{ProcessStartToken.ForPid(pid)}\n", WrapperEncoding);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
+    void ForgetOrphan(string serviceId) {
+        try {
+            var path = OrphanPath(config, serviceId);
+            if (File.Exists(path)) File.Delete(path);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
     public bool RestoresUnits => true;
@@ -411,9 +468,9 @@ sealed class WindowsScheduledTaskServiceManager(
     /// the daemon with it: a daemon the wrapper restarted outlives its console host. So the daemon is stopped
     /// by pid once the loop that would restart it is gone.
     public bool Stop(string serviceId, out string? error) {
-        var owned = TaskOwnedDaemon(serviceId);
+        var owned = TaskOwnedDaemon(serviceId) ?? OrphanedDaemon(serviceId);
         CheckSchtasks(WindowsTaskUnit.EndArgs(serviceId));
-        error = owned is { } pid ? _killTree(pid) : null;
+        error = KillDaemon(serviceId, owned);
         return error is null;
     }
 
