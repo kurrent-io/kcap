@@ -23,6 +23,24 @@ public class ClaudeActionNormalizerTests {
         await Assert.That(a.RawToolName).IsEqualTo("Bash");
     }
 
+    /// Claude's shell on Windows is `PowerShell`, carrying its command in the same key: a rule
+    /// written against `shell` has to match it the way it matches `Bash`.
+    [Test]
+    public async Task PowerShell_maps_to_shell_with_analysis() {
+        var a = ClaudeActionNormalizer.Normalize("PowerShell", Input("""{"command":"git status"}"""), "/repo");
+        await Assert.That(a.Kind).IsEqualTo(ActionKind.Shell);
+        await Assert.That(a.Analyzed).IsTrue();
+        await Assert.That(a.Segments[0].Argv).IsEquivalentTo(new[] { "git", "status" });
+        await Assert.That(a.Vendor).IsEqualTo("claude");
+    }
+
+    [Test]
+    public async Task PowerShell_without_command_falls_to_other() {
+        var a = ClaudeActionNormalizer.Normalize("PowerShell", Input("{}"), "/repo");
+        await Assert.That(a.Kind).IsEqualTo(ActionKind.Other);
+        await Assert.That(a.RawToolName).IsEqualTo("PowerShell");
+    }
+
     [Test]
     [Arguments("Edit", ActionKind.FileEdit)]
     [Arguments("Write", ActionKind.FileEdit)]

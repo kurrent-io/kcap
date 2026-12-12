@@ -8,7 +8,7 @@ public class ToolSummaryTests {
     static readonly (ToolCategory Category, string[] Names)[] Rows = [
         (ToolCategory.Read,      ["Read", "NotebookRead", "read_file", "view_image"]),
         (ToolCategory.Edit,      ["Edit", "MultiEdit", "Write", "NotebookEdit", "apply_patch", "write_file"]),
-        (ToolCategory.Command,   ["Bash", "BashOutput", "KillShell", "shell", "shell_command", "exec", "exec_command", "write_stdin", "local_shell", "container.exec"]),
+        (ToolCategory.Command,   ["Bash", "BashOutput", "KillShell", "PowerShell", "shell", "shell_command", "exec", "exec_command", "write_stdin", "local_shell", "container.exec"]),
         (ToolCategory.Search,    ["Grep", "Glob", "LS"]),
         (ToolCategory.WebSearch, ["WebSearch", "web_search"]),
         (ToolCategory.Fetch,     ["WebFetch"]),
@@ -33,6 +33,18 @@ public class ToolSummaryTests {
     [Arguments("")]
     public async Task Unknown_and_mcp_names_are_other(string name) {
         await Assert.That(ToolSummary.Categorize(name, """{"x":1}""")).IsEqualTo(ToolCategory.Other);
+    }
+
+    /// Claude Code's shell on Windows is `PowerShell`, so its row has to read as a command with
+    /// the command as its detail — an unlisted name leaves it "Called a tool".
+    [Test]
+    public async Task PowerShell_reads_as_a_command_row_carrying_its_command() {
+        const string input = """{"command":"git commit -m ship"}""";
+        var category = ToolSummary.Categorize("PowerShell", input);
+
+        await Assert.That(category).IsEqualTo(ToolCategory.Command);
+        await Assert.That(ToolSummary.RowLabel("PowerShell", category, input)).IsEqualTo("Ran command");
+        await Assert.That(ToolDetail.ForRow(input, category: category).Text).IsEqualTo("git commit -m ship");
     }
 
     [Test]
@@ -112,6 +124,7 @@ public class ToolSummaryTests {
     [Arguments("LS", ToolCategory.Search, """{"path":"src"}""", "Listed files")]
     [Arguments("Grep", ToolCategory.Search, """{"pattern":"foo"}""", "Searched files")]
     [Arguments("Bash", ToolCategory.Command, """{"command":"git status"}""", "Ran command")]
+    [Arguments("PowerShell", ToolCategory.Command, """{"command":"git status"}""", "Ran command")]
     [Arguments("exec_command", ToolCategory.Command, """{"cmd":"git status"}""", "Ran command")]
     [Arguments("shell", ToolCategory.Command, """{"command":["bash","-lc","git status"]}""", "Ran command")]
     [Arguments("BashOutput", ToolCategory.Command, """{"bash_id":"b1"}""", "Read shell output")]

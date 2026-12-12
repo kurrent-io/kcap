@@ -15,6 +15,7 @@ public static class ToolSummary {
         ["Edit"] = ToolCategory.Edit, ["MultiEdit"] = ToolCategory.Edit, ["Write"] = ToolCategory.Edit, ["NotebookEdit"] = ToolCategory.Edit,
         ["apply_patch"] = ToolCategory.Edit, ["write_file"] = ToolCategory.Edit,
         ["Bash"] = ToolCategory.Command, ["BashOutput"] = ToolCategory.Command, ["KillShell"] = ToolCategory.Command, ["shell"] = ToolCategory.Command,
+        ["PowerShell"] = ToolCategory.Command,
         ["shell_command"] = ToolCategory.Command, ["exec"] = ToolCategory.Command, ["exec_command"] = ToolCategory.Command,
         ["write_stdin"] = ToolCategory.Command, ["local_shell"] = ToolCategory.Command, ["container.exec"] = ToolCategory.Command,
         ["Grep"] = ToolCategory.Search, ["Glob"] = ToolCategory.Search, ["LS"] = ToolCategory.Search,

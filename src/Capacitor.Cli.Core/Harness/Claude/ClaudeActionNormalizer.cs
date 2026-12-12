@@ -22,7 +22,7 @@ public static class ClaudeActionNormalizer {
 
     static CanonicalAction NormalizeCore(string? toolName, JsonElement? toolInput, string? cwd) {
         switch (toolName) {
-            case "Bash": {
+            case "Bash" or "PowerShell": {
                 if (toolInput?.Str("command") is not { Length: > 0 } command) break;
                 var analysis = ShellCommandAnalyzer.Analyze(command);
                 return new() {
