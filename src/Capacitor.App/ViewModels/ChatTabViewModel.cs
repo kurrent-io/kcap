@@ -734,6 +734,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     IReadOnlyList<TerminalMenuChoiceViewModel> _terminalMenuChoices = [];
     TerminalMenuChoiceViewModel? _terminalMenuClose;
     bool _terminalMenuChoiceTaken;
+    // The daemon's verdict that Claude's sign-in lapsed, and whether the sign-in card is the menu on screen.
+    bool _signedOut;
+    bool _signInShown;
 
     /// A vendor menu is on the terminal: a usage-limit question or a select dialog. Text sent now
     /// would be typed into it. Stays set while a pending card hides the card itself.
@@ -1770,6 +1773,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
         var switched = _openFeed is not null && info.FeedKey is { } key && key != _feedKey;
         if (switched) SwitchFeed(info.FeedKey!, _openFeed!);
+        // A lapsed sign-in stopped the agent before it read the message, so the message comes back
+        // to the composer for the user to send again once Claude is signed in.
+        var signedOut = info.SignInRequired == true;
+        if (signedOut && !_signedOut && string.IsNullOrWhiteSpace(ComposerText) && _history.Latest is { } lost)
+            ComposerText = lost;
+        _signedOut = signedOut;
         ApplyTerminalMenu(info.UsageLimit, info.TerminalDialog);
         RefreshActivityNote();
         if (!switched) RefreshQueue();
@@ -1820,13 +1829,18 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// copy stays out of the way while one is pending.
     void ApplyTerminalMenu(UsageLimitNoticeDto? limit, TerminalDialogDto? dialog) {
         var question = UsageLimitNoticeDto.IsQuestion(limit);
+        // Claude's own sign-in picker is answered by the daemon, so the card stands in for the dialog it raises.
+        var signIn = _signedOut && !question;
         TrackCoveredDialog(dialog);
-        var shown = !question && dialog is not null && !HasPendingCards && _coveredDialog is null;
-        if (Equals(_usageLimit, limit) && Equals(_terminalDialog, dialog) && _terminalDialogShown == shown) return;
+        var shown = !question && !signIn && dialog is not null && !HasPendingCards && _coveredDialog is null;
+        if (Equals(_usageLimit, limit) && Equals(_terminalDialog, dialog) && _terminalDialogShown == shown && _signInShown == signIn) return;
+        var wasSignIn = _signInShown;
+        _signInShown = signIn;
         // Cursor redraws and pending cards hiding the dialog do not make a new menu. Keep an
         // answered menu closed until the underlying menu changes or leaves the screen.
         var sameMenu = question
             ? Equals(_usageLimit, limit)
+            : signIn ? wasSignIn
             : dialog is not null && _terminalDialog is { } previous && SameDialog(previous, dialog);
         if (dialog is not null && _terminalDialog is null) RetireCommandThatOpened();
         _usageLimit = limit;
@@ -1846,6 +1860,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             TerminalMenuHint = "Choose how to handle the usage limit. The chat continues once you do.";
             choices = limit.Options.Where(o => o.Index is >= 1 and <= 9)
                 .Select(o => (o.Label, new[] { (byte)('0' + o.Index) })).ToList();
+        } else if (signIn) {
+            TerminalMenuTitle = "Sign in to Claude";
+            TerminalMenuSummary = "Claude's sign-in has lapsed, so the agent stopped before it read your message. The message is back in the composer.";
+            TerminalMenuHint = _input.CanSendKeys
+                ? "Claude opens the subscription sign-in in your browser and carries on here once it succeeds."
+                : "Type /login in the agent's terminal to sign in. Then send the message again.";
+            if (_input.CanSendKeys) choices = [("Sign in to Claude", SignInKeys)];
         } else if (shown && !_input.CanSendKeys) {
             // This channel cannot type into the dialog, so the card sends the viewer to the terminal.
             TerminalMenuTitle = "Waiting for you in Terminal";
@@ -1864,8 +1885,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 close = TerminalMenuChoice("Close", [0x1b]);
             }
         }
-        HasTerminalMenu = question || dialog is not null;
-        ShowsTerminalMenu = question || shown;
+        HasTerminalMenu = question || dialog is not null || signIn;
+        ShowsTerminalMenu = question || shown || signIn;
         TerminalMenuChoices = choices.Select(choice => TerminalMenuChoice(choice.Label, choice.Keys)).ToList();
         TerminalMenuClose = close;
     }
@@ -1874,6 +1895,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         new(label, keys, ReactiveCommand.CreateFromTask(
             () => ChooseTerminalMenuAsync(keys),
             this.WhenAnyValue(x => x.TerminalMenuChoicesOpen)));
+
+    /// The text the sign-in card types into the agent's terminal: the command, then Enter.
+    static readonly byte[] SignInKeys = "/login\r"u8.ToArray();
 
     static bool SameDialog(TerminalDialogDto a, TerminalDialogDto b) =>
         a.Heading == b.Heading && a.Options.SequenceEqual(b.Options);
