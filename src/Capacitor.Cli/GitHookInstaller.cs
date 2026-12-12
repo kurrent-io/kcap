@@ -132,18 +132,25 @@ sealed partial class GitHookInstaller(UserHome home, Func<string?>? resolveBinar
         var files = GlobalFiles().ToList();
         if (files.Any(file => Git(file, "--list") is null)) return null;
 
-        var included = files.Select(Includes).ToList();
-        var older    = files.Select(HasOlderEntry).ToList();
-        if (included.Contains(null) || older.Contains(null)) return null;
+        if (Known(files.Select(Includes))       is not { } included
+         || Known(files.Select(HasOlderEntry)) is not { } older) return null;
 
-        var commands = files.Select((file, i) => older[i] == true ? false : HasCommand(file)).ToList();
-        var events   = files.Select(HasEvent).ToList();
-        if (commands.Contains(null) || events.Contains(null)) return null;
+        if (Known(files.Select((file, i) => older[i] ? false : HasCommand(file))) is not { } commands
+         || Known(files.Select(HasEvent)) is not { } events) return null;
 
-        return (files, Known(included), Known(older), Known(commands), Known(events));
+        return (files, included, older, commands, events);
     }
 
-    static bool[] Known(IEnumerable<bool?> readings) => [.. readings.Select(reading => reading.Value)];
+    // A reading git could not take says nothing either way, so one unknown fails them all.
+    static bool[]? Known(IEnumerable<bool?> readings) {
+        var known = new List<bool>();
+        foreach (var reading in readings) {
+            if (reading is not { } value) return null;
+            known.Add(value);
+        }
+
+        return [.. known];
+    }
 
     // The native binary rather than the npm launcher on PATH, which adds half a second to every commit
     // on the machine.
