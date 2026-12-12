@@ -167,10 +167,13 @@ if (isHook && args.Contains("--claude")) {
     HookTiming.DescribeFrom(claudeHookBody);
     HookTiming.Mark("stdin");
 
+    // Which shell Claude runs our commands in decides both the env-file form and the title prompt.
+    var posixShell = ClaudeStatusLineCommand.PosixShell(Environment.GetEnvironmentVariable);
+
     if (args.Contains(ClaudeTitlePrompt.Flag)) {
         var titleOutput = new StringWriter();
         var titled = ClaudeTitlePrompt.Handle(claudeHookBody, config, WatcherPaths.FromEnvironment(config),
-            ClaudeStatusLineCommand.PosixShell(Environment.GetEnvironmentVariable), titleOutput, Console.Error);
+            posixShell, titleOutput, Console.Error);
         HookTiming.Mark("title-prompt");
 
         claudeSideOutputs.Add(titleOutput.ToString());
@@ -187,7 +190,7 @@ if (isHook && args.Contains("--claude")) {
 
     if ((args.Contains(ClaudeTitlePrompt.Flag) || args.Contains(ClaudePassNotices.Flag)) && claudeSideFlags.Count == 0) return claudeSideExit;
 
-    ClaudeSessionEnv.Persist(claudeHookBody, Environment.GetEnvironmentVariable(ClaudeSessionEnv.EnvFileVar), Console.Error);
+    ClaudeSessionEnv.Persist(claudeHookBody, Environment.GetEnvironmentVariable(ClaudeSessionEnv.EnvFileVar), posixShell, Console.Error);
 
     if (ClaudeSessionEndHandoff.ShouldHandOff(args, claudeHookBody) && SessionEndFence.ShouldHold(HostedAgent.FromEnvironment(), ClaudeSessionEndHandoff.SessionIdOf(claudeHookBody)))
         return 0;
@@ -986,7 +989,7 @@ switch (command) {
         var stSessionId = ArgParsing.ResolveSessionIdFromEnv();
 
         if (stSessionId is null) {
-            Console.Error.WriteLine("No session ID found in KCAP_SESSION_ID or CODEX_THREAD_ID.");
+            Console.Error.WriteLine("No session ID found in CLAUDE_CODE_SESSION_ID, KCAP_SESSION_ID or CODEX_THREAD_ID.");
             Console.Error.WriteLine("Run set-title inside an active Claude Code / Codex CLI 0.81+ session.");
 
             return 1;

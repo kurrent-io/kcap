@@ -154,5 +154,6 @@ Status line (internal — installed into each Claude account by kcap accounts wi
 Environment:
   KCAP_URL              Server URL (overrides config file)
   KCAP_SESSION_ID       Session ID set by the Claude Code SessionStart hook
+  CLAUDE_CODE_SESSION_ID     Session ID Claude Code sets in every child process
   CODEX_THREAD_ID            Session ID exported by Codex CLI 0.81+
   KCAP_DAEMON_NAME      Daemon name (overrides profile; superseded by --name)

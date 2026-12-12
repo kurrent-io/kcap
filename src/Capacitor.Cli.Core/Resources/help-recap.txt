@@ -25,5 +25,6 @@ Options:
                           looks live. Only after confirming it is not
 
 Arguments:
-  sessionId               Session ID (defaults to KCAP_SESSION_ID
-                          on Claude or CODEX_THREAD_ID on Codex 0.81+)
+  sessionId               Session ID (defaults to KCAP_SESSION_ID or
+                          CLAUDE_CODE_SESSION_ID on Claude, or
+                          CODEX_THREAD_ID on Codex 0.81+)

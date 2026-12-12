@@ -51,8 +51,8 @@ Notes:
     one-shot trace at four characters per token, never above the server's
     own limit.
   - If the session ID is omitted, the currently-recorded session is used —
-    resolved from KCAP_SESSION_ID (Claude) or CODEX_THREAD_ID
-    (Codex 0.81+).
+    resolved from KCAP_SESSION_ID or CLAUDE_CODE_SESSION_ID (Claude) or
+    CODEX_THREAD_ID (Codex 0.81+).
 
 Examples:
   kcap eval --questions safety                # 4 safety judges only

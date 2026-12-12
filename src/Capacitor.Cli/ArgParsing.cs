@@ -5,7 +5,7 @@ namespace Capacitor.Cli;
 static class ArgParsing {
     /// <summary>
     /// Resolves a positional sessionId from a command's argument list, falling
-    /// back to <c>KCAP_SESSION_ID</c> and then <c>CODEX_THREAD_ID</c>.
+    /// back to the session id the environment names.
     /// Value-bearing flags (e.g. <c>--model sonnet</c>) must be declared via
     /// <paramref name="valueFlags"/> so their values aren't mistaken for the
     /// sessionId.
@@ -38,8 +38,8 @@ static class ArgParsing {
     }
 
     /// <summary>
-    /// Resolves a sessionId purely from environment variables. Prefers
-    /// <c>KCAP_SESSION_ID</c> and falls back to <c>CODEX_THREAD_ID</c>.
+    /// Resolves a sessionId purely from environment variables: <c>KCAP_SESSION_ID</c>, then
+    /// <c>CODEX_THREAD_ID</c>, then Claude Code's own <c>CLAUDE_CODE_SESSION_ID</c>.
     /// The value is canonicalized as the server files sessions
     /// (<see cref="SessionIds.Canonical"/>): a GUID collapses to its 32-hex form and an opaque
     /// vendor id keeps its dashes, so an ambient id resolves exactly as an explicit one does.
@@ -57,7 +57,12 @@ static class ArgParsing {
         if (!string.IsNullOrWhiteSpace(kcapId))
             return SessionIds.Canonical(kcapId);
 
-        return SessionIds.Canonical(getEnv("CODEX_THREAD_ID"));
+        var codexId = getEnv("CODEX_THREAD_ID");
+        if (!string.IsNullOrWhiteSpace(codexId))
+            return SessionIds.Canonical(codexId);
+
+        // Last: Claude sets this in every child, so a Codex session started inside one inherits it.
+        return SessionIds.Canonical(getEnv(HarnessRequesterContext.ClaudeSessionIdVar));
     }
 
     /// <summary>

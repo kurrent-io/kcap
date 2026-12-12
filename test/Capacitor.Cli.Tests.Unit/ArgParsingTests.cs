@@ -69,22 +69,24 @@ public class ArgParsingTests {
         await Assert.That(id).IsEqualTo("sess-abc");
     }
 
-    // These tests mutate KCAP_SESSION_ID / CODEX_THREAD_ID and must not run
-    // in parallel with each other (TUnit parallelizes by default).
+    // These tests mutate the ambient session env vars and must not run in
+    // parallel with each other (TUnit parallelizes by default).
     //
-    // Every SessionEnvVarMutation test saves AND restores BOTH env vars,
-    // even when the test body only manipulates one of them. The test runner
-    // can be invoked from inside an active Codex session — where
-    // CODEX_THREAD_ID is set process-wide — and any test that reads the env
-    // would otherwise observe that leaked value as a fallback session id and
-    // fail nondeterministically depending on where it was run.
+    // Every SessionEnvVarMutation test saves AND restores every one of them,
+    // even when the test body only manipulates one. The test runner can be
+    // invoked from inside an active agent session — Codex sets CODEX_THREAD_ID
+    // and Claude Code CLAUDE_CODE_SESSION_ID process-wide — and any test that
+    // reads the env would otherwise observe that leaked value as a fallback
+    // session id and fail nondeterministically depending on where it was run.
     [Test]
     [NotInParallel(nameof(SessionEnvVarMutation))]
     public async Task ResolveSessionId_returns_env_fallback_when_only_flags_present() {
         var savedKap = Environment.GetEnvironmentVariable(CapacitorSessionIdEnvVar);
         var savedCdx = Environment.GetEnvironmentVariable(CodexThreadIdEnvVar);
+        var savedCld = Environment.GetEnvironmentVariable(ClaudeSessionIdEnvVar);
         Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, null);
         Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      null);
+        Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     null);
 
         try {
             var id = ArgParsing.ResolveSessionId(
@@ -96,6 +98,7 @@ public class ArgParsingTests {
         } finally {
             Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, savedKap);
             Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      savedCdx);
+            Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     savedCld);
         }
     }
 
@@ -104,8 +107,10 @@ public class ArgParsingTests {
     public async Task ResolveSessionId_honors_env_when_no_positional() {
         var savedKap = Environment.GetEnvironmentVariable(CapacitorSessionIdEnvVar);
         var savedCdx = Environment.GetEnvironmentVariable(CodexThreadIdEnvVar);
+        var savedCld = Environment.GetEnvironmentVariable(ClaudeSessionIdEnvVar);
         Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, "envsess");
         Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      null);
+        Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     null);
 
         try {
             var id = ArgParsing.ResolveSessionId(
@@ -117,11 +122,13 @@ public class ArgParsingTests {
         } finally {
             Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, savedKap);
             Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      savedCdx);
+            Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     savedCld);
         }
     }
 
     const string CapacitorSessionIdEnvVar = "KCAP_SESSION_ID";
     const string CodexThreadIdEnvVar      = "CODEX_THREAD_ID";
+    const string ClaudeSessionIdEnvVar    = "CLAUDE_CODE_SESSION_ID";
     const string SessionEnvVarMutation    = nameof(SessionEnvVarMutation);
 
     [Test]
@@ -141,8 +148,10 @@ public class ArgParsingTests {
     public async Task ResolveSessionIdFromEnv_returns_null_when_neither_env_set() {
         var savedKap = Environment.GetEnvironmentVariable(CapacitorSessionIdEnvVar);
         var savedCdx = Environment.GetEnvironmentVariable(CodexThreadIdEnvVar);
+        var savedCld = Environment.GetEnvironmentVariable(ClaudeSessionIdEnvVar);
         Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, null);
         Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      null);
+        Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     null);
 
         try {
             var id = ArgParsing.ResolveSessionIdFromEnv();
@@ -151,6 +160,7 @@ public class ArgParsingTests {
         } finally {
             Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, savedKap);
             Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      savedCdx);
+            Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     savedCld);
         }
     }
 
@@ -159,8 +169,10 @@ public class ArgParsingTests {
     public async Task ResolveSessionIdFromEnv_keeps_an_opaque_kcap_env_id_unchanged() {
         var savedKap = Environment.GetEnvironmentVariable(CapacitorSessionIdEnvVar);
         var savedCdx = Environment.GetEnvironmentVariable(CodexThreadIdEnvVar);
+        var savedCld = Environment.GetEnvironmentVariable(ClaudeSessionIdEnvVar);
         Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, "abc-def-123");
         Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      null);
+        Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     null);
 
         try {
             var id = ArgParsing.ResolveSessionIdFromEnv();
@@ -169,6 +181,7 @@ public class ArgParsingTests {
         } finally {
             Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, savedKap);
             Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      savedCdx);
+            Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     savedCld);
         }
     }
 
@@ -177,8 +190,10 @@ public class ArgParsingTests {
     public async Task ResolveSessionIdFromEnv_keeps_an_opaque_codex_env_id_when_kcap_unset() {
         var savedKap = Environment.GetEnvironmentVariable(CapacitorSessionIdEnvVar);
         var savedCdx = Environment.GetEnvironmentVariable(CodexThreadIdEnvVar);
+        var savedCld = Environment.GetEnvironmentVariable(ClaudeSessionIdEnvVar);
         Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, null);
         Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      "thread-uuid-1");
+        Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     null);
 
         try {
             var id = ArgParsing.ResolveSessionIdFromEnv();
@@ -187,6 +202,7 @@ public class ArgParsingTests {
         } finally {
             Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, savedKap);
             Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      savedCdx);
+            Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     savedCld);
         }
     }
 
@@ -195,8 +211,10 @@ public class ArgParsingTests {
     public async Task ResolveSessionIdFromEnv_prefers_kcap_over_codex() {
         var savedKap = Environment.GetEnvironmentVariable(CapacitorSessionIdEnvVar);
         var savedCdx = Environment.GetEnvironmentVariable(CodexThreadIdEnvVar);
+        var savedCld = Environment.GetEnvironmentVariable(ClaudeSessionIdEnvVar);
         Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, "kap-1");
         Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      "cdx-2");
+        Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     null);
 
         try {
             var id = ArgParsing.ResolveSessionIdFromEnv();
@@ -205,6 +223,7 @@ public class ArgParsingTests {
         } finally {
             Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, savedKap);
             Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      savedCdx);
+            Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     savedCld);
         }
     }
 
@@ -213,8 +232,10 @@ public class ArgParsingTests {
     public async Task ResolveSessionIdFromEnv_treats_whitespace_kcap_as_unset_and_falls_back_to_codex() {
         var savedKap = Environment.GetEnvironmentVariable(CapacitorSessionIdEnvVar);
         var savedCdx = Environment.GetEnvironmentVariable(CodexThreadIdEnvVar);
+        var savedCld = Environment.GetEnvironmentVariable(ClaudeSessionIdEnvVar);
         Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, "   ");
         Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      "cdx-3");
+        Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     null);
 
         try {
             var id = ArgParsing.ResolveSessionIdFromEnv();
@@ -223,6 +244,7 @@ public class ArgParsingTests {
         } finally {
             Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, savedKap);
             Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      savedCdx);
+            Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     savedCld);
         }
     }
 
@@ -231,8 +253,10 @@ public class ArgParsingTests {
     public async Task ResolveSessionId_falls_back_to_codex_env_when_no_args_and_no_kcap_env() {
         var savedKap = Environment.GetEnvironmentVariable(CapacitorSessionIdEnvVar);
         var savedCdx = Environment.GetEnvironmentVariable(CodexThreadIdEnvVar);
+        var savedCld = Environment.GetEnvironmentVariable(ClaudeSessionIdEnvVar);
         Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, null);
         Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      "cdx-only");
+        Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     null);
 
         try {
             var id = ArgParsing.ResolveSessionId(
@@ -244,6 +268,7 @@ public class ArgParsingTests {
         } finally {
             Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, savedKap);
             Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      savedCdx);
+            Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     savedCld);
         }
     }
 
@@ -256,6 +281,31 @@ public class ArgParsingTests {
     [Arguments("1234abcd-56ef-78ab-90cd-1234567890ab", "1234abcd56ef78ab90cd1234567890ab")]
     public async Task ResolveSessionIdFromEnv_canonicalizes_like_the_server(string exported, string expected) {
         var id = ArgParsing.ResolveSessionIdFromEnv(key => key == "KCAP_SESSION_ID" ? exported : null);
+
+        await Assert.That(id).IsEqualTo(expected);
+    }
+
+    /// Claude sets its own id in every child, which is the only one that reaches its `PowerShell`
+    /// shell on Windows — the env file it sources is a POSIX one.
+    [Test]
+    [Arguments("1234abcd-56ef-78ab-90cd-1234567890ab", "1234abcd56ef78ab90cd1234567890ab")]
+    [Arguments("sess-1", "sess-1")]
+    public async Task ResolveSessionIdFromEnv_falls_back_to_claudes_own_id(string exported, string expected) {
+        var id = ArgParsing.ResolveSessionIdFromEnv(key => key == ClaudeSessionIdEnvVar ? exported : null);
+
+        await Assert.That(id).IsEqualTo(expected);
+    }
+
+    /// Ours first: a Codex session started inside Claude Code inherits Claude's variable unchanged,
+    /// so it is the weakest claim of the three.
+    [Test]
+    [Arguments("KCAP_SESSION_ID", "kap-1")]
+    [Arguments("CODEX_THREAD_ID", "cdx-2")]
+    public async Task ResolveSessionIdFromEnv_prefers_our_claims_over_claudes_own_id(string winner, string expected) {
+        var env = new Dictionary<string, string>(StringComparer.Ordinal) {
+            [ClaudeSessionIdEnvVar] = "claude-3", [winner] = expected,
+        };
+        var id = ArgParsing.ResolveSessionIdFromEnv(key => env.GetValueOrDefault(key));
 
         await Assert.That(id).IsEqualTo(expected);
     }
@@ -297,8 +347,10 @@ public class ArgParsingTests {
     public async Task ResolveSessionId_canonicalizes_a_guid_kcap_env_fallback() {
         var savedKap = Environment.GetEnvironmentVariable(CapacitorSessionIdEnvVar);
         var savedCdx = Environment.GetEnvironmentVariable(CodexThreadIdEnvVar);
+        var savedCld = Environment.GetEnvironmentVariable(ClaudeSessionIdEnvVar);
         Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, "1234abcd-56ef-78ab-90cd-1234567890ab");
         Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      null);
+        Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     null);
 
         try {
             var id = ArgParsing.ResolveSessionId(
@@ -310,6 +362,7 @@ public class ArgParsingTests {
         } finally {
             Environment.SetEnvironmentVariable(CapacitorSessionIdEnvVar, savedKap);
             Environment.SetEnvironmentVariable(CodexThreadIdEnvVar,      savedCdx);
+            Environment.SetEnvironmentVariable(ClaudeSessionIdEnvVar,     savedCld);
         }
     }
 }
