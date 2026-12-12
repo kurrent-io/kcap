@@ -1,5 +1,7 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
+using Capacitor.Cli.Daemon.Harness.Claude;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
@@ -174,6 +176,28 @@ public class InputDeliveryCoreTests {
         await Assert.That(server.InputRejections).Contains((dispatch, agent.Id, AgentOrchestrator.SendInputDropReason.TextEmpty));
         await Assert.That(rt.Inputs).IsEmpty();
         await Assert.That(rt.WaitForWriteInputs).IsEmpty();
+    }
+
+    /// <summary>The refusal goes back as its sentence, the one drop besides an attachment refusal the sender can act on</summary>
+    [Test]
+    public async Task A_terminal_only_command_is_refused_with_its_sentence_and_a_pasted_one_lands() {
+        var server = new CaptureServerConnection();
+        await using var orch = Build(server);
+        var rt    = new FakeHostedAgentRuntime("claude", emitsTerminalOutput: true);
+        var agent = AgentOrchestratorHarness.SeedAcpAgent(orch, "claude-commands", rt);
+        var commands = new ClaudeComposerCommands(_ => Task.FromResult<IReadOnlyList<ClaudeCommand>>([
+            new(new HostedAgentCommand("model", null, null), [], BuiltIn: true),
+            new(new HostedAgentCommand("compact", null, null), [], BuiltIn: true),
+        ]), TimeProvider.System);
+        await commands.Refresh(CancellationToken.None);
+        agent.TerminalOnlyCommands = commands;
+        var refused = Guid.NewGuid();
+
+        await orch.HandleSendInputForTest(new SendInputCommand(agent.Id, "/model opus", null, refused));
+        await orch.HandleSendInputForTest(new SendInputCommand(agent.Id, "/compact", null, Guid.NewGuid()));
+
+        await Assert.That(server.InputRejections).Contains((refused, agent.Id, ITerminalOnlyCommands.Refusal));
+        await Assert.That(rt.UserInputs).IsEquivalentTo(new[] { "/compact" });
     }
 
     [Test]

@@ -1,0 +1,138 @@
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Claude;
+using Capacitor.Cli.Daemon.Harness.Claude;
+using Microsoft.Extensions.Time.Testing;
+
+namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Claude;
+
+public class ClaudeComposerCommandsTests {
+    static ClaudeCommand Command(string name, bool builtIn, params string[] aliases) =>
+        new(new HostedAgentCommand(name, null, null), aliases, builtIn);
+
+    /// <summary>What a Claude that marks its built-ins lists, cut down to the cases the rule tells apart.</summary>
+    static readonly IReadOnlyList<ClaudeCommand> Listed = [
+        Command("compact", builtIn: true),
+        Command("context", builtIn: true),
+        Command("model", builtIn: true),
+        Command("config", builtIn: true, "settings"),
+        Command("clear", builtIn: true, "reset", "new"),
+        Command("kcap:recap", builtIn: false),
+        Command("deploy-notes", builtIn: false),
+    ];
+
+    static readonly IReadOnlyList<ClaudeCommand> Empty = [];
+
+    /// <summary>Answers each listing with the next list given, and the last one from then on.</summary>
+    sealed class Lists(params IReadOnlyList<ClaudeCommand>[] answers) {
+        public int Calls { get; private set; }
+
+        public Task<IReadOnlyList<ClaudeCommand>> Next(CancellationToken _) =>
+            Task.FromResult(answers[Math.Min(Calls++, answers.Length - 1)]);
+    }
+
+    static async Task<ClaudeComposerCommands> Listing(Lists lists, TimeProvider? time = null) {
+        var commands = new ClaudeComposerCommands(lists.Next, time ?? TimeProvider.System);
+        await commands.Refresh(CancellationToken.None);
+
+        return commands;
+    }
+
+    [Test]
+    [Arguments("/kcap:recap 4f2a")]
+    [Arguments("/deploy-notes")]
+    [Arguments("/compact")]
+    [Arguments("/compact keep the plan")]
+    [Arguments("/context")]
+    [Arguments("  /context")]
+    public async Task A_skill_and_the_built_ins_seen_to_write_their_row_are_pasted(string text) {
+        var commands = await Listing(new Lists(Listed));
+
+        await Assert.That(await commands.IsTerminalOnlyAsync(text, CancellationToken.None)).IsFalse();
+    }
+
+    [Test]
+    [Arguments("/model")]
+    [Arguments("/model opus")]
+    [Arguments("/model\nopus please")]
+    [Arguments("/config")]
+    [Arguments("/settings")]
+    [Arguments("/clear")]
+    [Arguments("/new")]
+    public async Task Any_other_built_in_is_terminal_only_by_its_name_or_an_alias(string text) {
+        var commands = await Listing(new Lists(Listed));
+
+        await Assert.That(await commands.IsTerminalOnlyAsync(text, CancellationToken.None)).IsTrue();
+    }
+
+    /// <summary>The quit commands stay with the terminal: the process ends, and its input log with it.</summary>
+    [Test]
+    [Arguments("look at /model later")]
+    [Arguments("/Users/me/notes.md is out of date")]
+    [Arguments("/")]
+    [Arguments("/ model")]
+    [Arguments("/exit")]
+    [Arguments("/quit")]
+    public async Task Text_that_is_not_a_command_to_judge_is_pasted_without_listing(string text) {
+        var lists    = new Lists(Listed);
+        var commands = await Listing(lists);
+
+        await Assert.That(await commands.IsTerminalOnlyAsync(text, CancellationToken.None)).IsFalse();
+        await Assert.That(lists.Calls).IsEqualTo(1);
+    }
+
+    /// <summary>A headless Claude leaves out the built-ins that only make sense with a screen, /status among them.</summary>
+    [Test]
+    public async Task An_unlisted_name_is_listed_once_more_then_refused_without_listing_again() {
+        var lists    = new Lists(Listed);
+        var commands = await Listing(lists);
+
+        await Assert.That(await commands.IsTerminalOnlyAsync("/status", CancellationToken.None)).IsTrue();
+        await Assert.That(lists.Calls).IsEqualTo(2);
+
+        await Assert.That(await commands.IsTerminalOnlyAsync("/status", CancellationToken.None)).IsTrue();
+        await Assert.That(lists.Calls).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task A_skill_added_since_the_last_listing_is_pasted() {
+        IReadOnlyList<ClaudeCommand> added = [.. Listed, Command("release-notes", builtIn: false)];
+        var lists = new Lists(Listed, added);
+        var commands = await Listing(lists);
+
+        await Assert.That(await commands.IsTerminalOnlyAsync("/release-notes", CancellationToken.None)).IsFalse();
+    }
+
+    [Test]
+    public async Task A_Claude_that_marks_no_built_in_has_every_command_pasted() {
+        IReadOnlyList<ClaudeCommand> plain = [.. Listed.Select(c => c with { BuiltIn = false })];
+        var unmarked = await Listing(new Lists(plain));
+        var none     = await Listing(new Lists(Empty));
+
+        await Assert.That(await unmarked.IsTerminalOnlyAsync("/model opus", CancellationToken.None)).IsFalse();
+        await Assert.That(await none.IsTerminalOnlyAsync("/model opus", CancellationToken.None)).IsFalse();
+    }
+
+    [Test]
+    public async Task A_listing_that_comes_back_empty_keeps_the_one_before() {
+        var lists    = new Lists(Listed, Empty);
+        var commands = await Listing(lists);
+        await commands.Refresh(CancellationToken.None);
+
+        await Assert.That(lists.Calls).IsEqualTo(2);
+        await Assert.That(await commands.IsTerminalOnlyAsync("/model", CancellationToken.None)).IsTrue();
+    }
+
+    [Test]
+    public async Task A_listing_that_does_not_arrive_in_time_refuses() {
+        var time     = new FakeTimeProvider();
+        var never    = new TaskCompletionSource<IReadOnlyList<ClaudeCommand>>();
+        var commands = new ClaudeComposerCommands(_ => never.Task, time);
+        _ = commands.Refresh(CancellationToken.None);
+
+        var judged = commands.IsTerminalOnlyAsync("/kcap:recap", CancellationToken.None);
+        await Assert.That(judged.IsCompleted).IsFalse();
+        time.Advance(ClaudeComposerCommands.ListWait);
+
+        await Assert.That(await judged).IsTrue();
+    }
+}

@@ -236,6 +236,9 @@ internal record AgentInstance(
     /// forgotten. Null until a producer reports any.</summary>
     public IReadOnlyList<HostedAgentCommand>? Commands { get; set; }
 
+    /// <summary>Null for a harness whose composer may send any slash command.</summary>
+    public ITerminalOnlyCommands? TerminalOnlyCommands { get; set; }
+
     /// <summary>Codex turn diagnostic: monotonic per-agent round generation for the post-send
     /// rollout-growth probe. Bumped (under the send gate, BEFORE each round's input is delivered) so
     /// a later round instantly invalidates any earlier round's probe — a probe emits a verdict only
@@ -3619,7 +3622,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             if (!agent.IsServerSilent) runtime.OnCommandsAvailable = commands => ReportCommands(agentId, commands);
 
             if (!agent.IsServerSilent && string.Equals(cmd.Vendor, "claude", StringComparison.OrdinalIgnoreCase) && cmd.Kind == LaunchKind.Default)
-                _ = ProbeClaudeCommandsAsync(agentId, worktree.Path, agent.Account);
+                ListClaudeCommands(agent, worktree.Path);
 
             // A runtime with no terminal output (ACP/cursor) has no output-chunk signal to flip
             // Starting→Running on — ReadAgentOutputAsync's read loop never yields a byte for such
@@ -3989,14 +3992,18 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
     }
 
-    async Task ProbeClaudeCommandsAsync(string agentId, string worktreePath, ResolvedAccount? account) {
-        try {
-            var commands = await ClaudeCommandProbe.ProbeAsync(
-                _harnesses, worktreePath, account, _config.Home, _time, TimeSpan.FromSeconds(30), LogClaudeCommandProbe, _shutdownCts.Token);
+    void ListClaudeCommands(AgentInstance agent, string worktreePath) {
+        var commands = new ClaudeComposerCommands(ListAsync, _time);
+        agent.TerminalOnlyCommands = commands;
+        _ = commands.Refresh(_shutdownCts.Token);
 
-            if (commands.Count > 0) ReportCommands(agentId, commands);
-        } catch (Exception ex) {
-            LogReportCommandsFailed(ex, agentId);
+        async Task<IReadOnlyList<ClaudeCommand>> ListAsync(CancellationToken ct) {
+            var listed = await ClaudeCommandProbe.ListAsync(
+                _harnesses, worktreePath, agent.Account, _config.Home, _time, TimeSpan.FromSeconds(30), LogClaudeCommandProbe, ct);
+
+            if (listed.Count > 0) ReportCommands(agent.Id, [.. listed.Select(c => c.Listed)]);
+
+            return listed;
         }
     }
 
@@ -5200,17 +5207,18 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         public const string CompactionUnsupported = "compaction_unsupported";
     }
 
-    /// An attachment refusal's wording is what the sender can act on. Every other drop stays the
-    /// stable token: wake-ups classify on that set.
+    /// An attachment refusal's or a terminal-only command's wording is what the sender can act on. Every other drop
+    /// stays the stable token: wake-ups classify on that set.
     static string ReportedDropReason(InputDeliveryOutcome outcome) =>
-        outcome.Reason == SendInputDropReason.DeliveryFailed && outcome.Error is { } error && IsAttachmentDrop(error)
+        outcome.Reason == SendInputDropReason.DeliveryFailed && outcome.Error is { } error && IsActionableDrop(error)
             ? error
             : outcome.Reason!;
 
-    static bool IsAttachmentDrop(string error) =>
+    static bool IsActionableDrop(string error) =>
         error is AttachmentRefusals.ReviewParticipant
             or AttachmentRefusals.NeedsOwnedWorktree
             or AttachmentRefusals.QuitTakesNone
+            or ITerminalOnlyCommands.Refusal
         || error.StartsWith("attachment ", StringComparison.Ordinal);
 
     /// <summary>Reports a drop to the server, when the dispatch carried an id to name. Never throws:
@@ -5354,6 +5362,12 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     internal async Task<InputDeliveryOutcome> DeliverInputAsync(
             AgentInstance agent, string text, string[]? attachmentIds, Guid? dispatchId = null, bool fromOwner = false, bool onlyIfWaiting = false) {
         if (string.IsNullOrWhiteSpace(text) && attachmentIds is not { Length: > 0 }) return InputDeliveryOutcome.Drop(SendInputDropReason.TextEmpty);
+
+        if (agent.TerminalOnlyCommands is { } terminalOnly && await terminalOnly.IsTerminalOnlyAsync(text, _shutdownCts.Token)) {
+            LogSendInputTerminalOnlyCommand(agent.Id, agent.Runtime.Vendor);
+
+            return InputDeliveryOutcome.Drop(SendInputDropReason.DeliveryFailed, ITerminalOnlyCommands.Refusal);
+        }
 
         // Refused before the section, so nothing is downloaded for a message that was never going to
         // be delivered. The ids are re-validated here whichever lane they arrived on: the local frame
@@ -7496,6 +7510,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "SendInput dropped: agent {AgentId} cannot take attachments ({Detail})")]
     partial void LogSendInputAttachmentsRefused(string agentId, string detail);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "SendInput dropped: agent {AgentId} ({Vendor}) takes that slash command from its terminal only")]
+    partial void LogSendInputTerminalOnlyCommand(string agentId, string vendor);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "SendInput dropped: agent {AgentId} not found on this daemon ({KnownAgents} agents registered)")]
     partial void LogSendInputUnknownAgent(string agentId, int knownAgents);
