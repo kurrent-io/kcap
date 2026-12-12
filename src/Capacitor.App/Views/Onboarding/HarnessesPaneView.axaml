@@ -150,7 +150,7 @@
                 <TextBlock x:Name="PathNoteText" Classes="onboardingNote" IsVisible="{Binding PathHazard}"
                            views:OnboardingSpans.Spans="{Binding PathNote}" />
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9" IsVisible="{Binding PathResolved}">
-                    <icons:AppIcon Kind="Check" Size="14" VerticalAlignment="Center" Foreground="{StaticResource OnboardingSuccessBrush}" />
+                    <icons:AppIcon Kind="Check" Size="14" VerticalAlignment="Center" Foreground="{StaticResource KcapSuccessBrush}" />
                     <TextBlock Grid.Column="1" x:Name="PathResolvedText" Classes="onboardingDetail" Foreground="{StaticResource OnboardingMutedBrush}"
                                views:OnboardingSpans.Spans="{Binding PathResolvedNote}" />
                 </Grid>

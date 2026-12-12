@@ -7,17 +7,11 @@
              xmlns:icons="clr-namespace:Capacitor.App.Views"
              x:Class="Capacitor.App.Views.Onboarding.InstallPaneView"
              x:DataType="vm:InstallStepViewModel">
-    <!-- The pane's surface is dark in every app theme, so the search card it hosts takes the pane's colours. -->
-    <UserControl.Resources>
-        <StaticResource x:Key="SearchChoiceInkBrush" ResourceKey="OnboardingTextBrush" />
-        <StaticResource x:Key="SearchChoiceDetailBrush" ResourceKey="OnboardingBodyBrush" />
-        <StaticResource x:Key="SearchChoiceErrorBrush" ResourceKey="OnboardingDangerTextBrush" />
-    </UserControl.Resources>
     <StackPanel Spacing="14">
         <Border Classes="onboardingWarning" IsVisible="{Binding RefusalVisible}">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
                 <icons:AppIcon Kind="TriangleAlert" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
-                               Foreground="{StaticResource OnboardingWarningBrush}" />
+                               Foreground="{StaticResource KcapWarningBrush}" />
                 <TextBlock Grid.Column="1" x:Name="RefusalText" Classes="onboardingBody" TextWrapping="Wrap"
                            Text="{Binding RefusalMessage}" />
             </Grid>
@@ -37,7 +31,7 @@
         <Border Classes="onboardingWarning" IsVisible="{Binding ClientProblemVisible}">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
                 <icons:AppIcon Kind="TriangleAlert" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
-                               Foreground="{StaticResource OnboardingWarningBrush}" />
+                               Foreground="{StaticResource KcapWarningBrush}" />
                 <StackPanel Grid.Column="1" Spacing="8">
                     <TextBlock x:Name="ClientProblemText" Classes="onboardingBody" TextWrapping="Wrap"
                                Text="{Binding ClientProblem}" />
@@ -90,7 +84,7 @@
                                                        AutomationProperties.Name="In progress"
                                                        icons:BusyIndicator.IsBusy="{Binding Row.State, Converter={x:Static views:RowStateIsConverter.Instance}, ConverterParameter=Running}" />
                                     </Panel>
-                                    <icons:AppIcon Kind="Check" Size="14" Foreground="{StaticResource OnboardingSuccessBrush}"
+                                    <icons:AppIcon Kind="Check" Size="14" Foreground="{StaticResource KcapSuccessBrush}"
                                                    AutomationProperties.Name="Done"
                                                    IsVisible="{Binding Row.State, Converter={x:Static views:RowStateIsConverter.Instance}, ConverterParameter=Done}" />
                                     <icons:AppIcon Kind="CircleMinus" Size="14" Foreground="{StaticResource OnboardingMutedBrush}"
@@ -142,7 +136,7 @@
         <Border Classes="onboardingWarning" IsVisible="{Binding FailureVisible}">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
                 <icons:AppIcon Kind="TriangleAlert" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
-                               Foreground="{StaticResource OnboardingDangerBrush}" />
+                               Foreground="{StaticResource KcapDangerBrush}" />
                 <StackPanel Grid.Column="1" Spacing="8">
                     <TextBlock Classes="onboardingLabel" FontSize="{StaticResource KcapFontSizeSmall}" Text="{x:Static vm:InstallStepViewModel.LockedText}"
                                IsVisible="{Binding LockedVisible}" />

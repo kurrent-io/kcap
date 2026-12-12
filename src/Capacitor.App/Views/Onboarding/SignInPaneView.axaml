@@ -19,7 +19,7 @@
                                Classes.failed="{Binding StatusIsError}">
                         <TextBlock.Styles>
                             <Style Selector="TextBlock.failed">
-                                <Setter Property="Foreground" Value="{StaticResource OnboardingDangerBrush}" />
+                                <Setter Property="Foreground" Value="{StaticResource KcapDangerBrush}" />
                             </Style>
                         </TextBlock.Styles>
                     </TextBlock>
@@ -61,7 +61,7 @@
                            IsVisible="{Binding ShowPrimaryAction}" />
 
                 <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding Satisfied}">
-                    <icons:AppIcon Kind="Check" Size="14" VerticalAlignment="Center" Foreground="{StaticResource OnboardingSuccessBrush}" />
+                    <icons:AppIcon Kind="Check" Size="14" VerticalAlignment="Center" Foreground="{StaticResource KcapSuccessBrush}" />
                     <StackPanel Spacing="2">
                         <TextBlock x:Name="StartSignedInText" Classes="onboardingLabel" Text="{Binding ConnectionStatus}" />
                         <TextBlock Classes="onboardingBody" Text="{Binding StatusDetail}"
@@ -79,7 +79,7 @@
                                    VerticalAlignment="Center" Classes.failed="{Binding StatusIsError}">
                             <TextBlock.Styles>
                                 <Style Selector="TextBlock.failed">
-                                    <Setter Property="Foreground" Value="{StaticResource OnboardingDangerBrush}" />
+                                    <Setter Property="Foreground" Value="{StaticResource KcapDangerBrush}" />
                                 </Style>
                             </TextBlock.Styles>
                         </TextBlock>
@@ -156,7 +156,7 @@
                     </ListBox.ItemTemplate>
                 </ListBox>
                 <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding Satisfied}">
-                    <icons:AppIcon Kind="Check" Size="14" VerticalAlignment="Center" Foreground="{StaticResource OnboardingSuccessBrush}" />
+                    <icons:AppIcon Kind="Check" Size="14" VerticalAlignment="Center" Foreground="{StaticResource KcapSuccessBrush}" />
                     <StackPanel Spacing="2">
                         <TextBlock x:Name="SignedInText" Classes="onboardingLabel" Text="{Binding ConnectionStatus}" />
                         <TextBlock Classes="onboardingBody" Text="{Binding StatusDetail}"

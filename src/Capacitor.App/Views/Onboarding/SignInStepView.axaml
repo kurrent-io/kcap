@@ -19,7 +19,7 @@
                     <TextBlock.Styles>
                         <!-- Only a failure is coloured: a cancelled sign-in is not an error. -->
                         <Style Selector="TextBlock.failed">
-                            <Setter Property="Foreground" Value="{StaticResource OnboardingDangerBrush}" />
+                            <Setter Property="Foreground" Value="{StaticResource KcapDangerBrush}" />
                         </Style>
                     </TextBlock.Styles>
                 </TextBlock>

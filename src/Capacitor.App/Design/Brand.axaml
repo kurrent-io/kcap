@@ -9,9 +9,6 @@
     <SolidColorBrush x:Key="OnboardingAccentWashBrush" Color="#1ADED9FF" />
     <SolidColorBrush x:Key="OnboardingAtmosphereBrush" Color="#FF4A80" />
     <SolidColorBrush x:Key="OnboardingMutedBrush" Color="#C3B5C7" />
-    <!-- Card body text: #C3B5C7 is Lc 63 on the card, and the checked option's wash lifts the surface under it,
-         so this is the tone that clears 75 for a 13px line on the card and on that wash. -->
-    <SolidColorBrush x:Key="OnboardingBodyBrush" Color="#DFD5E2" />
     <SolidColorBrush x:Key="OnboardingDimBrush" Color="#AD9AB2" />
     <SolidColorBrush x:Key="OnboardingNeutralBrush" Color="#C7BBCD" />
     <SolidColorBrush x:Key="OnboardingSurfaceBrush" Color="#2A1B2D" />
@@ -24,17 +21,6 @@
     <SolidColorBrush x:Key="OnboardingWarningBorderBrush" Color="#47FF7272" />
     <SolidColorBrush x:Key="OnboardingResolvedFillBrush" Color="#0D5BE0B3" />
     <SolidColorBrush x:Key="OnboardingResolvedBorderBrush" Color="#425BE0B3" />
-    <!-- The pane is dark in every app theme, so an outcome glyph here takes the dark surface's tone: the light
-         theme's success, warning and danger are dark colours, and they read dark-on-dark on this canvas. -->
-    <SolidColorBrush x:Key="OnboardingSuccessBrush" Color="#64D998" />
-    <SolidColorBrush x:Key="OnboardingWarningBrush" Color="#EBB64F" />
-    <SolidColorBrush x:Key="OnboardingDangerBrush" Color="#FFA8A0" />
-    <!-- The same tone a step lighter: #FFA8A0 is Lc 65 on the card, under what 13px text needs. -->
-    <SolidColorBrush x:Key="OnboardingDangerTextBrush" Color="#FFD2CD" />
-    <!-- The search card is drawn on a theme's card and on this pane, whose surface is dark in every app theme:
-         each host maps these to the colours of the surface it draws on. Aliases, so a theme change reaches them. -->
-    <StaticResource x:Key="SearchChoiceInkBrush" ResourceKey="KcapTextBrush" />
-    <StaticResource x:Key="SearchChoiceDetailBrush" ResourceKey="KcapMutedBrush" />
     <RadialGradientBrush x:Key="OnboardingBloomBrush" GradientOrigin="50%,50%" Center="50%,50%" RadiusX="50%" RadiusY="50%">
         <GradientStop Offset="0" Color="#8C631B3A" />
         <GradientStop Offset="0.4" Color="#38631B3A" />

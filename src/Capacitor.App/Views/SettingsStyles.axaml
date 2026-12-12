@@ -13,9 +13,7 @@
         </Setter>
         <Setter Property="Template">
             <ControlTemplate>
-                <!-- Wide enough for the longest page name, "Background intelligence": at 208 it lost its last
-                     letter to the pane edge. -->
-                <Grid ColumnDefinitions="224,*">
+                <Grid ColumnDefinitions="208,*">
                     <!-- The window's buttons sit over the top of the sidebar, so it starts below them. The
                          TabControl's Tag is the sidebar header: the profile the grouped pages edit. -->
                     <Border Name="PART_SidebarBorder" Background="{StaticResource KcapSidePaneBrush}"
@@ -62,10 +60,6 @@
                 </Grid>
             </ControlTemplate>
         </Setter>
-    </Style>
-    <!-- A page name that still cannot fit ends in an ellipsis rather than being cut at the pane edge. -->
-    <Style Selector="TabItem.settingsNav TextBlock">
-        <Setter Property="TextTrimming" Value="CharacterEllipsis" />
     </Style>
     <Style Selector="TabItem.settingsNav">
         <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />

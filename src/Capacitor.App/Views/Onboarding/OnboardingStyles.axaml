@@ -36,7 +36,7 @@
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
         <Setter Property="LineHeight" Value="21" />
         <Setter Property="TextWrapping" Value="Wrap" />
-        <Setter Property="Foreground" Value="{StaticResource OnboardingBodyBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource OnboardingMutedBrush}" />
     </Style>
     <!-- Section heads inside a card: "found on <machine>", "record", "how much history". -->
     <Style Selector="TextBlock.onboardingMicro">
@@ -59,10 +59,10 @@
         <Setter Property="Foreground" Value="{StaticResource OnboardingDimBrush}" />
     </Style>
     <Style Selector="TextBlock.onboardingDetail">
-        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
-        <Setter Property="LineHeight" Value="18" />
+        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
+        <Setter Property="LineHeight" Value="17" />
         <Setter Property="TextWrapping" Value="Wrap" />
-        <Setter Property="Foreground" Value="{StaticResource OnboardingBodyBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource OnboardingDimBrush}" />
     </Style>
     <Style Selector="TextBlock.onboardingMono">
         <Setter Property="FontFamily" Value="{StaticResource OnboardingMonoFont}" />
@@ -80,10 +80,10 @@
         <Setter Property="Foreground" Value="{StaticResource OnboardingDimBrush}" />
     </Style>
     <Style Selector="TextBlock.onboardingError">
-        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
+        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
         <Setter Property="LineHeight" Value="18" />
         <Setter Property="TextWrapping" Value="Wrap" />
-        <Setter Property="Foreground" Value="{StaticResource OnboardingDangerTextBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource KcapDangerBrush}" />
     </Style>
 
     <!-- Surfaces -->
