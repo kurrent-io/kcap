@@ -109,8 +109,9 @@ Subcommands for service (per-user; restarts the daemon if it crashes, starts it 
                           claude/codex resolve as they do in your shell. --verify
                           polls readiness (hello), version, and ownership (job
                           pid) before
-                          exiting 0, rolling back (uninstalling the unit, or
-                          putting back the one --replace displaced, stopped) and
+                          exiting 0, rolling back (uninstalling the unit; a
+                          Windows Scheduled Task also puts the unit --replace
+                          displaced back, stopped) and
                           exiting with a coded stderr token (e.g.
                           verify_hello_validation) if that never happens within
                           the poll budget. Without --max-agents the unit carries
@@ -118,7 +119,9 @@ Subcommands for service (per-user; restarts the daemon if it crashes, starts it 
                           limit is the one Settings shows.
                           --replace (requires --verify) takes over an existing
                           label/unit — clears a foreign/loaded label, stops a
-                          validated live owner, then installs.
+                          validated live owner, then installs. Where the unit
+                          can be restored, a --replace over one that cannot be
+                          read is refused before anything is written.
                           --retire ID (requires --replace --verify) also removes
                           the unit ID in the same transaction — the one a rename
                           leaves behind. Refused unless that unit is pinned to
@@ -224,7 +227,9 @@ Subcommands for service (per-user; restarts the daemon if it crashes, starts it 
                           reloaded daemon resumes them; --force reloads the
                           named daemon and prints refresh_outcome=<token> on
                           stderr; launchd only. On Windows it repoints a task
-                          whose daemon binary this install no longer ships.
+                          whose daemon binary this install no longer ships; a
+                          task whose daemon is busy waits, and the run exits 3
+                          so the next refresh repoints it.
 
 Subcommands for shim (the command-line tool — kcap on your terminal PATH):
   ensure [--json]         Probe a new terminal's PATH. If kcap already

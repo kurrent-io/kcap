@@ -180,7 +180,7 @@ public sealed class UpdateCommand(
 
         await Console.Out.WriteLineAsync("Refreshing hooks and skills…");
         var exe = layout.CurrentBin(OperatingSystem.IsWindows() ? "kcap.exe" : "kcap");
-        if (await RunRefresh(exe) != 0)
+        if (await RunRefresh(exe) is not (0 or RefreshCommand.DeferredExit))
             await Console.Error.WriteLineAsync("Some agent integrations were not refreshed. Run `kcap refresh` to retry.");
 
         await Console.Out.WriteLineAsync($"kcap updated to {target}.");

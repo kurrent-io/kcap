@@ -43,6 +43,11 @@ public sealed class RefreshCommand(IProcessRunner runner, Func<CodexHooksTrust>?
 
     static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(60);
 
+    /// <summary>The exit this command reports when the only step left undone is a daemon unit waiting for its
+    /// daemon to go idle, which is what the daemon's own refresh reports for a deferral. Not a failed run: the
+    /// caller that retries it is the next one.</summary>
+    public const int DeferredExit = 3;
+
     /// <summary>Longer than the daemon step's own 85s deadline, so its last reload can finish.</summary>
     static readonly TimeSpan DaemonStepTimeout = TimeSpan.FromSeconds(90);
 
@@ -69,6 +74,7 @@ public sealed class RefreshCommand(IProcessRunner runner, Func<CodexHooksTrust>?
         }
 
         var failed = new List<string>();
+        string? deferred = null;
 
         foreach (var step in Steps.Where(step => !appMigration || RunsInAppMigration(step))) {
             ProcessResult result;
@@ -83,6 +89,10 @@ public sealed class RefreshCommand(IProcessRunner runner, Func<CodexHooksTrust>?
 
             if (result.TimedOut)
                 failed.Add($"kcap {string.Join(' ', step)}: timed out after {TimeoutFor(step).TotalSeconds:0}s");
+            else if (result.ExitCode == DeferredExit && step[0] == "daemon")
+                deferred = result.Stderr.Trim() is { Length: > 0 } waiting
+                    ? waiting
+                    : $"kcap {string.Join(' ', step)}: a service unit is waiting for its busy daemon, and is retried the next time this runs.";
             else if (result.ExitCode != 0)
                 failed.Add($"kcap {string.Join(' ', step)}: exit {result.ExitCode}{LastLine(result.Stderr)}");
         }
@@ -90,10 +100,14 @@ public sealed class RefreshCommand(IProcessRunner runner, Func<CodexHooksTrust>?
         if (failed.Count > 0) {
             await stderr.WriteLineAsync("Some agent integrations were not refreshed:");
             foreach (var f in failed) await stderr.WriteLineAsync($"  {f}");
-        } else if (!appMigration) {
+        } else if (deferred is null && !appMigration) {
             // The app's own run reads stdout as the notices it shows, so its success is the exit code alone.
             await stdout.WriteLineAsync("Refreshed agent integrations.");
         }
+
+        // Where the app reads the notices it shows: a unit still running a binary the update removed is worth
+        // saying, even though nothing about it failed.
+        if (deferred is not null) await stdout.WriteLineAsync(deferred);
 
         // A refresh that rewrote Codex's hooks leaves them untrusted, which Codex reports as nothing being
         // recorded and nothing else at this moment says. Failing steps still get the line: it is about what
@@ -101,7 +115,7 @@ public sealed class RefreshCommand(IProcessRunner runner, Func<CodexHooksTrust>?
         if (codexTrust?.Invoke() == CodexHooksTrust.Untrusted)
             await stdout.WriteLineAsync(StatusGlyphs.ForConsole(StatusCommand.CodexUntrustedLine()));
 
-        return failed.Count == 0 ? 0 : 1;
+        return failed.Count > 0 ? 1 : deferred is not null ? DeferredExit : 0;
     }
 
     /// <summary>

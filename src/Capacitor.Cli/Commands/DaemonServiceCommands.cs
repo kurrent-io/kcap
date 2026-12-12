@@ -523,6 +523,8 @@ sealed class DaemonServiceCommands(
     /// longer ships is repointed at the one it does. An update that moved the layout leaves the task running
     /// a path that is gone — and looping on it, since the wrapper relaunches a failed daemon — and nothing
     /// else reads that wrapper again. A task running another install's daemon is that install's, and stays.
+    /// A deferral is not a failure: it exits 3, as the repoint verb reports one, so the run that retries it
+    /// is still the next one.
     /// </summary>
     async Task<int> RefreshWindowsAsync(WindowsScheduledTaskServiceManager tasks) {
         var units = tasks.TryListInstalled();
@@ -534,18 +536,27 @@ sealed class DaemonServiceCommands(
             return 1;
         }
 
-        var install = InstallDirectory(daemonPath);
-        var failed  = 0;
+        var install  = InstallDirectory(daemonPath);
+        var (failed, deferred) = (0, 0);
+
+        // Under this install's own directory, with the file an update removed: another install's task is that
+        // install's, and one whose daemon is still there needs nothing.
+        bool Stale(string? binary) =>
+            binary is { } path && !File.Exists(path) && IsUnder(path, install, ignoreCase: true);
 
         foreach (var unit in units) {
             try {
-                if (tasks.Status(unit).BinaryPath is not { } binary || File.Exists(binary) || !IsUnder(binary, install, ignoreCase: true)) continue;
+                if (!Stale(tasks.Status(unit).BinaryPath)) continue;
 
                 using var txn = await ServiceTxnLock.TryAcquireAsync(store, unit, TimeSpan.Zero, time);
                 if (txn is null) {
                     await Console.Out.WriteLineAsync($"Daemon '{unit}': another service operation is in progress, so its service unit change waits for the next update.");
                     continue;
                 }
+
+                // Read again under the lock: an install that held it may have repointed the task at a binary of
+                // its own, which a rewrite here would take back.
+                if (tasks.Status(unit).BinaryPath is not { } binary || !Stale(binary)) continue;
 
                 var outcome = tasks.RepointDaemon(unit, daemonPath, () => Proceeds(StopForReload(unit, "now", whenIdle: true)), out var error);
                 switch (outcome) {
@@ -556,8 +567,8 @@ sealed class DaemonServiceCommands(
                         await Console.Out.WriteLineAsync($"Daemon '{unit}': runs {daemonPath} from its next start.");
                         break;
                     case UnitRefresh.Deferred:
-                        await Console.Error.WriteLineAsync($"Daemon '{unit}' is busy, so it still runs {binary}, which this update removed; it is repointed on the next update.");
-                        failed++;
+                        await Console.Error.WriteLineAsync($"Daemon '{unit}' is busy, so it still runs {binary}, which this update removed; the next refresh repoints it.");
+                        deferred++;
                         break;
                     default:
                         await Console.Error.WriteLineAsync($"Daemon '{unit}': could not be repointed ({error ?? RefreshToken(outcome)}).");
@@ -570,7 +581,7 @@ sealed class DaemonServiceCommands(
             }
         }
 
-        return failed == 0 ? 0 : 1;
+        return failed > 0 ? 1 : deferred > 0 ? 3 : 0;
     }
 
     /// <summary>

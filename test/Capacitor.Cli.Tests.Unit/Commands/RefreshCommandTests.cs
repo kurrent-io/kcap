@@ -91,9 +91,8 @@ public class RefreshCommandTests {
         await Assert.That(daemon).IsEquivalentTo(expected);
     }
 
-    /// <summary>A refresh that rewrote Codex's hooks leaves Codex refusing them until the user trusts them,
-    /// and nothing else says so at that moment. The line names the harness and the action, after the
-    /// refresh's own, and the run still succeeds: it did what it was asked.</summary>
+    /// <summary>The line a Codex-untrusted run writes is about what the harness now does, not about the refresh's
+    /// own success, so it keeps standing after the refresh's own line.</summary>
     [Test]
     [Arguments(CodexHooksTrust.Untrusted, true)]
     [Arguments(CodexHooksTrust.Trusted, false)]
@@ -122,6 +121,24 @@ public class RefreshCommandTests {
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(stdout.ToString()).DoesNotContain("Refreshed agent integrations.");
         await Assert.That(stdout.ToString()).Contains("kcap plugin install --codex");
+    }
+
+    /// <summary>A daemon unit waiting for its busy daemon is not a failed step: it names what waits on stdout,
+    /// where the app reads its notices, and the run reports a deferral rather than a failure.</summary>
+    [Test]
+    public async Task A_busy_daemon_defers_without_failing_the_refresh() {
+        const string waiting = "Daemon 'a' is busy, so it still runs /gone/kcap, which this update removed; the next refresh repoints it.";
+        var runner = new RecordingRunner(args => args[0] == "daemon"
+            ? new ProcessResult(RefreshCommand.DeferredExit, "", waiting + "\n", false)
+            : new ProcessResult(0, "", "", false));
+        var (stdout, stderr) = (new StringWriter(), new StringWriter());
+
+        var exit = await new RefreshCommand(runner).RunAsync("/x/bin/kcap", InstallKind.Unknown, () => null,
+            stdout, stderr, appMigration: true);
+
+        await Assert.That(exit).IsEqualTo(RefreshCommand.DeferredExit);
+        await Assert.That(stderr.ToString()).IsEqualTo("");
+        await Assert.That(stdout.ToString()).Contains(waiting);
     }
 
     [Test]
