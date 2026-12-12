@@ -9,8 +9,8 @@ public class ClaudeSessionEnvTests {
     static string Hook(string eventName, string sessionId) =>
         new JsonObject { ["hook_event_name"] = eventName, ["session_id"] = sessionId }.ToJsonString();
 
-    /// <summary>Claude's loader keeps a line only when it matches a plain assignment with an optional
-    /// <c>export</c> prefix, so that is the one form written — on every platform.</summary>
+    /// <summary>Claude documents the file as <c>export</c> lines appended to it, so that is the one form
+    /// written — on every platform.</summary>
     [Test]
     public async Task Session_start_appends_a_dashless_export_ending_in_a_bare_lf() {
         var envFile = Tmp.CreateFile("env.sh", "export EXISTING=1\n");
