@@ -5189,6 +5189,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         public const string ReaperClaimedLate = "reaper_claimed_late";
         public const string QueueFull         = "queue_full";
         public const string DeliveryFailed    = "delivery_failed";
+        /// <summary>No text and no files: a terminal writes no row for it, or keeps it to prefix the next message.</summary>
+        public const string TextEmpty         = "text_empty";
         /// <summary>Written, but the agent started no turn from it: the input never reached the model.</summary>
         public const string TurnNotStarted    = "turn_not_started";
         /// <summary>A question, permission prompt or terminal dialog is open that a compaction could reach.</summary>
@@ -5351,6 +5353,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// <param name="fromOwner">The session's owner sent it from a local surface, which only the owner can reach</param>
     internal async Task<InputDeliveryOutcome> DeliverInputAsync(
             AgentInstance agent, string text, string[]? attachmentIds, Guid? dispatchId = null, bool fromOwner = false, bool onlyIfWaiting = false) {
+        if (string.IsNullOrWhiteSpace(text) && attachmentIds is not { Length: > 0 }) return InputDeliveryOutcome.Drop(SendInputDropReason.TextEmpty);
+
         // Refused before the section, so nothing is downloaded for a message that was never going to
         // be delivered. The ids are re-validated here whichever lane they arrived on: the local frame
         // checks them too, but a server dispatch reaches this method directly. A borrowed cwd is the

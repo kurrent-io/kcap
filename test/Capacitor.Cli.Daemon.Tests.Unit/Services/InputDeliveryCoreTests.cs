@@ -156,6 +156,26 @@ public class InputDeliveryCoreTests {
     }
 
     /// <summary>The server's dispatch id reaches the runtime, which stamps it on the user message it records.</summary>
+    /// <summary>A terminal keeps whitespace in its composer, where it prefixes the next message, and an empty paste
+    /// writes no row at all. The local lane refuses both before the core, so the server lane is the one this pins</summary>
+    [Test]
+    [Arguments("")]
+    [Arguments("   ")]
+    [Arguments("\n\t")]
+    public async Task An_empty_server_dispatch_with_no_files_is_refused_before_the_runtime(string text) {
+        var server = new CaptureServerConnection();
+        await using var orch = Build(server);
+        var rt       = new FakeAcpRuntime();
+        var agent    = AgentOrchestratorHarness.SeedAcpAgent(orch, "acp-empty", rt);
+        var dispatch = Guid.NewGuid();
+
+        await orch.HandleSendInputForTest(new SendInputCommand(agent.Id, text, null, dispatch));
+
+        await Assert.That(server.InputRejections).Contains((dispatch, agent.Id, AgentOrchestrator.SendInputDropReason.TextEmpty));
+        await Assert.That(rt.Inputs).IsEmpty();
+        await Assert.That(rt.WaitForWriteInputs).IsEmpty();
+    }
+
     [Test]
     public async Task A_server_dispatch_reaches_the_runtimes_user_message() {
         var server = new CaptureServerConnection();
