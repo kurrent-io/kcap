@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Threading.Channels;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Recording.Capture;
 using Microsoft.Extensions.Logging;
 
 namespace Capacitor.Cli.Daemon.Services;
@@ -227,7 +228,7 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
                     pendingInitial = false;
                     // Only reachable when pendingInitial started true, i.e. _initialEnvelope is non-null
                     // (fresh session); resume mode never sets pendingInitial and so never dereferences it.
-                    var initial = _initialEnvelope!.Value;
+                    var initial = await RedactAsync(_initialEnvelope!.Value, ct).ConfigureAwait(false);
                     _unacked[initial.Seq] = initial;
                     _highestSent = initial.Seq;
                     batch = [initial];
@@ -238,7 +239,7 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
                         if (await DrainNewEnvelopesAsync(ct).ConfigureAwait(false) is not { } drained)
                             return;
 
-                        foreach (var envelope in drained) _pending.Enqueue(envelope);
+                        foreach (var envelope in drained) _pending.Enqueue(await RedactAsync(envelope, ct).ConfigureAwait(false));
                     }
 
                     batch = DequeuePendingBatch();
@@ -387,6 +388,28 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
     }
 
     /// <summary>
+    /// Redacts an envelope before it is buffered. While a field runs out of time nothing after it is
+    /// sent, since the server drops a seq it has already passed: the forwarder waits here, and the retry
+    /// runs under a longer budget each time. The envelope is never sent raw and never dropped.
+    /// </summary>
+    async Task<AcpEventEnvelope> RedactAsync(AcpEventEnvelope envelope, CancellationToken ct) {
+        for (var attempt = 1; ; attempt++) {
+            var budget = new RedactionBudget(TimeProvider.System, RedactionBudgetFor(attempt));
+            if (AcpEnvelopeRedaction.Redact(envelope, budget) is { } redacted) return redacted;
+
+            LogRedactionHeld(envelope.Seq, attempt);
+            await Task.Delay(RedactionRetryDelayFor(attempt), _time, ct).ConfigureAwait(false);
+        }
+    }
+
+    static TimeSpan RedactionBudgetFor(int attempt) => Doubling(attempt, TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(1));
+
+    static TimeSpan RedactionRetryDelayFor(int attempt) => Doubling(attempt, TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(5));
+
+    static TimeSpan Doubling(int attempt, TimeSpan first, TimeSpan cap) =>
+        TimeSpan.FromSeconds(Math.Min(first.TotalSeconds * Math.Pow(2, attempt - 1), cap.TotalSeconds));
+
+    /// <summary>
     /// The next pending batch within <see cref="_maxBatchBytes"/>, at least one envelope. An ephemeral
     /// over the budget is dropped rather than sent: it is never persisted, and its item's canonical
     /// envelope delivers the content.
@@ -473,6 +496,11 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
         _logger.LogWarning(
             "ACP transcript forwarder: gap ack stalled at ExpectedNextSeq={ExpectedNextSeq} for {Attempts} consecutive no-progress resends — treating the binding as terminal and stopping (likely an already-terminal binding reporting an indistinguishable gap; see AcpTranscriptForwarder remarks).",
             expectedNextSeq, attempts);
+
+    void LogRedactionHeld(long seq, int attempt) =>
+        _logger.LogWarning(
+            "ACP transcript forwarder: redaction of seq {Seq} ran out of time (attempt {Attempt}); holding the stream until it completes.",
+            seq, attempt);
 
     void LogTerminalDrop(long acceptedSeq, long highestSent) =>
         _logger.LogWarning(
