@@ -174,29 +174,6 @@ public class InstallStepViewModelTests {
         await Assert.That(message).Contains("couldn't confirm that the server");
     }
 
-    /// A run that never reached the CLI prints no failure line, so the page names the cause rather than an
-    /// unexplained stop against a copy of kcap that has no command line.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task A_missing_command_line_is_named_rather_than_an_unexplained_stop() {
-        var cli = new FakeKcapCli {
-            CliPath = null,
-            SetupLocalBehavior = (_, _, _) => Task.FromResult(
-                new StreamingResult(-1, false, [new StreamedLine(ProcessStreamKind.Stderr, "kcap CLI not found")])),
-        };
-
-        var (message, tryAgain) = await AvaloniaSession.DispatchAsync(async () => {
-            var install = Step(Controller(cli, LocalSetupScript.NoSetup(Config), Probe()));
-            await EnterAndInstallAsync(install);
-
-            return (install.FailureMessage, install.TryAgainVisible);
-        });
-
-        await Assert.That(message!).Contains("command line");
-        await Assert.That(message!).DoesNotContain("The install stopped before it finished");
-        await Assert.That(tryAgain).IsTrue();
-    }
-
     /// A retryable failure's CLI message names the terminal command; the page leads with Try again instead
     [Test]
     [NotInParallel("AvaloniaSession")]
@@ -427,31 +404,6 @@ public class InstallStepViewModelTests {
         await Assert.That(progress).IsFalse();
         await Assert.That(runsBefore).IsEqualTo(0);
         await Assert.That(cli.SetupLocalEmbeddings).IsEquivalentTo([LocalEmbeddingChoice.KeywordOnly], CollectionOrdering.Matching);
-    }
-
-    /// <summary>Entering the page decides what to ask before any run exists: the checklist must wait, or five idle
-    /// rows paint first and read as a run that started and did nothing.</summary>
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task The_rows_wait_until_a_run_exists() {
-        var asking = new TaskCompletionSource<LocalEmbeddingModelManifest?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var cli    = new FakeKcapCli { SetupLocalBehavior = LocalSetupScript.Prints(0, LocalSetupScript.Committed) };
-
-        var (whileAsking, afterAsking) = await AvaloniaSession.DispatchAsync(async () => {
-            var install = new InstallStepViewModel(Controller(cli, LocalSetupScript.NoSetup(Config), Probe()),
-                () => "default", () => "default", () => true, _ => asking.Task);
-            var entering = install.OnEnterAsync(CancellationToken.None);
-            var whileAsking = install.ProgressVisible;
-
-            asking.SetResult(Offered);
-            await entering;
-
-            return (whileAsking, install.ProgressVisible);
-        });
-
-        await Assert.That(whileAsking).IsFalse();
-        await Assert.That(afterAsking).IsFalse();
-        await Assert.That(cli.SetupLocalCallCount).IsEqualTo(0);
     }
 
     /// A stack whose manifest names no built-in model cannot honour that choice, so the page neither offers nor

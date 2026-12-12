@@ -43,10 +43,6 @@ public sealed class UpdateCommand(
     /// <summary>A script install checks the installer's channel manifest; anything else checks npm.</summary>
     IReleaseFeed Feed => _kind == InstallKind.Script && releases is not null ? releases : npm;
 
-    /// <summary>Asked by the npm launcher's own probe: record the channel switch it was given, since the install
-    /// that follows it is npm's rather than this command's.</summary>
-    internal const string SaveChannelFlag = "--save-channel";
-
     /// <summary>Valid npm dist-tags for the update channel.</summary>
     static readonly string[] KnownChannels = ["latest", "beta"];
 
@@ -92,6 +88,35 @@ public sealed class UpdateCommand(
             return 0;
         }
 
+        // Persist an explicit channel switch onto the active profile so future
+        // auto-updates track it. Update the profile inside ProfileConfig and save
+        // the whole v2 config via ConfigMutator — NEVER write a flat
+        // LegacyV1Config, which would overwrite the user's v2 profile config.
+        if (args.Contains("--beta") || args.Contains("--stable")) {
+            if (_kind == InstallKind.Script && ScriptLayout is { } switched && switched.RecordedChannel() != channel)
+                ScriptUpdater.TryWriteMarker(switched, channel, Console.Error);
+
+            // The startup snapshot: ConfigMutator below re-reads under its own lock.
+            var pc = profiles.Snapshot;
+
+            // The profile whose channel we read above, so the switch sticks for the profile the
+            // user is actually on rather than blindly on active_profile.
+            var targetName = profiles.Name;
+            if (pc.Profiles.TryGetValue(targetName, out var active)
+             && active.UpdateChannel != channel) {
+                await ConfigMutator.MutateAsync(root, c => {
+                    if (!c.Profiles.TryGetValue(targetName, out var current))
+                        return c;
+
+                    return c with {
+                        Profiles = new Dictionary<string, Profile>(c.Profiles) {
+                            [targetName] = current with { UpdateChannel = channel }
+                        }
+                    };
+                });
+            }
+        }
+
         // The cap reads a cached server version that only an authenticated response refreshes, so a
         // server upgraded since the last one would otherwise hold this update back.
         var probe             = channel == "latest" ? ServerProbe.SendAsync(server, http, time) : Task.CompletedTask;
@@ -105,17 +130,11 @@ public sealed class UpdateCommand(
         if (stale && latest is not null) await Console.Error.WriteLineAsync(StaleNotice);
 
         if (checkOnly) {
-            // The npm launcher installs the new version itself, so its own probe is the one place a switch can be
-            // recorded on that path; a bare check installs nothing and records nothing.
-            if (args.Contains(SaveChannelFlag)) await SaveChannelAsync(channel, args);
-
             // One JSON line for the npm launcher (kcap.js); exit 1 only when the check itself failed.
             await Console.Out.WriteLineAsync(CheckJson(advisory, channel, stale));
 
             return latest is null ? 1 : 0;
         }
-
-        await SaveChannelAsync(channel, args);
 
         if (latest is null) {
             await Console.Error.WriteLineAsync("Could not check for updates.");
@@ -150,34 +169,6 @@ public sealed class UpdateCommand(
         await Console.Out.WriteLineAsync($"  npm install -g @kurrent/kcap@{InstallTag(advisory, channel)}");
 
         return 0;
-    }
-
-    /// <summary>Records an explicit <c>--beta</c>/<c>--stable</c> where the next run reads it, and does nothing
-    /// without one. Saved through ConfigMutator, which owns the v2 file — a flat LegacyV1Config write would drop
-    /// the user's profiles.</summary>
-    async Task SaveChannelAsync(string channel, string[] args) {
-        if (!args.Contains("--beta") && !args.Contains("--stable")) return;
-
-        if (_kind == InstallKind.Script && ScriptLayout is { } switched && switched.RecordedChannel() != channel)
-            ScriptUpdater.TryWriteMarker(switched, channel, Console.Error);
-
-        // The startup snapshot: ConfigMutator below re-reads under its own lock.
-        var pc = profiles.Snapshot;
-
-        // The profile whose channel we read above, so the switch sticks for the profile the
-        // user is actually on rather than blindly on active_profile.
-        var targetName = profiles.Name;
-        if (!pc.Profiles.TryGetValue(targetName, out var active) || active.UpdateChannel == channel) return;
-
-        await ConfigMutator.MutateAsync(root, c => {
-            if (!c.Profiles.TryGetValue(targetName, out var current)) return c;
-
-            return c with {
-                Profiles = new Dictionary<string, Profile>(c.Profiles) {
-                    [targetName] = current with { UpdateChannel = channel }
-                }
-            };
-        });
     }
 
     async Task<int> UpdateScriptInstallAsync(

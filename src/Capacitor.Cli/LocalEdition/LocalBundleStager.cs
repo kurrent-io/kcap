@@ -156,24 +156,10 @@ sealed class LocalBundleStager(LocalRoot root, LocalBundleClient bundles, ECDsa 
         DurableDirectory.Sync(cache);
     }
 
-    /// <summary>
-    /// The manifest the publication serves, or with <paramref name="fromCache"/> the one a fetch already cached for
-    /// this version and rid: a prefetch has just fetched that document, and an install asking again fetches it
-    /// twice. It is checked exactly as a downloaded one is, and a copy that is missing, unreadable or fails the
-    /// check falls through to the publication. <c>local fetch</c> passes false: it is the fetch.
-    /// </summary>
+    /// <summary>The manifest from the publication or, with <paramref name="fromCache"/> and the publication out of
+    /// reach, the one a fetch cached: it carries the same signature and is checked exactly as a downloaded one is.</summary>
     async Task<(LocalBundleManifest Manifest, byte[] Bytes, string Signature)> VerifiedManifestAsync(string version, string rid, bool fromCache,
         CancellationToken ct) {
-        if (fromCache && CachedManifest(version, rid) is { } cached) {
-            try {
-                var verified = Verify(cached.Bytes, cached.Signature);
-                _log.Write("Manifest from the cache: signature verified");
-                return verified;
-            } catch (Exception ex) when (ex is LocalInstallFailure or LocalBundleException or ArgumentException) {
-                _log.Write($"Manifest in {CacheDirectory(root)} does not verify ({ex.Message}); asking the publication");
-            }
-        }
-
         _log.Write($"Manifest {bundles.BaseUrl}/{rid}/{ManifestName(version, rid)}");
 
         try {
@@ -182,6 +168,11 @@ sealed class LocalBundleStager(LocalRoot root, LocalBundleClient bundles, ECDsa 
             return published;
         } catch (ArgumentException ex) {
             throw new LocalInstallFailure(LocalInstallFailureCode.InvalidArguments, ex.Message);
+        } catch (LocalBundleException ex) when (fromCache && ex.Code == LocalInstallFailureCode.DownloadFailed && CachedManifest(version, rid) is { } cached) {
+            _log.Write($"Publication out of reach ({ex.Message}); using the manifest in {CacheDirectory(root)}");
+            var verified = Verify(cached.Bytes, cached.Signature);
+            _log.Write("Manifest from the cache: signature verified");
+            return verified;
         }
 
         (LocalBundleManifest Manifest, byte[] Bytes, string Signature) Verify(byte[] bytes, string signature) =>

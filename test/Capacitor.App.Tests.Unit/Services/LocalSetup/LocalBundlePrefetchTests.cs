@@ -39,28 +39,6 @@ public class LocalBundlePrefetchTests {
         };
     }
 
-    /// <summary>Another edition cancels the fetch, and the edition page can be returned to: choosing Local again has
-    /// to start a fresh fetch, or the install page shows a spinning row with no announced size.</summary>
-    [Test]
-    public async Task A_cancelled_fetch_is_started_again() {
-        var fetch    = new HeldFetch();
-        var cli      = fetch.Cli();
-        var prefetch = new LocalBundlePrefetch(() => cli, CancellationToken.None);
-
-        prefetch.Start();
-        await fetch.Spawned.Task.WaitAsync(Wait);
-        prefetch.Cancel();
-        await fetch.Interrupted.Task.WaitAsync(Wait);
-        await prefetch.Completion.WaitAsync(Wait);
-
-        prefetch.Start();
-        fetch.Release.TrySetResult();
-        await prefetch.Completion.WaitAsync(Wait);
-
-        await Assert.That(prefetch.Started).IsTrue();
-        await Assert.That(cli.LocalFetchCallCount).IsEqualTo(2);
-    }
-
     [Test]
     public async Task Start_runs_one_fetch_however_often_it_is_called() {
         var cli = new FakeKcapCli();
@@ -323,38 +301,6 @@ public class LocalBundlePrefetchTests {
         await Assert.That(during).IsEqualTo((0, RowState.Running, (double?)0.4));
         await Assert.That(setup.SetupLocalCallCount).IsEqualTo(1);
         await Assert.That(outcome).IsTypeOf<LocalInstallOutcome.Installed>();
-    }
-
-    /// A fetch that finished before the run started leaves its download on the page: the run then starts from the
-    /// work the page already did rather than from four waiting rows.
-    [Test]
-    public async Task A_fetch_that_finished_before_the_run_still_shows_its_download() {
-        var prefetchCli = new FakeKcapCli {
-            LocalFetchBehavior = async (onLine, _) => {
-                onLine(new StreamedLine(ProcessStreamKind.Stdout, """{"v":1,"event":"downloading","url":"u","bytes":200}"""));
-                onLine(new StreamedLine(ProcessStreamKind.Stdout, """{"v":1,"event":"download_progress","received":50,"bytes":200}"""));
-                onLine(new StreamedLine(ProcessStreamKind.Stdout, """{"v":1,"event":"fetched","version":"1.0.0","path":"/c"}"""));
-                return new StreamingResult(0, false, []);
-            },
-        };
-        var prefetch = new LocalBundlePrefetch(() => prefetchCli, CancellationToken.None);
-        var held     = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var setup    = new FakeKcapCli { SetupLocalBehavior = async (_, _, _) => { await held.Task; return new StreamingResult(0, false, []); } };
-        var controller = new LocalInstallController(
-            () => setup, LocalSetupScript.NoSetup(Config), () => false, action => action(),
-            TelemetryProbe.Live("setup", Config.Root).Funnel, prefetch);
-        var settled = new TaskCompletionSource<LocalInstallOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
-        controller.Settled += outcome => settled.TrySetResult(outcome);
-
-        prefetch.Start();
-        await prefetch.Completion.WaitAsync(Wait);
-        await controller.StartAsync(LocalEmbeddingChoice.KeywordOnly, CancellationToken.None);
-        var seeded = (controller.Progress.Download.State, controller.Progress.DownloadFraction);
-
-        held.SetResult();
-        await settled.Task.WaitAsync(Wait);
-
-        await Assert.That(seeded).IsEqualTo((RowState.Running, (double?)0.25));
     }
 
     /// Install pressed while the fetch still runs waits it out; a fetch that then finds no bundle settles the run without

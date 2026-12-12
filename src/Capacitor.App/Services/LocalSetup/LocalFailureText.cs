@@ -17,8 +17,6 @@ internal static class LocalFailureText {
         "cancelled" => "The operation was cancelled.",
         "server_missing" => "The local server is missing. Reinstall it to continue.",
         "service_missing" => "The local server is stopped. Start it from kcap and try again.",
-        "cli_missing" => "kcap's command line is missing from this copy of the app. Reinstall kcap, then try again.",
-        "spawn_failed" => "kcap couldn't start its own command line, so setup stopped before it began. Reinstall kcap, then try again.",
         _ => fallback,
     };
 }

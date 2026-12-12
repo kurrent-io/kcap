@@ -77,9 +77,8 @@
                                     <icons:AppIcon Kind="Circle" Size="14" Foreground="{StaticResource OnboardingMutedBrush}"
                                                    AutomationProperties.Name="Waiting"
                                                    IsVisible="{Binding Row.State, Converter={x:Static views:RowStateIsConverter.Instance}, ConverterParameter=Pending}" />
-                                    <!-- No onboardingSpinner class: its 20px box would outgrow this 14px cell and the
-                                         row's mark would jump size as it starts. -->
-                                    <Panel IsVisible="{Binding Row.State, Converter={x:Static views:RowStateIsConverter.Instance}, ConverterParameter=Running}">
+                                    <Panel Classes="onboardingSpinner"
+                                           IsVisible="{Binding Row.State, Converter={x:Static views:RowStateIsConverter.Instance}, ConverterParameter=Running}">
                                         <icons:AppIcon Kind="LoaderCircle" Size="14" Foreground="{StaticResource OnboardingAccentBrush}"
                                                        AutomationProperties.Name="In progress"
                                                        icons:BusyIndicator.IsBusy="{Binding Row.State, Converter={x:Static views:RowStateIsConverter.Instance}, ConverterParameter=Running}" />
@@ -101,9 +100,6 @@
                              Value="{Binding DownloadPercent}" icons:BusyIndicator.IsBusy="{Binding DownloadIndeterminate}"
                              Background="{StaticResource OnboardingDividerBrush}" Foreground="{StaticResource OnboardingAccentBrush}"
                              IsVisible="{Binding DownloadBarVisible}" />
-
-                <TextBlock x:Name="DownloadText" Classes="onboardingDetail" TextWrapping="Wrap" Text="{Binding Progress.DownloadText}"
-                           IsVisible="{Binding Progress.DownloadText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
                 <StackPanel Spacing="6" DataContext="{Binding Progress.Embeddings}" x:DataType="services:LocalEmbeddingProgress">
                     <StackPanel Spacing="4" IsVisible="{Binding Pulling}">

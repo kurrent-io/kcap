@@ -1,5 +1,3 @@
-using Capacitor.App.Services.LocalSetup;
-using Capacitor.App.Tests.Unit.Services;
 using Capacitor.App.Tests.Unit.Services.Onboarding;
 using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
@@ -68,46 +66,6 @@ public class EditionStepViewModelTests {
 
         await Assert.That(current).IsEqualTo(WizardStepId.Install);
         await Assert.That(Edition(probe.Only("setup_edition_chosen"))).IsEqualTo("local");
-    }
-
-    /// <summary>The fetch belongs to the local edition however it is chosen, not only to a card nobody has picked
-    /// yet: picking it starts the download the install page's first row then shows.</summary>
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task Choosing_local_starts_the_bundle_fetch() {
-        var cli      = new FakeKcapCli();
-        var prefetch = new LocalBundlePrefetch(() => cli, CancellationToken.None);
-
-        var started = await AvaloniaSession.DispatchAsync(async () => {
-            var edition = new EditionStepViewModel(Probe().Funnel, () => null, prefetch: prefetch);
-            await edition.ChooseLocalCommand.Execute().ToTask();
-            return prefetch.Started;
-        });
-        await prefetch.Completion.WaitAsync(TimeSpan.FromSeconds(5));
-
-        await Assert.That(started).IsTrue();
-        await Assert.That(cli.LocalFetchCallCount).IsEqualTo(1);
-    }
-
-    /// <summary>Another edition cancels the fetch, and the wizard can come back to Local, so choosing it again has
-    /// to fetch again: a one-shot fetch would leave the install page with a spinning row and no announced size.</summary>
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task Choosing_local_again_after_another_edition_fetches_again() {
-        var cli      = new FakeKcapCli();
-        var prefetch = new LocalBundlePrefetch(() => cli, CancellationToken.None);
-
-        await AvaloniaSession.DispatchAsync(async () => {
-            var edition = new EditionStepViewModel(Probe().Funnel, () => null, prefetch: prefetch);
-            await edition.ChooseLocalCommand.Execute().ToTask();
-            await prefetch.Completion.WaitAsync(TimeSpan.FromSeconds(5));
-            await edition.ChooseCloudCommand.Execute().ToTask();
-            await edition.ChooseLocalCommand.Execute().ToTask();
-            await prefetch.Completion.WaitAsync(TimeSpan.FromSeconds(5));
-            return true;
-        });
-
-        await Assert.That(cli.LocalFetchCallCount).IsEqualTo(2);
     }
 
     [Test]

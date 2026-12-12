@@ -47,11 +47,11 @@ const restartOnce = (lines) => lines.some((l) => l.includes("needs `kcap daemon 
 assert.strictEqual(restartOnce(daemonUpdateNotice(true)), true);
 assert.strictEqual(restartOnce(daemonUpdateNotice(false)), false);
 
-assert.deepStrictEqual(probeArgs([]), ["update", "--check", "--no-update-check", "--save-channel"]);
-assert.deepStrictEqual(probeArgs(["--beta"]), ["update", "--check", "--no-update-check", "--save-channel", "--beta"]);
-assert.deepStrictEqual(probeArgs(["--stable"]), ["update", "--check", "--no-update-check", "--save-channel", "--stable"]);
-assert.deepStrictEqual(probeArgs(["--foo", "--beta", "-x"]), ["update", "--check", "--no-update-check", "--save-channel", "--beta"]); // only channel flags forwarded
-assert.deepStrictEqual(probeArgs(undefined), ["update", "--check", "--no-update-check", "--save-channel"]); // defensive
+assert.deepStrictEqual(probeArgs([]), ["update", "--check", "--no-update-check"]);
+assert.deepStrictEqual(probeArgs(["--beta"]), ["update", "--check", "--no-update-check", "--beta"]);
+assert.deepStrictEqual(probeArgs(["--stable"]), ["update", "--check", "--no-update-check", "--stable"]);
+assert.deepStrictEqual(probeArgs(["--foo", "--beta", "-x"]), ["update", "--check", "--no-update-check", "--beta"]); // only channel flags forwarded
+assert.deepStrictEqual(probeArgs(undefined), ["update", "--check", "--no-update-check"]); // defensive
 
 // Absolute fixture roots must be host-native: trashDirFromLauncher path.resolves
 // its input (a POSIX host treats "C:\…" as relative and cwd-prefixes it) and

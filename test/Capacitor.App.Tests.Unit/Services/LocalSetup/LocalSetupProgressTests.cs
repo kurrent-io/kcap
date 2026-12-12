@@ -35,67 +35,6 @@ public class LocalSetupProgressTests {
         await Assert.That(p.ServerUrl).IsEqualTo("http://localhost:5000");
     }
 
-    /// The download the prefetch started is this page's first state, not four rows that wait for a line.
-    [Test]
-    public async Task An_announced_download_shows_as_running_before_any_setup_line() {
-        var p = new LocalSetupProgress();
-
-        p.AnnounceDownload(LocalSetupLine.Parse("{\"v\":1,\"event\":\"downloading\",\"url\":\"u\",\"bytes\":200}"));
-
-        await Assert.That(p.Download.State).IsEqualTo(RowState.Running);
-        await Assert.That(p.DownloadFraction).IsEqualTo(0);
-        await Assert.That(p.Verify.State).IsEqualTo(RowState.Pending);
-    }
-
-    [Test]
-    public async Task An_announced_progress_seeds_the_fraction() {
-        var p = new LocalSetupProgress();
-
-        p.AnnounceDownload(LocalSetupLine.Parse("{\"v\":1,\"event\":\"download_progress\",\"received\":50,\"bytes\":200}"));
-
-        await Assert.That(p.DownloadFraction).IsEqualTo(0.25);
-    }
-
-    /// A fetch that has printed nothing yet is still a download in flight.
-    [Test]
-    public async Task A_fetch_that_announced_nothing_yet_still_shows_a_running_download() {
-        var p = new LocalSetupProgress();
-
-        p.AnnounceDownload(null);
-
-        await Assert.That(p.Download.State).IsEqualTo(RowState.Running);
-        await Assert.That(p.DownloadFraction).IsNull();
-    }
-
-    /// <summary>The download's own line names the size the fetch announced and how much of it has arrived, so a
-    /// row that only spins still says what is coming down; a run that settles without success stops claiming it.</summary>
-    [Test]
-    public async Task The_download_line_names_its_size_and_progress() {
-        var p = new LocalSetupProgress();
-        await Assert.That(p.DownloadText).IsNull();
-
-        p.Apply(LocalSetupLine.Parse("{\"v\":1,\"event\":\"downloading\",\"url\":\"u\",\"bytes\":322000000}")!);
-        await Assert.That(p.DownloadText).IsEqualTo("Downloading the local server (307 MB)… 0%");
-
-        p.Apply(LocalSetupLine.Parse("{\"v\":1,\"event\":\"download_progress\",\"received\":161000000,\"bytes\":322000000}")!);
-        await Assert.That(p.DownloadText).IsEqualTo("Downloading the local server (307 MB)… 50%");
-
-        p.Halt();
-        await Assert.That(p.DownloadText).IsNull();
-    }
-
-    /// <summary>A fetch that has not announced a size yet says only that it is downloading.</summary>
-    [Test]
-    public async Task The_download_line_without_a_size_names_no_size() {
-        var p = new LocalSetupProgress();
-
-        p.AnnounceDownload(null);
-        await Assert.That(p.DownloadText).IsEqualTo("Downloading the local server…");
-
-        p.Apply(LocalSetupLine.Parse("{\"v\":1,\"event\":\"downloading\",\"url\":\"u\"}")!);
-        await Assert.That(p.DownloadText).IsEqualTo("Downloading the local server…");
-    }
-
     [Test]
     public async Task Download_without_a_size_is_indeterminate() {
         var p = Run(

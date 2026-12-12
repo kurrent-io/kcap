@@ -192,37 +192,6 @@ public class LocalInstallerTests {
         await Assert.That(beforeCommit.All(e => e is "GET /healthz/ready" or "GET /auth/config")).IsTrue().Because(string.Join(", ", beforeCommit));
     }
 
-    /// <summary>A fetch has already verified the manifest for the pinned version, so the install that follows stages
-    /// from that copy instead of fetching the same document, and the archive it cached, a second time.</summary>
-    [Test]
-    public async Task An_install_after_a_fetch_reads_the_manifest_once() {
-        var stager = new LocalBundleStager(Root, Bundle.Client(), Bundle.Key, MacArm);
-        await stager.FetchAsync(Version, _events, CancellationToken.None);
-        Bundle.Requests.Clear();
-
-        await Install();
-
-        await Assert.That(Bundle.Requests.Count(r => r.EndsWith(".json", StringComparison.Ordinal) || r.EndsWith(".tar.gz", StringComparison.Ordinal)))
-            .IsEqualTo(0);
-        await Assert.That(File.Exists(Path.Combine(Bin, Version, LocalServerConditions.ServerFileName))).IsTrue();
-        await Assert.That(_events.Reports.Any(e => e is LocalInstallEvent.Verified)).IsTrue();
-    }
-
-    /// <summary>A cached manifest that no longer verifies is not the pinned version's manifest any more, so the
-    /// publication is asked instead of failing the install on the copy.</summary>
-    [Test]
-    public async Task An_install_asks_the_publication_when_the_cached_manifest_is_corrupt() {
-        var stager = new LocalBundleStager(Root, Bundle.Client(), Bundle.Key, MacArm);
-        await stager.FetchAsync(Version, _events, CancellationToken.None);
-        File.WriteAllText(Path.Combine(LocalBundleStager.CacheDirectory(Root), $"kcap-local-{Version}-{MacArm.Rid}.json"), "{}");
-        Bundle.Requests.Clear();
-
-        await Install();
-
-        await Assert.That(Bundle.Requests.Count(r => r.EndsWith(".json", StringComparison.Ordinal))).IsEqualTo(1);
-        await Assert.That(File.Exists(Path.Combine(Bin, Version, LocalServerConditions.ServerFileName))).IsTrue();
-    }
-
     [Test]
     public async Task A_manifest_404_rolls_back_without_touching_LaunchAgents() {
         Bundle.ManifestMissing = true;

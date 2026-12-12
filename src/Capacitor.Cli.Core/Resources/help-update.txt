@@ -52,19 +52,13 @@ Other running kcap processes keep the old version until they restart.
 
 Options:
   --check    Print a machine-readable {current, latest, newer} JSON line
-             and exit without upgrading. It switches no channel: --beta and
-             --stable apply to a run that installs.
+             and exit without upgrading.
   --beta     Switch to the beta release channel and update to the latest
              beta. The choice is persisted for the active profile, so
              future kcap update runs (and the passive "update available"
              hint) keep tracking beta until you pass --stable.
   --stable   Switch back to the stable channel. This is the default for
              a fresh profile.
-  --save-channel
-             Record --beta or --stable where the next run reads it, along
-             with --check, without upgrading. The npm launcher passes it to
-             the probe it runs before npm installs the switch itself; a
-             plain --check still records nothing.
 
 Beta releases correspond to server versions rolled out to internal
 tenants first. Most users should stay on the default stable channel.

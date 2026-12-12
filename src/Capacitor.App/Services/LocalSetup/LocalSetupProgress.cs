@@ -1,4 +1,3 @@
-using System.Globalization;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.Services.LocalSetup;
@@ -15,34 +14,6 @@ public sealed class LocalSetupProgress(LocalEmbeddingChoice? embeddings = null) 
     public InstallRow FirstStart { get; } = new();
 
     public LocalEmbeddingProgress Embeddings { get; } = new(embeddings);
-
-    /// <summary>
-    /// The download the page can already account for, so a run the prefetch started reads as in progress from
-    /// the first paint rather than as four rows waiting. Null when it has announced nothing yet, which is still
-    /// a download in flight.
-    /// </summary>
-    public void AnnounceDownload(LocalSetupLine? downloading) {
-        if (downloading is null) {
-            Download.State = RowState.Running;
-            RestateDownload();
-        } else {
-            Apply(downloading);
-        }
-    }
-
-    /// The download's own line, naming the size the fetch announced and how much of it has arrived, so a row
-    /// that only spins still says what is coming down. Null whenever nothing is downloading.
-    public string? DownloadText {
-        get {
-            if (Download.State != RowState.Running) return null;
-
-            var size = _bytes > 0
-                ? $" ({(_bytes / (1024.0 * 1024.0)).ToString("0", CultureInfo.InvariantCulture)} MB)"
-                : "";
-            var text = $"Downloading the local server{size}…";
-            return DownloadFraction is { } fraction ? $"{text} {(int)Math.Round(fraction * 100)}%" : text;
-        }
-    }
 
     public double? DownloadFraction {
         get;
@@ -179,17 +150,13 @@ public sealed class LocalSetupProgress(LocalEmbeddingChoice? embeddings = null) 
                 break;
         }
         this.RaisePropertyChanged(nameof(Plan));
-        RestateDownload();
     }
-
-    void RestateDownload() => this.RaisePropertyChanged(nameof(DownloadText));
 
     /// A run that settled without success leaves nothing in flight.
     public void Halt() {
         foreach (var row in new[] { Download, Verify, Install, FirstStart })
             if (row.State == RowState.Running) row.State = RowState.Pending;
         Embeddings.Halt();
-        RestateDownload();
     }
 
     double? Fraction(long received) => _bytes > 0 ? Math.Clamp((double)received / _bytes, 0, 1) : null;

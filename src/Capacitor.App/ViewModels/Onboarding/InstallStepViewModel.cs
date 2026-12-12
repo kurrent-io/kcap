@@ -247,10 +247,7 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
     public bool CancelVisible   => Running || AutoRetrying;
     public bool BackVisible     => !Running && !AutoRetrying && !Repairing && Failure is not { LockedToLocal: true };
 
-    /// The rows belong to a run, and to the rows a failed one left behind. Before either exists the page is still
-    /// working out what to ask, and a checklist painted then reads as a run that started and did nothing.
-    public bool ProgressVisible => RefusalMessage is null && !ChoiceVisible && !Repairing && !ClientProblemVisible && !NotPublished
-        && (_controller.Running || Failure is not null);
+    public bool ProgressVisible => RefusalMessage is null && !ChoiceVisible && !Repairing && !ClientProblemVisible && !NotPublished;
 
     /// Another kcap is being brought up to date; nothing has been asked or installed yet.
     public bool Repairing {
@@ -584,8 +581,6 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
         _watched = next;
         next.PropertyChanged          += OnProgressChanged;
         next.Download.PropertyChanged += OnProgressChanged;
-        // A retry runs against a new progress object, and the view reads its lines through this one.
-        this.RaisePropertyChanged(nameof(Progress));
         Rows = [
             new("Downloading kcap", next.Download),
             new("Verifying the signature", next.Verify),

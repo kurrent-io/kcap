@@ -20,9 +20,8 @@ public class UpdateCommandScriptInstallTests : IDisposable {
 
     public void Dispose() => _sp?.Dispose();
 
-    UpdateCommand Command(ScriptReleaseFixture f, List<string> refreshed, Func<string, int>? refreshExit = null,
-            int upgradeExit = LocalUpgradeCommand.NotInstalled, ProfileContext? context = null) {
-        var profiles = context ?? Resolutions.Of(new Profile(), "script-update", null);
+    UpdateCommand Command(ScriptReleaseFixture f, List<string> refreshed, Func<string, int>? refreshExit = null, int upgradeExit = LocalUpgradeCommand.NotInstalled) {
+        var profiles = Resolutions.Of(new Profile(), "script-update", null);
         var services = new ServiceCollection();
         services.AddSingleton(Config.Root);
         services.AddSingleton(profiles);
@@ -127,65 +126,17 @@ public class UpdateCommandScriptInstallTests : IDisposable {
         await Assert.That(f.Requests).Contains("/download/cli/channels/latest.json");
     }
 
-    /// <summary>A check installs nothing, so it reports the channel it was asked about and switches nothing:
-    /// the marker stays the install's, and no config is written.</summary>
+    /// <summary>The switch is recorded where the next run reads it, even when nothing newer installs.</summary>
     [Test]
-    public async Task A_check_reports_the_asked_channel_without_switching_the_installs() {
+    public async Task A_beta_switch_is_recorded_in_the_marker() {
         Skip.When(OperatingSystem.IsWindows(), "the fixture's current is a symlink");
         using var f = new ScriptReleaseFixture();
-        f.RecordChannel("latest");
         f.Publish("1.0.0", channel: "beta");
-        var marker = File.ReadAllBytes(f.Layout.Marker);
 
         using var output = ConsoleOutput.StartFullCapture();
-        var exit = await Command(f, []).HandleAsync(["--check", "--beta"]);
+        await Command(f, []).HandleAsync(["--check", "--beta"]);
 
-        await Assert.That(exit).IsEqualTo(0);
-        await Assert.That(output.GetCapturedOutput()).Contains("\"channel\":\"beta\"");
-        await Assert.That(output.GetCapturedOutput()).Contains("\"install_tag\":\"beta\"");
-        await Assert.That(f.Layout.RecordedChannel()).IsEqualTo("latest");
-        await Assert.That(File.ReadAllBytes(f.Layout.Marker)).IsEquivalentTo(marker);
-        await Assert.That(File.Exists(AppConfig.GetConfigPath(Config.Root))).IsFalse();
-    }
-
-    /// <summary>What the npm launcher's probe asks for: npm installs the version itself, so this run is the only
-    /// one that can record the channel the install goes on tracking.</summary>
-    [Test]
-    public async Task A_check_that_asks_for_it_records_the_channel_the_launcher_installs() {
-        Skip.When(OperatingSystem.IsWindows(), "the fixture's current is a symlink");
-        using var f = new ScriptReleaseFixture();
-        f.RecordChannel("latest");
-        f.Publish("999.0.0", channel: "beta");
-
-        using var output = ConsoleOutput.StartFullCapture();
-        var exit = await Command(f, []).HandleAsync(["--check", "--beta", UpdateCommand.SaveChannelFlag]);
-
-        await Assert.That(exit).IsEqualTo(0);
-        await Assert.That(output.GetCapturedOutput()).Contains("\"channel\":\"beta\"");
         await Assert.That(f.Layout.RecordedChannel()).IsEqualTo("beta");
-    }
-
-    /// <summary>A run that installs switches both: the marker the installer reads, and the profile the
-    /// non-script surfaces read.</summary>
-    [Test]
-    public async Task An_install_switch_writes_the_marker_and_the_profile() {
-        Skip.When(OperatingSystem.IsWindows(), "the fixture's current is a symlink");
-        using var f = new ScriptReleaseFixture();
-        f.RecordChannel("latest");
-        f.Publish("999.0.0", channel: "beta");
-        await ConfigMutator.MutateAsync(Config.Root, c => c with {
-            ActiveProfile = "script-update",
-            Profiles = new Dictionary<string, Profile>(c.Profiles) { ["script-update"] = new() },
-        });
-        var seeded   = await AppConfig.LoadProfileConfig(Config.Root);
-        var context  = new ProfileContext(new ResolvedProfile(null, "script-update", seeded.Profiles["script-update"], null), seeded);
-
-        using var output = ConsoleOutput.StartFullCapture();
-        var exit = await Command(f, [], context: context).HandleAsync(["--beta"]);
-
-        await Assert.That(exit).IsEqualTo(0);
-        await Assert.That(f.Layout.RecordedChannel()).IsEqualTo("beta");
-        await Assert.That((await AppConfig.LoadProfileConfig(Config.Root)).Profiles["script-update"].UpdateChannel).IsEqualTo("beta");
     }
 
     [Test]

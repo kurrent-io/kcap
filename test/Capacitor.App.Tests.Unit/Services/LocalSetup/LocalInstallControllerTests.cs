@@ -140,7 +140,6 @@ public class LocalInstallControllerTests {
 
         var failed = (LocalInstallOutcome.Failed)controller.Outcome!;
         await Assert.That(failed.Affordance).IsEqualTo(LocalInstallAffordance.Retry);
-        await Assert.That(failed.Code).IsEqualTo("cli_missing");
         await Assert.That(failed.Message).IsEqualTo("kcap CLI not found");
         await Assert.That(failed.LockedToLocal).IsFalse();
         await Assert.That(probe.Only("setup_local_install_finished").Properties["error_kind"]!.GetValue<string>()).IsEqualTo("cli_missing");
@@ -157,7 +156,6 @@ public class LocalInstallControllerTests {
 
         var failed = (LocalInstallOutcome.Failed)controller.Outcome!;
         await Assert.That(failed.Affordance).IsEqualTo(LocalInstallAffordance.Retry);
-        await Assert.That(failed.Code).IsEqualTo("spawn_failed");
         await Assert.That(failed.Message).Contains("spawn refused");
         await Assert.That(probe.Only("setup_local_install_finished").Properties["error_kind"]!.GetValue<string>()).IsEqualTo("spawn_failed");
     }

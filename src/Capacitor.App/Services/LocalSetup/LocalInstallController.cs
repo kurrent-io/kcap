@@ -62,8 +62,6 @@ public sealed class LocalInstallController(
         Embeddings     = embeddings;
         WindowsService = windowsService;
         var progress = new LocalSetupProgress(embeddings);
-        // Started before this run: the download it is doing is this page's first state, not four waiting rows.
-        if (prefetch is { Started: true } announcing) progress.AnnounceDownload(announcing.AnnouncedDownload);
         var interrupt = new CancellationTokenSource();
         _interrupt = interrupt;
         _exited    = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -180,17 +178,11 @@ public sealed class LocalInstallController(
             LocalSetupProgress progress, StreamingResult result, string unexplained, bool quitting,
             TaskCompletionSource exited) {
         var durable = Durable();
-        // A run that never reached the CLI prints no failed line, so the page would show an unexplained stop:
-        // what the app saw is the only cause there is, and retrying alone would fail the same way.
-        var cause = progress is { FailedCode: null, FailedMessage: null } && unexplained is "cli_missing" or "spawn_failed"
-            ? unexplained
-            : null;
         var outcome = LocalInstallOutcome.Settle(progress, result.ExitCode, durable.Pending || durable.CommittedLocal);
         if (outcome is LocalInstallOutcome.Failed failed) {
             // Without a failed line the stderr tail is the only account of why the child stopped.
             if (progress is { FailedCode: null, FailedMessage: null } && StderrTail.Text(result) is { } stderr)
                 outcome = failed with { Message = stderr };
-            if (cause is not null && outcome is LocalInstallOutcome.Failed unstarted) outcome = unstarted with { Code = cause };
             progress.Halt();
         }
 
