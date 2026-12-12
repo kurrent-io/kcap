@@ -1,7 +1,9 @@
 using System.Text.Json;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
+using Capacitor.Cli.Daemon.Harness.Claude;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
@@ -125,6 +127,24 @@ public class LocalSendTextTests {
         await Assert.That(ack.Reason).IsEqualTo(SendTextReasons.ProtectedKind);
         await Assert.That(agent.Status).IsEqualTo("Running");
         await Assert.That(rt.SentInputs).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_terminal_only_command_from_the_composer_is_refused_with_its_sentence() {
+        await using var orch = Build();
+        var rt    = new FakeHostedAgentRuntime("claude", emitsTerminalOutput: true);
+        var agent = AgentOrchestratorHarness.SeedAcpAgent(orch, "a1", rt);
+        var commands = new ClaudeComposerCommands(
+            _ => Task.FromResult<IReadOnlyList<ClaudeCommand>>([new(new HostedAgentCommand("model", null, null), [], BuiltIn: true)]),
+            TimeProvider.System);
+        await commands.Refresh(CancellationToken.None);
+        agent.TerminalOnlyCommands = commands;
+
+        var ack = await Send(orch, Payload("a1", "/model opus"));
+
+        await Assert.That(ack.Reason).IsEqualTo(SendTextReasons.DeliveryFailed);
+        await Assert.That(ack.Error).IsEqualTo(ITerminalOnlyCommands.Refusal);
+        await Assert.That(rt.UserInputs).IsEmpty();
     }
 
     /// <summary>Only the owner reaches the local socket, so composer text is theirs, and a stamped row says so. A message
