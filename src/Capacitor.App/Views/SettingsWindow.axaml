@@ -48,10 +48,10 @@
             </TabItem>
             <TabItem x:Name="PrivacyTab" Classes="settingsNav" AutomationProperties.Name="Privacy">
                 <TabItem.Header>
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <views:AppIcon Kind="Shield" Size="16" />
-                        <TextBlock Text="Privacy" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <views:AppIcon Kind="Shield" Size="16" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="Privacy" VerticalAlignment="Center" />
+                    </Grid>
                 </TabItem.Header>
                 <Border IsEnabled="{Binding !IsBusy}">
                     <views:CaptureSettingsView DataContext="{Binding Capture}" />
@@ -60,10 +60,10 @@
 
             <TabItem x:Name="DaemonTab" Classes="settingsNav" AutomationProperties.Name="Daemon">
                 <TabItem.Header>
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <views:AppIcon Kind="Server" Size="16" />
-                        <TextBlock Text="Daemon" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <views:AppIcon Kind="Server" Size="16" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="Daemon" VerticalAlignment="Center" />
+                    </Grid>
                 </TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <views:SettingsPage Classes="settingsPage">
@@ -200,10 +200,10 @@
             <TabItem x:Name="ExperimentalTab" Classes="settingsNav" AutomationProperties.Name="Experimental"
                      IsVisible="{Binding Experimental, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <TabItem.Header>
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <views:AppIcon Kind="FlaskConical" Size="16" />
-                        <TextBlock Text="Experimental" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <views:AppIcon Kind="FlaskConical" Size="16" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="Experimental" VerticalAlignment="Center" />
+                    </Grid>
                 </TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <views:SettingsPage Classes="settingsPage">
@@ -263,10 +263,10 @@
             <TabItem x:Name="SearchTab" Classes="settingsNav" AutomationProperties.Name="Search"
                      IsVisible="{Binding Search, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <TabItem.Header>
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <views:AppIcon Kind="Search" Size="16" />
-                        <TextBlock Text="Search" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <views:AppIcon Kind="Search" Size="16" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="Search" VerticalAlignment="Center" />
+                    </Grid>
                 </TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <views:SettingsPage Classes="settingsPage">
@@ -278,10 +278,10 @@
             <TabItem x:Name="BackgroundIntelligenceTab" Classes="settingsNav" AutomationProperties.Name="Background intelligence"
                      IsVisible="{Binding Intelligence, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <TabItem.Header>
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <views:AppIcon Kind="BrainCircuit" Size="16" />
-                        <TextBlock Text="Background intelligence" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <views:AppIcon Kind="BrainCircuit" Size="16" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="Background intelligence" VerticalAlignment="Center" />
+                    </Grid>
                 </TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <views:SettingsPage Classes="settingsPage">
@@ -295,10 +295,10 @@
             <TabItem x:Name="HarnessesTab" Classes="settingsNav" AutomationProperties.Name="Harnesses"
                      IsVisible="{Binding Harnesses, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <TabItem.Header>
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <views:AppIcon Kind="Terminal" Size="16" />
-                        <TextBlock Text="Harnesses" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <views:AppIcon Kind="Terminal" Size="16" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="Harnesses" VerticalAlignment="Center" />
+                    </Grid>
                 </TabItem.Header>
                 <Border IsEnabled="{Binding !IsBusy}">
                     <views:HarnessesSettingsView DataContext="{Binding Harnesses}" />
@@ -308,10 +308,10 @@
             <TabItem x:Name="AccountsTab" Classes="settingsNav" AutomationProperties.Name="Accounts"
                      IsVisible="{Binding Accounts, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <TabItem.Header>
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <views:AppIcon Kind="KeyRound" Size="16" />
-                        <TextBlock Text="Accounts" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <views:AppIcon Kind="KeyRound" Size="16" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="Accounts" VerticalAlignment="Center" />
+                    </Grid>
                 </TabItem.Header>
                 <views:AccountsSettingsView DataContext="{Binding Accounts}" />
             </TabItem>
@@ -319,10 +319,10 @@
             <TabItem x:Name="UsageDataTab" Classes="settingsNav" AutomationProperties.Name="Usage data"
                      IsVisible="{Binding Privacy, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <TabItem.Header>
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <views:AppIcon Kind="ChartNoAxesCombined" Size="16" />
-                        <TextBlock Text="Usage data" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <views:AppIcon Kind="ChartNoAxesCombined" Size="16" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="Usage data" VerticalAlignment="Center" />
+                    </Grid>
                 </TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <views:SettingsPage Classes="settingsPage">
@@ -374,10 +374,10 @@
             <TabItem x:Name="AppearanceTab" Classes="settingsNav" AutomationProperties.Name="Appearance"
                      IsVisible="{Binding Appearance, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <TabItem.Header>
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <views:AppIcon Kind="Palette" Size="16" />
-                        <TextBlock Text="Appearance" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <views:AppIcon Kind="Palette" Size="16" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="Appearance" VerticalAlignment="Center" />
+                    </Grid>
                 </TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <views:SettingsPage Classes="settingsPage">
@@ -514,10 +514,10 @@
 
             <TabItem x:Name="NotificationsTab" Classes="settingsNav" AutomationProperties.Name="Notifications">
                 <TabItem.Header>
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <views:AppIcon Kind="Bell" Size="16" />
-                        <TextBlock Text="Notifications" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <views:AppIcon Kind="Bell" Size="16" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="Notifications" VerticalAlignment="Center" />
+                    </Grid>
                 </TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <views:SettingsPage Classes="settingsPage">
@@ -604,10 +604,10 @@
             <TabItem x:Name="AppExperimentalTab" Classes="settingsNav" AutomationProperties.Name="Experimental app features"
                      IsVisible="{Binding AppExperimental, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <TabItem.Header>
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <views:AppIcon Kind="FlaskConical" Size="16" />
-                        <TextBlock Text="Experimental" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <views:AppIcon Kind="FlaskConical" Size="16" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="Experimental" VerticalAlignment="Center" />
+                    </Grid>
                 </TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <views:SettingsPage Classes="settingsPage">
@@ -652,10 +652,10 @@
             <TabItem x:Name="AboutTab" Classes="settingsNav" AutomationProperties.Name="About kcap"
                      IsVisible="{Binding About, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <TabItem.Header>
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <views:AppIcon Kind="Info" Size="16" />
-                        <TextBlock Text="About" VerticalAlignment="Center" />
-                    </StackPanel>
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                        <views:AppIcon Kind="Info" Size="16" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="About" VerticalAlignment="Center" />
+                    </Grid>
                 </TabItem.Header>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <views:SettingsPage Classes="settingsPage">
