@@ -380,10 +380,14 @@ internal partial class AgentOrchestrator {
     /// <summary>A stop under way decides whether the session still runs here, so its refusal would hold only until the
     /// stop settles: the takeover waits for that instead of being refused for good.</summary>
     async Task StopsSettledAsync(SessionId session, CancellationToken ct) {
-        var settling = _agents.Values
-            .Where(a => a.StopUnsettled && SessionId.Parse(SessionIds.Canonical(a.SessionId)) == session)
-            .Select(a => a.StopSettled.Task)
-            .ToArray();
+        Task[] settling;
+        lock (_ledgerLock) {
+            settling = [
+                .. _agents.Values
+                    .Where(a => a.StopUnsettled && SessionId.Parse(SessionIds.Canonical(a.SessionId)) == session)
+                    .Select(a => a.StopAttempt.Task),
+            ];
+        }
         if (settling.Length == 0) return;
 
         try { await Task.WhenAll(settling).WaitAsync(StopSettleWait, _time, ct); } catch (TimeoutException) { /* judged as it stands */ }

@@ -747,6 +747,31 @@ public class AgentOrchestratorHandoffTakeoverTests : IDisposable {
         await Assert.That(f.Server.HandoffBegins.Count).IsEqualTo(1);
     }
 
+    /// <summary>A stop retried after one that left the source's process running is waited for as the first stop is.</summary>
+    [Test]
+    public async Task A_source_whose_agent_is_stopped_again_is_taken_over_once_the_retry_settles() {
+        ServeSource();
+        await using var f = Build();
+        var pty = new SlowToDiePtyProcess();
+        f.Orch.SeedAgentForTest("source-agent", pty: pty).SessionId = SourceWire;
+        await using var client = new DuplexTestStream(new MemoryStream(), new MemoryStream());
+        var failed = f.Orch.HandleLocalStopAsync("source-agent", client, default);
+        await PumpUntilAsync(f, () => pty.Killing.IsCompleted, TimeSpan.FromSeconds(1));
+        pty.Outlast();
+        await PumpUntilAsync(f, () => failed.IsCompleted, TimeSpan.FromSeconds(1));
+        var retry = f.Orch.HandleLocalStopAsync("source-agent", client, default);
+        await PumpUntilAsync(f, () => pty.Killing.IsCompleted, TimeSpan.FromSeconds(1));
+
+        await f.Orch.HandleLaunchAgentForTest(Launch(f.Repo));
+        await Assert.That((await QueryAsync(f.Orch, Successor))?.State).IsEqualTo("running");
+
+        pty.Die();
+        await retry.WaitAsync(TimeSpan.FromSeconds(30));
+        var outcome = await SettledAsync(f);
+
+        await Assert.That(outcome.State).IsEqualTo("done");
+    }
+
     void WriteResumableEntry(Fixture f, HandoffSourceContext? source) {
         var stamp    = TimeProvider.System.GetUtcNow();
         var worktree = Tmp.CreateDir("wt-successor");

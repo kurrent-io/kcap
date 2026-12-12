@@ -871,7 +871,12 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     }
 
     void TakeBackFailedDraft() {
-        if (_disposed || IsLaunching || _drafts.TakeFailed(_session.SessionId) is not { } failed) return;
+        if (_disposed) return;
+        if (IsLaunching || _drafts.TakeFailed(_session.SessionId) is not { } failed) {
+            // A refusal that holds only for now can bring Resume back with no draft to return.
+            Recheck();
+            return;
+        }
         IsResuming = false;
         Apply(failed);
         _ = ReevaluateAsync(CancellationToken.None);

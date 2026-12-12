@@ -144,10 +144,12 @@ internal record AgentInstance(
     /// only after it.
     public TaskCompletionSource StopSettled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    /// A stop marks the agent Completed as it starts, but its process can run on until the stop settles. A stop retried
-    /// after a failed one runs past the first settlement, so stops still in flight count too.
-    public bool                 StopUnsettled     =>
-        Volatile.Read(ref StopsInFlight) > 0 || StopRequested && !StopSettled.Task.IsCompleted;
+    /// Completes once the stops in flight have settled and the report is sent; the first stop after that gets a new one,
+    /// so a stop retried after a failed one is waited for as the first was.
+    public TaskCompletionSource StopAttempt       { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// A stop marks the agent Completed as it starts, but its process can run on until the stop settles.
+    public bool                 StopUnsettled     => StopRequested && !StopAttempt.Task.IsCompleted;
 
     /// The status a stop found when it marked the agent Completed.
     public string?              StatusBeforeStop  { get; set; }
@@ -4951,9 +4953,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
         // A resume still being judged ends like any stopped agent; a shutdown's own resume mark stays.
         lock (_ledgerLock) {
+            if (agent.StopsInFlight++ == 0) agent.StopAttempt = new(TaskCreationOptions.RunContinuationsAsynchronously);
             agent.StopRequested = true;
             if (!_shutdownCts.IsCancellationRequested) agent.ResumePending = false;
-            agent.StopsInFlight++;
         }
 
         try {
@@ -5065,12 +5067,17 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // under the lock that registers a stop, so no stop already under way is missed.
             var shown = agent.ShownStatus;
             bool last, claimed;
+            TaskCompletionSource attempt;
             lock (_ledgerLock) {
                 last    = --agent.StopsInFlight == 0;
                 claimed = last && ClaimOwedStopReport(agent);
+                attempt = agent.StopAttempt;
             }
             if (claimed) SendStopReport(agent);
-            if (last) agent.StopSettled.TrySetResult();
+            if (last) {
+                agent.StopSettled.TrySetResult();
+                attempt.TrySetResult();
+            }
             if (agent.ShownStatus != shown) _statusNotifier.Pulse();
         }
     }

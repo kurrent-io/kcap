@@ -32,9 +32,10 @@ sealed class SlowToDiePtyProcess : IPtyProcess {
     public Task WaitForExitAsync(TimeSpan? _) => Task.CompletedTask;
 
     public Task TerminateAsync(TimeSpan? _) {
+        var givenUp = _givenUp.Task;
         _killing.TrySetResult();
 
-        return Task.WhenAny(_dead.Task, _givenUp.Task);
+        return Task.WhenAny(_dead.Task, givenUp);
     }
 
 #pragma warning disable CS1998

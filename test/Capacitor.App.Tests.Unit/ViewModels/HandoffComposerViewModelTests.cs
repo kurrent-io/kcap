@@ -1871,6 +1871,24 @@ public class HandoffComposerViewModelTests {
         await Assert.That(rig.Drafts.ResumeFailed(SessionId)).IsFalse();
     });
 
+    /// <summary>A resume whose hold expired before its agent showed up hides Resume; a refusal that holds only for now,
+    /// arriving after that, settles that nothing started and brings Resume back to the open composer.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_late_still_active_refusal_brings_resume_back_to_the_open_composer() => Run(async rig => {
+        OfferResume(rig);
+        var vm = await rig.ReadyAsync();
+        vm.Text = "carry on";
+        await vm.ResumeCommand.Execute().ToTask();
+
+        rig.Time.Advance(TimeSpan.FromMinutes(10));
+        await WaitUntilAsync(() => !vm.ResumeOffered && vm.Text == "carry on", what: "the expired resume returning its draft");
+
+        rig.Failures.OnNext(new LaunchFailure(LaunchedId, "resume_source_active"));
+
+        await WaitUntilAsync(() => vm.ResumeOffered, what: "the late refusal bringing Resume back");
+    });
+
     /// <summary>A hub refusal reaches the app behind SignalR's own lead, and is worded and remembered all the same.</summary>
     [Test]
     [NotInParallel("AvaloniaSession")]

@@ -93,8 +93,8 @@ public sealed class HandoffDrafts : IDisposable {
         return HandoffHold.AlreadyStarted;
     }
 
-    /// The source session of a draft a later failure handed back, on the UI thread, after the
-    /// hold's onFailed. Whichever composer calls TakeFailed first gets the draft.
+    /// The source session of a draft a later failure handed back, or of a Resume a refusal that holds only for now
+    /// cleared, on the UI thread, after the hold's onFailed. Whichever composer calls TakeFailed first gets the draft.
     public IObservable<string> FailedFor => _failedFor;
 
     /// A draft whose composer is gone before its launch settled, for the source's next composer. Called
@@ -221,14 +221,17 @@ public sealed class HandoffDrafts : IDisposable {
                     _failedFor.OnNext(held.SourceSessionId);
                 };
             }
-            if (_resumesExpired.Remove(id, out var expiredResume) && !HandoffFailureText.RefusesOnlyForNow(failure.Reason))
-                _resumeFailed.Add(expiredResume.Source);
+            string? cleared = null;
+            if (_resumesExpired.Remove(id, out var expiredResume)) {
+                if (HandoffFailureText.RefusesOnlyForNow(failure.Reason)) cleared = expiredResume.Source;
+                else _resumeFailed.Add(expiredResume.Source);
+            }
             _recentFailures[id] = (failure.Reason, now);
             foreach (var stale in _recentFailures.Where(kv => now - kv.Value.At > PendingTtl).Select(kv => kv.Key).ToList())
                 _recentFailures.Remove(stale);
             foreach (var stale in _pending.Where(kv => now - kv.Value.At > PendingTtl).Select(kv => kv.Key).ToList())
                 _pending.Remove(stale);
-            return null;
+            return cleared is null ? null : () => _failedFor.OnNext(cleared);
         }
     }
 
