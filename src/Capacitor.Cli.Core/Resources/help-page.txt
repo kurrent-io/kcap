@@ -23,12 +23,9 @@ Options for publish:
                                    page only; any the server could not link
                                    are named on stderr
   --session <id>                   A session this page came out of,
-                                   repeatable. Defaults to the ambient session
-                                   id when the environment names one, from
-                                   KCAP_SESSION_ID, CLAUDE_CODE_SESSION_ID
-                                   (Claude) or CODEX_THREAD_ID (Codex 0.81+),
-                                   so an agent's publish is attributed to its
-                                   own session without ceremony.
+                                   repeatable. Defaults to KCAP_SESSION_ID when
+                                   set, so an agent's publish is attributed to
+                                   its own session without ceremony.
   --update <pageId>                Publish a new version of an existing
                                    page. The URL does not change, so a link
                                    you already shared stays good. Content,

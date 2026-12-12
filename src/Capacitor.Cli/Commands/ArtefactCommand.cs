@@ -25,7 +25,7 @@ class ArtefactCommand(IArtefactsApi artefacts) {
         A page is private to you until you share it with `kcap sharing`, by the object key list, get and search print.
         --kind is prd, adr, design, report or other.
         --work-item links the page to a work item, by issue key or work item id, and may be repeated.
-        --session cites a session and may be repeated; it defaults to the ambient session id when the environment names one.
+        --session cites a session and may be repeated; it defaults to KCAP_SESSION_ID when set.
         --update publishes a new version of an existing page, which keeps its URL; it may change --kind.
         get prints the page's text, or its HTML with --html; --version reads an older version.
         search finds pages you can open by their title, description or text; --limit defaults to 20, and words after -- are searched as they are.

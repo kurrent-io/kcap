@@ -12,10 +12,8 @@ namespace Capacitor.Cli.Harness.Claude;
 static partial class ClaudeSessionEnv {
     public const string EnvFileVar = "CLAUDE_ENV_FILE";
 
-    /// <summary>Claude documents the file as a list of <c>export</c> lines to append, which is the form
-    /// written here on every platform: a <c>$env:</c> line is unverified against its loader and no longer
-    /// written. It ends in a bare LF on every platform, because a CR would become part of the value, and
-    /// the id is checked rather than escaped, so it cannot be broken out of.</summary>
+    /// <summary>Bash sources the file, so the id is checked rather than quoted, and the line ends in a
+    /// bare LF on every platform: a CR would become part of the value.</summary>
     public static void Persist(string body, string? envFile, TextWriter stderr) {
         if (string.IsNullOrEmpty(envFile)) return;
 

@@ -986,7 +986,7 @@ switch (command) {
         var stSessionId = ArgParsing.ResolveSessionIdFromEnv();
 
         if (stSessionId is null) {
-            Console.Error.WriteLine("No session ID found in CLAUDE_CODE_SESSION_ID, KCAP_SESSION_ID or CODEX_THREAD_ID.");
+            Console.Error.WriteLine("No session ID found in KCAP_SESSION_ID or CODEX_THREAD_ID.");
             Console.Error.WriteLine("Run set-title inside an active Claude Code / Codex CLI 0.81+ session.");
 
             return 1;

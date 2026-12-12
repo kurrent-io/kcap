@@ -9,8 +9,6 @@ public class ClaudeSessionEnvTests {
     static string Hook(string eventName, string sessionId) =>
         new JsonObject { ["hook_event_name"] = eventName, ["session_id"] = sessionId }.ToJsonString();
 
-    /// <summary>Claude documents the file as <c>export</c> lines appended to it, so that is the one form
-    /// written — on every platform.</summary>
     [Test]
     public async Task Session_start_appends_a_dashless_export_ending_in_a_bare_lf() {
         var envFile = Tmp.CreateFile("env.sh", "export EXISTING=1\n");
@@ -40,13 +38,12 @@ public class ClaudeSessionEnvTests {
         await Assert.That(File.Exists(envFile)).IsFalse();
     }
 
-    /// <summary>An id is checked to a plain name rather than quoted, so the value cannot carry syntax
-    /// into whichever shell applies the file.</summary>
+    /// <summary>The file is sourced by bash, so an id that is not a plain name never reaches it.</summary>
     [Test]
     public async Task A_session_id_carrying_shell_syntax_is_not_written() {
         var envFile = Tmp.PathTo("env.sh");
 
-        ClaudeSessionEnv.Persist(Hook("SessionStart", "abc'; rm -rf ~; '"), envFile, TextWriter.Null);
+        ClaudeSessionEnv.Persist(Hook("SessionStart", "abc; rm -rf ~"), envFile, TextWriter.Null);
 
         await Assert.That(File.Exists(envFile)).IsFalse();
     }
