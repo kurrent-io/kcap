@@ -129,7 +129,7 @@
                     <StackPanel Spacing="10"
                                 IsVisible="{Binding QuarantineNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                         <TextBlock x:Name="QuarantineNoticeText" Text="{Binding QuarantineNotice}"
-                                   TextWrapping="Wrap" Foreground="{StaticResource OnboardingWarningBrush}" />
+                                   TextWrapping="Wrap" Foreground="{StaticResource KcapWarningBrush}" />
                         <Button x:Name="AcknowledgeQuarantineButton" Classes="kcapPrimary"
                                 Content="Acknowledge"
                                 Command="{Binding AcknowledgeQuarantineCommand}"

@@ -7,6 +7,12 @@
              xmlns:icons="clr-namespace:Capacitor.App.Views"
              x:Class="Capacitor.App.Views.Onboarding.InstallPaneView"
              x:DataType="vm:InstallStepViewModel">
+    <!-- The pane's surface is dark in every app theme, so the search card it hosts takes the pane's colours. -->
+    <UserControl.Resources>
+        <StaticResource x:Key="SearchChoiceInkBrush" ResourceKey="OnboardingTextBrush" />
+        <StaticResource x:Key="SearchChoiceDetailBrush" ResourceKey="OnboardingBodyBrush" />
+        <StaticResource x:Key="SearchChoiceErrorBrush" ResourceKey="OnboardingDangerTextBrush" />
+    </UserControl.Resources>
     <StackPanel Spacing="14">
         <Border Classes="onboardingWarning" IsVisible="{Binding RefusalVisible}">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">

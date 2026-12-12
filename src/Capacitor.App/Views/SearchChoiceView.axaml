@@ -5,11 +5,14 @@
              x:DataType="vm:SearchChoiceViewModel">
     <UserControl.Styles>
         <Style Selector="TextBlock.detail">
-            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
+            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
             <Setter Property="TextWrapping" Value="Wrap" />
-            <!-- This card sits on the onboarding pane, which is dark in every app theme: the theme's muted text
-                 would be dark-on-dark there. -->
-            <Setter Property="Foreground" Value="{StaticResource OnboardingMutedBrush}" />
+            <!-- Hosts draw this card on a theme's card or on the onboarding pane, whose surface is dark in every
+                 app theme; each host maps these keys to the surface it draws on. -->
+            <Setter Property="Foreground" Value="{DynamicResource SearchChoiceDetailBrush}" />
+        </Style>
+        <Style Selector="TextBlock.detailError">
+            <Setter Property="Foreground" Value="{DynamicResource SearchChoiceErrorBrush}" />
         </Style>
         <!-- A link inside a sentence: underlined text, no button chrome on hover or press. -->
         <Style Selector="Button.inlineLink">
@@ -23,7 +26,7 @@
                          Button.inlineLink:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.inlineLink:pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="Foreground" Value="{StaticResource OnboardingTextBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource SearchChoiceInkBrush}" />
         </Style>
         <Style Selector="Button.inlineLink TextBlock">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
@@ -35,7 +38,7 @@
         </Style>
         <Style Selector="RadioButton">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
-            <Setter Property="Foreground" Value="{StaticResource OnboardingTextBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource SearchChoiceInkBrush}" />
         </Style>
     </UserControl.Styles>
     <StackPanel Spacing="10">
@@ -102,8 +105,7 @@
                     <TextBox x:Name="SearchOtherModel" Classes="onboardingField"
                              PlaceholderText="Model name, e.g. nomic-embed-text" Text="{Binding OtherModel, Mode=TwoWay}"
                              IsVisible="{Binding UseOther}" AutomationProperties.Name="Ollama embedding model" />
-                    <TextBlock x:Name="SearchOtherModelError" Classes="detail" Text="{Binding OtherModelError}"
-                               Foreground="{StaticResource OnboardingDangerBrush}"
+                    <TextBlock x:Name="SearchOtherModelError" Classes="detail detailError" Text="{Binding OtherModelError}"
                                IsVisible="{Binding OtherModelError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 </StackPanel>
             </RadioButton>
