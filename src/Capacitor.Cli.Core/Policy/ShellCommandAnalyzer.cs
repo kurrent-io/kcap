@@ -11,17 +11,17 @@ public sealed record ShellAnalysis(bool Analyzed, IReadOnlyList<ShellSegment> Se
 /// Allowlist grammar: literal-token simple commands joined by top-level '&amp;&amp;', ';' or '|'.
 /// Anything else — a nested shell, a compound statement, any word the grammar cannot read as a
 /// literal — is unanalyzed and therefore never allow-eligible, the one guarantee obfuscation
-/// cannot defeat. The nested-shell ban is a MAINTAINED LIST of known interpreter names matched
-/// against literal argv tokens, not a claim to recognize every interpreter that exists. A wrapper
-/// that re-splits one argument into a new command line can hide a name inside a single token, so
-/// the known such form ('env -S' / '--split-string') is refused outright; an unknown program taking
-/// a command-string argument is governed by the rules that govern that program. An interpreter the
-/// list does not name stays analyzable and is allow-eligible exactly when the analyzed command is
-/// fully covered by the policy's ordinary allow patterns — a pattern naming it, a glob spanning its
-/// position, or a wrapper rule granting it argv — every such pattern a visible grant an author wrote
-/// into the file. What the list guarantees is narrower: a LISTED shell name in any argv position is
-/// never allow-eligible under any pattern, and deny/ask govern an unlisted one like any other
-/// program.
+/// cannot defeat. The nested-shell and eval ban is a MAINTAINED LIST of known interpreter and
+/// command-string evaluator names matched against literal argv tokens, not a claim to recognize
+/// every one that exists. A wrapper that re-splits one argument into a new command line can hide a
+/// name inside a single token, so the known such form ('env -S' / '--split-string') is refused
+/// outright; an unknown program taking a command-string argument is governed by the rules that
+/// govern that program. A program the list does not name stays analyzable and is allow-eligible
+/// exactly when the analyzed command is fully covered by the policy's ordinary allow patterns — a
+/// pattern naming it, a glob spanning its position, or a wrapper rule granting it argv — every such
+/// pattern a visible grant an author wrote into the file. What the list guarantees is narrower: a
+/// LISTED name in any argv position is never allow-eligible under any pattern, and deny/ask govern
+/// an unlisted one like any other program.
 /// When in doubt, return Unanalyzed.
 /// </summary>
 public static class ShellCommandAnalyzer {
@@ -29,7 +29,13 @@ public static class ShellCommandAnalyzer {
     static readonly HashSet<string> ForbiddenPrograms = new(StringComparer.OrdinalIgnoreCase)
         { "eval", "exec", "sh", "bash", "zsh", "dash", "ksh", "csh", "tcsh", "fish", "ash",
           "mksh", "yash", "busybox", "pwsh", "powershell", "cmd",
-          "nu", "xonsh", "elvish", "osh", "oil", "rc", "es", "ion", "tclsh" };
+          "nu", "xonsh", "elvish", "osh", "oil", "rc", "es", "ion", "tclsh",
+          "invoke-expression", "iex", "invoke-command", "icm",
+          "start-process", "saps", "start-job", "start-threadjob" };
+
+    // PowerShell's `start` alias is deliberately absent: it is also argv[1] of `docker start` and
+    // `systemctl start`, and the program it launches sits in argv under its own name, so listing it
+    // would withhold allow coverage from those for nothing.
 
     // Reserved only in command position, and case-sensitively so — `echo if` is an ordinary
     // argument and a program spelled `IF` is an ordinary program, but a segment STARTING with one

@@ -86,6 +86,14 @@ public class ShellCommandAnalyzerTests {
     [Arguments("if true; then rm -rf x; fi")]    // compound statement, not three simple commands
     [Arguments("for i in a; do echo x; done")]   // compound statement
     [Arguments("while true; do x; done")]        // compound statement
+    [Arguments("Invoke-Expression 'rm -rf x'")]  // PowerShell command-string evaluator
+    [Arguments("iex 'rm -rf x'")]                 // its alias
+    [Arguments("Invoke-Command -ScriptBlock 'x'")] // PowerShell remote/script-block evaluator
+    [Arguments("icm -ScriptBlock 'x'")]           // its alias
+    [Arguments("Start-Process -FilePath notepad.exe")] // process launcher
+    [Arguments("saps notepad")]                   // its alias
+    [Arguments("Start-Job -ScriptBlock 'x'")]     // job launcher
+    [Arguments("git commit -m 'iex runs'")]       // deliberate over-match: any token naming one
     public async Task Banned_constructs_are_unanalyzed(string command) {
         var r = ShellCommandAnalyzer.Analyze(command);
         await Assert.That(r.Analyzed).IsFalse();
@@ -102,6 +110,8 @@ public class ShellCommandAnalyzerTests {
     [Arguments("grep 'a*b' file.txt")]           // glob chars inside quotes are literal
     [Arguments("echo if")]                       // a reserved word is reserved in command position only
     [Arguments("git log --grep=done")]           // reserved word inside an argument
+    [Arguments("docker start api")]              // `start` listed as an alias would over-match a subcommand
+    [Arguments("systemctl start nginx")]
     public async Task Literal_lookalikes_stay_analyzed(string command) =>
         await Assert.That(ShellCommandAnalyzer.Analyze(command).Analyzed).IsTrue();
 }
