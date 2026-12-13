@@ -39,6 +39,9 @@ public sealed record ChatSessionInfo(
     /// A terminal session the daemon steers rather than hosts.
     public bool IsAttached { get; init; }
 
+    /// An attached session whose mod stops its running turn when its owner interrupts it.
+    public bool ModInterrupts { get; init; }
+
     /// Nothing writes the transcript any more. Only the local lane knows: the daemon drops an agent
     /// after completing its journal, while its status reads ended before the agent has exited.
     public bool WriterDone { get; init; }
@@ -69,6 +72,6 @@ public sealed record ChatSessionInfo(
         TerminalDialog: row.TerminalDialog,
         AccountDirectory: row.AccountDirectory, AccountId: row.AccountId, AccountLabel: row.AccountLabel) {
         WaitsOnUser = AgentAttention.WaitsOnUser(row), TakesAttachments = row.Kind == "agent",
-        IsAttached = row.IsAttached, Host = ModelHost.Of(row),
+        IsAttached = row.IsAttached, ModInterrupts = row.ModInterrupts, Host = ModelHost.Of(row),
     };
 }

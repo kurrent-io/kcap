@@ -831,7 +831,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// the box leaves rather than sitting empty and greyed under the card.
     public bool ShowsComposerInput => ShowsComposer && !HasTerminalMenu;
 
-    /// A session the daemon steers: the server refuses its Escape, so its interrupt shows disabled.
+    /// A session the daemon steers.
     public bool IsAttached {
         get;
         private set {
@@ -841,7 +841,18 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
     }
 
-    public string InterruptTip => IsAttached ? AttachedAgentCopy.InterruptWhereItRuns : "Interrupt the current turn without ending the session";
+    /// The attached session's mod stops its turn on Escape. Without it the server refuses the key, so the interrupt
+    /// shows disabled.
+    public bool ModInterrupts {
+        get;
+        private set {
+            if (field == value) return;
+            this.RaiseAndSetIfChanged(ref field, value);
+            this.RaisePropertyChanged(nameof(InterruptTip));
+        }
+    }
+
+    public string InterruptTip => IsAttached && !ModInterrupts ? AttachedAgentCopy.InterruptWhereItRuns : "Interrupt the current turn without ending the session";
 
     /// An attached agent that has gone ended nothing in its session, so it never reads as a finished one.
     static readonly AgentStatusPresentation SteeringEnded = new(AgentStatusKind.Done, AttachedAgentCopy.SteeringEnded,
@@ -1323,11 +1334,15 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             .Subscribe(changes => {
                 foreach (var change in changes) {
                     switch (change.Reason) {
-                        case ChangeReason.Add or ChangeReason.Update: _requests[change.Key] = change.Current; break;
+                        case ChangeReason.Add or ChangeReason.Update:
+                            _requests[change.Key] = change.Current;
+                            if (_intakeNotice.Value == AttachedAgentCopy.AnsweredInSession) Notice(null);
+                            break;
                         case ChangeReason.Remove:
                             _requests.Remove(change.Key);
                             _withdrawing.Remove(change.Key);
                             _withdrawFailures.Remove(change.Key);
+                            if (IsAttached && change.Current.AnsweredAtTerminal) Notice(AttachedAgentCopy.AnsweredInSession);
                             break;
                     }
                 }
@@ -1385,10 +1400,18 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                     && (AgentStatus.Kind == AgentStatusKind.Working || AgentStatus.IsRunningUnknownTurn))
             .DisposeWith(_disposables);
 
+        // An attached session shows the button without its input being able to send the key, to point at the session.
+        var canInterrupt = Observable.CombineLatest(
+                this.WhenAnyValue(x => x.ShowsInterrupt, x => x.IsAttached, x => x.ModInterrupts,
+                    (shows, attached, mod) => shows && (!attached || mod)),
+                _input.WhenAnyValue(i => i.CanInterrupt),
+                (offered, can) => offered && can)
+            .DistinctUntilChanged();
+
         // The button still interrupts an unproven turn; only the shortcut, which a user presses
         // without looking, needs the daemon's proof that a prompt is not sitting idle.
-        _canInterruptWithEscape = this.WhenAnyValue(x => x.ShowsInterrupt, x => x.AgentStatus, x => x.IsAttached,
-                (shows, status, attached) => shows && !attached && status.InForegroundTurn)
+        _canInterruptWithEscape = Observable.CombineLatest(canInterrupt, this.WhenAnyValue(x => x.AgentStatus),
+                (can, status) => can && status.InForegroundTurn)
             .ToProperty(this, x => x.CanInterruptWithEscape, initialValue: false)
             .DisposeWith(_disposables);
 
@@ -1608,9 +1631,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         });
         _disposables.Add(DiscardQueuedCommand);
 
-        InterruptCommand = ReactiveCommand.CreateFromTask(
-            () => _input.InterruptAsync(_lifetimeToken),
-            this.WhenAnyValue(x => x.ShowsInterrupt, x => x.IsAttached, (shows, attached) => shows && !attached));
+        InterruptCommand = ReactiveCommand.CreateFromTask(() => _input.InterruptAsync(_lifetimeToken), canInterrupt);
         _disposables.Add(InterruptCommand);
 
         OpenLinkCommand = ReactiveCommand.Create(openLink ?? (url => LinkPolicy.Open(_opener, url)));
@@ -1723,6 +1744,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         ReadOnlyNotice = info.ReadOnlyNotice;
         IsReadOnlyParticipant = info.ReadOnlyNotice.Length > 0;
         IsAttached = info.IsAttached;
+        ModInterrupts = info.ModInterrupts;
         TakesAttachments = info.TakesAttachments;
         _vendor = info.Vendor;
         _root = info.Root;

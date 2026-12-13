@@ -105,18 +105,30 @@ public class DesktopNotificationCoordinatorTests {
         await Assert.That(h.Sink.Shown.Count).IsEqualTo(1);
     }
 
-    /// Only its terminal can answer an attached session's prompt, so the notice opens the session and answers nothing.
+    public enum Held { Here, OnServer, RecordedOnly }
+
+    /// An attached session's permission a hook waits on kcap for is answered from the notice, as any agent's is. One the
+    /// session only recorded waits in the session, so that notice opens the session and answers nothing.
     [Test]
-    public async Task An_attached_sessions_permission_only_opens_the_session() {
+    [Arguments(Held.Here, true)]
+    [Arguments(Held.OnServer, true)]
+    [Arguments(Held.RecordedOnly, false)]
+    public async Task An_attached_sessions_permission_is_answered_from_the_notice_only_while_a_hook_waits(Held held, bool answers) {
         using var h = new Harness();
         h.Directory.Rows.Clear();
         h.Directory.Rows.AddOrUpdate(Row(kind: "attached"));
-        h.Permissions.Add(PermissionEntries.ServerEntry());
+        var entry = held switch {
+            Held.Here => PermissionEntries.Entry(),
+            Held.OnServer => PermissionEntries.ServerEntry(),
+            _ => PermissionEntries.Recorded(),
+        };
+        h.Permissions.Add(entry);
 
         var notification = h.Sink.Shown.Single();
-        await Assert.That(notification.Actions.Select(a => a.Id)).IsEquivalentTo(["open"]);
+        await Assert.That(notification.Actions.Select(a => a.Id)).IsEquivalentTo(answers ? new[] { "allow", "always", "decline" } : ["open"]);
+        h.Permissions.Queue(PermissionResolveKind.Applied);
         h.Sink.Callbacks[notification.Id]("allow");
-        await Assert.That(h.Permissions.Resolved).IsEmpty();
+        await Assert.That(h.Permissions.Resolved).IsEquivalentTo(answers ? new[] { (entry.RequestId, PermissionAnswer.Allow) } : []);
     }
 
     [Test]

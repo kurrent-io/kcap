@@ -39,8 +39,9 @@ public class ModAttachmentsTests {
         AgentOrchestratorHarness.BuildOrchestrator(
             server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(), attachments: _ => attachments);
 
-    static async Task<string> AttachAsync(ModAttachments attachments, string session = Session, string key = Key, string? replaces = null) {
-        var reply = await attachments.AttachAsync(session, key, replaces, CancellationToken.None);
+    static async Task<string> AttachAsync(
+            ModAttachments attachments, string session = Session, string key = Key, string? replaces = null, bool interrupts = false) {
+        var reply = await attachments.AttachAsync(session, key, replaces, CancellationToken.None, interrupts);
 
         return reply.AgentId ?? throw new InvalidOperationException($"refused: {reply.Refused}");
     }
@@ -50,6 +51,9 @@ public class ModAttachmentsTests {
 
     static Task<SteeringNextReply?> IdleAsync(ModAttachments attachments, string agentId, string key = Key) =>
         attachments.NextAsync(agentId, key, idle: true, outstanding: null);
+
+    static Task<SteeringNextReply?> BusyAsync(ModAttachments attachments, string agentId) =>
+        attachments.NextAsync(agentId, Key, idle: false, outstanding: null);
 
     sealed class SpyStrategy : IRestartStrategy {
         public int Calls;
@@ -162,6 +166,285 @@ public class ModAttachmentsTests {
 
         await Assert.That(await IdleAsync(attachments, agentId)).IsEqualTo(SteeringNextReply.Handover(next, "still wanted"));
         await Assert.That(server.HandoverRequests.Select(r => r.DispatchId)).IsEquivalentTo([settled, next]);
+    }
+
+    /// <summary>The owner may answer a session's prompts remotely only while the server says so on the registration that
+    /// holds it; a lost connection takes that back until a registration says it again.</summary>
+    [Test]
+    public async Task A_session_is_steered_for_its_prompts_only_while_its_registration_allows_it() {
+        var server = new CaptureServerConnection { AttachedRegistrationAnswer = _ => new AgentRegisteredResponse(true, RemoteApprovals: true) };
+        await using var attachments = Attachments(server);
+        var canonical = SessionIds.Canonical(Session)!;
+        var agentId   = await AttachAsync(attachments);
+
+        await Assert.That(attachments.SteeredBy(canonical)).IsEqualTo((agentId, Key));
+        await Assert.That(attachments.SteersAs(agentId, Key)).IsTrue();
+        await Assert.That(attachments.SteersAs(agentId, OtherKey)).IsFalse();
+
+        server.RaiseConnectionLost();
+        await Assert.That(attachments.SteeredBy(canonical)).IsNull();
+        await Assert.That(attachments.SteersAs(agentId, Key)).IsFalse();
+
+        await attachments.ReRegisterAsync();
+        await Assert.That(attachments.SteeredBy(canonical)).IsEqualTo((agentId, Key));
+
+        server.AttachedRegistrationAnswer = _ => AgentRegisteredResponse.Accepted;
+        await attachments.ReRegisterAsync();
+        await Assert.That(attachments.SteeredBy(canonical)).IsNull();
+        await Assert.That(attachments.SteersAs(agentId, Key)).IsFalse();
+        await Assert.That(attachments.HoldsAs(agentId, Key)).IsTrue();
+    }
+
+    /// <summary>A registration's answer holds only for the connection it was asked on: one that comes back after that
+    /// connection was lost lets nobody answer the session's prompts remotely.</summary>
+    [Test]
+    public async Task A_registration_answered_after_its_connection_was_lost_allows_no_remote_answers() {
+        var server = new CaptureServerConnection();
+        server.AttachedRegistrationAnswer = _ => {
+            server.RaiseConnectionLost();
+
+            return new AgentRegisteredResponse(true, RemoteApprovals: true);
+        };
+        await using var attachments = Attachments(server);
+        var canonical = SessionIds.Canonical(Session)!;
+        var agentId   = await AttachAsync(attachments);
+
+        await Assert.That(attachments.SteeredBy(canonical)).IsNull();
+
+        await attachments.ReRegisterAsync();
+        await Assert.That(attachments.SteeredBy(canonical)).IsNull();
+        await Assert.That(attachments.HoldsAs(agentId, Key)).IsTrue();
+    }
+
+    /// <summary>A first attachment answered after its connection was lost was not live when the next connection
+    /// re-registered what was, so the sweep registers it there.</summary>
+    [Test]
+    public async Task A_first_attachment_answered_after_its_connection_was_lost_registers_on_the_next() {
+        var server = new CaptureServerConnection();
+        var lost   = false;
+        server.AttachedRegistrationAnswer = _ => {
+            if (!lost) {
+                lost = true;
+                server.RaiseConnectionLost();
+            }
+
+            return new AgentRegisteredResponse(true, RemoteApprovals: true);
+        };
+        await using var attachments = Attachments(server);
+        var canonical = SessionIds.Canonical(Session)!;
+        var agentId   = await AttachAsync(attachments);
+
+        await Assert.That(attachments.SteeredBy(canonical)).IsNull();
+
+        await attachments.SweepAsync();
+        await Assert.That(attachments.SteeredBy(canonical)).IsEqualTo((agentId, Key));
+        await Assert.That(server.AttachedRegistrations.Count).IsEqualTo(2);
+    }
+
+    /// <summary>A registration that does not let the owner answer remotely withdraws what the session's hooks hold; one
+    /// that does withdraws nothing.</summary>
+    [Test]
+    public async Task A_registration_without_remote_answers_withdraws_the_held_prompts() {
+        var server = new CaptureServerConnection { AttachedRegistrationAnswer = _ => new AgentRegisteredResponse(true, RemoteApprovals: true) };
+        var ended  = new List<string>();
+        await using var attachments = Attachments(server);
+        attachments.Ended = ended.Add;
+        var agentId = await AttachAsync(attachments);
+
+        await attachments.ReRegisterAsync();
+        await Assert.That(ended).IsEmpty();
+
+        server.AttachedRegistrationAnswer = _ => AgentRegisteredResponse.Accepted;
+        await attachments.ReRegisterAsync();
+        await Assert.That(ended).IsEquivalentTo([agentId]);
+    }
+
+    /// <summary>The controls the mod declared go on every announcement of its agent, a restarted daemon's included; an
+    /// older mod declares none.</summary>
+    [Test]
+    public async Task The_controls_a_mod_declares_go_on_every_registration_of_its_agent() {
+        var first = new CaptureServerConnection();
+
+        await using (var before = Attachments(first)) {
+            await AttachAsync(before, interrupts: true);
+            await AttachAsync(before, session: Later, key: OtherKey);
+        }
+
+        var server = new CaptureServerConnection();
+        await using var restarted = Attachments(server);
+        await restarted.ReRegisterAsync();
+
+        foreach (var registrations in new[] { first.AttachedRegistrations, server.AttachedRegistrations }) {
+            var controls = registrations.ToDictionary(r => r.SessionId!, r => r.Controls);
+            await Assert.That(controls[Session]).IsEquivalentTo([AttachedAgentControls.Interrupt]);
+            await Assert.That(controls[Later]).IsNull();
+        }
+    }
+
+    /// <summary>Escape stops the turn the mod is in: its next poll carries the interrupt, once.</summary>
+    [Test]
+    public async Task Escape_reaches_a_running_turn_on_the_mods_next_poll_once() {
+        await using var attachments = Attachments(new CaptureServerConnection());
+        var agentId = await AttachAsync(attachments, interrupts: true);
+        await Assert.That(await BusyAsync(attachments, agentId)).IsNull();
+
+        await Assert.That(attachments.TakeKey(agentId, "Escape")).IsTrue();
+
+        await Assert.That(await BusyAsync(attachments, agentId)).IsEqualTo(SteeringNextReply.Interrupting);
+        await Assert.That(await BusyAsync(attachments, agentId)).IsNull();
+    }
+
+    /// <summary>An interrupt stops only the turn the owner saw: none when the mod last said no turn ran, and none once
+    /// a turn has ended under it or it has waited long enough for a later turn to have started.</summary>
+    [Test]
+    public async Task An_interrupt_with_no_turn_to_stop_is_dropped() {
+        await using var attachments = Attachments(new CaptureServerConnection());
+        var agentId = await AttachAsync(attachments, interrupts: true);
+
+        await IdleAsync(attachments, agentId);
+        attachments.TakeKey(agentId, "Escape");
+        await Assert.That(await BusyAsync(attachments, agentId)).IsNull();
+
+        attachments.TakeKey(agentId, "Escape");
+        await IdleAsync(attachments, agentId);
+        await Assert.That(await BusyAsync(attachments, agentId)).IsNull();
+
+        attachments.TakeKey(agentId, "Escape");
+        _time.Advance(ModAttachments.InterruptLifetime);
+        await Assert.That(await BusyAsync(attachments, agentId)).IsNull();
+
+        attachments.TakeKey(agentId, "Escape");
+        _time.Advance(ModAttachments.InterruptLifetime - TimeSpan.FromMilliseconds(1));
+        await Assert.That(await BusyAsync(attachments, agentId)).IsEqualTo(SteeringNextReply.Interrupting);
+    }
+
+    /// <summary>An interrupt is queued for the turn the mod's last poll ran, and a poll from a later turn drops it.</summary>
+    [Test]
+    public async Task An_interrupt_queued_in_one_turn_does_not_stop_the_next() {
+        await using var attachments = Attachments(new CaptureServerConnection());
+        var agentId = await AttachAsync(attachments, interrupts: true);
+        await attachments.NextAsync(agentId, Key, idle: false, outstanding: null, turnId: "t1");
+
+        attachments.TakeKey(agentId, "Escape");
+
+        await Assert.That(await attachments.NextAsync(agentId, Key, idle: false, outstanding: null, turnId: "t2")).IsNull();
+        await Assert.That(await attachments.NextAsync(agentId, Key, idle: false, outstanding: null, turnId: "t2")).IsNull();
+    }
+
+    /// <summary>A prompt the daemon holds for the agent takes the interrupt, when the key arrives or by the next poll,
+    /// and the hook's answer stops the turn, so the mod is told nothing.</summary>
+    [Test]
+    public async Task A_held_prompt_takes_the_interrupt_instead_of_the_mod() {
+        await using var attachments = Attachments(new CaptureServerConnection());
+        var held        = false;
+        var interrupted = new List<string>();
+        attachments.InterruptHeld = agentId => {
+            interrupted.Add(agentId);
+
+            return held;
+        };
+        var agentId = await AttachAsync(attachments, interrupts: true);
+        await BusyAsync(attachments, agentId);
+
+        held = true;
+        attachments.TakeKey(agentId, "Escape");
+        await Assert.That(await BusyAsync(attachments, agentId)).IsNull();
+        await Assert.That(interrupted).IsEquivalentTo([agentId]);
+
+        held = false;
+        attachments.TakeKey(agentId, "Escape");
+        held = true;
+        await Assert.That(await BusyAsync(attachments, agentId)).IsNull();
+        await Assert.That(await BusyAsync(attachments, agentId)).IsNull();
+        await Assert.That(interrupted).IsEquivalentTo([agentId, agentId, agentId]);
+    }
+
+    /// <summary>Escape is the only key an attached agent takes, and a key for an agent the daemon does not hold is left
+    /// to its hosted agents.</summary>
+    [Test]
+    public async Task Other_keys_are_dropped_and_an_agent_not_held_is_not_taken() {
+        await using var attachments = Attachments(new CaptureServerConnection());
+        var agentId = await AttachAsync(attachments, interrupts: true);
+        await BusyAsync(attachments, agentId);
+
+        await Assert.That(attachments.TakeKey(agentId, "Enter")).IsTrue();
+        await Assert.That(attachments.TakeKey(agentId, "CtrlC")).IsTrue();
+        await Assert.That(await BusyAsync(attachments, agentId)).IsNull();
+        await Assert.That(attachments.TakeKey(AgentOf(Later), "Escape")).IsFalse();
+    }
+
+    /// <summary>The server's key for an attached agent reaches its attachment.</summary>
+    [Test]
+    public async Task The_servers_escape_reaches_the_attachment() {
+        var server = new CaptureServerConnection();
+        await using var attachments = Attachments(server);
+        await using var orch = Orchestrator(server, attachments);
+        var agentId = await AttachAsync(attachments, interrupts: true);
+        await BusyAsync(attachments, agentId);
+
+        await orch.HandleSendSpecialKeyForTest(agentId, "Escape");
+
+        await Assert.That(await BusyAsync(attachments, agentId)).IsEqualTo(SteeringNextReply.Interrupting);
+    }
+
+    /// <summary>The mod's report on an interrupt withdraws the prompts held in the turn it aborted: once, and only for
+    /// the turn the interrupt went out for and from the attached process. A turn it found ended withdraws nothing.</summary>
+    [Test]
+    public async Task Only_the_aborted_turn_the_interrupt_went_out_for_withdraws_its_prompts() {
+        await using var attachments = Attachments(new CaptureServerConnection());
+        var interrupted = new List<string>();
+        attachments.InterruptHeld = agentId => {
+            interrupted.Add(agentId);
+
+            return false;
+        };
+        var agentId = await AttachAsync(attachments, interrupts: true);
+
+        async Task HandOutAsync(string turn) {
+            await attachments.NextAsync(agentId, Key, idle: false, outstanding: null, turnId: turn);
+            attachments.TakeKey(agentId, "Escape");
+            await Assert.That(await attachments.NextAsync(agentId, Key, idle: false, outstanding: null, turnId: turn))
+                .IsEqualTo(SteeringNextReply.Interrupting);
+            interrupted.Clear();
+        }
+
+        attachments.Interrupted(agentId, Key, aborted: true, turnId: "t1");
+        await Assert.That(interrupted).IsEmpty();
+
+        await HandOutAsync("t1");
+        attachments.Interrupted(agentId, OtherKey, aborted: true, turnId: "t1");
+        attachments.Interrupted(agentId, Key, aborted: true, turnId: "t2");
+        await Assert.That(interrupted).IsEmpty();
+
+        attachments.Interrupted(agentId, Key, aborted: true, turnId: "t1");
+        attachments.Interrupted(agentId, Key, aborted: true, turnId: "t1");
+        await Assert.That(interrupted).IsEquivalentTo([agentId]);
+
+        await HandOutAsync("t2");
+        attachments.Interrupted(agentId, Key, aborted: false, turnId: "t2");
+        attachments.Interrupted(agentId, Key, aborted: true, turnId: "t2");
+        await Assert.That(interrupted).IsEmpty();
+    }
+
+    /// <summary>A session's prompts are its attached process's hooks': each way that process stops being the attached one
+    /// is reported, and the same process attaching again is not.</summary>
+    [Test]
+    public async Task An_attachment_ending_is_reported_and_the_same_process_attaching_again_is_not() {
+        var server = new CaptureServerConnection();
+        await using var attachments = Attachments(server);
+        var ended = new List<string>();
+        attachments.Ended = ended.Add;
+
+        var agentId = await AttachAsync(attachments);
+        await AttachAsync(attachments);
+        await Assert.That(ended).IsEmpty();
+
+        await AttachAsync(attachments, key: OtherKey);
+        await Assert.That(ended).IsEquivalentTo([agentId]);
+        await Assert.That(attachments.HoldsAs(agentId, Key)).IsFalse();
+
+        await attachments.DetachAsync(agentId, OtherKey);
+        await Assert.That(ended).IsEquivalentTo([agentId, agentId]);
     }
 
     [Test]

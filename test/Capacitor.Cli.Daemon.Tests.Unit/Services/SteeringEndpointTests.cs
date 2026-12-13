@@ -189,6 +189,37 @@ public class SteeringEndpointTests {
         await Assert.That(StatusOf(await RequestAsync(Ascii("POST /echo HTTP/1.1\r\n\r\n"), cts.Token))).IsEqualTo("200");
     }
 
+    /// <summary>A waiting client closing is how it says the answer is no longer wanted, and the route learns of it while
+    /// it still runs.</summary>
+    [Test]
+    public async Task A_route_learns_its_client_closed_while_it_runs() {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var learned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var routes = new Dictionary<string, Func<SteeringHttpRequest, CancellationToken, Task<SteeringHttpResponse>>> {
+            ["/wait"] = async (request, ct) => {
+                entered.SetResult();
+                try {
+                    await Task.Delay(Timeout.Infinite, request.Closed).WaitAsync(ct);
+                } catch (OperationCanceledException) when (request.Closed.IsCancellationRequested) {
+                    learned.SetResult();
+                }
+
+                return new SteeringHttpResponse(200, "{}"u8.ToArray());
+            },
+        };
+        await using var endpoint = Endpoint(routes: routes);
+        endpoint.TryBind(out _);
+
+        var client = await ConnectAsync(cts.Token);
+        await SendAsync(client, Ascii("POST /wait HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}"), cts.Token);
+        await entered.Task.WaitAsync(cts.Token);
+        client.Dispose();
+
+        await learned.Task.WaitAsync(cts.Token);
+        await Assert.That(Log.Warnings).IsEmpty();
+    }
+
     const string ModSession = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
     ModAttachments Attachments(CaptureServerConnection server) =>
@@ -208,12 +239,17 @@ public class SteeringEndpointTests {
         var dispatch = Guid.NewGuid();
         var row      = Guid.NewGuid();
 
-        await Assert.That(await PostAsync("/attach", $$"""{"sessionId":"{{ModSession}}","processKey":"4242:start"}""", cts.Token))
+        await Assert.That(await PostAsync("/attach", $$"""{"sessionId":"{{ModSession}}","processKey":"4242:start","controls":["interrupt"]}""", cts.Token))
             .IsEqualTo(("200", $$"""{"agentId":"{{agentId}}","pollIntervalMs":1000}"""));
 
         attachments.TakeInput(new SendInputCommand(agentId, "hello", null, dispatch));
 
         await Assert.That(await PostAsync("/next", $$"""{"agentId":"{{agentId}}","idle":false,"processKey":"4242:start"}""", cts.Token)).IsEqualTo(("204", ""));
+        attachments.TakeKey(agentId, "Escape");
+        await Assert.That(await PostAsync("/next", $$"""{"agentId":"{{agentId}}","idle":false,"processKey":"4242:start"}""", cts.Token))
+            .IsEqualTo(("200", """{"interrupt":true}"""));
+        await Assert.That(await PostAsync("/interrupted", $$"""{"agentId":"{{agentId}}","processKey":"4242:start","outcome":"aborted"}""", cts.Token))
+            .IsEqualTo(("200", "{}"));
         await Assert.That(await PostAsync("/next", $$"""{"agentId":"{{agentId}}","idle":true,"processKey":"4242:start"}""", cts.Token))
             .IsEqualTo(("200", $$"""{"dispatchId":"{{dispatch}}","text":"hello"}"""));
         await Assert.That(await PostAsync("/next", $$"""{"agentId":"{{agentId}}","idle":true,"outstanding":"{{dispatch}}","processKey":"4242:start"}""", cts.Token))
@@ -227,6 +263,7 @@ public class SteeringEndpointTests {
             .IsEqualTo(("200", """{"gone":"detached","retry":false}"""));
 
         await Assert.That(server.AttachedRegistrations.Single().ProcessKey).IsEqualTo("4242:start");
+        await Assert.That(server.AttachedRegistrations.Single().Controls).IsEquivalentTo([AttachedAgentControls.Interrupt]);
         await Assert.That(server.LinkReports).IsEquivalentTo([new ReportInputLinkRequest(dispatch, agentId, ModSession, row)]);
         await Assert.That(server.AgentUnregisteredCalls).IsEquivalentTo([agentId]);
     }
@@ -280,6 +317,9 @@ public class SteeringEndpointTests {
     [Arguments("/attach", """{"sessionId":"0f8fad5b-d9cb-469f-a165-70867728950e"}""")]
     [Arguments("/attach", """{"sessionId":"0f8fad5b-d9cb-469f-a165-70867728950e","processKey":"4242:\u0007"}""")]
     [Arguments("/attach", """{"sessionId":"0f8fad5b-d9cb-469f-a165-70867728950e","processKey":"4242:start","replacesAgentId":"hosted-1"}""")]
+    [Arguments("/attach", """{"sessionId":"0f8fad5b-d9cb-469f-a165-70867728950e","processKey":"4242:start","controls":"interrupt"}""")]
+    [Arguments("/attach", """{"sessionId":"0f8fad5b-d9cb-469f-a165-70867728950e","processKey":"4242:start","controls":["interrupt",""]}""")]
+    [Arguments("/attach", """{"sessionId":"0f8fad5b-d9cb-469f-a165-70867728950e","processKey":"4242:start","controls":["inter rupt"]}""")]
     [Arguments("/next", """{"agentId":"hosted-1","idle":true,"processKey":"4242:start"}""")]
     [Arguments("/next", """{"agentId":"mod-0123456789abcdef","idle":true,"outstanding":"not-a-dispatch","processKey":"4242:start"}""")]
     [Arguments("/next", """{"agentId":"mod-0123456789abcdef","idle":true}""")]
@@ -289,6 +329,19 @@ public class SteeringEndpointTests {
     [Arguments("/undelivered", """{"agentId":"mod-0123456789abcdef","dispatchId":"5a8f3c5e-2b9e-4c1d-9f41-6b1c2a7d8e90","outcome":"lost","reason":"stopped"}""")]
     [Arguments("/undelivered", """{"agentId":"mod-0123456789abcdef","dispatchId":"5a8f3c5e-2b9e-4c1d-9f41-6b1c2a7d8e90","outcome":"rejected","reason":"not a token"}""")]
     [Arguments("/detach", """{"processKey":"4242:start"}""")]
+    [Arguments("/permission", "not json")]
+    [Arguments("/permission", "[]")]
+    [Arguments("/permission", """{"tool_name":"Bash"}""")]
+    [Arguments("/permission", """{"session_id":"not-a-session","tool_name":"Bash"}""")]
+    [Arguments("/permission", """{"session_id":42,"tool_name":"Bash"}""")]
+    [Arguments("/settled", "not json")]
+    [Arguments("/settled", """{"tool_use_id":"toolu_1"}""")]
+    [Arguments("/settled", """{"session_id":"0f8fad5b-d9cb-469f-a165-70867728950e","tool_use_id":42}""")]
+    [Arguments("/settled", """{"session_id":"0f8fad5b-d9cb-469f-a165-70867728950e","subagent_id":""}""")]
+    [Arguments("/interrupted", """{"agentId":"mod-0123456789abcdef","processKey":"1:x"}""")]
+    [Arguments("/interrupted", """{"agentId":"mod-0123456789abcdef","processKey":"1:x","outcome":"stopped"}""")]
+    [Arguments("/interrupted", """{"agentId":"not-an-agent","processKey":"1:x","outcome":"aborted"}""")]
+    [Arguments("/interrupted", """{"agentId":"mod-0123456789abcdef","outcome":"aborted"}""")]
     public async Task A_body_a_route_does_not_take_is_refused(string path, string body) {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var server = new CaptureServerConnection();

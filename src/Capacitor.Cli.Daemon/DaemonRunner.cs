@@ -682,17 +682,21 @@ public static partial class DaemonRunner {
         builder.Services.AddSingleton(sp => {
             var log = sp.GetRequiredService<ILogger<ModAttachments>>();
             var consent = sp.GetRequiredService<LaunchConsentStore>();
+            var broker  = sp.GetRequiredService<PermissionPromptBroker>();
 
             return new ModAttachments(
                 sp.GetRequiredService<ServerConnection>(),
                 new ModAttachmentStore(config.Store.SteeringAttachmentsPath(config.Name), log),
-                () => consent.SteeringOn, time, log, sp.GetRequiredService<DaemonStatusNotifier>());
+                () => consent.SteeringOn, time, log, sp.GetRequiredService<DaemonStatusNotifier>()) {
+                Ended         = agentId => broker.WithdrawAttachment(agentId),
+                InterruptHeld = agentId => broker.Interrupt(agentId) > 0,
+            };
         });
 
         // Ahead of the control server, so it stops after the last SteeringSet can reach it.
         builder.Services.AddSingleton(sp => new SteeringEndpoint(
             config.Store.SteeringSocketPath(config.Name),
-            new SteeringRoutes(sp.GetRequiredService<ModAttachments>()).Table(),
+            new SteeringRoutes(sp.GetRequiredService<ModAttachments>(), sp.GetRequiredService<LocalPermissionBridge>()).Table(),
             time, sp.GetRequiredService<ILogger<SteeringEndpoint>>()));
         builder.Services.AddSingleton(sp => new SteeringSwitch(
             sp.GetRequiredService<LaunchConsentStore>(), sp.GetRequiredService<SteeringEndpoint>(),
