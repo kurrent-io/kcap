@@ -349,8 +349,9 @@ Steering:
   its only authentication: no token ever reaches a session. Both verbs take
   --name <n>, and `steering on --name` refuses a daemon other than the current
   profile's, the only one the plugin finds. Steering isn't offered on Windows
-  yet: `steering on` refuses there, `steering-socket` prints nothing, and
-  setup doesn't ask.
+  yet: `steering on` refuses there, `steering off` exits 0 and says there is
+  nothing to switch off, `steering-socket` prints nothing, and setup doesn't
+  ask.
 
 Notes:
   Each daemon holds an exclusive flock on ~/.config/kcap/daemons/<name>.lock
