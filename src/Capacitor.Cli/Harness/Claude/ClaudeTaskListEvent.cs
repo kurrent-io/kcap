@@ -108,15 +108,12 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
         }.ToJsonString();
 
     /// <summary>The text a call wrote into a ledger file, or null when it wrote none. A shell command
-    /// counts when it redirects, tees, or writes through a content cmdlet into the file; the path
-    /// before the name usually sits behind a variable, so only the name is matched.</summary>
+    /// counts when it redirects or tees into the file; the path before the name usually sits behind a
+    /// variable, so only the name is matched. Claude's Windows shell redirects the same way.</summary>
     static string? LedgerWrite(string? tool, JsonObject? input) {
         switch (tool) {
-            case "Bash":
-                return Text(input?["command"]) is { } bash && BashLedgerWrite().IsMatch(bash) ? bash : null;
-            // PowerShell's own spelling, kept apart so the shared Bash rule is untouched on every OS.
-            case "PowerShell":
-                return Text(input?["command"]) is { } powershell ? PowerShellWritten(powershell) : null;
+            case "Bash" or "PowerShell":
+                return Text(input?["command"]) is { } command && BashLedgerWrite().IsMatch(command) ? command : null;
             case "Write" or "Edit":
                 if (Text(input?["file_path"]) is not { } path || !string.Equals(Path.GetFileName(path), LedgerFileName, StringComparison.OrdinalIgnoreCase)) return null;
                 return Text(input?["content"]) ?? Text(input?["new_string"]) ?? "";
@@ -147,94 +144,8 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
     [GeneratedRegex(@"^Implement\s+Task\s+([\w.-]+?)\s*:", RegexOptions.IgnoreCase)]
     private static partial Regex DispatchedTask();
 
-    /// <summary>Bash's redirects and tee, byte for byte as before PowerShell was read as a shell: a
-    /// Bash call matches exactly what it always matched, on every platform.</summary>
     [GeneratedRegex("""(?:>>?|\btee\b(?:\s+-a)?)\s*["']?[^\s;&|<>"']*progress\.md\b""", RegexOptions.IgnoreCase)]
     private static partial Regex BashLedgerWrite();
-
-    /// <summary>PowerShell's own append spelling is a cmdlet that names its destination either positionally
-    /// or behind a path parameter, anywhere among its other parameters; the redirects alone do not cover
-    /// a call from Claude's Windows shell. A parameter's value is skipped so a path it merely reads is
-    /// not the destination, but a path parameter's value <em>is</em> the destination and what follows it
-    /// is content, so a path parameter is never skipped: in <c>-Path notes.md 'progress.md'</c> the
-    /// ledger's name is the line being appended, not the file. A quoted destination may hold spaces, so
-    /// it is matched whole, and the name must start at a path boundary, or a sibling such as
-    /// <c>notprogress.md</c> reads as the ledger.</summary>
-    [GeneratedRegex("""(?:>>?|\btee\b(?:\s+-a)?|\b(?:add-content|set-content|out-file|tee-object)\b(?:\s+|[^;&|]*?\s-{1,2}(?:path|filepath|literalpath|append)\b|(?:(?!-{1,2}(?:path|filepath|literalpath)\b)[^;&|])*?\s-{1,2}(?!(?:path|filepath|literalpath)\b)\w+\s+(?:"[^"]*"|'[^']*'|[^\s;&|()}"']+)(?=[\s;&|]|$)))\s*(?:"[^"]*[/\\]|'[^']*[/\\]|[^\s;&|<>"']*[/\\]|["'])?progress\.md(?![.\w])""", RegexOptions.IgnoreCase)]
-    private static partial Regex PowerShellLedgerWrite();
-
-    /// <summary>`-WhatIf` reports the operation it would perform and writes nothing, so the ledger never
-    /// sees the line; `-WhatIf:$false` performs it. Only the full switch name is read, because a prefix
-    /// rule would read `Out-File -Width` as suppression and lose a real write.</summary>
-    [GeneratedRegex(@"-{1,2}whatif\b(?!\s*:\s*\$false\b)", RegexOptions.IgnoreCase)]
-    private static partial Regex PowerShellWhatIf();
-
-    /// <summary>The text the command writes into the ledger, or null when it writes none: a content cmdlet
-    /// naming it as its destination, or a redirect into it. A statement carrying an effective `-WhatIf`
-    /// writes nothing, so its entries are left out — a completion the parse would otherwise report from a
-    /// line that never landed. A statement that does write is kept whole, pipeline input included, because
-    /// a piped write's entry sits in the segment before the cmdlet.</summary>
-    static string? PowerShellWritten(string command) {
-        var masked  = MaskQuoted(command);
-        var written = new List<string>();
-        var start   = 0;
-        for (var i = 0; i <= masked.Length; i++) {
-            if (i < masked.Length && masked[i] is not ('\n' or ';')) continue;
-            if (i < masked.Length && masked[i] == '\n' && Continues(masked, i)) continue;
-            if (WritesLedger(command[start..i], masked[start..i])) written.Add(command[start..i]);
-            start = i + 1;
-        }
-        return written.Count == 0 ? null : string.Join("\n", written);
-    }
-
-    /// <summary>Whether a statement writes the ledger: one of its pipeline segments names it as the
-    /// destination and carries no effective `-WhatIf`, which binds to the cmdlet it is written on alone.</summary>
-    static bool WritesLedger(string statement, string maskedStatement) {
-        var start = 0;
-        for (var i = 0; i <= maskedStatement.Length; i++) {
-            if (i < maskedStatement.Length && maskedStatement[i] is not ('|' or '&')) continue;
-            if (PowerShellLedgerWrite().IsMatch(statement[start..i]) && !PowerShellWhatIf().IsMatch(maskedStatement[start..i])) return true;
-            start = i + 1;
-        }
-        return false;
-    }
-
-    /// <summary>A backtick at the end of a line continues the command on the next one, so that newline is
-    /// no statement boundary. Quotes are masked first: a `;` written into the ledger ends nothing, and a
-    /// quoted `-WhatIf` is content.</summary>
-    static bool Continues(string masked, int newline) {
-        var i = newline - 1;
-        if (i >= 0 && masked[i] == '\r') i--;
-        return i >= 0 && masked[i] == '`';
-    }
-
-    /// <summary>The command's own text, with every quoted span replaced by as many neutral characters:
-    /// the quotes keep their places in the line but contribute no switch and no separator. Inside a
-    /// double-quoted string a backtick makes the next character content, so an escaped quote does not end
-    /// it; inside a single-quoted one a backtick is literal and a doubled quote is the escape.</summary>
-    static string MaskQuoted(string text) {
-        var chars = text.ToCharArray();
-        for (var i = 0; i < chars.Length; i++) {
-            if (chars[i] is not ('\'' or '"')) continue;
-            var quote = chars[i];
-            chars[i] = 'x';
-            for (i++; i < chars.Length; i++) {
-                if (quote == '"' && chars[i] == '`') {
-                    chars[i] = 'x';
-                    if (i + 1 < chars.Length) chars[++i] = 'x';
-                    continue;
-                }
-                if (chars[i] == quote) {
-                    chars[i] = 'x';
-                    if (quote == '\'' && i + 1 < chars.Length && chars[i + 1] == '\'') chars[++i] = 'x';
-                    else break;
-                    continue;
-                }
-                chars[i] = 'x';
-            }
-        }
-        return new string(chars);
-    }
 
     static bool IsError(JsonNode? response) =>
         response is JsonObject o && (o["isError"] ?? o["is_error"]) is JsonValue v && v.TryGetValue<bool>(out var error) && error;

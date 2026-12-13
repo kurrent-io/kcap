@@ -89,25 +89,13 @@ public class ClaudeTaskListEventTests {
             .IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
     }
 
-    /// A Bash call's matching is exactly what it was before PowerShell was read as a shell: a quoted
-    /// destination holding a space is not matched, because the Bash rule never matched it. Widening the
-    /// shared rule would have changed Bash on macOS and Linux, where nothing about this batch applies.
-    [Test]
-    public async Task A_Bash_append_to_a_quoted_path_with_a_space_is_not_matched() {
-        var evt = ClaudeTaskListEvent.Parse(Payload("Bash", new JsonObject {
-            ["command"] = "echo 'Task 4: complete' >> '/tmp/My Repo/progress.md'"
-        }));
-
-        await Assert.That(evt?.FromLedger).IsNotEqualTo(true);
-    }
-
     /// Claude Code's shell on Windows is `PowerShell`, where `>>` appends a ledger line as it does in
-    /// Bash: a ledger written from one is still a plan moment. A quoted destination may hold a space.
+    /// Bash: a ledger written from one is still a plan moment.
     [Test]
-    [Arguments("git commit -q -m \"Add CI\"; echo \"Task 4: complete\" >> progress.md")]
-    [Arguments(@"echo 'Task 4: complete' >> 'C:\My Repo\progress.md'")]
-    public async Task A_PowerShell_append_to_the_ledger_is_a_ledger_moment(string command) {
-        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject { ["command"] = command }));
+    public async Task A_PowerShell_append_to_the_ledger_is_a_ledger_moment() {
+        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject {
+            ["command"] = "git commit -q -m \"Add CI\"; echo \"Task 4: complete\" >> progress.md"
+        }));
 
         await Assert.That(evt?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
         await Assert.That(evt?.FromLedger).IsTrue();
@@ -123,140 +111,11 @@ public class ClaudeTaskListEventTests {
         await Assert.That(ClaudeTaskListEvent.Parse(hook.ToJsonString())).IsNull();
     }
 
-    /// A backup beside the ledger is not the ledger: `progress.md.bak` ends in a different name.
-    [Test]
-    [Arguments(@"Add-Content -Path 'My Repo/progress.md.bak' -Value 'Task 4: complete'")]
-    [Arguments(@"Add-Content -Path 'C:\My Repo\progress.md.bak' -Value 'Task 4: complete'")]
-    public async Task A_PowerShell_append_to_a_backup_beside_the_ledger_is_not_a_ledger_moment(string command) {
-        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject { ["command"] = command }));
-
-        await Assert.That(evt?.FromLedger).IsNotEqualTo(true);
-    }
-
-    /// The append spelling Claude's Windows shell offers besides `>>`: the file name is positional
-    /// or behind `-Path`/`-FilePath`, and further parameters may sit on either side of it — a parameter
-    /// before the destination does not hide it. A quoted path may hold spaces, so it is one destination
-    /// rather than several parameters.
-    [Test]
-    [Arguments("Add-Content progress.md 'Task 4: complete'")]
-    [Arguments("Add-Content -Path progress.md -Value 'Task 4: complete'")]
-    [Arguments("Out-File progress.md -Append -InputObject 'Task 4: complete'")]
-    [Arguments("Set-Content -Path progress.md -Value 'Task 4: complete'")]
-    [Arguments("Tee-Object -FilePath progress.md -Append -InputObject 'Task 4: complete'")]
-    [Arguments(@"Add-Content -Path 'C:\My Repo\progress.md' -Value 'Task 4: complete'")]
-    [Arguments(@"Tee-Object -FilePath ""C:\My Repo\progress.md"" -Append -InputObject 'Task 4: complete'")]
-    [Arguments("Add-Content -Value 'Task 4: complete' -Path progress.md")]
-    [Arguments("Add-Content -Encoding utf8 progress.md -Value 'Task 4: complete'")]
-    public async Task A_PowerShell_cmdlet_write_to_the_ledger_is_a_ledger_moment(string command) {
-        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject { ["command"] = command }));
-
-        await Assert.That(evt?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
-        await Assert.That(evt?.FromLedger).IsTrue();
-    }
-
     [Test]
     [Arguments("Bash")]
     [Arguments("PowerShell")]
     public async Task A_shell_command_that_never_names_the_ledger_is_ignored(string tool) {
         await Assert.That(ClaudeTaskListEvent.Parse(Payload(tool, new JsonObject { ["command"] = "git commit -m complete" }))).IsNull();
-    }
-
-    /// A path the command only names or reads is not written: a file name that is another parameter's
-    /// value, one that merely ends in the ledger's own, or the content written into an explicit
-    /// destination, is not the destination.
-    [Test]
-    [Arguments("Get-Content progress.md")]
-    [Arguments("Add-Content notes.md 'Task 4: complete'")]
-    [Arguments("Add-Content -Value progress.md")]
-    [Arguments("Set-Content -Path notes.md -Value (Get-Content progress.md)")]
-    [Arguments("Add-Content notprogress.md 'Task 4: complete'")]
-    [Arguments("Add-Content -Path notprogress.md -Value 'Task 4: complete'")]
-    [Arguments("Add-Content -Path 'notprogress.md' -Value 'Task 4: complete'")]
-    [Arguments("Add-Content -Path notes.md 'progress.md'")]
-    [Arguments("Add-Content -LiteralPath notes.md 'progress.md'")]
-    [Arguments("Add-Content -Path notes.md -Encoding utf8 'progress.md'")]
-    public async Task A_PowerShell_call_that_does_not_write_the_ledger_is_ignored(string command) {
-        await Assert.That(ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject { ["command"] = command }))).IsNull();
-    }
-
-    /// `-WhatIf` reports the append instead of making it, so no ledger line lands and there is nothing to
-    /// remind. `-WhatIf:$true` is the same switch spelled with its value.
-    [Test]
-    [Arguments("Add-Content -Path progress.md -Value 'Task 4: complete' -WhatIf")]
-    [Arguments("Add-Content -Path progress.md 'Task 4: complete' -WhatIf:$true")]
-    [Arguments("Add-Content -WhatIf -Path progress.md 'Task 4: complete'")]
-    [Arguments("Set-Content -Path progress.md -Value 'Task 4: complete' -whatif")]
-    public async Task A_PowerShell_WhatIf_append_is_not_a_ledger_moment(string command) {
-        await Assert.That(ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject { ["command"] = command }))).IsNull();
-    }
-
-    /// `-WhatIf:$false` performs the write, a suppressed call on another statement of the same command
-    /// line suppresses only its own, and a switch quoted as content suppresses nothing.
-    [Test]
-    [Arguments("Add-Content -Path progress.md -Value 'Task 4: complete' -WhatIf:$false")]
-    [Arguments("Add-Content -WhatIf:$false -Path progress.md 'Task 4: complete'")]
-    [Arguments("Set-Content -Path notes.md -Value 'draft' -WhatIf; Add-Content -Path progress.md 'Task 4: complete'")]
-    [Arguments("Add-Content -Path progress.md -Value 'Task 4: complete -WhatIf'")]
-    public async Task A_PowerShell_write_beside_a_WhatIf_still_moves_the_ledger(string command) {
-        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject { ["command"] = command }));
-
-        await Assert.That(evt?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
-        await Assert.That(evt?.FromLedger).IsTrue();
-    }
-
-    /// A suppressed statement supplies no entry: only the statements that do write reach the ledger
-    /// reader, so a completion reported by a `-WhatIf` line is not one.
-    [Test]
-    public async Task A_PowerShell_WhatIf_statement_supplies_no_ledger_entry() {
-        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject {
-            ["command"] = "Add-Content progress.md 'Task 1: complete' -WhatIf; Add-Content progress.md 'Task 2: started'"
-        }));
-
-        await Assert.That(evt?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Created);
-        await Assert.That(evt!.Moves).IsEquivalentTo(new[] { new ClaudeTaskListEvent.TaskMove("2", PlanTaskState.InProgress) });
-    }
-
-    /// A piped append keeps the entry it pipes: the whole writing statement is read, not just the cmdlet.
-    [Test]
-    public async Task A_piped_PowerShell_ledger_write_supplies_its_entry() {
-        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject {
-            ["command"] = "'Task 5: complete' | Add-Content progress.md"
-        }));
-
-        await Assert.That(evt?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
-        await Assert.That(evt!.Moves).IsEquivalentTo(new[] { new ClaudeTaskListEvent.TaskMove("5", PlanTaskState.Completed) });
-    }
-
-    /// A backtick continues the command onto the next line, so the switch that follows belongs to the
-    /// write before it and suppresses it.
-    [Test]
-    public async Task A_backtick_continued_WhatIf_suppresses_the_ledger_write() {
-        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject {
-            ["command"] = "Add-Content progress.md 'Task 4: complete' `\n-WhatIf"
-        }));
-
-        await Assert.That(evt).IsNull();
-    }
-
-    /// A backtick-escaped quote is content inside a double-quoted string, so the switch it hides is not
-    /// the call's own and the write still happens.
-    [Test]
-    public async Task A_quoted_WhatIf_behind_an_escaped_quote_still_writes_the_ledger() {
-        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject {
-            ["command"] = "Add-Content progress.md -Value \"Task 4: complete `\"-WhatIf`\"\""
-        }));
-
-        await Assert.That(evt?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
-    }
-
-    /// A doubled quote is the escape inside a single-quoted string, so the switch after it is content.
-    [Test]
-    public async Task A_single_quoted_WhatIf_behind_a_doubled_quote_still_writes_the_ledger() {
-        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject {
-            ["command"] = "Add-Content progress.md -Value 'It''s Task 4: complete -WhatIf'"
-        }));
-
-        await Assert.That(evt?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
     }
 
     [Test]
