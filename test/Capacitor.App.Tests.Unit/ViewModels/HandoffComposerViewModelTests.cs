@@ -1818,7 +1818,7 @@ public class HandoffComposerViewModelTests {
     [NotInParallel("AvaloniaSession")]
     public Task An_immediate_refusal_falls_back_too() => Run(async rig => {
         OfferResume(rig);
-        rig.Launch.Next = new(false, null, "resume_source_active: The session is active again.");
+        rig.Launch.Next = new(false, null, "resume_directory_missing: The session's directory is gone.");
         var vm = await rig.ReadyAsync();
         vm.Text = "carry on";
 
@@ -1827,8 +1827,66 @@ public class HandoffComposerViewModelTests {
 
         await Assert.That(vm.Text).IsEqualTo("carry on");
         await Assert.That(vm.Error).IsEqualTo(
-            "Couldn't resume this session here (it's active again). Hand off starts a new session with its context.");
+            "Couldn't resume this session here (its directory is gone). Hand off starts a new session with its context.");
         await Assert.That((vm.ResumeOffered, vm.IsStripOpen)).IsEqualTo((false, true));
+    });
+
+    /// <summary>A session still running, or one another resume or hand-off holds, can be resumed once that is over,
+    /// as when Resume is sent while a stop is still ending the session's agent.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments("resume_source_active: The session is active again.", "it's still active")]
+    [Arguments("An unexpected error occurred invoking 'RequestLaunchAgentV2' on the server. HubException: resume_source_active: The session is active again.", "it's still active")]
+    [Arguments("resume_source_reserved: The session is being resumed.", "it's being resumed or handed off elsewhere")]
+    public Task A_refusal_that_holds_only_for_now_keeps_resume_offered(string refusal, string why) => Run(async rig => {
+        OfferResume(rig);
+        rig.Launch.Next = new(false, null, refusal);
+        var vm = await rig.ReadyAsync();
+        vm.Text = "carry on";
+
+        await vm.ResumeCommand.Execute().ToTask();
+        await vm.PendingEvaluationForTesting;
+
+        await Assert.That(vm.Text).IsEqualTo("carry on");
+        await Assert.That(vm.Error).IsEqualTo($"Couldn't resume this session yet ({why}). Try again in a moment.");
+        await Assert.That((vm.ResumeOffered, vm.IsStripOpen)).IsEqualTo((true, false));
+        await Assert.That(rig.Drafts.ResumeFailed(SessionId)).IsFalse();
+    });
+
+    /// <summary>The daemon refuses a launch it was sent through the server as a failure of the launched agent.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_still_active_failure_after_the_launch_keeps_resume_offered() => Run(async rig => {
+        OfferResume(rig);
+        var vm = await rig.ReadyAsync();
+        vm.Text = "carry on";
+        await vm.ResumeCommand.Execute().ToTask();
+
+        rig.Failures.OnNext(new LaunchFailure(LaunchedId, "resume_source_active"));
+        await vm.PendingEvaluationForTesting;
+
+        await Assert.That(vm.Text).IsEqualTo("carry on");
+        await Assert.That(vm.Error).IsEqualTo("Couldn't resume this session yet (it's still active). Try again in a moment.");
+        await Assert.That((vm.ResumeOffered, vm.IsResuming)).IsEqualTo((true, false));
+        await Assert.That(rig.Drafts.ResumeFailed(SessionId)).IsFalse();
+    });
+
+    /// <summary>A resume whose hold expired before its agent showed up hides Resume; a refusal that holds only for now,
+    /// arriving after that, settles that nothing started and brings Resume back to the open composer.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_late_still_active_refusal_brings_resume_back_to_the_open_composer() => Run(async rig => {
+        OfferResume(rig);
+        var vm = await rig.ReadyAsync();
+        vm.Text = "carry on";
+        await vm.ResumeCommand.Execute().ToTask();
+
+        rig.Time.Advance(TimeSpan.FromMinutes(10));
+        await WaitUntilAsync(() => !vm.ResumeOffered && vm.Text == "carry on", what: "the expired resume returning its draft");
+
+        rig.Failures.OnNext(new LaunchFailure(LaunchedId, "resume_source_active"));
+
+        await WaitUntilAsync(() => vm.ResumeOffered, what: "the late refusal bringing Resume back");
     });
 
     /// <summary>A hub refusal reaches the app behind SignalR's own lead, and is worded and remembered all the same.</summary>
@@ -1837,7 +1895,7 @@ public class HandoffComposerViewModelTests {
     public Task A_refusal_behind_the_hub_lead_is_worded_and_remembered() => Run(async rig => {
         OfferResume(rig);
         rig.Launch.Next = new(false, null,
-            "An unexpected error occurred invoking 'RequestLaunchAgentV2' on the server. HubException: resume_source_active: The session is active again.");
+            "An unexpected error occurred invoking 'RequestLaunchAgentV2' on the server. HubException: resume_not_resumable: The session cannot be resumed.");
         var vm = await rig.ReadyAsync();
         vm.Text = "carry on";
 
@@ -1845,7 +1903,7 @@ public class HandoffComposerViewModelTests {
         await vm.PendingEvaluationForTesting;
 
         await Assert.That(vm.Error).IsEqualTo(
-            "Couldn't resume this session here (it's active again). Hand off starts a new session with its context.");
+            "Couldn't resume this session here (what it ran under isn't available here). Hand off starts a new session with its context.");
         await Assert.That(rig.Drafts.ResumeFailed(SessionId)).IsTrue();
     });
 
@@ -1905,6 +1963,24 @@ public class HandoffComposerViewModelTests {
     public Task A_resume_probe_with_no_answer_is_retried() => Run(async rig => {
         OfferResume(rig);
         rig.Ops.ResumeNext = null;
+        var vm = await rig.ReadyAsync();
+        await Assert.That(vm.ResumeOffered).IsFalse();
+
+        rig.Ops.ResumeNext = new(null);
+        rig.Time.Advance(HandoffComposerViewModel.TransientRetry);
+
+        await WaitUntilAsync(() => vm.ResumeOffered, what: "the retried resume probe");
+    });
+
+    /// <summary>A refusal that holds only while the session still runs, such as while a stop ends its agent, is asked
+    /// again later: nothing else re-checks once the stop settles.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(ResumeInPlaceRefusals.SourceActive)]
+    [Arguments("resume_source_reserved")]
+    public Task A_resume_probe_refused_only_for_now_is_retried(string refusal) => Run(async rig => {
+        OfferResume(rig);
+        rig.Ops.ResumeNext = new(refusal);
         var vm = await rig.ReadyAsync();
         await Assert.That(vm.ResumeOffered).IsFalse();
 

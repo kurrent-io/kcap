@@ -24,7 +24,7 @@ internal partial class AgentOrchestrator {
         withTitles |= withState;
 
         var lines = _agents.Values.Select(a => ListRow(
-            a.Id, a.Status, a.RepoPath, KindText(a.Kind), a.FlowRunId, a.FlowRole, withTitles ? a.ResolvedTitle ?? a.Title : null,
+            a.Id, a.ShownStatus, a.RepoPath, KindText(a.Kind), a.FlowRunId, a.FlowRole, withTitles ? a.ResolvedTitle ?? a.Title : null,
             withState ? (_resumeCandidates.ContainsKey(a.Id) ? "resuming" : "running") : null));
 
         if (withState) {
@@ -173,7 +173,7 @@ internal partial class AgentOrchestrator {
             .OrderBy(a => a.CreatedAt)
             .ThenBy(a => a.Id, StringComparer.Ordinal)
             .Select(a => new AgentStatusDto(
-                a.Id, KindText(a.Kind), a.Vendor, a.Checkout.Repository, a.Status,
+                a.Id, KindText(a.Kind), a.Vendor, a.Checkout.Repository, a.ShownStatus,
                 a.FlowRunId, a.FlowRole, a.RequesterUserId, a.CreatedAt,
                 // Local spawns store "" for "no model" (HandleLocalSpawnAsync's LauncherContext),
                 // and a server-driven launch with a blank requested model can retain "" too
