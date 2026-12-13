@@ -112,8 +112,11 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
     /// before the name usually sits behind a variable, so only the name is matched.</summary>
     static string? LedgerWrite(string? tool, JsonObject? input) {
         switch (tool) {
-            case "Bash" or "PowerShell":
-                return Text(input?["command"]) is { } command && BashLedgerWrite().IsMatch(command) ? command : null;
+            case "Bash":
+                return Text(input?["command"]) is { } bash && BashLedgerWrite().IsMatch(bash) ? bash : null;
+            // PowerShell's own spelling, kept apart so the shared Bash rule is untouched on every OS.
+            case "PowerShell":
+                return Text(input?["command"]) is { } powershell && PowerShellLedgerWrite().IsMatch(powershell) ? powershell : null;
             case "Write" or "Edit":
                 if (Text(input?["file_path"]) is not { } path || !string.Equals(Path.GetFileName(path), LedgerFileName, StringComparison.OrdinalIgnoreCase)) return null;
                 return Text(input?["content"]) ?? Text(input?["new_string"]) ?? "";
@@ -144,11 +147,16 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
     [GeneratedRegex(@"^Implement\s+Task\s+([\w.-]+?)\s*:", RegexOptions.IgnoreCase)]
     private static partial Regex DispatchedTask();
 
+    /// <summary>Bash's redirects and tee, byte for byte as before PowerShell was read as a shell: a
+    /// Bash call matches exactly what it always matched, on every platform.</summary>
+    [GeneratedRegex("""(?:>>?|\btee\b(?:\s+-a)?)\s*["']?[^\s;&|<>"']*progress\.md\b""", RegexOptions.IgnoreCase)]
+    private static partial Regex BashLedgerWrite();
+
     /// <summary>PowerShell's own append spelling is a cmdlet with an optional path parameter, which
     /// is why the redirects alone do not cover a call from Claude's Windows shell. A quoted destination
     /// may hold spaces, so it is matched whole rather than by token.</summary>
     [GeneratedRegex("""(?:>>?|\btee\b(?:\s+-a)?|\b(?:add-content|set-content|out-file|tee-object)\b(?:\s+-(?:path|filepath|literalpath|append)\b)*)\s*(?:"[^"]*progress\.md\b|'[^']*progress\.md\b|[^\s;&|<>"']*progress\.md\b)""", RegexOptions.IgnoreCase)]
-    private static partial Regex BashLedgerWrite();
+    private static partial Regex PowerShellLedgerWrite();
 
     static bool IsError(JsonNode? response) =>
         response is JsonObject o && (o["isError"] ?? o["is_error"]) is JsonValue v && v.TryGetValue<bool>(out var error) && error;

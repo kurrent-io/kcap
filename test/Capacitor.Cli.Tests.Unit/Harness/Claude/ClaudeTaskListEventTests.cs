@@ -89,6 +89,18 @@ public class ClaudeTaskListEventTests {
             .IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
     }
 
+    /// A Bash call's matching is exactly what it was before PowerShell was read as a shell: a quoted
+    /// destination holding a space is not matched, because the Bash rule never matched it. Widening the
+    /// shared rule would have changed Bash on macOS and Linux, where nothing about this batch applies.
+    [Test]
+    public async Task A_Bash_append_to_a_quoted_path_with_a_space_is_not_matched() {
+        var evt = ClaudeTaskListEvent.Parse(Payload("Bash", new JsonObject {
+            ["command"] = "echo 'Task 4: complete' >> '/tmp/My Repo/progress.md'"
+        }));
+
+        await Assert.That(evt?.FromLedger).IsNotEqualTo(true);
+    }
+
     /// Claude Code's shell on Windows is `PowerShell`, where `>>` appends a ledger line as it does in
     /// Bash: a ledger written from one is still a plan moment. A quoted destination may hold a space.
     [Test]
