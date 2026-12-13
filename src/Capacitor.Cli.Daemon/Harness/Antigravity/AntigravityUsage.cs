@@ -6,19 +6,23 @@ namespace Capacitor.Cli.Daemon.Harness.Antigravity;
 /// context the generation filled and the gross input the server prices add them back; thinking is part of output.</summary>
 internal static class AntigravityUsage {
     internal static IEnumerable<AcpEventEnvelope> Envelopes(string? model, long input, long cacheRead, long output, long thinking) {
-        var gross = input + cacheRead;
+        yield return Context(model, input, cacheRead);
 
-        yield return new AcpEventEnvelope(Kind: AcpEventKind.Usage, Model: model, ContextUsedTokens: gross);
-
-        // The server counts no tokens without a model, and agy's stream names none for a launch on its default.
-        if (string.IsNullOrEmpty(model)) yield break;
-
-        yield return new AcpEventEnvelope(
-            Kind:                   AcpEventKind.TokenUsage,
-            Model:                  model,
-            UsageInputTokens:       gross,
-            UsageCachedInputTokens: cacheRead,
-            UsageOutputTokens:      output,
-            UsageReasoningTokens:   thinking);
+        if (Tokens(model, input, cacheRead, output, thinking) is { } tokens) yield return tokens;
     }
+
+    internal static AcpEventEnvelope Context(string? model, long input, long cacheRead) =>
+        new(Kind: AcpEventKind.Usage, Model: model, ContextUsedTokens: input + cacheRead);
+
+    /// <summary>Null without a model: the server counts no tokens without one.</summary>
+    internal static AcpEventEnvelope? Tokens(string? model, long input, long cacheRead, long output, long thinking) =>
+        string.IsNullOrEmpty(model)
+            ? null
+            : new AcpEventEnvelope(
+                Kind:                   AcpEventKind.TokenUsage,
+                Model:                  model,
+                UsageInputTokens:       input + cacheRead,
+                UsageCachedInputTokens: cacheRead,
+                UsageOutputTokens:      output,
+                UsageReasoningTokens:   thinking);
 }
