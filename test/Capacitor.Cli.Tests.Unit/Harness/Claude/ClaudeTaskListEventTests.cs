@@ -123,6 +123,16 @@ public class ClaudeTaskListEventTests {
         await Assert.That(ClaudeTaskListEvent.Parse(hook.ToJsonString())).IsNull();
     }
 
+    /// A backup beside the ledger is not the ledger: `progress.md.bak` ends in a different name.
+    [Test]
+    [Arguments(@"Add-Content -Path 'My Repo/progress.md.bak' -Value 'Task 4: complete'")]
+    [Arguments(@"Add-Content -Path 'C:\My Repo\progress.md.bak' -Value 'Task 4: complete'")]
+    public async Task A_PowerShell_append_to_a_backup_beside_the_ledger_is_not_a_ledger_moment(string command) {
+        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject { ["command"] = command }));
+
+        await Assert.That(evt?.FromLedger).IsNotEqualTo(true);
+    }
+
     /// The append spelling Claude's Windows shell offers besides `>>`: the file name is positional
     /// or behind `-Path`/`-FilePath`, and further parameters may sit on either side of it. A quoted
     /// path may hold spaces, so it is one destination rather than several parameters.
