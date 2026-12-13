@@ -247,22 +247,25 @@ public class DoneStepViewModelTests {
     [Arguments(false)]
     [Arguments(true)]
     public async Task The_card_names_the_scheduled_task_when_setup_declined_the_service(bool runsAsTask) {
-        var (titles, supervision, supervisionVisible) = await AvaloniaSession.DispatchAsync(async () => {
-            async Task<(string Title, string? Note, bool NoteVisible)> For(bool running) {
+        var (titles, supervision, supervisionVisible, problemTitles) = await AvaloniaSession.DispatchAsync(async () => {
+            async Task<(string Title, string? Note, bool NoteVisible, string ProblemTitle)> For(bool running) {
                 var vm = new DoneStepViewModel(() => Facts() with { DaemonRunning = running, ServiceRunsAsTask = runsAsTask });
                 await vm.OnEnterAsync(CancellationToken.None);
-                return (vm.ServiceTitle, vm.ServiceSupervision, vm.ServiceSupervisionVisible);
+                return (vm.ServiceTitle, vm.ServiceSupervision, vm.ServiceSupervisionVisible, vm.ServiceProblemTitle);
             }
 
             var waiting = await For(false);
             var running = await For(true);
             return (new[] { waiting.Title, running.Title },
                 new[] { waiting.Note, running.Note },
-                new[] { waiting.NoteVisible, running.NoteVisible });
+                new[] { waiting.NoteVisible, running.NoteVisible },
+                new[] { waiting.ProblemTitle, running.ProblemTitle });
         });
 
-        var expected = runsAsTask ? "Background task" : "Background service";
+        var word     = runsAsTask ? "task" : "service";
+        var expected = $"Background {word}";
         foreach (var title in titles) await Assert.That(title).IsEqualTo(expected);
+        foreach (var title in problemTitles) await Assert.That(title).IsEqualTo($"kcap couldn't start the background {word} on test-mac");
 
         var note = runsAsTask ? InstallStepViewModel.WindowsServiceDeclinedNote : null;
         foreach (var text in supervision) await Assert.That(text).IsEqualTo(note);

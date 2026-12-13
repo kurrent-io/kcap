@@ -214,7 +214,9 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
 
     public bool ServiceFailed => ServiceState == BackgroundServiceState.NotRunning;
 
-    public string ServiceProblemTitle => $"kcap couldn't start the background service on {_current.MachineName}";
+    public string ServiceProblemTitle => TaskSupervised
+        ? $"kcap couldn't start the background task on {_current.MachineName}"
+        : $"kcap couldn't start the background service on {_current.MachineName}";
 
     /// The daemon's own account of what stopped it, behind See details.
     public string ServiceDetails {
