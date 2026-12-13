@@ -119,6 +119,13 @@ public sealed class DaemonEnabler : ReactiveObject {
         private set => this.RaiseAndSetIfChanged(ref field, value);
     }
 
+    /// The supervisor the CLI reported on the status read that classified the current row, or null
+    /// until a status was read. Taken from the snapshot, never from a mutation's outcome.
+    public string? Supervisor {
+        get;
+        private set => this.RaiseAndSetIfChanged(ref field, value);
+    }
+
     /// What the current row found.
     public string? Message {
         get;
@@ -262,6 +269,7 @@ public sealed class DaemonEnabler : ReactiveObject {
 
             _request = request!;
             var snapshot = await ReadStatusAsync(ct).ConfigureAwait(true);
+            Supervisor = snapshot?.Supervisor;
             await ClassifySnapshotAsync(snapshot, ct).ConfigureAwait(true);
             WithdrawUnitWritingOfferWithoutBinary(snapshot);
         } catch (Win32Exception ex) when (ex.NativeErrorCode == 2) {

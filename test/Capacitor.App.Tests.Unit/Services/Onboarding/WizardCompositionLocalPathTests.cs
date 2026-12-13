@@ -99,6 +99,46 @@ public class WizardCompositionLocalPathTests {
         await Assert.That(requests.Single().Verb).IsEqualTo(MutationVerb.Install);
     }
 
+    /// The Done page's card names what supervises the daemon: a machine whose install declined the
+    /// Windows service runs it from a Scheduled Task, so the card must not call that a service.
+    [Test]
+    [Arguments(null, "Background service", null)]
+    [Arguments(DaemonSupervisors.ScheduledTask, "Background task", InstallStepViewModel.WindowsServiceDeclinedNote)]
+    public async Task The_done_page_names_what_supervises_the_daemon(string? supervisor, string title, string? supervision) {
+        using var harness = new WizardFixtures.GraphHarness(Config.Root);
+        harness.Cli.StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(NotInstalled() with { Supervisor = supervisor });
+        var exit = new TaskCompletionSource<StreamingResult>();
+        Action<StreamedLine>? print = null;
+        harness.Cli.SetupLocalBehavior = (onLine, _, _) => {
+            print = onLine;
+            return exit.Task;
+        };
+
+        var (cardTitle, cardSupervision, status) = await AvaloniaSession.DispatchAsync(async () => {
+            var graph = WizardComposition.BuildGraph(harness.Options());
+            await graph.ViewModel.PendingEnterForTesting;
+
+            await graph.Steps.OfType<EditionStepViewModel>().Single().ChooseLocalCommand.Execute().ToTask();
+            await graph.ViewModel.PendingAdvanceForTesting;
+            await graph.ViewModel.NextCommand.Execute().ToTask();
+
+            print!(new StreamedLine(ProcessStreamKind.Stdout, LocalSetupScript.Committed));
+            exit.SetResult(new StreamingResult(0, false, []));
+            await WizardFixtures.WaitUntilAsync(
+                () => harness.Lane.Requests.Count == 1, what: "the settled install to enable the daemon");
+
+            var done = graph.Steps.OfType<DoneStepViewModel>().Single();
+            await done.OnEnterAsync(CancellationToken.None);
+            await WizardFixtures.WaitUntilAsync(() => done.ServiceStatus == "Running", what: "the daemon's own outcome");
+
+            return (done.ServiceTitle, done.ServiceSupervision, done.ServiceStatus);
+        }).WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(cardTitle).IsEqualTo(title);
+        await Assert.That(cardSupervision).IsEqualTo(supervision);
+        await Assert.That(status).IsEqualTo("Running");
+    }
+
     /// The terminal command is part of the install itself, before any harness is chosen; otherwise
     /// the app offers it on first launch after setup has finished.
     [Test]

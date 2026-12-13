@@ -222,7 +222,7 @@ public class DoneStepViewModelTests {
     [Test]
     [NotInParallel("AvaloniaSession")]
     [Arguments(true, false, null, "Ready", "Running", false)]
-    [Arguments(false, false, null, "Finishing up", "Installing…", false)]
+    [Arguments(false, false, null, "Finishing up", "Checking…", false)]
     [Arguments(false, true, "The daemon service is not installed.", "Finishing up", "Installing…", false)]
     [Arguments(false, false, "The daemon install failed (verify_viability).", "One thing left", "Not running", true)]
     public async Task The_eyebrow_and_pill_follow_the_service(
@@ -237,6 +237,35 @@ public class DoneStepViewModelTests {
         await Assert.That(vm.ServiceStatus).IsEqualTo(pill);
         await Assert.That(vm.OffersFinishLater).IsEqualTo(finishLater);
         await Assert.That(vm.ServiceFailed).IsEqualTo(finishLater);
+    }
+
+    /// A machine whose setup declined the Windows service is run by a Scheduled Task, so the card names the
+    /// task and says so, whichever way the daemon's own status read went.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_card_names_the_scheduled_task_when_setup_declined_the_service(bool runsAsTask) {
+        var (titles, supervision, supervisionVisible) = await AvaloniaSession.DispatchAsync(async () => {
+            async Task<(string Title, string? Note, bool NoteVisible)> For(bool running) {
+                var vm = new DoneStepViewModel(() => Facts() with { DaemonRunning = running, ServiceRunsAsTask = runsAsTask });
+                await vm.OnEnterAsync(CancellationToken.None);
+                return (vm.ServiceTitle, vm.ServiceSupervision, vm.ServiceSupervisionVisible);
+            }
+
+            var waiting = await For(false);
+            var running = await For(true);
+            return (new[] { waiting.Title, running.Title },
+                new[] { waiting.Note, running.Note },
+                new[] { waiting.NoteVisible, running.NoteVisible });
+        });
+
+        var expected = runsAsTask ? "Background task" : "Background service";
+        foreach (var title in titles) await Assert.That(title).IsEqualTo(expected);
+
+        var note = runsAsTask ? InstallStepViewModel.WindowsServiceDeclinedNote : null;
+        foreach (var text in supervision) await Assert.That(text).IsEqualTo(note);
+        foreach (var visible in supervisionVisible) await Assert.That(visible).IsEqualTo(runsAsTask);
     }
 
     /// The problem is the card's, with the daemon's own account behind See details; Retry runs the enable

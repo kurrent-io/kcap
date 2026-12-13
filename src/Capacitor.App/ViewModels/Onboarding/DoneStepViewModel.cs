@@ -14,7 +14,8 @@ namespace Capacitor.App.ViewModels.Onboarding;
 /// the history import runs, its figures fill in here and the page can be left at any time.
 /// </summary>
 public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
-    public const string ServiceTitle = "Background service";
+    public const string BackgroundServiceTitle = "Background service";
+    public const string ScheduledTaskTitle     = "Background task";
     public const string FirstSessionLine = "Your next session will be the first one stored";
 
     readonly Func<DoneFacts> _facts;
@@ -60,9 +61,10 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
 
     public BackgroundServiceState ServiceState =>
         _current.DaemonRunning ? BackgroundServiceState.Running
-        : !_current.DaemonBusy && (_current.DaemonProblem is not null || Readiness == WorkspaceReadiness.DaemonNotRunning)
+        : _current.DaemonBusy   ? BackgroundServiceState.Installing
+        : _current.DaemonProblem is not null || Readiness == WorkspaceReadiness.DaemonNotRunning
             ? BackgroundServiceState.NotRunning
-            : BackgroundServiceState.Installing;
+            : BackgroundServiceState.Checking;
 
     public string Eyebrow => ServiceState switch {
         BackgroundServiceState.Running    => "Ready",
@@ -183,15 +185,27 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
         ? "Keeps kcap storing sessions when the app is closed"
         : $"Keeps kcap storing sessions when the app is closed, and lets you start agents on {ThisDevice.Name} from anywhere";
 
+    /// What supervises the daemon, so a machine that declined the Windows service is not told a service runs.
+    public string ServiceTitle => _current.ServiceRunsAsTask ? ScheduledTaskTitle : BackgroundServiceTitle;
+
+    /// The install page's own sentence for the same choice: the task starts at sign-in, as the service would have.
+    public string? ServiceSupervision => _current.ServiceRunsAsTask ? InstallStepViewModel.WindowsServiceDeclinedNote : null;
+
+    public bool ServiceSupervisionVisible => ServiceSupervision is not null;
+
     public string ServiceStatus => ServiceState switch {
         BackgroundServiceState.Running    => "Running",
         BackgroundServiceState.NotRunning => "Not running",
-        _                                 => "Installing…",
+        BackgroundServiceState.Installing => "Installing…",
+        _                                 => "Checking…",
     };
 
     public bool ServiceRunning => ServiceState == BackgroundServiceState.Running;
 
     public bool ServiceInstalling => ServiceState == BackgroundServiceState.Installing;
+
+    /// The badge and its loader are in flight both while an install runs and while nothing has reported yet.
+    public bool ServicePending => ServiceState is BackgroundServiceState.Installing or BackgroundServiceState.Checking;
 
     public bool ServiceFailed => ServiceState == BackgroundServiceState.NotRunning;
 

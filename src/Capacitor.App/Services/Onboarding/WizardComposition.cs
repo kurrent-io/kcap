@@ -240,7 +240,7 @@ internal static class WizardComposition {
     /// option is left out. Otherwise it starts unticked: the service needs an administrator, and the default install
     /// must not raise that prompt. An unknown status still offers it.</summary>
     internal static async Task<WindowsServiceOffer> WindowsServiceOfferAsync(IKcapCli cli, CancellationToken ct) =>
-        await cli.ServiceStatusAsync(ct).ConfigureAwait(false) is { Supervisor: "windows_service", ServiceUpgradeAvailable: not true }
+        await cli.ServiceStatusAsync(ct).ConfigureAwait(false) is { Supervisor: DaemonSupervisors.WindowsService, ServiceUpgradeAvailable: not true }
             ? WindowsServiceOffer.Hidden
             : WindowsServiceOffer.Off;
 
@@ -381,7 +381,8 @@ internal static class WizardComposition {
 
         OnboardingViewModel? shell = null;
         // The daemon and its outcome lines change while Done is open; the page re-reads its facts on each.
-        var serviceChanged = daemon.WhenAnyValue(x => x.Satisfied, x => x.Busy, x => x.Status, x => x.Message, (_, _, _, _) => Unit.Default)
+        var serviceChanged = daemon.WhenAnyValue(x => x.Satisfied, x => x.Busy, x => x.Status, x => x.Message, x => x.Supervisor,
+                (_, _, _, _, _) => Unit.Default)
             .Merge(options.Surface.WhenAnyValue(x => x.StatusText, x => x.AttentionText, (_, _) => Unit.Default));
         // Read on every entry, so a Back-then-forward re-render sees each step's current state.
         var done = new DoneStepViewModel(() => {
@@ -403,7 +404,8 @@ internal static class WizardComposition {
                 options.Surface.AttentionText ?? options.Surface.StatusText,
                 harnesses.PathResolved,
                 recording.Any(r => r.Id == HarnessId.Copilot),
-                harnesses.Rows.Any(r => r is { Id: HarnessId.Copilot, Tools: true, Succeeded: true }));
+                harnesses.Rows.Any(r => r is { Id: HarnessId.Copilot, Tools: true, Succeeded: true }),
+                DaemonSupervisors.IsScheduledTask(daemon.Supervisor));
         }, options.UrlOpener, PrepareWorkspaceAsync, serviceChanged,
             // The same page Help and support → Set up kcap leads through to connect an agent.
             addAgent: () => shell?.TryGoTo(WizardStepId.Harnesses));
