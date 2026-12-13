@@ -328,6 +328,18 @@ public class AntigravityNdjsonTests {
         await Assert.That((result.ToolResult, result.ToolIsError)).IsEqualTo(("**Write-Ahead Logging (WAL)** is a journal mode", false));
     }
 
+    /// <summary>agy can open the stored text with its own timestamp lines; the text itself starts on the line after them.</summary>
+    [Test]
+    public async Task A_stored_result_drops_agys_timestamp_header() {
+        var acc = new AntigravityStepAccumulator(_ =>
+            "Created At: 2026-11-24T18:46:10+01:00\nCompleted At: 2026-11-24T18:46:14+01:00\nThe search for \"wal\" returned the following summary:\nWAL is a journal mode");
+        acc.Add(AntigravityNdjson.TryParseLine(WebSearchDoneLine)!);
+
+        var result = acc.Flush(model: null).Single(e => e.Kind == AcpEventKind.ToolResult);
+
+        await Assert.That(result.ToolResult).IsEqualTo("The search for \"wal\" returned the following summary:\nWAL is a journal mode");
+    }
+
     [Test]
     public async Task A_done_read_the_store_has_no_text_for_keeps_agys_own_output() {
         var acc = new AntigravityStepAccumulator(_ => null);
