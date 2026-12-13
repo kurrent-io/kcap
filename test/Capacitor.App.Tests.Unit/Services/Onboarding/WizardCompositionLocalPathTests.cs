@@ -143,6 +143,8 @@ public class WizardCompositionLocalPathTests {
     /// and a satisfied enabler answers EnsureAsync without reading again, so the settled install re-reads it.
     [Test]
     public async Task A_settled_install_reads_the_supervisor_it_registered() {
+        Skip.When(!OperatingSystem.IsWindows(), "the re-read after a settled install is Windows-only");
+
         using var harness = new WizardFixtures.GraphHarness(Config.Root);
         harness.Cli.StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(NotInstalled() with {
             Supervisor = harness.Lane.Requests.Count == 0 ? DaemonSupervisors.ScheduledTask : DaemonSupervisors.WindowsService,
