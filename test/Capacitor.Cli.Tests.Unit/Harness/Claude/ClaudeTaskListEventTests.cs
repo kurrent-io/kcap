@@ -134,8 +134,9 @@ public class ClaudeTaskListEventTests {
     }
 
     /// The append spelling Claude's Windows shell offers besides `>>`: the file name is positional
-    /// or behind `-Path`/`-FilePath`, and further parameters may sit on either side of it. A quoted
-    /// path may hold spaces, so it is one destination rather than several parameters.
+    /// or behind `-Path`/`-FilePath`, and further parameters may sit on either side of it — a parameter
+    /// before the destination does not hide it. A quoted path may hold spaces, so it is one destination
+    /// rather than several parameters.
     [Test]
     [Arguments("Add-Content progress.md 'Task 4: complete'")]
     [Arguments("Add-Content -Path progress.md -Value 'Task 4: complete'")]
@@ -144,6 +145,8 @@ public class ClaudeTaskListEventTests {
     [Arguments("Tee-Object -FilePath progress.md -Append -InputObject 'Task 4: complete'")]
     [Arguments(@"Add-Content -Path 'C:\My Repo\progress.md' -Value 'Task 4: complete'")]
     [Arguments(@"Tee-Object -FilePath ""C:\My Repo\progress.md"" -Append -InputObject 'Task 4: complete'")]
+    [Arguments("Add-Content -Value 'Task 4: complete' -Path progress.md")]
+    [Arguments("Add-Content -Encoding utf8 progress.md -Value 'Task 4: complete'")]
     public async Task A_PowerShell_cmdlet_write_to_the_ledger_is_a_ledger_moment(string command) {
         var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject { ["command"] = command }));
 
@@ -158,10 +161,13 @@ public class ClaudeTaskListEventTests {
         await Assert.That(ClaudeTaskListEvent.Parse(Payload(tool, new JsonObject { ["command"] = "git commit -m complete" }))).IsNull();
     }
 
+    /// A path the command only names or reads is not written: a file name that is another parameter's
+    /// value is not the destination.
     [Test]
     [Arguments("Get-Content progress.md")]
     [Arguments("Add-Content notes.md 'Task 4: complete'")]
     [Arguments("Add-Content -Value progress.md")]
+    [Arguments("Set-Content -Path notes.md -Value (Get-Content progress.md)")]
     public async Task A_PowerShell_call_that_does_not_write_the_ledger_is_ignored(string command) {
         await Assert.That(ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject { ["command"] = command }))).IsNull();
     }
