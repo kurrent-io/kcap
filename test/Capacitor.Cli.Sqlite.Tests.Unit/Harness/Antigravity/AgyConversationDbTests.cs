@@ -35,7 +35,7 @@ public class AgyConversationDbTests {
     /// <summary>During a turn agy holds the database, and what it has committed sits in the <c>-wal</c>.</summary>
     [Test]
     public async Task Reads_what_a_writer_still_holding_the_database_committed() {
-        using var writer = AgyConversationDbFile.Open(Db);
+        await using var writer = AgyConversationDbFile.Open(Db);
         AgyConversationDbFile.Insert(writer, [AgyGeneration("gemini-4-carbon")], new Dictionary<long, byte[]> { [3] = AgyToolStep("held") });
 
         await Assert.That(File.Exists($"{Db}-wal")).IsTrue();

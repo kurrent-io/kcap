@@ -924,7 +924,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     }
 
     string? StoredToolResult(long stepIndex) =>
-        _store is { } store && _conversationId is { Length: > 0 } id ? store.ToolResultText(id, stepIndex) : null;
+        _conversationId is { Length: > 0 } id ? _store?.ToolResultText(id, stepIndex) : null;
 
     /// <summary>For a launch that names no model, learns it from agy's store once the turn's process has exited, and
     /// emits the tokens of the generations that waited for it.</summary>

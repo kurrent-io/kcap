@@ -63,8 +63,6 @@ public class AntigravityConversationStoreRuntimeTests {
     }
 
     sealed class FakeStore(string? model, IReadOnlyDictionary<long, string>? results = null) : IAgyConversationStore {
-        public string? Model { get; set; } = model;
-
         public Func<bool>? Exited { get; set; }
 
         public List<(string Conversation, bool Exited)> ModelReads { get; } = [];
@@ -73,7 +71,7 @@ public class AntigravityConversationStoreRuntimeTests {
 
         public string? LatestModel(string conversationId) {
             ModelReads.Add((conversationId, Exited?.Invoke() ?? false));
-            return Model;
+            return model;
         }
 
         public string? ToolResultText(string conversationId, long stepIndex) {
