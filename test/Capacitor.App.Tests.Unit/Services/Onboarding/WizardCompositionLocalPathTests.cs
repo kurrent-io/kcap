@@ -99,11 +99,11 @@ public class WizardCompositionLocalPathTests {
         await Assert.That(requests.Single().Verb).IsEqualTo(MutationVerb.Install);
     }
 
-    /// The Done page's card names what supervises the daemon: a machine whose install declined the
-    /// Windows service runs it from a Scheduled Task, so the card must not call that a service.
+    /// The Done page's card names what supervises the daemon, so a machine run by a Scheduled Task is never
+    /// called a service.
     [Test]
     [Arguments(null, "Background service", null)]
-    [Arguments(DaemonSupervisors.ScheduledTask, "Background task", InstallStepViewModel.WindowsServiceDeclinedNote)]
+    [Arguments(DaemonSupervisors.ScheduledTask, "Background task", DoneStepViewModel.ScheduledTaskNote)]
     public async Task The_done_page_names_what_supervises_the_daemon(string? supervisor, string title, string? supervision) {
         using var harness = new WizardFixtures.GraphHarness(Config.Root);
         harness.Cli.StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(NotInstalled() with { Supervisor = supervisor });
@@ -220,7 +220,7 @@ public class WizardCompositionLocalPathTests {
         }).WaitAsync(TimeSpan.FromSeconds(30));
 
         await Assert.That(beforeTitle).IsEqualTo("Background task");
-        await Assert.That(beforeNote).IsEqualTo(InstallStepViewModel.WindowsServiceDeclinedNote);
+        await Assert.That(beforeNote).IsEqualTo(DoneStepViewModel.ScheduledTaskNote);
         await Assert.That(afterTitle).IsEqualTo("Background service");
         await Assert.That(afterNote).IsNull();
     }

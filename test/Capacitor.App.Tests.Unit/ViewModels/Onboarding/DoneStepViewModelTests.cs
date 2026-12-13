@@ -222,7 +222,7 @@ public class DoneStepViewModelTests {
     [Test]
     [NotInParallel("AvaloniaSession")]
     [Arguments(true, false, null, "Ready", "Running", false)]
-    // A supervisor that is not the Scheduled Task keeps the older reading exactly: "Installing…".
+    // A supervisor that is not a Scheduled Task reports "Installing…" until a problem or the readiness check says otherwise.
     [Arguments(false, false, null, "Finishing up", "Installing…", false)]
     [Arguments(false, true, null, "Finishing up", "Installing…", false)]
     [Arguments(false, true, "The daemon service is not installed.", "Finishing up", "Installing…", false)]
@@ -241,9 +241,8 @@ public class DoneStepViewModelTests {
         await Assert.That(vm.ServiceFailed).IsEqualTo(finishLater);
     }
 
-    /// The newer reading belongs to the Scheduled Task supervisor alone: it is the machine whose card said
-    /// "Installing…" while nothing was being installed. A non-task supervisor keeps the older text, which is
-    /// what a macOS or Linux daemon sees.
+    /// A Scheduled Task whose enabler reported nothing has no install to show, so its pill reads
+    /// "Checking…" rather than claiming one.
     [Test]
     [NotInParallel("AvaloniaSession")]
     [Arguments(false, false, null, "Checking…")]
@@ -262,13 +261,12 @@ public class DoneStepViewModelTests {
         await Assert.That(vm.ServiceStatus).IsEqualTo(pill);
     }
 
-    /// A machine whose setup declined the Windows service is run by a Scheduled Task, so the card names the
-    /// task and says so, whichever way the daemon's own status read went.
+    /// A machine run by a Scheduled Task is told so, whichever way the daemon's own status read went.
     [Test]
     [NotInParallel("AvaloniaSession")]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task The_card_names_the_scheduled_task_when_setup_declined_the_service(bool runsAsTask) {
+    public async Task The_card_names_the_scheduled_task_that_runs_the_daemon(bool runsAsTask) {
         var (titles, supervision, supervisionVisible, problemTitles) = await AvaloniaSession.DispatchAsync(async () => {
             async Task<(string Title, string? Note, bool NoteVisible, string ProblemTitle)> For(bool running) {
                 var vm = new DoneStepViewModel(() => Facts() with { DaemonRunning = running, ServiceRunsAsTask = runsAsTask });
@@ -289,7 +287,7 @@ public class DoneStepViewModelTests {
         foreach (var title in titles) await Assert.That(title).IsEqualTo(expected);
         foreach (var title in problemTitles) await Assert.That(title).IsEqualTo($"kcap couldn't start the background {word} on test-mac");
 
-        var note = runsAsTask ? InstallStepViewModel.WindowsServiceDeclinedNote : null;
+        var note = runsAsTask ? DoneStepViewModel.ScheduledTaskNote : null;
         foreach (var text in supervision) await Assert.That(text).IsEqualTo(note);
         foreach (var visible in supervisionVisible) await Assert.That(visible).IsEqualTo(runsAsTask);
     }

@@ -16,6 +16,7 @@ namespace Capacitor.App.ViewModels.Onboarding;
 public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
     public const string BackgroundServiceTitle = "Background service";
     public const string ScheduledTaskTitle     = "Background task";
+    public const string ScheduledTaskNote      = "kcap runs as a Scheduled Task. It starts when you sign in.";
     public const string FirstSessionLine = "Your next session will be the first one stored";
 
     readonly Func<DoneFacts> _facts;
@@ -59,14 +60,12 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
     public bool         Satisfied  => true; // a summary step is never itself incomplete
     public string?      NextLabel  => "Open kcap";
 
-    /// The supervisor setup reported for this machine: a Scheduled Task where setup declined the Windows service.
+    /// The supervisor setup reported for this machine: true where a Scheduled Task, not a Windows service, runs it.
     bool TaskSupervised => _current.ServiceRunsAsTask;
 
-    /// "Installing…" needs an operation in flight. With nothing running, a daemon that is down or a
-    /// readiness failure reports NotRunning, and everything else is still being checked. That newer
-    /// reading applies only where setup declined the Windows service and a Scheduled Task runs the
-    /// daemon: every other supervisor keeps the older reading, so a macOS or Linux daemon's Done page
-    /// is unchanged.
+    /// "Installing…" means an operation is in flight. A Scheduled Task supervisor that has heard nothing
+    /// yet reads "Checking…"; any other supervisor reads "Installing…" until a problem or a readiness
+    /// failure reports the daemon not running.
     public BackgroundServiceState ServiceState =>
         _current.DaemonRunning ? BackgroundServiceState.Running
         : TaskSupervised
@@ -197,19 +196,20 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
         ? "Keeps kcap storing sessions when the app is closed"
         : $"Keeps kcap storing sessions when the app is closed, and lets you start agents on {ThisDevice.Name} from anywhere";
 
-    /// What supervises the daemon, so a machine that declined the Windows service is not told a service runs.
+    /// What supervises the daemon, so a task-run machine is not told a service runs.
     public string ServiceTitle => _current.ServiceRunsAsTask ? ScheduledTaskTitle : BackgroundServiceTitle;
 
-    /// The install page's own sentence for the same choice: the task starts at sign-in, as the service would have.
-    public string? ServiceSupervision => _current.ServiceRunsAsTask ? InstallStepViewModel.WindowsServiceDeclinedNote : null;
+    /// How the daemon is supervised, without claiming a Windows service was offered and refused: a cloud
+    /// install never shows that page's offer, and a service install that failed falls back to the task.
+    public string? ServiceSupervision => _current.ServiceRunsAsTask ? ScheduledTaskNote : null;
 
     public bool ServiceSupervisionVisible => ServiceSupervision is not null;
 
     public string ServiceStatus => ServiceState switch {
         BackgroundServiceState.Running    => "Running",
         BackgroundServiceState.NotRunning => "Not running",
-        BackgroundServiceState.Installing => "Installing…",
-        _                                 => TaskSupervised ? "Checking…" : "Installing…",
+        BackgroundServiceState.Checking   => "Checking…",
+        _                                 => "Installing…",
     };
 
     public bool ServiceRunning => ServiceState == BackgroundServiceState.Running;
