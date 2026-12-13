@@ -204,6 +204,61 @@ public class ClaudeTaskListEventTests {
         await Assert.That(evt?.FromLedger).IsTrue();
     }
 
+    /// A suppressed statement supplies no entry: only the statements that do write reach the ledger
+    /// reader, so a completion reported by a `-WhatIf` line is not one.
+    [Test]
+    public async Task A_PowerShell_WhatIf_statement_supplies_no_ledger_entry() {
+        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject {
+            ["command"] = "Add-Content progress.md 'Task 1: complete' -WhatIf; Add-Content progress.md 'Task 2: started'"
+        }));
+
+        await Assert.That(evt?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Created);
+        await Assert.That(evt!.Moves).IsEquivalentTo(new[] { new ClaudeTaskListEvent.TaskMove("2", PlanTaskState.InProgress) });
+    }
+
+    /// A piped append keeps the entry it pipes: the whole writing statement is read, not just the cmdlet.
+    [Test]
+    public async Task A_piped_PowerShell_ledger_write_supplies_its_entry() {
+        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject {
+            ["command"] = "'Task 5: complete' | Add-Content progress.md"
+        }));
+
+        await Assert.That(evt?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
+        await Assert.That(evt!.Moves).IsEquivalentTo(new[] { new ClaudeTaskListEvent.TaskMove("5", PlanTaskState.Completed) });
+    }
+
+    /// A backtick continues the command onto the next line, so the switch that follows belongs to the
+    /// write before it and suppresses it.
+    [Test]
+    public async Task A_backtick_continued_WhatIf_suppresses_the_ledger_write() {
+        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject {
+            ["command"] = "Add-Content progress.md 'Task 4: complete' `\n-WhatIf"
+        }));
+
+        await Assert.That(evt).IsNull();
+    }
+
+    /// A backtick-escaped quote is content inside a double-quoted string, so the switch it hides is not
+    /// the call's own and the write still happens.
+    [Test]
+    public async Task A_quoted_WhatIf_behind_an_escaped_quote_still_writes_the_ledger() {
+        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject {
+            ["command"] = "Add-Content progress.md -Value \"Task 4: complete `\"-WhatIf`\"\""
+        }));
+
+        await Assert.That(evt?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
+    }
+
+    /// A doubled quote is the escape inside a single-quoted string, so the switch after it is content.
+    [Test]
+    public async Task A_single_quoted_WhatIf_behind_a_doubled_quote_still_writes_the_ledger() {
+        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject {
+            ["command"] = "Add-Content progress.md -Value 'It''s Task 4: complete -WhatIf'"
+        }));
+
+        await Assert.That(evt?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
+    }
+
     [Test]
     public async Task The_ledger_nudge_points_at_the_plan_the_ledger_names() {
         var nudge = new ClaudeTaskListEvent(Sid.Replace("-", ""), ClaudeTaskListEvent.Moment.Created, FromLedger: true).Nudge();

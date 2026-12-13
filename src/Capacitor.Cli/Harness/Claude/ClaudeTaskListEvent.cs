@@ -116,7 +116,7 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
                 return Text(input?["command"]) is { } bash && BashLedgerWrite().IsMatch(bash) ? bash : null;
             // PowerShell's own spelling, kept apart so the shared Bash rule is untouched on every OS.
             case "PowerShell":
-                return Text(input?["command"]) is { } powershell && PowerShellWrites(powershell) ? powershell : null;
+                return Text(input?["command"]) is { } powershell ? PowerShellWritten(powershell) : null;
             case "Write" or "Edit":
                 if (Text(input?["file_path"]) is not { } path || !string.Equals(Path.GetFileName(path), LedgerFileName, StringComparison.OrdinalIgnoreCase)) return null;
                 return Text(input?["content"]) ?? Text(input?["new_string"]) ?? "";
@@ -169,34 +169,69 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
     [GeneratedRegex(@"-{1,2}whatif\b(?!\s*:\s*\$false\b)", RegexOptions.IgnoreCase)]
     private static partial Regex PowerShellWhatIf();
 
-    /// <summary>Whether the command writes the ledger at all: a content cmdlet naming it as its
-    /// destination, or a redirect into it, in a statement carrying no effective `-WhatIf`.</summary>
-    static bool PowerShellWrites(string command) =>
-        Statements(command).Any(statement => PowerShellLedgerWrite().IsMatch(statement) && !PowerShellWhatIf().IsMatch(MaskQuoted(statement)));
-
-    /// <summary>A switch binds only to its own statement, so split at the boundaries one ends at. Quotes
-    /// are masked first: a `;` written into the ledger ends nothing, and a quoted `-WhatIf` is content.</summary>
-    static IEnumerable<string> Statements(string command) {
-        var masked = MaskQuoted(command);
-        var start  = 0;
-        for (var i = 0; i < masked.Length; i++) {
-            if (masked[i] is not ('\n' or ';' or '|' or '&')) continue;
-            yield return command[start..i];
+    /// <summary>The text the command writes into the ledger, or null when it writes none: a content cmdlet
+    /// naming it as its destination, or a redirect into it. A statement carrying an effective `-WhatIf`
+    /// writes nothing, so its entries are left out — a completion the parse would otherwise report from a
+    /// line that never landed. A statement that does write is kept whole, pipeline input included, because
+    /// a piped write's entry sits in the segment before the cmdlet.</summary>
+    static string? PowerShellWritten(string command) {
+        var masked  = MaskQuoted(command);
+        var written = new List<string>();
+        var start   = 0;
+        for (var i = 0; i <= masked.Length; i++) {
+            if (i < masked.Length && masked[i] is not ('\n' or ';')) continue;
+            if (i < masked.Length && masked[i] == '\n' && Continues(masked, i)) continue;
+            if (WritesLedger(command[start..i], masked[start..i])) written.Add(command[start..i]);
             start = i + 1;
         }
-        yield return command[start..];
+        return written.Count == 0 ? null : string.Join("\n", written);
+    }
+
+    /// <summary>Whether a statement writes the ledger: one of its pipeline segments names it as the
+    /// destination and carries no effective `-WhatIf`, which binds to the cmdlet it is written on alone.</summary>
+    static bool WritesLedger(string statement, string maskedStatement) {
+        var start = 0;
+        for (var i = 0; i <= maskedStatement.Length; i++) {
+            if (i < maskedStatement.Length && maskedStatement[i] is not ('|' or '&')) continue;
+            if (PowerShellLedgerWrite().IsMatch(statement[start..i]) && !PowerShellWhatIf().IsMatch(maskedStatement[start..i])) return true;
+            start = i + 1;
+        }
+        return false;
+    }
+
+    /// <summary>A backtick at the end of a line continues the command on the next one, so that newline is
+    /// no statement boundary. Quotes are masked first: a `;` written into the ledger ends nothing, and a
+    /// quoted `-WhatIf` is content.</summary>
+    static bool Continues(string masked, int newline) {
+        var i = newline - 1;
+        if (i >= 0 && masked[i] == '\r') i--;
+        return i >= 0 && masked[i] == '`';
     }
 
     /// <summary>The command's own text, with every quoted span replaced by as many neutral characters:
-    /// the quotes keep their places in the line but contribute no switch and no separator.</summary>
+    /// the quotes keep their places in the line but contribute no switch and no separator. Inside a
+    /// double-quoted string a backtick makes the next character content, so an escaped quote does not end
+    /// it; inside a single-quoted one a backtick is literal and a doubled quote is the escape.</summary>
     static string MaskQuoted(string text) {
         var chars = text.ToCharArray();
         for (var i = 0; i < chars.Length; i++) {
             if (chars[i] is not ('\'' or '"')) continue;
             var quote = chars[i];
             chars[i] = 'x';
-            for (i++; i < chars.Length && chars[i] != quote; i++) chars[i] = 'x';
-            if (i < chars.Length) chars[i] = 'x';
+            for (i++; i < chars.Length; i++) {
+                if (quote == '"' && chars[i] == '`') {
+                    chars[i] = 'x';
+                    if (i + 1 < chars.Length) chars[++i] = 'x';
+                    continue;
+                }
+                if (chars[i] == quote) {
+                    chars[i] = 'x';
+                    if (quote == '\'' && i + 1 < chars.Length && chars[i + 1] == '\'') chars[++i] = 'x';
+                    else break;
+                    continue;
+                }
+                chars[i] = 'x';
+            }
         }
         return new string(chars);
     }
