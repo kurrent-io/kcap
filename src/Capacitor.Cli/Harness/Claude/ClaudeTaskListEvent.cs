@@ -155,8 +155,9 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
     /// <summary>PowerShell's own append spelling is a cmdlet that names its destination either positionally
     /// or behind a path parameter, anywhere among its other parameters; the redirects alone do not cover
     /// a call from Claude's Windows shell. A parameter's value is skipped so a path it merely reads is
-    /// not the destination, and a quoted destination may hold spaces, so it is matched whole.</summary>
-    [GeneratedRegex("""(?:>>?|\btee\b(?:\s+-a)?|\b(?:add-content|set-content|out-file|tee-object)\b(?:\s+|[^;&|]*?\s-{1,2}(?:path|filepath|literalpath|append)\b|[^;&|]*?\s-{1,2}\w+\s+(?:"[^"]*"|'[^']*'|[^\s;&|()}"']+)))\s*(?:"[^"]*progress\.md(?![.\w])|'[^']*progress\.md(?![.\w])|[^\s;&|<>"']*progress\.md(?![.\w]))""", RegexOptions.IgnoreCase)]
+    /// not the destination, and a quoted destination may hold spaces, so it is matched whole. The name
+    /// must start at a path boundary, or a sibling such as <c>notprogress.md</c> reads as the ledger.</summary>
+    [GeneratedRegex("""(?:>>?|\btee\b(?:\s+-a)?|\b(?:add-content|set-content|out-file|tee-object)\b(?:\s+|[^;&|]*?\s-{1,2}(?:path|filepath|literalpath|append)\b|[^;&|]*?\s-{1,2}\w+\s+(?:"[^"]*"|'[^']*'|[^\s;&|()}"']+)(?=[\s;&|]|$)))\s*(?:"[^"]*[/\\]|'[^']*[/\\]|[^\s;&|<>"']*[/\\]|["'])?progress\.md(?![.\w])""", RegexOptions.IgnoreCase)]
     private static partial Regex PowerShellLedgerWrite();
 
     static bool IsError(JsonNode? response) =>
