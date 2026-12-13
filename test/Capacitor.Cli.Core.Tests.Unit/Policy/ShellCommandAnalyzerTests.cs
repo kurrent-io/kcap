@@ -93,7 +93,7 @@ public class ShellCommandAnalyzerTests {
     [Arguments("Start-Process -FilePath notepad.exe")] // process launcher
     [Arguments("saps notepad")]                   // its alias
     [Arguments("Start-Job -ScriptBlock 'x'")]     // job launcher
-    [Arguments("git commit -m 'iex runs'")]       // deliberate over-match: any token naming one
+    [Arguments("git commit -m iex")]              // deliberate over-match: an alias name outside argv[0]
     public async Task Banned_constructs_are_unanalyzed(string command) {
         var r = ShellCommandAnalyzer.Analyze(command);
         await Assert.That(r.Analyzed).IsFalse();
@@ -112,6 +112,8 @@ public class ShellCommandAnalyzerTests {
     [Arguments("git log --grep=done")]           // reserved word inside an argument
     [Arguments("docker start api")]              // `start` listed as an alias would over-match a subcommand
     [Arguments("systemctl start nginx")]
+    [Arguments("git commit -m 'iex runs'")]       // a name inside a quoted argument names no program
+    [Arguments("git commit -m 'bash quoting'")]  // nor does a message about one
     public async Task Literal_lookalikes_stay_analyzed(string command) =>
         await Assert.That(ShellCommandAnalyzer.Analyze(command).Analyzed).IsTrue();
 }
