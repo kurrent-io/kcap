@@ -144,6 +144,21 @@ public sealed class DaemonEnabler : ReactiveObject {
         _single.Release();
     }
 
+    /// Re-reads the supervisor word, so a page naming it follows an install that registered a different one.
+    /// Single-flight with <see cref="EnsureAsync"/>; an unreadable status keeps the word already known.
+    public async Task RefreshSupervisorAsync(CancellationToken ct) {
+        await _single.WaitAsync(ct).ConfigureAwait(true);
+        try {
+            if (await _cli.ServiceStatusAsync(ct).ConfigureAwait(true) is { } snapshot) Supervisor = snapshot.Supervisor;
+        } catch (OperationCanceledException) {
+            throw;
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap: wizard daemon supervisor read failed unexpectedly: {ex.Message}");
+        } finally {
+            _single.Release();
+        }
+    }
+
     /// What stopped the enabler short of a running service, or null while it runs or once it has.
     public string? Problem => Satisfied || Busy ? null : Status ?? Message;
 

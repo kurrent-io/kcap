@@ -373,8 +373,15 @@ internal static class WizardComposition {
         // command is part of a local install, harnesses or not; the harness step joins this run.
         void OnInstallSettled(LocalInstallOutcome outcome) {
             if (outcome is not LocalInstallOutcome.Installed) return;
-            _ = daemon.EnsureAsync(options.ShutdownToken);
+            _ = EnableDaemonAsync();
             _ = pathFix?.LinkAsync(options.ShutdownToken);
+
+            // A ticked Windows-service install registers a supervisor the enabler's earlier read did not
+            // see, and EnsureAsync answers at once when satisfied; the Done page reads the word again.
+            async Task EnableDaemonAsync() {
+                await daemon.EnsureAsync(options.ShutdownToken);
+                await daemon.RefreshSupervisorAsync(options.ShutdownToken);
+            }
         }
         install.Settled += OnInstallSettled;
         if (committedLocalAtStart) _ = daemon.EnsureAsync(options.ShutdownToken);

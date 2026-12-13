@@ -139,6 +139,46 @@ public class WizardCompositionLocalPathTests {
         await Assert.That(status).IsEqualTo("Running");
     }
 
+    /// A ticked Windows-service install registers a different supervisor than the enabler read before it,
+    /// and a satisfied enabler answers EnsureAsync without reading again, so the settled install re-reads it.
+    [Test]
+    public async Task A_settled_install_reads_the_supervisor_it_registered() {
+        using var harness = new WizardFixtures.GraphHarness(Config.Root);
+        harness.Cli.StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(NotInstalled() with {
+            Supervisor = harness.Lane.Requests.Count == 0 ? DaemonSupervisors.ScheduledTask : DaemonSupervisors.WindowsService,
+        });
+        var exit = new TaskCompletionSource<StreamingResult>();
+        Action<StreamedLine>? print = null;
+        harness.Cli.SetupLocalBehavior = (onLine, _, _) => {
+            print = onLine;
+            return exit.Task;
+        };
+
+        var (supervisor, title) = await AvaloniaSession.DispatchAsync(async () => {
+            var graph = WizardComposition.BuildGraph(harness.Options());
+            await graph.ViewModel.PendingEnterForTesting;
+
+            await graph.Steps.OfType<EditionStepViewModel>().Single().ChooseLocalCommand.Execute().ToTask();
+            await graph.ViewModel.PendingAdvanceForTesting;
+            await graph.ViewModel.NextCommand.Execute().ToTask();
+
+            print!(new StreamedLine(ProcessStreamKind.Stdout, LocalSetupScript.Committed));
+            exit.SetResult(new StreamingResult(0, false, []));
+            await WizardFixtures.WaitUntilAsync(
+                () => harness.Lane.Requests.Count == 1, what: "the settled install to enable the daemon");
+            await WizardFixtures.WaitUntilAsync(
+                () => graph.Daemon.Supervisor == DaemonSupervisors.WindowsService, what: "the supervisor the install registered");
+
+            var done = graph.Steps.OfType<DoneStepViewModel>().Single();
+            await done.OnEnterAsync(CancellationToken.None);
+
+            return (graph.Daemon.Supervisor, done.ServiceTitle);
+        }).WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(supervisor).IsEqualTo(DaemonSupervisors.WindowsService);
+        await Assert.That(title).IsEqualTo("Background service");
+    }
+
     /// The terminal command is part of the install itself, before any harness is chosen; otherwise
     /// the app offers it on first launch after setup has finished.
     [Test]
