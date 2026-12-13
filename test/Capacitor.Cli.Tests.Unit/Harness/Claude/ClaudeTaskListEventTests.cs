@@ -90,12 +90,12 @@ public class ClaudeTaskListEventTests {
     }
 
     /// Claude Code's shell on Windows is `PowerShell`, where `>>` appends a ledger line as it does in
-    /// Bash: a ledger written from one is still a plan moment.
+    /// Bash: a ledger written from one is still a plan moment. A quoted destination may hold a space.
     [Test]
-    public async Task A_PowerShell_append_to_the_ledger_is_a_ledger_moment() {
-        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject {
-            ["command"] = "git commit -q -m \"Add CI\"; echo \"Task 4: complete\" >> progress.md"
-        }));
+    [Arguments("git commit -q -m \"Add CI\"; echo \"Task 4: complete\" >> progress.md")]
+    [Arguments(@"echo 'Task 4: complete' >> 'C:\My Repo\progress.md'")]
+    public async Task A_PowerShell_append_to_the_ledger_is_a_ledger_moment(string command) {
+        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject { ["command"] = command }));
 
         await Assert.That(evt?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
         await Assert.That(evt?.FromLedger).IsTrue();
@@ -112,13 +112,16 @@ public class ClaudeTaskListEventTests {
     }
 
     /// The append spelling Claude's Windows shell offers besides `>>`: the file name is positional
-    /// or behind `-Path`/`-FilePath`, and further parameters may sit on either side of it.
+    /// or behind `-Path`/`-FilePath`, and further parameters may sit on either side of it. A quoted
+    /// path may hold spaces, so it is one destination rather than several parameters.
     [Test]
     [Arguments("Add-Content progress.md 'Task 4: complete'")]
     [Arguments("Add-Content -Path progress.md -Value 'Task 4: complete'")]
     [Arguments("Out-File progress.md -Append -InputObject 'Task 4: complete'")]
     [Arguments("Set-Content -Path progress.md -Value 'Task 4: complete'")]
     [Arguments("Tee-Object -FilePath progress.md -Append -InputObject 'Task 4: complete'")]
+    [Arguments(@"Add-Content -Path 'C:\My Repo\progress.md' -Value 'Task 4: complete'")]
+    [Arguments(@"Tee-Object -FilePath ""C:\My Repo\progress.md"" -Append -InputObject 'Task 4: complete'")]
     public async Task A_PowerShell_cmdlet_write_to_the_ledger_is_a_ledger_moment(string command) {
         var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject { ["command"] = command }));
 

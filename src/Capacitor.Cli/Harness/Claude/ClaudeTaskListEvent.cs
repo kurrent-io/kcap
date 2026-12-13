@@ -145,8 +145,9 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
     private static partial Regex DispatchedTask();
 
     /// <summary>PowerShell's own append spelling is a cmdlet with an optional path parameter, which
-    /// is why the redirects alone do not cover a call from Claude's Windows shell.</summary>
-    [GeneratedRegex("""(?:>>?|\btee\b(?:\s+-a)?|\b(?:add-content|set-content|out-file|tee-object)\b(?:\s+-(?:path|filepath|literalpath|append)\b)*)\s*["']?[^\s;&|<>"']*progress\.md\b""", RegexOptions.IgnoreCase)]
+    /// is why the redirects alone do not cover a call from Claude's Windows shell. A quoted destination
+    /// may hold spaces, so it is matched whole rather than by token.</summary>
+    [GeneratedRegex("""(?:>>?|\btee\b(?:\s+-a)?|\b(?:add-content|set-content|out-file|tee-object)\b(?:\s+-(?:path|filepath|literalpath|append)\b)*)\s*(?:"[^"]*progress\.md\b|'[^']*progress\.md\b|[^\s;&|<>"']*progress\.md\b)""", RegexOptions.IgnoreCase)]
     private static partial Regex BashLedgerWrite();
 
     static bool IsError(JsonNode? response) =>
