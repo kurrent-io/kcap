@@ -59,12 +59,21 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
     public bool         Satisfied  => true; // a summary step is never itself incomplete
     public string?      NextLabel  => "Open kcap";
 
+    /// The newer reading applies only where setup declined the Windows service and a Scheduled Task
+    /// runs the daemon: that is the machine the card was lying to. Every other supervisor keeps the
+    /// older reading, so a macOS or Linux daemon's Done page is unchanged.
+    bool TaskSupervised => _current.ServiceRunsAsTask;
+
     public BackgroundServiceState ServiceState =>
         _current.DaemonRunning ? BackgroundServiceState.Running
-        : _current.DaemonBusy   ? BackgroundServiceState.Installing
-        : _current.DaemonProblem is not null || Readiness == WorkspaceReadiness.DaemonNotRunning
-            ? BackgroundServiceState.NotRunning
-            : BackgroundServiceState.Checking;
+        : TaskSupervised
+            ? _current.DaemonBusy ? BackgroundServiceState.Installing
+              : _current.DaemonProblem is not null || Readiness == WorkspaceReadiness.DaemonNotRunning
+                ? BackgroundServiceState.NotRunning
+                : BackgroundServiceState.Checking
+            : !_current.DaemonBusy && (_current.DaemonProblem is not null || Readiness == WorkspaceReadiness.DaemonNotRunning)
+                ? BackgroundServiceState.NotRunning
+                : BackgroundServiceState.Installing;
 
     public string Eyebrow => ServiceState switch {
         BackgroundServiceState.Running    => "Ready",
@@ -197,7 +206,7 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
         BackgroundServiceState.Running    => "Running",
         BackgroundServiceState.NotRunning => "Not running",
         BackgroundServiceState.Installing => "Installing…",
-        _                                 => "Checking…",
+        _                                 => TaskSupervised ? "Checking…" : "Installing…",
     };
 
     public bool ServiceRunning => ServiceState == BackgroundServiceState.Running;
