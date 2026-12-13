@@ -111,11 +111,34 @@ public class ClaudeTaskListEventTests {
         await Assert.That(ClaudeTaskListEvent.Parse(hook.ToJsonString())).IsNull();
     }
 
+    /// The append spelling Claude's Windows shell offers besides `>>`: the file name is positional
+    /// or behind `-Path`/`-FilePath`, and further parameters may sit on either side of it.
+    [Test]
+    [Arguments("Add-Content progress.md 'Task 4: complete'")]
+    [Arguments("Add-Content -Path progress.md -Value 'Task 4: complete'")]
+    [Arguments("Out-File progress.md -Append -InputObject 'Task 4: complete'")]
+    [Arguments("Set-Content -Path progress.md -Value 'Task 4: complete'")]
+    [Arguments("Tee-Object -FilePath progress.md -Append -InputObject 'Task 4: complete'")]
+    public async Task A_PowerShell_cmdlet_write_to_the_ledger_is_a_ledger_moment(string command) {
+        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject { ["command"] = command }));
+
+        await Assert.That(evt?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
+        await Assert.That(evt?.FromLedger).IsTrue();
+    }
+
     [Test]
     [Arguments("Bash")]
     [Arguments("PowerShell")]
     public async Task A_shell_command_that_never_names_the_ledger_is_ignored(string tool) {
         await Assert.That(ClaudeTaskListEvent.Parse(Payload(tool, new JsonObject { ["command"] = "git commit -m complete" }))).IsNull();
+    }
+
+    [Test]
+    [Arguments("Get-Content progress.md")]
+    [Arguments("Add-Content notes.md 'Task 4: complete'")]
+    [Arguments("Add-Content -Value progress.md")]
+    public async Task A_PowerShell_call_that_does_not_write_the_ledger_is_ignored(string command) {
+        await Assert.That(ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject { ["command"] = command }))).IsNull();
     }
 
     [Test]

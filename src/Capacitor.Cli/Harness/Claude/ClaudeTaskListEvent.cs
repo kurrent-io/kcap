@@ -108,8 +108,8 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
         }.ToJsonString();
 
     /// <summary>The text a call wrote into a ledger file, or null when it wrote none. A shell command
-    /// counts when it redirects or tees into the file; the path before the name usually sits behind a
-    /// variable, so only the name is matched. Claude's Windows shell redirects the same way.</summary>
+    /// counts when it redirects, tees, or writes through a content cmdlet into the file; the path
+    /// before the name usually sits behind a variable, so only the name is matched.</summary>
     static string? LedgerWrite(string? tool, JsonObject? input) {
         switch (tool) {
             case "Bash" or "PowerShell":
@@ -144,7 +144,9 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
     [GeneratedRegex(@"^Implement\s+Task\s+([\w.-]+?)\s*:", RegexOptions.IgnoreCase)]
     private static partial Regex DispatchedTask();
 
-    [GeneratedRegex("""(?:>>?|\btee\b(?:\s+-a)?)\s*["']?[^\s;&|<>"']*progress\.md\b""", RegexOptions.IgnoreCase)]
+    /// <summary>PowerShell's own append spelling is a cmdlet with an optional path parameter, which
+    /// is why the redirects alone do not cover a call from Claude's Windows shell.</summary>
+    [GeneratedRegex("""(?:>>?|\btee\b(?:\s+-a)?|\b(?:add-content|set-content|out-file|tee-object)\b(?:\s+-(?:path|filepath|literalpath|append)\b)*)\s*["']?[^\s;&|<>"']*progress\.md\b""", RegexOptions.IgnoreCase)]
     private static partial Regex BashLedgerWrite();
 
     static bool IsError(JsonNode? response) =>
