@@ -62,21 +62,14 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
     /// The supervisor setup reported for this machine: a Scheduled Task where setup declined the Windows service.
     bool TaskSupervised => _current.ServiceRunsAsTask;
 
-    /// "Installing…" needs an operation in flight. With nothing running, a daemon that is down or a
-    /// readiness failure reports NotRunning, and everything else is still being checked. That newer
-    /// reading applies only where setup declined the Windows service and a Scheduled Task runs the
-    /// daemon: every other supervisor keeps the older reading, so a macOS or Linux daemon's Done page
-    /// is unchanged.
+    /// Installing needs an operation in flight; a daemon reported down, or a readiness failure, is Not
+    /// running; anything else is still being checked. That holds whichever supervisor runs the daemon.
     public BackgroundServiceState ServiceState =>
         _current.DaemonRunning ? BackgroundServiceState.Running
-        : TaskSupervised
-            ? _current.DaemonBusy ? BackgroundServiceState.Installing
-              : _current.DaemonProblem is not null || Readiness == WorkspaceReadiness.DaemonNotRunning
-                ? BackgroundServiceState.NotRunning
-                : BackgroundServiceState.Checking
-            : !_current.DaemonBusy && (_current.DaemonProblem is not null || Readiness == WorkspaceReadiness.DaemonNotRunning)
-                ? BackgroundServiceState.NotRunning
-                : BackgroundServiceState.Installing;
+        : _current.DaemonBusy  ? BackgroundServiceState.Installing
+        : _current.DaemonProblem is not null || Readiness == WorkspaceReadiness.DaemonNotRunning
+            ? BackgroundServiceState.NotRunning
+            : BackgroundServiceState.Checking;
 
     public string Eyebrow => ServiceState switch {
         BackgroundServiceState.Running    => "Ready",
@@ -209,7 +202,7 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
         BackgroundServiceState.Running    => "Running",
         BackgroundServiceState.NotRunning => "Not running",
         BackgroundServiceState.Installing => "Installing…",
-        _                                 => TaskSupervised ? "Checking…" : "Installing…",
+        _                                 => "Checking…",
     };
 
     public bool ServiceRunning => ServiceState == BackgroundServiceState.Running;

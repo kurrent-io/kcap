@@ -222,8 +222,7 @@ public class DoneStepViewModelTests {
     [Test]
     [NotInParallel("AvaloniaSession")]
     [Arguments(true, false, null, "Ready", "Running", false)]
-    // A supervisor that is not the Scheduled Task keeps the older reading exactly: "Installing…".
-    [Arguments(false, false, null, "Finishing up", "Installing…", false)]
+    [Arguments(false, false, null, "Finishing up", "Checking…", false)]
     [Arguments(false, true, null, "Finishing up", "Installing…", false)]
     [Arguments(false, true, "The daemon service is not installed.", "Finishing up", "Installing…", false)]
     [Arguments(false, false, "The daemon install failed (verify_viability).", "One thing left", "Not running", true)]
@@ -241,25 +240,29 @@ public class DoneStepViewModelTests {
         await Assert.That(vm.ServiceFailed).IsEqualTo(finishLater);
     }
 
-    /// The newer reading belongs to the Scheduled Task supervisor alone: it is the machine whose card said
-    /// "Installing…" while nothing was being installed. A non-task supervisor keeps the older text, which is
-    /// what a macOS or Linux daemon sees.
+    /// The pill reads the service, never which supervisor runs it: a Scheduled Task machine shows the same
+    /// word as one running kcap's own service, whichever state the daemon reported.
     [Test]
     [NotInParallel("AvaloniaSession")]
     [Arguments(false, false, null, "Checking…")]
     [Arguments(false, true, null, "Installing…")]
     [Arguments(false, false, "The daemon install failed (verify_viability).", "Not running")]
-    public async Task The_task_supervised_card_reads_checking_until_something_reports(
+    public async Task The_pill_is_the_same_whichever_supervisor_runs_the_daemon(
             bool running, bool busy, string? problem, string pill) {
-        var vm = await AvaloniaSession.DispatchAsync(async () => {
-            var vm = new DoneStepViewModel(
-                () => Facts() with { DaemonRunning = running, DaemonBusy = busy, DaemonProblem = problem, ServiceRunsAsTask = true },
-                new RecordingUrlOpener());
-            await vm.OnEnterAsync(CancellationToken.None);
-            return vm;
+        var (scheduledTask, service) = await AvaloniaSession.DispatchAsync(async () => {
+            async Task<string> For(bool runsAsTask) {
+                var vm = new DoneStepViewModel(
+                    () => Facts() with { DaemonRunning = running, DaemonBusy = busy, DaemonProblem = problem, ServiceRunsAsTask = runsAsTask },
+                    new RecordingUrlOpener());
+                await vm.OnEnterAsync(CancellationToken.None);
+                return vm.ServiceStatus;
+            }
+
+            return (await For(true), await For(false));
         });
 
-        await Assert.That(vm.ServiceStatus).IsEqualTo(pill);
+        await Assert.That(scheduledTask).IsEqualTo(pill);
+        await Assert.That(service).IsEqualTo(pill);
     }
 
     /// A machine whose setup declined the Windows service is run by a Scheduled Task, so the card names the
