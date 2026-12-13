@@ -380,7 +380,9 @@ internal static class WizardComposition {
             // see, and EnsureAsync answers at once when satisfied; the Done page reads the word again.
             async Task EnableDaemonAsync() {
                 await daemon.EnsureAsync(options.ShutdownToken);
-                await daemon.RefreshSupervisorAsync(options.ShutdownToken);
+                // Only Windows has a supervisor word to re-read; elsewhere this would be a status call
+                // that can never change the answer.
+                if (OperatingSystem.IsWindows()) await daemon.RefreshSupervisorAsync(options.ShutdownToken);
             }
         }
         install.Settled += OnInstallSettled;
