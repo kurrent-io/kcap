@@ -155,9 +155,12 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
     /// <summary>PowerShell's own append spelling is a cmdlet that names its destination either positionally
     /// or behind a path parameter, anywhere among its other parameters; the redirects alone do not cover
     /// a call from Claude's Windows shell. A parameter's value is skipped so a path it merely reads is
-    /// not the destination, and a quoted destination may hold spaces, so it is matched whole. The name
-    /// must start at a path boundary, or a sibling such as <c>notprogress.md</c> reads as the ledger.</summary>
-    [GeneratedRegex("""(?:>>?|\btee\b(?:\s+-a)?|\b(?:add-content|set-content|out-file|tee-object)\b(?:\s+|[^;&|]*?\s-{1,2}(?:path|filepath|literalpath|append)\b|[^;&|]*?\s-{1,2}\w+\s+(?:"[^"]*"|'[^']*'|[^\s;&|()}"']+)(?=[\s;&|]|$)))\s*(?:"[^"]*[/\\]|'[^']*[/\\]|[^\s;&|<>"']*[/\\]|["'])?progress\.md(?![.\w])""", RegexOptions.IgnoreCase)]
+    /// not the destination, but a path parameter's value <em>is</em> the destination and what follows it
+    /// is content, so a path parameter is never skipped: in <c>-Path notes.md 'progress.md'</c> the
+    /// ledger's name is the line being appended, not the file. A quoted destination may hold spaces, so
+    /// it is matched whole, and the name must start at a path boundary, or a sibling such as
+    /// <c>notprogress.md</c> reads as the ledger.</summary>
+    [GeneratedRegex("""(?:>>?|\btee\b(?:\s+-a)?|\b(?:add-content|set-content|out-file|tee-object)\b(?:\s+|[^;&|]*?\s-{1,2}(?:path|filepath|literalpath|append)\b|(?:(?!-{1,2}(?:path|filepath|literalpath)\b)[^;&|])*?\s-{1,2}(?!(?:path|filepath|literalpath)\b)\w+\s+(?:"[^"]*"|'[^']*'|[^\s;&|()}"']+)(?=[\s;&|]|$)))\s*(?:"[^"]*[/\\]|'[^']*[/\\]|[^\s;&|<>"']*[/\\]|["'])?progress\.md(?![.\w])""", RegexOptions.IgnoreCase)]
     private static partial Regex PowerShellLedgerWrite();
 
     static bool IsError(JsonNode? response) =>

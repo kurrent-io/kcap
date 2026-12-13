@@ -162,7 +162,8 @@ public class ClaudeTaskListEventTests {
     }
 
     /// A path the command only names or reads is not written: a file name that is another parameter's
-    /// value, or one that merely ends in the ledger's own, is not the destination.
+    /// value, one that merely ends in the ledger's own, or the content written into an explicit
+    /// destination, is not the destination.
     [Test]
     [Arguments("Get-Content progress.md")]
     [Arguments("Add-Content notes.md 'Task 4: complete'")]
@@ -171,6 +172,9 @@ public class ClaudeTaskListEventTests {
     [Arguments("Add-Content notprogress.md 'Task 4: complete'")]
     [Arguments("Add-Content -Path notprogress.md -Value 'Task 4: complete'")]
     [Arguments("Add-Content -Path 'notprogress.md' -Value 'Task 4: complete'")]
+    [Arguments("Add-Content -Path notes.md 'progress.md'")]
+    [Arguments("Add-Content -LiteralPath notes.md 'progress.md'")]
+    [Arguments("Add-Content -Path notes.md -Encoding utf8 'progress.md'")]
     public async Task A_PowerShell_call_that_does_not_write_the_ledger_is_ignored(string command) {
         await Assert.That(ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject { ["command"] = command }))).IsNull();
     }
