@@ -116,7 +116,7 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
                 return Text(input?["command"]) is { } bash && BashLedgerWrite().IsMatch(bash) ? bash : null;
             // PowerShell's own spelling, kept apart so the shared Bash rule is untouched on every OS.
             case "PowerShell":
-                return Text(input?["command"]) is { } powershell && PowerShellLedgerWrite().IsMatch(powershell) ? powershell : null;
+                return Text(input?["command"]) is { } powershell && PowerShellWrites(powershell) ? powershell : null;
             case "Write" or "Edit":
                 if (Text(input?["file_path"]) is not { } path || !string.Equals(Path.GetFileName(path), LedgerFileName, StringComparison.OrdinalIgnoreCase)) return null;
                 return Text(input?["content"]) ?? Text(input?["new_string"]) ?? "";
@@ -162,6 +162,44 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
     /// <c>notprogress.md</c> reads as the ledger.</summary>
     [GeneratedRegex("""(?:>>?|\btee\b(?:\s+-a)?|\b(?:add-content|set-content|out-file|tee-object)\b(?:\s+|[^;&|]*?\s-{1,2}(?:path|filepath|literalpath|append)\b|(?:(?!-{1,2}(?:path|filepath|literalpath)\b)[^;&|])*?\s-{1,2}(?!(?:path|filepath|literalpath)\b)\w+\s+(?:"[^"]*"|'[^']*'|[^\s;&|()}"']+)(?=[\s;&|]|$)))\s*(?:"[^"]*[/\\]|'[^']*[/\\]|[^\s;&|<>"']*[/\\]|["'])?progress\.md(?![.\w])""", RegexOptions.IgnoreCase)]
     private static partial Regex PowerShellLedgerWrite();
+
+    /// <summary>`-WhatIf` reports the operation it would perform and writes nothing, so the ledger never
+    /// sees the line; `-WhatIf:$false` performs it. Only the full switch name is read, because a prefix
+    /// rule would read `Out-File -Width` as suppression and lose a real write.</summary>
+    [GeneratedRegex(@"-{1,2}whatif\b(?!\s*:\s*\$false\b)", RegexOptions.IgnoreCase)]
+    private static partial Regex PowerShellWhatIf();
+
+    /// <summary>Whether the command writes the ledger at all: a content cmdlet naming it as its
+    /// destination, or a redirect into it, in a statement carrying no effective `-WhatIf`.</summary>
+    static bool PowerShellWrites(string command) =>
+        Statements(command).Any(statement => PowerShellLedgerWrite().IsMatch(statement) && !PowerShellWhatIf().IsMatch(MaskQuoted(statement)));
+
+    /// <summary>A switch binds only to its own statement, so split at the boundaries one ends at. Quotes
+    /// are masked first: a `;` written into the ledger ends nothing, and a quoted `-WhatIf` is content.</summary>
+    static IEnumerable<string> Statements(string command) {
+        var masked = MaskQuoted(command);
+        var start  = 0;
+        for (var i = 0; i < masked.Length; i++) {
+            if (masked[i] is not ('\n' or ';' or '|' or '&')) continue;
+            yield return command[start..i];
+            start = i + 1;
+        }
+        yield return command[start..];
+    }
+
+    /// <summary>The command's own text, with every quoted span replaced by as many neutral characters:
+    /// the quotes keep their places in the line but contribute no switch and no separator.</summary>
+    static string MaskQuoted(string text) {
+        var chars = text.ToCharArray();
+        for (var i = 0; i < chars.Length; i++) {
+            if (chars[i] is not ('\'' or '"')) continue;
+            var quote = chars[i];
+            chars[i] = 'x';
+            for (i++; i < chars.Length && chars[i] != quote; i++) chars[i] = 'x';
+            if (i < chars.Length) chars[i] = 'x';
+        }
+        return new string(chars);
+    }
 
     static bool IsError(JsonNode? response) =>
         response is JsonObject o && (o["isError"] ?? o["is_error"]) is JsonValue v && v.TryGetValue<bool>(out var error) && error;

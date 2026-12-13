@@ -179,6 +179,31 @@ public class ClaudeTaskListEventTests {
         await Assert.That(ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject { ["command"] = command }))).IsNull();
     }
 
+    /// `-WhatIf` reports the append instead of making it, so no ledger line lands and there is nothing to
+    /// remind. `-WhatIf:$true` is the same switch spelled with its value.
+    [Test]
+    [Arguments("Add-Content -Path progress.md -Value 'Task 4: complete' -WhatIf")]
+    [Arguments("Add-Content -Path progress.md 'Task 4: complete' -WhatIf:$true")]
+    [Arguments("Add-Content -WhatIf -Path progress.md 'Task 4: complete'")]
+    [Arguments("Set-Content -Path progress.md -Value 'Task 4: complete' -whatif")]
+    public async Task A_PowerShell_WhatIf_append_is_not_a_ledger_moment(string command) {
+        await Assert.That(ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject { ["command"] = command }))).IsNull();
+    }
+
+    /// `-WhatIf:$false` performs the write, a suppressed call on another statement of the same command
+    /// line suppresses only its own, and a switch quoted as content suppresses nothing.
+    [Test]
+    [Arguments("Add-Content -Path progress.md -Value 'Task 4: complete' -WhatIf:$false")]
+    [Arguments("Add-Content -WhatIf:$false -Path progress.md 'Task 4: complete'")]
+    [Arguments("Set-Content -Path notes.md -Value 'draft' -WhatIf; Add-Content -Path progress.md 'Task 4: complete'")]
+    [Arguments("Add-Content -Path progress.md -Value 'Task 4: complete -WhatIf'")]
+    public async Task A_PowerShell_write_beside_a_WhatIf_still_moves_the_ledger(string command) {
+        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject { ["command"] = command }));
+
+        await Assert.That(evt?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
+        await Assert.That(evt?.FromLedger).IsTrue();
+    }
+
     [Test]
     public async Task The_ledger_nudge_points_at_the_plan_the_ledger_names() {
         var nudge = new ClaudeTaskListEvent(Sid.Replace("-", ""), ClaudeTaskListEvent.Moment.Created, FromLedger: true).Nudge();
