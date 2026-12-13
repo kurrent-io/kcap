@@ -106,12 +106,12 @@
             <StackPanel Spacing="10">
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                     <TextBlock Classes="onboardingLabel" FontSize="{StaticResource KcapFontSizeLarge}" LineHeight="20" VerticalAlignment="Center"
-                               Text="{x:Static vm:DoneStepViewModel.ServiceTitle}" />
-                    <Border Grid.Column="1" Classes="kcapBadge word" Classes.inflight="{Binding ServiceInstalling}"
+                               Text="{Binding ServiceTitle}" />
+                    <Border Grid.Column="1" Classes="kcapBadge word" Classes.inflight="{Binding ServicePending}"
                             Classes.success="{Binding ServiceRunning}" Classes.danger="{Binding ServiceFailed}">
                         <StackPanel Orientation="Horizontal" Spacing="5">
-                            <views:AppIcon Kind="LoaderCircle" Size="12" IsVisible="{Binding ServiceInstalling}"
-                                           views:BusyIndicator.IsBusy="{Binding ServiceInstalling}" />
+                            <views:AppIcon Kind="LoaderCircle" Size="12" IsVisible="{Binding ServicePending}"
+                                           views:BusyIndicator.IsBusy="{Binding ServicePending}" />
                             <views:AppIcon Kind="CircleCheck" Size="12" IsVisible="{Binding ServiceRunning}" />
                             <views:AppIcon Kind="CircleX" Size="12" IsVisible="{Binding ServiceFailed}" />
                             <TextBlock x:Name="ServiceStatusText" Classes="kcapStatusWord" Text="{Binding ServiceStatus}" />
@@ -119,6 +119,8 @@
                     </Border>
                 </Grid>
                 <TextBlock x:Name="ServiceBodyText" Classes="onboardingBody" FontSize="{StaticResource KcapFontSizeBody}" Text="{Binding ServiceBody}" />
+                <TextBlock x:Name="ServiceSupervisionText" Classes="onboardingNote" Text="{Binding ServiceSupervision}"
+                           IsVisible="{Binding ServiceSupervisionVisible}" />
                 <TextBlock x:Name="ServiceNoteText" Classes="onboardingNote" Text="{Binding ServiceNote}"
                            IsVisible="{Binding ServiceNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 

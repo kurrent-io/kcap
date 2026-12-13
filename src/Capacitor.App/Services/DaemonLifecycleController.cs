@@ -1374,7 +1374,7 @@ public sealed class DaemonLifecycleController : IAsyncDisposable {
     }
 
     static bool OffersWindowsService(ServiceSnapshot snap) =>
-        snap is { Supervisor: "windows_service", ServiceUpgradeAvailable: true };
+        snap is { Supervisor: DaemonSupervisors.WindowsService, ServiceUpgradeAvailable: true };
 
     /// <summary>The explicit "run as a Windows service" action in Settings</summary>
     /// <returns>Null when nothing ran: the app is shutting down or must restart first</returns>
