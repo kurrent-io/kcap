@@ -214,8 +214,6 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
 
     public bool ServiceRunning => ServiceState == BackgroundServiceState.Running;
 
-    public bool ServiceInstalling => ServiceState == BackgroundServiceState.Installing;
-
     /// The badge and its loader are in flight both while an install runs and while nothing has reported yet.
     public bool ServicePending => ServiceState is BackgroundServiceState.Installing or BackgroundServiceState.Checking;
 
