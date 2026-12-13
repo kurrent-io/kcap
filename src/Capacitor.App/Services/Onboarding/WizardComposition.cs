@@ -378,11 +378,14 @@ internal static class WizardComposition {
 
             // A ticked Windows-service install registers a supervisor the enabler's earlier read did not
             // see, and EnsureAsync answers at once when satisfied; the Done page reads the word again.
+            // Nothing awaits this run, so a shutdown that cancels it must not leave a faulted task behind.
             async Task EnableDaemonAsync() {
-                await daemon.EnsureAsync(options.ShutdownToken);
-                // Only Windows has a supervisor word to re-read; elsewhere this would be a status call
-                // that can never change the answer.
-                if (OperatingSystem.IsWindows()) await daemon.RefreshSupervisorAsync(options.ShutdownToken);
+                try {
+                    await daemon.EnsureAsync(options.ShutdownToken);
+                    if (OperatingSystem.IsWindows()) await daemon.RefreshSupervisorAsync(options.ShutdownToken);
+                } catch (OperationCanceledException) when (options.ShutdownToken.IsCancellationRequested) {
+                    // The wizard is closing; no page is left to read the word.
+                }
             }
         }
         install.Settled += OnInstallSettled;
