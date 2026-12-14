@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
@@ -831,13 +832,16 @@ internal sealed class CursorImportSource : IImportSource {
             if (await FetchServerLastLineWithCappedRetryAsync(
                     probeCt => Client(ctx.HttpClient, ctx.BaseUrl).FetchServerLastLineAsync(parentSessionId, probeCt, string.IsNullOrEmpty(agentId) ? null : agentId), ct
                 ) is { } last)
-                startLine = last + 1;
+                // The watermark counts only lines that produced an event, so a tail the server ignores reads as unsent
+                // until the ledger says an earlier import sent it.
+                startLine = ctx.TranscriptLedger?.ResumeFrom(ctx.BaseUrl, parentSessionId, last, agentId) ?? last + 1;
         } catch (OperationCanceledException) {
             throw;
         } catch {
             startLine = 0;
         }
 
+        var completeLines = new StrongBox<int>();
         int childSent;
         try {
             // failOnError: fail-closed like the parent lifecycle — a rejected/failed child
@@ -858,7 +862,8 @@ internal sealed class CursorImportSource : IImportSource {
                 vendor:        Vendor,
                 progress:      ctx.Progress,
                 failOnError:   true,
-                abortDelivery: () => _markers.IsQuarantined(quarantineIdentity));
+                abortDelivery: () => _markers.IsQuarantined(quarantineIdentity),
+                completeLines: completeLines);
         } catch (SessionImporter.TranscriptDeliveryAbortedException) {
             // a quarantine trip during THIS child's own
             // transcript delivery must propagate to the caller's close-and-fail path, not collapse
@@ -874,6 +879,9 @@ internal sealed class CursorImportSource : IImportSource {
 
         var stopOk = await Client(ctx.HttpClient, ctx.BaseUrl).PostSyntheticHookAsync("subagent-stop",
             SubagentHookPayloads.Stop(parentSessionId, agentId, subagentType, child.TranscriptPath, strict: true), ct);
+
+        if (stopOk && childSent > 0 && completeLines.Value > 0 && ctx.TranscriptLedger is { } ledger)
+            await ledger.RecordAsync(ctx.HttpClient, ctx.BaseUrl, parentSessionId, completeLines.Value, ct, agentId: agentId, finished: true);
 
         // Whether the probe succeeded (known watermark) or failed (fail-open full resend), any
         // lines actually POSTED count as SentContent: a probe failure is indeterminate, never a

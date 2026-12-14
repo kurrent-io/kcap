@@ -2232,11 +2232,11 @@ public class CursorImportSourceTests {
         "{\"role\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}\n";
 
     async Task<(ImportCommand.SessionClassification Parent, IReadOnlyList<DiscoveredSession> Discovered, CursorImportSource Src)> ClassifySubagentsDirAsync(
-            ProjectsDirFixture fx, HttpClient probe
+            ProjectsDirFixture fx, HttpClient probe, string childTranscript = TwoLineTranscript
         ) {
         fx.AddSession("Users-me-proj", SubagentsParent, TwoLineTranscript);
-        fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildA, TwoLineTranscript);
-        fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildB, TwoLineTranscript);
+        fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildA, childTranscript);
+        fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildB, childTranscript);
 
         var src        = new CursorImportSource(Config.Root, fx.ProjectsDir, fx.WorkspaceStorageDir, router: new GitProviderRouter(), time: TimeProvider.System);
         var discovered = await src.DiscoverAsync(Filters(), CancellationToken.None);
@@ -2322,6 +2322,45 @@ public class CursorImportSourceTests {
         await Assert.That(posted.Where(p => p.Path == "/hooks/transcript")).IsEmpty();
         await Assert.That(posted.Count(p => p.Path == "/hooks/subagent-start")).IsEqualTo(2);
         await Assert.That(posted.Where(p => p.Path == "/hooks/subagent-start").Select(p => p.Body["agent_id"]!.GetValue<string>()).Distinct().Count()).IsEqualTo(2);
+    }
+
+    /// <summary>A child whose last line the server keeps no event for still reads as unfinished by its watermark. Once
+    /// an import has sent that line, the next one sends nothing and the already-stored parent reports no child content.
+    /// The first import must resend the tail, or the second proves nothing.</summary>
+    [Test]
+    public async Task reimport_does_not_resend_a_subagents_dir_childs_tail_the_server_keeps_no_event_for() {
+        using var fx = new ProjectsDirFixture();
+        const string endsInIgnoredLine = TwoLineTranscript + "{\"type\":\"turn_ended\"}\n";
+        static HttpResponseMessage StoredThroughLineOne(HttpRequestMessage _) =>
+            new(HttpStatusCode.OK) { Content = new StringContent("""{"last_line_number":1}""") };
+        using var probe       = new StubHandler(getResponse: StoredThroughLineOne);
+        using var probeClient = new HttpClient(probe);
+        var (parent, _, src)  = await ClassifySubagentsDirAsync(fx, probeClient, endsInIgnoredLine);
+
+        async Task<(ImportSessionResult Outcome, int ChildPosts)> ImportAsync() {
+            var ledger = TranscriptImportLedger.Load(Config.Root);
+            var posts  = 0;
+            using var handler = new StubHandler(
+                getResponse: StoredThroughLineOne,
+                postCapture: (req, body) => {
+                    if (req.RequestUri!.AbsolutePath == "/hooks/transcript" && JsonNode.Parse(body)!["agent_id"] is not null) Interlocked.Increment(ref posts);
+                    return new HttpResponseMessage(HttpStatusCode.OK);
+                });
+            using var client = new HttpClient(handler);
+            var outcome = await src.ImportSessionAsync(
+                parent, new ImportContext(client, "http://localhost", ForcePrivate: false) { TranscriptLedger = ledger }, CancellationToken.None);
+            await ledger.ConfirmAsync(client, TimeProvider.System, CancellationToken.None);
+            ledger.Save();
+            return (outcome, posts);
+        }
+
+        var first = await ImportAsync();
+        await Assert.That(first.ChildPosts).IsEqualTo(2);
+
+        var second = await ImportAsync();
+        await Assert.That(second.Outcome.Outcome).IsNotEqualTo(ImportOutcome.Failed);
+        await Assert.That(second.ChildPosts).IsEqualTo(0);
+        await Assert.That(second.Outcome.SentChildContent).IsFalse();
     }
 
     static DiscoveryFilters Filters(string? filterCwd = null, string? filterSession = null, DateOnly? since = null, int minLines = 0) =>
