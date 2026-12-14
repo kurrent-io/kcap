@@ -41,7 +41,13 @@ public partial class IdeHostTests {
         public Task<bool> CloseLooseEndAsync(string looseEndId, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool> DeferLooseEndAsync(string looseEndId, DateTimeOffset until, CancellationToken ct) => throw new NotSupportedException();
         public Task<NextWorkRead<NextWorkLaunchResultDto>> LaunchAsync(NextWorkLaunchRequestDto request, CancellationToken ct) => throw new NotSupportedException();
-        public string? Resolve(string pathOrUrl) => "https://kcap.example.com" + pathOrUrl;
+        /// <summary>Runs as each link is made absolute, part-way through building a list.</summary>
+        public Action? OnResolve { get; set; }
+
+        public string? Resolve(string pathOrUrl) {
+            OnResolve?.Invoke();
+            return "https://kcap.example.com" + pathOrUrl;
+        }
     }
 
     static async Task<JsonNode> PrepareNextWorkAsync(Host host, string key = ItemKey) =>
@@ -345,5 +351,49 @@ public partial class IdeHostTests {
 
         await Assert.That(result["refusal"]!.GetValue<string>()).IsEqualTo("not_signed_in");
         await Assert.That(result["items"]!.AsArray()).IsEmpty();
+    }
+
+    /// <summary>A list built for the last viewer must not reach the client after it has been told that viewer signed out.</summary>
+    [Test]
+    public async Task A_list_still_being_built_when_the_viewer_signs_out_is_not_sent() {
+        using var host = new Host();
+        await host.InitializeAsync();
+        using var resolving = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        host.NextWork.OnResolve = () => {
+            resolving.Set();
+            release.Wait(TimeSpan.FromSeconds(30));
+        };
+
+        host.Input.Send("""{"jsonrpc":"2.0","id":900,"method":"next_work/list"}""");
+        await Task.Run(() => resolving.Wait(TimeSpan.FromSeconds(30)));
+        host.NextWork.OnResolve = null;
+        host.Lane.StatusSubject.OnNext(new(ServerLaneState.SignedOut));
+        await host.UntilAsync(m => m["method"]?.GetValue<string>() == "connection/changed", "connection/changed for the sign-out");
+        release.Set();
+        var reply = await host.UntilAsync(m => m["id"]?.GetValue<int>() == 900, "the reply to next_work/list");
+
+        await Assert.That(reply["result"]!["refusal"]!.GetValue<string>()).IsEqualTo("not_signed_in");
+        await Assert.That(reply["result"]!["items"]!.AsArray()).IsEmpty();
+    }
+
+    /// <summary>Only work items and loose ends can be prepared and started, so the list offers nothing else.</summary>
+    [Test]
+    public async Task Next_work_lists_only_what_can_be_started_in_the_servers_order() {
+        using var host = new Host();
+        host.NextWork.Snapshotted = snapshot => new(NextWorkReadKind.Ready, snapshot.Value! with {
+            Candidates = [
+                new("pr:kurrent-io/app#7", "pull_request", "7", "A pull request", null, null, null, 1, null, null, null, null),
+                snapshot.Value!.Candidates![0],
+                new("session:sess-1", "session", "sess-1", "A session", null, null, null, 1, null, null, null, null),
+                snapshot.Value!.Candidates![1],
+            ],
+        });
+        await host.InitializeAsync();
+
+        var result = await ListNextWorkAsync(host);
+
+        await Assert.That(result["items"]!.AsArray().Select(item => item!["target_key"]!.GetValue<string>()))
+            .IsEquivalentTo(["wi:item-1", "le:loose-1"], CollectionOrdering.Matching);
     }
 }

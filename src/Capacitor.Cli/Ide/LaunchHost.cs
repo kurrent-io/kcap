@@ -103,7 +103,7 @@ internal sealed class LaunchHost : IDisposable {
         loop.Handle("agents/start", StartAsync);
         loop.Handle("agents/prepare_resume", PrepareResumeAsync);
         loop.Handle("agents/prepare_next_work", PrepareNextWorkAsync);
-        loop.Handle("next_work/list", ListNextWorkAsync);
+        loop.HandleThen("next_work/list", ListNextWorkAsync);
         loop.Handle("agents/prepare_handoff", PrepareHandoffAsync);
 
         _feeds.Add(_lane.LaunchFailures.Subscribe(OnFailure));
@@ -315,24 +315,28 @@ internal sealed class LaunchHost : IDisposable {
         return new(prepared.Refusal, prepared.Repo, [.. checkouts], prepared.Prompt, localCheckout);
     }
 
-    async Task<JsonNode?> ListNextWorkAsync(JsonObject? parameters, CancellationToken ct) {
+    /// <summary>Next work is the viewer's own, so the list is answered again if the client is told of another connection
+    /// before the list reaches it.</summary>
+    async Task<IdeReply> ListNextWorkAsync(JsonObject? parameters, CancellationToken ct) {
         RequireInitialized();
-        return JsonSerializer.SerializeToNode(await NextWorkAsync(ct), IdeJsonContext.Default.NextWorkListResult);
+        var told = _host.Server;
+        var list = await NextWorkAsync(signedOut: told?.State == "signed_out", ct);
+        return new(JsonSerializer.SerializeToNode(list, IdeJsonContext.Default.NextWorkListResult), Current: () => _host.Server == told);
     }
 
-    async Task<NextWorkListResult> NextWorkAsync(CancellationToken ct) {
+    async Task<NextWorkListResult> NextWorkAsync(bool signedOut, CancellationToken ct) {
         int? account;
         lock (_lock) account = _account;
         var read = await _nextWork.SnapshotAsync(ct);
-        // Next work is the viewer's own, so a read straddling an account switch answers for the previous account, and
-        // one finishing after a sign-out for an account no longer here.
-        if (Switched(account)) return await NextWorkAsync(ct);
-        if (SignedOut()) read = NextWorkRead<NextWorkSnapshotDto>.SignedOut;
+        // A read straddling an account switch answers for the previous account, and one finishing after a sign-out for an
+        // account no longer here.
+        if (Switched(account)) return await NextWorkAsync(signedOut, ct);
+        if (signedOut || SignedOut()) read = NextWorkRead<NextWorkSnapshotDto>.SignedOut;
         if (read is not { Kind: NextWorkReadKind.Ready, Value: { } snapshot }) return new(Unread(read.Kind), null, false, false, []);
 
         var repositories = snapshot.Repos ?? [];
         return new(null, snapshot.AsOf, snapshot.Partial, snapshot.Incomplete, [
-            .. (snapshot.Candidates ?? []).Where(candidate => !string.IsNullOrWhiteSpace(candidate.TargetKey)).Select(candidate => new NextWorkItem(
+            .. (snapshot.Candidates ?? []).Where(candidate => NextWorkTargets.IsLaunchTarget(candidate.TargetKey)).Select(candidate => new NextWorkItem(
                 candidate.TargetKey, candidate.TargetKind, candidate.TargetId, candidate.TargetLabel,
                 candidate.TargetHref is { } href ? _nextWork.Resolve(href) : null,
                 candidate.RepoHash is { } hash && repositories.TryGetValue(hash, out var name) ? name : null, candidate.RepoHash,

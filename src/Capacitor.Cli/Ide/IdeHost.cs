@@ -138,6 +138,13 @@ internal sealed class IdeHost : IDisposable {
         return true;
     }
 
+    /// <summary>The server connection the client was last told about, or is about to be.</summary>
+    public ServerConnection? Server {
+        get {
+            lock (_lock) return _connection?.Server;
+        }
+    }
+
     /// <summary>Whether the client has completed <c>initialize</c>. Read on the request loop, where it is set.</summary>
     public bool IsInitialized => _initialized;
 
