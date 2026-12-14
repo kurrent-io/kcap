@@ -119,6 +119,7 @@ internal sealed partial class PtyHostedAgentRuntime(
     volatile bool                    _stopRequestedDuringDialog;
     bool                             _deliveryHoldsLane;
     TaskCompletionSource?            _dialogGone;
+    long?                            _dialogWentAt;
     bool                             _typedSinceDialog;
     TaskCompletionSource?            _arrival;
     Task                             _heldSends = Task.CompletedTask;
@@ -191,12 +192,15 @@ internal sealed partial class PtyHostedAgentRuntime(
             if (showing) {
                 if (_dialogGone is not null) return;
 
-                _dialogGone       = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                _typedSinceDialog = false;
+                _dialogGone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                // A dialog redrawn as it is answered can read as gone for a chunk. One back that soon is the same
+                // dialog, and what was typed into it is still there for an Enter to submit.
+                if (_dialogWentAt is not { } went || time.GetElapsedTime(went) >= LaunchPromptQuietWindow) _typedSinceDialog = false;
                 _dialogShown.TrySetResult();
                 _dialogShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             } else if (_dialogGone is { } gone) {
-                _dialogGone = null;
+                _dialogGone   = null;
+                _dialogWentAt = time.GetTimestamp();
                 gone.TrySetResult();
             }
         }

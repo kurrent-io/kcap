@@ -2190,18 +2190,39 @@ public class PtyHostedAgentRuntimeTests {
     [Test]
     public async Task Text_typed_into_a_dialog_ends_the_exemption_until_the_next_dialog_appears() {
         using var tmp = new TempDir();
-        var log     = new InputLog(tmp.PathTo("log.json"), TimeProvider.System);
-        var runtime = new PtyHostedAgentRuntime("claude", new RecordingPty(), TimeProvider.System, inputLog: log, agentId: Agent);
+        var time    = new FakeTimeProvider();
+        var log     = new InputLog(tmp.PathTo("log.json"), time);
+        var runtime = new PtyHostedAgentRuntime("claude", new RecordingPty(), time, inputLog: log, agentId: Agent);
 
         runtime.NoteTerminalDialog(true);
         await runtime.SendRawInputAsync("other file"u8.ToArray());
         runtime.NoteTerminalDialog(false);
+        time.Advance(PtyHostedAgentRuntime.LaunchPromptQuietWindow);
         runtime.NoteTerminalDialog(true);
         await runtime.SendSpecialKeyAsync("Enter");
         await Assert.That(log.IsSuspended).IsFalse();
 
         await runtime.SendRawInputAsync("x"u8.ToArray());
         await runtime.SendSpecialKeyAsync("Enter");
+        await Assert.That(log.IsSuspended).IsTrue();
+    }
+
+    /// <summary>A dialog that reads as gone for a moment and comes back is the same one redrawn, with the typed text
+    /// still in it.</summary>
+    [Test]
+    public async Task Text_typed_into_a_dialog_still_ends_the_exemption_after_the_dialog_is_redrawn() {
+        using var tmp = new TempDir();
+        var time    = new FakeTimeProvider();
+        var log     = new InputLog(tmp.PathTo("log.json"), time);
+        var runtime = new PtyHostedAgentRuntime("claude", new RecordingPty(), time, inputLog: log, agentId: Agent);
+
+        runtime.NoteTerminalDialog(true);
+        await runtime.SendRawInputAsync("other file"u8.ToArray());
+        runtime.NoteTerminalDialog(false);
+        time.Advance(PtyHostedAgentRuntime.LaunchPromptQuietWindow - TimeSpan.FromMilliseconds(1));
+        runtime.NoteTerminalDialog(true);
+        await runtime.SendSpecialKeyAsync("Enter");
+
         await Assert.That(log.IsSuspended).IsTrue();
     }
 
