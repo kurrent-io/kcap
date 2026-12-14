@@ -1,6 +1,6 @@
 using Capacitor.Cli.Core;
 
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 /// Finds this machine's checkout of a repository by its origin. The daemon re-checks the path on
 /// the probe and on launch, so this choice is a convenience, never authority.

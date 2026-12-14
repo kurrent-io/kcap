@@ -34,6 +34,7 @@ public sealed class ListedPullRequestSource : IPullRequestSource {
 
     public Task<PullRequestCapability> DiscoverAsync(bool refresh, CancellationToken ct) => _server.DiscoverAsync(refresh, ct);
     public void ResetSession(string sessionId) => _server.ResetSession(sessionId);
+    public void ForgetDiscoveryFailure() => _server.ForgetDiscoveryFailure();
     public Task<PullRequestRead<PullRequestLinkListDto>> LegacyLinksAsync(string sessionId, CancellationToken ct) => _server.LegacyLinksAsync(sessionId, ct);
     public Task<PullRequestRead<PullRequestOverviewDto>> OverviewAsync(string sessionId, PullRequestSubjectDto subject, CancellationToken ct)
         => _server.OverviewAsync(sessionId, subject, ct);

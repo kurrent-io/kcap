@@ -109,8 +109,9 @@ internal sealed class ServerChatInput : ChatInput {
 
     internal const string AlreadyTaken = "The agent already has that message";
 
-    /// Escape is a PTY keystroke; a frame-driven harness has nothing it would reach.
-    public override bool CanInterrupt => _hasTerminal && CanAcceptText && _viewer.CanPressKeys;
+    /// Escape is a PTY keystroke; a frame-driven harness has nothing it would reach. An attached session's mod takes it
+    /// as an interrupt.
+    public override bool CanInterrupt => (_hasTerminal || _session?.ModInterrupts == true) && CanAcceptText && _viewer.CanPressKeys;
 
     public override string? ControlNote => _disposed || Availability == SendAvailability.Ended ? null
         : _viewer.InputHeld ? $"{_viewer.ApprovalMode}. {AgentViewerAccess.HeldReason}"
@@ -119,7 +120,7 @@ internal sealed class ServerChatInput : ChatInput {
     public override string Hint => _notice
         ?? (Availability == SendAvailability.Ready && !_viewer.CanSend ? AgentViewerAccess.ViewOnlyReason : null)
         ?? Availability switch {
-            SendAvailability.Ready   => "Enter sends · Shift+Enter for a new line",
+            SendAvailability.Ready   => ReadyHint,
             SendAvailability.Sending => "Sending…",
             SendAvailability.Ended   => EndedHint,
             _ when _session?.Status == AgentRow.DaemonDownStatus => DaemonDownHint,

@@ -61,16 +61,27 @@ internal static partial class ProcessIdentity {
             return Marshal.GetLastPInvokeError() != Esrch;
         }
 
-        // A ZOMBIE (exited but not yet reaped by its parent) still answers kill(pid, 0), but it is
-        // effectively dead — its pid holds a slot only until reaped. Treat it as not-alive so a reaper
-        // confirms death (rather than seeing a live pid whose token is now unreadable → "ambiguous →
-        // spare" → a slot held forever). Linux reads /proc/{pid}/stat state 'Z'. (macOS keeps the
-        // kill(0) answer — its parent-reaping and the retry-next-tick cadence clear the window; a prior
-        // daemon's orphans reparent to init, which reaps promptly.)
-        if (OperatingSystem.IsLinux() && IsLinuxZombie(pid)) return false;
-
-        return true;
+        // A zombie answers kill(pid, 0) but is dead, and a reaper that took it for alive would never confirm the death.
+        return !IsZombie(pid);
     }
+
+    /// <summary>Whether <paramref name="pid"/> has exited and is waiting for its parent to reap it. Best-effort: false
+    /// when the process cannot be read.</summary>
+    internal static bool IsZombie(int pid) =>
+        OperatingSystem.IsLinux() ? IsLinuxZombie(pid) : OperatingSystem.IsMacOS() && IsMacZombie(pid);
+
+    /// <summary>sys/proc_info.h: <c>PROC_PIDT_SHORTBSDINFO</c> fills a 64-byte <c>proc_bsdshortinfo</c> with
+    /// <c>pbsi_status</c> at 12, and an argument of 1 finds a zombie, which 0 does not.</summary>
+    static unsafe bool IsMacZombie(int pid) {
+        const int ShortBsdInfo = 13, Size = 64, StatusAt = 12, Zombie = 5;
+
+        var info = stackalloc byte[Size];
+
+        return proc_pidinfo(pid, ShortBsdInfo, 1, info, Size) == Size && *(uint*)(info + StatusAt) == Zombie;
+    }
+
+    [LibraryImport("libproc")]
+    private static unsafe partial int proc_pidinfo(int pid, int flavor, ulong arg, byte* buffer, int buffersize);
 
     /// <summary>True if <paramref name="pid"/> is a Linux zombie (state field 'Z' in /proc/{pid}/stat).
     /// Best-effort: any read/parse failure returns false (fall back to the kill(0) liveness answer).</summary>

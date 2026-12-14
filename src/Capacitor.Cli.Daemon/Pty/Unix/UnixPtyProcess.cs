@@ -5,7 +5,8 @@ namespace Capacitor.Cli.Daemon.Pty.Unix;
 
 public sealed class UnixPtyProcess : IPtyProcess {
     readonly PtyMasterHandle         _master;
-    readonly CancellationTokenSource _cts = new();
+    readonly CancellationTokenSource _cts        = new();
+    readonly CancellationTokenSource _readerStop = new();
     int                              _disposed;
 
     public int     Pid           { get; }
@@ -15,6 +16,7 @@ public sealed class UnixPtyProcess : IPtyProcess {
 
     static readonly TimeSpan ExitPollGap    = TimeSpan.FromMilliseconds(100);
     static readonly TimeSpan ExitConfirmGap = TimeSpan.FromMilliseconds(50);
+    static readonly TimeSpan LateReapGap    = TimeSpan.FromSeconds(1);
 
     readonly TimeProvider        _time;
     readonly UnixPtyReaderThread _reader;
@@ -28,7 +30,7 @@ public sealed class UnixPtyProcess : IPtyProcess {
                 CheckExited();
 
                 return HasExited;
-            }, time, _cts.Token);
+            }, time, _readerStop.Token);
     }
 
     /// <summary>Executable resolution is PRE-FORK, in the parent: resolves
@@ -300,6 +302,7 @@ public sealed class UnixPtyProcess : IPtyProcess {
             return;
         }
 
+        _reader.Discard();
         SignalGroup(UnixPtyInterop.SIGTERM);
 
         var deadline = _time.GetUtcNow().UtcDateTime + (timeout ?? TimeSpan.FromSeconds(5));
@@ -315,8 +318,8 @@ public sealed class UnixPtyProcess : IPtyProcess {
 
         SignalGroup(UnixPtyInterop.SIGKILL);
 
-        // The kill lands asynchronously, and once this runtime is disposed nothing else will reap the
-        // child: a single immediate check leaves a zombie behind whenever the host is busy.
+        // The kill lands asynchronously: a single immediate check reads a dying leader as alive whenever the host is
+        // busy, and a stop reports that as a failure.
         var reapDeadline = _time.GetUtcNow().UtcDateTime + KillReapBound;
 
         CheckExited();
@@ -331,8 +334,8 @@ public sealed class UnixPtyProcess : IPtyProcess {
 
     /// <summary>Serializes the reap against group signalling (<see cref="SignalGroup"/>). The leader's
     /// unreaped zombie is what pins its pid AND pgid against reuse, so an exit is only observed
-    /// (<see cref="CheckExited"/>) and the zombie is reaped at disposal, after the group's last
-    /// signal. Under this gate a signal is provably sent while the leader is unreaped, or not at all.</summary>
+    /// (<see cref="CheckExited"/>) and the zombie is reaped after the group's last signal: at disposal, or once a
+    /// leader that outlived it exits. Under this gate a signal is provably sent while the leader is unreaped, or not at all.</summary>
     readonly object _reapSignalGate = new();
 
     bool _reaped;
@@ -426,6 +429,8 @@ public sealed class UnixPtyProcess : IPtyProcess {
             return;
         }
 
+        // The reader drains the terminal until the terminate is over, though the output's consumers are gone.
+        _reader.Discard();
         await _cts.CancelAsync();
 
         if (!HasExited) {
@@ -434,9 +439,32 @@ public sealed class UnixPtyProcess : IPtyProcess {
 
         ReleaseExitedGroup();
 
+        await _readerStop.CancelAsync();
         await _reader.Stopped;
         _master.Dispose();
         _cts.Dispose();
+        _readerStop.Dispose();
+
+        _ = ReapOnceExitedAsync();
+    }
+
+    /// <summary>Reaps a leader that outlived the disposal, once it exits. Nothing else reaps it, and its zombie would
+    /// hold its pid until the daemon exits.</summary>
+    async Task ReapOnceExitedAsync() {
+        while (true) {
+            lock (_reapSignalGate) {
+                if (_reaped) return;
+                if (!HasExited) LookAtLeader();
+            }
+
+            if (HasExited) {
+                ReleaseExitedGroup();
+
+                return;
+            }
+
+            await Task.Delay(LateReapGap, _time);
+        }
     }
 }
 

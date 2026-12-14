@@ -417,7 +417,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
                 }).DisposeWith(_disposables);
         lane.Status.Select(s => s.State).DistinctUntilChanged().Skip(1)
             .Where(state => state == ServerLaneState.Connected).ObserveOn(RxSchedulers.MainThreadScheduler)
-            .Subscribe(_ => { PullRequests?.Reconnected(); _held?.Refresh(); }).DisposeWith(_disposables);
+            .Subscribe(_ => { PullRequests?.ServerReconnected(); _held?.Refresh(); }).DisposeWith(_disposables);
 
         WorkContext.PullRequests = PullRequests;
         _accessStates.Where(s => s == SessionAccessState.Established)
@@ -449,6 +449,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
                 canCopySession: () => CanCopyTranscript(key)),
             // A session-only chat has no agent here to answer for it: no session, no cards, no send.
             opener, time, permissions, runs, missingNote: MissingNote, sessionId: IsSessionOnly ? Observable.Return<string?>(null) : _sessionIds,
+            localDaemonOnAppServer: directory.LocalDaemonOnAppServer,
             serverQueue: Observable.Switch(_sessionIds
                 .Select(sid => sid is null
                     ? Observable.Empty<IReadOnlyList<QueuedInputItem>>()

@@ -2352,10 +2352,14 @@ public class RemoteSessionViewModelTests {
         });
     }
 
-    static AgentRow AttachedRow() => AgentRow.FromRemote(new AgentInstanceDto {
+    static AgentRow AttachedRow(bool modInterrupts = false) => AgentRow.FromRemote(new AgentInstanceDto {
         AgentId = "mod-1", SessionId = "s1", Status = "Running", DaemonName = "work-mac", Vendor = "claude",
-        OwnerUserId = "u1", RegisteredAt = DateTime.UtcNow, Attached = true,
+        OwnerUserId = "u1", RegisteredAt = DateTime.UtcNow, Attached = true, ModInterrupts = modInterrupts,
     });
+
+    static readonly AgentViewerRightsDto Owner = new() {
+        IsOwner = true, Reaches = true, AnswerQuestions = true, ApproveToolUse = true, SendWithoutApproval = true,
+    };
 
     /// Stopping an attached agent removes the steering and leaves its session running in the terminal: the header says
     /// so, and the stop still goes to the server as any remote agent's does. A hosted agent's header is unchanged.
@@ -2383,8 +2387,8 @@ public class RemoteSessionViewModelTests {
         });
     }
 
-    /// The server refuses an answer to an attached session's prompt, which only its terminal can take, so the card says
-    /// where it waits and offers no answer at all. The owner's rights do not change that.
+    /// A permission an attached session only recorded has no hook waiting on kcap, and the server refuses an answer to it:
+    /// the card says where it waits and offers no answer at all. The owner's rights do not change that.
     [Test]
     public async Task A_session_waiting_for_approval_shows_that_it_is_waiting_at_the_terminal() {
         await RunOnUiAsync(async () => {
@@ -2395,11 +2399,12 @@ public class RemoteSessionViewModelTests {
             var vm = h.Build(AttachedRow() with { ViewerRights = owner });
             await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
 
-            h.Permissions.Add(PermissionEntries.ServerEntry(sessionId: "s1"));
+            h.Permissions.Add(PermissionEntries.Recorded(sessionId: "s1"));
             await WaitUntilAsync(() => vm.Chat.Cards.HasPendingCards, what: "the card");
 
             var card = (PermissionCardViewModel)vm.Chat.PendingCards.Single();
             await Assert.That(card.WaitingOn).IsEqualTo("Waiting for approval in the session");
+            await Assert.That(card.AlsoAtTerminal).IsFalse();
             await Assert.That(card.CanAnswer).IsFalse();
             await Assert.That(card.OffersAnswers).IsFalse();
             await Assert.That(await card.AllowCommand.CanExecute.FirstAsync()).IsFalse();
@@ -2423,7 +2428,7 @@ public class RemoteSessionViewModelTests {
             await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
             await WaitUntilAsync(() => vm.Chat.HasSeed, what: "the seed");
 
-            h.Permissions.Add(PermissionEntries.ServerEntry(sessionId: "s1"));
+            h.Permissions.Add(PermissionEntries.Recorded(sessionId: "s1"));
             h.Permissions.Add(PermissionEntries.ServerQuestion());
             await WaitUntilAsync(() => vm.Chat.PendingCards.Count == 2, what: "both cards");
             vm.Chat.ComposerText = "carry on";
@@ -2436,7 +2441,100 @@ public class RemoteSessionViewModelTests {
         });
     }
 
-    /// A question in an attached session, Claude's own or an ACP one, can only be answered at its terminal: the card
+    /// A permission whose hook waits on kcap is the owner's to answer here, whether this machine's daemon holds it or the
+    /// server does, and the card says the terminal shows it too.
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task An_attached_sessions_held_permission_is_answered_here_and_says_its_terminal_shows_it_too(bool heldHere) {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            var vm = h.Build(AttachedRow() with { ViewerRights = Owner });
+            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
+
+            var entry = heldHere ? PermissionEntries.Entry("r1", "mod-1", serverRequestId: "srv-1") : PermissionEntries.ServerEntry(sessionId: "s1");
+            h.Permissions.Add(entry);
+            await WaitUntilAsync(() => vm.Chat.Cards.HasPendingCards, what: "the card");
+
+            var card = (PermissionCardViewModel)vm.Chat.PendingCards.Single();
+            await Assert.That(card.OffersAnswers).IsTrue();
+            await Assert.That(card.CanAnswer).IsTrue();
+            await Assert.That(card.WaitingOn).IsNull();
+            await Assert.That(card.AlsoAtTerminal).IsTrue();
+            h.Permissions.Queue(PermissionResolveKind.Applied);
+            await card.AllowCommand.Execute();
+            await Assert.That(h.Permissions.Resolved).IsEquivalentTo([(entry.RequestId, PermissionAnswer.Allow)]);
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// A held prompt that leaves because the terminal answered it says so where the card was, until the owner types or
+    /// another prompt arrives. An answer from here, or a hosted agent's prompt, leaves no such line.
+    [Test]
+    [Arguments(true, true, true)]
+    [Arguments(true, false, false)]
+    [Arguments(false, true, false)]
+    public async Task A_prompt_its_terminal_answered_says_so_in_the_composer(bool attached, bool atTerminal, bool says) {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            var row = attached ? AttachedRow() with { ViewerRights = Owner } : Harness.Row(id: "mod-1", vendor: "claude");
+            var vm = h.Build(row);
+            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
+            await WaitUntilAsync(() => vm.Chat.ShowsComposer, what: "the composer");
+
+            var entry = PermissionEntries.Entry("r1", "mod-1");
+            h.Permissions.Add(entry);
+            await WaitUntilAsync(() => vm.Chat.Cards.HasPendingCards, what: "the card");
+            entry.AnsweredAtTerminal = atTerminal;
+            h.Permissions.Remove("r1");
+            await WaitUntilAsync(() => !vm.Chat.Cards.HasPendingCards, what: "the card gone");
+
+            await Assert.That(vm.Chat.ComposerHint == "Answered in the session").IsEqualTo(says);
+            h.Permissions.Add(PermissionEntries.Entry("r2", "mod-1"));
+            await WaitUntilAsync(() => vm.Chat.Cards.HasPendingCards, what: "the next card");
+            await Assert.That(vm.Chat.ComposerHint).IsNotEqualTo("Answered in the session");
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// Interrupt reaches an attached session as Escape when its mod stops the turn on it; without the mod's control the
+    /// server refuses the key, so the button stays disabled and points at the session.
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task An_attached_session_offers_an_interrupt_only_when_its_mod_can_stop_the_turn(bool modInterrupts) {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            var vm = h.Build(AttachedRow(modInterrupts) with { ViewerRights = Owner });
+            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
+            await WaitUntilAsync(() => vm.Chat.ShowsInterrupt, what: "the interrupt");
+
+            await Assert.That(vm.Chat.InterruptTip)
+                .IsEqualTo(modInterrupts ? "Interrupt the current turn without ending the session" : AttachedAgentCopy.InterruptWhereItRuns);
+            await Assert.That(await vm.Chat.InterruptCommand.CanExecute.FirstAsync()).IsEqualTo(modInterrupts);
+            if (modInterrupts) await vm.Chat.InterruptCommand.Execute();
+            await Assert.That(h.Lane.SpecialKeys.ToList()).IsEquivalentTo(modInterrupts ? new[] { ("mod-1", SpecialKeys.Escape) } : []);
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// A viewer whose messages wait for the owner may not press keys, so the interrupt an attached session's mod would take
+    /// stays disabled for them rather than doing nothing.
+    [Test]
+    public async Task An_attached_sessions_interrupt_is_disabled_for_a_viewer_who_may_not_press_keys() {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            var held = new AgentViewerRightsDto { Reaches = true, HoldMessages = true, AnswerQuestions = true, ApproveToolUse = true };
+            var vm = h.Build(AttachedRow(modInterrupts: true) with { ViewerRights = held });
+            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
+            await WaitUntilAsync(() => vm.Chat.ShowsInterrupt, what: "the interrupt");
+
+            await Assert.That(await vm.Chat.InterruptCommand.CanExecute.FirstAsync()).IsFalse();
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// A question in an attached session, Claude's own or an ACP one, can only be answered in the session: the card
     /// says so and offers no answer, whoever the viewer is.
     [Test]
     public async Task A_question_in_an_attached_session_waits_for_an_answer_at_the_terminal() {

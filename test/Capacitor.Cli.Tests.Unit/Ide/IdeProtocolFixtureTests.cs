@@ -177,6 +177,34 @@ public class IdeProtocolFixtureTests {
         RoundTripsAsync("agents.prepare_next_work.no_matching_daemon.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.PrepareNextWorkResult);
 
     [Test]
+    public Task Next_work_list_request() =>
+        EnvelopeAsync(Fixture("next_work.list.request.json"), Kind.Request, "next_work/list", withParams: false);
+
+    [Test]
+    public Task Next_work_list_result() =>
+        RoundTripsAsync("next_work.list.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.NextWorkListResult);
+
+    [Test]
+    public Task Next_work_list_refused_result() =>
+        RoundTripsAsync("next_work.list.refused.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.NextWorkListResult);
+
+    [Test]
+    public Task Agents_start_handoff_request() =>
+        RoundTripsAsync("agents.start.handoff.request.json", Kind.Request, "agents/start", Params, IdeJsonContext.Default.StartAgentParams);
+
+    [Test]
+    public Task Agents_prepare_handoff_request() =>
+        RoundTripsAsync("agents.prepare_handoff.request.json", Kind.Request, "agents/prepare_handoff", Params, IdeJsonContext.Default.PrepareHandoffParams);
+
+    [Test]
+    public Task Agents_prepare_handoff_result() =>
+        RoundTripsAsync("agents.prepare_handoff.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.PrepareHandoffResult);
+
+    [Test]
+    public Task Agents_prepare_handoff_refused_result() =>
+        RoundTripsAsync("agents.prepare_handoff.refused.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.PrepareHandoffResult);
+
+    [Test]
     public Task Agents_start_result() =>
         RoundTripsAsync("agents.start.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.StartAgentResult);
 

@@ -15,6 +15,8 @@ const CALL_MS = 12_000
 const ATTACH_MS = 17_000
 // A late link corrects a false alarm, so the grace only has to outlast a normal landing.
 const GRACE_MS = 10_000
+// What the mod does besides taking text: it stops the turn when kcap interrupts it.
+const CONTROLS = ['interrupt']
 
 type Phase = 'received' | 'submitted' | 'unconfirmed' | 'linked' | 'rejected'
 
@@ -23,7 +25,8 @@ type Held = { dispatchId: string; text: string; agentId: string; phase: Phase; s
 /** A report the daemon has not taken yet; one that `settles` ends the held dispatch once it is taken. */
 type Report = { route: '/link' | '/undelivered'; dispatchId: string; settles: boolean; body: Record<string, unknown> }
 
-type Turn = { running: boolean; aborted: boolean; at: number }
+/** The main loop's turn. `id` is the running one's, which `$.turn.abort` takes; a store an older load wrote has none. */
+type Turn = { running: boolean; aborted: boolean; at: number; id?: string }
 
 /** One Claude process's state, under its own key: the store is one file that every Claude process shares. */
 type Entry = {
@@ -137,6 +140,7 @@ export const register: Register = on => {
     let lookAgainAt = 0
     let timer: Timer | undefined
     let every = POLL_MS
+    let reporting: Promise<unknown> | undefined
     let ticking = false
     let inert = false
     let attachAfter = 0
@@ -206,7 +210,7 @@ export const register: Register = on => {
     const attach = async () => {
       const sessionId = entry.sessionId
       const replacing = entry.replaces ? { replacesAgentId: entry.replaces } : {}
-      const reply = await call('/attach', { sessionId, processKey: key, ...replacing }, ATTACH_MS)
+      const reply = await call('/attach', { sessionId, processKey: key, ...replacing, controls: CONTROLS }, ATTACH_MS)
       if (!reply || reply.status >= 500) return
 
       const answer = parse(reply.text)
@@ -229,11 +233,32 @@ export const register: Register = on => {
       }
     }
 
+    // The daemon withdraws the prompts held in a turn that was aborted. A turn the engine says has ended, one that is
+    // not the turn the poll ran, or one no load kept the id of, is reported as none, and they are left to the terminal.
+    const interrupt = async (agentId: string, turnId: string | undefined) => {
+      let outcome = 'no_turn'
+      if (turnId && entry.turn.running && entry.turn.id === turnId) {
+        try {
+          await $.turn.abort({ turnId })
+          outcome = 'aborted'
+        } catch (err) {
+          $.ui.log(`the interrupted turn could not be aborted: ${String(err)}`, { to: 'debug' })
+        }
+      }
+      reporting = call('/interrupted', { agentId, processKey: key, outcome, turnId }, CALL_MS)
+      try {
+        await reporting
+      } finally {
+        reporting = undefined
+      }
+    }
+
     // A dispatch handed over while the session changed is still this process's: it lands in the new conversation.
     const poll = async (agentId: string) => {
+      const turnId = entry.turn.running ? entry.turn.id : undefined
       const reply = await call(
         '/next',
-        { agentId, idle: !entry.turn.running && !entry.changing, outstanding: entry.held?.dispatchId, processKey: key },
+        { agentId, idle: !entry.turn.running && !entry.changing, outstanding: entry.held?.dispatchId, processKey: key, turnId },
         CALL_MS,
       )
       if (reply?.status !== 200) return
@@ -249,6 +274,8 @@ export const register: Register = on => {
         if (answer.retry === true) delete entry.agentId
         else inert = true
         await save()
+      } else if (answer.interrupt === true) {
+        await interrupt(agentId, turnId)
       }
     }
 
@@ -389,7 +416,10 @@ export const register: Register = on => {
         timer?.cancel()
       },
 
+      // A turn starts only once the daemon has the report on the one aborted before it, so the prompts that report
+      // withdraws cannot include the new turn's.
       turn: async turn => {
+        if (turn.running) await reporting
         entry.turn = turn
         await save()
       },
@@ -464,7 +494,7 @@ export const register: Register = on => {
   }).catch(($, e, next) => next(e))
 
   on('turn.start', async ($, e, next) => {
-    if (e.agentId === undefined) await noteTurn({ running: true, aborted: false, at: await $.clock.now() })
+    if (e.agentId === undefined) await noteTurn({ running: true, aborted: false, at: await $.clock.now(), id: e.turnId })
     return next(e)
   }).catch(($, e, next) => next(e))
 

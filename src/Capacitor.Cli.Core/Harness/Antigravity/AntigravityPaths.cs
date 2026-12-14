@@ -81,6 +81,10 @@ public sealed class AntigravityPaths(GeminiPaths gemini) {
     public string ConversationDb(string conversationId)
         => Path.Combine(Root, "conversations", $"{conversationId}.db");
 
+    /// <summary>The <c>agy</c> CLI's per-conversation SQLite db: <c>&lt;cli-config&gt;/conversations/&lt;id&gt;.db</c>.</summary>
+    public string CliConversationDb(string conversationId)
+        => Path.Combine(CliConfigRoot, "conversations", $"{conversationId}.db");
+
     /// <summary>Global hooks config the kcap plugin installs into: <c>&lt;plugin-dir&gt;/hooks.json</c>.</summary>
     public string GlobalHooksJson => Path.Combine(PluginDir, "hooks.json");
 

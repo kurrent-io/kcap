@@ -11,6 +11,8 @@ public static class AttachedAgentCopy {
     public const string DisconnectFailed = "Failed to disconnect steering";
     public const string WaitingForApproval = "Waiting for approval in the session";
     public const string WaitingForAnswer = "Waiting for an answer in the session";
+    public const string AlsoWaitingInSession = "Also waiting in the session";
+    public const string AnsweredInSession = "Answered in the session";
     /// An attached agent that is gone: the steering ended, while its Claude Code session may still run.
     public const string SteeringEnded = "Steering ended";
     public const string InterruptWhereItRuns = "Interrupt it where it runs";

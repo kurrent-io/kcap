@@ -49,7 +49,7 @@ Install and sign in to at least one supported coding agent before setting up kca
 
 ### Desktop App (Recommended)
 
-The desktop app bundles the `kcap` CLI and background daemon and walks you through setup on first launch.
+The desktop app bundles the `kcap` CLI and background daemon and walks you through setup on first launch. On Windows the installer also puts the bundled CLI on your user PATH, so `kcap` works in a new terminal without the setup step that offers it.
 
 - **macOS (Apple Silicon, macOS 15+):** Download the `.dmg` from [kurrent.io/download/mac](https://www.kurrent.io/download/mac)
 - **Windows (x64) & Linux (`.AppImage` / `.deb`):** Download from [GitHub Releases](https://github.com/kurrent-io/kcap/releases)

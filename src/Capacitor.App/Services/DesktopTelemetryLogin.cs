@@ -21,7 +21,7 @@ internal static class DesktopTelemetryLogin {
     public static async Task RetargetAsync(
             CliTelemetry telemetry, TokenStore tokens, string? profile, string? serverUrl, TelemetryEdition edition) {
         try {
-            telemetry.Retarget(serverUrl, edition, await LoggedInAsync(tokens, profile).ConfigureAwait(false));
+            telemetry.Retarget(serverUrl, edition, await LoggedInAsync(tokens, profile).ConfigureAwait(false), profile);
         } catch { /* ignored */ }
     }
 }

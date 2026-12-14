@@ -379,6 +379,25 @@ sealed class DaemonServiceCommands(
         return ["--max-agents", maxAgents.ToString()];
     }
 
+    /// <summary>
+    /// The capacity a service unit bakes in: the flag when one is given, else the pinned profile's own
+    /// <c>daemon.max_agents</c>. The app installs or replaces the unit without the flag, so a unit left at the
+    /// daemon's default makes Settings report the profile's number beside the daemon's own — the reset the
+    /// take-over disclosure warns about.
+    /// </summary>
+    internal List<string> UnitCapacity(string[] args, string? profileName) =>
+        ExtraArgs(DaemonCommands.ExtractFlagValue(args, "--max-agents") ?? PinnedMaxAgents(profileName));
+
+    /// <summary>A profile's <c>daemon.max_agents</c> as the unit's flag value, or null when it sets none — the
+    /// daemon's own default then stands, so a later change of that default reaches this unit too.</summary>
+    string? PinnedMaxAgents(string? profileName) {
+        if (string.IsNullOrEmpty(profileName) || !ConfigMutator.TryLoadEffective(root, out var current)) return null;
+
+        return current.Profiles.TryGetValue(profileName, out var profile) && profile.Daemon?.MaxAgents is { } max
+            ? max.ToString()
+            : null;
+    }
+
     /// <summary>Above <see cref="LaunchdServiceManager.ReloadBudget"/> and short of the refresh step's own
     /// timeout, so the last reload it starts can finish.</summary>
     static readonly TimeSpan RefreshDeadline = TimeSpan.FromSeconds(85);
@@ -388,6 +407,9 @@ sealed class DaemonServiceCommands(
 
     /// <summary>Whether the daemon of a service id hosts this process. Test seam; production asks <see cref="HostedCaller"/>.</summary>
     internal Func<string, bool>? HostsCaller { get; init; }
+
+    /// <summary>This install's daemon binary. Test seam; production resolves the one shipped beside this CLI.</summary>
+    internal Func<string?>? DaemonBinary { get; init; }
 
     /// <summary>Moves a profile's legacy credential into its own file; <c>--activate</c> is refused without one.</summary>
     internal Func<string, Task>? MigrateLegacy { get; init; }
@@ -490,8 +512,102 @@ sealed class DaemonServiceCommands(
             return unwritten == 0 ? 0 : 1;
         }
 
+        if (manager is WindowsScheduledTaskServiceManager tasks) return await RefreshWindowsAsync(tasks);
+
         if (manager is not LaunchdServiceManager launchd) return 0;
         return force ? await RefreshForcedAsync(launchd, stabilize) : await RefreshAllAsync(launchd, stabilize);
+    }
+
+    /// <summary>
+    /// The unattended pass over this user's Scheduled Tasks: a wrapper naming a daemon path this install no
+    /// longer ships is repointed at the one it does. An update that moved the layout leaves the task running
+    /// a path that is gone — and looping on it, since the wrapper relaunches a failed daemon — and nothing
+    /// else reads that wrapper again. A task running another install's daemon is that install's, and stays.
+    /// A deferral is not a failure: it exits 3, as the repoint verb reports one, so the run that retries it
+    /// is still the next one.
+    /// </summary>
+    async Task<int> RefreshWindowsAsync(WindowsScheduledTaskServiceManager tasks) {
+        // A listing that does not answer is not an absence of tasks: reporting 0 there makes the app drop its
+        // pending marker, and a task naming the removed binary then never gets repaired.
+        if (tasks.TryListInstalled() is not { } units) {
+            await Console.Error.WriteLineAsync($"Could not list the installed services ({tasks.Describe()}); nothing was refreshed.");
+            return 1;
+        }
+
+        if (units.Count == 0) return 0;
+
+        var daemonPath = (DaemonBinary ?? UnitIdentity.ResolveDaemonBinary)();
+        if (daemonPath is null) {
+            await Console.Error.WriteLineAsync(DaemonCommands.DaemonNotFoundMessage());
+            return 1;
+        }
+
+        var install  = InstallDirectory(daemonPath);
+        var (failed, deferred) = (0, 0);
+
+        // Under this install's own directory, with the file an update removed: another install's task is that
+        // install's, and one whose daemon is still there needs nothing.
+        bool Stale(string? binary) =>
+            binary is { } path && !File.Exists(path) && IsUnder(path, install, ignoreCase: true);
+
+        foreach (var unit in units) {
+            try {
+                var stalePath = tasks.Status(unit).BinaryPath;
+                if (!Stale(stalePath)) continue;
+
+                using var txn = await ServiceTxnLock.TryAcquireAsync(store, unit, TimeSpan.Zero, time);
+                if (txn is null) {
+                    // A deferral, not a pass: a run that reports 0 makes the app drop its pending marker, and this
+                    // task may still name the binary the update removed.
+                    await Console.Error.WriteLineAsync($"Daemon '{unit}' is busy with another service operation, so it still runs {stalePath}, which this update removed; the next refresh repoints it.");
+                    deferred++;
+                    continue;
+                }
+
+                // Read again under the lock: an install that held it may have repointed the task at a binary of
+                // its own, which a rewrite here would take back.
+                if (tasks.Status(unit).BinaryPath is not { } binary || !Stale(binary)) continue;
+
+                var outcome = tasks.RepointDaemon(unit, daemonPath, () => Proceeds(StopForReload(unit, "now", whenIdle: true)), out var error);
+                switch (outcome) {
+                    case UnitRefresh.Reloaded:
+                        await Console.Out.WriteLineAsync($"Daemon '{unit}': now runs {daemonPath}; it restarted and resumes its agents.");
+                        break;
+                    case UnitRefresh.NotLoaded or UnitRefresh.Current:
+                        await Console.Out.WriteLineAsync($"Daemon '{unit}': runs {daemonPath} from its next start.");
+                        break;
+                    case UnitRefresh.Deferred:
+                        await Console.Error.WriteLineAsync($"Daemon '{unit}' is busy, so it still runs {binary}, which this update removed; the next refresh repoints it.");
+                        deferred++;
+                        break;
+                    default:
+                        await Console.Error.WriteLineAsync($"Daemon '{unit}': could not be repointed ({error ?? RefreshToken(outcome)}).");
+                        failed++;
+                        break;
+                }
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) {
+                await Console.Error.WriteLineAsync($"Daemon '{unit}': could not update its unit ({ex.Message}).");
+                failed++;
+            }
+        }
+
+        return failed > 0 ? 1 : deferred > 0 ? 3 : 0;
+    }
+
+    /// <summary>
+    /// The directory an update replaces in place, this install's <c>current</c>: a wrapper naming a daemon a
+    /// previous layout kept there is this install's to repair, and one naming another install's is not.
+    /// </summary>
+    internal static string InstallDirectory(string daemonBinary) {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(daemonBinary));
+        if (dir is null) return daemonBinary;
+
+        var parent = Path.GetDirectoryName(dir);
+        return parent is not null
+            && string.Equals(Path.GetFileName(dir), "bin", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(Path.GetFileName(parent), "current", StringComparison.OrdinalIgnoreCase)
+                ? parent
+                : dir;
     }
 
     /// <summary>The unattended post-update pass: every installed unit, never a reload of a daemon that did not accept the stop.</summary>
@@ -697,7 +813,7 @@ sealed class DaemonServiceCommands(
 
         List<string> extra;
         try {
-            extra = ExtraArgs(DaemonCommands.ExtractFlagValue(args, "--max-agents"));
+            extra = UnitCapacity(args, profileName);
         } catch (ArgumentException ex) {
             await Console.Error.WriteLineAsync(ex.Message);
 

@@ -24,7 +24,16 @@ public sealed record AccountUsageView(
      && BlockedText == other.BlockedText
      && NextResetText == other.NextResetText
      && AgeText == other.AgeText
-     && Ready == other.Ready;
+     && Ready == other.Ready
+     && LimitHit == other.LimitHit;
+
+    /// Any live limit is hit, account-wide or for one model; <see cref="BlockedText"/> names only an
+    /// account-wide one.
+    public bool LimitHit { get; init; }
+
+    /// No session on the account has reported its limits yet, so there is nothing to draw and the
+    /// surfaces explain what will bring the first reading instead.
+    public bool AwaitingReading => LineText == AccountUsage.NoReading;
 
     public bool DrawnEquals(AccountUsageView other) =>
         Bars.SequenceEqual(other.Bars)
@@ -46,6 +55,7 @@ public sealed record AccountUsageView(
         hash.Add(NextResetText);
         hash.Add(AgeText);
         hash.Add(Ready);
+        hash.Add(LimitHit);
         return hash.ToHashCode();
     }
 }

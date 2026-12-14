@@ -22,6 +22,8 @@ public interface IServerLane {
     /// Replay-1; initial value (Dormant) published synchronously at construction.
     IObservable<ServerLaneStatus> Status { get; }
     IObservable<System.Reactive.Unit> AgentInstancesChanged { get; }
+    /// Some live agent the viewer holds in full moved its tool call, turn, plan or review; names no agent.
+    IObservable<System.Reactive.Unit> AgentActivityChanged { get; }
     IObservable<System.Reactive.Unit> DaemonsChanged { get; }
     IObservable<System.Reactive.Unit> DaemonAccountsChanged { get; }
     IObservable<LaunchFailure> LaunchFailures { get; }

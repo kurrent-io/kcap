@@ -5,7 +5,6 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.VisualTree;
-using Capacitor.App.Services;
 using Capacitor.App.Views;
 using Capacitor.Remote.Models;
 using DynamicData;

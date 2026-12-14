@@ -144,6 +144,21 @@ internal record AgentInstance(
     /// only after it.
     public TaskCompletionSource StopSettled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    /// Completes once the stops in flight have settled and the report is sent; the first stop after that gets a new one,
+    /// so a stop retried after a failed one is waited for as the first was.
+    public TaskCompletionSource StopAttempt       { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// A stop marks the agent Completed as it starts, but its process can run on until the stop settles.
+    public bool                 StopUnsettled     => StopRequested && !StopAttempt.Task.IsCompleted;
+
+    /// The status a stop found when it marked the agent Completed.
+    public string?              StatusBeforeStop  { get; set; }
+
+    /// The status a client is shown: one marked Completed by a stop still under way shows what it was, so the client
+    /// does not take a session that is still running for ended.
+    public string               ShownStatus       =>
+        this is { Status: "Completed", StopUnsettled: true, StatusBeforeStop: { } before } ? before : Status;
+
     int _reopenedTranscript;
 
     /// Whether the server records the ACP session this agent reopened. Pending until it accepts the
@@ -235,6 +250,9 @@ internal record AgentInstance(
     /// <see cref="AgentOrchestrator.SetCommands"/> so the status pulse and the server report cannot be
     /// forgotten. Null until a producer reports any.</summary>
     public IReadOnlyList<HostedAgentCommand>? Commands { get; set; }
+
+    /// <summary>Null for a harness whose composer may send any slash command.</summary>
+    public ITerminalOnlyCommands? TerminalOnlyCommands { get; set; }
 
     /// <summary>Codex turn diagnostic: monotonic per-agent round generation for the post-send
     /// rollout-growth probe. Bumped (under the send gate, BEFORE each round's input is delivered) so
@@ -1204,6 +1222,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         _statusNotifier.Pulse();
     }
 
+    /// Completed at a stop's start, so nothing here treats the agent as live while it ends.
+    void MarkStopping(AgentInstance agent) {
+        lock (_membership) {
+            agent.StatusBeforeStop ??= agent.Status;
+            agent.Status = "Completed";
+            _activeCountVersion++;
+        }
+        _statusNotifier.Pulse();
+    }
+
     internal void PublishAgent(AgentInstance agent) {
         lock (_membership) {
             _agents[agent.Id] = agent;
@@ -1353,11 +1381,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// The bridge's attributed notice that a prompt was answered where the daemon cannot see:
     /// the vendor's own terminal. Keyed on the broker alone, so a request outliving its agent's
     /// table entry is still retired.
-    void HandleToolSettled(string agentId, ToolSettledNotice notice) {
-        if (notice.ToolUseId is { } toolUseId)
-            _permissionBroker.TryWithdrawTool(agentId, notice.SessionId, toolUseId, notice.SubagentId, notice.ToolName, notice.ToolInput, notice.SentAt);
-        else _permissionBroker.WithdrawTurn(agentId, notice.SessionId, notice.SubagentId, notice.SentAt);
-    }
+    void HandleToolSettled(string agentId, ToolSettledNotice notice) => _permissionBroker.WithdrawSettled(agentId, notice);
 
     /// The bridge's subagent report for a hosted Claude session: applied to the attributed agent's
     /// clock, then the shared expiry timer is rescheduled, announcing when the clock said the
@@ -2788,6 +2812,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
 
         if (inPlace is { } refused && await InPlaceLaunchRefusalAsync(cmd, refused.Launch) is { } inPlaceRefusal) {
+            LogInPlaceResumeFailed(cmd.AgentId, refused.Launch.SourceSessionId, inPlaceRefusal);
             await _server.LaunchFailedAsync(cmd.AgentId, inPlaceRefusal);
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
@@ -3570,6 +3595,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 // Keeps the worktree and the entry through any failure until the resume is judged.
                 ResumePending       = resume is { KeepsNothing: false }
             };
+            // Before the agent can be reached, so no composer command passes ungated.
+            if (!agent.IsPrivate && IsClaude(cmd.Vendor) && AcceptsTypedInput(cmd.Kind)) ListClaudeCommands(agent, worktree.Path);
+
             if (resume is null) {
                 capacity.Publish(agent);
             } else if (!TryPublishResumed(agent, resume, capacity)) {
@@ -3609,17 +3637,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
             }
 
-            // Slash commands are reported out of band, and the server drops a report for an agent it
-            // has not yet registered — so attach the callback (which synchronously flushes any list
-            // captured during the ACP/Codex handshake) and fire the Claude probe only AFTER
-            // registration is acknowledged, never right after PublishAgent. Later ACP updates flow the
-            // same way. PTY runtimes never raise the callback; Claude has no live stream, so it is
-            // probed once, off the launch path, and only for an interactive launch (a review-flow
-            // reviewer has no composer).
+            // The server drops a list for an agent it has not registered, so the callback, which flushes any list
+            // captured during the ACP or Codex handshake, is attached only now. PTY runtimes never raise it.
             if (!agent.IsServerSilent) runtime.OnCommandsAvailable = commands => ReportCommands(agentId, commands);
-
-            if (!agent.IsServerSilent && string.Equals(cmd.Vendor, "claude", StringComparison.OrdinalIgnoreCase) && cmd.Kind == LaunchKind.Default)
-                _ = ProbeClaudeCommandsAsync(agentId, worktree.Path, agent.Account);
 
             // A runtime with no terminal output (ACP/cursor) has no output-chunk signal to flip
             // Starting→Running on — ReadAgentOutputAsync's read loop never yields a byte for such
@@ -3989,14 +4009,23 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
     }
 
-    async Task ProbeClaudeCommandsAsync(string agentId, string worktreePath, ResolvedAccount? account) {
-        try {
-            var commands = await ClaudeCommandProbe.ProbeAsync(
-                _harnesses, worktreePath, account, _config.Home, _time, TimeSpan.FromSeconds(30), LogClaudeCommandProbe, _shutdownCts.Token);
+    /// <summary>Gates a Claude agent's composer commands on the list Claude gives, which also fills the composer's
+    /// <c>/</c> picker. The server drops a list for an agent it does not hold yet, so the report waits for it to.</summary>
+    void ListClaudeCommands(AgentInstance agent, string worktreePath) {
+        var commands = new ClaudeComposerCommands(ListAsync, _time);
+        agent.TerminalOnlyCommands = commands;
+        _ = commands.Refresh(_shutdownCts.Token);
 
-            if (commands.Count > 0) ReportCommands(agentId, commands);
-        } catch (Exception ex) {
-            LogReportCommandsFailed(ex, agentId);
+        async Task<IReadOnlyList<ClaudeCommand>> ListAsync(CancellationToken ct) {
+            var listed = await ClaudeCommandProbe.ListAsync(
+                _harnesses, worktreePath, agent.Account, _config.Home, _time, TimeSpan.FromSeconds(30), LogClaudeCommandProbe, ct);
+
+            if (listed.Count > 0) {
+                SetCommands(agent, [.. listed.Select(c => c.Listed)]);
+                _ = OnceRegisteredAsync(agent, () => agent.Commands is { Count: > 0 } latest ? _server.ReportAgentCommandsAsync(agent.Id, latest) : Task.CompletedTask);
+            }
+
+            return listed;
         }
     }
 
@@ -4927,9 +4956,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
         // A resume still being judged ends like any stopped agent; a shutdown's own resume mark stays.
         lock (_ledgerLock) {
+            if (agent.StopsInFlight++ == 0) agent.StopAttempt = new(TaskCreationOptions.RunContinuationsAsynchronously);
             agent.StopRequested = true;
             if (!_shutdownCts.IsCancellationRequested) agent.ResumePending = false;
-            agent.StopsInFlight++;
         }
 
         try {
@@ -4963,9 +4992,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // unregistered agent has no server-side row.
             if (!agent.IsServerSilent) ClaimRunReport(agent, RunReportOwedByStop);
 
-            // Set status BEFORE cancelling ReadCts so the read loop's finally
-            // block sees "Completed" and skips its own status change / event append.
-            if (!suppressCompleted) SetAgentStatus(agent, "Completed");
+            if (!suppressCompleted) MarkStopping(agent);
             // Mark this as a user-initiated stop so the read-loop's finally-block
             // EndAgentSessionAsync call uses "agent_stopped" if it ends up being
             // the only successful call (e.g., transient SignalR failure here).
@@ -5041,13 +5068,20 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         } finally {
             // The last stop to settle reports what it found, a stop that threw included. Decided and claimed
             // under the lock that registers a stop, so no stop already under way is missed.
+            var shown = agent.ShownStatus;
             bool last, claimed;
+            TaskCompletionSource attempt;
             lock (_ledgerLock) {
                 last    = --agent.StopsInFlight == 0;
                 claimed = last && ClaimOwedStopReport(agent);
+                attempt = agent.StopAttempt;
             }
             if (claimed) SendStopReport(agent);
-            if (last) agent.StopSettled.TrySetResult();
+            if (last) {
+                agent.StopSettled.TrySetResult();
+                attempt.TrySetResult();
+            }
+            if (agent.ShownStatus != shown) _statusNotifier.Pulse();
         }
     }
 
@@ -5189,6 +5223,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         public const string ReaperClaimedLate = "reaper_claimed_late";
         public const string QueueFull         = "queue_full";
         public const string DeliveryFailed    = "delivery_failed";
+        /// <summary>No text and no files: a terminal writes no row for it, or keeps it to prefix the next message.</summary>
+        public const string TextEmpty         = "text_empty";
         /// <summary>Written, but the agent started no turn from it: the input never reached the model.</summary>
         public const string TurnNotStarted    = "turn_not_started";
         /// <summary>A question, permission prompt or terminal dialog is open that a compaction could reach.</summary>
@@ -5198,17 +5234,18 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         public const string CompactionUnsupported = "compaction_unsupported";
     }
 
-    /// An attachment refusal's wording is what the sender can act on. Every other drop stays the
-    /// stable token: wake-ups classify on that set.
+    /// An attachment refusal's or a terminal-only command's wording is what the sender can act on. Every other drop
+    /// stays the stable token: wake-ups classify on that set.
     static string ReportedDropReason(InputDeliveryOutcome outcome) =>
-        outcome.Reason == SendInputDropReason.DeliveryFailed && outcome.Error is { } error && IsAttachmentDrop(error)
+        outcome.Reason == SendInputDropReason.DeliveryFailed && outcome.Error is { } error && IsActionableDrop(error)
             ? error
             : outcome.Reason!;
 
-    static bool IsAttachmentDrop(string error) =>
+    static bool IsActionableDrop(string error) =>
         error is AttachmentRefusals.ReviewParticipant
             or AttachmentRefusals.NeedsOwnedWorktree
             or AttachmentRefusals.QuitTakesNone
+            or ITerminalOnlyCommands.Refusal
         || error.StartsWith("attachment ", StringComparison.Ordinal);
 
     /// <summary>Reports a drop to the server, when the dispatch carried an id to name. Never throws:
@@ -5351,6 +5388,14 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// <param name="fromOwner">The session's owner sent it from a local surface, which only the owner can reach</param>
     internal async Task<InputDeliveryOutcome> DeliverInputAsync(
             AgentInstance agent, string text, string[]? attachmentIds, Guid? dispatchId = null, bool fromOwner = false, bool onlyIfWaiting = false) {
+        if (string.IsNullOrWhiteSpace(text) && attachmentIds is not { Length: > 0 }) return InputDeliveryOutcome.Drop(SendInputDropReason.TextEmpty);
+
+        if (agent.TerminalOnlyCommands is { } terminalOnly && await terminalOnly.IsTerminalOnlyAsync(text, _shutdownCts.Token)) {
+            LogSendInputTerminalOnlyCommand(agent.Id, agent.Runtime.Vendor);
+
+            return InputDeliveryOutcome.Drop(SendInputDropReason.DeliveryFailed, ITerminalOnlyCommands.Refusal);
+        }
+
         // Refused before the section, so nothing is downloaded for a message that was never going to
         // be delivered. The ids are re-validated here whichever lane they arrived on: the local frame
         // checks them too, but a server dispatch reaches this method directly. A borrowed cwd is the
@@ -5742,6 +5787,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 : StringComparison.Ordinal);
 
     async Task HandleSendSpecialKey(string agentId, string key) {
+        if (_attachments?.TakeKey(agentId, key) == true) return;
+
         if (!_agents.TryGetValue(agentId, out var agent)) {
             LogSendSpecialKeyUnknownAgent(agentId, key, _agents.Count);
             return;
@@ -7492,6 +7539,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "SendInput dropped: agent {AgentId} cannot take attachments ({Detail})")]
     partial void LogSendInputAttachmentsRefused(string agentId, string detail);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "SendInput dropped: agent {AgentId} ({Vendor}) takes that slash command from its terminal only")]
+    partial void LogSendInputTerminalOnlyCommand(string agentId, string vendor);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "SendInput dropped: agent {AgentId} not found on this daemon ({KnownAgents} agents registered)")]
     partial void LogSendInputUnknownAgent(string agentId, int knownAgents);

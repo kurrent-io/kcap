@@ -152,6 +152,10 @@ public class RemoteSessionViewSmokeTests {
                 """{"content":"I’ll check how chat and work details recover after a connection loss."}""")));
             try {
                 await host.SettleUntilAsync(() => host.Vm is { Access: RemoteSessionAccess.Ready, Chat.Items.Count: > 0, WorkContext.IsReady: true }, "chat and details loaded");
+                var input = Named<TextBox>(host.View, "ComposerInput");
+                input.Focus();
+                host.Window.KeyTextInput("Retain this draft");
+                host.Settle();
                 var count = host.Vm.Chat.Items.Count;
                 host.Lane.StatusSubject.OnNext(new ServerLaneStatus(ServerLaneState.Retrying));
                 await host.SettleUntilAsync(() => host.Vm.Access == RemoteSessionAccess.Offline, "connection dropped");
@@ -173,6 +177,7 @@ public class RemoteSessionViewSmokeTests {
                 host.Window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
                 await host.SettleUntilAsync(() => retries == 1, "keyboard retry reached its callback");
                 await Assert.That(retries).IsEqualTo(1);
+                await Assert.That(host.Vm.Chat.ComposerText).IsEqualTo("Retain this draft");
                 // Re-establishment must keep the transcript visible too, until the watch answers.
                 var watch = new TaskCompletionSource<HubCallOutcome>();
                 host.Lane.AccessWatchHandler = _ => watch.Task;
@@ -481,7 +486,7 @@ public class RemoteSessionViewSmokeTests {
     [Test]
     public Task Clicking_resume_launches_it_in_place() => WithHandoffAsync(async (host, fixture, view) => {
         await host.SettleUntilAsync(() => host.Vm.Chat.Handoff!.ResumeOffered, "resume offered");
-        await Assert.That(Named<StackPanel>(view, "HandoffStrip").IsEffectivelyVisible).IsFalse();
+        await Assert.That(view.FindControl<StackPanel>("HandoffStrip")!.IsVisible).IsFalse();
 
         Click(host, Named<Button>(view, "ResumeButton"));
         await host.SettleUntilAsync(() => fixture.Launch.Requests.Count == 1, "the launch");
@@ -960,6 +965,40 @@ public class RemoteSessionViewSmokeTests {
             return true;
         });
     }
+
+    /// On a narrow pane Interrupt folds into More composer actions, which opens and interrupts from
+    /// the keyboard without touching the draft, and goes with Interrupt once the turn is idle.
+    [Test]
+    public Task A_narrow_composer_interrupts_from_the_keyboard_menu_without_losing_the_draft() =>
+        AvaloniaSession.DispatchAsync(async () => {
+            using var host = new Host();
+            try {
+                host.Window.Width = 470;
+                host.Window.Height = 400;
+                await host.SettleUntilAsync(() => host.Vm.Access == RemoteSessionAccess.Ready, "ready");
+                var composer = Named<TextBox>(host.View, "ComposerInput");
+                var more = Named<Button>(host.View, "ComposerMoreButton");
+                composer.Focus();
+                host.Window.KeyTextInput("keep this draft");
+                host.Settle();
+
+                await Assert.That(more.IsEffectivelyVisible).IsTrue();
+                await Assert.That(Named<Button>(host.View, "InterruptButton").IsEffectivelyVisible).IsFalse();
+                more.Focus(NavigationMethod.Tab);
+                host.Window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                host.Window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                host.Settle();
+                await Assert.That(((Flyout)more.Flyout!).IsOpen).IsTrue();
+                host.Window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                host.Window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                await host.SettleUntilAsync(() => host.Lane.SpecialKeys.Count == 1, "interrupt delivered");
+                await Assert.That(((Flyout)more.Flyout!).IsOpen).IsFalse();
+                await Assert.That(host.Vm.Chat.ComposerText).IsEqualTo("keep this draft");
+                host.SetStatus("Idle");
+                await Assert.That(more.IsEffectivelyVisible).IsFalse();
+            } finally { await host.Vm.TeardownAsync(); }
+            return true;
+        });
 
     [Test]
     public async Task A_remote_running_turn_without_turn_details_can_be_interrupted_explicitly_until_idle_or_disconnected() {

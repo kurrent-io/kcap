@@ -1,6 +1,5 @@
-using Capacitor.App.Services;
 
-namespace Capacitor.App.Tests.Unit.Services;
+namespace Capacitor.Client.Tests.Unit;
 
 public class LocalCheckoutFinderTests {
     [TempDir] public required TempDir Tmp { get; init; }

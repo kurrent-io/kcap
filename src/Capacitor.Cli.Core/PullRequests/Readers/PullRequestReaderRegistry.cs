@@ -27,6 +27,8 @@ public sealed class PullRequestReaderRegistry(IPullRequestSource sessionLinks, I
         foreach (var provider in providers) provider.ResetSession(sessionId);
     }
 
+    public void ForgetDiscoveryFailure() => sessionLinks.ForgetDiscoveryFailure();
+
     public void DescribeSession(string sessionId, PullRequestRepository? repository, string? branch) {
         lock (_lock) {
             if (_sessions.Count >= 1024 && !_sessions.ContainsKey(sessionId)) _sessions.Remove(_sessions.Keys.First());

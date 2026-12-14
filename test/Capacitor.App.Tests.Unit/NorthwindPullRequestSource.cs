@@ -32,6 +32,7 @@ sealed class NorthwindPullRequestSource(FakeTimeProvider time) : IPullRequestSou
         Task.FromResult(new PullRequestCapability(PullRequestCapabilityKind.Supported, 1));
 
     public void ResetSession(string sessionId) { }
+    public void ForgetDiscoveryFailure() { }
 
     public Task<PullRequestRead<PullRequestLinkListDto>> ListAsync(string sessionId, CancellationToken ct) =>
         Task.FromResult(new PullRequestRead<PullRequestLinkListDto>(PullRequestReadKind.Ready,

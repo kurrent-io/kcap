@@ -119,6 +119,32 @@ public class PermissionServiceTests {
         await BoundedWait.UntilAsync(() => h.View.Count == 0 && !h.Agents.Contains("a1") && h.Count == 0, step: "every derivation cleared");
     }
 
+    /// A finished call or a steered hook that went away is the session itself answering: the request says so by the
+    /// time its removal is published. Any other settlement is not.
+    [Test]
+    [Arguments("tool_settled", true)]
+    [Arguments("hook_gone", true)]
+    [Arguments("app", false)]
+    [Arguments("server", false)]
+    [Arguments("turn_ended", false)]
+    [Arguments("transcript", false)]
+    [Arguments("agent_gone", false)]
+    [Arguments("interrupted", false)]
+    public async Task A_local_request_its_terminal_answered_says_so_as_it_leaves(string source, bool atTerminal) {
+        using var h = new Harness();
+        bool? seen = null;
+        using var removals = h.Service.Pending.Subscribe(changes => {
+            foreach (var change in changes)
+                if (change.Reason == ChangeReason.Remove) seen = change.Current.AnsweredAtTerminal;
+        });
+        await h.StartAsync();
+        await h.EmitAsync(Dto("r1", "a1"));
+
+        h.Stream.EmitResolved("r1", source);
+        await BoundedWait.UntilAsync(() => seen is not null, step: "the removal");
+        await Assert.That(seen).IsEqualTo(atTerminal);
+    }
+
     [Test]
     public async Task A_replayed_ghost_of_a_resolved_request_is_dropped() {
         using var h = new Harness();

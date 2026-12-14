@@ -84,9 +84,40 @@ public class DaemonSteeringCommandTests {
 
         await Assert.That(exit).IsEqualTo(1);
         await Assert.That(Err.ToString()).Contains("isn't offered on Windows");
+        await Assert.That(Err.ToString()).Contains("kcap-steering Claude Code plugin");
+        await Assert.That(Err.ToString()).DoesNotContain("steering mod");
         await Assert.That(Err.ToString()).DoesNotContain("not running");
         await Assert.That(Out.ToString()).IsEmpty();
         await Assert.That(File.ReadAllText(Settings)).IsEqualTo(before);
+    }
+
+    /// <summary>There is no switch to flip where steering isn't offered, so off succeeds saying so rather than asking a
+    /// daemon that would answer the same way, and leaves Claude's settings alone.</summary>
+    [Test]
+    public async Task Steering_off_succeeds_where_steering_is_not_offered() {
+        InstallKcap(Settings);
+        var before = File.ReadAllText(Settings);
+
+        var exit = await DaemonSteeringCommand.SetAsync(Daemons.Store, Profiles, TimeProvider.System, Streams, ["off", "--name", Name], Mod, offered: false);
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(Out.ToString()).Contains($"Steering is off for daemon '{Name}':");
+        await Assert.That(Err.ToString()).IsEmpty();
+        await Assert.That(File.ReadAllText(Settings)).IsEqualTo(before);
+    }
+
+    /// <summary>A verb that is neither on nor off is the arguments' fault on every platform, so the platform's
+    /// refusal never stands in front of the usage line.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task An_unknown_verb_names_the_verbs_rather_than_the_platform(bool offered) {
+        var exit = await DaemonSteeringCommand.SetAsync(Daemons.Store, Profiles, TimeProvider.System, Streams, ["sideways", "--name", Name], Mod, offered: offered);
+
+        await Assert.That(exit).IsEqualTo(1);
+        await Assert.That(Err.ToString()).Contains("Usage: kcap daemon steering <on|off>");
+        await Assert.That(Err.ToString()).DoesNotContain("isn't offered on Windows");
+        await Assert.That(Out.ToString()).IsEmpty();
     }
 
     /// <summary>The switch flips first, so a daemon that never flipped it leaves Claude's settings as they were.</summary>

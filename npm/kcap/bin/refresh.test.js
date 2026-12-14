@@ -45,6 +45,18 @@ function makeFakeLauncher(body) {
   }
 }
 
+// ── a deferral is not a failure, and says nothing ────────────────────────────
+{
+  const { root, launcher } = makeFakeLauncher(() => "process.exit(3);\n");
+  try {
+    const warnings = [];
+    runRefreshes(launcher, (m) => warnings.push(m));
+    assert.deepStrictEqual(warnings, [], "a deferral warns nothing of its own");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
 // ── a failing refresh passes its stderr on, with a hint to retry ──────────────
 {
   const { root, launcher } = makeFakeLauncher(() =>

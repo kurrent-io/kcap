@@ -49,6 +49,10 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     /// handover the server gives always reaches a mod still waiting for it.</summary>
     internal static readonly TimeSpan NextBudget = TimeSpan.FromSeconds(8);
 
+    /// <summary>How long a queued interrupt waits for the mod's poll. The mod polls every second, so an older one would
+    /// find a later turn than the one the owner interrupted.</summary>
+    internal static readonly TimeSpan InterruptLifetime = TimeSpan.FromSeconds(10);
+
     /// <summary>How many agents back a report about a dispatch is tried, as far as the server follows a link.</summary>
     const int MaxCarriedFrom = 16;
 
@@ -116,6 +120,9 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     TaskCompletionSource<bool?>? _probing;
     string? _probingOn;
 
+    // Counts lost connections, so a registration's answer is believed only on the connection it was asked on.
+    long _connections;
+
     /// <param name="steeringOn">The persisted switch.</param>
     /// <param name="offered">Whether steering is offered on this platform; <see cref="SteeringIpc.Offered"/> unless given.</param>
     public ModAttachments(
@@ -149,6 +156,34 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     /// orchestrator, which holds them.</summary>
     public Func<string, int, bool> Hosts { get; set; } = static (_, _) => false;
 
+    /// <summary>Told the agent id whenever nothing can answer the prompts its hooks raised through kcap: an attachment's
+    /// process stops being the one attached, or a registration takes back the owner's leave to answer them. Runs under
+    /// the attachments' lock, so it must not call back in.</summary>
+    public Action<string> Ended { get; set; } = static _ => { };
+
+    /// <summary>Refuses the prompts held for an agent with an interrupt, which ends its turn through their hooks; true when
+    /// there were any.</summary>
+    public Func<string, bool> InterruptHeld { get; set; } = static _ => false;
+
+    /// <summary>The live attachment of the session, by its canonical id, when its owner may answer its prompts.</summary>
+    public (string AgentId, string ProcessKey)? SteeredBy(string canonicalSessionId) {
+        lock (_gate)
+            return _live.TryGetValue(AgentIdFor(canonicalSessionId), out var runtime) && runtime.RemoteApprovals
+                ? (runtime.AgentId, runtime.ProcessKey)
+                : null;
+    }
+
+    /// <summary>Whether <paramref name="processKey"/> is still the process attached as the agent.</summary>
+    public bool HoldsAs(string agentId, string processKey) {
+        lock (_gate) return _live.TryGetValue(agentId, out var runtime) && runtime.ProcessKey == processKey;
+    }
+
+    /// <summary>Whether <paramref name="processKey"/> is still the process attached as the agent, and its owner may still
+    /// answer its prompts remotely.</summary>
+    public bool SteersAs(string agentId, string processKey) {
+        lock (_gate) return _live.TryGetValue(agentId, out var runtime) && runtime.ProcessKey == processKey && runtime.RemoteApprovals;
+    }
+
     bool SteeringOn => _offered && _steeringOn();
 
     /// <summary>The attached agent's id: derived from the session alone, so the same session gets the same id from any
@@ -178,7 +213,9 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
 
     /// <summary>Registers the mod's session with the server and answers with the agent id it attached as, or why not.
     /// The same process attaching again gets the same id and keeps what is held for it.</summary>
-    public async Task<SteeringAttachReply> AttachAsync(string sessionId, string processKey, string? replacesAgentId, CancellationToken ct) {
+    /// <param name="interrupts">Whether the mod stops the turn when kcap interrupts it.</param>
+    public async Task<SteeringAttachReply> AttachAsync(
+            string sessionId, string processKey, string? replacesAgentId, CancellationToken ct, bool interrupts = false) {
         var requested = _time.GetTimestamp();
 
         if (!SteeringOn) return SteeringAttachReply.Refusal(SteeringOffAnswer, retry: false);
@@ -206,10 +243,11 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
         }
 
         AgentRegisteredResponse answer;
+        var connection = Connection();
 
         // Past here the client going away changes nothing: an attachment the mod never learns of lapses.
         try {
-            answer = await _server.AttachedAgentRegisteredAsync(agentId, sessionId, processKey, replacesAgentId)
+            answer = await _server.AttachedAgentRegisteredAsync(agentId, sessionId, processKey, replacesAgentId, interrupts)
                 .WaitAsync(RegistrationBudget, _time, CancellationToken.None);
         } catch (Exception ex) {
             LogRegistrationFailed(agentId, ex.Message);
@@ -224,9 +262,9 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
             return SteeringAttachReply.Refusal(reason, retry);
         }
 
-        var record = new ModAttachmentRecord(agentId, sessionId, processKey, replacesAgentId, _time.GetUtcNow());
+        var record = new ModAttachmentRecord(agentId, sessionId, processKey, replacesAgentId, _time.GetUtcNow(), interrupts);
 
-        if (Admit(record) is { } refused) {
+        if (Admit(record, answer.RemoteApprovals == true, connection) is { } refused) {
             await UnregisterAsync(agentId);
 
             return SteeringAttachReply.Refusal(refused, retry: false);
@@ -340,7 +378,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     /// <summary>Why the registration may not stand, checked again now that the server has answered, or null once it
     /// is admitted. An agent the process carried on from leaves without an unregistration: the server ended it when this
     /// one registered, and ending it again would discard what it still waits behind.</summary>
-    string? Admit(ModAttachmentRecord record) {
+    string? Admit(ModAttachmentRecord record, bool remoteApprovals, long connection) {
         var session = SessionIds.Canonical(record.SessionId)!;
 
         // A hosted agent can learn this session while the server answers.
@@ -356,11 +394,21 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
             if (current is not null && current.ProcessKey == record.ProcessKey) {
                 current.Reattach(record);
             } else {
-                current?.DropHeld();
-                _live[record.AgentId] = NewRuntime(record);
+                // Another process: the prompts held for the one it replaces are that process's hooks'.
+                if (current is not null) {
+                    current.DropHeld();
+                    Ended(record.AgentId);
+                }
+
+                current = _live[record.AgentId] = NewRuntime(record);
             }
 
-            _unregistered.Remove(record.AgentId);
+            Grant(current, remoteApprovals, connection);
+
+            // A reconnect re-registers only what was live then, so one answered on a connection since lost is the sweep's.
+            if (connection == _connections) _unregistered.Remove(record.AgentId);
+            else _unregistered.Add(record.AgentId);
+
             _unregisterPending.Remove(record.AgentId);
             _gone.Remove(record.AgentId);
             _replaced.Remove(record.AgentId);
@@ -371,6 +419,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
 
                 if (_live.Remove(left, out var carriedFrom)) {
                     carriedFrom.DropHeld();
+                    Ended(left);
                     _unregistered.Remove(left);
                     Tombstone(left, ReplacedAnswer, retry: false, carriedFrom.ProcessKey);
                 }
@@ -415,6 +464,31 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
         return true;
     }
 
+    /// <summary>A server push of a key for an attached agent. Escape interrupts its turn: a prompt held for it takes the
+    /// interrupt, or else the mod's next poll carries it, unless the mod's last poll ran no turn. Any other key is
+    /// dropped. False for an agent id this does not hold.</summary>
+    public bool TakeKey(string agentId, string key) {
+        ModAttachedAgentRuntime? runtime;
+        lock (_gate) _live.TryGetValue(agentId, out runtime);
+
+        if (runtime is null) return false;
+        if (!string.Equals(key, "escape", StringComparison.OrdinalIgnoreCase)) return true;
+
+        var outcome = InterruptHeld(agentId) ? "held_prompt" : runtime.QueueInterrupt() ? "queued" : "no_turn";
+        LogInterrupt(agentId, outcome);
+
+        return true;
+    }
+
+    /// <summary>What the mod made of an interrupt: a turn it aborted takes the prompts held in it, which nothing will
+    /// answer now. Only a report on the turn the interrupt went out for counts, once.</summary>
+    public void Interrupted(string agentId, string processKey, bool aborted, string? turnId = null) {
+        ModAttachedAgentRuntime? runtime;
+        lock (_gate) _live.TryGetValue(agentId, out runtime);
+
+        if (runtime?.ProcessKey == processKey && runtime.TakeHandedInterrupt(turnId) && aborted) InterruptHeld(agentId);
+    }
+
     /// <summary>
     /// One poll from <paramref name="processKey"/>. Any call is a beat; a call while a turn runs, or while the mod holds a
     /// dispatch, asks the server nothing. Otherwise the oldest held dispatch is offered to the server, and handed over
@@ -423,10 +497,11 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     /// mod records a dispatch before it submits one, so it is reported dropped and the next poll asks again. A report the
     /// mod made about it is that record: one that has not reached the server yet is sent instead, and one that went
     /// without reaching it still keeps the dispatch from being called lost. An idle poll that holds nothing proves the
-    /// same of a handover to its process that the mod never reported on, once the reply carrying it is written. Null when
-    /// there is nothing to hand over.
+    /// same of a handover to its process that the mod never reported on, once the reply carrying it is written. A poll
+    /// while a turn runs carries a queued interrupt, unless a prompt held since takes it. Null when there is nothing to
+    /// hand over.
     /// </summary>
-    public async Task<SteeringNextReply?> NextAsync(string agentId, string processKey, bool idle, Guid? outstanding) {
+    public async Task<SteeringNextReply?> NextAsync(string agentId, string processKey, bool idle, Guid? outstanding, string? turnId = null) {
         ModAttachedAgentRuntime? runtime;
         bool                     attached;
         var                      turned = false;
@@ -442,11 +517,21 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
         if (turned) _status?.Pulse();
 
         if (!attached) return GoneReply(agentId, processKey);
-        if (!idle || outstanding is not null) return null;
+
+        runtime!.Polled(idle, turnId);
+
+        if (!idle) {
+            if (!runtime.TakeInterrupt(InterruptLifetime, turnId) || InterruptHeld(agentId)) return null;
+
+            runtime.HandedInterrupt(turnId);
+
+            return SteeringNextReply.Interrupting;
+        }
+        if (outstanding is not null) return null;
 
         RejectUnheld(processKey);
 
-        if (!runtime!.TryBeginHandover()) return null;
+        if (!runtime.TryBeginHandover()) return null;
 
         var started = _time.GetTimestamp();
 
@@ -741,6 +826,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
         _live.Remove(runtime.AgentId);
         _unregistered.Remove(runtime.AgentId);
         runtime.DropHeld();
+        Ended(runtime.AgentId);
         Tombstone(runtime.AgentId, reason, retry, runtime.ProcessKey);
     }
 
@@ -838,9 +924,10 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
         }
 
         AgentRegisteredResponse answer;
+        var connection = Connection();
 
         try {
-            answer = await _server.AttachedAgentRegisteredAsync(record.AgentId, record.SessionId, record.ProcessKey, record.ReplacesAgentId)
+            answer = await _server.AttachedAgentRegisteredAsync(record.AgentId, record.SessionId, record.ProcessKey, record.ReplacesAgentId, record.Interrupts)
                 .WaitAsync(RegistrationBudget, _time, CancellationToken.None);
         } catch (Exception ex) {
             lock (_gate) if (_live.ContainsKey(agentId)) _unregistered.Add(agentId);
@@ -850,7 +937,12 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
         }
 
         if (answer.Registered) {
-            lock (_gate) _unregistered.Remove(agentId);
+            lock (_gate) {
+                _unregistered.Remove(agentId);
+
+                if (_live.TryGetValue(agentId, out var runtime) && runtime.Attachment == record) Grant(runtime, answer.RemoteApprovals == true, connection);
+            }
+
             await ReportRunningAsync(record, ReportBudget);
 
             return;
@@ -1021,10 +1113,30 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
         }
     }
 
+    long Connection() {
+        lock (_gate) return _connections;
+    }
+
+    // Caller holds _gate. An answer from a connection since lost says nothing of this one. A registration that takes
+    // back what an earlier one granted leaves the prompts held under it to the terminal.
+    void Grant(ModAttachedAgentRuntime runtime, bool remoteApprovals, long connection) {
+        if (connection != _connections) return;
+
+        var withdrawn = runtime.Granted && !remoteApprovals;
+        runtime.Granted = runtime.RemoteApprovals = remoteApprovals;
+
+        if (withdrawn) Ended(runtime.AgentId);
+    }
+
     // What the server said goes with the connection too: the next one may be to an upgraded server.
     void DropAllHeld() {
         lock (_gate) {
-            foreach (var runtime in _live.Values) runtime.DropHeld();
+            _connections++;
+
+            foreach (var runtime in _live.Values) {
+                runtime.DropHeld();
+                runtime.RemoteApprovals = false;
+            }
 
             _probed = null;
         }
@@ -1092,6 +1204,9 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
 
         return _sweep.DisposeAsync();
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Interrupt for attached agent {AgentId}: {Outcome}")]
+    partial void LogInterrupt(string agentId, string outcome);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Attached agent {AgentId} registered (replacing {ReplacesAgentId})")]
     partial void LogAttached(string agentId, string? replacesAgentId);

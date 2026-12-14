@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "id": 17,
+  "result": {
+    "refusal": "no_checkout",
+    "repository": "kurrent-io/app",
+    "checkouts": []
+  }
+}

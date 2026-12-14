@@ -19,9 +19,6 @@ internal static class Program
     /// Read before the app is constructed, which is where its first config-root write would happen.
     internal static UninstallMode? Uninstall { get; private set; }
 
-    /// The Windows installer just put this copy here, possibly over settings an uninstall kept.
-    internal static bool FirstRunAfterInstall { get; private set; }
-
     static AppCrashLog? _crashLog;
     static AppStderrLog? _stderrLog;
 
@@ -40,12 +37,23 @@ internal static class Program
         // no Velopack install to hook: snapd updates it.
         var updateRelaunch = false;
         if (SnapLayout.OfRunningBinary() is null) {
+            // An in-place update replaces the files a first run made: current\kcap.exe and the user PATH entry
+            // both name this install, so the launch that finishes an update stands them up again. Both are
+            // no-ops when there is nothing to put back, whatever ended the prior process.
+            static void StandUpWindowsInstall() {
+                if (!OperatingSystem.IsWindows()) return;
+                InstallPathEntry.Add(AppContext.BaseDirectory);
+                PreviousCliPath.Restore(AppContext.BaseDirectory);
+            }
             var velopack = VelopackApp.Build()
                 .SetAutoApplyOnStartup(false)
-                .OnRestarted(_ => updateRelaunch = true);
+                .OnRestarted(_ => {
+                    updateRelaunch = true;
+                    StandUpWindowsInstall();
+                });
             if (OperatingSystem.IsWindows())
                 velopack = velopack
-                    .OnFirstRun(_ => FirstRunAfterInstall = true)
+                    .OnFirstRun(_ => StandUpWindowsInstall())
                     .OnBeforeUninstallFastCallback(_ => {
                         if (OperatingSystem.IsWindows()) WindowsUninstallCleanup.Run(AppContext.BaseDirectory, UserHome.FromEnvironment());
                     });

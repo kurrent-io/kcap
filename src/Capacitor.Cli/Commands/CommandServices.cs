@@ -10,6 +10,7 @@ using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Core.Skills;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Harness.Claude;
 using Capacitor.Cli.Harness.MuseAssistant;
 using Capacitor.Cli.LocalEdition;
 using Capacitor.Cli.Recording.Harness.GrokBot;
@@ -58,6 +59,7 @@ public static class CommandServices {
             sp.GetRequiredService<UserHome>(), sp.GetRequiredService<BinaryProbe>()));
         services.AddSingleton(sp => LegacySkillsRoots.FromEnvironment(sp.GetRequiredService<UserHome>()));
         services.AddSingleton(sp => AccountStore.Beside(sp.GetRequiredService<DaemonStore>()));
+        services.AddSingleton<SteeringSocketClient>();
         // Transient, so each command reads the console as it stands when it is built.
         services.AddTransient(_ => StandardStreams.FromProcess());
         services.AddSingleton(sp => PluginEnvironment.FromProcess(

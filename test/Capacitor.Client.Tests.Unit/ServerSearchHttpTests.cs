@@ -1,9 +1,8 @@
-using Capacitor.App.Services;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
 
-namespace Capacitor.App.Tests.Unit.Services;
+namespace Capacitor.Client.Tests.Unit;
 
 public class ServerSearchHttpTests {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }

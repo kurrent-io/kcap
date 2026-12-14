@@ -32,24 +32,35 @@ public static partial class HandoffFailureText {
         return HomeViewModel.FriendlyLaunchFailure(reason, Generic);
     }
 
-    /// A failed resume, worded as the fallback the composer then offers.
+    /// A failed resume, worded as what the composer then offers: Resume again after a refusal that holds only for now,
+    /// otherwise the hand-off.
     public static string ResumeFallback(string? reason) =>
-        $"Couldn't resume this session here ({ResumeReason(reason)}). Hand off starts a new session with its context.";
+        RefusesOnlyForNow(reason)
+            ? $"Couldn't resume this session yet ({ResumeReason(reason)}). Try again in a moment."
+            : $"Couldn't resume this session here ({ResumeReason(reason)}). Hand off starts a new session with its context.";
 
-    /// Whether the resume was attempted and refused, by the server, the daemon or its owner, rather than failing to
-    /// reach the server at all.
-    public static bool IsResumeRefusal(string? reason) =>
-        reason is not null && CodePrefix().Match(reason) is { Success: true } match
-     && (match.Groups["code"].Value.StartsWith("resume_", StringComparison.Ordinal) || match.Groups["code"].Value == OwnerDenied);
+    /// Whether the resume was attempted and refused, by the server, the daemon or its owner, for a reason that lasts,
+    /// rather than failing to reach the server at all.
+    public static bool RulesOutResume(string? reason) =>
+        Code(reason) is { } code && (code.StartsWith("resume_", StringComparison.Ordinal) || code == OwnerDenied)
+     && !RefusesOnlyForNow(reason);
 
-    const string OwnerDenied = "launch_denied_by_owner";
+    /// A refusal that lasts only while the session is still running, such as while a stop is still ending its agent,
+    /// or while another resume or hand-off of it is under way.
+    public static bool RefusesOnlyForNow(string? reason) => Code(reason) is SourceActive or SourceReserved;
+
+    const string OwnerDenied    = "launch_denied_by_owner";
+    const string SourceActive   = Cli.Core.LocalIpc.ResumeInPlaceRefusals.SourceActive;
+    const string SourceReserved = "resume_source_reserved";
+
+    static string? Code(string? reason) =>
+        reason is not null && CodePrefix().Match(reason) is { Success: true } match ? match.Groups["code"].Value : null;
 
     static string ResumeReason(string? reason) {
         if (string.IsNullOrWhiteSpace(reason)) return "it didn't start";
-        var match = CodePrefix().Match(reason);
-        return (match.Success ? match.Groups["code"].Value : null) switch {
-            "resume_source_active"         => "it's active again",
-            "resume_source_reserved"       => "it's being resumed or handed off elsewhere",
+        return Code(reason) switch {
+            SourceActive                   => "it's still active",
+            SourceReserved                 => "it's being resumed or handed off elsewhere",
             "resume_unsupported_daemon"    => "your local kcap daemon can't resume sessions yet",
             "resume_directory_missing"     => "its directory is gone",
             "resume_directory_not_allowed" => "your local kcap daemon isn't allowed to work in its directory",

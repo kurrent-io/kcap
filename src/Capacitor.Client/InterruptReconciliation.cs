@@ -55,12 +55,13 @@ public sealed record InterruptReconciliation(IReadOnlyList<PendingInterrupt> Pen
         if (kind == "permission") {
             if (acp is { } a) {
                 return new(id, PendingInterruptKind.AcpPermission, Read(a, "tool_name", "toolName") ?? toolName,
-                    Elem(a, "tool_input", "toolInput"), prompt, Options(a), false, null, null, at);
+                    Elem(a, "tool_input", "toolInput"), prompt, Options(a), false, null, null, at, Answerable: true);
             }
             var block = claude is { } c ? Elem(c, "permission", "permission") : null;
             return new(id, PendingInterruptKind.ClaudePermission,
                 toolName.Length > 0 ? toolName : block is { } b ? Read(b, "tool_name", "toolName") ?? "" : "",
-                block is { } b2 ? Elem(b2, "tool_input", "toolInput") : null, prompt, [], false, null, null, at);
+                block is { } b2 ? Elem(b2, "tool_input", "toolInput") : null, prompt, [], false, null, null, at,
+                Answerable: block is { } b3 && Bool(b3, "answerable", "answerable") == true);
         }
         if (kind == "input" && toolName == ElicitationToolName) {
             if (acp is { } a) {
