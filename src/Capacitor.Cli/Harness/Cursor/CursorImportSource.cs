@@ -835,22 +835,26 @@ internal sealed class CursorImportSource : IImportSource {
         // first attempt. Cancellation is never treated as a transient failure — it propagates
         // immediately.
         var startLine = 0;
+        TranscriptImportMark? resumeMark = null;
         try {
             if (await FetchServerLastLineWithCappedRetryAsync(
                     probeCt => Client(ctx.HttpClient, ctx.BaseUrl).FetchServerWatermarkAsync(parentSessionId, probeCt, agentId), ct
                 ) is { } watermark) {
                 // The watermark counts only lines that produced an event, so a tail the server ignores reads as unsent
                 // until a mark taken at this same watermark says an earlier import sent it.
-                startLine = child.Mark is { } mark && mark.Watermark == watermark && mark.Lines > watermark ? mark.Lines : watermark + 1;
+                resumeMark = child.Mark is { } mark && mark.Watermark == watermark && mark.Lines > watermark ? mark : null;
+                startLine  = resumeMark?.Lines ?? watermark + 1;
             }
         } catch (OperationCanceledException) {
             throw;
         } catch {
-            startLine = 0;
+            startLine  = 0;
+            resumeMark = null;
         }
 
         var completeLines = new StrongBox<int>();
-        using var fingerprint = new TranscriptImportFingerprint();
+        // The mark was checked against the file while classifying; a prefix changed since aborts rather than skips it.
+        using var fingerprint = new TranscriptImportFingerprint(resumeMark?.Lines ?? 0, resumeMark?.PrefixSha256);
         int childSent;
         try {
             // failOnError: fail-closed like the parent lifecycle — a rejected/failed child
