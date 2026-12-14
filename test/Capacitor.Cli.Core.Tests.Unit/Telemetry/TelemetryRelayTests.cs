@@ -200,6 +200,33 @@ public class TelemetryRelayTests {
     }
 
     [Test]
+    public async Task Client_event_id_is_stable_across_spool_round_trip_that_strips_join_id() {
+        using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
+        var spool = new TelemetrySpool(spoolPath);
+        var live  = new TelemetryEvent("cli_command_ran", new JsonObject {
+            ["source"]    = "cli",
+            ["command"]   = "setup",
+            ["result"]    = "success",
+            ["exit_code"] = 0,
+            [SetupJoin.PropertyName] = "abcdef0123456789abcdef0123456789",
+        }, Now);
+
+        spool.Append([live], 0);
+        var replayed = spool.DrainAll(0)[0];
+
+        var liveBatch     = TelemetryRelayPayload.BuildBatches([live], DeviceId, Capacitor.Telemetry.Catalog.TelemetryCatalog.Current, Now);
+        var replayedBatch = TelemetryRelayPayload.BuildBatches([replayed], DeviceId, Capacitor.Telemetry.Catalog.TelemetryCatalog.Current, Now);
+
+        var liveNode     = JsonNode.Parse(liveBatch[0].Body)!["events"]!.AsArray()[0]!.AsObject();
+        var replayedNode = JsonNode.Parse(replayedBatch[0].Body)!["events"]!.AsArray()[0]!.AsObject();
+
+        await Assert.That(liveNode["properties"]![SetupJoin.PropertyName]!.GetValue<string>()).IsEqualTo("abcdef0123456789abcdef0123456789");
+        await Assert.That(replayedNode["properties"]![SetupJoin.PropertyName]).IsNull();
+        await Assert.That(liveNode["client_event_id"]!.GetValue<string>())
+            .IsEqualTo(replayedNode["client_event_id"]!.GetValue<string>());
+    }
+
+    [Test]
     public async Task Relay_404_caches_unsupported_and_falls_back_to_direct_posthog() {
         var handler = new RecordingHandler(req =>
             req.RequestUri!.Host == "kurrent.kcap.ai" ? HttpStatusCode.NotFound : HttpStatusCode.OK);

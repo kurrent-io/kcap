@@ -85,7 +85,13 @@ public static partial class TelemetryRelayPayload {
         new JsonObject { ["events"] = events }.ToJsonString();
 
     static string ClientEventId(string deviceId, TelemetryEvent e, JsonObject props) {
-        var input = $"{deviceId}\0{e.Name}\0{e.Timestamp:o}\0{props.ToJsonString()}";
+        // TelemetrySpool strips join_id before writing to disk, so hashing it would change client_event_id on replay.
+        var hashedProps = props;
+        if (props.ContainsKey(SetupJoin.PropertyName)) {
+            hashedProps = (JsonObject)props.DeepClone();
+            hashedProps.Remove(SetupJoin.PropertyName);
+        }
+        var input = $"{deviceId}\0{e.Name}\0{e.Timestamp:o}\0{hashedProps.ToJsonString()}";
         var hash  = SHA256.HashData(Encoding.UTF8.GetBytes(input));
 
         return new Guid(hash.AsSpan(0, 16)).ToString("D");
