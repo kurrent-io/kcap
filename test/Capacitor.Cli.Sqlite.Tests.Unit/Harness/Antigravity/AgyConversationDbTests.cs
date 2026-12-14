@@ -54,7 +54,7 @@ public class AgyConversationDbTests {
         AgyConversationDbFile.BuildWithTrajectoryMetadata(root, AgyTrajectoryMetadata(parent, parent));
 
         await Assert.That(AgyConversationDb.Lineage(Db)?.ParentConversationId).IsEqualTo(parent);
-        await Assert.That(AgyConversationDb.Lineage(root)).IsEqualTo(new AntigravityLineage((string?)null));
+        await Assert.That(AgyConversationDb.Lineage(root)).IsEqualTo(new AntigravityLineage(null));
     }
 
     [Test]

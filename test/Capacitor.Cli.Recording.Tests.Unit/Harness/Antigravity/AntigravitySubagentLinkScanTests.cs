@@ -65,7 +65,7 @@ public class AntigravitySubagentLinkScanTests {
 
         for (var i = 0; i < 2; i++) {
             await AntigravitySubagentLinks.LinkToStartingConversation(state, Conversation, Transcript,
-                _ => { reads++; return new AntigravityLineage((string?)null); }, (_, _) => throw new InvalidOperationException("posted"));
+                _ => { reads++; return new AntigravityLineage(null); }, (_, _) => throw new InvalidOperationException("posted"));
         }
 
         await Assert.That(reads).IsEqualTo(1);
