@@ -251,6 +251,9 @@ internal record AgentInstance(
     /// forgotten. Null until a producer reports any.</summary>
     public IReadOnlyList<HostedAgentCommand>? Commands { get; set; }
 
+    /// <summary>Null for a harness whose composer may send any slash command.</summary>
+    public ITerminalOnlyCommands? TerminalOnlyCommands { get; set; }
+
     /// <summary>Codex turn diagnostic: monotonic per-agent round generation for the post-send
     /// rollout-growth probe. Bumped (under the send gate, BEFORE each round's input is delivered) so
     /// a later round instantly invalidates any earlier round's probe — a probe emits a verdict only
@@ -3592,6 +3595,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 // Keeps the worktree and the entry through any failure until the resume is judged.
                 ResumePending       = resume is { KeepsNothing: false }
             };
+            // Before the agent can be reached, so no composer command passes ungated.
+            if (!agent.IsPrivate && IsClaude(cmd.Vendor) && AcceptsTypedInput(cmd.Kind)) ListClaudeCommands(agent, worktree.Path);
+
             if (resume is null) {
                 capacity.Publish(agent);
             } else if (!TryPublishResumed(agent, resume, capacity)) {
@@ -3631,17 +3637,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
             }
 
-            // Slash commands are reported out of band, and the server drops a report for an agent it
-            // has not yet registered — so attach the callback (which synchronously flushes any list
-            // captured during the ACP/Codex handshake) and fire the Claude probe only AFTER
-            // registration is acknowledged, never right after PublishAgent. Later ACP updates flow the
-            // same way. PTY runtimes never raise the callback; Claude has no live stream, so it is
-            // probed once, off the launch path, and only for an interactive launch (a review-flow
-            // reviewer has no composer).
+            // The server drops a list for an agent it has not registered, so the callback, which flushes any list
+            // captured during the ACP or Codex handshake, is attached only now. PTY runtimes never raise it.
             if (!agent.IsServerSilent) runtime.OnCommandsAvailable = commands => ReportCommands(agentId, commands);
-
-            if (!agent.IsServerSilent && string.Equals(cmd.Vendor, "claude", StringComparison.OrdinalIgnoreCase) && cmd.Kind == LaunchKind.Default)
-                _ = ProbeClaudeCommandsAsync(agentId, worktree.Path, agent.Account);
 
             // A runtime with no terminal output (ACP/cursor) has no output-chunk signal to flip
             // Starting→Running on — ReadAgentOutputAsync's read loop never yields a byte for such
@@ -4011,14 +4009,23 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
     }
 
-    async Task ProbeClaudeCommandsAsync(string agentId, string worktreePath, ResolvedAccount? account) {
-        try {
-            var commands = await ClaudeCommandProbe.ProbeAsync(
-                _harnesses, worktreePath, account, _config.Home, _time, TimeSpan.FromSeconds(30), LogClaudeCommandProbe, _shutdownCts.Token);
+    /// <summary>Gates a Claude agent's composer commands on the list Claude gives, which also fills the composer's
+    /// <c>/</c> picker. The server drops a list for an agent it does not hold yet, so the report waits for it to.</summary>
+    void ListClaudeCommands(AgentInstance agent, string worktreePath) {
+        var commands = new ClaudeComposerCommands(ListAsync, _time);
+        agent.TerminalOnlyCommands = commands;
+        _ = commands.Refresh(_shutdownCts.Token);
 
-            if (commands.Count > 0) ReportCommands(agentId, commands);
-        } catch (Exception ex) {
-            LogReportCommandsFailed(ex, agentId);
+        async Task<IReadOnlyList<ClaudeCommand>> ListAsync(CancellationToken ct) {
+            var listed = await ClaudeCommandProbe.ListAsync(
+                _harnesses, worktreePath, agent.Account, _config.Home, _time, TimeSpan.FromSeconds(30), LogClaudeCommandProbe, ct);
+
+            if (listed.Count > 0) {
+                SetCommands(agent, [.. listed.Select(c => c.Listed)]);
+                _ = OnceRegisteredAsync(agent, () => agent.Commands is { Count: > 0 } latest ? _server.ReportAgentCommandsAsync(agent.Id, latest) : Task.CompletedTask);
+            }
+
+            return listed;
         }
     }
 
@@ -5216,6 +5223,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         public const string ReaperClaimedLate = "reaper_claimed_late";
         public const string QueueFull         = "queue_full";
         public const string DeliveryFailed    = "delivery_failed";
+        /// <summary>No text and no files: a terminal writes no row for it, or keeps it to prefix the next message.</summary>
+        public const string TextEmpty         = "text_empty";
         /// <summary>Written, but the agent started no turn from it: the input never reached the model.</summary>
         public const string TurnNotStarted    = "turn_not_started";
         /// <summary>A question, permission prompt or terminal dialog is open that a compaction could reach.</summary>
@@ -5225,17 +5234,18 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         public const string CompactionUnsupported = "compaction_unsupported";
     }
 
-    /// An attachment refusal's wording is what the sender can act on. Every other drop stays the
-    /// stable token: wake-ups classify on that set.
+    /// An attachment refusal's or a terminal-only command's wording is what the sender can act on. Every other drop
+    /// stays the stable token: wake-ups classify on that set.
     static string ReportedDropReason(InputDeliveryOutcome outcome) =>
-        outcome.Reason == SendInputDropReason.DeliveryFailed && outcome.Error is { } error && IsAttachmentDrop(error)
+        outcome.Reason == SendInputDropReason.DeliveryFailed && outcome.Error is { } error && IsActionableDrop(error)
             ? error
             : outcome.Reason!;
 
-    static bool IsAttachmentDrop(string error) =>
+    static bool IsActionableDrop(string error) =>
         error is AttachmentRefusals.ReviewParticipant
             or AttachmentRefusals.NeedsOwnedWorktree
             or AttachmentRefusals.QuitTakesNone
+            or ITerminalOnlyCommands.Refusal
         || error.StartsWith("attachment ", StringComparison.Ordinal);
 
     /// <summary>Reports a drop to the server, when the dispatch carried an id to name. Never throws:
@@ -5378,6 +5388,14 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// <param name="fromOwner">The session's owner sent it from a local surface, which only the owner can reach</param>
     internal async Task<InputDeliveryOutcome> DeliverInputAsync(
             AgentInstance agent, string text, string[]? attachmentIds, Guid? dispatchId = null, bool fromOwner = false, bool onlyIfWaiting = false) {
+        if (string.IsNullOrWhiteSpace(text) && attachmentIds is not { Length: > 0 }) return InputDeliveryOutcome.Drop(SendInputDropReason.TextEmpty);
+
+        if (agent.TerminalOnlyCommands is { } terminalOnly && await terminalOnly.IsTerminalOnlyAsync(text, _shutdownCts.Token)) {
+            LogSendInputTerminalOnlyCommand(agent.Id, agent.Runtime.Vendor);
+
+            return InputDeliveryOutcome.Drop(SendInputDropReason.DeliveryFailed, ITerminalOnlyCommands.Refusal);
+        }
+
         // Refused before the section, so nothing is downloaded for a message that was never going to
         // be delivered. The ids are re-validated here whichever lane they arrived on: the local frame
         // checks them too, but a server dispatch reaches this method directly. A borrowed cwd is the
@@ -7521,6 +7539,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "SendInput dropped: agent {AgentId} cannot take attachments ({Detail})")]
     partial void LogSendInputAttachmentsRefused(string agentId, string detail);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "SendInput dropped: agent {AgentId} ({Vendor}) takes that slash command from its terminal only")]
+    partial void LogSendInputTerminalOnlyCommand(string agentId, string vendor);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "SendInput dropped: agent {AgentId} not found on this daemon ({KnownAgents} agents registered)")]
     partial void LogSendInputUnknownAgent(string agentId, int knownAgents);

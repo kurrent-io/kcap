@@ -13,9 +13,9 @@ public class ClaudeCommandProbeTests {
         "{\"type\":\"system\",\"subtype\":\"hook_started\"}\n" +
         "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"kcap-command-probe\"," +
         "\"response\":{\"commands\":[" +
-        "{\"name\":\"compact\",\"description\":\"Compact the conversation\",\"argumentHint\":\"\"}," +
-        "{\"name\":\"model\",\"description\":\"\",\"argumentHint\":\"[model]\"}," +
-        "{\"name\":\"plugin:kcap:recap\",\"description\":\"Recap a session (user)\",\"argumentHint\":\"[id]\"}" +
+        "{\"name\":\"compact\",\"description\":\"Compact the conversation\",\"argumentHint\":\"\",\"builtin\":true}," +
+        "{\"name\":\"model\",\"description\":\"\",\"argumentHint\":\"[model]\",\"builtin\":true,\"aliases\":[\"m\",\"\",7]}," +
+        "{\"name\":\"plugin:kcap:recap\",\"description\":\"Recap a session (user)\",\"argumentHint\":\"[id]\",\"aliases\":[]}" +
         "]}}}\n";
 
     [Test]
@@ -23,10 +23,22 @@ public class ClaudeCommandProbeTests {
         var commands = ClaudeCommandProbe.ParseCommands(Stdout);
 
         await Assert.That(commands.Count).IsEqualTo(3);
-        await Assert.That(commands[0]).IsEqualTo(new HostedAgentCommand("compact", "Compact the conversation", null));
+        await Assert.That(commands[0].Listed).IsEqualTo(new HostedAgentCommand("compact", "Compact the conversation", null));
         // Blank description and blank argumentHint both collapse to null.
-        await Assert.That(commands[1]).IsEqualTo(new HostedAgentCommand("model", null, "[model]"));
-        await Assert.That(commands[2].Name).IsEqualTo("plugin:kcap:recap");
+        await Assert.That(commands[1].Listed).IsEqualTo(new HostedAgentCommand("model", null, "[model]"));
+        await Assert.That(commands[2].Listed.Name).IsEqualTo("plugin:kcap:recap");
+    }
+
+    [Test]
+    public async Task ParseCommands_reads_whether_a_command_is_built_in_and_its_aliases() {
+        var commands = ClaudeCommandProbe.ParseCommands(Stdout);
+
+        await Assert.That(commands[0].BuiltIn).IsTrue();
+        await Assert.That(commands[1].BuiltIn).IsTrue();
+        await Assert.That(commands[2].BuiltIn).IsFalse();
+        await Assert.That(commands[1].Aliases).IsEquivalentTo(["m"]);
+        await Assert.That(commands[1].Answers("m")).IsTrue();
+        await Assert.That(commands[2].Aliases).IsEmpty();
     }
 
     [Test]

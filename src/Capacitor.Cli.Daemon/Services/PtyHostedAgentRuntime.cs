@@ -119,6 +119,8 @@ internal sealed partial class PtyHostedAgentRuntime(
     volatile bool                    _stopRequestedDuringDialog;
     bool                             _deliveryHoldsLane;
     TaskCompletionSource?            _dialogGone;
+    long?                            _dialogWentAt;
+    bool                             _typedSinceDialog;
     TaskCompletionSource?            _arrival;
     Task                             _heldSends = Task.CompletedTask;
     TaskCompletionSource             _dialogShown = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -191,10 +193,14 @@ internal sealed partial class PtyHostedAgentRuntime(
                 if (_dialogGone is not null) return;
 
                 _dialogGone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                // A dialog redrawn as it is answered can read as gone for a chunk. One back that soon is the same
+                // dialog, and what was typed into it is still there for an Enter to submit.
+                if (_dialogWentAt is not { } went || time.GetElapsedTime(went) >= LaunchPromptQuietWindow) _typedSinceDialog = false;
                 _dialogShown.TrySetResult();
                 _dialogShown = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             } else if (_dialogGone is { } gone) {
-                _dialogGone = null;
+                _dialogGone   = null;
+                _dialogWentAt = time.GetTimestamp();
                 gone.TrySetResult();
             }
         }
@@ -719,7 +725,7 @@ internal sealed partial class PtyHostedAgentRuntime(
             }
             if (!isWheel) {
                 Interlocked.Increment(ref _keystrokes);
-                SuspendIfSubmits(bytes, "a special key that can submit reached the terminal");
+                if (!OnlyAnswersDialog(typed: false)) SuspendIfSubmits(bytes, "a special key that can submit reached the terminal");
             }
             await pty.WriteAsync(bytes);
         } finally {
@@ -733,11 +739,22 @@ internal sealed partial class PtyHostedAgentRuntime(
         try {
             if (data.Length > 0 && !TerminalReply.IsOnlyReplies(data)) {
                 Interlocked.Increment(ref _keystrokes);
-                SuspendIfSubmits(data, "raw input that can submit reached the terminal");
+                if (!OnlyAnswersDialog(TerminalInput.CarriesText(data))) SuspendIfSubmits(data, "raw input that can submit reached the terminal");
             }
             await pty.WriteAsync(data);
         } finally {
             _lane.Release();
+        }
+    }
+
+    /// <summary>Keys sent while a dialog shows, with no text typed since it appeared, can only move through and answer it,
+    /// and answering one writes no person's row. Text typed into a dialog can become one, so it ends the exemption until
+    /// the next dialog appears.</summary>
+    bool OnlyAnswersDialog(bool typed) {
+        lock (_dialogGate) {
+            if (typed) _typedSinceDialog = true;
+
+            return _dialogGone is not null && !_typedSinceDialog;
         }
     }
 

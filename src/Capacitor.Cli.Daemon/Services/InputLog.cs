@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Skills;
+using Capacitor.Models.Transcripts.UserMessages;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -197,7 +198,8 @@ internal sealed partial class InputLog {
     static LineStamp? Stamp(int lineNumber, Guid? dispatchId, string? agentId, bool local) =>
         dispatchId is null && !local ? null : new LineStamp(lineNumber, dispatchId, agentId, local);
 
-    static string TextHash(string text) => Hash(text.TrimEnd('\r', '\n'));
+    // Both sides in the receipt form, so what Claude Code rewrites as it records a paste doesn't tell them apart.
+    static string TextHash(string text) => Hash(ReceiptText.Of(text));
 
     static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 

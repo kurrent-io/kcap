@@ -27,6 +27,18 @@ public static class ClaudeCommandProbe {
             TimeProvider      time,
             TimeSpan          timeout,
             Action<string>    log,
+            CancellationToken ct) =>
+        [.. (await ListAsync(harnesses, workingDir, account, home, time, timeout, log, ct).ConfigureAwait(false)).Select(c => c.Listed)];
+
+    /// <inheritdoc cref="ProbeAsync"/>
+    public static async Task<IReadOnlyList<ClaudeCommand>> ListAsync(
+            HarnessRegistry   harnesses,
+            string            workingDir,
+            ResolvedAccount?  account,
+            UserHome          home,
+            TimeProvider      time,
+            TimeSpan          timeout,
+            Action<string>    log,
             CancellationToken ct) {
         // Resolve rather than spawn "claude" verbatim, for the same reason ClaudeCliRunner does: on
         // Windows the npm shim is claude.cmd, which a bare FileName would never find.
@@ -97,7 +109,7 @@ public static class ClaudeCommandProbe {
         return psi;
     }
 
-    internal static IReadOnlyList<HostedAgentCommand> ParseCommands(string stdout) {
+    internal static IReadOnlyList<ClaudeCommand> ParseCommands(string stdout) {
         foreach (var line in stdout.Split('\n')) {
             var trimmed = line.Trim();
             if (trimmed.Length == 0 || trimmed[0] != '{') continue;
@@ -109,8 +121,8 @@ public static class ClaudeCommandProbe {
     }
 
     // The initialize response is one line: {type:control_response, response:{subtype:success,
-    // response:{commands:[{name,description,argumentHint}], ...}}}.
-    static IReadOnlyList<HostedAgentCommand>? TryParseControlResponse(string line) {
+    // response:{commands:[{name,description,argumentHint,aliases?,builtin?}], ...}}}.
+    static IReadOnlyList<ClaudeCommand>? TryParseControlResponse(string line) {
         try {
             using var doc = JsonDocument.Parse(line);
             var root = doc.RootElement;
@@ -120,7 +132,7 @@ public static class ClaudeCommandProbe {
             if (response.Obj("response") is not { } inner) return null;
             if (inner.Arr("commands") is not { } commands) return null;
 
-            var list = new List<HostedAgentCommand>();
+            var list = new List<ClaudeCommand>();
 
             foreach (var entry in commands.EnumerateArray()) {
                 if (!entry.IsObject) continue;
@@ -128,10 +140,8 @@ public static class ClaudeCommandProbe {
                 var name = entry.Str("name");
                 if (string.IsNullOrWhiteSpace(name)) continue;
 
-                list.Add(new HostedAgentCommand(
-                    name,
-                    NullIfBlank(entry.Str("description")),
-                    NullIfBlank(entry.Str("argumentHint"))));
+                var listed = new HostedAgentCommand(name, NullIfBlank(entry.Str("description")), NullIfBlank(entry.Str("argumentHint")));
+                list.Add(new ClaudeCommand(listed, Aliases(entry), entry.Bool("builtin") == true));
             }
 
             return list;
@@ -139,6 +149,11 @@ public static class ClaudeCommandProbe {
             return null;
         }
     }
+
+    static string[] Aliases(JsonElement entry) =>
+        entry.Arr("aliases") is { } aliases
+            ? [.. aliases.EnumerateArray().Where(a => a.IsString).Select(a => a.GetString()!).Where(a => a.Length > 0)]
+            : [];
 
     static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 }
