@@ -21,7 +21,7 @@ internal sealed class TranscriptWriter(ChannelWriter<AcpEventEnvelope> channel, 
 
         lock (_lock) {
             if (channel.TryWrite(env)) {
-                journal?.Record(env);
+                journal?.Record(AcpEnvelopeRedaction.Redact(env));
                 return true;
             }
         }
