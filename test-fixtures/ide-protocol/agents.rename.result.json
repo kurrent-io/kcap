@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 23,
+  "result": {
+    "outcome": "renamed",
+    "title": "Fix the flaky test"
+  }
+}

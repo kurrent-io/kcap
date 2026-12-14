@@ -77,6 +77,8 @@ public partial class IdeHostTests {
                 (request, _) => ProbeHandoff(request), path => Origins.GetValueOrDefault(path),
                 new LocalCheckoutFinder(new RepoIdentityResolver(path => Origins.GetValueOrDefault(path)), path => path));
             Launches.Attach(_loop);
+            Control = new AgentControlHost(Ide, Ops, Lane, RemoteAgents);
+            Control.Attach(_loop);
             _run = _loop.RunAsync(CancellationToken.None);
         }
 
@@ -91,6 +93,9 @@ public partial class IdeHostTests {
         public Messages Output { get; } = new();
         public IdeHost Ide { get; }
         public LaunchHost Launches { get; }
+        public AgentControlHost Control { get; }
+        public ScriptedLocalControlOps Ops { get; } = new();
+        public FakeRemoteAgents RemoteAgents { get; } = new();
         public ScriptedLaunchClient Launch { get; } = new();
         public ScriptedUploader Uploader { get; } = new();
         public string[] KnownRepositories { get; set; } = [];
@@ -179,6 +184,7 @@ public partial class IdeHostTests {
         public void Dispose() {
             Input.End();
             Launches.Dispose();
+            RemoteAgents.Dispose();
             Ide.Dispose();
             _loop.Dispose();
             Directory.Dispose();

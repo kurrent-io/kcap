@@ -127,6 +127,31 @@ public class IdeProtocolFixtureTests {
         RoundTripsAsync("interrupts.answer.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AnswerInterruptResult);
 
     [Test]
+    public Task Agents_stop_request() =>
+        RoundTripsAsync("agents.stop.request.json", Kind.Request, "agents/stop", Params, IdeJsonContext.Default.StopAgentParams);
+
+    [Test]
+    public Task Agents_stop_result() =>
+        RoundTripsAsync("agents.stop.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentControlResult);
+
+    [Test]
+    public Task Agents_dismiss_request() =>
+        RoundTripsAsync("agents.dismiss.request.json", Kind.Request, "agents/dismiss", Params, IdeJsonContext.Default.DismissAgentParams);
+
+    [Test]
+    public Task Agents_rename_request() =>
+        RoundTripsAsync("agents.rename.request.json", Kind.Request, "agents/rename", Params, IdeJsonContext.Default.RenameAgentParams);
+
+    [Test]
+    public Task Agents_rename_result() =>
+        RoundTripsAsync("agents.rename.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentControlResult);
+
+    [Test]
+    public Task Control_refused_error() =>
+        RoundTripsAsync("error.control_refused.json", Kind.Error, null, m => m["error"]!["data"]!, IdeJsonContext.Default.ControlRefusal,
+            error: (IdeErrorCodes.ControlRefused, "control_refused", true));
+
+    [Test]
     public Task Answer_failed_error() =>
         RoundTripsAsync("error.answer_failed.json", Kind.Error, null, m => m["error"]!["data"]!, IdeJsonContext.Default.AnswerFailure,
             error: (IdeErrorCodes.AnswerFailed, "answer_failed", true));
