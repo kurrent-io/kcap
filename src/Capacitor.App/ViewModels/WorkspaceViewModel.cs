@@ -397,7 +397,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
         // The pull requests read the app's server, so its coming back is what clears a failed discovery.
         serverLane?.Select(s => s.State).DistinctUntilChanged().Skip(1)
             .Where(state => state == ServerLaneState.Connected).ObserveOn(RxSchedulers.MainThreadScheduler)
-            .Subscribe(_ => PullRequests?.Reconnected()).DisposeWith(_disposables);
+            .Subscribe(_ => PullRequests?.ServerReconnected()).DisposeWith(_disposables);
 
         presence.Select(p => p.Dto).Subscribe(dto => {
             _latestDto = dto;
