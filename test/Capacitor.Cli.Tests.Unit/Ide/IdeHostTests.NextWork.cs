@@ -407,6 +407,34 @@ public partial class IdeHostTests {
         await Assert.That(Volatile.Read(ref reads)).IsEqualTo(2);
     }
 
+    /// <summary>A connection that changes and comes back to what it was while a list is built may have read for another
+    /// account in between, so the list is built again.</summary>
+    [Test]
+    public async Task A_list_built_while_the_connection_changes_and_changes_back_is_built_again() {
+        using var host = new Host();
+        host.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Subject: "user-a"));
+        await host.InitializeAsync();
+        using var resolving = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var reads = 0;
+        host.NextWork.OnResolve = () => {
+            if (Interlocked.Increment(ref reads) > 1) return;
+
+            resolving.Set();
+            release.Wait(TimeSpan.FromSeconds(30));
+        };
+
+        host.Input.Send("""{"jsonrpc":"2.0","id":903,"method":"next_work/list"}""");
+        await Task.Run(() => resolving.Wait(TimeSpan.FromSeconds(30)));
+        host.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Subject: "user-b"));
+        host.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Subject: "user-a"));
+        await host.UntilAsync(m => m["params"]?["server"]?["user_id"]?.GetValue<string>() == "user-a", "connection/changed back to user-a");
+        release.Set();
+        await host.UntilAsync(m => m["id"]?.GetValue<int>() == 903, "the reply to next_work/list");
+
+        await Assert.That(Volatile.Read(ref reads)).IsEqualTo(2);
+    }
+
     /// <summary>A list is read for the connection the client has been told of, so one asked for while the news of another
     /// is still queued follows that news.</summary>
     [Test]

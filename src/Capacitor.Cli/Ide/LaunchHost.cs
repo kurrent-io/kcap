@@ -321,10 +321,9 @@ internal sealed class LaunchHost : IDisposable {
         RequireInitialized();
         // A connection change already decided is written first, so the list is read for the connection the client knows.
         await _host.Outbox.DrainAsync();
-        var told = _host.ToldServer;
-        var list = await NextWorkAsync(signedOut: told?.State == "signed_out", ct);
-        return new(JsonSerializer.SerializeToNode(list, IdeJsonContext.Default.NextWorkListResult),
-            Current: () => _host.ToldOfCurrentServer && _host.ToldServer == told);
+        var told = _host.Told;
+        var list = await NextWorkAsync(signedOut: told.Server?.State == "signed_out", ct);
+        return new(JsonSerializer.SerializeToNode(list, IdeJsonContext.Default.NextWorkListResult), Current: () => _host.StillTold(told.Change));
     }
 
     async Task<NextWorkListResult> NextWorkAsync(bool signedOut, CancellationToken ct) {

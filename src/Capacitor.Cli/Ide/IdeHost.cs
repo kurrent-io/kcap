@@ -49,6 +49,7 @@ internal sealed class IdeHost : IDisposable {
     IdeRpcLoop? _loop;
     ConnectionChanged? _connection;
     ServerConnection? _toldServer;
+    long _serverChanges, _toldChange = -1;
     IReadOnlySet<string> _viewerIds = FrozenSet<string>.Empty;
     IReadOnlyDictionary<string, SessionWakeUps> _wakeUps = FrozenDictionary<string, SessionWakeUps>.Empty;
     bool _initialized, _announcing, _batchArmed, _changed, _disposed;
@@ -139,18 +140,18 @@ internal sealed class IdeHost : IDisposable {
         return true;
     }
 
-    /// <summary>The server connection the client was last told about, once that notification is on the wire.</summary>
-    public ServerConnection? ToldServer {
+    /// <summary>The server connection the client was last told about, once that notification is on the wire, and which
+    /// change of the server connection it was. A connection can come back to a value it had, so the change is what
+    /// tells two of them apart.</summary>
+    public (ServerConnection? Server, long Change) Told {
         get {
-            lock (_lock) return _toldServer;
+            lock (_lock) return (_toldServer, _toldChange);
         }
     }
 
-    /// <summary>Whether the client has been told of the server connection as it is now, with nothing newer queued.</summary>
-    public bool ToldOfCurrentServer {
-        get {
-            lock (_lock) return _toldServer is not null && _toldServer == _connection?.Server;
-        }
+    /// <summary>Whether the client has been told of <paramref name="change"/>, and the server connection has not changed since.</summary>
+    public bool StillTold(long change) {
+        lock (_lock) return _toldChange == change && _serverChanges == change;
     }
 
     /// <summary>Whether the client has completed <c>initialize</c>. Read on the request loop, where it is set.</summary>
@@ -573,6 +574,7 @@ internal sealed class IdeHost : IDisposable {
         lock (_lock) {
             if (_disposed || connection == _connection) return;
 
+            if (connection.Server != _connection?.Server) _serverChanges++;
             _connection = connection;
             if (_announcing) Announce(connection);
         }
@@ -584,9 +586,13 @@ internal sealed class IdeHost : IDisposable {
         Send(method, message, type, () => Holds(_subscriptions, owner));
 
     /// <summary>Call under the lock.</summary>
-    void Announce(ConnectionChanged connection) =>
+    void Announce(ConnectionChanged connection) {
+        var change = _serverChanges;
         _outbox.Send("connection/changed", JsonSerializer.SerializeToNode(connection, IdeJsonContext.Default.ConnectionChanged)!,
-            written: () => { lock (_lock) _toldServer = connection.Server; });
+            written: () => {
+                lock (_lock) (_toldServer, _toldChange) = (connection.Server, change);
+            });
+    }
 
     void Send<T>(string method, T message, JsonTypeInfo<T> type, Func<bool>? live = null) =>
         _outbox.Send(method, JsonSerializer.SerializeToNode(message, type)!, live);
