@@ -193,7 +193,7 @@ public class McpFlowsServerStartAgentTests {
     }
 
     [Test]
-    public async Task The_options_list_the_daemons_on_this_machine_and_start_nothing() {
+    public async Task The_options_list_this_machines_daemons_first_and_start_nothing() {
         var machine = new MachineId(Config.Root).Get();
         using var server = WireMockServer.Start();
         server.Given(Request.Create().WithPath("/api/daemons").UsingGet())
@@ -210,7 +210,8 @@ public class McpFlowsServerStartAgentTests {
         await Assert.That(isError).IsFalse();
         await Assert.That(text).StartsWith("harness running this session: codex\n");
         await Assert.That(text).Contains("- mac-studio: 0 of 4 agent slots in use; harnesses: claude, codex");
-        await Assert.That(text).DoesNotContain("laptop");
+        await Assert.That(text.IndexOf("laptop", StringComparison.Ordinal))
+            .IsGreaterThan(text.IndexOf(StartAgentOptionsTool.ElsewhereHeading, StringComparison.Ordinal));
         await Assert.That(server.LogEntries.Select(e => e.RequestMessage.Method).ToArray()).IsEquivalentTo(new[] { "GET" });
     }
 

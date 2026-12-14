@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace Capacitor.Cli.Commands;
 
-/// <summary>Body of POST /api/agents/start. The four optional members are left off the wire when null.</summary>
+/// <summary>Body of POST /api/agents/start. The optional members are left off the wire when null.</summary>
 record StartAgentDto(
     [property: JsonPropertyName("session_id")]      string  SessionId,
     [property: JsonPropertyName("cwd")]             string  Cwd,
@@ -14,5 +14,6 @@ record StartAgentDto(
     [property: JsonPropertyName("machine_id")]      string? MachineId     = null,
     [property: JsonPropertyName("caller_agent_id")] string? CallerAgentId = null,
     [property: JsonPropertyName("model")]           string? Model         = null,
+    [property: JsonPropertyName("remote_daemon")]   string? RemoteDaemon  = null,
     [property: JsonPropertyName("daemon")]          string? Daemon        = null
 );

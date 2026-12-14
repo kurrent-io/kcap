@@ -41,6 +41,8 @@ public partial class StartAgentsSkillConformanceTests {
     [Arguments("ask the user which harness to start")]
     [Arguments("Do not pick one for them")]
     [Arguments("the only way is `start_agent`")]
+    [Arguments("Never choose\nanother machine yourself")]
+    [Arguments("pass the daemon's name as `remote_daemon`")]
     public async Task The_skill_states_each_rule(string rule) {
         await Assert.That(Skill()).Contains(rule);
     }
