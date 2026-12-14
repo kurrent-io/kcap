@@ -1,0 +1,50 @@
+{
+  "jsonrpc": "2.0",
+  "id": 19,
+  "result": {
+    "as_of": "2026-12-14T09:30:00Z",
+    "partial": false,
+    "incomplete": true,
+    "items": [
+      {
+        "target_key": "wi:item-1",
+        "kind": "work_item",
+        "id": "item-1",
+        "label": "Fix the flaky test",
+        "href": "https://kcap.example.com/work/item-1",
+        "repository": "kurrent-io/app",
+        "repo_hash": "a1b2c3",
+        "arm": "tracker",
+        "tier": 1,
+        "rank": 1,
+        "because": "You were last on it",
+        "facets": {
+          "others_waiting": 2,
+          "tracker_priority": 2,
+          "is_bug": true,
+          "sighting_count": 3,
+          "staleness_days": 1.5
+        },
+        "evidence": [
+          {
+            "kind": "session",
+            "source": "kcap",
+            "summary": "Stopped halfway through",
+            "session_id": "sess-ended"
+          }
+        ],
+        "tracker_dependent": true,
+        "tracker_state_as_of": "2026-12-14T09:00:00Z"
+      },
+      {
+        "target_key": "le:loose-1",
+        "kind": "loose_end",
+        "id": "loose-1",
+        "label": "Remove the old flag",
+        "tier": 2,
+        "evidence": [],
+        "tracker_dependent": false
+      }
+    ]
+  }
+}

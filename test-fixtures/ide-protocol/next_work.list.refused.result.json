@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": 20,
+  "result": {
+    "refusal": "not_signed_in",
+    "partial": false,
+    "incomplete": false,
+    "items": []
+  }
+}

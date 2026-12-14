@@ -103,6 +103,7 @@ internal sealed class LaunchHost : IDisposable {
         loop.Handle("agents/start", StartAsync);
         loop.Handle("agents/prepare_resume", PrepareResumeAsync);
         loop.Handle("agents/prepare_next_work", PrepareNextWorkAsync);
+        loop.Handle("next_work/list", ListNextWorkAsync);
         loop.Handle("agents/prepare_handoff", PrepareHandoffAsync);
 
         _feeds.Add(_lane.LaunchFailures.Subscribe(OnFailure));
@@ -317,6 +318,40 @@ internal sealed class LaunchHost : IDisposable {
         var localCheckout = prepared.Refusal == "no_matching_daemon" ? await LocalCheckoutAsync(prepared.Repo, ct) : null;
         if (Switched(account)) return await PreparedAsync(targetKey, ct);
         return new(prepared.Refusal, prepared.Repo, [.. checkouts], prepared.Prompt, localCheckout);
+    }
+
+    async Task<JsonNode?> ListNextWorkAsync(JsonObject? parameters, CancellationToken ct) {
+        RequireInitialized();
+        return JsonSerializer.SerializeToNode(await NextWorkAsync(ct), IdeJsonContext.Default.NextWorkListResult);
+    }
+
+    async Task<NextWorkListResult> NextWorkAsync(CancellationToken ct) {
+        int? account;
+        lock (_lock) account = _account;
+        var read = await _nextWork.SnapshotAsync(ct);
+        // Next work is the viewer's own, so a read straddling an account switch answers for the previous account.
+        if (Switched(account)) return await NextWorkAsync(ct);
+        if (read is not { Kind: NextWorkReadKind.Ready, Value: { } snapshot })
+            return new(read.Kind switch {
+                NextWorkReadKind.Unavailable => "unavailable",
+                NextWorkReadKind.SignedOut   => NotSignedIn,
+                _                            => ResumeInPlace.Unknown,
+            }, null, false, false, []);
+
+        var repositories = snapshot.Repos ?? [];
+        return new(null, snapshot.AsOf, snapshot.Partial, snapshot.Incomplete, [
+            .. (snapshot.Candidates ?? []).Select(candidate => new NextWorkItem(
+                candidate.TargetKey, candidate.TargetKind, candidate.TargetId, candidate.TargetLabel,
+                candidate.TargetHref is { } href ? _nextWork.Resolve(href) : null,
+                candidate.RepoHash is { } hash && repositories.TryGetValue(hash, out var name) ? name : null, candidate.RepoHash,
+                candidate.Arm, candidate.Tier, candidate.Rank, candidate.Because,
+                candidate.Facets is { } facets
+                    ? new(facets.OthersWaiting, facets.TrackerPriority, facets.IsBug, facets.SightingCount, facets.StalenessDays)
+                    : null,
+                [.. (candidate.Evidence ?? []).Select(evidence => new NextWorkItemEvidence(
+                    evidence.Kind, evidence.Source, evidence.Summary, evidence.Excerpt, evidence.LooseEndId, evidence.SessionId))],
+                candidate.TrackerDependent, candidate.TrackerStateAsOf)),
+        ]);
     }
 
     bool Switched(int? account) {

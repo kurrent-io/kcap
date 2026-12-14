@@ -12,6 +12,7 @@
       "start/1",
       "resume/1",
       "next_work/1",
+      "next_work/2",
       "handoff/1"
     ],
     "scope": "mine"
