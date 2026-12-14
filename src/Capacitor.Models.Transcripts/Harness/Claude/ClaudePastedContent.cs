@@ -10,10 +10,18 @@ public static class ClaudePastedContent {
     const string Open = "<pasted_content id=\"";
 
     /// <summary>
-    /// The text with every paste block replaced by what was pasted. A one-line pair, mismatched ids or a missing close
+    /// The text with every paste block replaced by what was pasted, blocks inside a block included, so a message that
+    /// holds a block reads the same once Claude wraps it in another. A one-line pair, mismatched ids or a missing close
     /// is prose quoting the syntax and stays as typed. Text with no block comes back as the same instance.
     /// </summary>
     public static string Unwrap(string text) {
+        // A pass that finds a block drops its tags, so the text shrinks with each one until none is left.
+        for (var unwrapped = UnwrapOnce(text); !ReferenceEquals(unwrapped, text); unwrapped = UnwrapOnce(text)) text = unwrapped;
+
+        return text;
+    }
+
+    static string UnwrapOnce(string text) {
         var            cursor = 0;
         var            scan   = 0;
         StringBuilder? built  = null;

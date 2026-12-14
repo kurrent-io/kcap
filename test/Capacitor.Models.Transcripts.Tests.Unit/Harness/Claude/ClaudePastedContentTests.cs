@@ -13,6 +13,7 @@ public class ClaudePastedContentTests {
     [Arguments("<pasted_content id=\"a\">\nuser data\n</pasted_content id=\"b\">", "<pasted_content id=\"a\">\nuser data\n</pasted_content id=\"b\">")]
     [Arguments("why does <pasted_content id=\"a\">x</pasted_content id=\"a\"> stay?", "why does <pasted_content id=\"a\">x</pasted_content id=\"a\"> stay?")]
     [Arguments("<pasted_content id=\"a\">\nno close", "<pasted_content id=\"a\">\nno close")]
+    [Arguments("<pasted_content id=\"o\">\n<pasted_content id=\"i\">\nhello\n</pasted_content id=\"i\">\n</pasted_content id=\"o\">", "hello")]
     public async Task A_paste_block_reads_as_its_text_and_anything_else_stays_as_typed(string recorded, string reads) =>
         await Assert.That(ClaudePastedContent.Unwrap(recorded)).IsEqualTo(reads);
 
