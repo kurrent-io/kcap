@@ -44,7 +44,7 @@ static class StartAgentTool {
         "Start a SEPARATE hosted agent in a git repository, on this machine unless the user asked for another, give it a task, and return at once. " +
         "This is the tool for handing work to another agent that runs on its own: not your harness's built-in subagent or background-agent tool, which runs inside this session and is recorded as part of it, not a flow (start_flow, start_review_flow), and not the `kcap agent` CLI. " +
         "EXPLICIT INTENT: call only after the user asked for separate agents and approved the list of starts. Each call starts one agent, which runs a paid model in its own session and its own worktree. " +
-        "Call list_start_agent_options first: it says whether a daemon runs on this machine and which harnesses it can start. When none runs here, do not call this. When the user did not name a harness, ask which one before calling. " +
+        "Call list_start_agent_options first: it says whether a daemon runs on this machine and which harnesses it can start. When none runs here, do not call this unless the user asked for another machine. When the user did not name a harness, ask which one before calling. " +
         "ANOTHER MACHINE: the agent starts on a daemon on this machine. Pass remote_daemon only when the user explicitly asked to start it on another machine or a named daemon; never choose one yourself, not even when no daemon runs here. " +
         "This call does not block and nothing polls: `requested` means the launch command was sent, not that the agent registered. `pending` means loose-end ownership was reserved but dispatch is unknown or not_sent; do not launch again. Return the claim id and agent page for inspection. The user supervises the agent from the dashboard. Do not wait for it, and do not call this again to check on it. " +
         "The prompt is all the agent gets. It shares none of this conversation, so write a task that stands alone and name this session's id as its source. " +
@@ -98,7 +98,7 @@ static class StartAgentTool {
         return new(
             sessionId, cwd, RepoPathOf(cwd), prompt, title, workItem, vendor, machineId, callerAgentId,
             McpToolArguments.OptionalString(arguments, "model"),
-            McpToolArguments.OptionalString(arguments, "daemon"));
+            Daemon: McpToolArguments.OptionalString(arguments, "daemon"));
     }
 
     static string RepoPathOf(string cwd) {

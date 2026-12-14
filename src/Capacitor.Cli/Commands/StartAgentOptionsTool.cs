@@ -13,7 +13,7 @@ static class StartAgentOptionsTool {
     internal const string StartADaemon = "The user starts one with `kcap daemon start -d`, then calls this again.";
 
     internal const string NoMachineId =
-        "No daemon can start an agent here: no kcap daemon has ever run on this machine, so start_agent would be refused. " + StartADaemon;
+        "No daemon can start an agent here: no kcap daemon has ever run on this machine, so a start on this machine would be refused. " + StartADaemon;
 
     internal const string UnreadableAnswer =
         "Error: the daemon list (GET /api/daemons) could not be read. Nothing was started; retry the call.";
@@ -36,7 +36,7 @@ static class StartAgentOptionsTool {
     internal static McpTool Describe() => new(
         Name,
         "Before start_agent: list which of the user's daemons are connected on THIS machine, how many agent slots each has free, and which harnesses (vendors) each can start, plus the harness running this session. " +
-        "start_agent launches on a daemon on this machine, so call this first: when it says no daemon runs here, stop and tell the user how to start one instead of calling start_agent. " +
+        "start_agent launches on a daemon on this machine, so call this first: when it says no daemon runs here, stop and tell the user how to start one instead of calling start_agent, unless the user asked for another machine. " +
         "It also lists the user's daemons on other machines with their repositories; use one only when the user explicitly asked to start the agent on another machine. " +
         "When the user did not name a harness, ask them to pick one of the listed harnesses. " +
         "Read-only and side-effect-free: this does NOT start anything.",
@@ -69,7 +69,7 @@ static class StartAgentOptionsTool {
         else if (here.Count == 0 && hosted)
             text.Append(HostingDaemonUnlisted);
         else if (here.Count == 0)
-            text.Append("No daemon of yours is connected on this machine, so start_agent would be refused. ").Append(StartADaemon);
+            text.Append("No daemon of yours is connected on this machine, so a start on this machine would be refused. ").Append(StartADaemon);
         else {
             text.Append("daemons on this machine:\n");
 

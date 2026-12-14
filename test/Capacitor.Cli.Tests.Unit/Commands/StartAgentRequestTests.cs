@@ -204,6 +204,17 @@ public class StartAgentRequestTests {
         await Assert.That(request.Daemon).IsNull();
     }
 
+    [Test]
+    public async Task A_daemon_on_this_machine_is_sent_as_daemon_never_as_remote_daemon() {
+        var arguments = Args(Cwd());
+        arguments["daemon"] = "mac-studio";
+
+        var request = Build(arguments);
+
+        await Assert.That(request.Daemon).IsEqualTo("mac-studio");
+        await Assert.That(request.RemoteDaemon).IsNull();
+    }
+
     /// <summary>Another machine's path cannot be resolved here, and a server that ignores
     /// <c>remote_daemon</c> must not read the start as one on this machine.</summary>
     [Test]

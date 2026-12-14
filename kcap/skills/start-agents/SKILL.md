@@ -52,8 +52,9 @@ launches there. It answers with the harness running this session, and for each
 daemon here its free agent slots and the harnesses it can start. Daemons on the
 user's other machines follow, apart, with their repositories.
 
-- **No daemon runs on this machine**: stop. Tell the user, with the command it
-  gives (`kcap daemon start -d`), and start nothing.
+- **No daemon runs on this machine**: stop, unless the user asked for another
+  machine. Tell the user, with the command it gives (`kcap daemon start -d`),
+  and start nothing.
 - **A daemon is at capacity**: tell the user how many slots are in use; start
   no more than fit. A daemon with no limit is never at capacity.
 - **Several daemons run here**: ask the user which one, and pass it as
