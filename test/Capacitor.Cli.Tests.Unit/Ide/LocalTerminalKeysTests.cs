@@ -27,7 +27,7 @@ public class LocalTerminalKeysTests {
     }
 
     [Test]
-    public async Task A_terminal_another_client_holds_takes_no_key() {
+    public async Task A_read_only_attach_takes_no_key() {
         using var tmp = new TempDir("sock");
         await using var server = new ScriptedAttachServer(tmp.GetResolvedPath("s.sock"));
 
@@ -37,6 +37,7 @@ public class LocalTerminalKeysTests {
         await server.SendAttachedReadOnlyAsync(AgentId, "held by the desktop app", []);
 
         await Assert.That(await press.WithinDeadlineAsync("the press")).IsEqualTo("read_only");
+        await server.InboundDrained.WithinDeadlineAsync("the server to drain the attach");
         await Assert.That(server.SnapshotReceived().Any(f => f.Type == FrameType.Stdin)).IsFalse();
     }
 

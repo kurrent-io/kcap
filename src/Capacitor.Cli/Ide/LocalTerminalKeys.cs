@@ -2,13 +2,14 @@ using Capacitor.Cli.Core.LocalIpc;
 
 namespace Capacitor.Cli.Ide;
 
-/// <summary>Presses a key in a local agent's terminal: attaches to it, writes the key and lets go.</summary>
+/// <summary>Presses a key in a local agent's terminal: attaches to it, writes the key and lets go. The key reaches the
+/// terminal whoever else has it open, as one typed in the desktop app's terminal tab does.</summary>
 internal static class LocalTerminalKeys {
     /// <summary>A daemon that takes the connection but never answers the attach would otherwise hold the call open.</summary>
     static readonly TimeSpan AttachTimeout = TimeSpan.FromSeconds(10);
 
-    /// <summary>Null once the key is written, or why it was not: <c>read_only</c> where another client holds the
-    /// terminal, <c>not_running</c> where the agent exited, <c>failed</c> where the attach failed or the daemon refused
+    /// <summary>Null once the key is written, or why it was not: <c>read_only</c> where the daemon gives a read-only
+    /// attach, as it does for a protected agent, <c>not_running</c> where the agent exited, <c>failed</c> where the attach failed or the daemon refused
     /// it, <c>unconfirmed</c> where the write did not complete and part of it may have reached the daemon, or
     /// <c>daemon_unreachable</c> where the daemon took the connection and never answered or dropped it.</summary>
     public static async Task<string?> PressAsync(string socketPath, string agentId, byte[] key, TimeProvider time, CancellationToken ct) {

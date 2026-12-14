@@ -5206,12 +5206,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     /// <summary>True only for input that IS the command — exactly <c>/quit</c> or <c>/exit</c>
     /// after trimming — never for prose that merely mentions one.</summary>
-    internal static bool IsQuitCommand(string text) {
-        var trimmed = text.AsSpan().Trim();
-
-        return trimmed.Equals("/quit", StringComparison.OrdinalIgnoreCase)
-            || trimmed.Equals("/exit", StringComparison.OrdinalIgnoreCase);
-    }
+    internal static bool IsQuitCommand(string text) => InputWire.IsQuitCommand(text);
 
     /// <summary>The reasons this daemon drops a dispatched input, as the server records them. Stable
     /// tokens, not prose: the surface shows which one applied, and <c>unknown_agent</c> additionally

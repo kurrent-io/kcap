@@ -34,12 +34,13 @@ internal sealed record CompactAgentParams(string? AgentId);
 internal sealed record AgentControlResult(string Outcome, string? Title = null, Guid? DispatchId = null);
 
 /// <param name="Code">Why: <c>agent_not_found</c>, <c>not_listed</c> while a launch has no lane listing it yet,
-/// <c>not_running</c>, <c>running</c>, <c>protected</c>, <c>ending</c> for a local agent that finished and that
+/// <c>not_running</c>, <c>running</c>, <c>protected</c> (a quit command sent to a review or a flow participant
+/// included), <c>ending</c> for a local agent that finished and that
 /// the daemon drops itself, <c>not_dismissable</c>, <c>declined</c>, <c>denied</c>, <c>question_pending</c> where the
 /// agent waits on a question the viewer may not answer, <c>dropped</c> where the server took nothing because the agent
 /// takes no typed input, <c>prompt_open</c> where a compaction met a question, permission prompt or terminal dialog,
 /// <c>compaction_running</c>, <c>unsupported</c> for an agent or a daemon that does not take
-/// it, <c>read_only</c> where another client holds the agent's terminal, <c>too_large</c>, <c>queue_full</c>,
+/// it, <c>read_only</c> where the daemon attaches to the agent's terminal read-only, <c>too_large</c>, <c>queue_full</c>,
 /// <c>not_connected</c>, <c>daemon_unreachable</c>, <c>failed</c>, <c>unconfirmed</c> for a send, a cancel or a rename
 /// whose reply was lost, a key press whose write did not complete, or a rename that met a title service error, any of which may have applied, or a rename's refusal
 /// from the daemon or the server

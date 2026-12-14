@@ -44,6 +44,14 @@ public static class InputWire {
     /// server's compaction request takes.</summary>
     public const string CompactCapability = "compact/1";
 
+    /// <summary>The text a harness reads as its own quit command, which a daemon turns into a stop.</summary>
+    public static bool IsQuitCommand(string text) {
+        var trimmed = text.AsSpan().Trim();
+
+        return trimmed.Equals("/quit", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("/exit", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// One frame is one buffer, where PTY input streams under the PTY's own flow control.
     public const int MaxTextBytes = 256 * 1024;
 

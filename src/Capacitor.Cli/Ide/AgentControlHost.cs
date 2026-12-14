@@ -63,6 +63,8 @@ internal sealed class AgentControlHost {
 
         var (row, failedLaunch) = Target(request.AgentId);
         if (failedLaunch) throw Refused("not_running");
+        // A quit typed into a review or a flow participant ends it, which only a forced stop may.
+        if (IsProtected(row) && InputWire.IsQuitCommand(request.Text)) throw Refused("protected", "Stop it with force instead.");
 
         return Result(await SendTextAsync(row, request.Text, ct));
     }

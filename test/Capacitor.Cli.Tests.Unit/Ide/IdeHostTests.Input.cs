@@ -169,6 +169,20 @@ public partial class IdeHostTests {
         await Assert.That(host.Lane.UserInputs).IsEmpty();
     }
 
+    /// <summary>A review's terminal reads a quit as its own and ends, so the stop's force is the only way to end one.</summary>
+    [Test]
+    public async Task A_quit_sent_to_a_review_is_refused_as_protected() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate([Row("a1", App) with { Kind = "review" }, RemoteAgent("r1") with { LaunchKind = "Review" }]);
+        DaemonTakesInput(host);
+        await host.InitializeAsync();
+
+        await ControlRefusedAsync(await host.CallAsync("agents/send", Send("a1", " /exit ")), "protected");
+        await ControlRefusedAsync(await host.CallAsync("agents/send", Send("r1", "/QUIT")), "protected");
+        await Assert.That(host.Ops.SendTextCalls).IsEqualTo(0);
+        await Assert.That(host.Lane.UserInputs).IsEmpty();
+    }
+
     [Test]
     public async Task A_send_with_no_text_is_invalid_and_one_over_the_limit_is_too_large() {
         using var host = new Host();
