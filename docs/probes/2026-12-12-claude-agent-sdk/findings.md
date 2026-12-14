@@ -74,3 +74,23 @@ the path the recorder already watches. The first run's `session_id` matched its 
 - Windows, and the API-key path.
 - Whether an unanswered `can_use_tool` parks the turn indefinitely. This matters for the daemon's
   consent and policy flow.
+
+## 6. What the SDK leaves to the CLI
+
+The SDK spawns the CLI, so the harness is the CLI's, selected by options. `harness-check.mjs <cwd>
+<variant>` ran against a `CLAUDE.md` in the working directory that names a secret word:
+
+| Variant | Secret word | Tools | Skills | MCP servers | Plugins |
+|---|---|---|---|---|---|
+| `default` (no `systemPrompt`, `settingSources` omitted) | PLUM | 137 | 51 | plugin and claude.ai servers | kcap, builtin |
+| `preset` (`systemPrompt: {type:'preset', preset:'claude_code'}`) | PLUM | 137 | 51 | same | same |
+| `isolated` (`settingSources: []`) | none | 27 | 19 | none | builtin only |
+
+- With default options the CLI loads CLAUDE.md, user and project settings, plugins, MCP servers, skills
+  and hooks, the same set the PTY launch gets. The init frame also reports an auto-memory path under
+  `~/.claude/projects/<cwd>/memory/`.
+- `settingSources: []` removes all of that. An isolated runtime would have no CLAUDE.md, no kcap MCP
+  servers and no hooks.
+- The probe's `initialize` carried `systemPrompt: [""]` when none was given. The behavior matched the
+  explicit `claude_code` preset, but this run does not show the prompt text. Our runtime should set the
+  preset explicitly rather than rely on the default.
