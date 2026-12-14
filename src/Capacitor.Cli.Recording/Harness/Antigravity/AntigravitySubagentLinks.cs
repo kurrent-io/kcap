@@ -5,7 +5,8 @@ using Capacitor.Cli.Core;
 
 namespace Capacitor.Cli.Recording.Harness.Antigravity;
 
-/// <summary>Links Antigravity subagents to their parent as they are spawned.</summary>
+/// <summary>Links Antigravity subagents to their parent: from the parent's transcript as it spawns them, and from each
+/// child's own database.</summary>
 internal static class AntigravitySubagentLinks {
     /// <summary>
     /// Links subagents from the parent transcript's INVOKE_SUBAGENT steps (the
@@ -44,14 +45,41 @@ internal static class AntigravitySubagentLinks {
         ExtractAndPostSubagentLinks(drainedLines, posted,
             child => PostAntigravitySubagentLinkAsync(context, sessionId, child, ct), context.Log);
 
+    /// <summary>
+    /// Links this conversation under the one that started it, which the conversation's own database names from its
+    /// first turn. That covers what the parent transcript does not: a spawn written as a <c>GENERIC</c> step, and a
+    /// <c>run_workflow</c> worker the parent names only when the workflow ends. An unreadable database or a failed
+    /// post tries again on a later drain.
+    /// </summary>
+    public static Task LinkToStartingConversation(
+            SubagentScanContext context, WatchState state, string sessionId, string transcriptPath,
+            Func<string, AntigravityLineage?> readLineage, CancellationToken ct) =>
+        LinkToStartingConversation(state, sessionId, transcriptPath, readLineage,
+            (parent, child) => PostAntigravitySubagentLinkAsync(context, parent, child, ct));
+
+    internal static async Task LinkToStartingConversation(
+            WatchState state, string sessionId, string transcriptPath,
+            Func<string, AntigravityLineage?> readLineage, Func<string, string, Task<bool>> post) {
+        if (state.AntigravityParentSettled) return;
+
+        if (AntigravityPaths.ConversationDbFromTranscript(transcriptPath) is not { } dbPath) {
+            state.AntigravityParentSettled = true;
+            return;
+        }
+
+        if (readLineage(dbPath) is not { } lineage) return;
+
+        state.AntigravityParentSettled = lineage.ParentConversationId is not { } parent || await post(parent, sessionId);
+    }
+
     static async Task<bool> PostAntigravitySubagentLinkAsync(
-        SubagentScanContext context, string sessionId, string childId, CancellationToken ct
+        SubagentScanContext context, string parentSessionId, string childId, CancellationToken ct
     ) {
         try {
             using var client  = await context.Http.ForBackgroundAsync(ct);
             var       payload = new JsonObject {
                 ["hook_event_name"] = "subagent-link",
-                ["session_id"]      = sessionId,
+                ["session_id"]      = parentSessionId,
                 ["agent_id"]        = childId,
             };
             using var content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");

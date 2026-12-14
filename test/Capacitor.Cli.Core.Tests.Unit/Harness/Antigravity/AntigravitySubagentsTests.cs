@@ -81,6 +81,25 @@ public class AntigravitySubagentsTests {
         await Assert.That(guiMap.ContainsKey(child)).IsFalse();
     }
 
+    /// <summary>A spawn the parent's transcript does not record as INVOKE_SUBAGENT still links by the parent the
+    /// child's database names. A conversation naming itself is no edge, and neither is a parent with no transcript,
+    /// which would leave the child with no root to import under.</summary>
+    [Test]
+    public async Task BuildParentMapUnder_takes_the_parent_a_conversation_declares() {
+        using var tmp = new TempBrain();
+        const string parent = "b3890ea7-36d2-4bd3-b7cf-186efc4a971e";
+        const string worker = "23e2edc3-c77c-4e87-800c-1d087daf6379";
+        tmp.WriteTranscript(parent, """{"type":"GENERIC","content":"Created the following subagent:\n{}"}""");
+        const string orphan = "f08e0a51-754e-41ac-8bb0-9b6043c7a994";
+        tmp.WriteTranscript(worker, """{"type":"USER_INPUT","content":"hi"}""");
+        tmp.WriteTranscript(orphan, """{"type":"USER_INPUT","content":"hi"}""");
+
+        var map = AntigravitySubagents.BuildParentMapUnder(Path.Combine(tmp.Home, ".gemini", "antigravity", "brain"),
+            id => id switch { worker => parent, orphan => "dd383473-67c2-455c-b027-230cc4e72286", _ => id });
+
+        await Assert.That(map).IsEquivalentTo(new Dictionary<string, string> { [worker] = parent });
+    }
+
     [Test]
     public async Task BuildParentMap_direction_is_from_the_invoker_not_the_message_sender() {
         // Regression for the messages-scan inversion (7f8d9d93 → a1204f98): the ROOT invokes the

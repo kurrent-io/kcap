@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Sqlite.Harness.Antigravity;
 using static Capacitor.Tests.Helpers.ProtobufBytes;
 
@@ -43,9 +44,30 @@ public class AgyConversationDbTests {
         await Assert.That(AgyConversationDb.ToolResultText(Db, 3)).IsEqualTo("held");
     }
 
+    /// <summary>The database is named for its conversation, which is how a parent naming the conversation itself
+    /// reads as none.</summary>
+    [Test]
+    public async Task Lineage_reads_the_parent_the_trajectory_metadata_names() {
+        const string parent = "b3890ea7-36d2-4bd3-b7cf-186efc4a971e";
+        var root = Tmp.PathTo($"{parent}.db");
+        AgyConversationDbFile.BuildWithTrajectoryMetadata(Db, AgyTrajectoryMetadata("8fd8071d-fe3d-46b6-aeb2-e5ccf8b7eb48", parent));
+        AgyConversationDbFile.BuildWithTrajectoryMetadata(root, AgyTrajectoryMetadata(parent, parent));
+
+        await Assert.That(AgyConversationDb.Lineage(Db)?.ParentConversationId).IsEqualTo(parent);
+        await Assert.That(AgyConversationDb.Lineage(root)).IsEqualTo(new AntigravityLineage(null));
+    }
+
+    [Test]
+    public async Task Lineage_reads_null_until_the_metadata_row_is_written() {
+        AgyConversationDbFile.Build(Db, [AgyGeneration("gemini-4-carbon")]);
+
+        await Assert.That(AgyConversationDb.Lineage(Db)).IsNull();
+    }
+
     [Test]
     public async Task A_missing_or_unrecognised_database_reads_null() {
         await Assert.That(AgyConversationDb.LatestModel(Db)).IsNull();
+        await Assert.That(AgyConversationDb.Lineage(Db)).IsNull();
 
         File.WriteAllText(Db, "not a database");
 

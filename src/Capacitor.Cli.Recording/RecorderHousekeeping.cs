@@ -78,6 +78,8 @@ public sealed class RecorderHousekeeping(
 
     DateTimeOffset _nextWorkspaceDrain = DateTimeOffset.MinValue;
 
+    DateTimeOffset _nextAntigravityLineageRead = DateTimeOffset.MinValue;
+
     // The end a Muse or Codex SessionEnd hook handed over, posted after the final drain in place of the
     // parent-exit synthesis.
     HandedSessionEndRequest? _handedEnd;
@@ -237,7 +239,8 @@ public sealed class RecorderHousekeeping(
         // Gemini scans its native nested chat files; OpenCode scans the nested dir the kcap plugin writes
         // child {info,parts} into; Codex scans the shared sessions tree for collab rollouts whose
         // session_meta names this session as parent_thread_id; Antigravity links subagents from the
-        // INVOKE_SUBAGENT steps drained this tick, nesting only, since subagents are captured standalone.
+        // INVOKE_SUBAGENT steps drained this tick, nesting only, since subagents are captured standalone; each
+        // Antigravity conversation also links itself under the parent its own database names.
         if (agentId is null && vendor == "gemini") {
             await GeminiSubagentScan.ScanGeminiSubagents(_scans, sessionId, transcriptPath, _seenSubagents, _spawnedChildWatcherKeys, ct);
         } else if (agentId is null && vendor == "opencode") {
@@ -247,6 +250,10 @@ public sealed class RecorderHousekeeping(
                 _codexRolloutMtimes, _spawnedChildWatcherKeys, ct);
         } else if (agentId is null && vendor == "antigravity") {
             await AntigravitySubagentLinks.ScanAntigravitySubagentLinks(_scans, sessionId, drained, state.PostedSubagentLinks, ct);
+            if (!state.AntigravityParentSettled && time.GetUtcNow() >= _nextAntigravityLineageRead) {
+                _nextAntigravityLineageRead = time.GetUtcNow() + AntigravityLineageRetryGap;
+                await AntigravitySubagentLinks.LinkToStartingConversation(_scans, state, sessionId, transcriptPath, host.ReadAntigravityLineage, ct);
+            }
         } else if (agentId is null && vendor == "mistral-vibe") {
             await MistralVibeSubagentScan.ScanMistralVibeSubagents(_scans, sessionId, transcriptPath, _vibeSubagents, _seenSubagents, _spawnedChildWatcherKeys, ct);
         } else if (agentId is null && vendor == "grok") {
@@ -295,10 +302,11 @@ public sealed class RecorderHousekeeping(
     public async Task AfterFinalDrainAsync(WatchState state, IReadOnlyList<string> drained, long shutdownStarted, CancellationToken ct) {
         var (sessionId, agentId, _, vendor, _) = source;
 
-        // The parent may have emitted an INVOKE_SUBAGENT step after the loop's last tick, and this is the
-        // last chance to link it.
+        // The parent may have emitted an INVOKE_SUBAGENT step after the loop's last tick, and a child's link to its
+        // parent may still be owed; this is the last chance for both.
         if (agentId is null && vendor == "antigravity") {
             await AntigravitySubagentLinks.ScanAntigravitySubagentLinks(_scans, sessionId, drained, state.PostedSubagentLinks, ct);
+            await AntigravitySubagentLinks.LinkToStartingConversation(_scans, state, sessionId, source.TranscriptPath, host.ReadAntigravityLineage, ct);
         }
 
         // A store the transcript does not carry can change after the loop's last read; this is its last chance.
@@ -544,6 +552,10 @@ public sealed class RecorderHousekeeping(
 
     // A value the server has not settled is re-sent no sooner than this, however often the transcript drains.
     internal static readonly TimeSpan HarnessTitleRetryGap = TimeSpan.FromSeconds(30);
+
+    // An Antigravity conversation's database, or its link to its parent, is read again no sooner than this while
+    // the link is unsettled, so a database that never names one costs a read per gap, not per poll.
+    internal static readonly TimeSpan AntigravityLineageRetryGap = TimeSpan.FromSeconds(10);
 
     /// <summary>
     /// Reads the store and sends what the tracker says is owed. Only a post the server took through

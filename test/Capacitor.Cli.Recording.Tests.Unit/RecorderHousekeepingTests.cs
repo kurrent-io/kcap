@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
+using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Harness.Titles;
 using Capacitor.Cli.Core.Http;
@@ -301,5 +302,61 @@ public class RecorderHousekeepingTests {
 
         await Assert.That(_host.WorkspaceDrains).IsEqualTo(2);
         await Assert.That(childHost.WorkspaceDrains).IsEqualTo(0);
+    }
+
+    string AntigravityTranscript(string conversationId) =>
+        Tmp.PathTo(Path.Combine("antigravity", "brain", conversationId, ".system_generated", "logs", "transcript_full.jsonl"));
+
+    RecorderHousekeeping AntigravityHousekeeping(string conversationId, string serverUrl, TimeProvider? time = null) => new(
+        new RecordingSource(Guid.Parse(conversationId).ToString("N"), null, AntigravityTranscript(conversationId), "antigravity", null),
+        skipTitle: true, parentPid: null, _host, Config.Root, Resolutions.At(serverUrl, Config.Root), TestHarnesses.Under(Home),
+        new FixedCapacitorHttpClient(), new GitProviderRouter(), time ?? TimeProvider.System, new AccountStore(Config.PathTo("accounts")),
+        Home, _ => { }, () => { });
+
+    /// <summary>A <c>run_workflow</c> worker, or a subagent spawned by a <c>GENERIC</c> step, is named by no parent
+    /// transcript line the parent's recorder links from; the child's own database names the parent instead.</summary>
+    [Test]
+    public async Task An_antigravity_conversation_links_itself_once_under_the_parent_its_database_names() {
+        using var server = Answering("/hooks/antigravity/subagent-link", 200);
+        _host.AntigravityLineage = db => new AntigravityLineage(Path.GetFileNameWithoutExtension(db) == Child ? Session : null);
+        var (child, childState) = (AntigravityHousekeeping(Child, server.Url!), new WatchState());
+        var (top, topState)     = (AntigravityHousekeeping(Session, server.Url!), new WatchState());
+
+        for (var i = 0; i < 2; i++) {
+            await child.AfterDrainAsync(childState, AntigravityTranscript(Child), ["{}"], CancellationToken.None);
+            await top.AfterDrainAsync(topState, AntigravityTranscript(Session), ["{}"], CancellationToken.None);
+        }
+
+        var links = server.LogEntries.Select(e => JsonNode.Parse(e.RequestMessage.Body!)!).ToList();
+        await Assert.That(links.Count).IsEqualTo(1);
+        await Assert.That(links[0]["session_id"]!.GetValue<string>()).IsEqualTo(Session);
+        await Assert.That(links[0]["agent_id"]!.GetValue<string>()).IsEqualTo(ChildAgent);
+    }
+
+    /// <summary>A child's database can name its parent only after the child's last transcript line drained, so the
+    /// link is retried on ticks that read nothing, once a gap, and on the final drain.</summary>
+    [Test]
+    public async Task A_link_the_database_could_not_give_yet_is_retried_without_new_lines() {
+        using var server = Answering("/hooks/antigravity/subagent-link", 200);
+        var time     = new FakeTimeProvider();
+        AntigravityLineage? lineage = null;
+        _host.AntigravityLineage = _ => lineage;
+        var retried  = AntigravityHousekeeping(Child, server.Url!, time);
+        var atTheEnd = AntigravityHousekeeping(Child, server.Url!, time);
+        var (retriedState, endState) = (new WatchState(), new WatchState());
+
+        await retried.AfterDrainAsync(retriedState, AntigravityTranscript(Child), ["{}"], CancellationToken.None);
+        await atTheEnd.AfterDrainAsync(endState, AntigravityTranscript(Child), ["{}"], CancellationToken.None);
+        lineage = new AntigravityLineage(Session);
+
+        await retried.AfterDrainAsync(retriedState, AntigravityTranscript(Child), [], CancellationToken.None);
+        await Assert.That(server.LogEntries.Count).IsEqualTo(0);
+
+        time.Advance(RecorderHousekeeping.AntigravityLineageRetryGap);
+        await retried.AfterDrainAsync(retriedState, AntigravityTranscript(Child), [], CancellationToken.None);
+        await atTheEnd.AfterFinalDrainAsync(endState, [], time.GetTimestamp(), CancellationToken.None);
+
+        await Assert.That(server.LogEntries.Count).IsEqualTo(2);
+        await Assert.That(retriedState.AntigravityParentSettled && endState.AntigravityParentSettled).IsTrue();
     }
 }
