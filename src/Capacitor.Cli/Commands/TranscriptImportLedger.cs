@@ -65,8 +65,9 @@ internal sealed class TranscriptImportLedger {
 
     static string Stream(string sessionId, string? agentId) => agentId is null ? sessionId : $"{sessionId}/{agentId}";
 
-    public async Task<TranscriptImportMark?> MatchFileAsync(string server, string sessionId, int watermark, string path, CancellationToken ct) {
-        var mark = MatchingMark(server, sessionId, watermark);
+    public async Task<TranscriptImportMark?> MatchFileAsync(
+            string server, string sessionId, int watermark, string path, CancellationToken ct, string? agentId = null) {
+        var mark = MatchingMark(server, Stream(sessionId, agentId), watermark);
         if (mark?.PrefixSha256 is not { } expected) return null;
         try {
             var actual = await TranscriptImportFingerprint.ReadPrefixAsync(path, mark.Lines, ct);

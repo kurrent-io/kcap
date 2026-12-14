@@ -830,11 +830,15 @@ internal sealed class CursorImportSource : IImportSource {
         var startLine = 0;
         try {
             if (await FetchServerLastLineWithCappedRetryAsync(
-                    probeCt => Client(ctx.HttpClient, ctx.BaseUrl).FetchServerLastLineAsync(parentSessionId, probeCt, string.IsNullOrEmpty(agentId) ? null : agentId), ct
-                ) is { } last)
+                    probeCt => Client(ctx.HttpClient, ctx.BaseUrl).FetchServerWatermarkAsync(parentSessionId, probeCt, agentId), ct
+                ) is { } watermark) {
                 // The watermark counts only lines that produced an event, so a tail the server ignores reads as unsent
-                // until the ledger says an earlier import sent it.
-                startLine = ctx.TranscriptLedger?.ResumeFrom(ctx.BaseUrl, parentSessionId, last, agentId) ?? last + 1;
+                // until a mark over this same file prefix says an earlier import sent it.
+                var mark = ctx.TranscriptLedger is { } marks
+                    ? await marks.MatchFileAsync(ctx.BaseUrl, parentSessionId, watermark, child.TranscriptPath, ct, agentId)
+                    : null;
+                startLine = mark?.Lines ?? watermark + 1;
+            }
         } catch (OperationCanceledException) {
             throw;
         } catch {
@@ -842,6 +846,7 @@ internal sealed class CursorImportSource : IImportSource {
         }
 
         var completeLines = new StrongBox<int>();
+        using var fingerprint = new TranscriptImportFingerprint();
         int childSent;
         try {
             // failOnError: fail-closed like the parent lifecycle — a rejected/failed child
@@ -863,7 +868,8 @@ internal sealed class CursorImportSource : IImportSource {
                 progress:      ctx.Progress,
                 failOnError:   true,
                 abortDelivery: () => _markers.IsQuarantined(quarantineIdentity),
-                completeLines: completeLines);
+                completeLines: completeLines,
+                fingerprint:   fingerprint);
         } catch (SessionImporter.TranscriptDeliveryAbortedException) {
             // a quarantine trip during THIS child's own
             // transcript delivery must propagate to the caller's close-and-fail path, not collapse
@@ -881,7 +887,7 @@ internal sealed class CursorImportSource : IImportSource {
             SubagentHookPayloads.Stop(parentSessionId, agentId, subagentType, child.TranscriptPath, strict: true), ct);
 
         if (stopOk && childSent > 0 && completeLines.Value > 0 && ctx.TranscriptLedger is { } ledger)
-            await ledger.RecordAsync(ctx.HttpClient, ctx.BaseUrl, parentSessionId, completeLines.Value, ct, agentId: agentId, finished: true);
+            await ledger.RecordAsync(ctx.HttpClient, ctx.BaseUrl, parentSessionId, completeLines.Value, ct, fingerprint.Sha256, agentId, finished: true);
 
         // Whether the probe succeeded (known watermark) or failed (fail-open full resend), any
         // lines actually POSTED count as SentContent: a probe failure is indeterminate, never a

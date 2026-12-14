@@ -2324,26 +2324,67 @@ public class CursorImportSourceTests {
         await Assert.That(posted.Where(p => p.Path == "/hooks/subagent-start").Select(p => p.Body["agent_id"]!.GetValue<string>()).Distinct().Count()).IsEqualTo(2);
     }
 
+    const string EndsInIgnoredLine = TwoLineTranscript + "{\"type\":\"turn_ended\"}\n";
+
+    static HttpResponseMessage StoredThroughLineOne(HttpRequestMessage _) =>
+        new(HttpStatusCode.OK) { Content = new StringContent("""{"last_line_number":1}""") };
+
     /// <summary>A child whose last line the server keeps no event for still reads as unfinished by its watermark. Once
     /// an import has sent that line, the next one sends nothing and the already-stored parent reports no child content.
     /// The first import must resend the tail, or the second proves nothing.</summary>
     [Test]
     public async Task reimport_does_not_resend_a_subagents_dir_childs_tail_the_server_keeps_no_event_for() {
-        using var fx = new ProjectsDirFixture();
-        const string endsInIgnoredLine = TwoLineTranscript + "{\"type\":\"turn_ended\"}\n";
-        static HttpResponseMessage StoredThroughLineOne(HttpRequestMessage _) =>
-            new(HttpStatusCode.OK) { Content = new StringContent("""{"last_line_number":1}""") };
-        using var probe       = new StubHandler(getResponse: StoredThroughLineOne);
-        using var probeClient = new HttpClient(probe);
-        var (parent, _, src)  = await ClassifySubagentsDirAsync(fx, probeClient, endsInIgnoredLine);
+        var (first, second) = await ImportSubagentsDirTwiceAsync(EndsInIgnoredLine, StoredThroughLineOne);
 
-        async Task<(ImportSessionResult Outcome, int ChildPosts)> ImportAsync() {
+        await Assert.That(first.ChildPosts).IsEqualTo(2);
+        await Assert.That(second.Outcome.Outcome).IsNotEqualTo(ImportOutcome.Failed);
+        await Assert.That(second.ChildPosts).IsEqualTo(0);
+        await Assert.That(second.Outcome.SentChildContent).IsFalse();
+    }
+
+    /// <summary>A server that holds a child's stream without a line answers 204; the mark taken there still stops the
+    /// next import resending the child.</summary>
+    [Test]
+    public async Task reimport_does_not_resend_a_subagents_dir_child_the_server_holds_no_line_of() {
+        static HttpResponseMessage HoldsNoChildLine(HttpRequestMessage req) =>
+            req.RequestUri!.Query.Contains("agentId") ? new HttpResponseMessage(HttpStatusCode.NoContent) : StoredThroughLineOne(req);
+
+        var (first, second) = await ImportSubagentsDirTwiceAsync(EndsInIgnoredLine, HoldsNoChildLine);
+
+        await Assert.That(first.ChildPosts).IsEqualTo(2);
+        await Assert.That(second.ChildPosts).IsEqualTo(0);
+    }
+
+    /// <summary>A child whose tail was rewritten after its mark, at the same watermark, sends the lines past that
+    /// watermark again: the mark covers the lines it was taken over, not whatever the file holds now. Child B is left
+    /// alone, so its mark still holds.</summary>
+    [Test]
+    public async Task reimport_resends_a_subagents_dir_child_rewritten_since_its_mark() {
+        var (_, second) = await ImportSubagentsDirTwiceAsync(EndsInIgnoredLine, StoredThroughLineOne, beforeSecond: fx => {
+            fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildA, TwoLineTranscript + "{\"type\":\"turn_ended\",\"reason\":\"rewritten\"}\n");
+        });
+
+        await Assert.That(second.ChildLines).IsEqualTo(1);
+    }
+
+    async Task<((ImportSessionResult Outcome, int ChildPosts, int ChildLines) First, (ImportSessionResult Outcome, int ChildPosts, int ChildLines) Second)>
+        ImportSubagentsDirTwiceAsync(string childTranscript, Func<HttpRequestMessage, HttpResponseMessage> probe, Action<ProjectsDirFixture>? beforeSecond = null) {
+        using var fx          = new ProjectsDirFixture();
+        using var probeStub   = new StubHandler(getResponse: probe);
+        using var probeClient = new HttpClient(probeStub);
+        var (parent, _, src)  = await ClassifySubagentsDirAsync(fx, probeClient, childTranscript);
+
+        async Task<(ImportSessionResult, int, int)> ImportAsync() {
             var ledger = TranscriptImportLedger.Load(Config.Root);
             var posts  = 0;
+            var lines  = 0;
             using var handler = new StubHandler(
-                getResponse: StoredThroughLineOne,
+                getResponse: probe,
                 postCapture: (req, body) => {
-                    if (req.RequestUri!.AbsolutePath == "/hooks/transcript" && JsonNode.Parse(body)!["agent_id"] is not null) Interlocked.Increment(ref posts);
+                    if (req.RequestUri!.AbsolutePath == "/hooks/transcript" && JsonNode.Parse(body)! is { } batch && batch["agent_id"] is not null) {
+                        Interlocked.Increment(ref posts);
+                        Interlocked.Add(ref lines, batch["lines"]!.AsArray().Count);
+                    }
                     return new HttpResponseMessage(HttpStatusCode.OK);
                 });
             using var client = new HttpClient(handler);
@@ -2351,16 +2392,12 @@ public class CursorImportSourceTests {
                 parent, new ImportContext(client, "http://localhost", ForcePrivate: false) { TranscriptLedger = ledger }, CancellationToken.None);
             await ledger.ConfirmAsync(client, TimeProvider.System, CancellationToken.None);
             ledger.Save();
-            return (outcome, posts);
+            return (outcome, posts, lines);
         }
 
         var first = await ImportAsync();
-        await Assert.That(first.ChildPosts).IsEqualTo(2);
-
-        var second = await ImportAsync();
-        await Assert.That(second.Outcome.Outcome).IsNotEqualTo(ImportOutcome.Failed);
-        await Assert.That(second.ChildPosts).IsEqualTo(0);
-        await Assert.That(second.Outcome.SentChildContent).IsFalse();
+        beforeSecond?.Invoke(fx);
+        return (first, await ImportAsync());
     }
 
     static DiscoveryFilters Filters(string? filterCwd = null, string? filterSession = null, DateOnly? since = null, int minLines = 0) =>
