@@ -339,11 +339,12 @@ public sealed class CursorHookCommand(
 
             // A subagent fires no sessionStart, and some of its hooks carry no transcript path. A scan that overruns
             // its share of the budget leaves the path empty rather than costing the hook its delivery.
-            if (string.IsNullOrEmpty(transcriptPath) && sessionId is not null && eventName != "sessionStart") {
+            if (string.IsNullOrEmpty(transcriptPath) && sessionId is not null && eventName != "sessionStart" && !BudgetExpired()) {
                 var projects = harnesses.Of<CursorHarness>().Paths.ProjectsDir;
                 var find     = Task.Run(() => CursorSubagentTranscript.Find(projects, sessionId));
+                var wait     = budget.Remaining < SubagentLookupBudget ? budget.Remaining : SubagentLookupBudget;
 
-                await ((Task)find).WaitAsync(SubagentLookupBudget, clock.Time).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                await ((Task)find).WaitAsync(wait, clock.Time).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
                 if (find.IsCompletedSuccessfully && find.Result is { } subagentTranscript) {
                     transcriptPath          = subagentTranscript;

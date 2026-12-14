@@ -31,13 +31,22 @@ public static class CursorSubagentTranscript {
         var file = child.ToString("D") + ".jsonl";
         try {
             foreach (var project in Directory.EnumerateDirectories(projectsDir)) {
-                var transcripts = Path.Combine(project, "agent-transcripts");
-                if (!Directory.Exists(transcripts)) continue;
+                if (FindIn(Path.Combine(project, "agent-transcripts"), file, sessionId) is { } found) return found;
+            }
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            return null;
+        }
 
-                foreach (var parentDir in Directory.EnumerateDirectories(transcripts)) {
-                    var candidate = Path.Combine(parentDir, "subagents", file);
-                    if (File.Exists(candidate) && ParentOf(candidate, sessionId) is not null) return candidate;
-                }
+        return null;
+    }
+
+    static string? FindIn(string transcripts, string file, string sessionId) {
+        try {
+            if (!Directory.Exists(transcripts)) return null;
+
+            foreach (var parentDir in Directory.EnumerateDirectories(transcripts)) {
+                var candidate = Path.Combine(parentDir, "subagents", file);
+                if (File.Exists(candidate) && ParentOf(candidate, sessionId) is not null) return candidate;
             }
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             return null;
