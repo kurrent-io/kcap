@@ -283,6 +283,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     /// leave the panel reading forever. A read already in flight gets one follow-up instead.
     public void Reconnected() {
         if (_disposed) return;
+        _source.ForgetDiscoveryFailure();
         _refreshDiscovery = true;
         if (!_stopped) {
             _listRetryAt = null;

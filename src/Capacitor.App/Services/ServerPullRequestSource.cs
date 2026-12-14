@@ -20,6 +20,7 @@ public sealed class ServerPullRequestSource : IPullRequestSource, IAsyncDisposab
         read => read.Kind == PullRequestCapabilityKind.SignedOut, new PullRequestCapability(PullRequestCapabilityKind.SignedOut),
         new PullRequestCapability(PullRequestCapabilityKind.Unavailable, Reason: "disposed"), ct);
     public void ResetSession(string sessionId) { lock (_lock) { _generation++; _missing.Remove(sessionId); } }
+    public void ForgetDiscoveryFailure() => _reads.UpdateChannel(channel => channel.ForgetDiscoveryFailure());
     public void InvalidateAuthentication() { lock (_lock) { _generation++; _missing.Clear(); } _reads.Invalidate(); }
     public async Task<PullRequestRead<PullRequestLinkListDto>> ListAsync(string sessionId, CancellationToken ct) {
         long generation;
