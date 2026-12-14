@@ -79,6 +79,33 @@ public partial class IdeHostTests {
         await Assert.That(host.Ops.StopPayloads).IsEquivalentTo([("a1", true)]);
     }
 
+    /// <summary>The server lists every remote agent as kind <c>agent</c> and says what it was launched as in its launch kind.</summary>
+    [Test]
+    [Arguments("Review")]
+    [Arguments("ReviewFlow")]
+    public async Task Stopping_a_remote_review_needs_force(string launchKind) {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(RemoteAgent("r1") with { LaunchKind = launchKind });
+        await host.InitializeAsync();
+
+        await ControlRefusedAsync(await host.CallAsync("agents/stop", new JsonObject { ["agent_id"] = "r1" }), "protected");
+        await Assert.That(host.Lane.Stops).IsEmpty();
+
+        var forced = await host.CallAsync("agents/stop", new JsonObject { ["agent_id"] = "r1", ["force"] = true });
+
+        await Assert.That(Outcome(forced)).IsEqualTo("requested");
+        await Assert.That(host.Lane.Stops).IsEquivalentTo(["r1"]);
+    }
+
+    [Test]
+    public async Task Stopping_a_remote_agent_launched_as_default_needs_no_force() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(RemoteAgent("r1") with { LaunchKind = "Default" });
+        await host.InitializeAsync();
+
+        await Assert.That(Outcome(await host.CallAsync("agents/stop", new JsonObject { ["agent_id"] = "r1" }))).IsEqualTo("requested");
+    }
+
     [Test]
     public async Task Stopping_an_attached_session_needs_no_force() {
         using var host = new Host();

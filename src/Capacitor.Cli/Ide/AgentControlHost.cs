@@ -37,7 +37,7 @@ internal sealed class AgentControlHost {
         var (row, failedLaunch) = Target(request.AgentId);
         if (failedLaunch || !IsRunning(row.Status)) throw Refused("not_running");
         // A review or a flow participant ends work someone else is waiting on, so the client says it means it.
-        if (IsProtected(row.Kind) && request.Force != true) throw Refused("protected");
+        if (IsProtected(row) && request.Force != true) throw Refused("protected");
 
         return row.Origin switch {
             AgentOrigin.Local  => Done(await StopLocallyAsync(row.Id, request.Force == true, ct)),
@@ -57,7 +57,7 @@ internal sealed class AgentControlHost {
         // stop runs as on a live agent, and the daemon drops it itself.
         if (row.Status != "Interrupted") throw Refused("ending");
         // Discarding a review or a flow participant left interrupted gives up the run it could resume.
-        if (IsProtected(row.Kind) && request.Force != true) throw Refused("protected");
+        if (IsProtected(row) && request.Force != true) throw Refused("protected");
 
         // The daemon discards an agent it no longer runs through its stop.
         await StopLocallyAsync(row.Id, request.Force == true, ct);
@@ -126,7 +126,9 @@ internal sealed class AgentControlHost {
 
     /// <summary>Any kind but a plain agent is protected, one this build does not know included. Stopping an attached
     /// session only lets go of the terminal, so it is not.</summary>
-    static bool IsProtected(string kind) => kind is not ("agent" or AgentKinds.Attached);
+    /// <summary>A remote row is always kind <c>agent</c>, and says what it was launched as in its launch kind.</summary>
+    static bool IsProtected(AgentRow row) =>
+        row.Kind is not ("agent" or AgentKinds.Attached) || row.LaunchKind is not (null or "Default");
 
     static JsonNode Done(string outcome) =>
         JsonSerializer.SerializeToNode(new AgentControlResult(outcome), IdeJsonContext.Default.AgentControlResult)!;
