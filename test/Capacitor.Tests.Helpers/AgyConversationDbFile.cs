@@ -26,10 +26,25 @@ public static class AgyConversationDbFile {
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS `steps` (`idx` integer,`step_type` integer NOT NULL DEFAULT 0,`status` integer NOT NULL DEFAULT 0,`step_payload` blob,PRIMARY KEY (`idx`));
             CREATE TABLE IF NOT EXISTS `gen_metadata` (`idx` integer,`data` blob,`size` integer NOT NULL DEFAULT 0,PRIMARY KEY (`idx`));
+            CREATE TABLE IF NOT EXISTS `trajectory_metadata_blob` (`id` text DEFAULT "main",`data` blob,PRIMARY KEY (`id`));
             """;
         create.ExecuteNonQuery();
 
         return conn;
+    }
+
+    /// <summary>Writes the database with only its trajectory metadata row, as <see cref="Build"/> leaves it.</summary>
+    public static string BuildWithTrajectoryMetadata(string path, byte[] trajectoryMetadata) {
+        using (var conn = Open(path)) {
+            using var insert = conn.CreateCommand();
+            insert.CommandText = "INSERT OR REPLACE INTO trajectory_metadata_blob(id, data) VALUES ('main', $data)";
+            insert.Parameters.AddWithValue("$data", trajectoryMetadata);
+            insert.ExecuteNonQuery();
+        }
+
+        File.Delete($"{path}-wal");
+        File.Delete($"{path}-shm");
+        return path;
     }
 
     /// <summary>Appends generations after the ones already there, and writes the given steps.</summary>

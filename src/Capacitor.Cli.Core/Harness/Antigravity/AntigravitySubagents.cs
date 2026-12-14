@@ -4,13 +4,13 @@ namespace Capacitor.Cli.Core.Harness.Antigravity;
 
 /// <summary>
 /// Resolves Antigravity's subagent → parent conversation linkage for historical import. A
-/// subagent is a SEPARATE conversation; the linkage is derived from the
-/// parent transcript's <c>INVOKE_SUBAGENT</c> steps (the spawn-time signal — same source the
-/// live watcher now uses, see <see cref="ChildConversationIdsFromLine"/>), which is available
-/// even for a child that never reports back. The child-reports-back messages under
+/// subagent is a SEPARATE conversation, linked by its parent transcript's <c>INVOKE_SUBAGENT</c>
+/// steps (see <see cref="ChildConversationIdsFromLine"/>) and by the parent its own database names
+/// (<see cref="AntigravityLineage"/>), which also covers spawns written as <c>GENERIC</c> steps and
+/// <c>run_workflow</c> workers. The child-reports-back messages under
 /// <c>brain/&lt;parent&gt;/.system_generated/messages/*.json</c> are not used: they miss
 /// errored/never-reporting children and invert the sender/recipient direction in some captures.
-/// Roots are conversations that never appear as an invoked child.
+/// Roots are conversations no signal names a parent for.
 /// </summary>
 public static class AntigravitySubagents {
     /// <summary>
@@ -22,23 +22,29 @@ public static class AntigravitySubagents {
     /// </summary>
     public static IReadOnlyDictionary<string, string> BuildParentMap(
             AntigravityPaths paths, CancellationToken ct = default)
-        => BuildParentMapUnder(Path.Combine(paths.Root, "brain"), ct);
+        => BuildParentMapUnder(Path.Combine(paths.Root, "brain"), ct: ct);
 
     /// <summary>
     /// <see cref="BuildParentMap(AntigravityPaths,CancellationToken)"/> over an EXPLICIT brain root.
     /// Import scans each product root's brain separately: a subagent chain never crosses roots
     /// (child <c>messages/</c> linkage lives beside the parent under one root, and conversation ids
     /// are unique UUIDs), so per-root maps are complete and need no union.
+    /// <paramref name="declaredParent"/> answers the parent a conversation's own database names; it
+    /// fills in a child no invoke step names.
     /// </summary>
     public static IReadOnlyDictionary<string, string> BuildParentMapUnder(
-            string brainRoot, CancellationToken ct = default) {
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            string brainRoot, Func<string, string?>? declaredParent = null, CancellationToken ct = default) {
+        var map      = new Dictionary<string, string>(StringComparer.Ordinal);
+        var declared = new Dictionary<string, string>(StringComparer.Ordinal);
 
         if (!Directory.Exists(brainRoot)) return map;
 
         foreach (var brainDir in Directory.EnumerateDirectories(brainRoot)) {
             ct.ThrowIfCancellationRequested();
             var parent = Path.GetFileName(brainDir);
+            if (declaredParent?.Invoke(parent) is { } named && !string.Equals(named, parent, StringComparison.Ordinal))
+                declared[parent] = named;
+
             var transcript = Path.Combine(brainDir, ".system_generated", "logs", "transcript_full.jsonl");
             if (!File.Exists(transcript)) continue;
 
@@ -53,6 +59,8 @@ public static class AntigravitySubagents {
                 }
             }
         }
+
+        foreach (var (child, parent) in declared) map.TryAdd(child, parent);
 
         return map;
     }

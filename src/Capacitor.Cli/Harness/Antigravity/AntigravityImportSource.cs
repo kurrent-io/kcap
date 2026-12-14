@@ -107,7 +107,8 @@ internal sealed class AntigravityImportSource : IImportSource {
         // sessions; ALL transitive descendants (children, grandchildren, …) import as their
         // root's subagents. Cycle-/non-tree-safe (BuildRootDescendants) so a deep chain isn't
         // lost and a cycle imports standalone rather than vanishing. Linkage is complete on disk.
-        var parentMap = AntigravitySubagents.BuildParentMapUnder(brainRoot, ct);
+        var parentMap = AntigravitySubagents.BuildParentMapUnder(brainRoot,
+            convId => AgyConversationDb.Lineage(AntigravityPaths.ConversationDbUnder(productRoot, convId))?.ParentConversationId, ct);
         List<string> convIds;
         try {
             convIds = Directory.EnumerateDirectories(brainRoot).Select(Path.GetFileName).OfType<string>().ToList();

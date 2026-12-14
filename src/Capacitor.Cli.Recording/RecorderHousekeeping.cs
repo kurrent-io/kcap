@@ -237,7 +237,8 @@ public sealed class RecorderHousekeeping(
         // Gemini scans its native nested chat files; OpenCode scans the nested dir the kcap plugin writes
         // child {info,parts} into; Codex scans the shared sessions tree for collab rollouts whose
         // session_meta names this session as parent_thread_id; Antigravity links subagents from the
-        // INVOKE_SUBAGENT steps drained this tick, nesting only, since subagents are captured standalone.
+        // INVOKE_SUBAGENT steps drained this tick, nesting only, since subagents are captured standalone; each
+        // Antigravity conversation also links itself under the parent its own database names.
         if (agentId is null && vendor == "gemini") {
             await GeminiSubagentScan.ScanGeminiSubagents(_scans, sessionId, transcriptPath, _seenSubagents, _spawnedChildWatcherKeys, ct);
         } else if (agentId is null && vendor == "opencode") {
@@ -247,6 +248,8 @@ public sealed class RecorderHousekeeping(
                 _codexRolloutMtimes, _spawnedChildWatcherKeys, ct);
         } else if (agentId is null && vendor == "antigravity") {
             await AntigravitySubagentLinks.ScanAntigravitySubagentLinks(_scans, sessionId, drained, state.PostedSubagentLinks, ct);
+            if (drained.Count > 0)
+                await AntigravitySubagentLinks.LinkToStartingConversation(_scans, state, sessionId, transcriptPath, host.ReadAntigravityLineage, ct);
         } else if (agentId is null && vendor == "mistral-vibe") {
             await MistralVibeSubagentScan.ScanMistralVibeSubagents(_scans, sessionId, transcriptPath, _vibeSubagents, _seenSubagents, _spawnedChildWatcherKeys, ct);
         } else if (agentId is null && vendor == "grok") {

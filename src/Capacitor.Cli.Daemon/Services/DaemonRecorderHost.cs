@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Core.Harness.Cursor;
 using Capacitor.Cli.Core.Harness.Titles;
 using Capacitor.Cli.Recording;
@@ -43,6 +44,9 @@ internal sealed class DaemonRecorderHost(
 
     public IReadOnlyList<(long Idx, string Line)> ReadAntigravityUsage(string dbPath, long afterIdx, string? createdAt) =>
         SqliteEngine.TryUsePlatformLibrary(time) ? AntigravityGenMetadataDb.ReadUsageLines(dbPath, afterIdx, createdAt) : [];
+
+    public AntigravityLineage? ReadAntigravityLineage(string dbPath) =>
+        SqliteEngine.TryUsePlatformLibrary(time) ? AgyConversationDb.Lineage(dbPath) : null;
 
     public Task<CommitObservation> ObserveCommitsAsync(string sessionId, string? agentId, string? cwd) =>
         kcapCli is null

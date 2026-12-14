@@ -274,6 +274,10 @@ public class WatchState {
     // until its link POST succeeds, so a failed POST retries on the next scan (fail-open).
     public HashSet<string> PostedSubagentLinks { get; } = new(StringComparer.Ordinal);
 
+    // Whether an Antigravity watcher is done linking its own conversation under the one that started it: its database
+    // names no parent, or the link to the one it names was accepted.
+    public bool AntigravityParentSettled { get; set; }
+
     // Kiro turn anchors (the turn's final message_id) already streamed as a
     // synthetic KiroUsageBackfilled line, so a later drain never re-emits the same anchor. Mirrors
     // LastAntigravityGenIdx above, but keyed on the anchor string rather than a row index because
