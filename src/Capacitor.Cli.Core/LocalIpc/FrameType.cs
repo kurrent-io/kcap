@@ -65,6 +65,7 @@ public enum FrameType : byte {
     RecordTerminalSource = 40, // Text = RecordTerminalSourceDto JSON; goes only to a daemon advertising RecordingIpc.TerminalCapability; answered on RecordSourceAck
     SteeringSet = 41, // Text = SteeringIpc.On | SteeringIpc.Off; goes only to a daemon advertising SteeringIpc.SwitchCapability; answered on SteeringSetAck
     AgentCommands = 42, // Text = agent id; goes only to a daemon advertising AgentCommandsIpc.Capability; answered on AgentCommandsReply
+    CompactAgent = 43, // Text = agent id; goes only to a daemon advertising InputWire.CompactCapability; answered on SendTextAck
     // daemon → client
     Attached  = 64,
     Stdout    = 65,

@@ -8,8 +8,9 @@ internal static class LocalTerminalKeys {
     static readonly TimeSpan AttachTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>Null once the key is written, or why it was not: <c>read_only</c> where another client holds the
-    /// terminal, <c>not_running</c> where the agent exited, <c>failed</c> where the daemon refused the attach, or
-    /// <c>daemon_unreachable</c>.</summary>
+    /// terminal, <c>not_running</c> where the agent exited, <c>failed</c> where the attach failed or the daemon refused
+    /// it, <c>unconfirmed</c> where the write did not complete and part of it may have reached the daemon, or
+    /// <c>daemon_unreachable</c> where the daemon took the connection and never answered or dropped it.</summary>
     public static async Task<string?> PressAsync(string socketPath, string agentId, byte[] key, TimeProvider time, CancellationToken ct) {
         var pressed = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         AgentAttachClient? client = null;
@@ -20,8 +21,11 @@ internal static class LocalTerminalKeys {
                     return;
                 }
 
-                await client!.SendInputAsync(key).ConfigureAwait(false);
-                pressed.TrySetResult(null);
+                try {
+                    pressed.TrySetResult(await client!.TrySendInputAsync(key).ConfigureAwait(false) ? null : "unconfirmed");
+                } catch (Exception) {
+                    pressed.TrySetResult("unconfirmed");
+                }
             },
             (_, _) => Task.CompletedTask, resizeOnAttach: false);
 

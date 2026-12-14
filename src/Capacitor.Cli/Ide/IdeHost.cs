@@ -188,7 +188,7 @@ internal sealed class IdeHost : IDisposable {
 
         _initialized = true;
         var result = JsonSerializer.SerializeToNode(
-            new InitializeResult(ProtocolVersion, _cliVersion, Capabilities, ScopeName(), AgentControlHost.CompactVendors),
+            new InitializeResult(ProtocolVersion, _cliVersion, Capabilities, ScopeName()),
             IdeJsonContext.Default.InitializeResult);
 
         return Task.FromResult(new IdeReply(result, AnnounceConnectionAsync));

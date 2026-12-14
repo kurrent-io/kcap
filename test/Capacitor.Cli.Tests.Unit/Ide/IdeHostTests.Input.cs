@@ -14,7 +14,7 @@ public partial class IdeHostTests {
 
     static JsonObject Agent(string agentId) => new() { ["agent_id"] = agentId };
 
-    static void DaemonTakesInput(Host host) => host.Daemon.StatusSubject.OnNext(new(AttachState.Connected, null, ["input/1"]));
+    static void DaemonTakesInput(Host host) => host.Daemon.StatusSubject.OnNext(new(AttachState.Connected, null, ["input/1", "compact/1"]));
 
     [Test]
     public async Task Sending_to_a_local_agent_has_this_machines_daemon_type_it_in() {
@@ -91,26 +91,37 @@ public partial class IdeHostTests {
     [Test]
     [Arguments(true)]
     [Arguments(false)]
-    public async Task A_remote_message_the_server_took_is_sent(bool receipted) {
+    public async Task A_remote_message_the_server_took_is_accepted(bool receipted) {
         using var host = new Host();
         host.Directory.Rows.AddOrUpdate(RemoteAgent("r1"));
-        host.Lane.Receipt = _ => receipted ? new SendUserInputReceiptDto { Outcome = "sent" } : null;
+        host.Lane.Receipt = _ => receipted ? new SendUserInputReceiptDto { Outcome = "accepted" } : null;
         await host.InitializeAsync();
 
         var reply = await host.CallAsync("agents/send", Send("r1", "go"));
 
-        await Assert.That(Outcome(reply)).IsEqualTo("sent");
+        await Assert.That(Outcome(reply)).IsEqualTo("accepted");
         await Assert.That(reply["result"]!["dispatch_id"]).IsNull();
     }
 
+    /// <summary>A word kcap does not know goes out as the server gave it rather than as one it does.</summary>
     [Test]
-    public async Task Text_the_server_dropped_for_a_flow_participant_is_refused() {
+    public async Task A_receipt_word_kcap_does_not_know_is_passed_on() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(RemoteAgent("r1"));
+        host.Lane.Receipt = _ => new SendUserInputReceiptDto { Outcome = "queued" };
+        await host.InitializeAsync();
+
+        await Assert.That(Outcome(await host.CallAsync("agents/send", Send("r1", "go")))).IsEqualTo("queued");
+    }
+
+    [Test]
+    public async Task Text_the_server_dropped_is_refused() {
         using var host = new Host();
         host.Directory.Rows.AddOrUpdate(RemoteAgent("r1"));
         host.Lane.Receipt = _ => new SendUserInputReceiptDto { Outcome = "dropped" };
         await host.InitializeAsync();
 
-        await ControlRefusedAsync(await host.CallAsync("agents/send", Send("r1", "hi")), "flow_participant");
+        await ControlRefusedAsync(await host.CallAsync("agents/send", Send("r1", "hi")), "dropped");
     }
 
     [Test]
@@ -137,7 +148,7 @@ public partial class IdeHostTests {
         DaemonTakesInput(host);
         await host.InitializeAsync();
 
-        await Assert.That(Outcome(await host.CallAsync("agents/send", Send("a1", "hi")))).IsEqualTo("sent");
+        await Assert.That(Outcome(await host.CallAsync("agents/send", Send("a1", "hi")))).IsEqualTo("accepted");
         await Assert.That(host.Lane.UserInputs).IsEquivalentTo([("a1", "hi")]);
         await Assert.That(host.Ops.SendTextCalls).IsEqualTo(0);
     }
@@ -171,44 +182,67 @@ public partial class IdeHostTests {
         await Assert.That(host.Ops.SendTextCalls).IsEqualTo(0);
     }
 
+    /// <summary>The daemon compacts a local agent through the gate the server's request passes; the server is sent its own
+    /// compaction command, which it hands a daemon that compacts as a request rather than as text.</summary>
     [Test]
-    public async Task Compacting_sends_the_vendors_own_command() {
+    public async Task Compacting_asks_this_machines_daemon_or_sends_the_server_its_command() {
         using var host = new Host();
         host.Directory.Rows.AddOrUpdate([Row("a1", App), RemoteAgent("r1") with { Vendor = "codex" }]);
         DaemonTakesInput(host);
-        host.Ops.QueueSendText(new SendTextResult(true, null, null, SendTextOutcomes.Delivered));
         await host.InitializeAsync();
 
-        await Assert.That(Outcome(await host.CallAsync("agents/compact", Agent("a1")))).IsEqualTo("delivered");
-        await Assert.That(Outcome(await host.CallAsync("agents/compact", Agent("r1")))).IsEqualTo("sent");
-        await Assert.That(host.Ops.SendTextPayloads).IsEquivalentTo([("a1", "/compact")]);
+        await Assert.That(Outcome(await host.CallAsync("agents/compact", Agent("a1")))).IsEqualTo("compacting");
+        await Assert.That(Outcome(await host.CallAsync("agents/compact", Agent("r1")))).IsEqualTo("accepted");
+        await Assert.That(host.Ops.Compacted).IsEquivalentTo(["a1"]);
+        await Assert.That(host.Ops.SendTextCalls).IsEqualTo(0);
         await Assert.That(host.Lane.UserInputs).IsEquivalentTo([("r1", "/compact")]);
     }
 
     [Test]
-    public async Task Compacting_an_agent_whose_vendor_does_not_compact_is_refused() {
+    [Arguments(SendTextReasons.PromptOpen, "prompt_open")]
+    [Arguments(SendTextReasons.CompactionRunning, "compaction_running")]
+    [Arguments(SendTextReasons.CompactionUnsupported, "unsupported")]
+    [Arguments(SendTextReasons.NotRunning, "not_running")]
+    public async Task A_daemon_refusal_of_a_compaction_says_why(string reason, string code) {
         using var host = new Host();
-        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Vendor = "gemini" });
+        host.Directory.Rows.AddOrUpdate(Row("a1", App));
         DaemonTakesInput(host);
+        host.Ops.CompactResult = _ => new SendTextResult(false, reason, "no", null);
         await host.InitializeAsync();
 
-        await ControlRefusedAsync(await host.CallAsync("agents/compact", Agent("a1")), "unsupported");
-        await Assert.That(host.Ops.SendTextCalls).IsEqualTo(0);
+        await ControlRefusedAsync(await host.CallAsync("agents/compact", Agent("a1")), code);
     }
 
     [Test]
-    public async Task Initialize_lists_the_vendors_that_compact() {
+    public async Task Compacting_through_a_daemon_that_does_not_compact_is_refused() {
         using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App));
+        host.Daemon.StatusSubject.OnNext(new(AttachState.Connected, null, ["input/1"]));
+        await host.InitializeAsync();
 
-        var reply = await host.CallAsync("initialize", Fixture("initialize.request.json")["params"]);
+        await ControlRefusedAsync(await host.CallAsync("agents/compact", Agent("a1")), "unsupported");
+        await Assert.That(host.Ops.Compacted).IsEmpty();
+    }
 
-        await Assert.That(reply["result"]!["compact_vendors"]!.AsArray().Select(v => v!.GetValue<string>())).IsEquivalentTo(["claude", "codex"]);
+    /// <summary>A daemon that is reconnecting has not said what it takes, which is not the same as not taking it.</summary>
+    [Test]
+    public async Task Input_while_the_daemon_reconnects_says_it_is_unreachable() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { HasTerminal = true });
+        host.Daemon.StatusSubject.OnNext(new(AttachState.Connecting, "restarting", null));
+        await host.InitializeAsync();
+
+        await ControlRefusedAsync(await host.CallAsync("agents/send", Send("a1", "hi")), "daemon_unreachable");
+        await ControlRefusedAsync(await host.CallAsync("agents/compact", Agent("a1")), "daemon_unreachable");
+        await ControlRefusedAsync(await host.CallAsync("agents/cancel_turn", Agent("a1")), "daemon_unreachable");
+        await Assert.That(host.Ops.SendTextCalls).IsEqualTo(0);
     }
 
     [Test]
     public async Task Cancelling_a_local_agents_turn_presses_escape_in_its_terminal() {
         using var host = new Host();
         host.Directory.Rows.AddOrUpdate(Row("a1", App) with { HasTerminal = true });
+        DaemonTakesInput(host);
         var pressed = new List<(string, byte[])>();
         host.PressKey = (id, key, _) => { pressed.Add((id, key)); return Task.FromResult<string?>(null); };
         await host.InitializeAsync();
@@ -235,6 +269,7 @@ public partial class IdeHostTests {
     public async Task A_terminal_another_client_holds_refuses_the_cancel() {
         using var host = new Host();
         host.Directory.Rows.AddOrUpdate(Row("a1", App) with { HasTerminal = true });
+        DaemonTakesInput(host);
         host.PressKey = (_, _, _) => Task.FromResult<string?>("read_only");
         await host.InitializeAsync();
 
@@ -253,16 +288,19 @@ public partial class IdeHostTests {
         await Assert.That(host.Lane.SpecialKeys).IsEquivalentTo([("r1", SpecialKeys.Escape), ("r2", SpecialKeys.Escape)]);
     }
 
-    /// <summary>Only an attached session whose mod stops its turn can be interrupted through the server.</summary>
+    /// <summary>Only an attached session whose mod stops its turn can be interrupted through the server, and only a server row
+    /// says whether it can.</summary>
     [Test]
     public async Task Cancelling_the_turn_of_an_attached_session_needs_its_mod() {
         using var host = new Host();
         host.Directory.Rows.AddOrUpdate([
             RemoteAgent("r1", kind: AgentKinds.Attached), RemoteAgent("r2", kind: AgentKinds.Attached) with { ModInterrupts = true },
+            Row("a1", App) with { Kind = AgentKinds.Attached },
         ]);
         await host.InitializeAsync();
 
         await ControlRefusedAsync(await host.CallAsync("agents/cancel_turn", Agent("r1")), "unsupported");
+        await ControlRefusedAsync(await host.CallAsync("agents/cancel_turn", Agent("a1")), "unsupported");
         await Assert.That(Outcome(await host.CallAsync("agents/cancel_turn", Agent("r2")))).IsEqualTo("requested");
         await Assert.That(host.Lane.SpecialKeys).IsEquivalentTo([("r2", SpecialKeys.Escape)]);
     }

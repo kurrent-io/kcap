@@ -23,17 +23,10 @@ internal sealed class AgentControlHost {
     /// <summary>The daemon capability for its send frame.</summary>
     const string DaemonInputCapability = "input/1";
 
+    /// <summary>The text the server reads as a request to compact, which it hands a daemon that compacts as one.</summary>
+    const string ServerCompactCommand = "/compact";
+
     static readonly byte[] Escape = [0x1b];
-
-    /// <summary>How each vendor that compacts is told to: a message it reads as its own command. Another harness may
-    /// need another way.</summary>
-    static readonly Dictionary<string, string> CompactCommands = new(StringComparer.OrdinalIgnoreCase) {
-        ["claude"] = "/compact",
-        ["codex"]  = "/compact",
-    };
-
-    /// <summary>The vendors <c>agents/compact</c> takes, as <c>initialize</c> lists them.</summary>
-    public static string[] CompactVendors { get; } = [.. CompactCommands.Keys.Order(StringComparer.Ordinal)];
 
     readonly IdeHost _host;
     readonly ILocalControlOps _ops;
@@ -78,10 +71,24 @@ internal sealed class AgentControlHost {
         RequireInitialized();
         var request = IdeHost.Read(parameters, IdeJsonContext.Default.CompactAgentParams);
         var (row, failedLaunch) = Target(request.AgentId);
-        if (failedLaunch) throw Refused("not_running");
-        if (!CompactCommands.TryGetValue(row.Vendor, out var command)) throw Refused(Unsupported);
+        if (failedLaunch || !TakesInput(row.Status)) throw Refused("not_running");
+        // A steered session compacts in the terminal that steers it, which no lane here types into.
+        if (row.IsAttached) throw Refused(Unsupported);
 
-        return Result(await SendTextAsync(row, command, ct));
+        if (row.Origin == AgentOrigin.Local) {
+            await RequireDaemonAsync(InputWire.CompactCapability);
+            var result = await _ops.CompactAsync(row.Id, ct);
+            if (result.Ok) return Done("compacting");
+
+            throw result.Reason switch {
+                SendTextReasons.CompactionUnsupported => Refused(Unsupported, result.Error),
+                SendTextReasons.PromptOpen            => Refused("prompt_open", result.Error),
+                SendTextReasons.CompactionRunning     => Refused("compaction_running", result.Error),
+                _                                     => DaemonSendRefused(result),
+            };
+        }
+
+        return Result(await SendThroughServerAsync(row, ServerCompactCommand, ct));
     }
 
     async Task<JsonNode?> CancelTurnAsync(JsonObject? parameters, CancellationToken ct) {
@@ -93,12 +100,14 @@ internal sealed class AgentControlHost {
         if (row is { Origin: AgentOrigin.Local, IsAttached: false }) {
             // Only a terminal takes the key; the daemon's send frame carries text alone.
             if (!HostedHarnessCatalog.ShowsTerminal(row.HasTerminal, row.Vendor)) throw Refused(Unsupported);
+            await RequireDaemonAsync(null);
 
             return await _pressLocally(row.Id, Escape, ct) is { } refusal ? throw Refused(refusal) : Done("requested");
         }
 
-        // The server presses the key in a hosted agent's terminal, or has an attached agent's mod stop its turn.
-        if (row.IsAttached ? row is { Origin: AgentOrigin.Remote, ModInterrupts: false } : !HostedHarnessCatalog.ShowsTerminal(null, row.Vendor))
+        // The server presses the key in a hosted agent's terminal, or has an attached agent's mod stop its turn; only a
+        // server row says whether the mod can.
+        if (row.IsAttached ? row is not { Origin: AgentOrigin.Remote, ModInterrupts: true } : !HostedHarnessCatalog.ShowsTerminal(null, row.Vendor))
             throw Refused(Unsupported);
 
         var outcome = await _lane.SendSpecialKeyAsync(row.Id, SpecialKeys.Escape, ct);
@@ -111,38 +120,45 @@ internal sealed class AgentControlHost {
         if (!TakesInput(row.Status)) throw Refused("not_running");
 
         if (row is { Origin: AgentOrigin.Local, IsAttached: false }) {
-            if ((await _daemon.FirstAsync()).Capabilities?.Contains(DaemonInputCapability) != true) throw Refused(Unsupported);
-
-            SendTextResult result;
-            try {
-                result = await _ops.SendTextAsync(row.Id, text, ct);
-            } catch (LocalControlOpsException ex) {
-                throw Refused(ex.Reason == DaemonUnreachable ? DaemonUnreachable : Unconfirmed, ex.Message);
-            }
-
+            await RequireDaemonAsync(DaemonInputCapability);
+            var result = await _ops.SendTextAsync(row.Id, text, ct);
             if (result.Ok) return new(result.Outcome == SendTextOutcomes.Stopped ? "stopped" : "delivered");
 
-            throw result.Reason switch {
-                SendTextReasons.Transport     => Refused(Unconfirmed, result.Error),
-                SendTextReasons.ProtectedKind => Refused("protected", result.Error),
-                SendTextReasons.QueueFull     => Refused("queue_full", result.Error),
-                SendTextReasons.TooLarge      => Refused("too_large", result.Error),
-                SendTextReasons.NoSuchAgent or SendTextReasons.NotRunning or SendTextReasons.ReaperClaimed
-                    or SendTextReasons.ReaperClaimedLate => Refused("not_running", result.Error),
-                _ => Refused("failed", result.Error ?? result.Reason),
-            };
+            throw DaemonSendRefused(result);
         }
 
+        return await SendThroughServerAsync(row, text, ct);
+    }
+
+    async Task<AgentControlResult> SendThroughServerAsync(AgentRow row, string text, CancellationToken ct) {
         var (outcome, receipt) = await _lane.SendUserInputWithReceiptAsync(row.Id, text, ct);
         if (outcome.Result != HubCallResult.Ok) throw HubRefused(outcome);
 
+        // A server without the receipt sends as one with it does, and does not say whether it held the text.
         return receipt?.Outcome switch {
+            null      => new("accepted"),
             "held"    => new("held", DispatchId: receipt.DispatchId),
-            // A flow participant takes input only from its flow, and the server drops the text.
-            "dropped" => throw Refused("flow_participant"),
-            _         => new("sent"),
+            "dropped" => throw Refused("dropped", "The server took nothing: the agent takes no typed input, as a flow participant does."),
+            var word  => new(word),
         };
     }
+
+    /// <summary>The daemon is asked only once it is connected and says it takes the frame.</summary>
+    async Task RequireDaemonAsync(string? capability) {
+        var status = await _daemon.FirstAsync();
+        if (status.State != AttachState.Connected) throw Refused(DaemonUnreachable, status.Reason);
+        if (capability is not null && status.Capabilities?.Contains(capability) != true) throw Refused(Unsupported);
+    }
+
+    static IdeRpcException DaemonSendRefused(SendTextResult result) => result.Reason switch {
+        SendTextReasons.Transport     => Refused(Unconfirmed, result.Error),
+        SendTextReasons.ProtectedKind => Refused("protected", result.Error),
+        SendTextReasons.QueueFull     => Refused("queue_full", result.Error),
+        SendTextReasons.TooLarge      => Refused("too_large", result.Error),
+        SendTextReasons.NoSuchAgent or SendTextReasons.NotRunning or SendTextReasons.ReaperClaimed
+            or SendTextReasons.ReaperClaimedLate => Refused("not_running", result.Error),
+        _ => Refused("failed", result.Error ?? result.Reason),
+    };
 
     /// <summary>A hub call that failed may have reached the agent before the reply was lost.</summary>
     static IdeRpcException HubRefused(HubCallOutcome outcome) => outcome.Result switch {

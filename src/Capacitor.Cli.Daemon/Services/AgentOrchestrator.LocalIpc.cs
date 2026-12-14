@@ -640,6 +640,33 @@ internal partial class AgentOrchestrator {
 
     static SendTextAckDto Refuse(string reason, string? error) => new(false, reason, error);
 
+    /// <summary>The owner's request to compact an agent, through the gate the server's request passes: refused while a
+    /// prompt is open or an earlier compaction runs, and acknowledged once the runtime has it.</summary>
+    public Task HandleLocalCompactAsync(string agentId, Stream stream, CancellationToken ct) =>
+        WriteSendTextAckAsync(AnswerCompactAsync(agentId), stream, ct);
+
+    async Task<SendTextAckDto> AnswerCompactAsync(string agentId) {
+        if (!_agents.TryGetValue(agentId, out var agent)) return Refuse(SendTextReasons.NoSuchAgent, $"no agent {agentId}");
+        if (agent.Status is "Completed" or "Failed") return Refuse(SendTextReasons.NotRunning, $"agent is {agent.Status}");
+
+        // The gate's drop reasons are spelled as the wire's.
+        if (StartCompaction(agent, Guid.NewGuid(), out var written) is { } refusal) {
+            LogCompactionRefused(agent.Id, agent.Runtime.Vendor, refusal);
+
+            return Refuse(refusal, null);
+        }
+
+        LogCompactionStarted(agent.Id, agent.Runtime.Vendor);
+
+        try {
+            if (written is not null) await written;
+        } catch (Exception ex) when (ex is not OperationCanceledException) {
+            return Refuse(SendTextReasons.DeliveryFailed, ex.Message);
+        }
+
+        return new SendTextAckDto(true, null, null, SendTextOutcomes.Delivered);
+    }
+
     /// <summary>
     /// Spawn a new agent from a local <c>agent start</c> request, then attach the requesting
     /// client. The agent runs <b>PrivateLocal</b> (no per-agent server calls) in either an

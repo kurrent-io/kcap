@@ -708,7 +708,10 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
         if (hub is not { State: HubConnectionState.Connected }) return (HubCallOutcome.NotConnected, null);
         try {
             var receipt = await hub.InvokeCoreAsync<JsonElement?>(HubMethods.SendUserInputWithReceipt, [agentId, text, null], ct).ConfigureAwait(false);
-            return (HubCallOutcome.Ok, ParseReceipt(receipt));
+            // The server took the call, so an unreadable receipt may stand for text it sent or held.
+            return ParseReceipt(receipt) is { Outcome.Length: > 0 } read
+                ? (HubCallOutcome.Ok, read)
+                : (HubCallOutcome.Failed("the server's receipt could not be read"), null);
         } catch (OperationCanceledException) {
             throw;
         } catch (HubException ex) when (IsMissingMethod(ex, HubMethods.SendUserInputWithReceipt)) {
