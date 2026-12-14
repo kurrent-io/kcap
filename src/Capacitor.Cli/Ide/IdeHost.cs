@@ -48,6 +48,7 @@ internal sealed class IdeHost : IDisposable {
     long _watchedVersion, _publishedVersion;
     IdeRpcLoop? _loop;
     ConnectionChanged? _connection;
+    ServerConnection? _toldServer;
     IReadOnlySet<string> _viewerIds = FrozenSet<string>.Empty;
     IReadOnlyDictionary<string, SessionWakeUps> _wakeUps = FrozenDictionary<string, SessionWakeUps>.Empty;
     bool _initialized, _announcing, _batchArmed, _changed, _disposed;
@@ -138,10 +139,17 @@ internal sealed class IdeHost : IDisposable {
         return true;
     }
 
-    /// <summary>The server connection the client was last told about, or is about to be.</summary>
-    public ServerConnection? Server {
+    /// <summary>The server connection the client was last told about, once that notification is on the wire.</summary>
+    public ServerConnection? ToldServer {
         get {
-            lock (_lock) return _connection?.Server;
+            lock (_lock) return _toldServer;
+        }
+    }
+
+    /// <summary>Whether the client has been told of the server connection as it is now, with nothing newer queued.</summary>
+    public bool ToldOfCurrentServer {
+        get {
+            lock (_lock) return _toldServer is not null && _toldServer == _connection?.Server;
         }
     }
 
@@ -203,7 +211,7 @@ internal sealed class IdeHost : IDisposable {
     Task AnnounceConnectionAsync() {
         lock (_lock) {
             _announcing = true;
-            if (_connection is { } connection) Send("connection/changed", connection, IdeJsonContext.Default.ConnectionChanged);
+            if (_connection is { } connection) Announce(connection);
         }
 
         return _outbox.DrainAsync();
@@ -566,7 +574,7 @@ internal sealed class IdeHost : IDisposable {
             if (_disposed || connection == _connection) return;
 
             _connection = connection;
-            if (_announcing) Send("connection/changed", connection, IdeJsonContext.Default.ConnectionChanged);
+            if (_announcing) Announce(connection);
         }
     }
 
@@ -574,6 +582,11 @@ internal sealed class IdeHost : IDisposable {
     /// is dropped if that subscription has ended or been replaced by the time it would be written.</summary>
     void Send<T>(string method, T message, JsonTypeInfo<T> type, IdeSubscription<SessionRow> owner) =>
         Send(method, message, type, () => Holds(_subscriptions, owner));
+
+    /// <summary>Call under the lock.</summary>
+    void Announce(ConnectionChanged connection) =>
+        _outbox.Send("connection/changed", JsonSerializer.SerializeToNode(connection, IdeJsonContext.Default.ConnectionChanged)!,
+            written: () => { lock (_lock) _toldServer = connection.Server; });
 
     void Send<T>(string method, T message, JsonTypeInfo<T> type, Func<bool>? live = null) =>
         _outbox.Send(method, JsonSerializer.SerializeToNode(message, type)!, live);

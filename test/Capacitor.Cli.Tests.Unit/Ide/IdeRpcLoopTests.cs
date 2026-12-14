@@ -314,6 +314,21 @@ public class IdeRpcLoopTests {
     }
 
     [Test]
+    public async Task A_third_answer_that_is_current_is_written() {
+        var output  = new Lines();
+        var loop    = new IdeRpcLoop(new StringReader(Request("1", "list")), output);
+        var answers = 0;
+        loop.HandleThen("list", (_, _) => {
+            var answer = ++answers;
+            return Task.FromResult(new IdeReply(new JsonObject { ["answer"] = answer }, Current: () => answer == 3));
+        });
+
+        await loop.RunAsync(CancellationToken.None);
+
+        await Assert.That(output.All.Select(m => m.ToJsonString())).IsEquivalentTo(["""{"jsonrpc":"2.0","id":1,"result":{"answer":3}}"""]);
+    }
+
+    [Test]
     public async Task A_request_whose_answers_keep_going_out_of_date_is_refused_rather_than_answered_stale() {
         var output = new Lines();
         var loop   = new IdeRpcLoop(new StringReader(Request("1", "list")), output);

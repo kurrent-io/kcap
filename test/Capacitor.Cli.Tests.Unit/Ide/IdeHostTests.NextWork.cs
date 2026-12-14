@@ -377,6 +377,60 @@ public partial class IdeHostTests {
         await Assert.That(reply["result"]!["items"]!.AsArray()).IsEmpty();
     }
 
+    /// <summary>Next work is the viewer's own, so a list built before another account signed in is built again, after the
+    /// client is told of that account.</summary>
+    [Test]
+    public async Task A_list_still_being_built_when_another_account_signs_in_follows_the_news_of_it() {
+        using var host = new Host();
+        host.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Subject: "user-a"));
+        await host.InitializeAsync();
+        using var resolving = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        var reads = 0;
+        host.NextWork.OnResolve = () => {
+            if (Interlocked.Increment(ref reads) > 1) return;
+
+            resolving.Set();
+            release.Wait(TimeSpan.FromSeconds(30));
+        };
+
+        host.Input.Send("""{"jsonrpc":"2.0","id":902,"method":"next_work/list"}""");
+        await Task.Run(() => resolving.Wait(TimeSpan.FromSeconds(30)));
+        host.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Subject: "user-b"));
+        release.Set();
+        var first = await host.UntilAsync(
+            m => m["params"]?["server"]?["user_id"]?.GetValue<string>() == "user-b" || m["id"]?.GetValue<int>() == 902,
+            "connection/changed for user-b or the reply");
+
+        await Assert.That(first["method"]?.GetValue<string>()).IsEqualTo("connection/changed");
+        await host.UntilAsync(m => m["id"]?.GetValue<int>() == 902, "the reply to next_work/list");
+        await Assert.That(Volatile.Read(ref reads)).IsEqualTo(2);
+    }
+
+    /// <summary>A list is read for the connection the client has been told of, so one asked for while the news of another
+    /// is still queued follows that news.</summary>
+    [Test]
+    public async Task A_list_asked_for_while_a_connection_change_is_queued_follows_it() {
+        using var host = new Host();
+        await host.InitializeAsync();
+        using var hold = new ManualResetEventSlim();
+        host.Ide.Outbox.Send("test/hold", new JsonObject(), stillWanted: () => {
+            hold.Wait(TimeSpan.FromSeconds(30));
+            return false;
+        });
+
+        host.Lane.StatusSubject.OnNext(new(ServerLaneState.SignedOut));
+        host.Input.Send("""{"jsonrpc":"2.0","id":901,"method":"next_work/list"}""");
+        await Task.Delay(200);
+        hold.Set();
+        var first = await host.UntilAsync(m => m["method"]?.GetValue<string>() == "connection/changed" || m["id"]?.GetValue<int>() == 901,
+            "connection/changed or the reply");
+
+        await Assert.That(first["method"]?.GetValue<string>()).IsEqualTo("connection/changed");
+        var reply = await host.UntilAsync(m => m["id"]?.GetValue<int>() == 901, "the reply to next_work/list");
+        await Assert.That(reply["result"]!["refusal"]!.GetValue<string>()).IsEqualTo("not_signed_in");
+    }
+
     /// <summary>Only work items and loose ends can be prepared and started, so the list offers nothing else.</summary>
     [Test]
     public async Task Next_work_lists_only_what_can_be_started_in_the_servers_order() {

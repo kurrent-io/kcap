@@ -63,15 +63,15 @@ internal sealed class IdeRpcLoop(TextReader reader, TextWriter writer) : IDispos
 
             for (var attempt = 1; ; attempt++) {
                 var (answer, then, current) = await AnswerAsync(id, method, message["params"], ct);
-                if (attempt == MaxAnswers && current is not null) {
-                    await LogAsync($"kcap ide: every answer to {method} went out of date before it was written");
-                    await WriteAsync(Error(id, IdeErrorCodes.InternalError, "internal_error", null));
+                if (await WriteAsync(answer, current)) {
+                    if (then is not null && !_closed) await FollowUpAsync(method, then);
                     break;
                 }
 
-                if (!await WriteAsync(answer, current)) continue;
+                if (attempt < MaxAnswers) continue;
 
-                if (then is not null && !_closed) await FollowUpAsync(method, then);
+                await LogAsync($"kcap ide: every answer to {method} went out of date before it was written");
+                await WriteAsync(Error(id, IdeErrorCodes.InternalError, "internal_error", null));
                 break;
             }
         }

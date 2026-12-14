@@ -319,9 +319,12 @@ internal sealed class LaunchHost : IDisposable {
     /// before the list reaches it.</summary>
     async Task<IdeReply> ListNextWorkAsync(JsonObject? parameters, CancellationToken ct) {
         RequireInitialized();
-        var told = _host.Server;
+        // A connection change already decided is written first, so the list is read for the connection the client knows.
+        await _host.Outbox.DrainAsync();
+        var told = _host.ToldServer;
         var list = await NextWorkAsync(signedOut: told?.State == "signed_out", ct);
-        return new(JsonSerializer.SerializeToNode(list, IdeJsonContext.Default.NextWorkListResult), Current: () => _host.Server == told);
+        return new(JsonSerializer.SerializeToNode(list, IdeJsonContext.Default.NextWorkListResult),
+            Current: () => _host.ToldOfCurrentServer && _host.ToldServer == told);
     }
 
     async Task<NextWorkListResult> NextWorkAsync(bool signedOut, CancellationToken ct) {
