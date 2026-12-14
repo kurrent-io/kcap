@@ -17,7 +17,8 @@ internal sealed partial class ClaudeComposerCommands(ClaudeComposerCommands.List
 
     static readonly FrozenSet<string> PastedBuiltIns = FrozenSet.Create(StringComparer.Ordinal, "compact", "context");
 
-    /// <summary>Server input runs on the daemon's one sequential dispatch, so a slow listing must not hold it longer.</summary>
+    /// <summary>Server input runs on the daemon's one sequential dispatch, so one judgement, listing again included, must
+    /// not hold it longer.</summary>
     internal static readonly TimeSpan ListWait = TimeSpan.FromSeconds(10);
 
     readonly Lock                               _lock     = new();
@@ -33,10 +34,11 @@ internal sealed partial class ClaudeComposerCommands(ClaudeComposerCommands.List
     public async Task<bool> IsTerminalOnlyAsync(string text, CancellationToken ct) {
         if (CommandName(text) is not { } name || AgentOrchestrator.IsQuitCommand(text)) return false;
 
+        var                                started = time.GetTimestamp();
         Task<IReadOnlyList<ClaudeCommand>> listing;
         lock (_lock) listing = _listing;
 
-        var verdict = await JudgeAsync(listing, name, ct).ConfigureAwait(false);
+        var verdict = await JudgeAsync(listing, name, ListWait, ct).ConfigureAwait(false);
         if (verdict != Verdict.Unlisted) return verdict == Verdict.TerminalOnly;
 
         // One more listing per name, for a skill added since the last; a name that is still unlisted is refused at once.
@@ -44,15 +46,17 @@ internal sealed partial class ClaudeComposerCommands(ClaudeComposerCommands.List
             if (!_relisted.Add(name)) return true;
         }
 
-        return await JudgeAsync(Refresh(ct), name, ct).ConfigureAwait(false) != Verdict.Pasted;
+        var left = ListWait - time.GetElapsedTime(started);
+
+        return await JudgeAsync(Refresh(ct), name, left > TimeSpan.Zero ? left : TimeSpan.Zero, ct).ConfigureAwait(false) != Verdict.Pasted;
     }
 
     internal static string? CommandName(string text) => Command().Match(text) is { Success: true } match ? match.Groups[1].Value : null;
 
-    async Task<Verdict> JudgeAsync(Task<IReadOnlyList<ClaudeCommand>> listing, string name, CancellationToken ct) {
+    async Task<Verdict> JudgeAsync(Task<IReadOnlyList<ClaudeCommand>> listing, string name, TimeSpan wait, CancellationToken ct) {
         IReadOnlyList<ClaudeCommand> listed;
         try {
-            listed = await listing.WaitAsync(ListWait, time, ct).ConfigureAwait(false);
+            listed = await listing.WaitAsync(wait, time, ct).ConfigureAwait(false);
         } catch (TimeoutException) {
             return Verdict.TerminalOnly;
         }

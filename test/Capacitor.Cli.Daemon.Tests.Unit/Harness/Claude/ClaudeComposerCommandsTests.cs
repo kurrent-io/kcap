@@ -135,4 +135,24 @@ public class ClaudeComposerCommandsTests {
 
         await Assert.That(await judged).IsTrue();
     }
+
+    /// <summary>The listing again gets what is left of the one wait, so a judgement never holds the dispatch for two.</summary>
+    [Test]
+    public async Task Listing_again_waits_only_for_what_is_left_of_the_one_wait() {
+        var time     = new FakeTimeProvider();
+        var first    = new TaskCompletionSource<IReadOnlyList<ClaudeCommand>>();
+        var never    = new TaskCompletionSource<IReadOnlyList<ClaudeCommand>>();
+        var calls    = 0;
+        var commands = new ClaudeComposerCommands(_ => ++calls == 1 ? first.Task : never.Task, time);
+        _ = commands.Refresh(CancellationToken.None);
+
+        var judged = commands.IsTerminalOnlyAsync("/added-since", CancellationToken.None);
+        time.Advance(TimeSpan.FromSeconds(6));
+        first.SetResult(Listed);
+        await Assert.That(calls).IsEqualTo(2);
+
+        time.Advance(ClaudeComposerCommands.ListWait - TimeSpan.FromSeconds(6));
+
+        await Assert.That(await judged.WaitAsync(TimeSpan.FromSeconds(5))).IsTrue();
+    }
 }
