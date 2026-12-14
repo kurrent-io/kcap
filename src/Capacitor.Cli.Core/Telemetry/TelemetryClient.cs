@@ -58,10 +58,10 @@ public sealed class TelemetryClient(
         try {
             var start = _clock.GetTimestamp();
             if (ResolveRelay() is { } target) {
-                var batches = TelemetryRelayPayload.BuildBatches([e], distinctId, TelemetryCatalog.Current);
+                var batches = TelemetryRelayPayload.BuildBatches([e], distinctId, TelemetryCatalog.Current, _clock.GetUtcNow());
                 if (batches.Count == 0) return false;
 
-                var outcome = await PostRelayBatchesAsync(target, batches, distinctId, start, budget, registerSending: false);
+                var (outcome, _) = await PostRelayBatchesAsync(target, batches, distinctId, start, budget, registerSending: false);
                 if (outcome == RelayOutcome.Delivered) return true;
                 if (outcome is RelayOutcome.Refused or RelayOutcome.Failed or RelayOutcome.Stopped) return false;
             }
@@ -88,15 +88,16 @@ public sealed class TelemetryClient(
         return target;
     }
 
-    async Task<RelayOutcome> PostRelayBatchesAsync(
-            TelemetryRelayTarget target, IReadOnlyList<string> batches, string distinctId,
-            long start, TimeSpan budget, bool registerSending) {
-        var shouldLink = TelemetryRelayPayload.IsInstallId(distinctId)
-                      && (relayState is null || !relayState.IsLinked(target.ServerUrl, distinctId));
+    async Task<(RelayOutcome Outcome, int SettledBatches)> PostRelayBatchesAsync(
+            TelemetryRelayTarget target, IReadOnlyList<(string Body, IReadOnlyList<TelemetryEvent> Events)> batches,
+            string distinctId, long start, TimeSpan budget, bool registerSending) {
+        var shouldLink   = TelemetryRelayPayload.IsInstallId(distinctId)
+                        && (relayState is null || !relayState.IsLinked(target.ServerUrl, distinctId));
+        var anyDelivered = false;
 
         for (var i = 0; i < batches.Count; i++) {
             var remaining = budget - _clock.GetElapsedTime(start);
-            if (remaining <= TimeSpan.Zero) return RelayOutcome.Failed;
+            if (remaining <= TimeSpan.Zero) return (RelayOutcome.Failed, i);
 
             using var http = new HttpClient(handler, disposeHandler: false) { Timeout = remaining };
             using var cts  = new CancellationTokenSource(remaining, _clock);
@@ -104,36 +105,46 @@ public sealed class TelemetryClient(
             if (registerSending) {
                 var saved     = consent?.Invoke();
                 var withdrawn = saved == false;
-                if (consent is not null && saved is null) return RelayOutcome.Failed;
+                if (consent is not null && saved is null) return (RelayOutcome.Failed, i);
                 lock (_discardLock) {
-                    if (_discarded) return RelayOutcome.Stopped;
+                    if (_discarded) return (RelayOutcome.Stopped, i);
                     if (!withdrawn) _sending = cts;
                 }
                 if (withdrawn) {
                     Withdraw();
-                    return RelayOutcome.Stopped;
+                    return (RelayOutcome.Stopped, i);
                 }
             }
 
             using var request = new HttpRequestMessage(HttpMethod.Post, $"{target.ServerUrl}{TelemetryRelay.EventsPath}");
-            request.Content = new StringContent(batches[i], Encoding.UTF8, "application/json");
+            request.Content = new StringContent(batches[i].Body, Encoding.UTF8, "application/json");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", target.AccessToken);
             request.Headers.TryAddWithoutValidation("User-Agent", target.UserAgent);
-            if (shouldLink && i == 0)
+            if (shouldLink)
                 request.Headers.TryAddWithoutValidation(TelemetryRelay.LinkAnonymousIdHeader, distinctId);
 
             HttpResponseMessage response;
             try {
                 response = await http.SendAsync(request, cts.Token);
             } catch {
-                return RelayOutcome.Failed;
+                if (registerSending) {
+                    if (_discarded) return (RelayOutcome.Stopped, i);
+                    if (consent?.Invoke() == false) {
+                        Withdraw();
+                        return (RelayOutcome.Stopped, i);
+                    }
+                    if (!cts.IsCancellationRequested || _clock.GetElapsedTime(start) >= budget)
+                        spool.MarkUnreachable(_clock.GetUtcNow());
+                }
+                return (RelayOutcome.Failed, i);
             } finally {
                 if (registerSending) lock (_discardLock) _sending = null;
             }
 
             using (response) {
                 if (response.IsSuccessStatusCode) {
-                    if (shouldLink && i == 0) {
+                    anyDelivered = true;
+                    if (shouldLink) {
                         relayState?.MarkLinked(target.ServerUrl, distinctId);
                         shouldLink = false;
                     }
@@ -143,33 +154,44 @@ public sealed class TelemetryClient(
                 // Only a server analytics_disabled refusal drops the spool; a WAF/proxy 403 spills for retry.
                 if (response.StatusCode == HttpStatusCode.Forbidden) {
                     var body = await ReadBodySafeAsync(response, cts.Token);
-                    return body.Contains("analytics_disabled", StringComparison.Ordinal) ? RelayOutcome.Refused : RelayOutcome.Failed;
+                    return body.Contains("analytics_disabled", StringComparison.Ordinal)
+                        ? (RelayOutcome.Refused, batches.Count)
+                        : (RelayOutcome.Failed, i);
                 }
 
-                // Permanent client rejections never succeed on retry: drop the batch instead of wedging the spool.
+                // Permanent client rejections never succeed on retry: drop only this batch and continue to the next.
                 if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge or HttpStatusCode.UnprocessableEntity)
-                    return RelayOutcome.Refused;
+                    continue;
 
-                // Never fall back to direct PostHog once an earlier batch already landed via relay (would duplicate it).
-                if (i > 0) return RelayOutcome.Failed;
+                // Never fall back to direct PostHog once an earlier batch already settled via relay (would duplicate it).
+                if (i > 0) return (RelayOutcome.Failed, i);
 
                 if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed) {
                     relayState?.MarkUnsupported(target.ServerUrl, _clock.GetUtcNow() + TelemetryRelayState.UnsupportedTtl);
-                    return RelayOutcome.Fallback;
+                    return (RelayOutcome.Fallback, 0);
                 }
 
-                if (response.StatusCode == HttpStatusCode.Unauthorized) return RelayOutcome.Fallback;
+                if (response.StatusCode == HttpStatusCode.Unauthorized) return (RelayOutcome.Fallback, 0);
 
-                return RelayOutcome.Failed;
+                return (RelayOutcome.Failed, i);
             }
         }
 
-        return RelayOutcome.Delivered;
+        return (anyDelivered ? RelayOutcome.Delivered : RelayOutcome.Refused, batches.Count);
     }
 
     static async Task<string> ReadBodySafeAsync(HttpResponseMessage response, CancellationToken ct) {
         try {
-            return response.Content is null ? "" : await response.Content.ReadAsStringAsync(ct);
+            if (response.Content is null) return "";
+            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            var buffer = new byte[4096];
+            var total  = 0;
+            while (total < buffer.Length) {
+                var read = await stream.ReadAsync(buffer.AsMemory(total), ct);
+                if (read == 0) break;
+                total += read;
+            }
+            return Encoding.UTF8.GetString(buffer, 0, total);
         } catch {
             return "";
         }
@@ -201,6 +223,23 @@ public sealed class TelemetryClient(
                     return;
             }
             spool.Append(queued, optOuts);
+        }
+    }
+
+    // Rewrites the spool with only undelivered events after an earlier relay batch already settled,
+    // so a subsequent flush (or direct PostHog fallback) cannot duplicate already-delivered batches.
+    void ReplaceSpool(List<TelemetryEvent> remaining) {
+        lock (_discardLock) {
+            if (_discarded) return;
+            switch (consent?.Invoke()) {
+                case false:
+                    Withdraw();
+                    return;
+                case null when consent is not null:
+                    return;
+            }
+            spool.Clear();
+            if (remaining.Count > 0) spool.Append(remaining, optOuts);
         }
     }
 
@@ -264,13 +303,13 @@ public sealed class TelemetryClient(
             }
 
             if (ResolveRelay() is { } target) {
-                var batches = TelemetryRelayPayload.BuildBatches(pending, distinctId, TelemetryCatalog.Current);
+                var batches = TelemetryRelayPayload.BuildBatches(pending, distinctId, TelemetryCatalog.Current, _clock.GetUtcNow());
                 if (batches.Count == 0) {
                     spool.Clear();
                     return true;
                 }
 
-                var outcome = await PostRelayBatchesAsync(target, batches, distinctId, start, budget, registerSending: true);
+                var (outcome, settledBatches) = await PostRelayBatchesAsync(target, batches, distinctId, start, budget, registerSending: true);
                 switch (outcome) {
                     case RelayOutcome.Delivered:
                         spool.Clear();
@@ -282,8 +321,8 @@ public sealed class TelemetryClient(
                         return true;
 
                     case RelayOutcome.Refused:
-                        // Server explicitly refused usage data (tenant_off / call_home_off / service_identity):
-                        // honour the refusal and never fall back to direct PostHog.
+                        // Server explicitly refused usage data (tenant_off / call_home_off / service_identity)
+                        // or permanently rejected every batch: honour the refusal and never fall back to PostHog.
                         spool.Clear();
                         return true;
 
@@ -291,7 +330,14 @@ public sealed class TelemetryClient(
                         return false;
 
                     case RelayOutcome.Failed:
-                        Spill(queued);
+                        if (settledBatches > 0) {
+                            var remainingEvents = new List<TelemetryEvent>();
+                            for (var b = settledBatches; b < batches.Count; b++)
+                                remainingEvents.AddRange(batches[b].Events);
+                            ReplaceSpool(remainingEvents);
+                        } else {
+                            Spill(queued);
+                        }
                         return false;
 
                     case RelayOutcome.Fallback:

@@ -12,6 +12,9 @@ public class TelemetryRelayTests {
     const string ServerUrl = "https://kurrent.kcap.ai";
     const string UserAgent = "kcap/1.5.0 (macos-arm64; cli)";
 
+    static readonly DateTimeOffset Now   = new(2026, 12, 14, 12, 0, 0, TimeSpan.Zero);
+    static readonly TimeProvider   Clock = new FixedTimeProvider(Now);
+
     sealed record RecordedRequest(Uri Uri, string? Auth, string? UserAgent, string? LinkId, string Body);
 
     sealed class RecordingHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler {
@@ -41,7 +44,7 @@ public class TelemetryRelayTests {
             ["result"]        = "success",
             ["exit_code"]     = 0,
             ["secret_unused"] = "/Users/alice/private",
-        }, at ?? new DateTimeOffset(2026, 12, 14, 12, 0, 0, TimeSpan.Zero));
+        }, at ?? Now);
 
     static TelemetryRelayTarget Target() => new(ServerUrl, "tok-abc", UserAgent);
 
@@ -51,7 +54,7 @@ public class TelemetryRelayTests {
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var state  = new TelemetryRelayState(Path.Combine(Path.GetDirectoryName(spoolPath)!, "telemetry-relay.json"));
         var spool  = new TelemetrySpool(spoolPath);
-        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", Clock, 0,
             relay: Target, relayState: state);
 
         client.Enqueue(CliEvent("unknown_cmd"));
@@ -89,7 +92,7 @@ public class TelemetryRelayTests {
         var handler = new RecordingHandler(_ => AnalyticsDisabled403());
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var spool  = new TelemetrySpool(spoolPath);
-        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", Clock, 0,
             relay: Target);
 
         spool.Append([CliEvent()], 0);
@@ -108,7 +111,7 @@ public class TelemetryRelayTests {
         });
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var spool  = new TelemetrySpool(spoolPath);
-        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", Clock, 0,
             relay: Target);
 
         client.Enqueue(CliEvent());
@@ -121,7 +124,7 @@ public class TelemetryRelayTests {
         var handler = new RecordingHandler(_ => HttpStatusCode.BadRequest);
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var spool  = new TelemetrySpool(spoolPath);
-        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", Clock, 0,
             relay: Target);
 
         spool.Append([CliEvent()], 0);
@@ -132,31 +135,67 @@ public class TelemetryRelayTests {
     }
 
     [Test]
-    public async Task Relay_partial_batch_401_does_not_fall_back_and_duplicate_delivered_batch() {
+    public async Task Relay_400_on_first_batch_drops_only_that_batch_and_delivers_next() {
+        var call = 0;
+        var handler = new RecordingHandler(_ => ++call == 1 ? HttpStatusCode.BadRequest : HttpStatusCode.OK);
+        using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
+        var state  = new TelemetryRelayState(Path.Combine(Path.GetDirectoryName(spoolPath)!, "telemetry-relay.json"));
+        var spool  = new TelemetrySpool(spoolPath);
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", Clock, 0,
+            relay: Target, relayState: state);
+
+        for (var i = 0; i < 125; i++) client.Enqueue(CliEvent("status", Now.AddSeconds(-i)));
+
+        await Assert.That(await client.FlushAsync(DeviceId, TimeSpan.FromSeconds(5))).IsTrue();
+        await Assert.That(handler.Requests.Count).IsEqualTo(2);
+        await Assert.That(handler.Requests[0].LinkId).IsEqualTo(DeviceId);
+        await Assert.That(handler.Requests[1].LinkId).IsEqualTo(DeviceId);
+        await Assert.That(JsonNode.Parse(handler.Requests[1].Body)!["events"]!.AsArray().Count).IsEqualTo(25);
+        await Assert.That(spool.DrainAll(0)).IsEmpty();
+    }
+
+    [Test]
+    public async Task Relay_partial_batch_401_does_not_fall_back_and_retains_only_undelivered_events() {
         var call = 0;
         var handler = new RecordingHandler(_ => ++call == 1 ? HttpStatusCode.OK : HttpStatusCode.Unauthorized);
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var spool  = new TelemetrySpool(spoolPath);
-        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", Clock, 0,
             relay: Target);
 
-        for (var i = 0; i < 125; i++) client.Enqueue(CliEvent("status", DateTimeOffset.UnixEpoch.AddSeconds(i)));
+        for (var i = 0; i < 125; i++) client.Enqueue(CliEvent("status", Now.AddSeconds(-i)));
 
         await Assert.That(await client.FlushAsync(DeviceId, TimeSpan.FromSeconds(5))).IsFalse();
         await Assert.That(handler.Requests.Count).IsEqualTo(2);
         await Assert.That(handler.Requests.All(r => r.Uri.Host == "kurrent.kcap.ai")).IsTrue();
+        await Assert.That(spool.DrainAll(0).Count).IsEqualTo(25);
+    }
+
+    [Test]
+    public async Task BuildBatches_drops_events_outside_server_timestamp_window() {
+        var stale  = CliEvent("status", Now - TimeSpan.FromDays(8));
+        var future = CliEvent("status", Now + TimeSpan.FromMinutes(10));
+        var fresh  = CliEvent("setup", Now.AddMinutes(-1));
+
+        var batches = TelemetryRelayPayload.BuildBatches(
+            [stale, future, fresh], DeviceId, Capacitor.Telemetry.Catalog.TelemetryCatalog.Current, Now);
+
+        await Assert.That(batches.Count).IsEqualTo(1);
+        await Assert.That(batches[0].Events.Count).IsEqualTo(1);
+        var ev = JsonNode.Parse(batches[0].Body)!["events"]!.AsArray()[0]!.AsObject();
+        await Assert.That(ev["properties"]!["command"]!.GetValue<string>()).IsEqualTo("setup");
     }
 
     [Test]
     public async Task Client_event_id_is_stable_across_different_batch_positions() {
-        var a = CliEvent("status", DateTimeOffset.UnixEpoch.AddSeconds(1));
-        var b = CliEvent("setup", DateTimeOffset.UnixEpoch.AddSeconds(2));
+        var a = CliEvent("status", Now.AddSeconds(-2));
+        var b = CliEvent("setup", Now.AddSeconds(-1));
 
-        var batch1 = TelemetryRelayPayload.BuildBatches([a, b], DeviceId, Capacitor.Telemetry.Catalog.TelemetryCatalog.Current);
-        var batch2 = TelemetryRelayPayload.BuildBatches([b], DeviceId, Capacitor.Telemetry.Catalog.TelemetryCatalog.Current);
+        var batch1 = TelemetryRelayPayload.BuildBatches([a, b], DeviceId, Capacitor.Telemetry.Catalog.TelemetryCatalog.Current, Now);
+        var batch2 = TelemetryRelayPayload.BuildBatches([b], DeviceId, Capacitor.Telemetry.Catalog.TelemetryCatalog.Current, Now);
 
-        var idInBatch1 = JsonNode.Parse(batch1[0])!["events"]!.AsArray()[1]!["client_event_id"]!.GetValue<string>();
-        var idInBatch2 = JsonNode.Parse(batch2[0])!["events"]!.AsArray()[0]!["client_event_id"]!.GetValue<string>();
+        var idInBatch1 = JsonNode.Parse(batch1[0].Body)!["events"]!.AsArray()[1]!["client_event_id"]!.GetValue<string>();
+        var idInBatch2 = JsonNode.Parse(batch2[0].Body)!["events"]!.AsArray()[0]!["client_event_id"]!.GetValue<string>();
         await Assert.That(idInBatch1).IsEqualTo(idInBatch2);
     }
 
@@ -167,7 +206,7 @@ public class TelemetryRelayTests {
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var state  = new TelemetryRelayState(Path.Combine(Path.GetDirectoryName(spoolPath)!, "telemetry-relay.json"));
         var spool  = new TelemetrySpool(spoolPath);
-        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", Clock, 0,
             relay: Target, relayState: state);
 
         client.Enqueue(CliEvent());
@@ -189,7 +228,7 @@ public class TelemetryRelayTests {
             req.RequestUri!.Host == "kurrent.kcap.ai" ? HttpStatusCode.Unauthorized : HttpStatusCode.OK);
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var spool  = new TelemetrySpool(spoolPath);
-        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", Clock, 0,
             relay: Target);
 
         client.Enqueue(CliEvent());
@@ -203,7 +242,7 @@ public class TelemetryRelayTests {
         var handler = new RecordingHandler(_ => HttpStatusCode.InternalServerError);
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var spool  = new TelemetrySpool(spoolPath);
-        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", Clock, 0,
             relay: Target);
 
         client.Enqueue(CliEvent());
@@ -213,15 +252,35 @@ public class TelemetryRelayTests {
     }
 
     [Test]
+    public async Task Relay_transport_failure_marks_unreachable_and_backs_off_next_flush() {
+        var handler = new RecordingHandler((Func<HttpRequestMessage, HttpResponseMessage>)(_ => throw new HttpRequestException("connect refused")));
+        using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
+        var spool  = new TelemetrySpool(spoolPath);
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", Clock, 0,
+            relay: Target);
+
+        client.Enqueue(CliEvent());
+        await Assert.That(await client.FlushAsync(DeviceId, TimeSpan.FromSeconds(2))).IsFalse();
+        await Assert.That(handler.Requests.Count).IsEqualTo(1);
+        await Assert.That(spool.UnreachableSince()).IsEqualTo(Now);
+
+        // Second flush within the backoff window spools without attempting another HTTP request.
+        client.Enqueue(CliEvent("setup"));
+        await Assert.That(await client.FlushAsync(DeviceId, TimeSpan.FromSeconds(2))).IsFalse();
+        await Assert.That(handler.Requests.Count).IsEqualTo(1);
+        await Assert.That(spool.DrainAll(0).Count).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task Relay_chunks_over_100_events_and_sends_link_header_only_on_first_batch() {
         var handler = new RecordingHandler(_ => HttpStatusCode.OK);
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var state  = new TelemetryRelayState(Path.Combine(Path.GetDirectoryName(spoolPath)!, "telemetry-relay.json"));
         var spool  = new TelemetrySpool(spoolPath);
-        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", Clock, 0,
             relay: Target, relayState: state);
 
-        for (var i = 0; i < 125; i++) client.Enqueue(CliEvent("status", DateTimeOffset.UnixEpoch.AddSeconds(i)));
+        for (var i = 0; i < 125; i++) client.Enqueue(CliEvent("status", Now.AddSeconds(-i)));
 
         await Assert.That(await client.FlushAsync(DeviceId, TimeSpan.FromSeconds(5))).IsTrue();
         await Assert.That(handler.Requests.Count).IsEqualTo(2);
@@ -305,12 +364,12 @@ public class TelemetryRelayTests {
         var handler = new RecordingHandler(_ => AnalyticsDisabled403());
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var spool  = new TelemetrySpool(spoolPath);
-        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", Clock, 0,
             relay: Target);
 
         var switched = new TelemetryEvent("usage_data_switched", new JsonObject {
             ["source"] = "cli", ["state"] = "off", ["via"] = "cli_config",
-        }, DateTimeOffset.UnixEpoch);
+        }, Now);
 
         await Assert.That(await client.SendAlone(switched, DeviceId, TimeSpan.FromSeconds(2))).IsFalse();
         await Assert.That(handler.Requests.Count).IsEqualTo(1);
