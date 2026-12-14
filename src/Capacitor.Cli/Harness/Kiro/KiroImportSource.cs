@@ -7,6 +7,7 @@ using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Harness.Titles;
 using Capacitor.Cli.Recording.Harness.Kiro;
 using Capacitor.Cli.Recording.PrDetection;
+using Capacitor.Models.Transcripts.Harness.Kiro;
 
 namespace Capacitor.Cli.Harness.Kiro;
 
@@ -17,10 +18,12 @@ namespace Capacitor.Cli.Harness.Kiro;
 /// the server's <c>KiroTranscriptNormalizer</c>). The sibling <c>{id}.json</c>
 /// carries cwd / model / title / timestamps. Every JSONL line maps to a canonical
 /// event (<c>Prompt</c> / <c>AssistantMessage</c> / <c>ToolResults</c>), so the
-/// "last import-relevant line" is simply the last non-blank line.
+/// "last import-relevant line" is simply the last non-blank line. Sessions Kiro ran on KAS
+/// (<see cref="KiroKasSessions"/>) are discovered beside them and stored by their UUID.
 /// </summary>
 internal sealed class KiroImportSource : IImportSource {
     readonly string                                 _sessionsDir;
+    readonly string?                                _kasSessionsRoot;
     readonly KiroCrewPaths                          _crew;
     readonly TimeProvider                           _time;
 
@@ -32,16 +35,18 @@ internal sealed class KiroImportSource : IImportSource {
         string                                  sessionsDir,
         KiroCrewPaths                           crew,
         GitProviderRouter                        router,
-        TimeProvider                            time
+        TimeProvider                            time,
+        string?                                 kasSessionsRoot = null
     ) {
-        _sessionsDir  = sessionsDir;
+        _sessionsDir     = sessionsDir;
+        _kasSessionsRoot = kasSessionsRoot;
         _crew         = crew;
         _time         = time;
     }
 
     public HarnessId Vendor => HarnessId.Kiro;
 
-    public bool IsAvailable => Directory.Exists(_sessionsDir);
+    public bool IsAvailable => Directory.Exists(_sessionsDir) || (_kasSessionsRoot is not null && Directory.Exists(_kasSessionsRoot));
 
     /// <summary>
     /// False — Kiro names each session in the sibling <c>{id}.json</c>, which
@@ -60,30 +65,16 @@ internal sealed class KiroImportSource : IImportSource {
 
         var result = new List<DiscoveredSession>();
 
-        if (!Directory.Exists(_sessionsDir))
-            return Task.FromResult<IReadOnlyList<DiscoveredSession>>(result);
-
-        foreach (var jsonl in GuardedDiscovery.EnumerateFiles(_sessionsDir, "*.jsonl", recursive: false)) {
+        foreach (var (id, jsonl) in Transcripts()) {
             ct.ThrowIfCancellationRequested();
 
-            // Filename stem is the dashed session UUID Kiro uses for both files.
-            var dashed = Path.GetFileNameWithoutExtension(jsonl);
-
-            // Kiro session files are UUID-named, and the live hook path rejects
-            // non-GUID ids. Apply the same guard so a stray *.jsonl (backup,
-            // export, debug dump, partial rename) isn't discovered as a session
-            // and then probed against /api/sessions/{id}/... with a non-session id.
-            if (!Guid.TryParse(dashed, out _)) continue;
-
-            var dashless = dashed.Replace("-", "");
+            var dashed   = id.ToString("D");
+            var dashless = id.ToString("N");
 
             if (sessionFilter is not null && !string.Equals(dashless, sessionFilter, StringComparison.Ordinal))
                 continue;
 
-            // The metadata sibling sits next to the .jsonl (respects a custom
-            // sessions dir), so derive it from the discovered path rather than
-            // the global ~/.kiro location.
-            var meta = KiroSessionMeta.TryRead(Path.ChangeExtension(jsonl, ".json"));
+            var meta = KiroSessionMeta.TryRead(KiroKasSessions.MetadataFor(jsonl));
 
             if (normalizedCwd is not null
              && (meta?.Cwd is null || !ImportPaths.NormalizeForComparison(meta.Cwd).Equals(normalizedCwd, ImportPaths.PathComparison)))
@@ -114,6 +105,23 @@ internal sealed class KiroImportSource : IImportSource {
         }
 
         return Task.FromResult<IReadOnlyList<DiscoveredSession>>(result);
+    }
+
+    /// <summary>Kiro CLI's logs, UUID-named so a stray <c>*.jsonl</c> (a backup, an export) is not taken for a
+    /// session, then KAS's.</summary>
+    IEnumerable<(Guid Id, string Path)> Transcripts() {
+        if (Directory.Exists(_sessionsDir)) {
+            foreach (var jsonl in GuardedDiscovery.EnumerateFiles(_sessionsDir, "*.jsonl", recursive: false)) {
+                if (Guid.TryParse(Path.GetFileNameWithoutExtension(jsonl), out var id)) yield return (id, jsonl);
+            }
+        }
+
+        if (_kasSessionsRoot is null) yield break;
+
+        foreach (var (id, dir) in KiroKasSessions.Enumerate(_kasSessionsRoot)) {
+            var messages = KiroKasSessions.MessagesPath(dir);
+            if (File.Exists(messages)) yield return (id, messages);
+        }
     }
 
     public Task<IReadOnlyList<ImportCommand.SessionClassification>> ClassifyAsync(
@@ -189,7 +197,8 @@ internal sealed class KiroImportSource : IImportSource {
         // When there's usage, send an enriched copy (same lines/order/numbers, a
         // _kcap_usage field added to the anchor lines); otherwise send the file
         // as-is. The enriched copy is a temp file SendTranscriptBatches reads.
-        var anchors  = KiroUsage.AnchorMap(SafeReadText(Path.ChangeExtension(transcriptPath, ".json")));
+        // KAS keeps no such per-turn usage in its session.json.
+        var anchors  = KiroUsage.AnchorMap(KiroKasSessions.IsMessagesPath(transcriptPath) ? null : SafeReadText(Path.ChangeExtension(transcriptPath, ".json")));
         var sendPath = transcriptPath;
         string? enrichedTemp = null;
 
@@ -250,12 +259,14 @@ internal sealed class KiroImportSource : IImportSource {
     /// <summary>
     /// True when the line maps to a canonical event under the server's
     /// KiroTranscriptNormalizer — kind <c>Prompt</c> / <c>AssistantMessage</c> /
-    /// <c>ToolResults</c>. Other kinds are skipped server-side and never advance
+    /// <c>ToolResults</c>, or a KAS conversation line. Other lines are skipped server-side and never advance
     /// the transcript watermark, so a fully-imported session stays AlreadyLoaded.
     /// </summary>
     internal static bool IsImportRelevantLine(string line) {
         try {
             using var doc = JsonDocument.Parse(line);
+            if (KiroKasLine.Payload(doc.RootElement) is { } payload) return KiroKasLine.IsConversation(payload);
+
             return doc.RootElement.Str("kind") is "Prompt" or "AssistantMessage" or "ToolResults";
         } catch {
             return false;

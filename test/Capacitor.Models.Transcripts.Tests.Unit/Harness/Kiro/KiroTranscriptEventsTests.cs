@@ -426,4 +426,71 @@ public class KiroTranscriptEventsTests {
     public async Task A_tool_call_is_classified_by_its_native_name(string name, string kind) {
         await Assert.That(KiroToolKinds.Of(name)).IsEqualTo(kind);
     }
+
+    // ── KAS ────────────────────────────────────────────────────────────────────────────────────
+
+    static readonly DateTimeOffset KasTime = new(2026, 12, 14, 19, 51, 48, 335, TimeSpan.Zero);
+
+    static string Kas(string id, string payload, string timestamp = "2026-12-14T19:51:48.335Z") =>
+        $$"""{"id":"{{id}}","timestamp":"{{timestamp}}","payload":{{payload}}}""";
+
+    /// <summary>KAS opens every Crew prompt with its session context block, whose marker runs straight on.</summary>
+    [Test]
+    public async Task A_kas_prompt_is_the_users_request_at_its_own_time_on_its_line_id() {
+        var envelope = "[SESSION CONTEXT -- background reference only, NOT a task to act on.\n[RUNTIME] KiroCrew dashboard\n[END OF SESSION CONTEXT])[CURRENT USER REQUEST -- respond to this]\nRead the README";
+        var e = E(Kas("u1", $$"""{"type":"user","content":{{JsonSerializer.Serialize(envelope)}},"documents":[],"images":[]}""")).Single();
+
+        await Assert.That(((UserMessageReceived)e.Payload).Content).IsEqualTo("Read the README");
+        await Assert.That(e.Timestamp).IsEqualTo(KasTime);
+        await Assert.That(e.EventId).IsEqualTo(TranscriptIds.KiroRecord(Session, "u1", "user"));
+    }
+
+    [Test]
+    public async Task A_kas_reply_is_assistant_text_and_its_reasoning_is_not() {
+        var reply     = E(Kas("a1", """{"type":"assistant","content":"Both are # kcap","operationType":"Say"}""")).Single();
+        var reasoning = E(Kas("a0", """{"type":"assistant","content":"...","operationType":"Reasoning","reasoningSignature":"x"}"""));
+
+        await Assert.That(((AssistantTextGenerated)reply.Payload).Content).IsEqualTo("Both are # kcap");
+        await Assert.That(reply.EventId).IsEqualTo(TranscriptIds.KiroRecord(Session, "a1", "text:0"));
+        await Assert.That(reasoning).IsEmpty();
+    }
+
+    /// <summary>A call is keyed by its call id, so KAS logging it again as it is approved stores it once.</summary>
+    [Test]
+    public async Task A_kas_tool_call_and_its_result_pair_on_the_call_id() {
+        var call   = E(Kas("call_1-call", """{"type":"tool_call","toolCallId":"call_1","toolName":"read_file","args":{"path":"README.md"},"status":"approved"}""")).Single();
+        var again  = E(Kas("call_1-call2", """{"type":"tool_call","toolCallId":"call_1","toolName":"read_file","args":{"path":"README.md"},"status":"completed"}""")).Single();
+        var result = E(Kas("call_1-result", """{"type":"tool_result","toolCallId":"call_1","content":"# kcap","success":true}""")).Single();
+
+        var info = ((AssistantToolCallsGenerated)call.Payload).ToolCalls.Single();
+        await Assert.That(info.CallId).IsEqualTo("call_1");
+        await Assert.That(info.ToolName).IsEqualTo("read_file");
+        await Assert.That(info.Arguments.Fields["path"].StringValue).IsEqualTo("README.md");
+        await Assert.That(again.EventId).IsEqualTo(call.EventId);
+
+        var received = (ToolResultReceived)result.Payload;
+        await Assert.That(received.CallId).IsEqualTo("call_1");
+        await Assert.That(received.Result).IsEqualTo("# kcap");
+        await Assert.That(KiroSlug(result)!.Fields["success"].BoolValue).IsTrue();
+        await Assert.That(result.EventId).IsEqualTo(TranscriptIds.KiroRecord(Session, "call_1", "result"));
+    }
+
+    [Test]
+    [Arguments("""{"type":"turn_start","turnId":"t1"}""")]
+    [Arguments("""{"type":"session_metadata","key":"contextUsage","value":{"usagePercentage":4.5}}""")]
+    [Arguments("""{"type":"usage_summary","promptTurnSummaries":[]}""")]
+    [Arguments("""{"type":"pending_interaction","toolCallId":"call_1"}""")]
+    public async Task A_kas_line_that_is_not_conversation_emits_nothing(string payload) {
+        await Assert.That(E(Kas("x", payload))).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_kas_line_with_an_unreadable_time_takes_its_turns_prompt_time() {
+        var ctx = Context();
+        E(Kas("u1", """{"type":"user","content":"hi"}"""), ctx);
+
+        var reply = E(Kas("a1", """{"type":"assistant","content":"hello","operationType":"Say"}""", timestamp: "yesterday"), ctx).Single();
+
+        await Assert.That(reply.Timestamp).IsEqualTo(KasTime);
+    }
 }

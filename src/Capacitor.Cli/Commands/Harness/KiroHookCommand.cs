@@ -27,7 +27,8 @@ namespace Capacitor.Cli.Commands.Harness;
 ///                event id collapses them to one SessionStarted and the
 ///                idempotent EnsureWatcherRunning is a no-op once live. The
 ///                watcher tails Kiro's append-only JSONL session log
-///                (~/.kiro/sessions/cli/{id}.jsonl), streams it (vendor=kiro), and
+///                (~/.kiro/sessions/cli/{id}.jsonl, or KAS's
+///                ~/.kiro/sessions/{hash}/sess_{id}/messages.jsonl), streams it (vendor=kiro), and
 ///                — because Kiro has NO session-end hook — synthesizes
 ///                /hooks/session-end/kiro when it observes the kiro-cli process exit.
 ///   (any other) → no-op exit 0.
@@ -166,9 +167,20 @@ sealed class KiroHookCommand(
     /// remaining budget, which the memory fetch and the POST still need. The file reads run behind that
     /// same deadline, so a slow or oversized Crew tree is abandoned rather than awaited.
     /// </summary>
-    async Task<string?> ResolveCrewParentAsync(string dashedSessionId, HookBudget budget) {
+    async Task<string?> ResolveCrewParentAsync(string dashedSessionId, string? parentChatKey, HookBudget budget) {
         var kiro = harnesses.Of<KiroHarness>();
         if (!kiro.Crew.IsPresent()) return null;
+
+        // On KAS, Crew runs the hook itself and names the spawning chat, but withholds KIROCREW_SPAWNED.
+        if (parentChatKey is { Length: > 0 }) {
+            var lookup = Task.Run(() => KiroCrewParentResolver.ParentOfChat(kiro.Crew, kiro.Paths.SessionsDir, parentChatKey, dashedSessionId, budget.Time.GetUtcNow()));
+
+            try {
+                return await lookup.WaitAsync(TimeSpan.FromTicks(Math.Min(CrewParentWait.Ticks, budget.Remaining.Ticks / 2)), budget.Time);
+            } catch (TimeoutException) {
+                return null;
+            }
+        }
 
         var wait     = TimeSpan.FromTicks(Math.Min(CrewParentWait.Ticks, budget.Remaining.Ticks / 2));
         var deadline = budget.Time.GetUtcNow() + wait;
@@ -222,22 +234,15 @@ sealed class KiroHookCommand(
         // MUST exit 0 with empty stdout.
         if (eventName != "agentSpawn") return 0;
 
-        // Kiro's session id is the conversation UUID (dashed). Unlike every other
-        // vendor it is NOT in the hook's STDIN payload — Kiro's agentSpawn payload
-        // is only {hook_event_name, cwd, prompt}. Kiro instead exposes the id to
-        // hook processes via the KIRO_SESSION_ID env var, so read it from there
-        // (with a payload fallback in case a future schema adds the field). Keep the
-        // dashed form for the server payload (matches the transcript's
-        // conversation_id) and the dashless form for local keys (watcher pid file /
-        // disable markers), mirroring every other vendor dispatcher.
-        var dashedSessionId = Environment.GetEnvironmentVariable("KIRO_SESSION_ID");
-        if (string.IsNullOrEmpty(dashedSessionId)) {
-            dashedSessionId = TryGetString(node, "session_id");
+        // Kiro's agentSpawn payload carries no session id; Kiro, and Crew on KAS, export it as KIRO_SESSION_ID.
+        // A KAS id is sess_<uuid> and is stored by its UUID, so both backends key sessions alike.
+        var rawSessionId = Environment.GetEnvironmentVariable("KIRO_SESSION_ID");
+        if (string.IsNullOrEmpty(rawSessionId)) {
+            rawSessionId = TryGetString(node, "session_id");
         }
-        if (string.IsNullOrEmpty(dashedSessionId)) return 0;
-        if (!Guid.TryParse(dashedSessionId, out _)) return 0;
+        if (!KiroSessionId.TryParse(rawSessionId, out var id)) return 0;
 
-        var sessionId = dashedSessionId.Replace("-", "");
+        var sessionId = id.ToString("N");
 
         // Mirror the Claude/Codex/Copilot disabled-session fast path: `kcap
         // disable` must stop every POST and watcher restart for the session.
@@ -259,17 +264,21 @@ sealed class KiroHookCommand(
         }
 
         var hookBudget = clock.Budget(Ceiling);
-        return await HandleAgentSpawn(dashedSessionId, sessionId, cwd, activeProfile, spool, hookBudget);
+        return await HandleAgentSpawn(id, cwd, TryGetString(node, "parent_session_key"), activeProfile, spool, hookBudget);
     }
 
     async Task<int> HandleAgentSpawn(
-            string     dashedSessionId,
-            string     sessionId,
+            Guid       id,
             string?    cwd,
+            string?    parentChatKey,
             Profile?   activeProfile,
             HookSpool  spool,
             HookBudget budget
         ) {
+        var dashedSessionId = id.ToString("D");
+        var sessionId       = id.ToString("N");
+        var kiroPaths       = harnesses.Of<KiroHarness>().Paths;
+        var transcriptPath  = kiroPaths.TranscriptPath(id);
         var forwarded = new JsonObject {
             ["hook_event_name"] = "agentSpawn",
             ["session_id"]      = dashedSessionId,
@@ -295,14 +304,13 @@ sealed class KiroHookCommand(
             forwarded["default_visibility"] = visibility;
         }
 
-        // Model lives in the sibling {id}.json (the JSONL turn lines carry none),
-        // so the server gets it only from this hook. Best-effort: at agentSpawn the
-        // file may not exist yet — the next agentSpawn (fires every prompt) backfills.
-        if (ReadKiroModel(harnesses.Of<KiroHarness>().Paths, dashedSessionId) is { } model) {
+        // The log's lines carry no model, so the server gets it only from this hook. Best-effort: at agentSpawn the
+        // metadata may not exist yet, and the next agentSpawn backfills.
+        if (ReadKiroModel(transcriptPath) is { } model) {
             forwarded["model"] = model;
         }
 
-        if (await ResolveCrewParentAsync(dashedSessionId, budget) is { } parent) {
+        if (await ResolveCrewParentAsync(dashedSessionId, parentChatKey, budget) is { } parent) {
             forwarded["parent_session_id"] = parent;
         }
 
@@ -414,12 +422,8 @@ sealed class KiroHookCommand(
 
         if (!AgentHookPoster.ShouldSpawnAfter(outcome, Url)) return 0;
 
-        // The watcher tails Kiro's own append-only session log
-        // ~/.kiro/sessions/cli/{id}.jsonl (the file is named with the dashed id).
-        // The watcher also owns session-end: ProcessWatcherSpawner resolves the kiro-cli pid and
-        // passes it as --parent-pid, so the watcher POSTs session-end/kiro when kiro-cli exits.
-        var transcriptPath = harnesses.Of<KiroHarness>().Paths.SessionJsonl(dashedSessionId);
-
+        // The watcher owns session-end: ProcessWatcherSpawner resolves the agent's pid and passes it as
+        // --parent-pid, so the watcher POSTs session-end/kiro when that process exits.
         // Bounded for the same reason as the POST, and this is the LAST step between the committed
         // injection and the zero exit. Not cheap in the worst case: the stale-watcher path kills and
         // respawns, waiting up to 5s for a graceful exit. Deferring costs one prompt of unwatched
@@ -439,19 +443,19 @@ sealed class KiroHookCommand(
     }
 
     /// <summary>
-    /// Reads the session model from the sibling <c>{id}.json</c>
-    /// (<c>session_state.rts_model_state.model_info.model_id</c>, e.g. "auto").
-    /// Returns null when the file is absent (agentSpawn can fire before Kiro
-    /// writes it) or unparseable — model is best-effort enrichment.
+    /// The session model from the log's metadata: Kiro CLI's
+    /// <c>session_state.rts_model_state.model_info.model_id</c> (e.g. "auto"), or KAS's <c>modelId</c>.
+    /// Null when the file is absent or unparseable.
     /// </summary>
-    static string? ReadKiroModel(KiroPaths paths, string dashedSessionId) {
+    static string? ReadKiroModel(string transcriptPath) {
         try {
-            var path = paths.SessionJson(dashedSessionId);
+            var path = KiroKasSessions.MetadataFor(transcriptPath);
             if (!File.Exists(path)) return null;
 
             // Shared open: never lock Kiro out of its own sidecar.
-            var model = JsonNode.Parse(File.ReadAllTextShared(path))
-                ?["session_state"]?["rts_model_state"]?["model_info"]?["model_id"]?.GetValue<string>();
+            var root  = JsonNode.Parse(File.ReadAllTextShared(path));
+            var model = root?["session_state"]?["rts_model_state"]?["model_info"]?["model_id"]?.GetValue<string>()
+                     ?? root?["modelId"]?.GetValue<string>();
 
             return string.IsNullOrWhiteSpace(model) ? null : model;
         } catch {

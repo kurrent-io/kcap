@@ -26,7 +26,7 @@ public static class KiroCrewParentResolver {
     /// <summary>The parent's dashed session id, or null when the session is not a Crew sub-agent or Crew
     /// has not recorded it yet. Scans at most <see cref="LiveScanLimit"/> sub-agents.</summary>
     public static string? ParentOf(KiroCrewPaths crew, string sessionsDir, string sessionId) {
-        if (!Guid.TryParse(sessionId, out var child) || !crew.IsPresent()) return null;
+        if (!KiroSessionId.TryParse(sessionId, out var child) || !crew.IsPresent()) return null;
 
         foreach (var record in SubagentRecords(crew, LiveScanLimit)) {
             if (record.Session != child) continue;
@@ -37,6 +37,19 @@ public static class KiroCrewParentResolver {
         return null;
     }
 
+    /// <summary>
+    /// The parent of a sub-agent whose chat Crew named directly, as its hook payload does on KAS: the newest of
+    /// the chat's sessions created before the child. Needs no sub-agent record, so it never waits on Crew
+    /// writing one.
+    /// </summary>
+    public static string? ParentOfChat(KiroCrewPaths crew, string sessionsDir, string chatKey, string sessionId, DateTimeOffset childStarted) {
+        if (!KiroSessionId.TryParse(sessionId, out var child) || string.IsNullOrEmpty(chatKey) || !crew.IsPresent()) return null;
+
+        var started = KiroCrewRecords.SessionCreatedAt(sessionsDir, child) ?? childStarted;
+
+        return ParentFor(new SubagentRecord(child, chatKey, started), KiroCrewRecords.Read(crew.SessionMapJson), sessionsDir);
+    }
+
     /// <summary>A JSON array of session ids, built by parsing: assigning strings into a
     /// <see cref="JsonArray"/> throws under NativeAOT.</summary>
     public static JsonArray SessionIdArray(IEnumerable<string> ids) =>
@@ -45,7 +58,7 @@ public static class KiroCrewParentResolver {
     /// <summary>The dashed ids of the recorded sub-agents this session spawned, newest first. Scans at
     /// most <see cref="LiveScanLimit"/> sub-agents.</summary>
     public static IReadOnlyList<string> ChildrenOf(KiroCrewPaths crew, string sessionsDir, string sessionId) {
-        if (!Guid.TryParse(sessionId, out var parent) || !crew.IsPresent()) return [];
+        if (!KiroSessionId.TryParse(sessionId, out var parent) || !crew.IsPresent()) return [];
 
         var map      = KiroCrewRecords.Read(crew.SessionMapJson);
         var children = new List<string>();
@@ -78,7 +91,7 @@ public static class KiroCrewParentResolver {
     /// chat's latest move, so this is known only while the session is its chat's current one.
     /// </summary>
     public static string? PreviousOf(KiroCrewPaths crew, string sessionId) {
-        if (!Guid.TryParse(sessionId, out var id) || !crew.IsPresent() || KiroCrewRecords.Read(crew.SessionMapJson) is not { } map) return null;
+        if (!KiroSessionId.TryParse(sessionId, out var id) || !crew.IsPresent() || KiroCrewRecords.Read(crew.SessionMapJson) is not { } map) return null;
 
         foreach (var (_, node) in map) {
             if (node is not JsonObject entry || KiroCrewRecords.GuidOf(entry, "sid") != id) continue;
@@ -92,7 +105,7 @@ public static class KiroCrewParentResolver {
     /// <summary>The dashed id of the Kiro session that replaced this one in its Crew chat, or null. Known
     /// only for the chat's latest move.</summary>
     public static string? NextOf(KiroCrewPaths crew, string sessionId) {
-        if (!Guid.TryParse(sessionId, out var id) || !crew.IsPresent() || KiroCrewRecords.Read(crew.SessionMapJson) is not { } map) return null;
+        if (!KiroSessionId.TryParse(sessionId, out var id) || !crew.IsPresent() || KiroCrewRecords.Read(crew.SessionMapJson) is not { } map) return null;
 
         foreach (var (_, node) in map) {
             if (node is not JsonObject entry || KiroCrewRecords.GuidOf(entry, "discarded_sid") != id) continue;
@@ -105,7 +118,7 @@ public static class KiroCrewParentResolver {
 
     /// <summary>Whether the session is, or was, a Crew chat's own session rather than a sub-agent's.</summary>
     public static bool IsChatSession(KiroCrewPaths crew, string sessionId) {
-        if (!Guid.TryParse(sessionId, out var id) || KiroCrewRecords.Read(crew.SessionMapJson) is not { } map) return false;
+        if (!KiroSessionId.TryParse(sessionId, out var id) || KiroCrewRecords.Read(crew.SessionMapJson) is not { } map) return false;
 
         foreach (var (_, node) in map) {
             if (node is not JsonObject entry) continue;
