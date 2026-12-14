@@ -484,6 +484,21 @@ public class KiroTranscriptEventsTests {
         await Assert.That(E(Kas("x", payload))).IsEmpty();
     }
 
+    /// <summary>Keyed by the turn, so a summary logged again under a new line id counts its credits once.</summary>
+    [Test]
+    public async Task A_kas_usage_summary_is_its_turns_credits_and_context_fill() {
+        const string summary = """{"type":"usage_summary","turnId":"t1","executionId":"t1","promptTurnSummaries":[{"unit":"credit","usage":3.25},{"unit":"credit","usage":0.5},{"unit":"request","usage":2}],"contextBreakdown":{"window":{"sizeTokens":986000,"usagePercentage":4.6}}}""";
+        var e     = E(Kas("t1-usage", summary)).Single();
+        var again = E(Kas("t1-usage2", summary)).Single();
+
+        await Assert.That(e.EventType).IsEqualTo(CanonicalEventTypes.KiroUsageBackfilled);
+        var backfill = (KiroUsageBackfill)e.Payload;
+        await Assert.That(backfill.Credits).IsEqualTo(3.75);
+        await Assert.That(backfill.ContextUsagePercentage).IsEqualTo(4.6);
+        await Assert.That(e.EventId).IsEqualTo(TranscriptIds.KiroUsage(Session, "t1"));
+        await Assert.That(again.EventId).IsEqualTo(e.EventId);
+    }
+
     [Test]
     public async Task A_kas_line_with_an_unreadable_time_takes_its_turns_prompt_time() {
         var ctx = Context();

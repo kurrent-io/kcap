@@ -197,7 +197,7 @@ internal sealed class KiroImportSource : IImportSource {
         // When there's usage, send an enriched copy (same lines/order/numbers, a
         // _kcap_usage field added to the anchor lines); otherwise send the file
         // as-is. The enriched copy is a temp file SendTranscriptBatches reads.
-        // KAS keeps no such per-turn usage in its session.json.
+        // KAS logs each turn's usage in the transcript itself.
         var anchors  = KiroUsage.AnchorMap(KiroKasSessions.IsMessagesPath(transcriptPath) ? null : SafeReadText(Path.ChangeExtension(transcriptPath, ".json")));
         var sendPath = transcriptPath;
         string? enrichedTemp = null;
@@ -259,13 +259,13 @@ internal sealed class KiroImportSource : IImportSource {
     /// <summary>
     /// True when the line maps to a canonical event under the server's
     /// KiroTranscriptNormalizer — kind <c>Prompt</c> / <c>AssistantMessage</c> /
-    /// <c>ToolResults</c>, or a KAS conversation line. Other lines are skipped server-side and never advance
+    /// <c>ToolResults</c>, or a KAS line it stores. Other lines are skipped server-side and never advance
     /// the transcript watermark, so a fully-imported session stays AlreadyLoaded.
     /// </summary>
     internal static bool IsImportRelevantLine(string line) {
         try {
             using var doc = JsonDocument.Parse(line);
-            if (KiroKasLine.Payload(doc.RootElement) is { } payload) return KiroKasLine.IsConversation(payload);
+            if (KiroKasLine.Payload(doc.RootElement) is { } payload) return KiroKasLine.IsStored(payload);
 
             return doc.RootElement.Str("kind") is "Prompt" or "AssistantMessage" or "ToolResults";
         } catch {

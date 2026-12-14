@@ -139,7 +139,8 @@ public sealed class KiroTranscriptEvents : ITranscriptProjection {
         return ProjectionResult.Of(events);
     }
 
-    /// A tool call is keyed by its call id, not its line: KAS may log one call more than once as it is approved.
+    /// A tool call is keyed by its call id and a usage summary by its turn, never by the line: KAS may log one call
+    /// more than once as it is approved.
     static ProjectionResult Kas(JsonElement root, JsonElement payload, string line, KiroContext ctx) {
         // A line whose time is missing or unreadable takes its turn's prompt time, as a Kiro CLI reply does.
         DateTimeOffset? stamped = DateTimeOffset.TryParse(root.Str("timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed)
@@ -176,6 +177,9 @@ public sealed class KiroTranscriptEvents : ITranscriptProjection {
 
                 return ProjectionResult.Of([Event(received, Id(ctx, callId, "result", line), at, recordTs)]);
             }
+            case "usage_summary" when KiroKasLine.TurnId(payload) is { Length: > 0 } turnId && ctx.IdScope.Length > 0
+                                   && KiroKasLine.TurnUsage(payload) is { } usage:
+                return ProjectionResult.Of([Event(usage, TranscriptIds.KiroUsage(ctx.IdScope, turnId), at, recordTs)]);
             default:
                 return ProjectionResult.Empty;
         }

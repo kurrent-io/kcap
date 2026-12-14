@@ -66,6 +66,8 @@ public class KiroImportSourceTests {
     [Arguments("""{"id":"r1","payload":{"type":"tool_result","toolCallId":"call_1","content":"x"}}""", true)]
     [Arguments("""{"id":"a0","payload":{"type":"assistant","content":"...","operationType":"Reasoning"}}""", false)]
     [Arguments("""{"id":"t1","payload":{"type":"turn_end","turnId":"t1"}}""", false)]
+    [Arguments("""{"id":"t1-usage","payload":{"type":"usage_summary","turnId":"t1","promptTurnSummaries":[{"unit":"credit","usage":0.5}]}}""", true)]
+    [Arguments("""{"id":"t1-usage","payload":{"type":"usage_summary","turnId":"t1","promptTurnSummaries":[]}}""", false)]
     [Arguments("not json", false)]
     public async Task is_import_relevant_line(string line, bool expected) {
         await Assert.That(KiroImportSource.IsImportRelevantLine(line)).IsEqualTo(expected);
