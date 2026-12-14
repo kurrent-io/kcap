@@ -77,6 +77,10 @@ public sealed class AuthenticatedServerReads<TChannel> : IAsyncDisposable where 
         _ = task.ContinueWith(completed => { lock (_lock) _active.Remove(completed); }, TaskScheduler.Default);
         return task;
     }
+    /// Applies to the channel reads borrow now; with none, the next one starts afresh. The action runs under the lock, so it must not block.
+    public void UpdateChannel(Action<TChannel> update) {
+        lock (_lock) if (_lease is { Retired: false } live) update(live.Channel);
+    }
     async Task<T> ReadCoreAsync<T>(Func<TChannel, CancellationToken, Task<T>> read, Func<T, bool> signedOut, T noAuth, T disposed, CancellationToken ct) {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _dispose.Token);
         if (_profiles is null || _profiles.Resolution.ServerUrl is not { Length: > 0 } url) return noAuth;
