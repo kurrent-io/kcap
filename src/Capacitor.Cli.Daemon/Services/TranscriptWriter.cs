@@ -19,9 +19,13 @@ internal sealed class TranscriptWriter(ChannelWriter<AcpEventEnvelope> channel, 
     public bool Write(AcpEventEnvelope env, AgentActivityClock? activity) {
         activity?.Advance();
 
+        // Redacted before the lock: the journal takes this copy right after the channel write, and redaction
+        // must not sit between them or hold other writers. The journal discards ephemerals, so none is redacted.
+        var recorded = journal is null || env.Ephemeral ? (AcpEventEnvelope?)null : AcpEnvelopeRedaction.Redact(env);
+
         lock (_lock) {
             if (channel.TryWrite(env)) {
-                journal?.Record(AcpEnvelopeRedaction.Redact(env));
+                if (recorded is { } redacted) journal?.Record(redacted);
                 return true;
             }
         }
