@@ -22,6 +22,9 @@ public sealed record TelemetryStartup(
 
     public TelemetryEdition Edition { get; init; } = TelemetryEdition.None;
 
+    /// <summary>Active CLI/desktop profile name, used to locate local credentials for signed-in relay.</summary>
+    public string? ProfileName { get; init; }
+
     public const string CliSource     = "cli";
     public const string DesktopSource = "desktop";
 

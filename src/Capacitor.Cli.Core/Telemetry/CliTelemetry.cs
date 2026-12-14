@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Auth;
@@ -38,6 +39,7 @@ public sealed class CliTelemetry {
     bool                    _deviceIdSaved;
     readonly object         _deviceIdGate = new();
     string?                 _orgGroup;
+    readonly StrongBox<string?> _serverUrl = new();
     TelemetryEdition        _edition;
     readonly bool           _debug;
     readonly bool           _desktop;
@@ -88,7 +90,7 @@ public sealed class CliTelemetry {
             bool debug, string signupUrl, JsonObject shared, TimeProvider time, ConfigRoot? desktopConfig = null,
             UnsavedConsent unsaved = UnsavedConsent.Share, ConfigRoot? root = null, TelemetryHost host = default,
             string endpoint = HostsSettings.DefaultTelemetry, TelemetryEdition edition = TelemetryEdition.None,
-            Func<int, ITelemetrySink>? newSink = null) {
+            Func<int, ITelemetrySink>? newSink = null, StrongBox<string?>? serverUrl = null) {
         Host      = host;
         Endpoint  = endpoint;
         _edition  = edition;
@@ -104,6 +106,7 @@ public sealed class CliTelemetry {
         _deviceIdSaved = desktopConfig is not null && deviceId is not null && TelemetryDeviceId.ReadPersisted(desktopConfig) == deviceId;
         _deviceId = deviceId;
         _orgGroup = orgGroup;
+        if (serverUrl is not null) _serverUrl = serverUrl;
         _debug    = debug;
         _shared   = shared;
         Enabled   = enabled;
@@ -163,17 +166,23 @@ public sealed class CliTelemetry {
     /// printing a disclosure or consuming a once-per-device marker.</para>
     /// </summary>
     public static CliTelemetry Start(TelemetryStartup startup, ConfigRoot config, TimeProvider time) {
-        var host = TelemetryHost.Current();
+        var host      = TelemetryHost.Current();
+        var serverUrl = new StrongBox<string?>(startup.ServerUrl);
 
-        return Start(startup, config, time, optOuts => LiveSink(startup, config, time, host, optOuts), host);
+        return Start(startup, config, time, optOuts => LiveSink(startup, config, time, host, optOuts, () => serverUrl.Value), host, serverUrl);
     }
 
     /// <summary>The sink a live facade ships through: the run's endpoint, and that endpoint's own spool.</summary>
     /// <param name="optOuts">The saved opt-out count the facade read when it chose to build this sink.</param>
     internal static TelemetryClient LiveSink(
-            TelemetryStartup startup, ConfigRoot config, TimeProvider time, TelemetryHost host, int optOuts) =>
-        new(FailFastConnect.Handler(), TelemetrySpool.For(config, startup.Endpoint), Token, startup.Endpoint, time, optOuts,
-            consent: startup.Source == TelemetryStartup.DesktopSource ? SinkConsent(config, host, optOuts) : null);
+            TelemetryStartup startup, ConfigRoot config, TimeProvider time, TelemetryHost host, int optOuts,
+            Func<string?>? serverUrl = null) {
+        var getServerUrl = serverUrl ?? (() => startup.ServerUrl);
+        return new(FailFastConnect.Handler(), TelemetrySpool.For(config, startup.Endpoint), Token, startup.Endpoint, time, optOuts,
+            consent: startup.Source == TelemetryStartup.DesktopSource ? SinkConsent(config, host, optOuts) : null,
+            relay: () => TelemetryRelay.Resolve(config, startup.ProfileName, getServerUrl(), startup.Source, time),
+            relayState: TelemetryRelayState.For(config));
+    }
 
     /// <summary>The consent a desktop sink asks before it sends or spools. A saved opt-out withdraws it. One saved after
     /// the sink was built, even with an opt-in after it, leaves the sink nothing to send or spool, but the spool to the
@@ -204,7 +213,7 @@ public sealed class CliTelemetry {
     /// <param name="sink">Given the saved opt-out count the facade read, so the sink and the facade hold the same one.</param>
     internal static CliTelemetry Start(
             TelemetryStartup startup, ConfigRoot config, TimeProvider time, Func<int, ITelemetrySink> sink,
-            TelemetryHost host = default) {
+            TelemetryHost host = default, StrongBox<string?>? serverUrl = null) {
         try {
             // An app-spawned child: no notice, no device id, no events.
             if (startup.Suppressed) return Disabled(time, startup.Unsaved, host);
@@ -251,7 +260,8 @@ public sealed class CliTelemetry {
                 host: host,
                 endpoint: startup.Endpoint,
                 edition: startup.Edition,
-                newSink: sink);
+                newSink: sink,
+                serverUrl: serverUrl);
 
             // Minted here rather than in Announce so the key is in the shared bag before ANY event
             // can be captured — first_run included, which is once per device and unrepairable by
@@ -355,6 +365,7 @@ public sealed class CliTelemetry {
             if (!Enabled && !CanResume) return;
 
             lock (_sharedGate) {
+                _serverUrl.Value     = serverUrl;
                 _orgGroup            = PostHogPayload.OrgGroup(serverUrl);
                 _edition             = edition;
                 _shared["edition"]   = edition.Wire();

@@ -1,0 +1,232 @@
+using System.Net;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Capacitor.Cli.Core.Auth;
+using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Core.Telemetry;
+
+namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
+
+public class TelemetryRelayTests {
+    const string DeviceId  = "0123456789abcdef0123456789abcdef";
+    const string ServerUrl = "https://kurrent.kcap.ai";
+    const string UserAgent = "kcap/1.5.0 (macos-arm64; cli)";
+
+    sealed record RecordedRequest(Uri Uri, string? Auth, string? UserAgent, string? LinkId, string Body);
+
+    sealed class RecordingHandler(Func<HttpRequestMessage, HttpStatusCode> respond) : HttpMessageHandler {
+        public List<RecordedRequest> Requests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) {
+            var body = request.Content is null ? "" : await request.Content.ReadAsStringAsync(ct);
+            request.Headers.TryGetValues(TelemetryRelay.LinkAnonymousIdHeader, out var linkVals);
+            Requests.Add(new(
+                request.RequestUri!,
+                request.Headers.Authorization?.ToString(),
+                request.Headers.UserAgent.ToString(),
+                linkVals?.FirstOrDefault(),
+                body));
+
+            return new HttpResponseMessage(respond(request));
+        }
+    }
+
+    static TelemetryEvent CliEvent(string command = "status", DateTimeOffset? at = null) =>
+        new("cli_command_ran", new JsonObject {
+            ["source"]        = "cli",
+            ["command"]       = command,
+            ["result"]        = "success",
+            ["exit_code"]     = 0,
+            ["secret_unused"] = "/Users/alice/private",
+        }, at ?? new DateTimeOffset(2026, 12, 14, 12, 0, 0, TimeSpan.Zero));
+
+    static TelemetryRelayTarget Target() => new(ServerUrl, "tok-abc", UserAgent);
+
+    [Test]
+    public async Task Relay_posts_batch_with_headers_install_id_and_links_anonymous_id_once() {
+        var handler = new RecordingHandler(_ => HttpStatusCode.OK);
+        using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
+        var state  = new TelemetryRelayState(Path.Combine(Path.GetDirectoryName(spoolPath)!, "telemetry-relay.json"));
+        var spool  = new TelemetrySpool(spoolPath);
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+            relay: Target, relayState: state);
+
+        client.Enqueue(CliEvent("unknown_cmd"));
+        await Assert.That(await client.FlushAsync(DeviceId, TimeSpan.FromSeconds(2))).IsTrue();
+
+        await Assert.That(handler.Requests.Count).IsEqualTo(1);
+        var first = handler.Requests[0];
+        await Assert.That(first.Uri.ToString()).IsEqualTo($"{ServerUrl}/api/analytics/events");
+        await Assert.That(first.Auth).IsEqualTo("Bearer tok-abc");
+        await Assert.That(first.UserAgent).IsEqualTo(UserAgent);
+        await Assert.That(first.LinkId).IsEqualTo(DeviceId);
+
+        var ev = JsonNode.Parse(first.Body)!["events"]!.AsArray()[0]!.AsObject();
+        await Assert.That(ev["event"]!.GetValue<string>()).IsEqualTo("cli_command_ran");
+        await Assert.That(Guid.TryParse(ev["client_event_id"]!.GetValue<string>(), out var id) && id != Guid.Empty).IsTrue();
+        var props = ev["properties"]!.AsObject();
+        await Assert.That(props["install_id"]!.GetValue<string>()).IsEqualTo(DeviceId);
+        await Assert.That(props["command"]!.GetValue<string>()).IsEqualTo("other");
+        await Assert.That(props["secret_unused"]).IsNull();
+
+        // Second flush to the same server omits the link header.
+        client.Enqueue(CliEvent("status"));
+        await Assert.That(await client.FlushAsync(DeviceId, TimeSpan.FromSeconds(2))).IsTrue();
+        await Assert.That(handler.Requests.Count).IsEqualTo(2);
+        await Assert.That(handler.Requests[1].LinkId).IsNull();
+    }
+
+    [Test]
+    public async Task Relay_403_refusal_clears_spool_and_never_falls_back_to_direct_posthog() {
+        var handler = new RecordingHandler(_ => HttpStatusCode.Forbidden);
+        using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
+        var spool  = new TelemetrySpool(spoolPath);
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+            relay: Target);
+
+        spool.Append([CliEvent()], 0);
+        client.Enqueue(CliEvent());
+
+        await Assert.That(await client.FlushAsync(DeviceId, TimeSpan.FromSeconds(2))).IsTrue();
+        await Assert.That(handler.Requests.Count).IsEqualTo(1);
+        await Assert.That(handler.Requests[0].Uri.Host).IsEqualTo("kurrent.kcap.ai");
+        await Assert.That(spool.DrainAll(0)).IsEmpty();
+    }
+
+    [Test]
+    public async Task Relay_404_caches_unsupported_and_falls_back_to_direct_posthog() {
+        var handler = new RecordingHandler(req =>
+            req.RequestUri!.Host == "kurrent.kcap.ai" ? HttpStatusCode.NotFound : HttpStatusCode.OK);
+        using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
+        var state  = new TelemetryRelayState(Path.Combine(Path.GetDirectoryName(spoolPath)!, "telemetry-relay.json"));
+        var spool  = new TelemetrySpool(spoolPath);
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+            relay: Target, relayState: state);
+
+        client.Enqueue(CliEvent());
+        await Assert.That(await client.FlushAsync(DeviceId, TimeSpan.FromSeconds(2))).IsTrue();
+        await Assert.That(handler.Requests.Count).IsEqualTo(2);
+        await Assert.That(handler.Requests[0].Uri.Host).IsEqualTo("kurrent.kcap.ai");
+        await Assert.That(handler.Requests[1].Uri.ToString()).IsEqualTo("https://phog.example/batch/");
+
+        // Subsequent flush skips the unsupported server and goes directly to PostHog.
+        client.Enqueue(CliEvent());
+        await Assert.That(await client.FlushAsync(DeviceId, TimeSpan.FromSeconds(2))).IsTrue();
+        await Assert.That(handler.Requests.Count).IsEqualTo(3);
+        await Assert.That(handler.Requests[2].Uri.Host).IsEqualTo("phog.example");
+    }
+
+    [Test]
+    public async Task Relay_401_falls_back_to_direct_posthog() {
+        var handler = new RecordingHandler(req =>
+            req.RequestUri!.Host == "kurrent.kcap.ai" ? HttpStatusCode.Unauthorized : HttpStatusCode.OK);
+        using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
+        var spool  = new TelemetrySpool(spoolPath);
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+            relay: Target);
+
+        client.Enqueue(CliEvent());
+        await Assert.That(await client.FlushAsync(DeviceId, TimeSpan.FromSeconds(2))).IsTrue();
+        await Assert.That(handler.Requests.Count).IsEqualTo(2);
+        await Assert.That(handler.Requests[1].Uri.ToString()).IsEqualTo("https://phog.example/batch/");
+    }
+
+    [Test]
+    public async Task Relay_500_spills_without_falling_back_to_direct_posthog() {
+        var handler = new RecordingHandler(_ => HttpStatusCode.InternalServerError);
+        using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
+        var spool  = new TelemetrySpool(spoolPath);
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+            relay: Target);
+
+        client.Enqueue(CliEvent());
+        await Assert.That(await client.FlushAsync(DeviceId, TimeSpan.FromSeconds(2))).IsFalse();
+        await Assert.That(handler.Requests.Count).IsEqualTo(1);
+        await Assert.That(spool.DrainAll(0).Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Relay_chunks_over_100_events_and_sends_link_header_only_on_first_batch() {
+        var handler = new RecordingHandler(_ => HttpStatusCode.OK);
+        using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
+        var state  = new TelemetryRelayState(Path.Combine(Path.GetDirectoryName(spoolPath)!, "telemetry-relay.json"));
+        var spool  = new TelemetrySpool(spoolPath);
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+            relay: Target, relayState: state);
+
+        for (var i = 0; i < 125; i++) client.Enqueue(CliEvent("status", DateTimeOffset.UnixEpoch.AddSeconds(i)));
+
+        await Assert.That(await client.FlushAsync(DeviceId, TimeSpan.FromSeconds(5))).IsTrue();
+        await Assert.That(handler.Requests.Count).IsEqualTo(2);
+        await Assert.That(JsonNode.Parse(handler.Requests[0].Body)!["events"]!.AsArray().Count).IsEqualTo(100);
+        await Assert.That(JsonNode.Parse(handler.Requests[1].Body)!["events"]!.AsArray().Count).IsEqualTo(25);
+        await Assert.That(handler.Requests[0].LinkId).IsEqualTo(DeviceId);
+        await Assert.That(handler.Requests[1].LinkId).IsNull();
+    }
+
+    [Test]
+    public async Task Resolve_validates_local_token_expiry_and_server_binding() {
+        using var tmp = TempDir.WithPathTo("tokens", out var tokensDir);
+        var root   = new ConfigRoot(Path.GetDirectoryName(tokensDir)!, ManagedSource.None);
+        var now    = new DateTimeOffset(2026, 12, 14, 12, 0, 0, TimeSpan.Zero);
+        var clock  = new FixedTimeProvider(now);
+        Directory.CreateDirectory(tokensDir);
+
+        // No token file -> null
+        await Assert.That(TelemetryRelay.Resolve(root, "work", ServerUrl, TelemetryStartup.CliSource, clock)).IsNull();
+
+        // Expired token -> null
+        WriteTokens(Path.Combine(tokensDir, "work.json"), new StoredTokens {
+            AccessToken    = "expired",
+            ExpiresAt      = now.AddSeconds(-10),
+            GitHubUsername = "alice",
+            ServerUrl      = ServerUrl,
+        });
+        await Assert.That(TelemetryRelay.Resolve(root, "work", ServerUrl, TelemetryStartup.CliSource, clock)).IsNull();
+
+        // Valid token bound to a different server -> null
+        WriteTokens(Path.Combine(tokensDir, "work.json"), new StoredTokens {
+            AccessToken    = "valid",
+            ExpiresAt      = now.AddHours(1),
+            GitHubUsername = "alice",
+            ServerUrl      = "https://other.kcap.ai",
+        });
+        await Assert.That(TelemetryRelay.Resolve(root, "work", ServerUrl, TelemetryStartup.CliSource, clock)).IsNull();
+
+        // Valid token bound to matching server -> resolves with desktop User-Agent
+        WriteTokens(Path.Combine(tokensDir, "work.json"), new StoredTokens {
+            AccessToken    = "valid-desktop",
+            ExpiresAt      = now.AddHours(1),
+            GitHubUsername = "alice",
+            ServerUrl      = ServerUrl,
+        });
+        var resolved = TelemetryRelay.Resolve(root, "work", ServerUrl, TelemetryStartup.DesktopSource, clock);
+        await Assert.That(resolved).IsNotNull();
+        await Assert.That(resolved!.AccessToken).IsEqualTo("valid-desktop");
+        await Assert.That(resolved.UserAgent.EndsWith("; desktop)")).IsTrue();
+    }
+
+    [Test]
+    public async Task SendAlone_relays_when_signed_in_and_respects_403_refusal() {
+        var handler = new RecordingHandler(_ => HttpStatusCode.Forbidden);
+        using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
+        var spool  = new TelemetrySpool(spoolPath);
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+            relay: Target);
+
+        var switched = new TelemetryEvent("usage_data_switched", new JsonObject {
+            ["source"] = "cli", ["state"] = "off", ["via"] = "cli_config",
+        }, DateTimeOffset.UnixEpoch);
+
+        await Assert.That(await client.SendAlone(switched, DeviceId, TimeSpan.FromSeconds(2))).IsFalse();
+        await Assert.That(handler.Requests.Count).IsEqualTo(1);
+        await Assert.That(handler.Requests[0].Uri.Host).IsEqualTo("kurrent.kcap.ai");
+    }
+
+    static void WriteTokens(string path, StoredTokens tokens) =>
+        File.WriteAllText(path, JsonSerializer.Serialize(tokens, CapacitorJsonContext.Default.StoredTokens));
+
+    sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+}
