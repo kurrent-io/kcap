@@ -1314,6 +1314,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(IReadOnlyDictionary<string, string>))]
 [JsonSerializable(typeof(TelemetryStateFile))]
 [JsonSerializable(typeof(TelemetryDeviceIdFile))]
+[JsonSerializable(typeof(TelemetryRelayStateFile))]
 // UseStringEnumConverter=true matches the server's SignalR JSON protocol, which
 // serialises enums (e.g. LaunchKind) as camelCase strings. Without it the
 // source-gen LaunchKind JsonTypeInfo defaults to numeric and silently drops the

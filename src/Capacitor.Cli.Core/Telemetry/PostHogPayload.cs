@@ -76,7 +76,7 @@ public static class PostHogPayload {
         }.ToJsonString();
     }
 
-    static JsonNode? Allowed(PropertySpec spec, JsonNode? value) {
+    internal static JsonNode? Allowed(PropertySpec spec, JsonNode? value) {
         if (value is not JsonValue scalar) return null;
 
         var kind = scalar.GetValueKind();

@@ -185,7 +185,7 @@ public partial class App : Application {
         profile ??= DesktopTelemetryProfile.Default;
 
         return TelemetryStartup.ForDesktopApp(profile.ServerUrl, signupUrl, unsaved, profile.Endpoint, profile.Edition)
-            with { Suppressed = uninstall is not null };
+            with { Suppressed = uninstall is not null, ProfileName = profile.ProfileName };
     }
 
     /// The authenticated lanes. They cannot join <see cref="_foreignHttp"/>: their handlers need a
