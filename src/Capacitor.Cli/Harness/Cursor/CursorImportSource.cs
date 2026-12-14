@@ -303,9 +303,23 @@ internal sealed class CursorImportSource : IImportSource {
             pathBySession[s.SessionId] = p;
         }
 
+        // A child under its parent's subagents/ directory is linked by that directory. It still goes
+        // through the correlator, which can only add its subagent type, never move it to another parent.
+        var directoryLinks = new Dictionary<string, CursorSubagentCorrelator.SubagentLink>(StringComparer.Ordinal);
+        foreach (var workspaceMap in pathsByWorkspace.Values)
+            foreach (var (parentId, parentPath) in workspaceMap.ToList())
+                foreach (var (childId, childPath) in CursorSubagentTranscripts.Under(Path.GetDirectoryName(parentPath)!)) {
+                    workspaceMap[childId]   = childPath;
+                    pathBySession[childId]  = childPath;
+                    directoryLinks[childId] = new CursorSubagentCorrelator.SubagentLink(parentId, null);
+                }
+
         var subagentLinks = new Dictionary<string, CursorSubagentCorrelator.SubagentLink>(StringComparer.Ordinal);
         foreach (var workspaceMap in pathsByWorkspace.Values)
             foreach (var (childId, lnk) in CursorSubagentCorrelator.Correlate(workspaceMap.Select(kv => (kv.Key, kv.Value))))
+                subagentLinks[childId] = lnk;
+        foreach (var (childId, lnk) in directoryLinks)
+            if (!subagentLinks.TryGetValue(childId, out var correlated) || correlated.ParentSessionId != lnk.ParentSessionId)
                 subagentLinks[childId] = lnk;
         var childrenByParent = new Dictionary<string, List<CursorSubagentChild>>(StringComparer.Ordinal);
         foreach (var (childId, lnk) in subagentLinks) {
