@@ -248,6 +248,44 @@ public class PaneLayoutMemoryTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public async Task Clicking_hide_and_show_hands_focus_across_without_the_keyboard_ring() {
+        await AvaloniaSession.RunOnUiAsync(async () => {
+            var window = new MainWindow { Width = 1400, Height = 800 };
+            window.Panes.ContextWidth = 450;
+            var view = new WorkspaceView();
+            window.ContentPane.Children.Add(view);
+            void Settle() {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+            }
+            void Click(Control target) {
+                var centre = target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), window)!.Value;
+                window.MouseDown(centre, MouseButton.Left);
+                window.MouseUp(centre, MouseButton.Left);
+                Settle();
+            }
+            window.Show();
+            try {
+                Settle();
+                var pane = view.FindControl<WorkContextView>("WorkContextHost")!;
+                var show = view.FindControl<Button>("ContextShowButton")!;
+
+                Click(pane.HideButton);
+                await Assert.That(window.Panes.ContextCollapsed).IsTrue();
+                await Assert.That(show.IsFocused).IsTrue();
+                await Assert.That(show.Classes.Contains(":focus-visible")).IsFalse();
+
+                Click(show);
+                await Assert.That(pane.IsEffectivelyVisible).IsTrue();
+                await Assert.That(pane.HideButton.IsFocused).IsTrue();
+                await Assert.That(pane.HideButton.Classes.Contains(":focus-visible")).IsFalse();
+            } finally { window.Close(); }
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     [Arguments(false)]
     [Arguments(true)]
     public async Task Narrow_local_and_remote_workspaces_keep_details_reachable_by_keyboard(bool remote) {
@@ -278,6 +316,7 @@ public class PaneLayoutMemoryTests {
                 Settle();
                 await Assert.That(pane.IsEffectivelyVisible).IsTrue();
                 await Assert.That(pane.HideButton.IsFocused).IsTrue();
+                await Assert.That(pane.HideButton.Classes.Contains(":focus-visible")).IsTrue();
 
                 Resize(WindowSizeMemory.DefaultWidth);
                 await Assert.That(view.Bounds.Width).IsGreaterThanOrEqualTo(ContextPaneFit.RoomNeeded);
@@ -291,6 +330,7 @@ public class PaneLayoutMemoryTests {
                 window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
                 Settle();
                 await Assert.That(show.IsFocused).IsTrue();
+                await Assert.That(show.Classes.Contains(":focus-visible")).IsTrue();
                 await Assert.That(window.Panes.ContextCollapsed).IsTrue();
 
                 Resize(WindowSizeMemory.MinWidth);

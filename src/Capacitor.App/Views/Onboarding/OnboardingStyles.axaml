@@ -469,8 +469,7 @@
         <Setter Property="BorderBrush" Value="{StaticResource OnboardingAccentHoverBrush}" />
     </Style>
     <Style Selector="ListBox.onboardingList ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter,
-                     ListBox.onboardingList ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                     ListBox.onboardingList ListBoxItem:selected:focus /template/ ContentPresenter#PART_ContentPresenter">
+                     ListBox.onboardingList ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource OnboardingAccentWashBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource OnboardingAccentBrush}" />
     </Style>

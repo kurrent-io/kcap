@@ -363,6 +363,11 @@ Description: **before writing it, open [.github/PULL_REQUEST_TEMPLATE.md](.githu
   open something, such as a URL, a file or a linked image. Actions of equal rank that sit together in
   one row, such as a message's Copy and marks, share one variant, so their size, padding and hover
   match; actions of different ranks keep the variant their rank gives them.
+- Focus rings: the keyboard focus ring follows a key press, never a click. Code that moves focus
+  takes its method from `InputModality.Method()` and never names `NavigationMethod.Tab` or
+  `Directional`; a style draws a focus rim on `:focus-visible`, or on the `focusVisibleWithin`
+  class (`FocusVisibleWithin.IsEnabled`) for a container. Plain `:focus` is for text fields only.
+  `KeyboardFocusRingGuardTests` enforces both.
 - Contrast and accessibility: when designing, adding or changing UI, use APCA as the main check
   for text contrast, accounting for font size, weight and polarity (light on dark or dark on
   light). Do not hold all text to one APCA threshold: the Lc a piece of text needs depends on its

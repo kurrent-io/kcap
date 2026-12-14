@@ -1,5 +1,7 @@
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
@@ -108,6 +110,27 @@ public class AppMenuFlyoutTests {
             await Assert.That(Focused()).IsEqualTo("A");
             AppMenuFlyout.MoveFocus(rows, down: false);
             await Assert.That(Focused()).IsEqualTo("B");
+        } finally {
+            window.Close();
+        }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Hovering_a_row_focuses_it_without_the_keyboard_ring() => AvaloniaSession.RunOnUiAsync(async () => {
+        var rows = new StackPanel();
+        var window = new Window { Width = 320, Height = 200, Content = rows };
+        using var _ = AppMenuFlyout.Populate(rows, [new NativeMenu { new NativeMenuItem("A"), new NativeMenuItem("B") }], () => { });
+        try {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var b = Row(rows, "B");
+            window.MouseMove(b.TranslatePoint(new Point(b.Bounds.Width / 2, b.Bounds.Height / 2), window)!.Value);
+            Dispatcher.UIThread.RunJobs();
+
+            await Assert.That(b.IsFocused).IsTrue();
+            await Assert.That(b.Classes.Contains(":focus-visible")).IsFalse();
         } finally {
             window.Close();
         }

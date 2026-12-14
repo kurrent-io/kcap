@@ -453,7 +453,7 @@ internal sealed partial class ChatTurnNavigator : UserControl {
     // Typing in the list filters it, as it would in a command palette.
     void OnOutlineTyping(object? sender, TextInputEventArgs e) {
         if (string.IsNullOrWhiteSpace(e.Text) && Filter.Length == 0) return;
-        OutlineFilter.Focus(NavigationMethod.Tab);
+        OutlineFilter.Focus(InputModality.Method());
         OutlineFilter.Text += e.Text;
         OutlineFilter.CaretIndex = OutlineFilter.Text?.Length ?? 0;
         e.Handled = true;

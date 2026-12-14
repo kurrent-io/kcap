@@ -387,11 +387,11 @@
     <Style Selector=":is(TopLevel).modernGlass Border.composerCard.launcherGoalCard:not(.dragOver):pointerover">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernLauncherHoverGlowShadow}" />
     </Style>
-    <Style Selector=":is(TopLevel).modernGlass Border.composerCard:not(.dragOver):focus-within">
+    <Style Selector=":is(TopLevel).modernGlass Border.composerCard.focusVisibleWithin:not(.dragOver)">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerFocusShadow}" />
     </Style>
-    <Style Selector=":is(TopLevel).modernGlass Border.composerCard.launcherGoalCard:not(.dragOver):focus-within">
+    <Style Selector=":is(TopLevel).modernGlass Border.composerCard.launcherGoalCard.focusVisibleWithin:not(.dragOver)">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernLauncherFocusGlowShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.endedComposerCard">
@@ -496,7 +496,7 @@
     <Style Selector=":is(TopLevel).modern ListBox.turnOutlineList /template/ ScrollViewer#PART_ScrollViewer">
         <Setter Property="views:ScrollEdgeFade.FadeLength" Value="14" />
     </Style>
-    <Style Selector="Border.findBar:focus-within">
+    <Style Selector="Border.findBar.focusVisibleWithin">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.findBar">
@@ -512,7 +512,7 @@
     <Style Selector=":is(TopLevel).modernGlass Border.turnCard.turnOutline">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerShadow}" />
     </Style>
-    <Style Selector=":is(TopLevel).modernGlass Border.findBar:focus-within">
+    <Style Selector=":is(TopLevel).modernGlass Border.findBar.focusVisibleWithin">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFieldFocusShadow}" />
     </Style>
@@ -522,7 +522,7 @@
     <Style Selector=":is(TopLevel).modern Border.searchModalCard">
         <Setter Property="CornerRadius" Value="14" />
     </Style>
-    <Style Selector="Border.searchModalCard:focus-within">
+    <Style Selector="Border.searchModalCard.focusVisibleWithin">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.searchModalCard">
@@ -530,7 +530,7 @@
         <Setter Property="BorderBrush" Value="{StaticResource KcapInputRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerShadow}" />
     </Style>
-    <Style Selector=":is(TopLevel).modernGlass Border.searchModalCard:focus-within">
+    <Style Selector=":is(TopLevel).modernGlass Border.searchModalCard.focusVisibleWithin">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerFocusShadow}" />
     </Style>
@@ -653,7 +653,7 @@
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFieldShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass TextBox.kcapField:focus /template/ Border#PART_BorderElement,
-                     :is(TopLevel).modernGlass ComboBox.kcapField:focus /template/ Border#Background">
+                     :is(TopLevel).modernGlass ComboBox.kcapField:focus-visible /template/ Border#Background">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFieldFocusShadow}" />
     </Style>
 
@@ -713,7 +713,7 @@
     <Style Selector="views|WorkContextView ComboBox.prSelectorTip:not(:disabled):pressed /template/ Border#Background">
         <Setter Property="Background" Value="{StaticResource KcapSidePressedBrush}" />
     </Style>
-    <Style Selector="views|WorkContextView ComboBox.prSelectorTip:not(:disabled):not(:focus) /template/ Border#Background">
+    <Style Selector="views|WorkContextView ComboBox.prSelectorTip:not(:disabled):not(:focus-visible) /template/ Border#Background">
         <Setter Property="BorderBrush" Value="{StaticResource KcapSideRimBrush}" />
     </Style>
     <Style Selector="ComboBox.prSelectorTip ComboBoxItem:selected /template/ ContentPresenter,

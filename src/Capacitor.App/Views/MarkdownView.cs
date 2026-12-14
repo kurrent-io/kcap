@@ -544,7 +544,7 @@ public sealed class MarkdownView : ContentControl {
         var anchorY = scroll is not null ? current?.TranslatePoint(new Point(0, 0), scroll)?.Y : null;
         Dispatcher.UIThread.Post(() => {
             Render();
-            if (hadFocus) header()?.Focus();
+            if (hadFocus) header()?.Focus(InputModality.Method());
             if (anchorY is { } y && scroll is not null) new ToggleAnchor(scroll, header, y).Hold();
         });
     }

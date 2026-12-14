@@ -122,6 +122,20 @@ public class ControlVariantTests {
     });
 
     [Test]
+    [MethodDataSource(nameof(ButtonVariants))]
+    public Task A_click_focuses_without_the_keyboard_outline(string variant) => AvaloniaSession.RunOnUiAsync(async () => {
+        using var rig = new Rig(variant);
+        var rest = rig.Read();
+        rig.Press();
+        rig.Release();
+        await Assert.That(rig.Button.IsFocused).IsTrue();
+        var layer = AdornerLayer.GetAdornerLayer(rig.Button);
+        var adorned = layer?.Children.Any(c => c.IsVisible && ReferenceEquals(AdornerLayer.GetAdornedElement(c), rig.Button)) == true;
+        await Assert.That(adorned).IsFalse();
+        await Assert.That(rig.Read()).IsEqualTo(rest);
+    });
+
+    [Test]
     public Task Default_keyboard_focus_draws_a_single_thin_outline() => AvaloniaSession.RunOnUiAsync(async () => {
         using var rig = new Rig("kcapGhost");
         var layer = AdornerLayer.GetAdornerLayer(rig.Button)!;
@@ -245,6 +259,28 @@ public class ControlVariantTests {
             Dispatcher.UIThread.RunJobs();
             Border Frame() => field.GetVisualDescendants().OfType<Border>().First(b => b.Name == "PART_BorderElement");
             var rest = Solid(Frame().BorderBrush);
+            field.Focus(NavigationMethod.Tab);
+            Dispatcher.UIThread.RunJobs();
+            await Assert.That(Solid(Frame().BorderBrush)).IsNotEqualTo(rest);
+        } finally { window.Close(); }
+    });
+
+    [Test]
+    public Task A_field_combo_box_shows_keyboard_focus_and_not_a_click() => AvaloniaSession.RunOnUiAsync(async () => {
+        var field = new ComboBox { Classes = { "kcapField" }, ItemsSource = new[] { "One", "Two" }, SelectedIndex = 0 };
+        var before = new Button();
+        var window = new Window { Width = 320, Height = 120, Content = new StackPanel { Margin = new Thickness(20), Children = { before, field } } };
+        window.Show();
+        try {
+            Dispatcher.UIThread.RunJobs();
+            Border Frame() => field.GetVisualDescendants().OfType<Border>().First(b => b.Name == "Background");
+            var rest = Solid(Frame().BorderBrush);
+            field.Focus(NavigationMethod.Pointer);
+            Dispatcher.UIThread.RunJobs();
+            await Assert.That(field.IsFocused).IsTrue();
+            await Assert.That(Solid(Frame().BorderBrush)).IsEqualTo(rest);
+
+            before.Focus(NavigationMethod.Pointer);
             field.Focus(NavigationMethod.Tab);
             Dispatcher.UIThread.RunJobs();
             await Assert.That(Solid(Frame().BorderBrush)).IsNotEqualTo(rest);
