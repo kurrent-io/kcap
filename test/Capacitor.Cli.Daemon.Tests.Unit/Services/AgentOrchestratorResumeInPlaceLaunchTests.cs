@@ -263,7 +263,9 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
     /// inside the window settles the command as failed and cleaned, never as executed.</summary>
     [Test]
     public async Task A_sequenced_resume_settles_its_command_with_the_readiness_verdict() {
-        await using var f = new Fixture(Tmp, new LoadableFactory("claude") { ExitsLater = true }, readiness: TimeSpan.FromMinutes(2));
+        var factory = new LoadableFactory("claude");
+        await using var f = new Fixture(Tmp, factory, readiness: TimeSpan.FromMinutes(2));
+        f.Orch.ReadinessPollHookForTest = _ => factory.PtyRuntime!.ExitGate.TrySetResult();
 
         await f.Orch.HandleLaunchAgentForTest(f.Launch() with { Epoch = f.Orch.DaemonEpochForTest, Seq = 1, CommandId = "cmd-1" });
 

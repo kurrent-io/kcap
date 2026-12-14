@@ -120,7 +120,7 @@ public class AgentDirectoryGroupChatTests {
         var sessions = new FakeServerSessionsService();
         var dir = new AgentDirectory(
             local, remote, new FakeServerLane(), new RepoIdentityResolver(_ => null), p => p,
-            "m1", Server, new FakeTimeProvider(), sessions, heldGroups: heldGroups);
+            () => "m1", Server, new FakeTimeProvider(), sessions, heldGroups: heldGroups);
         return (local, remote, sessions, dir);
     }
 
@@ -139,7 +139,7 @@ public class AgentDirectoryGroupChatTests {
     };
 
     static RepoSessionDto Listed(string id, GroupChatMembershipDto? group) => new() {
-        SessionId = id, Status = "active", AccessLevel = "full", Vendor = "claude", Title = id,
+        SessionId = id, Status = "active", Vendor = "claude", Title = id,
         Owner = new() { UserId = "me", DisplayName = "Me" },
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch, GroupChat = group,
     };

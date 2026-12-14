@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Reactive.Disposables;
 using System.Reactive.Subjects;
-using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.Cli.Core;

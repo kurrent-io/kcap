@@ -28,10 +28,10 @@ internal readonly record struct AttributedAgent(
     // The launch could not build its policy, so a missing snapshot is not a missing policy.
     bool PolicyUnavailable = false,
     bool BridgedSinceStart = false,
-    // No person watches the run: its policy only restricts, and a request nothing else can decide is denied, not raised.
-    bool Unattended = false,
     // The reserved context server the agent was launched with; a call on exactly that server is approved.
-    string? ContextServerId = null
+    string? ContextServerId = null,
+    // No person watches the run: its policy only restricts, and a request nothing else can decide is denied, not raised.
+    bool Unattended = false
 );
 
 /// <summary>

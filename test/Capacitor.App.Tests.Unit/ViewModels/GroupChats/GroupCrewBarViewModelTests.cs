@@ -1,5 +1,4 @@
 using System.Reactive.Subjects;
-using Capacitor.App.Services;
 using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.Client.GroupChats;
 using Capacitor.Remote.Models;

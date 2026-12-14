@@ -3,7 +3,6 @@ using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
-using Capacitor.App.Services;
 using Capacitor.App.Tests.Unit.ViewModels.GroupChats;
 using Capacitor.App.ViewModels;
 using Capacitor.App.ViewModels.GroupChats;

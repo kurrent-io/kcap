@@ -7,7 +7,6 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
-using Capacitor.App.Services;
 using Capacitor.App.Tests.Unit.ViewModels.GroupChats;
 using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.App.Views;

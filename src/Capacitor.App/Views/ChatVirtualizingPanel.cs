@@ -8,7 +8,6 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.ViewModels;
-using Capacitor.App.ViewModels.GroupChats;
 
 namespace Capacitor.App.Views;
 

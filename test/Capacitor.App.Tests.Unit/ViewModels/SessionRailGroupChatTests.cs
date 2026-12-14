@@ -80,7 +80,7 @@ public class SessionRailGroupChatTests {
             using var sessions = new FakeServerSessionsService();
             var held = new BehaviorSubject<IReadOnlyList<GroupChatDetailDto>>([]);
             using var directory = new AgentDirectory(local, remote, new FakeServerLane(), new RepoIdentityResolver(_ => null), p => p,
-                "m1", server, new FakeTimeProvider(), sessions, heldGroups: held);
+                () => "m1", server, new FakeTimeProvider(), sessions, heldGroups: held);
             local.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap(serverUrl: server));
             local.StatusSubject.OnNext(new(AttachState.Connected, null, ["status/1"]));
             sessions.ViewerIdsSubject.OnNext(new HashSet<string> { "me" });
@@ -90,7 +90,7 @@ public class SessionRailGroupChatTests {
                 RepoOwner = "o", RepoName = "r",
             });
             var listed = new RepoSessionDto {
-                SessionId = "s-host", Status = "active", AccessLevel = "full", Vendor = "claude", Title = "host",
+                SessionId = "s-host", Status = "active", Vendor = "claude", Title = "host",
                 Owner = new() { UserId = "me", DisplayName = "Me" }, StartedAt = DateTimeOffset.UnixEpoch,
                 LastActivityAt = DateTimeOffset.UnixEpoch, GroupChat = Host("claude", "codex", "gemini"),
             };

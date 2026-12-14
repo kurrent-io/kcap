@@ -37,7 +37,7 @@ public sealed class GroupChatSeam(GroupChatSession group, IAgentDirectory direct
     /// Whether the participant's agent sits at its prompt: true idle, false working, null unknown (no row, or no verdict yet).
     public bool? IsIdle(GroupChatParticipantDto participant) {
         if (RowOf(participant) is not { Status: "Running", AwaitingInput: { } waiting } row) return null;
-        return waiting && !SessionStatusDots.IsWorking(row.Status, waiting, row.LiveSubagents);
+        return waiting && !AgentAttention.IsWorking(row.Status, waiting);
     }
 
     /// Fires when any agent row changes.

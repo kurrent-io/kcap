@@ -1,5 +1,4 @@
 using System.Reactive.Subjects;
-using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Remote.Models;
 using Microsoft.Extensions.Time.Testing;
@@ -19,7 +18,7 @@ public class RemoteTranscriptFeedInjectedTests {
         var lane = new FakeServerLane();
         var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
         return (new RemoteTranscriptFeed("s1", "gemini", access, server.Reader, lane, new FakeTimeProvider(), _ => { },
-            window: window, prefetch: 0, skipInjectedHistory: skip), lane);
+            window: window, skipInjectedHistory: skip), lane);
     }
 
     static string[] Texts(FeedRead read) => [.. read.Lines.Select(l => l.Projection.Envelopes[0].Text ?? "")];

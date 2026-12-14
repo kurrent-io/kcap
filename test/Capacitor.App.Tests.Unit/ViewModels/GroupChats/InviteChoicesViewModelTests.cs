@@ -1,7 +1,6 @@
 using System.Collections.Frozen;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
-using Capacitor.App.Services;
 using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Client.GroupChats;

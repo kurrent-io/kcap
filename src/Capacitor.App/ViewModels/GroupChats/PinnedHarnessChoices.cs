@@ -3,7 +3,6 @@ using System.Reactive;
 using System.Reactive.Disposables;
 using System.Reactive.Disposables.Fluent;
 using System.Reactive.Linq;
-using Capacitor.App.Services;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels.GroupChats;
@@ -107,7 +106,7 @@ public abstract class PinnedHarnessChoices : ReactiveObject, ILaunchChoices, IDi
     public string SelectedPermissionMode {
         get;
         set => this.RaiseAndSetIfChanged(ref field, value);
-    } = HomeViewModel.DefaultPermissionMode;
+    } = HostedHarnessCatalog.DefaultPermissionMode;
 
     public Task ChoosePermissionModeAsync(string mode) => Task.CompletedTask;
 

@@ -1,4 +1,3 @@
-using Capacitor.App.Services;
 using Capacitor.Client.GroupChats;
 
 namespace Capacitor.App.ViewModels.GroupChats;

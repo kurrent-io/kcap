@@ -101,7 +101,7 @@ public class ChatTabFeedSeamTests {
         var server = new FakeSessionEvents([.. Enumerable.Range(0, 400).Select(static i =>
             RemoteFixtures.Event(i, CanonicalEventTypes.AssistantTextGenerated, $$"""{"content":"m{{i}}"}"""))]);
         RemoteTranscriptFeed? feed = null;
-        var chat = Chat(Ended("s1"), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }, prefetch: 0), time);
+        var chat = Chat(Ended("s1"), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }), time);
         try {
             await WaitUntilAsync(() => chat.Items.Count > 0, what: "the seed");
             await WaitUntilAsync(() => lane.Tails.Count == 1, what: "the tail");

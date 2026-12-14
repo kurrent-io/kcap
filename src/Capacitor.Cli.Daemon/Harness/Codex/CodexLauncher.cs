@@ -32,9 +32,9 @@ internal sealed partial class CodexLauncher(
     public bool   SupportsResume     => true;
     public bool   SupportsBorrowedReviewFlow => true;
 
-    // Only `never` guarantees no dialog an Enter could accept, which is what gates the PTY submit
-    // strategy; a read-only agent always resolves to it. A PR review always asks (BuildReviewArgs),
-    // whatever Resolve says.
+    // Only `never` guarantees no dialog an Enter could accept, which is what gates the PTY submit strategy: a read-only
+    // agent, a borrowed reviewer or a caller-selected `never`. A PR review always asks (BuildReviewArgs), whatever
+    // Resolve says.
     public bool DisablesApprovalPrompts(LauncherContext ctx) =>
         !ctx.IsReview
      && string.Equals(CodexPosturePolicy.Resolve(ctx.Work, ctx.IsReviewFlow, ctx.CodexPosture, ctx.Posture).Approval, "never", StringComparison.Ordinal);
@@ -221,7 +221,7 @@ internal sealed partial class CodexLauncher(
 
         // Selected pair for an interactive owned-worktree launch; otherwise the derived containment
         // values — borrowed cwd is read-only (read-only is proven in the headless runner, including
-        // with MCP injection, so the flow-result tool still works); a read-only agent gets the read-only pair.
+        // with MCP injection, so the flow-result tool still works).
         var (sandbox, approval) = CodexPosturePolicy.Resolve(ctx.Work, ctx.IsReviewFlow, ctx.CodexPosture, ctx.Posture);
 
         var args = new List<string>();

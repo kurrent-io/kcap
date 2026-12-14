@@ -6,9 +6,9 @@ using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
-using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Core.SharedWorkspaces;
 using Capacitor.Cli.Core.ContextLog;
+using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Services.ContextLog;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
@@ -1939,7 +1939,7 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(bridge.ContextTokenCountForTest).IsEqualTo(1);
 
         var stop = f.Orch.HandleStopAgent("ctx-withdrawn-1");
-        await Task.WhenAny(stop, Task.Delay(TimeSpan.FromMilliseconds(200)));
+        await ((Task) stop).WaitAsync(TimeSpan.FromMilliseconds(200)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         factory.Gate.SetResult();
         await stop;
         await WaitHarness.WaitBoundedAsync(lane, "the resume lane");

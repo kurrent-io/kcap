@@ -1,6 +1,6 @@
 using Capacitor.Cli.Core;
-using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.GroupChats;
+using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Harness.Codex;
 

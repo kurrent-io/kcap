@@ -262,11 +262,6 @@ internal sealed record RuntimeStartContext(
         Func<IAcpPersistenceProbe?>? PersistenceProbe = null,
         // Null for a vendor without accounts.
         ResolvedAccount?    Account = null,
-        // Set only for a session this daemon records, whose rows are stamped from the messages written to it. A PTY
-        // runtime writes its entries; every other runtime ignores it.
-        InputLog?           InputLog = null,
-        // The dispatch the server minted for the prompt a PTY runtime pastes; null for the daemon's own text
-        Guid?               LaunchDispatchId = null,
         // Where this launch's attachments were fetched, when that is the daemon store rather than the tree.
         string?             AttachmentsDirectory = null,
         // The reserved context server, set only for a runtime claiming reserved-mcp/1.
@@ -275,6 +270,11 @@ internal sealed record RuntimeStartContext(
         string              Posture = Core.GroupChats.AgentPostures.Write,
         // A restart resume whose vendor should answer again a prompt the restart cut before it was answered.
         bool                RerunsCutTurn = false,
+        // Set only for a session this daemon records, whose rows are stamped from the messages written to it. A PTY
+        // runtime writes its entries; every other runtime ignores it.
+        InputLog?           InputLog = null,
+        // The dispatch the server minted for the prompt a PTY runtime pastes; null for the daemon's own text
+        Guid?               LaunchDispatchId = null,
         // A restart resume: the turn the keep stop cut, which the resumed session records as interrupted.
         string?             CutTurnId = null
     );
