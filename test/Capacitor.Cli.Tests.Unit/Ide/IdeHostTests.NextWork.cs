@@ -1,3 +1,5 @@
+using TUnit.Assertions.Enums;
+using System.Globalization;
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Ide;
@@ -22,12 +24,24 @@ public partial class IdeHostTests {
             return Task.FromResult(Answer is { } answer ? answer(Preparation) : Preparation);
         }
 
-        public Task<NextWorkRead<NextWorkSnapshotDto>> SnapshotAsync(CancellationToken ct) => throw new NotSupportedException();
+        public NextWorkRead<NextWorkSnapshotDto> Snapshot { get; set; } = new(NextWorkReadKind.Ready, new NextWorkSnapshotDto(
+            DateTimeOffset.Parse("2026-12-14T09:30:00Z", CultureInfo.InvariantCulture), false, true,
+            new Dictionary<string, string> { ["a1b2c3"] = "kurrent-io/app" }, [
+                new("wi:item-1", "work_item", "item-1", "Fix the flaky test", "/work/item-1", "a1b2c3", "tracker", 1, 1,
+                    "You were last on it", new(2, 2, true, 3, 1.5), [new("session", "kcap", "Stopped halfway through", SessionId: "sess-ended")],
+                    TrackerDependent: true),
+                new("le:loose-1", "loose_end", "loose-1", "Remove the old flag", null, "unnamed", null, 2, null, null, null, null),
+            ]));
+
+        public Func<NextWorkRead<NextWorkSnapshotDto>, NextWorkRead<NextWorkSnapshotDto>>? Snapshotted { get; set; }
+
+        public Task<NextWorkRead<NextWorkSnapshotDto>> SnapshotAsync(CancellationToken ct) =>
+            Task.FromResult(Snapshotted is { } snapshotted ? snapshotted(Snapshot) : Snapshot);
         public Task<bool> DismissAsync(string targetKey, string? repoHash, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool> CloseLooseEndAsync(string looseEndId, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool> DeferLooseEndAsync(string looseEndId, DateTimeOffset until, CancellationToken ct) => throw new NotSupportedException();
         public Task<NextWorkRead<NextWorkLaunchResultDto>> LaunchAsync(NextWorkLaunchRequestDto request, CancellationToken ct) => throw new NotSupportedException();
-        public string? Resolve(string pathOrUrl) => null;
+        public string? Resolve(string pathOrUrl) => "https://kcap.example.com" + pathOrUrl;
     }
 
     static async Task<JsonNode> PrepareNextWorkAsync(Host host, string key = ItemKey) =>
@@ -247,5 +261,89 @@ public partial class IdeHostTests {
 
         await Assert.That(reply["error"]!["code"]!.GetValue<int>()).IsEqualTo(IdeErrorCodes.InvalidParams);
         await Assert.That(host.Launch.Requests).IsEmpty();
+    }
+
+    static async Task<JsonNode> ListNextWorkAsync(Host host) => (await host.CallAsync("next_work/list", null))["result"]!;
+
+    [Test]
+    public async Task Next_work_lists_the_servers_items_in_its_order_with_their_repositories_and_links() {
+        using var host = new Host();
+        await host.InitializeAsync();
+
+        var result = await ListNextWorkAsync(host);
+        var items = result["items"]!.AsArray();
+
+        await Assert.That(result["refusal"]).IsNull();
+        await Assert.That(result["incomplete"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(items.Select(item => item!["target_key"]!.GetValue<string>())).IsEquivalentTo(["wi:item-1", "le:loose-1"], CollectionOrdering.Matching);
+        await Assert.That(items[0]!["repository"]!.GetValue<string>()).IsEqualTo("kurrent-io/app");
+        await Assert.That(items[0]!["href"]!.GetValue<string>()).IsEqualTo("https://kcap.example.com/work/item-1");
+        await Assert.That(items[0]!["facets"]!["others_waiting"]!.GetValue<int>()).IsEqualTo(2);
+        await Assert.That(items[0]!["evidence"]![0]!["session_id"]!.GetValue<string>()).IsEqualTo("sess-ended");
+        await Assert.That(items[1]!["repository"]).IsNull();
+        await Assert.That(items[1]!["repo_hash"]!.GetValue<string>()).IsEqualTo("unnamed");
+    }
+
+    [Test]
+    [Arguments(NextWorkReadKind.Unavailable, "unavailable")]
+    [Arguments(NextWorkReadKind.SignedOut, "not_signed_in")]
+    [Arguments(NextWorkReadKind.Failed, "unknown")]
+    public async Task Next_work_says_why_the_server_gave_none(NextWorkReadKind kind, string refusal) {
+        using var host = new Host();
+        host.NextWork.Snapshot = new(kind);
+        await host.InitializeAsync();
+
+        var result = await ListNextWorkAsync(host);
+
+        await Assert.That(result["refusal"]!.GetValue<string>()).IsEqualTo(refusal);
+        await Assert.That(result["items"]!.AsArray()).IsEmpty();
+        await Assert.That((result["partial"]!.GetValue<bool>(), result["incomplete"]!.GetValue<bool>())).IsEqualTo((false, false));
+    }
+
+    /// <summary>An item without a key cannot be prepared or started, so it is left out, as the desktop leaves it out.</summary>
+    [Test]
+    public async Task Next_work_leaves_out_an_item_with_no_key() {
+        using var host = new Host();
+        host.NextWork.Snapshotted = snapshot => new(NextWorkReadKind.Ready, snapshot.Value! with {
+            Candidates = [new(" ", "work_item", null, "No key", null, null, null, 1, null, null, null, null), .. snapshot.Value!.Candidates!],
+        });
+        await host.InitializeAsync();
+
+        var result = await ListNextWorkAsync(host);
+
+        await Assert.That(result["items"]!.AsArray().Select(item => item!["target_key"]?.GetValue<string>() ?? "(none)"))
+            .IsEquivalentTo(["wi:item-1", "le:loose-1"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task Next_work_read_across_an_account_switch_answers_for_the_next_account() {
+        using var host = new Host();
+        var reads = 0;
+        host.NextWork.Snapshotted = snapshot => {
+            if (++reads > 1) return snapshot;
+            host.Sessions.IdentitySubject.OnNext(new(1, 2, true));
+            return new(NextWorkReadKind.Ready, new NextWorkSnapshotDto(null, false, false, null, []));
+        };
+        await host.InitializeAsync();
+
+        var result = await ListNextWorkAsync(host);
+
+        await Assert.That(reads).IsEqualTo(2);
+        await Assert.That(result["items"]!.AsArray().Count).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task Next_work_read_across_a_sign_out_is_not_answered() {
+        using var host = new Host();
+        host.NextWork.Snapshotted = snapshot => {
+            host.Lane.StatusSubject.OnNext(new(ServerLaneState.SignedOut));
+            return snapshot;
+        };
+        await host.InitializeAsync();
+
+        var result = await ListNextWorkAsync(host);
+
+        await Assert.That(result["refusal"]!.GetValue<string>()).IsEqualTo("not_signed_in");
+        await Assert.That(result["items"]!.AsArray()).IsEmpty();
     }
 }
