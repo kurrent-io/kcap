@@ -96,10 +96,5 @@ public static class ReceiptText {
         return built.ToString();
     }
 
-    static bool HasUnstorable(string text) {
-        foreach (var c in text)
-            if (c == '\0' || char.IsSurrogate(c)) return true;
-
-        return false;
-    }
+    static bool HasUnstorable(string text) => text.AsSpan().Contains('\0') || text.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF');
 }

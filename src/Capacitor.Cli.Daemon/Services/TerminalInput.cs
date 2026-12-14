@@ -16,15 +16,19 @@ internal static class TerminalInput {
             }
 
             var rest = data[i..];
-            if (rest.Length > 1 && rest[1] == (byte)'[') {
-                var final = 2;
-                while (final < rest.Length && rest[final] is < 0x40 or > 0x7e) final++;
-                if (final < rest.Length && rest[final] == (byte)'u') return true;
-                i += Math.Min(final + 1, rest.Length);
-            } else if (rest.Length > 1 && rest[1] == (byte)'O') {
-                i += Math.Min(3, rest.Length);
-            } else {
-                i++;
+            switch (rest.Length > 1 ? rest[1] : Esc) {
+                case (byte)'[':
+                    var final = 2;
+                    while (final < rest.Length && rest[final] is < 0x40 or > 0x7e) final++;
+                    if (final < rest.Length && rest[final] == (byte)'u') return true;
+                    i += Math.Min(final + 1, rest.Length);
+                    break;
+                case (byte)'O':
+                    i += Math.Min(3, rest.Length);
+                    break;
+                default:
+                    i++;
+                    break;
             }
         }
 

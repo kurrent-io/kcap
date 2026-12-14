@@ -22,7 +22,7 @@ public class TerminalInputTests {
     [Arguments("\eOA")]
     [Arguments("\e")]
     [Arguments("\e\r")]
-    [Arguments("\x7f\x03\t")]
+    [Arguments("\u007f\u0003\t")]
     [Arguments("\e[<0;12;5M")]
     [Arguments("\e[")]
     public async Task Moving_deleting_and_submitting_carry_no_text(string typed) =>
