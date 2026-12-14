@@ -2367,6 +2367,43 @@ public class CursorImportSourceTests {
         await Assert.That(second.ChildLines).IsEqualTo(1);
     }
 
+    /// <summary>A session whose every line produces no event is held by the server with no line, which answers 204. Once
+    /// an import has sent it, the next classifies it as already loaded and sends nothing.</summary>
+    [Test]
+    public async Task a_session_the_server_holds_no_line_of_is_already_loaded_once_sent() {
+        using var fx = new ProjectsDirFixture();
+        fx.AddSession("Users-me-proj", SubagentsParent, "{\"type\":\"turn_ended\",\"status\":\"error\"}\n");
+        var src = new CursorImportSource(Config.Root, fx.ProjectsDir, fx.WorkspaceStorageDir, router: new GitProviderRouter(), time: TimeProvider.System);
+
+        async Task<(ImportCommand.ClassificationStatus Status, int Posts)> ImportAsync() {
+            var posts = 0;
+            using var handler = new StubHandler(
+                getResponse: _ => new HttpResponseMessage(HttpStatusCode.NoContent),
+                postCapture: (req, _) => {
+                    if (req.RequestUri!.AbsolutePath == "/hooks/transcript") Interlocked.Increment(ref posts);
+                    return new HttpResponseMessage(HttpStatusCode.OK);
+                });
+            using var client = new HttpClient(handler);
+
+            var discovered  = await src.DiscoverAsync(Filters(), CancellationToken.None);
+            var classifyCtx = new ClassifyContext(client, "http://localhost", 1, Home: Home) { TranscriptLedger = TranscriptImportLedger.Load(Config.Root) };
+            var session     = (await src.ClassifyAsync(discovered, classifyCtx, CancellationToken.None)).Single();
+
+            var recording = TranscriptImportLedger.ForRecording(Config.Root);
+            await src.ImportSessionAsync(session, new ImportContext(client, "http://localhost", ForcePrivate: false) { TranscriptLedger = recording }, CancellationToken.None);
+            await recording.ConfirmAsync(client, TimeProvider.System, CancellationToken.None);
+            recording.Save();
+            return (session.Status, posts);
+        }
+
+        var first = await ImportAsync();
+        await Assert.That(first.Posts).IsEqualTo(1);
+
+        var second = await ImportAsync();
+        await Assert.That(second.Status).IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
+        await Assert.That(second.Posts).IsEqualTo(0);
+    }
+
     /// <summary>Two imports wired as <c>kcap import</c> wires them: classification reads the saved ledger, and the import
     /// step records into one that holds no marks.</summary>
     async Task<((ImportSessionResult Outcome, int ChildPosts, int ChildLines) First, (ImportSessionResult Outcome, int ChildPosts, int ChildLines) Second)>

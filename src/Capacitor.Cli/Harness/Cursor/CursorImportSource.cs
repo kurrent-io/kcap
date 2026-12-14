@@ -393,7 +393,7 @@ internal sealed class CursorImportSource : IImportSource {
 
             int? serverLastLine;
             try {
-                serverLastLine = await Client(ctx.HttpClient, ctx.BaseUrl).FetchServerLastLineAsync(s.SessionId, ct);
+                serverLastLine = await Client(ctx.HttpClient, ctx.BaseUrl).FetchServerWatermarkAsync(s.SessionId, ct);
             } catch (SessionDeletedException) {
                 results.Add(RoutedImportClassifier.Classification(s, meta, Vendor, ImportCommand.ClassificationStatus.Deleted, totalLines: nonBlankCount));
                 continue;
