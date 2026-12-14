@@ -17,15 +17,6 @@ internal sealed class ClaudeStreamJsonHostedAgentRuntime : IHostedAgentRuntime {
     /// <summary>The transport label the server validates a stream-json registration against.</summary>
     public const string Transport = "stream-json";
 
-    /// <summary>The argv for an interactive stream-json session. The prompt is never on it: it arrives as the first user turn.</summary>
-    public static readonly string[] Arguments = [
-        "--input-format", "stream-json",
-        "--output-format", "stream-json",
-        "--verbose",
-        "--permission-prompt-tool", "stdio",
-        "--permission-mode", "default",
-    ];
-
     readonly AcpChildProcess _child;
     readonly ClaudeStreamJsonConnection _connection;
     readonly ILogger _logger;
