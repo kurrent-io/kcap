@@ -19,8 +19,8 @@ namespace Capacitor.Cli.Commands;
 
 /// <summary>
 /// Serves the session services, and a session's work item and plan, to one client over stdin and stdout until the client
-/// closes stdin. It reads the local daemon and the server, and changes them only to start an agent or to answer an agent's
-/// permission request or question: a daemon that is not running is reported, never started.
+/// closes stdin. It reads the local daemon and the server, and changes them only to start, stop, dismiss or rename an agent
+/// or to answer an agent's permission request or question: a daemon that is not running is reported, never started.
 /// </summary>
 public sealed class IdeCommand(
         DaemonStore daemons, ProfileContext profiles, ICredentialSource credentials, ICapacitorHttpClient http,
@@ -52,7 +52,8 @@ public sealed class IdeCommand(
             onUnauthorized: lane.ParkSignedOut, fetchSummary: ServerSearchHttp.Summary(http, profiles),
             fetchHandoffContext: ServerSearchHttp.HandoffContext(http, profiles));
         var remoteAgents = new RemoteAgentsService(
-            lane, RemoteAgentsService.HttpFetch(http, profiles), time: time, onUnauthorized: lane.ParkSignedOut);
+            lane, RemoteAgentsService.HttpFetch(http, profiles), time: time, onUnauthorized: lane.ParkSignedOut,
+            postRename: RemoteAgentsService.HttpRename(http, profiles));
         var repoIdentity = new RepoIdentityResolver();
         var machineId = new MachineId(config).ReadPersisted();
         var directory = new AgentDirectory(
@@ -87,11 +88,13 @@ public sealed class IdeCommand(
             new RepoPathStore(config, time).GetSortedPathsAsync, GitRepository.ResolveMainRepoRoot, repoIdentity, machineId,
             profiles.Resolution.ServerUrl, ops.ProbeResumeAsync, ServerSessionsService.HttpSession(http, profiles), new NextWorkApi(http, profiles), time,
             ops.ProbeHandoffAsync);
+        var control = new AgentControlHost(host, ops, lane, remoteAgents);
 
         try {
             host.Attach(loop);
             context.Attach(loop);
             launches.Attach(loop);
+            control.Attach(loop);
             daemon.Start();
             lane.Start();
 

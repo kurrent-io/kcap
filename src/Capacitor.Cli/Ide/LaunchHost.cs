@@ -658,11 +658,11 @@ internal sealed class LaunchHost : IDisposable {
 
     /// <summary>Stored under the lock an account switch takes, so a switch either comes first and refuses it or comes
     /// after and forgets it.</summary>
-    bool FailFor(int? account, string agentId, AgentLaunchFailure failure, AgentRow standIn) {
+    bool FailFor(int? account, string agentId, AgentLaunchFailure failure, AgentRow standIn, bool onlyHeld = false) {
         lock (_lock) {
             if (_disposed || _account != account) return false;
 
-            _host.FailLaunch(agentId, failure, standIn);
+            _host.FailLaunch(agentId, failure, standIn, onlyHeld);
             return true;
         }
     }
@@ -676,7 +676,7 @@ internal sealed class LaunchHost : IDisposable {
 
         try {
             if (await _lane.GetLaunchFailureDetailsAsync(agentId, ct) is { Length: > 0 } details)
-                FailFor(account, agentId, failure with { Details = details }, standIn);
+                FailFor(account, agentId, failure with { Details = details }, standIn, onlyHeld: true);
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             // Shutting down; the failure already shows without its details.
         }

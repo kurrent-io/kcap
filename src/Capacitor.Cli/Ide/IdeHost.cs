@@ -19,7 +19,7 @@ namespace Capacitor.Cli.Ide;
 /// </summary>
 internal sealed class IdeHost : IDisposable {
     const int ProtocolVersion = 1;
-    static readonly string[] Capabilities = ["sessions/1", "context/1", "agents/1", "interrupts/1", "start/1", "resume/1", "next_work/1", "next_work/2", "handoff/1"];
+    static readonly string[] Capabilities = ["sessions/1", "context/1", "agents/1", "interrupts/1", "start/1", "resume/1", "next_work/1", "next_work/2", "handoff/1", "control/1"];
     static readonly TimeSpan BatchWindow = TimeSpan.FromMilliseconds(100);
 
     readonly IDaemonClientService _daemon;
@@ -93,11 +93,13 @@ internal sealed class IdeHost : IDisposable {
     /// <summary>Shows a launch as failed under its id, in place of its stand-in, until the process ends. Call before the
     /// stand-in is dropped, so the failed entry keeps what it showed.</summary>
     /// <param name="fallback">What the entry shows when no stand-in has reached the host.</param>
-    public void FailLaunch(string agentId, AgentLaunchFailure failure, AgentRow fallback) {
+    /// <param name="onlyHeld">Updates an entry still held and adds none, so details read after a dismissal do not bring the
+    /// entry back.</param>
+    public void FailLaunch(string agentId, AgentLaunchFailure failure, AgentRow fallback, bool onlyHeld = false) {
         if (AgentIds.Normalize(agentId) is not { } id) return;
 
         lock (_lock) {
-            if (_disposed) return;
+            if (_disposed || (onlyHeld && !_failedLaunches.ContainsKey(id))) return;
 
             var row = _failedLaunches.TryGetValue(id, out var held)
                 ? held.Row
@@ -107,6 +109,33 @@ internal sealed class IdeHost : IDisposable {
             _changed |= _agentSubscriptions.Count > 0;
             Arm();
         }
+    }
+
+    /// <summary>The row an agents subscription shows for the agent, and whether it is a failed launch this host holds;
+    /// null when no lane lists it.</summary>
+    public (AgentRow Row, bool FailedLaunch)? Shown(string agentId) {
+        if (AgentIds.Normalize(agentId) is not { } id) return null;
+
+        lock (_lock) {
+            var row = Ranked(AgentRows().Where(candidate => AgentEntryMapping.IsAgent(candidate) && SessionRowMapping.AgentId(candidate) == id))
+                .FirstOrDefault();
+            return row is null ? null : (row, _failedLaunches.TryGetValue(id, out var launch) && ReferenceEquals(row, launch.Row));
+        }
+    }
+
+    /// <summary>Drops a failed launch's entry. False when the host holds none for the agent.</summary>
+    public bool DismissFailedLaunch(string agentId) {
+        if (AgentIds.Normalize(agentId) is not { } id) return false;
+
+        lock (_lock) {
+            if (_disposed || !_failedLaunches.Remove(id)) return false;
+
+            _changed |= _agentSubscriptions.Count > 0;
+            Arm();
+        }
+
+        _directory.RemovePlaceholder(id);
+        return true;
     }
 
     /// <summary>Whether the client has completed <c>initialize</c>. Read on the request loop, where it is set.</summary>
@@ -414,21 +443,12 @@ internal sealed class IdeHost : IDisposable {
     List<(AgentEntry Agent, JsonNode Node)> ShownAgents(IdeSubscription<JsonNode> subscription) {
         var interrupts = PendingByAgent();
 
-        // A failed launch's entry takes its stand-ins' place, and competes with any row a lane lists for the agent by the
-        // rules below. Only a failed winner carries the failure: a lane can still list the agent running for a moment.
-        var rows = _rows.Values
-            .Where(row => !(IsStandIn(row) && _failedLaunches.ContainsKey(SessionRowMapping.AgentId(row))))
-            .Concat(_failedLaunches.Values.Select(launch => launch.Row));
-
-        return [.. rows
+        // Only a failed winner carries the failure: a lane can still list the agent running for a moment.
+        return [.. AgentRows()
             .Where(row => AgentEntryMapping.IsAgent(row) && subscription.Selects(row))
+            .GroupBy(SessionRowMapping.AgentId, StringComparer.Ordinal)
+            .Select(claims => Ranked(claims).First())
             .Select(row => AgentEntryMapping.From(row, _localMachineId, _daemon.DaemonName, _viewerIds, _wakeUps, interrupts))
-            .GroupBy(agent => agent.Id, StringComparer.Ordinal)
-            .Select(claims => claims
-                .OrderBy(agent => Liveness(agent.Status))
-                .ThenBy(agent => Lane(agent.Origin))
-                .ThenByDescending(agent => agent.LastActivityAt ?? agent.CreatedAt)
-                .First())
             .Select(agent => agent.Status == "failed" && _failedLaunches.TryGetValue(agent.Id, out var launch)
                 ? agent with { LaunchFailure = launch.Failure }
                 : agent)
@@ -436,6 +456,20 @@ internal sealed class IdeHost : IDisposable {
             .ThenBy(agent => agent.Id, StringComparer.Ordinal)
             .Select(agent => (agent, JsonSerializer.SerializeToNode(agent, IdeJsonContext.Default.AgentEntry)!))];
     }
+
+    /// <summary>A failed launch's entry takes its stand-ins' place, and competes with any row a lane lists for the agent.</summary>
+    IEnumerable<AgentRow> AgentRows() =>
+        _rows.Values
+            .Where(row => !(IsStandIn(row) && _failedLaunches.ContainsKey(SessionRowMapping.AgentId(row))))
+            .Concat(_failedLaunches.Values.Select(launch => launch.Row));
+
+    /// <summary>The rows claiming one agent, the one shown first: a live row wins over an ended one, then this machine's over
+    /// another's, then the most recently active.</summary>
+    static IOrderedEnumerable<AgentRow> Ranked(IEnumerable<AgentRow> claims) =>
+        claims
+            .OrderBy(row => Liveness(SessionRowMapping.Status(row.Status)))
+            .ThenBy(row => Lane(SessionRowMapping.Origin(row.Origin)))
+            .ThenByDescending(row => SessionRowMapping.Utc(row.LastActivityAt ?? row.CreatedAt));
 
     /// <summary>A request whose session has no agent row yet names no agent, so it waits until one does.</summary>
     Dictionary<string, List<PendingPermissionRequest>> PendingByAgent() {

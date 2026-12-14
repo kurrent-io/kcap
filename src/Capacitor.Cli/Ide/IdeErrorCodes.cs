@@ -7,6 +7,7 @@ internal static class IdeErrorCodes {
     public const int InterruptNotFound   = -32003;
     public const int AnswerFailed        = -32004;
     public const int StartRefused        = -32005;
+    public const int ControlRefused      = -32006;
     public const int ParseError          = -32700;
     public const int InvalidRequest      = -32600;
     public const int MethodNotFound      = -32601;
