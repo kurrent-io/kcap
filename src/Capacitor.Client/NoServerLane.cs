@@ -9,6 +9,7 @@ namespace Capacitor.Client;
 public sealed class NoServerLane : IServerLane {
     public IObservable<ServerLaneStatus> Status { get; } = Observable.Return(new ServerLaneStatus(ServerLaneState.Dormant));
     public IObservable<Unit> AgentInstancesChanged => Observable.Never<Unit>();
+    public IObservable<Unit> AgentActivityChanged => Observable.Never<Unit>();
     public IObservable<Unit> DaemonsChanged => Observable.Never<Unit>();
     public IObservable<Unit> DaemonAccountsChanged => Observable.Never<Unit>();
     public IObservable<LaunchFailure> LaunchFailures => Observable.Never<LaunchFailure>();

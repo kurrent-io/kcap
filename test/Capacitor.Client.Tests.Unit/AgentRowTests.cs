@@ -186,9 +186,28 @@ public class AgentRowTests {
     }
 
     [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    [Arguments(null)]
+    public async Task FromRemote_carries_the_servers_turn_verdict(bool? awaiting) {
+        await Assert.That(AgentRow.FromRemote(Remote(null) with { AwaitingInput = awaiting }).AwaitingInput).IsEqualTo(awaiting);
+    }
+
+    [Test]
     public async Task FromRemote_carries_the_viewer_rights_and_none_from_a_server_without_them() {
         var rights = new AgentViewerRightsDto { Reaches = true, HoldMessages = true };
         await Assert.That(AgentRow.FromRemote(Remote(null) with { ViewerRights = rights }).ViewerRights).IsEqualTo(rights);
         await Assert.That(AgentRow.FromRemote(Remote(null)).ViewerRights).IsNull();
+    }
+
+    /// Only an attached agent's mod takes Escape as an interrupt; a hosted agent's terminal takes the key itself.
+    [Test]
+    [Arguments(true, true, true)]
+    [Arguments(true, false, false)]
+    [Arguments(false, true, false)]
+    public async Task FromRemote_marks_an_interrupting_mod_only_on_an_attached_agent(bool attached, bool modInterrupts, bool marked) {
+        var row = AgentRow.FromRemote(Remote(null) with { Attached = attached, ModInterrupts = modInterrupts });
+
+        await Assert.That(row.ModInterrupts).IsEqualTo(marked);
     }
 }

@@ -354,7 +354,9 @@ mcp pass:
                           the agent asks which one.
     pass                  Pass a work item, session, page or hosted agent
                           with a brief the user approved.
-    message               A short note, optionally about an item, or a reply.
+    message               A reply to a colleague's pass or message: a short
+                          note, optionally about an item. The agent offers
+                          one only as such a reply.
     approve_pass          Approve the one share a pass needs, after the
                           user says yes.
     pass_status           Where a pass or message stands.

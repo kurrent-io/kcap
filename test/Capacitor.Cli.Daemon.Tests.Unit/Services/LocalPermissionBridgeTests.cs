@@ -1701,6 +1701,14 @@ sealed class FakeServerConnection(Func<string, string?, JsonElement?, JsonElemen
         return Task.FromResult(RespondScript());
     }
 
+    public List<(string SessionId, string RequestId, string Behavior)> TerminalAnswers { get; } = [];
+    public Func<TerminalAnswerOutcome> TerminalAnswerScript = () => TerminalAnswerOutcome.Settled;
+
+    public override Task<TerminalAnswerOutcome> PermissionAnsweredAtTerminalAsync(string sessionId, string serverRequestId, string behavior) {
+        lock (TerminalAnswers) TerminalAnswers.Add((sessionId, serverRequestId, behavior));
+        return Task.FromResult(TerminalAnswerScript());
+    }
+
     readonly List<object> _runEvents = [];
 
     public object[] RunEvents {

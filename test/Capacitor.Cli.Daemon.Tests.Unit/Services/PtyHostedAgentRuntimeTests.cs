@@ -67,6 +67,126 @@ public class PtyHostedAgentRuntimeTests {
         await Assert.That(pty.StringWrites.Skip(1)).IsEquivalentTo(Enumerable.Repeat("\r", expectedCrs));
     }
 
+    /// <summary>"/exit" typed into an open dialog answers it or goes nowhere, so a stop closes the dialog with Esc and
+    /// types "/exit" once it has gone.</summary>
+    [Test]
+    public async Task RequestGracefulStop_closes_an_open_dialog_before_typing_exit() {
+        var pty = new RecordingScriptedPtyProcess();
+        await using var runtime = new PtyHostedAgentRuntime("claude", pty, TimeProvider.System, approvalsDisabled: true);
+        _ = PumpAsync(runtime);
+        pty.Emit("composer");
+        await Task.Delay(100);
+        pty.Written = write => { if (write == "\e") runtime.NoteTerminalDialog(false); };
+        runtime.NoteTerminalDialog(true);
+
+        await runtime.RequestGracefulStopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(pty.Writes.Take(2)).IsEquivalentTo(["\e", "/exit"], CollectionOrdering.Matching);
+    }
+
+    /// <summary>A dialog its Esc did not close still gets the "/exit": the stop's terminate is what follows a failed one.</summary>
+    [Test]
+    public async Task RequestGracefulStop_types_exit_after_one_esc_when_the_dialog_stays() {
+        var pty = new RecordingScriptedPtyProcess();
+        await using var runtime = new PtyHostedAgentRuntime("claude", pty, TimeProvider.System, approvalsDisabled: true);
+        runtime.NoteTerminalDialog(true);
+
+        await runtime.RequestGracefulStopAsync().WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(pty.Writes.Take(2)).IsEquivalentTo(["\e", "/exit"], CollectionOrdering.Matching);
+    }
+
+    /// <summary>Claude can go quiet between erasing a dialog and drawing its prompt box again, and an "/exit" typed then
+    /// is lost: the stop waits for the prompt box as well as the quiet.</summary>
+    [Test]
+    public async Task RequestGracefulStop_types_exit_once_the_prompt_box_is_back_after_the_dialog() {
+        var time = new FakeTimeProvider();
+        var pty  = new RecordingScriptedPtyProcess();
+        await using var runtime = new PtyHostedAgentRuntime("claude", pty, time, approvalsDisabled: true);
+        _ = PumpAsync(runtime);
+        pty.Emit("composer");
+        await Task.Delay(100);
+        pty.Written = write => {
+            if (write != "\e") return;
+            runtime.NotePromptShown(false);
+            runtime.NoteTerminalDialog(false);
+        };
+        runtime.NoteTerminalDialog(true);
+
+        var stop = runtime.RequestGracefulStopAsync();
+        await AdvanceAsync(time, PtyHostedAgentRuntime.LaunchPromptQuietWindow * 3);
+        await Assert.That(pty.Writes).IsEquivalentTo(["\e"]).Because("the screen is quiet but the prompt box is not back");
+
+        runtime.NotePromptShown(true);
+        await StepAsync(time, TimeSpan.FromSeconds(5), () => stop.IsCompleted);
+
+        await Assert.That(pty.Writes.Take(2)).IsEquivalentTo(["\e", "/exit"], CollectionOrdering.Matching);
+    }
+
+    /// <summary>A second Esc inside Claude's double-press window opens the rewind menu, so a stop asked for while one is
+    /// under way waits for it instead of closing the dialog again.</summary>
+    [Test]
+    public async Task Overlapping_graceful_stops_press_esc_and_type_exit_once() {
+        var time = new FakeTimeProvider();
+        var pty  = new RecordingScriptedPtyProcess();
+        await using var runtime = new PtyHostedAgentRuntime("claude", pty, time, approvalsDisabled: true);
+        _ = PumpAsync(runtime);
+        pty.Emit("composer");
+        await Task.Delay(100);
+        runtime.NoteTerminalDialog(true);
+
+        var first  = runtime.RequestGracefulStopAsync();
+        var second = runtime.RequestGracefulStopAsync();
+        await StepAsync(time, TimeSpan.FromSeconds(10), () => first.IsCompleted && second.IsCompleted);
+
+        await Assert.That(pty.Writes.Count(w => w == "\e")).IsEqualTo(1);
+        await Assert.That(pty.Writes.Count(w => w == "/exit")).IsEqualTo(1);
+    }
+
+    /// <summary>A stop that joins one under way learns how that one ended, a failed write included, so it falls back to
+    /// the terminate as the first does.</summary>
+    [Test]
+    public async Task Overlapping_graceful_stops_both_see_a_failed_exit_write() {
+        var time = new FakeTimeProvider();
+        var pty  = new RecordingScriptedPtyProcess();
+        await using var runtime = new PtyHostedAgentRuntime("claude", pty, time, approvalsDisabled: true);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        pty.Hold = write => write == "/exit" ? release.Task : Task.CompletedTask;
+
+        var first  = runtime.RequestGracefulStopAsync();
+        var second = runtime.RequestGracefulStopAsync();
+        release.SetException(new IOException("the terminal closed"));
+
+        await Assert.That(async () => await first.WaitAsync(TimeSpan.FromSeconds(5))).Throws<IOException>();
+        await Assert.That(async () => await second.WaitAsync(TimeSpan.FromSeconds(5))).Throws<IOException>();
+    }
+
+    /// <summary>A message holding the lane judges its Enter by the dialog on screen, so a stop that could not take the
+    /// lane leaves the dialog alone, and the message reports it was not sent rather than submitting into the redraw.</summary>
+    [Test]
+    public async Task A_stop_without_the_lane_leaves_the_dialog_to_the_message_holding_it() {
+        var time = new FakeTimeProvider();
+        var pty  = new RecordingScriptedPtyProcess();
+        await using var runtime = new PtyHostedAgentRuntime("claude", pty, time, approvalsDisabled: true);
+        _ = PumpAsync(runtime);
+        pty.Emit("composer");
+        await Task.Delay(100);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        pty.Hold = write => write.StartsWith("\e[200~", StringComparison.Ordinal) ? release.Task : Task.CompletedTask;
+
+        var message = runtime.SendUserInputAsync("carry on");
+        await WaitHarness.SpinUntilAsync(() => pty.Writes.Count > 0, TimeSpan.FromSeconds(5));
+        runtime.NoteTerminalDialog(true);
+
+        var stop = runtime.RequestGracefulStopAsync();
+        await StepAsync(time, TimeSpan.FromSeconds(10), () => stop.IsCompleted);
+        await Assert.That(pty.Writes).DoesNotContain("\e");
+
+        release.SetResult();
+        await StepAsync(time, TimeSpan.FromSeconds(5), () => message.IsCompleted);
+        await Assert.That(async () => await message.WaitAsync(TimeSpan.FromSeconds(5))).Throws<IOException>();
+    }
+
     [Test]
     public async Task SendSpecialKey_translates_via_SpecialKeyMap() {
         var pty     = new RecordingPty();
@@ -931,7 +1051,7 @@ public class PtyHostedAgentRuntimeTests {
         await AdvanceAsync(time, TimeSpan.FromSeconds(1));
 
         await Assert.That(async () => await send).Throws<IOException>();
-        var expected = exits ? "\e[200~carry on\e[201~" : "\e[200~carry on\e[201~|/exit|\r";
+        var expected = exits ? "\e[200~carry on\e[201~" : "\e[200~carry on\e[201~|\e|/exit|\r";
         await Assert.That(string.Join("|", pty.Writes)).IsEqualTo(expected);
         pty.Exit();
     }
@@ -1312,7 +1432,7 @@ public class PtyHostedAgentRuntimeTests {
         var outcome = await runtime.LaunchPromptDelivery!.WaitAsync(TimeSpan.FromSeconds(5));
 
         await Assert.That(outcome).IsEqualTo(LaunchPromptOutcome.StopRequested);
-        await Assert.That(string.Join("|", pty.Writes)).IsEqualTo("/exit|\r");
+        await Assert.That(string.Join("|", pty.Writes)).IsEqualTo("\e|/exit|\r");
         pty.Exit();
     }
 

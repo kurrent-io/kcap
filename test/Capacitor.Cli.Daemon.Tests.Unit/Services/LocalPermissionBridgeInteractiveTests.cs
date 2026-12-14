@@ -186,29 +186,25 @@ public class LocalPermissionBridgeInteractiveTests {
     }
 
     /// A request the daemon settled itself reaches the server naming why, so nobody is credited with answering it;
-    /// one answered in the local app reaches it as that person's answer.
+    /// one answered in the local app reaches it as that person's answer. One nobody answered is cancelled.
     [Test, NotInParallel(nameof(LocalPermissionBridgeInteractiveTests))]
-    [Arguments("app",             null)]
-    [Arguments("timeout",         "timeout")]
-    [Arguments("agent_gone",      "agent_gone")]
-    [Arguments("tool_settled",    "tool_settled")]
-    [Arguments("daemon_shutdown", "daemon_shutdown")]
-    public async Task A_settlement_reaches_the_server_naming_who_settled_it(string source, string? settledBy) {
+    [Arguments("app",             null,              "deny")]
+    [Arguments("timeout",         "timeout",         "deny")]
+    [Arguments("agent_gone",      "agent_gone",      "cancel")]
+    [Arguments("daemon_shutdown", "daemon_shutdown", "cancel")]
+    [Arguments("interrupted",     "interrupted",     "cancel")]
+    public async Task A_settlement_reaches_the_server_naming_who_settled_it(string source, string? settledBy, string behavior) {
         await using var h = new Harness();
-        var awaiting = new TaskCompletionSource();
-        h.Server.AwaitScript = (_, ct) => { awaiting.TrySetResult(); return new TaskCompletionSource<PermissionDecision>().Task.WaitAsync(ct); };
-        await h.StartAsync();
-        var response = h.PostAsync();
-        var pending = await h.WaitPendingAsync(response);
-        await awaiting.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        var (response, pending) = await HoldAsync(h);
 
         h.Broker.TrySettle(pending.RequestId, Deny, "deny", source);
         await response;
 
         await WaitUntil(() => h.Server.Responds.Count == 1, "the settlement is relayed");
         await Assert.That(h.Server.Responds[0].RequestId).IsEqualTo("srv-1");
-        await Assert.That(h.Server.Responds[0].Decision.Behavior).IsEqualTo("deny");
+        await Assert.That(h.Server.Responds[0].Decision.Behavior).IsEqualTo(behavior);
         await Assert.That(h.Server.Responds[0].SettledBy).IsEqualTo(settledBy);
+        await Assert.That(h.Server.TerminalAnswers).IsEmpty();
     }
 
     [Test, NotInParallel(nameof(LocalPermissionBridgeInteractiveTests))]
@@ -349,6 +345,80 @@ public class LocalPermissionBridgeInteractiveTests {
 
         decided.SetResult(Allow);
         await Assert.That(await Harness.BehaviorOf(await response)).IsEqualTo("allow");
+    }
+
+    /// Holds the prompt with its server leg waiting on the server, where a settlement is relayed.
+    static async Task<(Task<HttpResponseMessage> Response, PermissionPendingDto Pending)> HoldAsync(Harness h) {
+        var awaiting = new TaskCompletionSource();
+        h.Server.AwaitScript = (_, ct) => { awaiting.TrySetResult(); return new TaskCompletionSource<PermissionDecision>().Task.WaitAsync(ct); };
+        await h.StartAsync();
+        var response = h.PostAsync();
+        var pending  = await h.WaitPendingAsync(response);
+        await awaiting.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        return (response, pending);
+    }
+
+    /// A finished call was allowed at the terminal, whatever the hook is then told.
+    [Test, NotInParallel(nameof(LocalPermissionBridgeInteractiveTests))]
+    public async Task A_prompt_its_finished_call_withdrew_is_reported_allowed_at_the_terminal() {
+        await using var h = new Harness();
+        var (response, _) = await HoldAsync(h);
+
+        await Assert.That(h.Broker.TryWithdrawTool("agent-1", Session, "toolu_1", toolName: "Bash", toolInput: JsonElement.Parse("""{"command":"ls"}"""))).IsTrue();
+
+        await Assert.That(await Harness.BehaviorOf(await response)).IsEqualTo("deny");
+        await WaitUntil(() => h.Bridge.ServerLegsInFlightForTest == 0, "the leg completes");
+        await Assert.That(h.Server.TerminalAnswers).IsEquivalentTo([(Session, "srv-1", "allow")]);
+        await Assert.That(h.Server.Responds).IsEmpty();
+    }
+
+    /// Neither a turn's end nor the call's result in the transcript says what the terminal answered,
+    /// so the server is told nothing and settles the prompt from the transcript.
+    [Test, NotInParallel(nameof(LocalPermissionBridgeInteractiveTests))]
+    [Arguments("turn_ended")]
+    [Arguments("transcript")]
+    public async Task A_withdrawal_that_proves_no_answer_is_not_reported(string source) {
+        await using var h = new Harness();
+        var (response, pending) = await HoldAsync(h);
+
+        if (source == "turn_ended") await Assert.That(h.Broker.WithdrawTurn("agent-1", Session, subagentId: null)).IsEqualTo(1);
+        else await Assert.That(h.Broker.TrySettle(pending.RequestId, Deny, PermissionSettlements.Withdrawn, PermissionSettlements.SourceTranscript)).IsTrue();
+
+        await Assert.That(await Harness.BehaviorOf(await response)).IsEqualTo("deny");
+        await WaitUntil(() => h.Bridge.ServerLegsInFlightForTest == 0, "the leg completes");
+        await Assert.That(h.Server.TerminalAnswers).IsEmpty();
+        await Assert.That(h.Server.Responds).IsEmpty();
+    }
+
+    /// Nobody answered a prompt whose agent went away, so its card is cancelled rather than shown as refused.
+    [Test, NotInParallel(nameof(LocalPermissionBridgeInteractiveTests))]
+    public async Task A_prompt_whose_agent_went_away_is_cancelled_on_the_server() {
+        await using var h = new Harness();
+        var (response, _) = await HoldAsync(h);
+
+        h.Broker.WithdrawForAgent("agent-1");
+
+        await Assert.That(await Harness.BehaviorOf(await response)).IsEqualTo("deny");
+        await WaitUntil(() => h.Server.Responds.Count == 1, "the server is told");
+        await Assert.That(h.Server.Responds[0].Decision.Behavior).IsEqualTo(ServerConnection.AbandonedInteractionOutcome);
+        await Assert.That(h.Server.TerminalAnswers).IsEmpty();
+    }
+
+    /// A server that can't take a terminal's answer settles the prompt from the transcript, so it is
+    /// told nothing else in its place.
+    [Test, NotInParallel(nameof(LocalPermissionBridgeInteractiveTests))]
+    public async Task A_server_that_takes_no_terminal_answer_is_told_nothing_in_its_place() {
+        await using var h = new Harness();
+        h.Server.TerminalAnswerScript = () => ServerConnection.TerminalAnswerOutcome.Unsupported;
+        var (response, _) = await HoldAsync(h);
+
+        await Assert.That(h.Broker.TryWithdrawTool("agent-1", Session, "toolu_1", toolName: "Bash", toolInput: JsonElement.Parse("""{"command":"ls"}"""))).IsTrue();
+
+        await Assert.That(await Harness.BehaviorOf(await response)).IsEqualTo("deny");
+        await WaitUntil(() => h.Bridge.ServerLegsInFlightForTest == 0, "the leg completes");
+        await Assert.That(h.Server.TerminalAnswers.Count).IsEqualTo(1);
+        await Assert.That(h.Server.Responds).IsEmpty();
     }
 
     [Test]

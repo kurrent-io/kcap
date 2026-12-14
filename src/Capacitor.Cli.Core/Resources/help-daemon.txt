@@ -109,12 +109,19 @@ Subcommands for service (per-user; restarts the daemon if it crashes, starts it 
                           claude/codex resolve as they do in your shell. --verify
                           polls readiness (hello), version, and ownership (job
                           pid) before
-                          exiting 0, rolling back (uninstalling the unit) and
+                          exiting 0, rolling back (uninstalling the unit; a
+                          Windows Scheduled Task also puts the unit --replace
+                          displaced back, stopped) and
                           exiting with a coded stderr token (e.g.
                           verify_hello_validation) if that never happens within
-                          the poll budget. --replace (requires --verify) takes
-                          over an existing label/unit — clears a foreign/loaded
-                          label, stops a validated live owner, then installs.
+                          the poll budget. Without --max-agents the unit carries
+                          the pinned profile's daemon.max_agents, so the daemon's
+                          limit is the one Settings shows.
+                          --replace (requires --verify) takes over an existing
+                          label/unit — clears a foreign/loaded label, stops a
+                          validated live owner, then installs. Where the unit
+                          can be restored, a --replace over one that cannot be
+                          read is refused before anything is written.
                           --retire ID (requires --replace --verify) also removes
                           the unit ID in the same transaction — the one a rename
                           leaves behind. Refused unless that unit is pinned to
@@ -219,7 +226,10 @@ Subcommands for service (per-user; restarts the daemon if it crashes, starts it 
                           stops the daemon with its hosted agents kept, and the
                           reloaded daemon resumes them; --force reloads the
                           named daemon and prints refresh_outcome=<token> on
-                          stderr; launchd only.
+                          stderr; launchd only. On Windows it repoints a task
+                          whose daemon binary this install no longer ships; a
+                          task whose daemon is busy waits, and the run exits 3
+                          so the next refresh repoints it.
 
 Subcommands for shim (the command-line tool — kcap on your terminal PATH):
   ensure [--json]         Probe a new terminal's PATH. If kcap already
@@ -330,6 +340,13 @@ Steering:
   new conversation and drops the waiting message, so send it again
   afterwards.
 
+  A steered session's permission prompts can also be answered from the web,
+  mobile or desktop app while the terminal shows them, and the first answer
+  decides. Questions are answered at the terminal only. Interrupt in the web
+  or desktop app stops the session's running turn. Both need a kcap server
+  that supports them; against an older one, a prompt waits at the terminal
+  and Interrupt stays off.
+
   Steering needs a kcap server that takes steered sessions. The daemon asks
   its server once per connection, before it registers any; against one that
   doesn't, it steers nothing, and the plugin asks again every ten seconds, so
@@ -339,8 +356,9 @@ Steering:
   its only authentication: no token ever reaches a session. Both verbs take
   --name <n>, and `steering on --name` refuses a daemon other than the current
   profile's, the only one the plugin finds. Steering isn't offered on Windows
-  yet: `steering on` refuses there, `steering-socket` prints nothing, and
-  setup doesn't ask.
+  yet: `steering on` refuses there, `steering off` exits 0 and says there is
+  nothing to switch off, `steering-socket` prints nothing, and setup doesn't
+  ask.
 
 Notes:
   Each daemon holds an exclusive flock on ~/.config/kcap/daemons/<name>.lock

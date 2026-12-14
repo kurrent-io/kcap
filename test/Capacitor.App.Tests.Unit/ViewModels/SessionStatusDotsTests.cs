@@ -67,6 +67,24 @@ public class SessionStatusDotsTests {
         await Assert.That(SessionStatusDots.ForRow(row, pending: false, answerExpected: true).Kind).IsEqualTo(AgentStatusKind.Answer);
     }
 
+    /// A remote row reads the server's turn verdict as a local row reads the daemon's. Without one, its bare Running
+    /// claims no turn.
+    [Test]
+    [Arguments(false, AgentStatusKind.Working, "Working")]
+    [Arguments(true, AgentStatusKind.Idle, "Idle")]
+    [Arguments(null, AgentStatusKind.Other, "Running")]
+    public async Task A_remote_running_row_reads_the_servers_turn_verdict(bool? awaiting, AgentStatusKind kind, string label) {
+        var row = AgentRow.FromRemote(new AgentInstanceDto {
+            AgentId = "r1", Status = "running", DaemonName = "d", OwnerUserId = "u", Vendor = "claude", AwaitingInput = awaiting,
+        });
+
+        var status = SessionStatusDots.ForRow(row, pending: false);
+
+        await Assert.That(status.Kind).IsEqualTo(kind);
+        await Assert.That(status.Label).IsEqualTo(label);
+        await Assert.That(status.IsInFlight).IsEqualTo(awaiting != true);
+    }
+
     /// The server's idle flag replaces the live "Running" and its in-flight ring, the word the web and
     /// `kcap sessions` already use, and the tip says the session has not ended.
     [Test]

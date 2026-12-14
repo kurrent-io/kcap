@@ -13,7 +13,7 @@ public sealed record AgentRow(
         string? WorktreePath, string? WorkLocation, string? BorrowedFrom,
         string? MachineBadge, // remote rows: the daemon name; local rows: null
         string RepoGroupKey, string RepoGroupLabel, string CheckoutKey, string CheckoutLabel,
-        // Null means unknown (the server registry carries no turn verdict), never "working".
+        // Null means unknown, never "working": the server reports a turn only for an agent the viewer holds in full.
         bool? AwaitingInput = null,
         // The runtime's latest handshake stage on a pending row; null on every published row.
         string? LaunchStage = null,
@@ -66,7 +66,9 @@ public sealed record AgentRow(
         // The kcap id of the session this one continues, from the listing.
         string? ContinuesKcapSessionId = null,
         // The session id as the listing spells it, which for an ACP session may be the server's token of SessionId.
-        string? ListedSessionId = null) {
+        string? ListedSessionId = null,
+        // An attached agent whose mod stops its running turn when its owner interrupts it.
+        bool ModInterrupts = false) {
 
     /// A terminal session a daemon steers rather than hosts, from either lane.
     public bool IsAttached => Kind == AgentKinds.Attached;
@@ -122,6 +124,7 @@ public sealed record AgentRow(
             WorktreePath: null, WorkLocation: null, BorrowedFrom: null,
             MachineBadge: attached ? null : dto.DaemonName, RepoGroupKey: repo.Key, RepoGroupLabel: repo.Label,
             CheckoutKey: attached ? "" : $"@{daemonKey}", CheckoutLabel: attached ? "" : $"on {dto.DaemonName}",
+            AwaitingInput: dto.AwaitingInput,
             TerminalDialog: dto.TerminalDialog is { } dialog
                 ? new TerminalDialogDto(dialog.Heading, dialog.Body, dialog.Options, dialog.Selected, dialog.Screen)
                 : null,
@@ -129,7 +132,8 @@ public sealed record AgentRow(
             AccountDirectory: dto.AccountDirectory, AccountId: dto.AccountId, AccountLabel: dto.AccountLabel,
             TerminalInput: dto.TerminalInput, ViewerRights: dto.ViewerRights,
             CreatedAtIsSessionStart: dto.SessionStartedAt is not null, LaunchKind: dto.LaunchKind, DaemonName: dto.DaemonName,
-            KcapSessionId: dto.KcapSessionId);
+            KcapSessionId: dto.KcapSessionId,
+            ModInterrupts: attached && dto.ModInterrupts);
     }
 
     /// A row from the server's listing. The status is the daemon vocabulary the rail already reads:

@@ -8,7 +8,7 @@ namespace Capacitor.Cli.Daemon.Harness.Claude;
 /// terminal, so this offers no output, keys, raw input or resize, and stopping it touches nothing in the process: no
 /// signal, no write. What it carries is the dispatches the server pushed for it, held in memory until the server
 /// confirms a handover to the mod, each with the connection it came on, since nothing pushed on another connection may
-/// be handed over.
+/// be handed over, and an interrupt waiting for the mod's next poll.
 /// </summary>
 /// <param name="connectionId">The server connection now open, read as each dispatch arrives.</param>
 internal sealed class ModAttachedAgentRuntime(ModAttachmentRecord attachment, Func<string?> connectionId, TimeProvider time) : IHostedAgentRuntime {
@@ -18,10 +18,22 @@ internal sealed class ModAttachedAgentRuntime(ModAttachmentRecord attachment, Fu
     long _lastBeat = time.GetTimestamp();
     int _handingOver;
     int _idle = Unpolled;
+    string? _turn;
+    long? _interruptedAt;
+    string? _interruptedTurn;
+    bool _handedOut;
+    string? _handedOutTurn;
 
     const int Unpolled = -1, Busy = 0, Idle = 1;
 
     public ModAttachmentRecord Attachment { get { lock (_gate) return _attachment; } }
+
+    /// <summary>Whether the server, on its latest registration, let the owner answer the prompts held for this agent.</summary>
+    public bool RemoteApprovals { get; set; }
+
+    /// <summary>What the latest registration answered of <see cref="RemoteApprovals"/>, kept across a lost connection:
+    /// the prompts held under it wait to learn whether the next registration says the same.</summary>
+    public bool Granted { get; set; }
 
     public string AgentId => Attachment.AgentId;
 
@@ -86,6 +98,55 @@ internal sealed class ModAttachedAgentRuntime(ModAttachmentRecord attachment, Fu
     }
 
     public void Beat() => Volatile.Write(ref _lastBeat, time.GetTimestamp());
+
+    /// <summary>Which turn the mod's poll runs; a mod too old to say names none. With none running, a queued interrupt
+    /// has nothing left to stop.</summary>
+    public void Polled(bool idle, string? turnId = null) {
+        lock (_gate) {
+            _turn = idle ? null : turnId;
+            if (idle) _interruptedAt = null;
+        }
+    }
+
+    /// <summary>Queues an interrupt for the turn the mod's last poll ran; dropped, and false, when that poll ran none.</summary>
+    public bool QueueInterrupt() {
+        lock (_gate) {
+            if (AwaitingInput == true) return false;
+
+            _interruptedAt   = time.GetTimestamp();
+            _interruptedTurn = _turn;
+
+            return true;
+        }
+    }
+
+    /// <summary>Takes the queued interrupt, if it is younger than <paramref name="lifetime"/> and the poll runs the turn it
+    /// was queued for: one queued for a turn that has since ended must not stop the next.</summary>
+    public bool TakeInterrupt(TimeSpan lifetime, string? turnId = null) {
+        lock (_gate) {
+            if (_interruptedAt is not { } at) return false;
+
+            _interruptedAt = null;
+
+            return time.GetElapsedTime(at) < lifetime && _interruptedTurn == turnId;
+        }
+    }
+
+    /// <summary>The interrupt went out to the mod for <paramref name="turnId"/>.</summary>
+    public void HandedInterrupt(string? turnId) {
+        lock (_gate) (_handedOut, _handedOutTurn) = (true, turnId);
+    }
+
+    /// <summary>Takes the interrupt handed out, when the mod's report names its turn: true once per interrupt.</summary>
+    public bool TakeHandedInterrupt(string? turnId) {
+        lock (_gate) {
+            if (!_handedOut || _handedOutTurn != turnId) return false;
+
+            (_handedOut, _handedOutTurn) = (false, null);
+
+            return true;
+        }
+    }
 
     public TimeSpan SilentFor => time.GetElapsedTime(Volatile.Read(ref _lastBeat));
 

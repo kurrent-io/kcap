@@ -89,6 +89,18 @@ public class ClaudeTaskListEventTests {
             .IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
     }
 
+    /// Claude Code's shell on Windows is `PowerShell`, where `>>` appends a ledger line as it does in
+    /// Bash: a ledger written from one is still a plan moment.
+    [Test]
+    public async Task A_PowerShell_append_to_the_ledger_is_a_ledger_moment() {
+        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject {
+            ["command"] = "git commit -q -m \"Add CI\"; echo \"Task 4: complete\" >> progress.md"
+        }));
+
+        await Assert.That(evt?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
+        await Assert.That(evt?.FromLedger).IsTrue();
+    }
+
     [Test]
     [Arguments("mcp__kcap-plans__set_plan_tasks", "")]
     [Arguments("Bash", "echo 'Task 1: complete' >> progress.md")]
@@ -100,8 +112,10 @@ public class ClaudeTaskListEventTests {
     }
 
     [Test]
-    public async Task A_Bash_command_that_never_names_the_ledger_is_ignored() {
-        await Assert.That(ClaudeTaskListEvent.Parse(Payload("Bash", new JsonObject { ["command"] = "git commit -m complete" }))).IsNull();
+    [Arguments("Bash")]
+    [Arguments("PowerShell")]
+    public async Task A_shell_command_that_never_names_the_ledger_is_ignored(string tool) {
+        await Assert.That(ClaudeTaskListEvent.Parse(Payload(tool, new JsonObject { ["command"] = "git commit -m complete" }))).IsNull();
     }
 
     [Test]

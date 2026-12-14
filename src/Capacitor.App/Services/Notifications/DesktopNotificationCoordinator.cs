@@ -154,7 +154,8 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
 
     bool HasPending(AgentRow row) => _pending.Any(p => RowFor(p, allowStale: true)?.Key == row.Key);
 
-    static bool Idle(AgentRow row) => row.Status == "Running" && AgentAttention.WaitsOnUser(row);
+    /// The server's registry turns a remote agent's waiting Running into Idle after a quiet spell.
+    static bool Idle(AgentRow row) => row.Status is "Running" or "Idle" && AgentAttention.WaitsOnUser(row);
 
     static bool Question(PendingPermissionRequest request) => request.IsQuestion || request.ToolName == ClaudeElicitation.ToolName;
 
@@ -231,9 +232,8 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
         }
     }
 
-    /// Only an attached session's own terminal can answer its prompts.
     static IReadOnlyList<DesktopNotificationAction> Actions(PendingPermissionRequest? request, AgentRow row) {
-        if (request is null || row.IsAttached) return [new("open", "Open agent")];
+        if (request is null || WaitsAtTerminal(request, row)) return [new("open", "Open agent")];
         if (Question(request)) return [new("open", "Respond in app")];
         var actions = new List<DesktopNotificationAction>();
         foreach (var (id, label) in new[] { ("allow", "Allow"), ("always", "Always"), ("decline", "Decline") }) {
@@ -246,6 +246,9 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
             actions.Insert(0, new("open", "Open agent"));
         return actions;
     }
+
+    static bool WaitsAtTerminal(PendingPermissionRequest request, AgentRow row) =>
+        (AgentViewerAccess.Unrestricted with { AtTerminal = row.IsAttached }).WaitsAtTerminal(request);
 
     static string? OptionFor(PendingPermissionRequest request, string action) {
         var kind = action switch { "allow" => "allow_once", "always" => "allow_always", "decline" => "reject_once", _ => null };
@@ -271,7 +274,7 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
             _openAgent(row);
             return;
         }
-        if (notice.Request is not { } request || row.IsAttached || !CanAnswer(request, action)) return;
+        if (notice.Request is not { } request || WaitsAtTerminal(request, row) || !CanAnswer(request, action)) return;
         notice.Busy = true;
         try {
             var outcome = request.Options is not null

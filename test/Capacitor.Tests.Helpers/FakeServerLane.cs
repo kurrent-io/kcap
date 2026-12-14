@@ -18,6 +18,7 @@ namespace Capacitor.Tests.Helpers;
 public sealed class FakeServerLane : IServerLane {
     public BehaviorSubject<ServerLaneStatus> StatusSubject { get; } = new(new(ServerLaneState.Dormant));
     public Subject<ReactiveUnit> AgentsChangedSubject { get; } = new();
+    public Subject<ReactiveUnit> AgentActivitySubject { get; } = new();
     public Subject<ReactiveUnit> DaemonsChangedSubject { get; } = new();
     public Subject<ReactiveUnit> DaemonAccountsChangedSubject { get; } = new();
     public Subject<LaunchFailure> LaunchFailuresSubject { get; } = new();
@@ -76,6 +77,7 @@ public sealed class FakeServerLane : IServerLane {
 
     public IObservable<ServerLaneStatus> Status => StatusSubject;
     public IObservable<ReactiveUnit> AgentInstancesChanged => AgentsChangedSubject;
+    public IObservable<ReactiveUnit> AgentActivityChanged => AgentActivitySubject;
     public IObservable<ReactiveUnit> DaemonsChanged => DaemonsChangedSubject;
     public IObservable<ReactiveUnit> DaemonAccountsChanged => DaemonAccountsChangedSubject;
     public IObservable<LaunchFailure> LaunchFailures => LaunchFailuresSubject;

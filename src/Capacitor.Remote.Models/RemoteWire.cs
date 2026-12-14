@@ -19,12 +19,16 @@ public static class HubMethods {
     public const string RegisterSessionAccessWatch = "RegisterSessionAccessWatch";
     public const string GetDaemonAccounts      = "GetDaemonAccounts";
     public const string GetLaunchFeatures      = "GetLaunchFeatures";
+    /// Asks for AgentActivityChanged on this connection until it closes.
+    public const string WatchAgentActivity     = "WatchAgentActivity";
 }
 
 /// Server → UI-client pushes. Org-wide ones arrive with no join call; the rest follow the join or
 /// subscribe they belong to. The app registers a handler for every one, whether it uses it or not.
 public static class HubBroadcasts {
     public const string AgentInstancesChanged  = "AgentInstancesChanged";
+    /// Some live agent's tool call, turn, plan or review moved. Names no agent: the agent list says what.
+    public const string AgentActivityChanged   = "AgentActivityChanged";
     public const string DaemonsChanged         = "DaemonsChanged";
     public const string LaunchFailed           = "LaunchFailed";
     public const string PermissionPending      = "PermissionPending";

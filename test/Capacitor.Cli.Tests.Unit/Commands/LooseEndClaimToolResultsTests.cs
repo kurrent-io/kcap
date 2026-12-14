@@ -26,4 +26,15 @@ public class LooseEndClaimToolResultsTests {
 
         await Assert.That(LooseEndClaimToolResults.ConfirmsWorker(body, "sess-1")).IsEqualTo(confirms);
     }
+
+    [Test]
+    [Arguments("ownership_lost", true)]
+    [Arguments("already_claimed", false)]
+    public async Task Only_a_lost_claim_tells_the_agent_to_claim_again(string code, bool reclaim) {
+        var (text, error) = LooseEndClaimToolResults.Render(409, $$"""{"code":"{{code}}","message":"server text"}""");
+
+        await Assert.That(error).IsTrue();
+        await Assert.That(text.Contains("call claim_loose_end again")).IsEqualTo(reclaim);
+        await Assert.That(text).DoesNotContain("server text");
+    }
 }

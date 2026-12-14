@@ -24,7 +24,7 @@ public static class PermissionResolveDecisions {
     public const string Allow = "allow", Deny = "deny", Withdraw = "withdraw";
 }
 
-/// Outcome: allow|deny|withdrawn. Source: app|server|policy|agent_gone|no_ui|daemon_shutdown|tool_settled.
+/// Outcome: allow|deny|withdrawn. Source: app|server|policy|agent_gone|no_ui|daemon_shutdown|timeout|tool_settled|turn_ended|transcript|hook_gone|interrupted.
 public sealed record PermissionResolvedDto(string RequestId, string Outcome, string Source);
 
 public sealed record PermissionAckDto(bool Ok, string? Error);

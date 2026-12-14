@@ -2,6 +2,7 @@ using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Services;
+using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 using Microsoft.Extensions.Logging.Abstractions;
 using TUnit.Assertions.Enums;
 
@@ -190,6 +191,34 @@ public class AgentStatusSnapshotTests {
             orch.UnpublishAgent("gen-1");
             await Assert.That(notifier.Version).IsGreaterThan(v2);
             await Assert.That(orch.SnapshotAgentsForStatus()).IsEmpty();
+        } finally {
+            await fixture.DisposeAsync();
+        }
+    }
+
+    /// <summary>A stop's process can outlive the stop's start by half a minute, and a client that read the agent as
+    /// Completed meanwhile would offer to resume a session that is still running. The snapshot shows the status the
+    /// agent had until the stop settles, and the settling advances the generation.</summary>
+    [Test]
+    public async Task A_stopping_agent_shows_its_status_until_the_stop_settles() {
+        var fixture = Build();
+        var orch    = fixture.Orchestrator;
+        try {
+            var pty = new SlowToDiePtyProcess();
+            orch.SeedAgentForTest("stopping-1", pty: pty);
+            await using var client = new DuplexTestStream(new MemoryStream(), new MemoryStream());
+
+            var stop = orch.HandleLocalStopAsync("stopping-1", client, default);
+            await pty.Killing.WaitAsync(TimeSpan.FromSeconds(30));
+
+            await Assert.That(orch.SnapshotAgentsForStatus().Single().Status).IsEqualTo("Running");
+
+            var before = fixture.Notifier.Version;
+            pty.Die();
+            await stop.WaitAsync(TimeSpan.FromSeconds(30));
+
+            await Assert.That(orch.SnapshotAgentsForStatus().Single().Status).IsEqualTo("Completed");
+            await Assert.That(fixture.Notifier.Version).IsGreaterThan(before);
         } finally {
             await fixture.DisposeAsync();
         }

@@ -541,7 +541,7 @@ public partial class App : Application {
             var gateStarted = _time.GetTimestamp();
             var (gate, profiles) = await ResolveAndEvaluateGateAsync(_config, _foreignHttp.GetRequiredService<TokenStore>(), _serverEnv, _localRoot, _time, _shutdown.Token);
             var gateTook = _time.GetElapsedTime(gateStarted);
-            var showWizard = ShouldShowWizard(gate, desktop.Args, Program.FirstRunAfterInstall);
+            var showWizard = ShouldShowWizard(gate, desktop.Args);
             if (showWizard) SendAppLinksToTheWebDuringSetup();
             TimeSpan? graphTook = null;
             await RunWizardThenBuildGraphAsync(
@@ -571,16 +571,16 @@ public partial class App : Application {
             if (OperatingSystem.IsMacOS() && !_shutdown.IsCancellationRequested) {
                 // Let Loaded attach the notification overlay before an immediate repair failure.
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                var warning = await new ApplicationIntegrationRefresh(_config, new ProcessRunner(_time))
+                var notice = await new ApplicationIntegrationRefresh(_config, new ProcessRunner(_time))
                     .RunPendingAsync(InstallLocation.BundleRoot(Environment.ProcessPath), _shutdown.Token);
-                if (warning is not null) _coordinator?.Window?.Notifier?.Notify(warning);
+                if (notice is not null) _coordinator?.Window?.Notifier?.Notify(notice);
                 _ = RetirePreviousBundleAsync(InstallLocation.BundleRoot(Environment.ProcessPath));
             }
             if (OperatingSystem.IsWindows() && !_shutdown.IsCancellationRequested
              && Platform.Windows.VelopackInstall.Current(Environment.ProcessPath, Program.Host.CliDirectory) is { } install) {
                 await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
-                var warning = await RefreshIntegrationsAfterUpdateAsync(install);
-                if (warning is not null) _coordinator?.Window?.Notifier?.Notify(warning);
+                var notice = await RefreshIntegrationsAfterUpdateAsync(install);
+                if (notice is not null) _coordinator?.Window?.Notifier?.Notify(notice);
             }
             if (_legacyRetirement is { } retirement && !_shutdown.IsCancellationRequested)
                 _coordinator?.Window?.Notifier?.Notify(retirement.Message);
@@ -1196,10 +1196,14 @@ public partial class App : Application {
     internal static bool LocalSetupCannotRetry(LocalInstallController? install) =>
         install?.Outcome is LocalInstallOutcome.Failed { Affordance: LocalInstallAffordance.Permanent or LocalInstallAffordance.Busy };
 
-    /// <param name="firstRunAfterInstall">A fresh install reopens setup over a profile that is already complete:
-    /// what it finds there was left by an earlier install, and setup is where it is confirmed or changed.</param>
-    internal static bool ShouldShowWizard(GateResult gate, string[]? args, bool firstRunAfterInstall = false) =>
-        gate is GateResult.Incomplete || firstRunAfterInstall || args?.Contains("--setup", StringComparer.Ordinal) == true;
+    /// <summary>
+    /// Setup opens for a profile that is not set up yet, and when asked for by name. A complete profile is not
+    /// reason enough, not even on the first run of a just-installed version: an update and a Repair are both
+    /// that, and both find the profile exactly where the user's own setup left it. What such a profile still
+    /// needs is the daemon-service offer and the adoption notices, which own that question.
+    /// </summary>
+    internal static bool ShouldShowWizard(GateResult gate, string[]? args) =>
+        gate is GateResult.Incomplete || args?.Contains("--setup", StringComparer.Ordinal) == true;
 
     void ConfigureDesktopAppearance() {
         var palette = new DesktopPalette(this);
@@ -3414,6 +3418,11 @@ public partial class App : Application {
         "verify_readiness_timeout" or "verify_contended" or "verify_rollback_budget"
             or "verify_restore_verification" or "verify_stop_unconfirmed" or "verify_bootout_unknown"
             => "Daemon setup didn't finish in time. Press Start daemon to try again.",
+
+        // Nothing was written: the existing unit could not be read, so no install over it would be rolled back.
+        "verify_unit_unreadable"
+            => "The daemon service unit couldn't be read, so nothing was replaced. "
+             + "Run `kcap daemon service uninstall --name <name>`, then press Start daemon.",
 
         "stale_txn_marker"
             => "A previous daemon setup didn't finish. Press Start daemon to try again.",

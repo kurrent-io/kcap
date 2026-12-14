@@ -47,12 +47,9 @@ public class OrphanReaperTests {
         dummy.WaitForExit(TimeSpan.FromSeconds(8));
         await Assert.That(dummy.HasExited).IsTrue();
 
-        // Record DELETION: on Linux/Windows the kill confirms and the record is dropped on the first
-        // pass. On macOS the daemon is NOT the child's parent, so KillConfirmAsync may observe the
-        // not-yet-parent-reaped zombie as still "alive" within its confirm window (macOS IsAlive has no
-        // zombie detection) and defer deletion to the next sweep — macOS recovery is eventual, on the
-        // next boot/heartbeat. A second sweep (the heartbeat re-run), after WaitForExit has
-        // let the pid settle to fully-dead, deletes the record deterministically on every platform.
+        // The first pass can see the process still dying inside its confirm window and leave the record
+        // for the next sweep. A second sweep (the heartbeat re-run), after WaitForExit, deletes it on
+        // every platform.
         await reaper.ReapOnceAsync();
         await Assert.That(store.ReadAll()).IsEmpty();
     }

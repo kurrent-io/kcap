@@ -1,3 +1,4 @@
+using System.Reactive.Concurrency;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Remote.Models;
 using Microsoft.Extensions.Time.Testing;
@@ -50,6 +51,48 @@ public class RemoteAgentsServiceTests {
         await Eventually(() => svc.Agents.Count == 2);
         lane.AgentsChangedSubject.OnNext(System.Reactive.Unit.Default);
         await Eventually(() => svc.Agents.Count == 1 && svc.Agents.Lookup("a2").HasValue);
+    }
+
+    static void Nudge(FakeServerLane lane) => lane.AgentActivitySubject.OnNext(System.Reactive.Unit.Default);
+
+    /// The nudge names no agent and carries no state: the list is read again to learn what moved.
+    [Test]
+    public async Task An_activity_nudge_rereads_the_list() {
+        var results = new Queue<AgentInstanceDto[]?>([ [Agent("a1") with { AwaitingInput = false }], [Agent("a1") with { AwaitingInput = true }] ]);
+        var lane = new FakeServerLane();
+        using var svc = new RemoteAgentsService(
+            lane, _ => Task.FromResult(new RemoteFetch(results.Count > 0 ? results.Dequeue() : null)), TimeSpan.Zero);
+
+        lane.StatusSubject.OnNext(new(ServerLaneState.Connected));
+        await Eventually(() => svc.Agents.Lookup("a1") is { HasValue: true, Value.AwaitingInput: false });
+        Nudge(lane);
+
+        await Eventually(() => svc.Agents.Lookup("a1") is { HasValue: true, Value.AwaitingInput: true });
+    }
+
+    /// Every live agent nudges, so a debounce would wait for a quiet a busy fleet never gives: the list is read once
+    /// per window instead, and still read while the nudges keep coming.
+    [Test]
+    public async Task A_steady_stream_of_activity_rereads_the_list_once_per_window() {
+        var scheduler = new HistoricalScheduler();
+        var reads = 0;
+        var lane = new FakeServerLane();
+        using var svc = new RemoteAgentsService(lane, _ => {
+            Interlocked.Increment(ref reads);
+            return Task.FromResult(new RemoteFetch([Agent("a1")]));
+        }, TimeSpan.FromMilliseconds(250), activityScheduler: scheduler);
+        lane.StatusSubject.OnNext(new(ServerLaneState.Connected));
+        await Eventually(() => svc.Agents.Count == 1);
+        var connected = Volatile.Read(ref reads);
+
+        for (var i = 0; i < 10; i++) {
+            Nudge(lane);
+            scheduler.AdvanceBy(TimeSpan.FromMilliseconds(100));
+        }
+
+        await Eventually(() => Volatile.Read(ref reads) > connected);
+        await Task.Delay(100);
+        await Assert.That(Volatile.Read(ref reads) - connected).IsBetween(1, 4);
     }
 
     [Test]
@@ -413,6 +456,36 @@ public class RemoteAgentsServiceTests {
         await Eventually(() => Seen(listings)[^1].Daemons is not null);
         await Assert.That(Seen(listings)[^1]).IsEqualTo(new DaemonListing(rows, 1, false));
         await Assert.That(Seen(daemons).Select(d => d.Count)).IsEquivalentTo([0, 1], CollectionOrdering.Matching);
+
+        time.Advance(TimeSpan.FromMinutes(5));
+        await Assert.That(Volatile.Read(ref calls)).IsEqualTo(3);
+    }
+
+    /// A failed read of the agent rows on a connected lane is read again on the listing's backoff (3 s, then 6 s), and
+    /// rows stop the retries: nothing else rereads them until the next push.
+    [Test]
+    public async Task A_failed_agents_fetch_retries_with_backoff() {
+        var time = new FakeTimeProvider();
+        var calls = 0;
+        var lane = new FakeServerLane();
+        using var svc = new RemoteAgentsService(lane, _ => Interlocked.Increment(ref calls) switch {
+            1 => Task.FromResult(new RemoteFetch(null)),
+            2 => throw new InvalidOperationException("read failed"),
+            _ => Task.FromResult(new RemoteFetch([Agent("a1")])),
+        }, TimeSpan.Zero, time: time);
+
+        lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Subject: "u1"));
+        await Assert.That(Volatile.Read(ref calls)).IsEqualTo(1);
+
+        time.Advance(TimeSpan.FromSeconds(3) - TimeSpan.FromTicks(1));
+        await Assert.That(Volatile.Read(ref calls)).IsEqualTo(1);
+        time.Advance(TimeSpan.FromTicks(1));
+        await Eventually(() => Volatile.Read(ref calls) == 2);
+
+        time.Advance(TimeSpan.FromSeconds(6) - TimeSpan.FromTicks(1));
+        await Assert.That(Volatile.Read(ref calls)).IsEqualTo(2);
+        time.Advance(TimeSpan.FromTicks(1));
+        await Eventually(() => svc.Agents.Count == 1);
 
         time.Advance(TimeSpan.FromMinutes(5));
         await Assert.That(Volatile.Read(ref calls)).IsEqualTo(3);
