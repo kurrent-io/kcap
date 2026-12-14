@@ -93,11 +93,13 @@ internal sealed class IdeHost : IDisposable {
     /// <summary>Shows a launch as failed under its id, in place of its stand-in, until the process ends. Call before the
     /// stand-in is dropped, so the failed entry keeps what it showed.</summary>
     /// <param name="fallback">What the entry shows when no stand-in has reached the host.</param>
-    public void FailLaunch(string agentId, AgentLaunchFailure failure, AgentRow fallback) {
+    /// <param name="onlyHeld">Updates an entry still held and adds none, so details read after a dismissal do not bring the
+    /// entry back.</param>
+    public void FailLaunch(string agentId, AgentLaunchFailure failure, AgentRow fallback, bool onlyHeld = false) {
         if (AgentIds.Normalize(agentId) is not { } id) return;
 
         lock (_lock) {
-            if (_disposed) return;
+            if (_disposed || (onlyHeld && !_failedLaunches.ContainsKey(id))) return;
 
             var row = _failedLaunches.TryGetValue(id, out var held)
                 ? held.Row
@@ -117,7 +119,7 @@ internal sealed class IdeHost : IDisposable {
         lock (_lock) {
             var row = Ranked(AgentRows().Where(candidate => AgentEntryMapping.IsAgent(candidate) && SessionRowMapping.AgentId(candidate) == id))
                 .FirstOrDefault();
-            return row is null ? null : (row, row.Status == "Failed" && _failedLaunches.ContainsKey(id));
+            return row is null ? null : (row, _failedLaunches.TryGetValue(id, out var launch) && ReferenceEquals(row, launch.Row));
         }
     }
 

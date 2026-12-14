@@ -5,7 +5,8 @@ namespace Capacitor.Cli.Ide;
 internal sealed record StopAgentParams(string? AgentId, bool? Force);
 
 /// <param name="AgentId">The agent's id, as the agents stream names it.</param>
-internal sealed record DismissAgentParams(string? AgentId);
+/// <param name="Force">Discards a review or a flow participant, which is refused as <c>protected</c> without it.</param>
+internal sealed record DismissAgentParams(string? AgentId, bool? Force);
 
 /// <param name="AgentId">The agent's id, as the agents stream names it.</param>
 /// <param name="Title">The session's new title, trimmed and cut to 120 characters.</param>

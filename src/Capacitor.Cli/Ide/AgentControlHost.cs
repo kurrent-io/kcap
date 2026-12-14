@@ -53,9 +53,11 @@ internal sealed class AgentControlHost {
         if (failedLaunch) return _host.DismissFailedLaunch(row.Id) ? Done("dismissed") : throw Refused("agent_not_found");
         if (IsRunning(row.Status)) throw Refused("running");
         if (row.Origin != AgentOrigin.Local) throw Refused("not_dismissable");
+        // Discarding a review or a flow participant left interrupted gives up the run it could resume.
+        if (IsProtected(row.Kind) && request.Force != true) throw Refused("protected");
 
-        // The daemon discards an agent it no longer runs through its stop, which takes no confirmation for one already over.
-        await StopLocallyAsync(row.Id, force: true, ct);
+        // The daemon discards an agent it no longer runs through its stop.
+        await StopLocallyAsync(row.Id, request.Force == true, ct);
         return Done("dismissed");
     }
 

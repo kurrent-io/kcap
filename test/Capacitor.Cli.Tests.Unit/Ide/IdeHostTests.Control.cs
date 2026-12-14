@@ -150,19 +150,34 @@ public partial class IdeHostTests {
         await Assert.That(host.Lane.Stops).IsEmpty();
     }
 
-    /// <summary>The daemon discards an agent it no longer runs through its stop, forced so a review left interrupted goes
-    /// without confirming.</summary>
     [Test]
     [Arguments("Interrupted")]
     [Arguments("Failed")]
     [Arguments("Completed")]
     public async Task Dismissing_an_ended_local_agent_has_the_daemon_discard_it(string status) {
         using var host = new Host();
-        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Status = status, Kind = "review" });
+        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Status = status });
         host.Ops.QueueStop(new StopAgentResult(true, "stopped", null));
         await host.InitializeAsync();
 
         await Assert.That(Outcome(await host.CallAsync("agents/dismiss", new JsonObject { ["agent_id"] = "a1" }))).IsEqualTo("dismissed");
+        await Assert.That(host.Ops.StopPayloads).IsEquivalentTo([("a1", false)]);
+    }
+
+    /// <summary>Discarding a review left interrupted gives up the run it could resume, so the client says it means it.</summary>
+    [Test]
+    public async Task Dismissing_an_ended_protected_kind_needs_force() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Status = "Interrupted", Kind = "review" });
+        host.Ops.QueueStop(new StopAgentResult(true, "stopped", null));
+        await host.InitializeAsync();
+
+        await ControlRefusedAsync(await host.CallAsync("agents/dismiss", new JsonObject { ["agent_id"] = "a1" }), "protected");
+        await Assert.That(host.Ops.StopCalls).IsEqualTo(0);
+
+        var forced = await host.CallAsync("agents/dismiss", new JsonObject { ["agent_id"] = "a1", ["force"] = true });
+
+        await Assert.That(Outcome(forced)).IsEqualTo("dismissed");
         await Assert.That(host.Ops.StopPayloads).IsEquivalentTo([("a1", true)]);
     }
 
@@ -245,5 +260,19 @@ public partial class IdeHostTests {
 
         await Assert.That(reply["error"]?["code"]?.GetValue<int>()).IsEqualTo(IdeErrorCodes.InvalidParams);
         await Assert.That(host.Ops.RenamePayloads).IsEmpty();
+    }
+
+    /// <summary>A failed launch held under an id this machine's daemon also lists as failed is not the entry shown: the
+    /// daemon's row wins, so a dismissal goes to the daemon.</summary>
+    [Test]
+    public async Task Dismissing_a_local_failed_agent_shown_over_a_held_failed_launch_goes_to_the_daemon() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Status = "Failed" });
+        host.Ide.FailLaunch("a1", new AgentLaunchFailure("at_capacity", "full", null), RemoteAgent("a1", status: "Starting"));
+        host.Ops.QueueStop(new StopAgentResult(true, "stopped", null));
+        await host.InitializeAsync();
+
+        await Assert.That(Outcome(await host.CallAsync("agents/dismiss", new JsonObject { ["agent_id"] = "a1" }))).IsEqualTo("dismissed");
+        await Assert.That(host.Ops.StopPayloads).IsEquivalentTo([("a1", false)]);
     }
 }
