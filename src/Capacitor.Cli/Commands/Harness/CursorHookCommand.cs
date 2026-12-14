@@ -335,6 +335,13 @@ public sealed class CursorHookCommand(
             var sessionId      = TryGetString(node, "session_id");
             var transcriptPath = TryGetString(node, "transcript_path");
 
+            // A subagent fires no sessionStart, and some of its hooks carry no transcript path.
+            if (string.IsNullOrEmpty(transcriptPath) && sessionId is not null && eventName != "sessionStart"
+             && CursorSubagentTranscript.Find(harnesses.Of<CursorHarness>().Paths.ProjectsDir, sessionId) is { } subagentTranscript) {
+                transcriptPath          = subagentTranscript;
+                node["transcript_path"] = subagentTranscript;
+            }
+
             if (sessionId is not null) {
                 // Touch the hook heartbeat on every invocation carrying a session id — including
                 // telemetry-only hooks — so it reflects "Cursor is still firing hooks" independent
