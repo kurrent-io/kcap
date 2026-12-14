@@ -77,7 +77,10 @@ internal sealed class AgentControlHost {
                 // The daemon renames as its own account, so it refuses one the client is not signed in as.
                 var viewer = (await _lane.Status.FirstAsync()).Subject;
                 var ack = await _ops.RenameSessionAsync(new SessionRenameDto(row.Id, title, viewer), ct);
-                return ack.Ok ? Renamed(ack.Title ?? title) : throw Refused(ack.Reason ?? SessionRenameReasons.Refused);
+                if (ack.Ok) return Renamed(ack.Title ?? title);
+
+                // The daemon finishes a rename whatever happens to the caller's connection, so a lost reply may have applied.
+                throw Refused(ack.Reason == SessionRenameReasons.Transport ? "unconfirmed" : ack.Reason ?? SessionRenameReasons.Refused);
             }
             case AgentOrigin.Remote: {
                 if (SessionRowMapping.SessionId(row) is not { } session) throw Refused(SessionRenameReasons.NoSession);

@@ -287,6 +287,18 @@ public partial class IdeHostTests {
             await host.CallAsync("agents/rename", new JsonObject { ["agent_id"] = "r1", ["title"] = "x" }), SessionRenameReasons.NotOwned);
     }
 
+    /// <summary>The daemon finishes a rename whatever happens to the caller's connection, so a lost reply is no refusal.</summary>
+    [Test]
+    public async Task A_local_rename_whose_reply_was_lost_is_unconfirmed() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App));
+        host.Ops.Rename = _ => Task.FromResult(new SessionRenameAckDto(false, SessionRenameReasons.Transport, null));
+        await host.InitializeAsync();
+
+        await ControlRefusedAsync(
+            await host.CallAsync("agents/rename", new JsonObject { ["agent_id"] = "a1", ["title"] = "x" }), "unconfirmed");
+    }
+
     [Test]
     public async Task A_rename_with_no_title_is_an_invalid_request() {
         using var host = new Host();
