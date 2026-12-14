@@ -1000,7 +1000,7 @@ public partial class ChatTabView : UserControl, IHeaderOverlapHost {
 
     void OnComposerOverflowChanged(object? sender, ScrollChangedEventArgs e) => ComposerOverflow.Update(sender, e);
 
-    void OnComposerMoreOpened(object? sender, EventArgs e) => ComposerMoreInterrupt.Focus(NavigationMethod.Tab);
+    void OnComposerMoreOpened(object? sender, EventArgs e) => ComposerMoreInterrupt.Focus(InputModality.Method());
 
     void OnComposerMoreInterrupt(object? sender, RoutedEventArgs e) {
         // Closing detaches the row and clears its command binding before Button invokes it.
