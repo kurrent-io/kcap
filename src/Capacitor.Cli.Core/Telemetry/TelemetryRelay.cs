@@ -13,7 +13,7 @@ public static class TelemetryRelay {
             ConfigRoot config, string? profileName, string? serverUrl, string source, TimeProvider time) {
         try {
             if (string.IsNullOrWhiteSpace(serverUrl) || !Uri.TryCreate(serverUrl, UriKind.Absolute, out var uri)
-             || uri.Scheme is not ("http" or "https")) return null;
+             || !(uri.Scheme == Uri.UriSchemeHttps || (uri.Scheme == Uri.UriSchemeHttp && uri.IsLoopback))) return null;
 
             var profile = string.IsNullOrWhiteSpace(profileName) ? "default" : profileName;
             if (!TokenStore.IsValidProfileName(profile)) return null;
@@ -21,7 +21,8 @@ public static class TelemetryRelay {
             var tokens = ReadLocalTokens(config, profile);
             if (tokens is null || string.IsNullOrEmpty(tokens.AccessToken)) return null;
             if (tokens.IsExpiredAt(time.GetUtcNow())) return null;
-            if (!string.IsNullOrWhiteSpace(tokens.ServerUrl) && !ServerIdentity.Matches(tokens.ServerUrl, serverUrl))
+            // Fail closed: never send a legacy/unbound bearer token to a server it was not issued for.
+            if (string.IsNullOrWhiteSpace(tokens.ServerUrl) || !ServerIdentity.Matches(tokens.ServerUrl, serverUrl))
                 return null;
 
             var agent = source == TelemetryStartup.DesktopSource ? ClientAgent.Desktop : ClientAgent.Cli;

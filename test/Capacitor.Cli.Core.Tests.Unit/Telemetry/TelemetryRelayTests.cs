@@ -14,7 +14,10 @@ public class TelemetryRelayTests {
 
     sealed record RecordedRequest(Uri Uri, string? Auth, string? UserAgent, string? LinkId, string Body);
 
-    sealed class RecordingHandler(Func<HttpRequestMessage, HttpStatusCode> respond) : HttpMessageHandler {
+    sealed class RecordingHandler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler {
+        public RecordingHandler(Func<HttpRequestMessage, HttpStatusCode> respond)
+            : this(req => new HttpResponseMessage(respond(req))) { }
+
         public List<RecordedRequest> Requests { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) {
@@ -27,7 +30,7 @@ public class TelemetryRelayTests {
                 linkVals?.FirstOrDefault(),
                 body));
 
-            return new HttpResponseMessage(respond(request));
+            return respond(request);
         }
     }
 
@@ -76,9 +79,14 @@ public class TelemetryRelayTests {
         await Assert.That(handler.Requests[1].LinkId).IsNull();
     }
 
+    static HttpResponseMessage AnalyticsDisabled403() =>
+        new(HttpStatusCode.Forbidden) {
+            Content = new StringContent("""{"code":"analytics_disabled","reason":"tenant_off"}"""),
+        };
+
     [Test]
-    public async Task Relay_403_refusal_clears_spool_and_never_falls_back_to_direct_posthog() {
-        var handler = new RecordingHandler(_ => HttpStatusCode.Forbidden);
+    public async Task Relay_403_analytics_disabled_clears_spool_and_never_falls_back_to_direct_posthog() {
+        var handler = new RecordingHandler(_ => AnalyticsDisabled403());
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var spool  = new TelemetrySpool(spoolPath);
         var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
@@ -91,6 +99,65 @@ public class TelemetryRelayTests {
         await Assert.That(handler.Requests.Count).IsEqualTo(1);
         await Assert.That(handler.Requests[0].Uri.Host).IsEqualTo("kurrent.kcap.ai");
         await Assert.That(spool.DrainAll(0)).IsEmpty();
+    }
+
+    [Test]
+    public async Task Relay_403_from_proxy_spills_without_wiping_spool() {
+        var handler = new RecordingHandler(_ => new HttpResponseMessage(HttpStatusCode.Forbidden) {
+            Content = new StringContent("<html>403 Forbidden by WAF</html>"),
+        });
+        using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
+        var spool  = new TelemetrySpool(spoolPath);
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+            relay: Target);
+
+        client.Enqueue(CliEvent());
+        await Assert.That(await client.FlushAsync(DeviceId, TimeSpan.FromSeconds(2))).IsFalse();
+        await Assert.That(spool.DrainAll(0).Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Relay_400_permanent_rejection_drops_batch_instead_of_wedging_spool() {
+        var handler = new RecordingHandler(_ => HttpStatusCode.BadRequest);
+        using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
+        var spool  = new TelemetrySpool(spoolPath);
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+            relay: Target);
+
+        spool.Append([CliEvent()], 0);
+        client.Enqueue(CliEvent());
+        await Assert.That(await client.FlushAsync(DeviceId, TimeSpan.FromSeconds(2))).IsTrue();
+        await Assert.That(handler.Requests.Count).IsEqualTo(1);
+        await Assert.That(spool.DrainAll(0)).IsEmpty();
+    }
+
+    [Test]
+    public async Task Relay_partial_batch_401_does_not_fall_back_and_duplicate_delivered_batch() {
+        var call = 0;
+        var handler = new RecordingHandler(_ => ++call == 1 ? HttpStatusCode.OK : HttpStatusCode.Unauthorized);
+        using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
+        var spool  = new TelemetrySpool(spoolPath);
+        var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,
+            relay: Target);
+
+        for (var i = 0; i < 125; i++) client.Enqueue(CliEvent("status", DateTimeOffset.UnixEpoch.AddSeconds(i)));
+
+        await Assert.That(await client.FlushAsync(DeviceId, TimeSpan.FromSeconds(5))).IsFalse();
+        await Assert.That(handler.Requests.Count).IsEqualTo(2);
+        await Assert.That(handler.Requests.All(r => r.Uri.Host == "kurrent.kcap.ai")).IsTrue();
+    }
+
+    [Test]
+    public async Task Client_event_id_is_stable_across_different_batch_positions() {
+        var a = CliEvent("status", DateTimeOffset.UnixEpoch.AddSeconds(1));
+        var b = CliEvent("setup", DateTimeOffset.UnixEpoch.AddSeconds(2));
+
+        var batch1 = TelemetryRelayPayload.BuildBatches([a, b], DeviceId, Capacitor.Telemetry.Catalog.TelemetryCatalog.Current);
+        var batch2 = TelemetryRelayPayload.BuildBatches([b], DeviceId, Capacitor.Telemetry.Catalog.TelemetryCatalog.Current);
+
+        var idInBatch1 = JsonNode.Parse(batch1[0])!["events"]!.AsArray()[1]!["client_event_id"]!.GetValue<string>();
+        var idInBatch2 = JsonNode.Parse(batch2[0])!["events"]!.AsArray()[0]!["client_event_id"]!.GetValue<string>();
+        await Assert.That(idInBatch1).IsEqualTo(idInBatch2);
     }
 
     [Test]
@@ -184,6 +251,15 @@ public class TelemetryRelayTests {
         });
         await Assert.That(TelemetryRelay.Resolve(root, "work", ServerUrl, TelemetryStartup.CliSource, clock)).IsNull();
 
+        // Legacy/unbound token (no ServerUrl) -> null (fail closed)
+        WriteTokens(Path.Combine(tokensDir, "work.json"), new StoredTokens {
+            AccessToken    = "legacy-unbound",
+            ExpiresAt      = now.AddHours(1),
+            GitHubUsername = "alice",
+            ServerUrl      = null,
+        });
+        await Assert.That(TelemetryRelay.Resolve(root, "work", ServerUrl, TelemetryStartup.CliSource, clock)).IsNull();
+
         // Valid token bound to a different server -> null
         WriteTokens(Path.Combine(tokensDir, "work.json"), new StoredTokens {
             AccessToken    = "valid",
@@ -192,6 +268,24 @@ public class TelemetryRelayTests {
             ServerUrl      = "https://other.kcap.ai",
         });
         await Assert.That(TelemetryRelay.Resolve(root, "work", ServerUrl, TelemetryStartup.CliSource, clock)).IsNull();
+
+        // Non-loopback plain HTTP -> null (never send bearer token in cleartext)
+        WriteTokens(Path.Combine(tokensDir, "work.json"), new StoredTokens {
+            AccessToken    = "valid-http",
+            ExpiresAt      = now.AddHours(1),
+            GitHubUsername = "alice",
+            ServerUrl      = "http://remote.example.com",
+        });
+        await Assert.That(TelemetryRelay.Resolve(root, "work", "http://remote.example.com", TelemetryStartup.CliSource, clock)).IsNull();
+
+        // Loopback plain HTTP -> allowed (local dev stack)
+        WriteTokens(Path.Combine(tokensDir, "work.json"), new StoredTokens {
+            AccessToken    = "valid-loopback",
+            ExpiresAt      = now.AddHours(1),
+            GitHubUsername = "alice",
+            ServerUrl      = "http://localhost:5000",
+        });
+        await Assert.That(TelemetryRelay.Resolve(root, "work", "http://localhost:5000", TelemetryStartup.CliSource, clock)).IsNotNull();
 
         // Valid token bound to matching server -> resolves with desktop User-Agent
         WriteTokens(Path.Combine(tokensDir, "work.json"), new StoredTokens {
@@ -208,7 +302,7 @@ public class TelemetryRelayTests {
 
     [Test]
     public async Task SendAlone_relays_when_signed_in_and_respects_403_refusal() {
-        var handler = new RecordingHandler(_ => HttpStatusCode.Forbidden);
+        var handler = new RecordingHandler(_ => AnalyticsDisabled403());
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var spool  = new TelemetrySpool(spoolPath);
         var client = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", TimeProvider.System, 0,

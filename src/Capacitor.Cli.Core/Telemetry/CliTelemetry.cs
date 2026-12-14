@@ -38,9 +38,10 @@ public sealed class CliTelemetry {
     // Whether the id came off disk: an in-memory fallback id has no file to be replaced.
     bool                    _deviceIdSaved;
     readonly object         _deviceIdGate = new();
-    string?                 _orgGroup;
-    readonly StrongBox<string?> _serverUrl = new();
-    TelemetryEdition        _edition;
+    string?                     _orgGroup;
+    readonly StrongBox<string?> _serverUrl   = new();
+    readonly StrongBox<string?> _profileName = new();
+    TelemetryEdition            _edition;
     readonly bool           _debug;
     readonly bool           _desktop;
     // Desktop only: the latest eager capture-and-flush, each chained onto the one before so they run in order.
@@ -90,7 +91,8 @@ public sealed class CliTelemetry {
             bool debug, string signupUrl, JsonObject shared, TimeProvider time, ConfigRoot? desktopConfig = null,
             UnsavedConsent unsaved = UnsavedConsent.Share, ConfigRoot? root = null, TelemetryHost host = default,
             string endpoint = HostsSettings.DefaultTelemetry, TelemetryEdition edition = TelemetryEdition.None,
-            Func<int, ITelemetrySink>? newSink = null, StrongBox<string?>? serverUrl = null) {
+            Func<int, ITelemetrySink>? newSink = null, StrongBox<string?>? serverUrl = null,
+            StrongBox<string?>? profileName = null) {
         Host      = host;
         Endpoint  = endpoint;
         _edition  = edition;
@@ -107,6 +109,7 @@ public sealed class CliTelemetry {
         _deviceId = deviceId;
         _orgGroup = orgGroup;
         if (serverUrl is not null) _serverUrl = serverUrl;
+        if (profileName is not null) _profileName = profileName;
         _debug    = debug;
         _shared   = shared;
         Enabled   = enabled;
@@ -166,21 +169,25 @@ public sealed class CliTelemetry {
     /// printing a disclosure or consuming a once-per-device marker.</para>
     /// </summary>
     public static CliTelemetry Start(TelemetryStartup startup, ConfigRoot config, TimeProvider time) {
-        var host      = TelemetryHost.Current();
-        var serverUrl = new StrongBox<string?>(startup.ServerUrl);
+        var host        = TelemetryHost.Current();
+        var serverUrl   = new StrongBox<string?>(startup.ServerUrl);
+        var profileName = new StrongBox<string?>(startup.ProfileName);
 
-        return Start(startup, config, time, optOuts => LiveSink(startup, config, time, host, optOuts, () => serverUrl.Value), host, serverUrl);
+        return Start(startup, config, time,
+            optOuts => LiveSink(startup, config, time, host, optOuts, () => serverUrl.Value, () => profileName.Value),
+            host, serverUrl, profileName);
     }
 
     /// <summary>The sink a live facade ships through: the run's endpoint, and that endpoint's own spool.</summary>
     /// <param name="optOuts">The saved opt-out count the facade read when it chose to build this sink.</param>
     internal static TelemetryClient LiveSink(
             TelemetryStartup startup, ConfigRoot config, TimeProvider time, TelemetryHost host, int optOuts,
-            Func<string?>? serverUrl = null) {
-        var getServerUrl = serverUrl ?? (() => startup.ServerUrl);
+            Func<string?>? serverUrl = null, Func<string?>? profileName = null) {
+        var getServerUrl   = serverUrl   ?? (() => startup.ServerUrl);
+        var getProfileName = profileName ?? (() => startup.ProfileName);
         return new(FailFastConnect.Handler(), TelemetrySpool.For(config, startup.Endpoint), Token, startup.Endpoint, time, optOuts,
             consent: startup.Source == TelemetryStartup.DesktopSource ? SinkConsent(config, host, optOuts) : null,
-            relay: () => TelemetryRelay.Resolve(config, startup.ProfileName, getServerUrl(), startup.Source, time),
+            relay: () => TelemetryRelay.Resolve(config, getProfileName(), getServerUrl(), startup.Source, time),
             relayState: TelemetryRelayState.For(config));
     }
 
@@ -213,7 +220,7 @@ public sealed class CliTelemetry {
     /// <param name="sink">Given the saved opt-out count the facade read, so the sink and the facade hold the same one.</param>
     internal static CliTelemetry Start(
             TelemetryStartup startup, ConfigRoot config, TimeProvider time, Func<int, ITelemetrySink> sink,
-            TelemetryHost host = default, StrongBox<string?>? serverUrl = null) {
+            TelemetryHost host = default, StrongBox<string?>? serverUrl = null, StrongBox<string?>? profileName = null) {
         try {
             // An app-spawned child: no notice, no device id, no events.
             if (startup.Suppressed) return Disabled(time, startup.Unsaved, host);
@@ -261,7 +268,8 @@ public sealed class CliTelemetry {
                 endpoint: startup.Endpoint,
                 edition: startup.Edition,
                 newSink: sink,
-                serverUrl: serverUrl);
+                serverUrl: serverUrl,
+                profileName: profileName);
 
             // Minted here rather than in Announce so the key is in the shared bag before ANY event
             // can be captured — first_run included, which is once per device and unrepairable by
@@ -360,12 +368,13 @@ public sealed class CliTelemetry {
     /// The server this run talks to changed after start: events captured from here on carry its org, edition and
     /// login state, while those already captured keep theirs. The endpoint and spool are not re-targeted.
     /// </summary>
-    public void Retarget(string? serverUrl, TelemetryEdition edition, bool loggedIn) {
+    public void Retarget(string? serverUrl, TelemetryEdition edition, bool loggedIn, string? profileName = null) {
         try {
             if (!Enabled && !CanResume) return;
 
             lock (_sharedGate) {
                 _serverUrl.Value     = serverUrl;
+                if (profileName is not null) _profileName.Value = profileName;
                 _orgGroup            = PostHogPayload.OrgGroup(serverUrl);
                 _edition             = edition;
                 _shared["edition"]   = edition.Wire();

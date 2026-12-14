@@ -52,7 +52,7 @@ public sealed class TelemetryClient(
     /// </summary>
     void Withdraw() => Drop(latch: false);
 
-    enum RelayOutcome { Delivered, Refused, Fallback, Failed }
+    enum RelayOutcome { Delivered, Refused, Fallback, Failed, Stopped }
 
     public async Task<bool> SendAlone(TelemetryEvent e, string distinctId, TimeSpan budget) {
         try {
@@ -63,8 +63,7 @@ public sealed class TelemetryClient(
 
                 var outcome = await PostRelayBatchesAsync(target, batches, distinctId, start, budget, registerSending: false);
                 if (outcome == RelayOutcome.Delivered) return true;
-                if (outcome == RelayOutcome.Refused) return false;
-                if (outcome == RelayOutcome.Failed) return false;
+                if (outcome is RelayOutcome.Refused or RelayOutcome.Failed or RelayOutcome.Stopped) return false;
             }
 
             var remaining = budget - _clock.GetElapsedTime(start);
@@ -107,18 +106,17 @@ public sealed class TelemetryClient(
                 var withdrawn = saved == false;
                 if (consent is not null && saved is null) return RelayOutcome.Failed;
                 lock (_discardLock) {
-                    if (_discarded) return RelayOutcome.Failed;
+                    if (_discarded) return RelayOutcome.Stopped;
                     if (!withdrawn) _sending = cts;
                 }
                 if (withdrawn) {
                     Withdraw();
-                    return RelayOutcome.Failed;
+                    return RelayOutcome.Stopped;
                 }
             }
 
-            using var request = new HttpRequestMessage(HttpMethod.Post, $"{target.ServerUrl}{TelemetryRelay.EventsPath}") {
-                Content = new StringContent(batches[i], Encoding.UTF8, "application/json"),
-            };
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{target.ServerUrl}{TelemetryRelay.EventsPath}");
+            request.Content = new StringContent(batches[i], Encoding.UTF8, "application/json");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", target.AccessToken);
             request.Headers.TryAddWithoutValidation("User-Agent", target.UserAgent);
             if (shouldLink && i == 0)
@@ -127,6 +125,8 @@ public sealed class TelemetryClient(
             HttpResponseMessage response;
             try {
                 response = await http.SendAsync(request, cts.Token);
+            } catch {
+                return RelayOutcome.Failed;
             } finally {
                 if (registerSending) lock (_discardLock) _sending = null;
             }
@@ -140,7 +140,18 @@ public sealed class TelemetryClient(
                     continue;
                 }
 
-                if (response.StatusCode == HttpStatusCode.Forbidden) return RelayOutcome.Refused;
+                // Only a server analytics_disabled refusal drops the spool; a WAF/proxy 403 spills for retry.
+                if (response.StatusCode == HttpStatusCode.Forbidden) {
+                    var body = await ReadBodySafeAsync(response, cts.Token);
+                    return body.Contains("analytics_disabled", StringComparison.Ordinal) ? RelayOutcome.Refused : RelayOutcome.Failed;
+                }
+
+                // Permanent client rejections never succeed on retry: drop the batch instead of wedging the spool.
+                if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.RequestEntityTooLarge or HttpStatusCode.UnprocessableEntity)
+                    return RelayOutcome.Refused;
+
+                // Never fall back to direct PostHog once an earlier batch already landed via relay (would duplicate it).
+                if (i > 0) return RelayOutcome.Failed;
 
                 if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed) {
                     relayState?.MarkUnsupported(target.ServerUrl, _clock.GetUtcNow() + TelemetryRelayState.UnsupportedTtl);
@@ -154,6 +165,14 @@ public sealed class TelemetryClient(
         }
 
         return RelayOutcome.Delivered;
+    }
+
+    static async Task<string> ReadBodySafeAsync(HttpResponseMessage response, CancellationToken ct) {
+        try {
+            return response.Content is null ? "" : await response.Content.ReadAsStringAsync(ct);
+        } catch {
+            return "";
+        }
     }
 
     void Drop(bool latch, bool clearSpool = true) {
@@ -267,6 +286,9 @@ public sealed class TelemetryClient(
                         // honour the refusal and never fall back to direct PostHog.
                         spool.Clear();
                         return true;
+
+                    case RelayOutcome.Stopped:
+                        return false;
 
                     case RelayOutcome.Failed:
                         Spill(queued);

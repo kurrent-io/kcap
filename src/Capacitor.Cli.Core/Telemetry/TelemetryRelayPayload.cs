@@ -33,12 +33,15 @@ public static partial class TelemetryRelayPayload {
 
             if (validInstallId && props["install_id"] is null) props["install_id"] = deviceId;
 
-            entries.Add(new JsonObject {
+            var entry = new JsonObject {
                 ["event"]           = e.Name,
                 ["timestamp"]       = e.Timestamp.ToString("o"),
                 ["properties"]      = props,
-                ["client_event_id"] = ClientEventId(deviceId, e, i),
-            });
+                ["client_event_id"] = ClientEventId(deviceId, e, props),
+            };
+            if (Encoding.UTF8.GetByteCount(entry.ToJsonString()) + 15 > MaxBatchBytes) continue;
+
+            entries.Add(entry);
         }
 
         if (entries.Count == 0) return [];
@@ -71,8 +74,8 @@ public static partial class TelemetryRelayPayload {
     static string SerializeBatch(JsonArray events) =>
         new JsonObject { ["events"] = events }.ToJsonString();
 
-    static string ClientEventId(string deviceId, TelemetryEvent e, int index) {
-        var input = $"{deviceId}\0{e.Name}\0{e.Timestamp:o}\0{index}";
+    static string ClientEventId(string deviceId, TelemetryEvent e, JsonObject props) {
+        var input = $"{deviceId}\0{e.Name}\0{e.Timestamp:o}\0{props.ToJsonString()}";
         var hash  = SHA256.HashData(Encoding.UTF8.GetBytes(input));
 
         return new Guid(hash.AsSpan(0, 16)).ToString("D");
