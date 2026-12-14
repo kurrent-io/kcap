@@ -12,6 +12,7 @@ namespace Capacitor.Cli.Ide;
 /// </summary>
 internal sealed class AgentControlHost {
     const string DaemonUnreachable = "daemon_unreachable";
+    const string Unconfirmed       = "unconfirmed";
 
     readonly IdeHost _host;
     readonly ILocalControlOps _ops;
@@ -80,18 +81,22 @@ internal sealed class AgentControlHost {
                 if (ack.Ok) return Renamed(ack.Title ?? title);
 
                 // The daemon finishes a rename whatever happens to the caller's connection, so a lost reply may have applied.
-                throw Refused(ack.Reason == SessionRenameReasons.Transport ? "unconfirmed" : ack.Reason ?? SessionRenameReasons.Refused);
+                throw RenameRefused(ack.Reason == SessionRenameReasons.Transport ? Unconfirmed : ack.Reason);
             }
             case AgentOrigin.Remote: {
                 if (SessionRowMapping.SessionId(row) is not { } session) throw Refused(SessionRenameReasons.NoSession);
 
                 var result = await _remoteAgents.RenameAsync(row.Id, session, title, ct);
-                return result.Applied ? Renamed(result.Title ?? title) : throw Refused(result.Reason ?? SessionRenameReasons.Refused);
+                return result.Applied ? Renamed(result.Title ?? title) : throw RenameRefused(result.Reason);
             }
             default:
                 throw Refused("not_listed");
         }
     }
+
+    /// <summary>A title service error can come after the write took effect, so it says the rename may have applied.</summary>
+    static IdeRpcException RenameRefused(string? reason) =>
+        Refused(reason == SessionRenameReasons.ServerError ? Unconfirmed : reason ?? SessionRenameReasons.Refused);
 
     async Task<string> StopLocallyAsync(string agentId, bool force, CancellationToken ct) {
         StopAgentResult result;

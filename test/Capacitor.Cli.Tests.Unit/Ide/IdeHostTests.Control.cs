@@ -299,6 +299,21 @@ public partial class IdeHostTests {
             await host.CallAsync("agents/rename", new JsonObject { ["agent_id"] = "a1", ["title"] = "x" }), "unconfirmed");
     }
 
+    /// <summary>A title service error can come after the write took effect, on either lane.</summary>
+    [Test]
+    public async Task A_rename_that_met_a_server_error_is_unconfirmed() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate([Row("a1", App), RemoteAgent("r1") with { SessionId = "sess-r1" }]);
+        host.Ops.Rename = _ => Task.FromResult(new SessionRenameAckDto(false, SessionRenameReasons.ServerError, null));
+        host.RemoteAgents.Rename = (_, _, _) => Task.FromResult(new SessionRenameResult(false, null, SessionRenameReasons.ServerError));
+        await host.InitializeAsync();
+
+        await ControlRefusedAsync(
+            await host.CallAsync("agents/rename", new JsonObject { ["agent_id"] = "a1", ["title"] = "x" }), "unconfirmed");
+        await ControlRefusedAsync(
+            await host.CallAsync("agents/rename", new JsonObject { ["agent_id"] = "r1", ["title"] = "x" }), "unconfirmed");
+    }
+
     [Test]
     public async Task A_rename_with_no_title_is_an_invalid_request() {
         using var host = new Host();
