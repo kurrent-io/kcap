@@ -3595,8 +3595,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 // Keeps the worktree and the entry through any failure until the resume is judged.
                 ResumePending       = resume is { KeepsNothing: false }
             };
-            // Before the agent can be reached, so no composer command passes ungated. A review-flow reviewer has no composer.
-            if (!agent.IsPrivate && IsClaude(cmd.Vendor) && cmd.Kind == LaunchKind.Default) ListClaudeCommands(agent, worktree.Path);
+            // Before the agent can be reached, so no composer command passes ungated.
+            if (!agent.IsPrivate && IsClaude(cmd.Vendor) && AcceptsTypedInput(cmd.Kind)) ListClaudeCommands(agent, worktree.Path);
 
             if (resume is null) {
                 capacity.Publish(agent);
