@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 31,
+  "result": {
+    "outcome": "held",
+    "dispatch_id": "3c1d6a2e-8b4f-4e0a-9a7b-5d2c1e0f9a8b"
+  }
+}

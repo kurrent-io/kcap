@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "id": 31,
+  "method": "agents/send",
+  "params": {
+    "agent_id": "0f8b7c6d5e4a4b3c9d2e1f0a9b8c7d6e",
+    "text": "Run the tests again"
+  }
+}

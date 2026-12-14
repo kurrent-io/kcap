@@ -1,36 +1,158 @@
 using System.Reactive.Linq;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Client;
+using Capacitor.Remote.Models;
 
 namespace Capacitor.Cli.Ide;
 
+/// <summary>Presses a key in a local agent's terminal; null once written, or why not.</summary>
+internal delegate Task<string?> LocalKeyPress(string agentId, byte[] key, CancellationToken ct);
+
 /// <summary>
-/// Stops, dismisses and renames the agents the agents stream shows, each on the lane that lists the entry shown: this
-/// machine's daemon, or the server, which reaches the daemon running it.
+/// Stops, dismisses, renames and messages the agents the agents stream shows, each on the lane that lists the entry
+/// shown: this machine's daemon, or the server, which reaches the daemon running it.
 /// </summary>
 internal sealed class AgentControlHost {
     const string DaemonUnreachable = "daemon_unreachable";
     const string Unconfirmed       = "unconfirmed";
+    const string Unsupported       = "unsupported";
+
+    /// <summary>The daemon capability for its send frame.</summary>
+    const string DaemonInputCapability = "input/1";
+
+    static readonly byte[] Escape = [0x1b];
+
+    /// <summary>How each vendor that compacts is told to: a message it reads as its own command. Another harness may
+    /// need another way.</summary>
+    static readonly Dictionary<string, string> CompactCommands = new(StringComparer.OrdinalIgnoreCase) {
+        ["claude"] = "/compact",
+        ["codex"]  = "/compact",
+    };
+
+    /// <summary>The vendors <c>agents/compact</c> takes, as <c>initialize</c> lists them.</summary>
+    public static string[] CompactVendors { get; } = [.. CompactCommands.Keys.Order(StringComparer.Ordinal)];
 
     readonly IdeHost _host;
     readonly ILocalControlOps _ops;
     readonly IServerLane _lane;
     readonly IRemoteAgentsService _remoteAgents;
+    readonly IObservable<AttachStatus> _daemon;
+    readonly LocalKeyPress _pressLocally;
 
-    public AgentControlHost(IdeHost host, ILocalControlOps ops, IServerLane lane, IRemoteAgentsService remoteAgents) {
+    public AgentControlHost(
+            IdeHost host, ILocalControlOps ops, IServerLane lane, IRemoteAgentsService remoteAgents, IObservable<AttachStatus> daemon,
+            LocalKeyPress pressLocally) {
         _host = host;
         _ops = ops;
         _lane = lane;
         _remoteAgents = remoteAgents;
+        _daemon = daemon;
+        _pressLocally = pressLocally;
     }
 
     public void Attach(IdeRpcLoop loop) {
         loop.Handle("agents/stop", StopAsync);
         loop.Handle("agents/dismiss", DismissAsync);
         loop.Handle("agents/rename", RenameAsync);
+        loop.Handle("agents/send", SendAsync);
+        loop.Handle("agents/cancel_turn", CancelTurnAsync);
+        loop.Handle("agents/compact", CompactAsync);
     }
+
+    async Task<JsonNode?> SendAsync(JsonObject? parameters, CancellationToken ct) {
+        RequireInitialized();
+        var request = IdeHost.Read(parameters, IdeJsonContext.Default.SendAgentParams);
+        if (string.IsNullOrWhiteSpace(request.Text)) throw IdeHost.InvalidParams("text is required");
+        if (Encoding.UTF8.GetByteCount(request.Text) > InputWire.MaxTextBytes) throw Refused("too_large");
+
+        var (row, failedLaunch) = Target(request.AgentId);
+        if (failedLaunch) throw Refused("not_running");
+
+        return Result(await SendTextAsync(row, request.Text, ct));
+    }
+
+    async Task<JsonNode?> CompactAsync(JsonObject? parameters, CancellationToken ct) {
+        RequireInitialized();
+        var request = IdeHost.Read(parameters, IdeJsonContext.Default.CompactAgentParams);
+        var (row, failedLaunch) = Target(request.AgentId);
+        if (failedLaunch) throw Refused("not_running");
+        if (!CompactCommands.TryGetValue(row.Vendor, out var command)) throw Refused(Unsupported);
+
+        return Result(await SendTextAsync(row, command, ct));
+    }
+
+    async Task<JsonNode?> CancelTurnAsync(JsonObject? parameters, CancellationToken ct) {
+        RequireInitialized();
+        var request = IdeHost.Read(parameters, IdeJsonContext.Default.CancelTurnParams);
+        var (row, failedLaunch) = Target(request.AgentId);
+        if (failedLaunch || !TakesInput(row.Status)) throw Refused("not_running");
+
+        if (row is { Origin: AgentOrigin.Local, IsAttached: false }) {
+            // Only a terminal takes the key; the daemon's send frame carries text alone.
+            if (!HostedHarnessCatalog.ShowsTerminal(row.HasTerminal, row.Vendor)) throw Refused(Unsupported);
+
+            return await _pressLocally(row.Id, Escape, ct) is { } refusal ? throw Refused(refusal) : Done("requested");
+        }
+
+        // The server presses the key in a hosted agent's terminal, or has an attached agent's mod stop its turn.
+        if (row.IsAttached ? row is { Origin: AgentOrigin.Remote, ModInterrupts: false } : !HostedHarnessCatalog.ShowsTerminal(null, row.Vendor))
+            throw Refused(Unsupported);
+
+        var outcome = await _lane.SendSpecialKeyAsync(row.Id, SpecialKeys.Escape, ct);
+        return outcome.Result == HubCallResult.Ok ? Done("requested") : throw HubRefused(outcome);
+    }
+
+    /// <summary>On this machine the daemon types the text in; the server reaches an agent another machine runs, and every
+    /// attached session, which the daemon steers rather than hosts.</summary>
+    async Task<AgentControlResult> SendTextAsync(AgentRow row, string text, CancellationToken ct) {
+        if (!TakesInput(row.Status)) throw Refused("not_running");
+
+        if (row is { Origin: AgentOrigin.Local, IsAttached: false }) {
+            if ((await _daemon.FirstAsync()).Capabilities?.Contains(DaemonInputCapability) != true) throw Refused(Unsupported);
+
+            SendTextResult result;
+            try {
+                result = await _ops.SendTextAsync(row.Id, text, ct);
+            } catch (LocalControlOpsException ex) {
+                throw Refused(ex.Reason == DaemonUnreachable ? DaemonUnreachable : Unconfirmed, ex.Message);
+            }
+
+            if (result.Ok) return new(result.Outcome == SendTextOutcomes.Stopped ? "stopped" : "delivered");
+
+            throw result.Reason switch {
+                SendTextReasons.Transport     => Refused(Unconfirmed, result.Error),
+                SendTextReasons.ProtectedKind => Refused("protected", result.Error),
+                SendTextReasons.QueueFull     => Refused("queue_full", result.Error),
+                SendTextReasons.TooLarge      => Refused("too_large", result.Error),
+                SendTextReasons.NoSuchAgent or SendTextReasons.NotRunning or SendTextReasons.ReaperClaimed
+                    or SendTextReasons.ReaperClaimedLate => Refused("not_running", result.Error),
+                _ => Refused("failed", result.Error ?? result.Reason),
+            };
+        }
+
+        var (outcome, receipt) = await _lane.SendUserInputWithReceiptAsync(row.Id, text, ct);
+        if (outcome.Result != HubCallResult.Ok) throw HubRefused(outcome);
+
+        return receipt?.Outcome switch {
+            "held"    => new("held", DispatchId: receipt.DispatchId),
+            // A flow participant takes input only from its flow, and the server drops the text.
+            "dropped" => throw Refused("flow_participant"),
+            _         => new("sent"),
+        };
+    }
+
+    /// <summary>A hub call that failed may have reached the agent before the reply was lost.</summary>
+    static IdeRpcException HubRefused(HubCallOutcome outcome) => outcome.Result switch {
+        HubCallResult.NotConnected => Refused("not_connected"),
+        HubCallResult.Denied       => Refused(WireTokens.IsQuestionPending(outcome.Reason) ? "question_pending" : "denied", outcome.Reason),
+        _                          => Refused(Unconfirmed, outcome.Reason),
+    };
+
+    /// <summary>An agent that is starting or resuming has nothing to type into yet.</summary>
+    static bool TakesInput(string status) => status is "Running" or "Idle";
 
     async Task<JsonNode?> StopAsync(JsonObject? parameters, CancellationToken ct) {
         RequireInitialized();
@@ -133,13 +255,15 @@ internal sealed class AgentControlHost {
     static bool IsRunning(string status) => status is "Starting" or "Running" or "Idle" or "Resuming";
 
     /// <summary>Any kind but a plain agent is protected, one this build does not know included. Stopping an attached
-    /// session only lets go of the terminal, so it is not.</summary>
-    /// <summary>A remote row is always kind <c>agent</c>, and says what it was launched as in its launch kind.</summary>
+    /// session only lets go of the terminal, so it is not. A remote row is always kind <c>agent</c>, and says what it was
+    /// launched as in its launch kind.</summary>
     static bool IsProtected(AgentRow row) =>
         row.Kind is not ("agent" or AgentKinds.Attached) || row.LaunchKind is not (null or "Default");
 
-    static JsonNode Done(string outcome) =>
-        JsonSerializer.SerializeToNode(new AgentControlResult(outcome), IdeJsonContext.Default.AgentControlResult)!;
+    static JsonNode Done(string outcome) => Result(new AgentControlResult(outcome));
+
+    static JsonNode Result(AgentControlResult result) =>
+        JsonSerializer.SerializeToNode(result, IdeJsonContext.Default.AgentControlResult)!;
 
     static JsonNode Renamed(string title) =>
         JsonSerializer.SerializeToNode(new AgentControlResult("renamed", title), IdeJsonContext.Default.AgentControlResult)!;

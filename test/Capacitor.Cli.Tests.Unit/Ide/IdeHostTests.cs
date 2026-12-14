@@ -77,7 +77,7 @@ public partial class IdeHostTests {
                 (request, _) => ProbeHandoff(request), path => Origins.GetValueOrDefault(path),
                 new LocalCheckoutFinder(new RepoIdentityResolver(path => Origins.GetValueOrDefault(path)), path => path));
             Launches.Attach(_loop);
-            Control = new AgentControlHost(Ide, Ops, Lane, RemoteAgents);
+            Control = new AgentControlHost(Ide, Ops, Lane, RemoteAgents, Daemon.Status, (id, key, ct) => PressKey(id, key, ct));
             Control.Attach(_loop);
             _run = _loop.RunAsync(CancellationToken.None);
         }
@@ -102,6 +102,8 @@ public partial class IdeHostTests {
         public Action? OnResolveRoot { get; set; }
         public Func<Task> Reconnect { get; set; } = () => Task.CompletedTask;
         public ScriptedNextWork NextWork { get; } = new();
+        /// <summary>Presses a key in a local agent's terminal; null once written.</summary>
+        public LocalKeyPress PressKey { get; set; } = (_, _, _) => Task.FromResult<string?>(null);
         public Dictionary<string, string> Origins { get; } = [];
         public Action? OnListRepositories { get; set; }
         public Func<HandoffProbeRequestDto, Task<HandoffProbeReplyDto?>> ProbeHandoff { get; set; } =

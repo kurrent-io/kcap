@@ -702,6 +702,31 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
     // missing trailing one.
     public Task<HubCallOutcome> SendUserInputAsync(string agentId, string text, IReadOnlyList<string> attachmentIds, CancellationToken ct) =>
         InvokeAsync(HubMethods.SendUserInput, ct, agentId, text, attachmentIds.Count > 0 ? attachmentIds.ToArray() : null);
+    public async Task<(HubCallOutcome Outcome, SendUserInputReceiptDto? Receipt)> SendUserInputWithReceiptAsync(
+            string agentId, string text, CancellationToken ct) {
+        var hub = _hub;
+        if (hub is not { State: HubConnectionState.Connected }) return (HubCallOutcome.NotConnected, null);
+        try {
+            var receipt = await hub.InvokeCoreAsync<JsonElement?>(HubMethods.SendUserInputWithReceipt, [agentId, text, null], ct).ConfigureAwait(false);
+            return (HubCallOutcome.Ok, ParseReceipt(receipt));
+        } catch (OperationCanceledException) {
+            throw;
+        } catch (HubException ex) when (IsMissingMethod(ex, HubMethods.SendUserInputWithReceipt)) {
+            // For a server older than kcap-server 1.4.3, which sends the same way and does not say whether it held the text.
+            return (await SendUserInputAsync(agentId, text, [], ct).ConfigureAwait(false), null);
+        } catch (HubException ex) when (ex.Message.Contains(WireTokens.SessionNotVisible, StringComparison.Ordinal)) {
+            return (HubCallOutcome.Denied(ex.Message), null);
+        } catch (Exception ex) {
+            return (HubCallOutcome.Failed(ex.Message), null);
+        }
+    }
+
+    static SendUserInputReceiptDto? ParseReceipt(JsonElement? receipt) {
+        if (receipt is not { ValueKind: JsonValueKind.Object } value) return null;
+        try { return value.Deserialize(RemoteModelsJsonContext.Default.SendUserInputReceiptDto); }
+        catch (JsonException) { return null; }
+    }
+
     public Task<HubCallOutcome> DiscardQueuedInputAsync(string agentId, Guid dispatchId, CancellationToken ct) =>
         InvokeAsync(HubMethods.DiscardQueuedInput, ct, new DiscardQueuedInputRequest(agentId, dispatchId));
     public Task<HubCallOutcome> SendSpecialKeyAsync(string agentId, string key, CancellationToken ct) => InvokeAsync(HubMethods.SendSpecialKey, ct, agentId, key);
