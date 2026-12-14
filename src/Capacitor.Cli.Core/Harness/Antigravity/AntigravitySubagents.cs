@@ -30,12 +30,13 @@ public static class AntigravitySubagents {
     /// (child <c>messages/</c> linkage lives beside the parent under one root, and conversation ids
     /// are unique UUIDs), so per-root maps are complete and need no union.
     /// <paramref name="declaredParent"/> answers the parent a conversation's own database names; it
-    /// fills in a child no invoke step names.
+    /// fills in a child no invoke step names, when that parent has a transcript to import the child under.
     /// </summary>
     public static IReadOnlyDictionary<string, string> BuildParentMapUnder(
             string brainRoot, Func<string, string?>? declaredParent = null, CancellationToken ct = default) {
         var map      = new Dictionary<string, string>(StringComparer.Ordinal);
         var declared = new Dictionary<string, string>(StringComparer.Ordinal);
+        var withTranscript = new HashSet<string>(StringComparer.Ordinal);
 
         if (!Directory.Exists(brainRoot)) return map;
 
@@ -47,6 +48,7 @@ public static class AntigravitySubagents {
 
             var transcript = Path.Combine(brainDir, ".system_generated", "logs", "transcript_full.jsonl");
             if (!File.Exists(transcript)) continue;
+            withTranscript.Add(parent);
 
             foreach (var line in EnumerateLinesSafe(transcript)) {
                 ct.ThrowIfCancellationRequested();
@@ -60,7 +62,9 @@ public static class AntigravitySubagents {
             }
         }
 
-        foreach (var (child, parent) in declared) map.TryAdd(child, parent);
+        foreach (var (child, parent) in declared) {
+            if (withTranscript.Contains(parent)) map.TryAdd(child, parent);
+        }
 
         return map;
     }
