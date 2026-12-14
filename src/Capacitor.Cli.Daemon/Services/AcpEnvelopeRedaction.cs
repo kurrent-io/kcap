@@ -8,49 +8,34 @@ namespace Capacitor.Cli.Daemon.Services;
 /// <summary>
 /// Redacts the free text an <see cref="AcpEventEnvelope"/> carries before the forwarder sends it, so a
 /// hosted agent's tool output reaches the server under the same rules as a transcript line: a JSON value
-/// is redacted decoded, never the serialized envelope, and a field the redactor refuses is replaced.
+/// is redacted decoded, never the serialized envelope.
 /// </summary>
+/// <remarks>
+/// No wall-clock budget applies. A field the redactor cannot finish, whether it is over the size limit or
+/// a regex hit its match timeout, is replaced by a placeholder rather than held: a retry would meet the
+/// same input, and the forwarder must keep sending the envelopes behind it.
+/// </remarks>
 internal static class AcpEnvelopeRedaction {
-    /// <summary>
-    /// The envelope with its free-text fields redacted, or <see langword="null"/> when a field ran out of
-    /// time under <paramref name="budget"/>. The caller holds the envelope and retries; it is never sent raw.
-    /// </summary>
-    internal static AcpEventEnvelope? Redact(AcpEventEnvelope envelope, RedactionBudget budget) {
-        if (!TryPlain(envelope.Text, budget, out var text)
-         || !TryPlain(envelope.ToolResult, budget, out var result)
-         || !TryPlain(envelope.RepoRemoteUrl, budget, out var remote)
-         || !TryJson(envelope.ToolInputJson, budget, out var input))
-            return null;
-
-        return envelope with { Text = text, ToolResult = result, RepoRemoteUrl = remote, ToolInputJson = input };
-    }
+    internal static AcpEventEnvelope Redact(AcpEventEnvelope envelope) =>
+        envelope with {
+            Text          = Plain(envelope.Text),
+            ToolResult    = Plain(envelope.ToolResult),
+            RepoRemoteUrl = Plain(envelope.RepoRemoteUrl),
+            ToolInputJson = Json(envelope.ToolInputJson),
+        };
 
     // A plain string is redacted as the value of a JSON string, so the patterns see the decoded text.
-    static bool TryPlain(string? value, RedactionBudget budget, out string? clean) {
-        clean = value;
-        if (value is null) return true;
+    static string? Plain(string? value) {
+        if (value is null) return null;
 
-        var outcome = SecretRedactor.RedactLineWithOutcome($"\"{JsonEncodedText.Encode(value)}\"", budget);
-        if (outcome.Loss is { } reason) {
-            if (reason.IsTransient()) return false;
-            clean = SecretRedactor.RedactedMarker;
-            return true;
-        }
+        var outcome = SecretRedactor.RedactLineWithOutcome($"\"{JsonEncodedText.Encode(value)}\"", RedactionBudget.Unlimited);
+        if (outcome.Loss is not null) return SecretRedactor.RedactedMarker;
 
         using var decoded = JsonDocument.Parse(outcome.Line);
-        clean = decoded.RootElement.GetString();
-        return true;
+        return decoded.RootElement.GetString();
     }
 
-    // A JSON object carried as a string: its values are redacted, and the result stays a JSON object.
-    static bool TryJson(string? value, RedactionBudget budget, out string? clean) {
-        clean = value;
-        if (value is null) return true;
-
-        var outcome = SecretRedactor.RedactLineWithOutcome(value, budget);
-        if (outcome.Loss is { } reason && reason.IsTransient()) return false;
-
-        clean = outcome.Line;
-        return true;
-    }
+    // A JSON object carried as a string: its values are redacted, and a refused line becomes a placeholder object.
+    static string? Json(string? value) =>
+        value is null ? null : SecretRedactor.RedactLineWithOutcome(value, RedactionBudget.Unlimited).Line;
 }

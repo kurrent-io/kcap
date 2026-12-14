@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Threading.Channels;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Services;
-using Capacitor.Cli.Recording.Capture;
+using Capacitor.Cli.Recording;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
@@ -10,25 +10,23 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 public class AcpEnvelopeRedactionTests {
     const string Token = "ghp_0123456789abcdefghij";
 
-    static RedactionBudget Generous => new(TimeProvider.System);
-
     [Test]
     public async Task Tool_result_is_redacted_before_it_leaves_the_daemon() {
         var envelope = new AcpEventEnvelope { Kind = AcpEventKind.ToolResult, ToolResult = $"remote https://x:{Token}@example.com" };
 
-        var redacted = AcpEnvelopeRedaction.Redact(envelope, Generous);
+        var redacted = AcpEnvelopeRedaction.Redact(envelope);
 
-        await Assert.That(redacted!.Value.ToolResult).DoesNotContain(Token);
+        await Assert.That(redacted.ToolResult).DoesNotContain(Token);
     }
 
     [Test]
     public async Task Tool_input_stays_valid_JSON_with_its_secret_removed() {
         var envelope = new AcpEventEnvelope { Kind = AcpEventKind.ToolCall, ToolInputJson = $$"""{"command":"git push {{Token}}"}""" };
 
-        var redacted = AcpEnvelopeRedaction.Redact(envelope, Generous);
+        var redacted = AcpEnvelopeRedaction.Redact(envelope);
 
-        await Assert.That(redacted!.Value.ToolInputJson).DoesNotContain(Token);
-        using var doc = JsonDocument.Parse(redacted.Value.ToolInputJson!);
+        await Assert.That(redacted.ToolInputJson).DoesNotContain(Token);
+        using var doc = JsonDocument.Parse(redacted.ToolInputJson!);
         await Assert.That(doc.RootElement.TryGetProperty("command", out _)).IsTrue();
     }
 
@@ -36,18 +34,18 @@ public class AcpEnvelopeRedactionTests {
     public async Task Clean_envelope_passes_through_unchanged() {
         var envelope = new AcpEventEnvelope { Kind = AcpEventKind.AssistantText, Seq = 7, Text = "nothing to see" };
 
-        var redacted = AcpEnvelopeRedaction.Redact(envelope, Generous);
+        var redacted = AcpEnvelopeRedaction.Redact(envelope);
 
-        await Assert.That(redacted!.Value).IsEqualTo(envelope);
+        await Assert.That(redacted).IsEqualTo(envelope);
     }
 
     [Test]
-    public async Task Spent_budget_holds_the_envelope_rather_than_sending_it_raw() {
-        var envelope = new AcpEventEnvelope { Kind = AcpEventKind.ToolResult, ToolResult = $"out {Token}" };
+    public async Task Oversized_field_is_replaced_by_the_marker_rather_than_sent_raw() {
+        var envelope = new AcpEventEnvelope { Kind = AcpEventKind.ToolResult, ToolResult = new string('x', 4 * 1024 * 1024 + 1) };
 
-        var redacted = AcpEnvelopeRedaction.Redact(envelope, new RedactionBudget(TimeProvider.System, TimeSpan.Zero));
+        var redacted = AcpEnvelopeRedaction.Redact(envelope);
 
-        await Assert.That(redacted).IsNull();
+        await Assert.That(redacted.ToolResult).IsEqualTo(SecretRedactor.RedactedMarker);
     }
 
     [Test]
