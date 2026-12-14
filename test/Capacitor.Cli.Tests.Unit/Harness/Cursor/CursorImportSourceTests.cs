@@ -2261,7 +2261,7 @@ public class CursorImportSourceTests {
         var children = (List<CursorImportSource.CursorSubagentChild>)parent.SourceMeta!["SubagentChildren"]!;
         await Assert.That(children.Select(c => c.SessionId)).IsEquivalentTo(
             ["44444444444444444444444444444444", "55555555555555555555555555555555"], CollectionOrdering.Any);
-        await Assert.That(children.All(c => File.Exists(c.TranscriptPath) && c.TranscriptPath.Contains($"{SubagentsParent}/subagents/"))).IsTrue();
+        await Assert.That(children.All(c => File.Exists(c.TranscriptPath) && c.TranscriptPath.Contains(Path.Combine(SubagentsParent, "subagents") + Path.DirectorySeparatorChar))).IsTrue();
     }
 
     [Test]
@@ -2352,13 +2352,10 @@ public class CursorImportSourceTests {
             return jsonl;
         }
 
-        public string AddSubagent(string sanitized, string parentId, string childId, string jsonlContent) {
+        public void AddSubagent(string sanitized, string parentId, string childId, string jsonlContent) {
             var dir = Path.Combine(ProjectsDir, sanitized, "agent-transcripts", parentId, "subagents");
             Directory.CreateDirectory(dir);
-            var jsonl = Path.Combine(dir, childId + ".jsonl");
-            File.WriteAllText(jsonl, jsonlContent);
-
-            return jsonl;
+            File.WriteAllText(Path.Combine(dir, childId + ".jsonl"), jsonlContent);
         }
 
         public void AddWorkspaceJson(string hashDir, string folderUri) {
