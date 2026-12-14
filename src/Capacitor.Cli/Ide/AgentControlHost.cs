@@ -53,6 +53,9 @@ internal sealed class AgentControlHost {
         if (failedLaunch) return _host.DismissFailedLaunch(row.Id) ? Done("dismissed") : throw Refused("agent_not_found");
         if (IsRunning(row.Status)) throw Refused("running");
         if (row.Origin != AgentOrigin.Local) throw Refused("not_dismissable");
+        // Only an interrupted agent is a record the daemon keeps to resume; one that finished is still in its table, where a
+        // stop runs as on a live agent, and the daemon drops it itself.
+        if (row.Status != "Interrupted") throw Refused("ending");
         // Discarding a review or a flow participant left interrupted gives up the run it could resume.
         if (IsProtected(row.Kind) && request.Force != true) throw Refused("protected");
 

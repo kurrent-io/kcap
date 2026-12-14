@@ -151,17 +151,27 @@ public partial class IdeHostTests {
     }
 
     [Test]
-    [Arguments("Interrupted")]
-    [Arguments("Failed")]
-    [Arguments("Completed")]
-    public async Task Dismissing_an_ended_local_agent_has_the_daemon_discard_it(string status) {
+    public async Task Dismissing_an_interrupted_local_agent_has_the_daemon_discard_it() {
         using var host = new Host();
-        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Status = status });
+        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Status = "Interrupted" });
         host.Ops.QueueStop(new StopAgentResult(true, "stopped", null));
         await host.InitializeAsync();
 
         await Assert.That(Outcome(await host.CallAsync("agents/dismiss", new JsonObject { ["agent_id"] = "a1" }))).IsEqualTo("dismissed");
         await Assert.That(host.Ops.StopPayloads).IsEquivalentTo([("a1", false)]);
+    }
+
+    /// <summary>A local agent that finished is still in the daemon's table, where a stop runs as on a live agent.</summary>
+    [Test]
+    [Arguments("Failed")]
+    [Arguments("Completed")]
+    public async Task Dismissing_a_local_agent_that_finished_is_refused(string status) {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Status = status });
+        await host.InitializeAsync();
+
+        await ControlRefusedAsync(await host.CallAsync("agents/dismiss", new JsonObject { ["agent_id"] = "a1" }), "ending");
+        await Assert.That(host.Ops.StopCalls).IsEqualTo(0);
     }
 
     /// <summary>Discarding a review left interrupted gives up the run it could resume, so the client says it means it.</summary>
@@ -262,12 +272,12 @@ public partial class IdeHostTests {
         await Assert.That(host.Ops.RenamePayloads).IsEmpty();
     }
 
-    /// <summary>A failed launch held under an id this machine's daemon also lists as failed is not the entry shown: the
-    /// daemon's row wins, so a dismissal goes to the daemon.</summary>
+    /// <summary>A failed launch held under an id this machine's daemon also lists is not the entry shown when the daemon's row
+    /// wins, so a dismissal goes to the daemon.</summary>
     [Test]
-    public async Task Dismissing_a_local_failed_agent_shown_over_a_held_failed_launch_goes_to_the_daemon() {
+    public async Task Dismissing_a_local_agent_shown_over_a_held_failed_launch_goes_to_the_daemon() {
         using var host = new Host();
-        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Status = "Failed" });
+        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Status = "Interrupted" });
         host.Ide.FailLaunch("a1", new AgentLaunchFailure("at_capacity", "full", null), RemoteAgent("a1", status: "Starting"));
         host.Ops.QueueStop(new StopAgentResult(true, "stopped", null));
         await host.InitializeAsync();

@@ -18,7 +18,8 @@ internal sealed record RenameAgentParams(string? AgentId, string? Title);
 internal sealed record AgentControlResult(string Outcome, string? Title = null);
 
 /// <param name="Code">Why: <c>agent_not_found</c>, <c>not_listed</c> while a launch has no lane listing it yet,
-/// <c>not_running</c>, <c>running</c>, <c>protected</c>, <c>not_dismissable</c>, <c>declined</c>, <c>denied</c>,
+/// <c>not_running</c>, <c>running</c>, <c>protected</c>, <c>ending</c> for a local agent that finished and that
+/// the daemon drops itself, <c>not_dismissable</c>, <c>declined</c>, <c>denied</c>,
 /// <c>not_connected</c>, <c>daemon_unreachable</c>, <c>failed</c>, or a rename's refusal from the daemon or the server
 /// (<c>no_session</c>, <c>private_agent</c>, <c>identity_mismatch</c>, <c>not_owned</c>, <c>not_found</c>,
 /// <c>unauthenticated</c>, <c>server_error</c>, <c>transport</c>, <c>refused</c>).</param>
