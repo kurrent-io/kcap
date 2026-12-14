@@ -300,12 +300,7 @@ internal sealed class LaunchHost : IDisposable {
         var read = await _nextWork.PrepareLaunchAsync(targetKey, ct);
         // Next work is the viewer's own, so a read straddling an account switch answers for the previous account.
         if (Switched(account)) return await PreparedAsync(targetKey, ct);
-        if (read is not { Kind: NextWorkReadKind.Ready, Value: { } prepared })
-            return new(read.Kind switch {
-                NextWorkReadKind.Unavailable => "unavailable",
-                NextWorkReadKind.SignedOut   => "not_signed_in",
-                _                            => ResumeInPlace.Unknown,
-            }, null, [], null);
+        if (read is not { Kind: NextWorkReadKind.Ready, Value: { } prepared }) return new(Unread(read.Kind), null, [], null);
 
         var local = new HashSet<string>(await LocalRepositoriesAsync(), PlatformPaths.Comparer);
         List<NextWorkCheckout> checkouts = [];
@@ -329,18 +324,15 @@ internal sealed class LaunchHost : IDisposable {
         int? account;
         lock (_lock) account = _account;
         var read = await _nextWork.SnapshotAsync(ct);
-        // Next work is the viewer's own, so a read straddling an account switch answers for the previous account.
+        // Next work is the viewer's own, so a read straddling an account switch answers for the previous account, and
+        // one finishing after a sign-out for an account no longer here.
         if (Switched(account)) return await NextWorkAsync(ct);
-        if (read is not { Kind: NextWorkReadKind.Ready, Value: { } snapshot })
-            return new(read.Kind switch {
-                NextWorkReadKind.Unavailable => "unavailable",
-                NextWorkReadKind.SignedOut   => NotSignedIn,
-                _                            => ResumeInPlace.Unknown,
-            }, null, false, false, []);
+        if (SignedOut()) read = NextWorkRead<NextWorkSnapshotDto>.SignedOut;
+        if (read is not { Kind: NextWorkReadKind.Ready, Value: { } snapshot }) return new(Unread(read.Kind), null, false, false, []);
 
         var repositories = snapshot.Repos ?? [];
         return new(null, snapshot.AsOf, snapshot.Partial, snapshot.Incomplete, [
-            .. (snapshot.Candidates ?? []).Select(candidate => new NextWorkItem(
+            .. (snapshot.Candidates ?? []).Where(candidate => !string.IsNullOrWhiteSpace(candidate.TargetKey)).Select(candidate => new NextWorkItem(
                 candidate.TargetKey, candidate.TargetKind, candidate.TargetId, candidate.TargetLabel,
                 candidate.TargetHref is { } href ? _nextWork.Resolve(href) : null,
                 candidate.RepoHash is { } hash && repositories.TryGetValue(hash, out var name) ? name : null, candidate.RepoHash,
@@ -353,6 +345,12 @@ internal sealed class LaunchHost : IDisposable {
                 candidate.TrackerDependent, candidate.TrackerStateAsOf)),
         ]);
     }
+
+    static string Unread(NextWorkReadKind kind) => kind switch {
+        NextWorkReadKind.Unavailable => "unavailable",
+        NextWorkReadKind.SignedOut   => NotSignedIn,
+        _                            => ResumeInPlace.Unknown,
+    };
 
     bool Switched(int? account) {
         lock (_lock) return _account != account;

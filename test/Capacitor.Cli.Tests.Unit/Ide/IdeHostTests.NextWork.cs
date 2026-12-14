@@ -1,3 +1,4 @@
+using TUnit.Assertions.Enums;
 using System.Globalization;
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
@@ -274,7 +275,7 @@ public partial class IdeHostTests {
 
         await Assert.That(result["refusal"]).IsNull();
         await Assert.That(result["incomplete"]!.GetValue<bool>()).IsTrue();
-        await Assert.That(items.Select(item => item!["target_key"]!.GetValue<string>())).IsEquivalentTo(["wi:item-1", "le:loose-1"]);
+        await Assert.That(items.Select(item => item!["target_key"]!.GetValue<string>())).IsEquivalentTo(["wi:item-1", "le:loose-1"], CollectionOrdering.Matching);
         await Assert.That(items[0]!["repository"]!.GetValue<string>()).IsEqualTo("kurrent-io/app");
         await Assert.That(items[0]!["href"]!.GetValue<string>()).IsEqualTo("https://kcap.example.com/work/item-1");
         await Assert.That(items[0]!["facets"]!["others_waiting"]!.GetValue<int>()).IsEqualTo(2);
@@ -296,6 +297,22 @@ public partial class IdeHostTests {
 
         await Assert.That(result["refusal"]!.GetValue<string>()).IsEqualTo(refusal);
         await Assert.That(result["items"]!.AsArray()).IsEmpty();
+        await Assert.That((result["partial"]!.GetValue<bool>(), result["incomplete"]!.GetValue<bool>())).IsEqualTo((false, false));
+    }
+
+    /// <summary>An item without a key cannot be prepared or started, so it is left out, as the desktop leaves it out.</summary>
+    [Test]
+    public async Task Next_work_leaves_out_an_item_with_no_key() {
+        using var host = new Host();
+        host.NextWork.Snapshotted = snapshot => new(NextWorkReadKind.Ready, snapshot.Value! with {
+            Candidates = [new(" ", "work_item", null, "No key", null, null, null, 1, null, null, null, null), .. snapshot.Value!.Candidates!],
+        });
+        await host.InitializeAsync();
+
+        var result = await ListNextWorkAsync(host);
+
+        await Assert.That(result["items"]!.AsArray().Select(item => item!["target_key"]?.GetValue<string>() ?? "(none)"))
+            .IsEquivalentTo(["wi:item-1", "le:loose-1"], CollectionOrdering.Matching);
     }
 
     [Test]
@@ -313,5 +330,20 @@ public partial class IdeHostTests {
 
         await Assert.That(reads).IsEqualTo(2);
         await Assert.That(result["items"]!.AsArray().Count).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task Next_work_read_across_a_sign_out_is_not_answered() {
+        using var host = new Host();
+        host.NextWork.Snapshotted = snapshot => {
+            host.Lane.StatusSubject.OnNext(new(ServerLaneState.SignedOut));
+            return snapshot;
+        };
+        await host.InitializeAsync();
+
+        var result = await ListNextWorkAsync(host);
+
+        await Assert.That(result["refusal"]!.GetValue<string>()).IsEqualTo("not_signed_in");
+        await Assert.That(result["items"]!.AsArray()).IsEmpty();
     }
 }
