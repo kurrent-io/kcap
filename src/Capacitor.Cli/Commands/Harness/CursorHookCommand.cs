@@ -59,6 +59,8 @@ public sealed class CursorHookCommand(
 
     static readonly TimeSpan HookPostTimeout = TimeSpan.FromSeconds(1);
 
+    static readonly TimeSpan SubagentLookupBudget = TimeSpan.FromMilliseconds(300);
+
     /// <summary>
     /// Production entry point. Delegates straight to <see cref="HandleInternal"/> with
     /// production factories. The single hard-cap deadline covers client/auth setup through dispatch.
@@ -335,12 +337,18 @@ public sealed class CursorHookCommand(
             var sessionId      = TryGetString(node, "session_id");
             var transcriptPath = TryGetString(node, "transcript_path");
 
-            // A subagent fires no sessionStart, and some of its hooks carry no transcript path. Off the calling thread,
-            // so the dispatcher's deadline bounds the scan.
-            if (string.IsNullOrEmpty(transcriptPath) && sessionId is not null && eventName != "sessionStart"
-             && await Task.Run(() => CursorSubagentTranscript.Find(harnesses.Of<CursorHarness>().Paths.ProjectsDir, sessionId)) is { } subagentTranscript) {
-                transcriptPath          = subagentTranscript;
-                node["transcript_path"] = subagentTranscript;
+            // A subagent fires no sessionStart, and some of its hooks carry no transcript path. A scan that overruns
+            // its share of the budget leaves the path empty rather than costing the hook its delivery.
+            if (string.IsNullOrEmpty(transcriptPath) && sessionId is not null && eventName != "sessionStart") {
+                var projects = harnesses.Of<CursorHarness>().Paths.ProjectsDir;
+                var find     = Task.Run(() => CursorSubagentTranscript.Find(projects, sessionId));
+
+                await ((Task)find).WaitAsync(SubagentLookupBudget, clock.Time).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+
+                if (find.IsCompletedSuccessfully && find.Result is { } subagentTranscript) {
+                    transcriptPath          = subagentTranscript;
+                    node["transcript_path"] = subagentTranscript;
+                }
             }
 
             if (sessionId is not null) {

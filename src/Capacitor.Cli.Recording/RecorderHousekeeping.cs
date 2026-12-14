@@ -265,7 +265,7 @@ public sealed class RecorderHousekeeping(
             await MuseSubagentScan.StopFinishedMuseChildren(_scans, sessionId, transcriptPath, drained, _museChildren);
         }
 
-        if (_parentLink is not null) await _parentLink.TryAsync(_scans, sessionId, final: false, ct);
+        if (_parentLink is not null) await _parentLink.TryAsync(_scans, sessionId, lastChance: null, ct);
 
         if (agentId is null && HandedSessionEndRequest.HandedOverBy(vendor)
          && HandedSessionEndRequest.ClaimHandedEnd(_paths, sessionId, Url, time) is { } handed) {
@@ -313,7 +313,7 @@ public sealed class RecorderHousekeeping(
             await AntigravitySubagentLinks.LinkToStartingConversation(_scans, state, sessionId, source.TranscriptPath, host.ReadAntigravityLineage, ct);
         }
 
-        if (_parentLink is not null) await _parentLink.TryAsync(_scans, sessionId, final: true, ct);
+        if (_parentLink is not null) await _parentLink.TryAsync(_scans, sessionId, FinalSecondaryProbeDeadline - time.GetElapsedTime(shutdownStarted), ct);
 
         // A store the transcript does not carry can change after the loop's last read; this is its last chance.
         if (_titleStore is not null) {

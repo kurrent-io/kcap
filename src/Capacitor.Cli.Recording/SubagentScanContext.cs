@@ -27,16 +27,13 @@ internal sealed record SubagentScanContext(
         }
     }
 
-    /// <summary>A link is retried on the next drain, so one attempt must not hold the drain up.</summary>
-    static readonly TimeSpan LinkAttemptTimeout = TimeSpan.FromSeconds(5);
-
     /// <summary>Names <paramref name="parentSessionId"/> as the session that spawned <paramref name="sessionId"/>.</summary>
-    public async Task<SubagentLinkOutcome> PostSubagentLinkAsync(string sessionId, string parentSessionId, CancellationToken ct) {
+    public async Task<SubagentLinkOutcome> PostSubagentLinkAsync(string sessionId, string parentSessionId, TimeSpan timeout, CancellationToken ct) {
         try {
             using var client  = await Http.ForBackgroundAsync(ct);
             var       payload = new JsonObject { ["session_id"] = sessionId, ["parent_session_id"] = parentSessionId };
             using var content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
-            using var resp    = await client.PostWithRetryAsync($"{Url}/hooks/subagent-link", content, Time, LinkAttemptTimeout, ct);
+            using var resp    = await client.PostWithRetryAsync($"{Url}/hooks/subagent-link", content, Time, timeout, ct);
 
             return resp.IsSuccessStatusCode                  ? SubagentLinkOutcome.Linked
                  : resp.StatusCode is HttpStatusCode.Conflict

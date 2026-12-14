@@ -41,9 +41,12 @@ internal sealed class SubagentParentLink(Func<string?> findParent, TimeProvider 
         }
     }
 
-    public async Task TryAsync(SubagentScanContext context, string sessionId, bool final, CancellationToken ct) {
-        var now = time.GetUtcNow();
-        if (_settled || (!final && (now < _next || now >= _until))) return;
+    /// <summary>Tries the link if it is due. <paramref name="lastChance"/> is the time left before the recorder stops,
+    /// given only for the final attempt, which is made whenever it is due or not.</summary>
+    public async Task TryAsync(SubagentScanContext context, string sessionId, TimeSpan? lastChance, CancellationToken ct) {
+        var now   = time.GetUtcNow();
+        var final = lastChance is not null;
+        if (_settled || (!final && (now < _next || now >= _until)) || lastChance <= TimeSpan.Zero) return;
 
         _next = now + RetryGap;
 
@@ -55,7 +58,7 @@ internal sealed class SubagentParentLink(Func<string?> findParent, TimeProvider 
 
         if (_parent is null) return;
 
-        switch (await context.PostSubagentLinkAsync(sessionId, _parent, ct)) {
+        switch (await context.PostSubagentLinkAsync(sessionId, _parent, lastChance ?? RetryGap, ct)) {
             case SubagentLinkOutcome.Linked:
                 context.Log($"Linked to parent session {_parent}");
                 _settled = true;
