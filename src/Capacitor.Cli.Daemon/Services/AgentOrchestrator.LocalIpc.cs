@@ -748,6 +748,7 @@ internal partial class AgentOrchestrator {
                     ? factory.AttachmentPlacementFor(LaunchKind.Default)
                     : AttachmentPlacement.Worktree
             };
+            if (!isPrivate && IsClaude(vendor)) ListClaudeCommands(agent, worktree.Path);
             PublishAgent(agent);
             if (recording is { Claimed: true }) _recorder!.StartForAgent(recording.Source);
         } catch (Exception ex) {

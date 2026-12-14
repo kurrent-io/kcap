@@ -3595,6 +3595,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 // Keeps the worktree and the entry through any failure until the resume is judged.
                 ResumePending       = resume is { KeepsNothing: false }
             };
+            // Before the agent can be reached, so no composer command passes ungated. A review-flow reviewer has no composer.
+            if (!agent.IsPrivate && IsClaude(cmd.Vendor) && cmd.Kind == LaunchKind.Default) ListClaudeCommands(agent, worktree.Path);
+
             if (resume is null) {
                 capacity.Publish(agent);
             } else if (!TryPublishResumed(agent, resume, capacity)) {
@@ -3634,17 +3637,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
             }
 
-            // Slash commands are reported out of band, and the server drops a report for an agent it
-            // has not yet registered — so attach the callback (which synchronously flushes any list
-            // captured during the ACP/Codex handshake) and fire the Claude probe only AFTER
-            // registration is acknowledged, never right after PublishAgent. Later ACP updates flow the
-            // same way. PTY runtimes never raise the callback; Claude has no live stream, so it is
-            // probed once, off the launch path, and only for an interactive launch (a review-flow
-            // reviewer has no composer).
+            // The server drops a list for an agent it has not registered, so the callback, which flushes any list
+            // captured during the ACP or Codex handshake, is attached only now. PTY runtimes never raise it.
             if (!agent.IsServerSilent) runtime.OnCommandsAvailable = commands => ReportCommands(agentId, commands);
-
-            if (!agent.IsServerSilent && string.Equals(cmd.Vendor, "claude", StringComparison.OrdinalIgnoreCase) && cmd.Kind == LaunchKind.Default)
-                ListClaudeCommands(agent, worktree.Path);
 
             // A runtime with no terminal output (ACP/cursor) has no output-chunk signal to flip
             // Starting→Running on — ReadAgentOutputAsync's read loop never yields a byte for such
@@ -4014,6 +4009,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
     }
 
+    /// <summary>Gates a Claude agent's composer commands on the list Claude gives, which also fills the composer's
+    /// <c>/</c> picker. The server drops a list for an agent it does not hold yet, so the report waits for it to.</summary>
     void ListClaudeCommands(AgentInstance agent, string worktreePath) {
         var commands = new ClaudeComposerCommands(ListAsync, _time);
         agent.TerminalOnlyCommands = commands;
@@ -4023,7 +4020,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             var listed = await ClaudeCommandProbe.ListAsync(
                 _harnesses, worktreePath, agent.Account, _config.Home, _time, TimeSpan.FromSeconds(30), LogClaudeCommandProbe, ct);
 
-            if (listed.Count > 0) ReportCommands(agent.Id, [.. listed.Select(c => c.Listed)]);
+            if (listed.Count > 0) {
+                SetCommands(agent, [.. listed.Select(c => c.Listed)]);
+                _ = OnceRegisteredAsync(agent, () => agent.Commands is { Count: > 0 } latest ? _server.ReportAgentCommandsAsync(agent.Id, latest) : Task.CompletedTask);
+            }
 
             return listed;
         }
