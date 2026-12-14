@@ -2367,17 +2367,19 @@ public class CursorImportSourceTests {
         await Assert.That(second.ChildLines).IsEqualTo(1);
     }
 
+    /// <summary>Two imports wired as <c>kcap import</c> wires them: classification reads the saved ledger, and the import
+    /// step records into one that holds no marks.</summary>
     async Task<((ImportSessionResult Outcome, int ChildPosts, int ChildLines) First, (ImportSessionResult Outcome, int ChildPosts, int ChildLines) Second)>
         ImportSubagentsDirTwiceAsync(string childTranscript, Func<HttpRequestMessage, HttpResponseMessage> probe, Action<ProjectsDirFixture>? beforeSecond = null) {
-        using var fx          = new ProjectsDirFixture();
-        using var probeStub   = new StubHandler(getResponse: probe);
-        using var probeClient = new HttpClient(probeStub);
-        var (parent, _, src)  = await ClassifySubagentsDirAsync(fx, probeClient, childTranscript);
+        using var fx = new ProjectsDirFixture();
+        fx.AddSession("Users-me-proj", SubagentsParent, TwoLineTranscript);
+        fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildA, childTranscript);
+        fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildB, childTranscript);
+        var src = new CursorImportSource(Config.Root, fx.ProjectsDir, fx.WorkspaceStorageDir, router: new GitProviderRouter(), time: TimeProvider.System);
 
         async Task<(ImportSessionResult, int, int)> ImportAsync() {
-            var ledger = TranscriptImportLedger.Load(Config.Root);
-            var posts  = 0;
-            var lines  = 0;
+            var posts = 0;
+            var lines = 0;
             using var handler = new StubHandler(
                 getResponse: probe,
                 postCapture: (req, body) => {
@@ -2388,10 +2390,16 @@ public class CursorImportSourceTests {
                     return new HttpResponseMessage(HttpStatusCode.OK);
                 });
             using var client = new HttpClient(handler);
-            var outcome = await src.ImportSessionAsync(
-                parent, new ImportContext(client, "http://localhost", ForcePrivate: false) { TranscriptLedger = ledger }, CancellationToken.None);
-            await ledger.ConfirmAsync(client, TimeProvider.System, CancellationToken.None);
-            ledger.Save();
+
+            var discovered  = await src.DiscoverAsync(Filters(), CancellationToken.None);
+            var classifyCtx = new ClassifyContext(client, "http://localhost", 1, Home: Home) { TranscriptLedger = TranscriptImportLedger.Load(Config.Root) };
+            var parent      = ImportCommand.ReconcileOrphanedCursorSubagentChildren([.. await src.ClassifyAsync(discovered, classifyCtx, CancellationToken.None)]).Single();
+
+            var recording = TranscriptImportLedger.ForRecording(Config.Root);
+            var outcome   = await src.ImportSessionAsync(
+                parent, new ImportContext(client, "http://localhost", ForcePrivate: false) { TranscriptLedger = recording }, CancellationToken.None);
+            await recording.ConfirmAsync(client, TimeProvider.System, CancellationToken.None);
+            recording.Save();
             return (outcome, posts, lines);
         }
 

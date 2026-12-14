@@ -325,12 +325,17 @@ internal sealed class CursorImportSource : IImportSource {
             if (!subagentLinks.TryGetValue(childId, out var correlated) || correlated.ParentSessionId != lnk.ParentSessionId)
                 subagentLinks[childId] = lnk;
         var childrenByParent = new Dictionary<string, List<CursorSubagentChild>>(StringComparer.Ordinal);
+        var childLedger      = ctx.Reimport ? null : ctx.TranscriptLedger;
         foreach (var (childId, lnk) in subagentLinks) {
             if (!childrenByParent.TryGetValue(lnk.ParentSessionId, out var kids)) {
                 kids = [];
                 childrenByParent[lnk.ParentSessionId] = kids;
             }
-            kids.Add(new CursorSubagentChild(childId, pathBySession.GetValueOrDefault(childId, ""), lnk.SubagentType, directoryLinks.ContainsKey(childId)));
+            var childPath = pathBySession.GetValueOrDefault(childId, "");
+            var mark      = childLedger is null || childPath.Length == 0
+                ? null
+                : await childLedger.SubagentFileMarkAsync(ctx.BaseUrl, lnk.ParentSessionId, childId, childPath, ct);
+            kids.Add(new CursorSubagentChild(childId, childPath, lnk.SubagentType, directoryLinks.ContainsKey(childId), mark));
         }
 
         foreach (var s in sessions) {
@@ -675,8 +680,10 @@ internal sealed class CursorImportSource : IImportSource {
     /// <summary>A Cursor subagent child correlated to a parent: its own session id (used as the
     /// AgentSubsession agent id), its transcript path, and the parent's declared subagent_type.
     /// <paramref name="UnderParent"/> marks a transcript in the parent's <c>subagents/</c> directory: it is never
-    /// discovered as a session of its own, so it travels with its parent rather than being pruned from the plan.</summary>
-    internal sealed record CursorSubagentChild(string SessionId, string TranscriptPath, string? SubagentType, bool UnderParent = false);
+    /// discovered as a session of its own, so it travels with its parent rather than being pruned from the plan.
+    /// <paramref name="Mark"/> is the ledger's mark for its stream while the file still holds the lines it covers.</summary>
+    internal sealed record CursorSubagentChild(
+        string SessionId, string TranscriptPath, string? SubagentType, bool UnderParent = false, TranscriptImportMark? Mark = null);
 
     /// <summary>
     /// Stamps subagent correlation onto a session's SourceMeta (SourceMeta is read-only, so every
@@ -833,11 +840,8 @@ internal sealed class CursorImportSource : IImportSource {
                     probeCt => Client(ctx.HttpClient, ctx.BaseUrl).FetchServerWatermarkAsync(parentSessionId, probeCt, agentId), ct
                 ) is { } watermark) {
                 // The watermark counts only lines that produced an event, so a tail the server ignores reads as unsent
-                // until a mark over this same file prefix says an earlier import sent it.
-                var mark = ctx.TranscriptLedger is { } marks
-                    ? await marks.MatchFileAsync(ctx.BaseUrl, parentSessionId, watermark, child.TranscriptPath, ct, agentId)
-                    : null;
-                startLine = mark?.Lines ?? watermark + 1;
+                // until a mark taken at this same watermark says an earlier import sent it.
+                startLine = child.Mark is { } mark && mark.Watermark == watermark && mark.Lines > watermark ? mark.Lines : watermark + 1;
             }
         } catch (OperationCanceledException) {
             throw;
