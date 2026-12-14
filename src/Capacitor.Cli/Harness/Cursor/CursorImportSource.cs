@@ -327,7 +327,7 @@ internal sealed class CursorImportSource : IImportSource {
                 kids = [];
                 childrenByParent[lnk.ParentSessionId] = kids;
             }
-            kids.Add(new CursorSubagentChild(childId, pathBySession.GetValueOrDefault(childId, ""), lnk.SubagentType));
+            kids.Add(new CursorSubagentChild(childId, pathBySession.GetValueOrDefault(childId, ""), lnk.SubagentType, directoryLinks.ContainsKey(childId)));
         }
 
         foreach (var s in sessions) {
@@ -670,8 +670,10 @@ internal sealed class CursorImportSource : IImportSource {
     }
 
     /// <summary>A Cursor subagent child correlated to a parent: its own session id (used as the
-    /// AgentSubsession agent id), its transcript path, and the parent's declared subagent_type.</summary>
-    internal sealed record CursorSubagentChild(string SessionId, string TranscriptPath, string? SubagentType);
+    /// AgentSubsession agent id), its transcript path, and the parent's declared subagent_type.
+    /// <paramref name="UnderParent"/> marks a transcript in the parent's <c>subagents/</c> directory: it is never
+    /// discovered as a session of its own, so it travels with its parent rather than being pruned from the plan.</summary>
+    internal sealed record CursorSubagentChild(string SessionId, string TranscriptPath, string? SubagentType, bool UnderParent = false);
 
     /// <summary>
     /// Stamps subagent correlation onto a session's SourceMeta (SourceMeta is read-only, so every

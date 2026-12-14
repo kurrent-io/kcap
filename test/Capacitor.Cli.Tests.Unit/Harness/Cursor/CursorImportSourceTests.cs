@@ -2242,7 +2242,7 @@ public class CursorImportSourceTests {
         var discovered = await src.DiscoverAsync(Filters(), CancellationToken.None);
         var classified = await src.ClassifyAsync(discovered, Ctx(probe, minLines: 1), CancellationToken.None);
 
-        return (classified.Single(), discovered, src);
+        return (ImportCommand.ReconcileOrphanedCursorSubagentChildren([.. classified]).Single(), discovered, src);
     }
 
     /// <summary>A child under <c>&lt;parent&gt;/subagents/</c> is linked to that parent by the directory alone: the parent
