@@ -335,9 +335,10 @@ public sealed class CursorHookCommand(
             var sessionId      = TryGetString(node, "session_id");
             var transcriptPath = TryGetString(node, "transcript_path");
 
-            // A subagent fires no sessionStart, and some of its hooks carry no transcript path.
+            // A subagent fires no sessionStart, and some of its hooks carry no transcript path. Off the calling thread,
+            // so the dispatcher's deadline bounds the scan.
             if (string.IsNullOrEmpty(transcriptPath) && sessionId is not null && eventName != "sessionStart"
-             && CursorSubagentTranscript.Find(harnesses.Of<CursorHarness>().Paths.ProjectsDir, sessionId) is { } subagentTranscript) {
+             && await Task.Run(() => CursorSubagentTranscript.Find(harnesses.Of<CursorHarness>().Paths.ProjectsDir, sessionId)) is { } subagentTranscript) {
                 transcriptPath          = subagentTranscript;
                 node["transcript_path"] = subagentTranscript;
             }
