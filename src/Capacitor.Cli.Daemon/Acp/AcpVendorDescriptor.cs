@@ -111,7 +111,7 @@ internal sealed record AcpVendorDescriptor {
     /// required by that policy and unused by every other.</summary>
     public UnattendedToolAdmitter?      ToolAdmitter { get; }
 
-    /// <summary>Reads a turn's token usage from a notification other than <c>session/update</c>, for a
+    /// <summary>Reads a turn's usage from a notification other than <c>session/update</c>, for a
     /// vendor that reports it on its own extension method. Null for every vendor that does not.</summary>
     public Func<Core.Acp.AcpNotification, IReadOnlyList<Core.AcpEventEnvelope>>? TurnUsageReader { get; }
 
@@ -311,7 +311,8 @@ internal static class AcpVendorDescriptors {
         ReviewFlowMcpTransport: AcpReviewFlowMcpTransport.SessionNew,
         // Ineligible: after a SIGKILLed owner, session/load fails on a durable stale-owner lock ("Session is
         // active in another process") that no retry clears.
-        SupportsReconnectResume: false
+        SupportsReconnectResume: false,
+        TurnUsageReader:     KiroAcpUsage.ReadMetadata
     );
 
     /// <summary>SST OpenCode as an ACP hosted agent (<c>opencode acp</c>), interactive and as an
