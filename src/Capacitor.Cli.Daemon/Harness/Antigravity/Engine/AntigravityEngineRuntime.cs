@@ -113,7 +113,6 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
             ILogger                logger,
             TimeProvider           time,
             Action?                onDisposed,
-            TranscriptJournal?     journal,
             JsonElement?           history = null
         ) {
         _proc          = proc;
@@ -136,7 +135,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         _transcript = Channel.CreateBounded<AcpEventEnvelope>(
             new BoundedChannelOptions(TranscriptCapacity)
                 { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
-        _writer = new TranscriptWriter(_transcript.Writer, journal, logger, "Antigravity engine");
+        _writer = new TranscriptWriter(_transcript.Writer, logger, "Antigravity engine");
 
         // Wait mode paired with TryWrite makes a full queue a refusal instead of a silent drop.
         _pendingTurns = Channel.CreateBounded<PendingTurn>(

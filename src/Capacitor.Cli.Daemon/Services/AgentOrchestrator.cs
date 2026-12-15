@@ -195,6 +195,10 @@ internal record AgentInstance(
     /// Null for a PTY runtime, which writes its own transcript and needs none.
     public TranscriptJournal? Journal { get; init; }
 
+    /// Redacts the runtime's envelopes once for both the journal and the forwarder, which reads
+    /// <see cref="TranscriptRedactionStage.Envelopes"/> rather than the runtime's channel. Null for a PTY runtime.
+    public TranscriptRedactionStage? TranscriptStage { get; init; }
+
     /// Where a fetched attachment lands for this agent — the runtime factory's answer for this
     /// launch's <see cref="LaunchKind"/>, recorded once at construction.
     public AttachmentPlacement Placement { get; init; } = AttachmentPlacement.Worktree;
@@ -3532,6 +3536,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 VendorSession       = start.Runtime.VendorResumeToken ?? start.Transcript?.AcpSessionId ?? pinnedSessionId ?? cmd.ResumeSessionId ?? resume?.Entry.VendorSession,
                 TranscriptPath      = start.Transcript is null ? null : journal.IsOpen ? journal.Path : null,
                 Journal             = start.Transcript is null ? null : journal,
+                TranscriptStage     = start.Transcript is { } source
+                    ? new TranscriptRedactionStage(source.Envelopes, source.EnvelopesAreLossless, journal, _logger, _time)
+                    : null,
                 ActivityClock       = activityClock,
                 McpConfigPath       = mcpConfigPath,
                 CurrentCols         = HostedPtyCols,
@@ -6160,7 +6167,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         var forwarder = new AcpTranscriptForwarder(
             send: (batch, ct) => _server.SendAcpEventsAsync(agent.Id, transcript.AcpSessionId, batch, ct),
             initialEnvelope: sessionStarted,
-            envelopes: transcript.Envelopes,
+            // Never the runtime's own channel: that stream is unredacted.
+            envelopes: (agent.TranscriptStage ?? throw new InvalidOperationException("A transcript agent has no redaction stage.")).Envelopes,
             logger: _logger,
             time: _time,
             resumeFromSeq: isRebind ? acceptedSeq : null
@@ -7025,7 +7033,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         try { await agent.Runtime.DisposeAsync(); } catch (Exception ex) { LogCleanupStepFailed(ex, "disposing process", agentId); }
 
         // After the dispose, never before it: the runtime's last envelopes are recorded on its way
-        // out, and completing the journal first would drop them.
+        // out, and completing the journal first would drop them. The stage records them, so it drains first.
+        if (agent.TranscriptStage is { } stage) {
+            try { await stage.DrainAsync(TranscriptJournal.CompleteGrace); } catch (Exception ex) { LogCleanupStepFailed(ex, "draining transcript redaction", agentId); }
+        }
+
         if (agent.Journal is { } journal) {
             try { await journal.CompleteAsync(); } catch (Exception ex) { LogCleanupStepFailed(ex, "completing transcript journal", agentId); }
         }

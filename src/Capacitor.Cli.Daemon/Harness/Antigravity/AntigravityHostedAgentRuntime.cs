@@ -272,7 +272,6 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             int?                                                           transcriptCapacity = null,
             int?                                                           pendingTurnsCapacity = null,
             Action?                                                        onDisposed = null,
-            TranscriptJournal?                                             journal = null,
             string?                                                        resumeConversationId = null
         ) {
         _conversationId       = resumeConversationId;
@@ -294,7 +293,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         _transcript = Channel.CreateBounded<AcpEventEnvelope>(
             new BoundedChannelOptions(transcriptCapacity ?? DefaultTranscriptCapacity)
                 { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
-        _writer = new TranscriptWriter(_transcript.Writer, journal, _logger, "Antigravity");
+        _writer = new TranscriptWriter(_transcript.Writer, _logger, "Antigravity");
 
         // NOT SingleReader: EnterTerminal's drain (rule below) and the worker's own dequeue loop can
         // both call TryRead around a Terminate race, so this channel must tolerate two readers even

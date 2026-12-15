@@ -183,7 +183,6 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
                 ctx.Worktree.Path,
                 time,
                 readyDeadline: readyDeadline,
-                journal: ctx.Journal,
                 requestInteraction: requestInteraction,
                 reopened: ctx.ResumeSessionId is { Length: > 0 });
         } catch {
@@ -269,7 +268,6 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
                 ResolveModel(config, ctx), ctx.Worktree.Path, time,
                 readyDeadline: readyDeadline,
                 onDisposed:    () => PiReviewerLaunchDir.Delete(paths.Dir, state, _logger),
-                journal:       ctx.Journal,
                 reviewerGuards: new PiReviewerGuards(
                     TimeSpan.FromSeconds(config.PiReviewerTurnTimeoutSeconds), PiReviewerGuards.DefaultAbortGrace));
             runtime.ActivityClock = ctx.ActivityClock;

@@ -3,6 +3,7 @@ using System.Threading.Channels;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Recording;
+using Capacitor.Cli.Recording.Capture;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
@@ -49,10 +50,22 @@ public class AcpEnvelopeRedactionTests {
     }
 
     [Test]
-    public async Task Forwarder_sends_the_redacted_envelope_and_never_the_raw_one() {
+    public async Task A_field_that_runs_out_of_budget_leaves_the_envelope_for_a_retry() {
+        var envelope = new AcpEventEnvelope { Kind = AcpEventKind.ToolResult, ToolResult = $"token {Token}" };
+
+        var redacted = AcpEnvelopeRedaction.TryRedact(envelope, new RedactionBudget(TimeProvider.System, TimeSpan.Zero));
+
+        await Assert.That(redacted).IsNull();
+    }
+
+    /// <summary>The forwarder redacts only the envelope it builds itself, so this pins the path a runtime's
+    /// envelope takes: through the stage, then the forwarder.</summary>
+    [Test]
+    public async Task The_server_receives_the_redacted_envelope_and_never_the_raw_one() {
         var channel = Channel.CreateUnbounded<AcpEventEnvelope>();
         channel.Writer.TryWrite(new AcpEventEnvelope { Kind = AcpEventKind.ToolResult, ToolResult = $"read .env: {Token}" });
         channel.Writer.Complete();
+        var stage = new TranscriptRedactionStage(channel.Reader, lossless: false, journal: null, NullLogger.Instance, TimeProvider.System);
 
         var sent = new List<AcpEventEnvelope>();
         Task<AcpBatchAck> Send(AcpEventEnvelope[] batch, CancellationToken _) {
@@ -62,14 +75,15 @@ public class AcpEnvelopeRedactionTests {
 
         var forwarder = new AcpTranscriptForwarder(
             Send,
-            new AcpEventEnvelope { Kind = AcpEventKind.SessionStarted, RawSessionId = "sess-1" },
-            channel.Reader,
+            new AcpEventEnvelope { Kind = AcpEventKind.SessionStarted, RawSessionId = "sess-1", RepoRemoteUrl = $"https://x:{Token}@example.com/r.git" },
+            stage.Envelopes,
             NullLogger.Instance,
             TimeProvider.System);
 
         await forwarder.RunAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
 
         await Assert.That(sent.Count).IsEqualTo(2);
+        await Assert.That(sent[0].RepoRemoteUrl).DoesNotContain(Token);
         await Assert.That(sent[1].ToolResult).DoesNotContain(Token);
     }
 }

@@ -350,7 +350,6 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 // slips past every path rule.
                 policyCwd: ctx.Worktree.Path,
                 policyJudge: policyJudge,
-                journal: ctx.Journal,
                 sessionNewMeta: descriptor.SessionNewMeta,
                 turnUsageReader: descriptor.TurnUsageReader,
                 subagentReader: descriptor.SubagentReader,

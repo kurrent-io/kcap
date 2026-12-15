@@ -1,6 +1,5 @@
 using System.Threading.Channels;
 using Capacitor.Cli.Core;
-using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging;
 
 namespace Capacitor.Cli.Daemon.Harness.Codex;
@@ -34,21 +33,19 @@ internal sealed class CodexForwardBuffer : IDisposable {
     readonly TimeProvider      _time;
     readonly CancellationToken _shutdown;
     readonly Action<TimeSpan>  _onStall;
-    readonly TranscriptJournal? _journal;
-    readonly ILogger?           _logger;
+    readonly ILogger?          _logger;
     int _droppedEphemeral;
     int _stalled;
 
     public CodexForwardBuffer(
             int capacity, TimeSpan stallTimeout, TimeProvider time, CancellationToken shutdown,
-            Action<TimeSpan> onStall, TranscriptJournal? journal = null, ILogger? logger = null) {
+            Action<TimeSpan> onStall, ILogger? logger = null) {
         _channel = Channel.CreateBounded<AcpEventEnvelope>(new BoundedChannelOptions(capacity) {
             SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });
         _stallTimeout = stallTimeout;
         _time         = time;
         _shutdown     = shutdown;
         _onStall      = onStall;
-        _journal      = journal;
         _logger       = logger;
     }
 
@@ -65,8 +62,7 @@ internal sealed class CodexForwardBuffer : IDisposable {
     public bool Stalled => Volatile.Read(ref _stalled) == 1;
 
     /// <summary>Emit one envelope from the read loop. Canonical blocks when full (backpressure);
-    /// ephemeral drops when full. A no-op once stalled. A canonical envelope is journaled only once it
-    /// is confirmed IN the channel — never on a drop, a stall, or a completed/shutdown buffer.</summary>
+    /// ephemeral drops when full. A no-op once stalled.</summary>
     public void Emit(AcpEventEnvelope env) {
         if (Stalled) return;
 
@@ -76,7 +72,7 @@ internal sealed class CodexForwardBuffer : IDisposable {
         }
 
         // Canonical: never dropped. TryWrite is the fast path when there is room.
-        if (_channel.Writer.TryWrite(env) || WriteCanonicalBlocking(env)) _journal?.Record(env);
+        if (!_channel.Writer.TryWrite(env)) WriteCanonicalBlocking(env);
     }
 
     /// <summary>True only when <paramref name="env"/> actually entered the channel.</summary>

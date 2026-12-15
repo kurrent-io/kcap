@@ -41,6 +41,10 @@ internal interface IAcpTranscriptSource {
     /// </summary>
     ChannelReader<AcpEventEnvelope> Envelopes { get; }
 
+    /// <summary>A full <see cref="Envelopes"/> channel blocks the runtime rather than dropping its oldest
+    /// envelope, and everything downstream must keep that canonical envelopes are never dropped.</summary>
+    bool EnvelopesAreLossless => false;
+
     /// <summary>A session reopened for a restart resume: the server already holds its history, and no
     /// turn of it, the first included, reaches the vendor before <see cref="ReleaseFirstTurn"/>.</summary>
     bool Reopened => false;

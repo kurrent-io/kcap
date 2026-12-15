@@ -67,6 +67,28 @@ public class AgentOrchestratorJournalTests {
         await Assert.That(JournalFiles.ReadText(journal.Path)).Contains("\"bye\"");
     }
 
+    /// <summary>The runtime no longer journals anything itself: what lands here came through the redaction stage.</summary>
+    [Test]
+    public async Task A_runtime_envelope_reaches_the_journal_redacted() {
+        const string token = "ghp_0123456789abcdefghij";
+        using var repoPath = GitRepo.CreateWithCommit();
+        var server = new CaptureServerConnection();
+        var factory = new OpeningAcpFactory();
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+        orch.GracefulExitWait = TimeSpan.FromMilliseconds(50);
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-redacted", repoPath));
+        var journal = factory.LastContext!.Journal!;
+        factory.LastRuntime!.EnvelopesWriter.TryWrite(new AcpEventEnvelope(Kind: AcpEventKind.ToolResult, ToolResult: $"cat .env: {token}"));
+
+        await orch.HandleLocalStopV2Async(force: true, "agent-redacted", Stream.Null, CancellationToken.None);
+        await WaitUntil(() => journal.Drained);
+
+        var text = JournalFiles.ReadText(journal.Path);
+        await Assert.That(text).Contains("cat .env");
+        await Assert.That(text).DoesNotContain(token);
+    }
+
     [Test]
     public async Task Factory_failure_after_open_deletes_only_a_journal_this_launch_created() {
         using var repoPath = GitRepo.CreateWithCommit();

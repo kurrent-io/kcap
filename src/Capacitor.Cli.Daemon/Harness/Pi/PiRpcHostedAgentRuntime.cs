@@ -177,7 +177,6 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
             TimeSpan?     readyDeadline = null,
             TimeSpan?     stopGrace     = null,
             Action?       onDisposed    = null,
-            TranscriptJournal? journal  = null,
             PiReviewerGuards? reviewerGuards = null,
             Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null,
             bool          reopened      = false) {
@@ -200,7 +199,7 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
         _transcript = Channel.CreateBounded<AcpEventEnvelope>(
             new BoundedChannelOptions(DefaultTranscriptCapacity)
                 { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
-        _writer = new TranscriptWriter(_transcript.Writer, journal, _logger, "Pi");
+        _writer = new TranscriptWriter(_transcript.Writer, _logger, "Pi");
 
         if (reopened) {
             _firstTurnRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

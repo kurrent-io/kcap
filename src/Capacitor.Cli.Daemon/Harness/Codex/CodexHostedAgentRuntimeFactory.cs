@@ -231,7 +231,6 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
             agentId: ctx.AgentId,
             requestInteraction: _connection is { } c ? c.RequestAcpInteractionAsync : null,
             approvalTimeout: TimeSpan.FromSeconds(Math.Max(1, _config.CodexAppServerApprovalTimeoutSeconds)),
-            journal: ctx.Journal,
             policy: PolicySeamFor(ctx, approval),
             account: ctx.Account,
             postReading: _readings is { } readings ? readings.Post : null);

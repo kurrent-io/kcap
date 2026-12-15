@@ -227,6 +227,7 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
                     pendingInitial = false;
                     // Only reachable when pendingInitial started true, i.e. _initialEnvelope is non-null
                     // (fresh session); resume mode never sets pendingInitial and so never dereferences it.
+                    // The one envelope that reaches the server without passing the redaction stage.
                     var initial = AcpEnvelopeRedaction.Redact(_initialEnvelope!.Value);
                     _unacked[initial.Seq] = initial;
                     _highestSent = initial.Seq;
@@ -238,12 +239,7 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
                         if (await DrainNewEnvelopesAsync(ct).ConfigureAwait(false) is not { } drained)
                             return;
 
-                        foreach (var envelope in drained) {
-                            // DequeuePendingBatch would drop this ephemeral, so there is no point redacting it.
-                            if (envelope.Ephemeral && EstimateBytes(envelope) > _maxBatchBytes) continue;
-
-                            _pending.Enqueue(AcpEnvelopeRedaction.Redact(envelope));
-                        }
+                        foreach (var envelope in drained) _pending.Enqueue(envelope);
                     }
 
                     batch = DequeuePendingBatch();
