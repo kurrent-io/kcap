@@ -60,9 +60,14 @@ internal static class RoutedImportClassifier {
                 if (options.HostedSessionId?.Invoke(s) is { } hosted && await HostedStatusAsync(client, hosted, ct) is { } hostedStatus) {
                     results.Add(Classification(s with { SessionId = hosted }, meta, vendor, hostedStatus, nonBlankCount) with { DiscoveredSessionId = s.SessionId });
 
-                    // An import by a kcap that did not look for the hosted id left a second copy, which a visibility
-                    // choice has to reach too.
-                    if (await client.FetchServerWatermarkAsync(s.SessionId, ct) is null) continue;
+                    // An import by a kcap that did not look for the hosted id left a second copy. A visibility choice
+                    // has to reach it, and it takes no more lines: the hosted session has them.
+                    if (await client.FetchServerWatermarkAsync(s.SessionId, ct) is not null) {
+                        meta.LastTimestamp ??= options.EndedAt(transcriptPath);
+                        results.Add(Classification(s, meta, vendor, ImportCommand.ClassificationStatus.AlreadyLoaded, nonBlankCount));
+                    }
+
+                    continue;
                 }
 
                 serverLastLine = await client.FetchServerLastLineAsync(s.SessionId, ct);

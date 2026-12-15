@@ -207,17 +207,19 @@ public class KiroImportSourceTests {
     }
 
     /// <summary>A copy an older import stored under the UUID is classified beside the hosted session, so a visibility
-    /// choice reaches both, and both replace the row of an excluded session the user approved.</summary>
+    /// choice reaches both before anything is sent, and both replace the row of an excluded session the user approved.
+    /// The copy is already loaded however few lines it holds: one classified new is narrowed only after its upload.</summary>
     [Test]
-    [Arguments(204)]
-    [Arguments(410)]
-    public async Task a_hosted_kas_sessions_older_copy_is_classified_too(int hostedStatus) {
+    [Arguments(204, 200)]
+    [Arguments(410, 200)]
+    [Arguments(204, 204)]
+    public async Task a_hosted_kas_sessions_older_copy_is_classified_too(int hostedStatus, int copyStatus) {
         SeedKas("3cf6183eec465fec", KasChat, "2026-12-14T19:51:46.812Z", "kirocrew", "/work");
         var token = SessionIds.ServerToken($"sess_{KasChat}");
 
         using var server = WireMockServer.Start();
         server.Given(Request.Create().WithPath("/api/sessions/*/last-line").UsingGet()).AtPriority(10)
-            .RespondWith(Response.Create().WithStatusCode(200).WithBody("""{"last_line_number":999}"""));
+            .RespondWith(Response.Create().WithStatusCode(copyStatus).WithBody(copyStatus == 200 ? """{"last_line_number":0}""" : ""));
         server.Given(Request.Create().WithPath($"/api/sessions/{token}/last-line").UsingGet()).AtPriority(1)
             .RespondWith(Response.Create().WithStatusCode(hostedStatus).WithBody(hostedStatus == 410 ? """{"error":"session_deleted"}""" : ""));
         using var client = new HttpClient();
@@ -228,6 +230,7 @@ public class KiroImportSourceTests {
         var uuid       = discovered.Single().SessionId;
 
         await Assert.That(classified.Select(c => c.SessionId)).IsEquivalentTo([token, uuid]);
+        await Assert.That(classified.Single(c => c.SessionId == uuid).Status).IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
 
         var excluded = classified[0] with { SessionId = uuid, DiscoveredSessionId = null, Status = ImportCommand.ClassificationStatus.Excluded };
         var other    = excluded with { SessionId = "other" };
