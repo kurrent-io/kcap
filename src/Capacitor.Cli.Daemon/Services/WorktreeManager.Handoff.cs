@@ -172,6 +172,7 @@ public partial class WorktreeManager {
         var noHooks = NoBranchHooks();
 
         var registered = false;
+        var pinTouched = false;
         string? previousPin = null;
 
         try {
@@ -187,6 +188,7 @@ public partial class WorktreeManager {
                 // A restore reuses the old worktree's name, so its pin may already be there; a rollback puts it back.
                 var pin = await RunGitCaptureResult(repoPath, GitTimeout, time, true, [], "rev-parse", "--verify", "--quiet", fetchedRef);
                 if (pin.ExitCode == 0) previousPin = pin.Stdout.Trim();
+                pinTouched = true;
                 await RunGit(repoPath, GitTimeout, time, "update-ref", fetchedRef, start.Sha);
                 await RefuseIfRepositoryMovedAsync(repoPath, pinned, commonDir);
 
@@ -223,7 +225,7 @@ public partial class WorktreeManager {
                             if (await RepositoryStillAtAsync(repoPath, pinned, commonDir))
                                 await RunGitBestEffort(repoPath, time, "worktree", "remove", "--force", worktreePath);
                         });
-                    if (await RepositoryStillAtAsync(repoPath, pinned, commonDir))
+                    if (pinTouched && await RepositoryStillAtAsync(repoPath, pinned, commonDir))
                         await (previousPin is null
                             ? RunGitBestEffort(repoPath, time, "update-ref", "-d", fetchedRef)
                             : RunGitBestEffort(repoPath, time, "update-ref", fetchedRef, previousPin));
