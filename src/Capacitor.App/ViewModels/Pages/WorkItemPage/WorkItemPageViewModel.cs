@@ -290,6 +290,6 @@ public sealed partial class WorkItemPageViewModel : ReactiveObject, IPage {
     }
 
     void ReleasePick() {
-        if (_pickedSourceKey is not null && Launcher?.NextWorkSource?.Key == _pickedSourceKey) Launcher.ClearNextWorkSource();
+        if (_pickedSourceKey is not null && _launcher?.NextWorkSource?.Key == _pickedSourceKey) _launcher.ClearNextWorkSource();
     }
 }

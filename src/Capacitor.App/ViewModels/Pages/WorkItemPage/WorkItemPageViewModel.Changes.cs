@@ -71,13 +71,15 @@ public sealed partial class WorkItemPageViewModel {
     async Task MakeSliceFromSessionAsync(WorkItemPageSession session, WorkStatus status) {
         var title = ClipSliceTitle(session.Title);
         string? sliceId = null;
+        var moved = false;
         var made = await SendWithSessionsMovedAsync([session.SessionId], to: null, async ct =>
                 (sliceId = await _api.AddPartAsync(WorkItemId, title, ct)) is not null
-                && await _api.MoveSessionAsync(sliceId, session.SessionId, ct)
+                && (moved = await _api.MoveSessionAsync(sliceId, session.SessionId, ct))
                 && await _api.SetStatusAsync(sliceId, status.Wire(), ct),
             "Couldn't make a slice from that session");
         if (!made) {
-            if (sliceId is not null && !IsDisposed) Message = "Made the slice, but couldn't finish moving the session into it";
+            if (sliceId is not null && !IsDisposed)
+                Message = moved ? "Moved the session into a new slice, but couldn't set its status" : "Made the slice, but couldn't move the session into it";
             return;
         }
         _pending.SetStatus(sliceId!, status.Wire());
