@@ -41,6 +41,8 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
     public JsonObject? ApprovalItem;
     public int         Fail32001TimesOnTurnStart;
     public (long input, long output, long total)? EmitUsageOnTurn;
+    /// <summary>The running total Codex replays as soon as it has answered <c>thread/resume</c>.</summary>
+    public (long input, long output, long total)? ReplayUsageOnResume;
     public string?     RerouteToModelOnTurn;
 
     // When set, turn/start responds inProgress and does NOT auto-emit turn/completed — the turn stays
@@ -161,12 +163,13 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
                 // Resume by thread_id: echo the requested thread id back (response.thread.id ==
                 // the requested id, per the app-server schema). The daemon reads it exactly as thread/start.
                 LastResumeThreadId = Str(@params, "threadId");
-                var resumedId = LastResumeThreadId ?? ThreadId;
+                var resumedId = ThreadId = LastResumeThreadId ?? ThreadId;
                 await RespondAsync(id, new JsonObject {
                     ["thread"]        = new JsonObject { ["id"] = resumedId, ["sessionId"] = resumedId, ["path"] = "/tmp/r.jsonl" },
                     ["model"]         = Model,
                     ["modelProvider"] = "openai",
                 }, ct);
+                if (ReplayUsageOnResume is { } replayed) await NotifyUsageAsync(_lastTurnId, replayed, ct);
                 break;
             }
 
@@ -207,18 +210,7 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
 
                 if (HoldTurnOpen) break; // stay active for a follow-up turn/steer; test drives completion
 
-                if (EmitUsageOnTurn is { } u)
-                    await NotifyAsync("thread/tokenUsage/updated", new JsonObject {
-                        ["threadId"] = ThreadId, ["turnId"] = turnId,
-                        ["tokenUsage"] = new JsonObject {
-                            ["total"] = new JsonObject {
-                                ["inputTokens"] = u.input, ["cachedInputTokens"] = 0, ["outputTokens"] = u.output,
-                                ["reasoningOutputTokens"] = 0, ["totalTokens"] = u.total },
-                            ["last"] = new JsonObject {
-                                ["inputTokens"] = u.input, ["cachedInputTokens"] = 0, ["outputTokens"] = u.output,
-                                ["reasoningOutputTokens"] = 0, ["totalTokens"] = u.total },
-                        },
-                    }, ct);
+                if (EmitUsageOnTurn is { } u) await NotifyUsageAsync(turnId, u, ct);
 
                 if (RerouteToModelOnTurn is { } reroute)
                     await NotifyAsync("model/rerouted", new JsonObject {
@@ -314,6 +306,18 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
         _serverPending[id] = tcs;
         await WriteAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method, ["params"] = @params.DeepClone() }, ct);
         return await tcs.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+    }
+
+    Task NotifyUsageAsync(string turnId, (long input, long output, long total) usage, CancellationToken ct) {
+        JsonObject Tokens() => new() {
+            ["inputTokens"] = usage.input, ["cachedInputTokens"] = 0, ["outputTokens"] = usage.output,
+            ["reasoningOutputTokens"] = 0, ["totalTokens"] = usage.total,
+        };
+
+        return NotifyAsync("thread/tokenUsage/updated", new JsonObject {
+            ["threadId"]   = ThreadId, ["turnId"] = turnId,
+            ["tokenUsage"] = new JsonObject { ["total"] = Tokens(), ["last"] = Tokens(), ["modelContextWindow"] = 258_400 },
+        }, ct);
     }
 
     Task RespondAsync(long id, JsonNode result, CancellationToken ct) =>

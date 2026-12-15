@@ -39,7 +39,7 @@ public class CodexAppServerHostedAgentRuntimeTests {
             Build(Func<int, FakeCodexAppServer> fakeFor, CodexAppServerLaunch launch,
                   bool emitEnvelopes = false, bool deferFirstTurn = false,
                   Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null,
-                  CodexHostedPolicySeam? policy = null) {
+                  CodexHostedPolicySeam? policy = null, AgentActivityClock? clock = null) {
         var seeds  = new List<string?>();
         var fakes  = new List<FakeCodexAppServer>();
         var index  = 0;
@@ -53,7 +53,7 @@ public class CodexAppServerHostedAgentRuntimeTests {
         };
 
         var runtime = new CodexAppServerHostedAgentRuntime(
-            spawn, launch, clock: null, NullLogger.Instance,
+            spawn, launch, clock, NullLogger.Instance,
             emitEnvelopeTranscript: emitEnvelopes, deferFirstTurn: deferFirstTurn,
             agentId: requestInteraction is null ? null : "agent-1",
             requestInteraction: requestInteraction is null ? null : (request, ct, _) => requestInteraction(request, ct),
@@ -176,6 +176,38 @@ public class CodexAppServerHostedAgentRuntimeTests {
         await Assert.That(usage.Model).IsEqualTo("gpt-5.3-codex");
 
         await runtime.DisposeAsync();
+    }
+
+    [Test]
+    public async Task A_subagents_usage_never_becomes_the_agents_context() {
+        var fake = new FakeCodexAppServer { HoldTurnOpen = true };
+        var (runtime, _, _) = Build(_ => fake, Launch(), emitEnvelopes: true);
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+        await runtime.SendUserInputAsync("go").WaitAsync(HangGuard);
+
+        await fake.SendNotificationAsync("thread/tokenUsage/updated", Usage("sub-thread", 30));
+        await fake.SendNotificationAsync("thread/tokenUsage/updated", Usage(fake.ThreadId, 1_000));
+
+        var seen     = new List<AcpEventEnvelope>();
+        var deadline = DateTime.UtcNow + HangGuard;
+        while (seen.Count(e => e.Kind == AcpEventKind.TokenUsage) < 2 && DateTime.UtcNow < deadline) {
+            seen.AddRange(DrainAvailable(runtime));
+            await Task.Delay(10);
+        }
+
+        await Assert.That(seen.Where(e => e.Kind == AcpEventKind.Usage).Select(e => e.ContextUsedTokens))
+            .IsEquivalentTo(new long?[] { 1_000 });
+
+        await runtime.DisposeAsync();
+
+        static JsonObject Usage(string thread, long input) => new() {
+            ["threadId"] = thread, ["turnId"] = "turn-1",
+            ["tokenUsage"] = new JsonObject { ["total"] = Tokens(input), ["last"] = Tokens(input), ["modelContextWindow"] = 258_400 },
+        };
+
+        static JsonObject Tokens(long input) => new() {
+            ["inputTokens"] = input, ["cachedInputTokens"] = 0, ["outputTokens"] = 0, ["reasoningOutputTokens"] = 0, ["totalTokens"] = input,
+        };
     }
 
     [Test]
@@ -319,10 +351,8 @@ public class CodexAppServerHostedAgentRuntimeTests {
 
     [Test]
     public async Task Resume_baselines_first_usage_then_emits_a_correct_incremental_delta() {
-        // On resume the runtime calls UsageBaselineOnNextNotification: the first post-resume usage snapshot
-        // (thread-CUMULATIVE, round 1 included) is consumed as the baseline and emits NO token_usage; the
-        // next snapshot yields the incremental delta. Without that baseline the first snapshot
-        // would emit the whole cumulative total as a delta — a double-count of round 1.
+        // A Codex that replays nothing on resume: the first snapshot is thread-cumulative, so it is the
+        // baseline and only the one after it yields a delta.
         var fake = new FakeCodexAppServer { Model = "gpt-5.3-codex", EmitUsageOnTurn = (input: 120, output: 40, total: 160) };
         var (runtime, _, _) = Build(_ => fake, Launch(resumeSessionId: "thread-parked-1"), emitEnvelopes: true);
 
@@ -342,6 +372,31 @@ public class CodexAppServerHostedAgentRuntimeTests {
         var usage = DrainAvailable(runtime).Single(e => e.Kind == AcpEventKind.TokenUsage);
         await Assert.That(usage.UsageInputTokens).IsEqualTo(80L);
         await Assert.That(usage.UsageOutputTokens).IsEqualTo(30L);
+
+        await runtime.DisposeAsync();
+    }
+
+    [Test]
+    public async Task A_total_replayed_on_resume_is_the_baseline_and_the_next_call_is_counted() {
+        var fake = new FakeCodexAppServer {
+            ReplayUsageOnResume = (input: 120, output: 40, total: 160),
+            EmitUsageOnTurn     = (input: 200, output: 70, total: 270),
+        };
+        var clock = new AgentActivityClock(TimeProvider.System);
+        var (runtime, _, _) = Build(_ => fake, Launch(resumeSessionId: "thread-parked-1"), emitEnvelopes: true, clock: clock);
+        // The daemon reports status from this callback, which takes longer than the replay takes to arrive.
+        clock.OnLaunchStageChanged = () => {
+            if (clock.LaunchStage == "thread_resumed") SpinWait.SpinUntil(() => runtime.Envelopes.Count > 0, HangGuard);
+        };
+
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+        await runtime.SendUserInputAsync("round 2").WaitAsync(HangGuard);
+        await runtime.WaitForTurnIdleAsync(CancellationToken.None).WaitAsync(HangGuard);
+
+        await Assert.That(DrainAvailable(runtime)
+            .Where(e => e.Kind == AcpEventKind.TokenUsage)
+            .Select(e => (e.UsageInputTokens, e.UsageOutputTokens)))
+            .IsEquivalentTo(new (long?, long?)[] { (80L, 30L) });
 
         await runtime.DisposeAsync();
     }

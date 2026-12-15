@@ -1,7 +1,9 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Harness.Codex;
 using Microsoft.Extensions.Logging.Abstractions;
+using TUnit.Assertions.Enums;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Codex;
 
@@ -12,8 +14,8 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Codex;
 /// 0.147.0's generated JSON schema.
 /// </summary>
 public class CodexNotificationMapperTests {
-    static CodexNotificationMapper NewMapper(string? model = "gpt-5-codex") =>
-        new(() => model, NullLogger.Instance);
+    static CodexNotificationMapper NewMapper(string? model = "gpt-5-codex", string? ownThread = "t") =>
+        new(() => model, () => ownThread, NullLogger.Instance);
 
     static IReadOnlyList<AcpEventEnvelope> Run(CodexNotificationMapper m, string method, string paramsJson) {
         using var doc = JsonDocument.Parse(paramsJson);
@@ -288,6 +290,88 @@ public class CodexNotificationMapperTests {
         Run(m, "thread/tokenUsage/updated", snapshot);          // first: whole total
         var repeat = Run(m, "thread/tokenUsage/updated", snapshot); // unchanged cumulative → zero delta
         await Assert.That(repeat).IsEmpty();
+    }
+
+    static IReadOnlyList<AcpEventEnvelope> RunUsage(
+            CodexNotificationMapper m, long total, long lastInput, long lastTotal, string thread = "t", long? window = 258_400) {
+        return Run(m, "thread/tokenUsage/updated", new JsonObject {
+            ["threadId"]   = thread, ["turnId"] = "u",
+            ["tokenUsage"] = new JsonObject {
+                ["total"] = Tokens(total, total), ["last"] = Tokens(lastInput, lastTotal), ["modelContextWindow"] = window,
+            },
+        }.ToJsonString());
+
+        static JsonObject Tokens(long input, long total) => new() {
+            ["inputTokens"] = input, ["cachedInputTokens"] = 0, ["outputTokens"] = 0, ["reasoningOutputTokens"] = 0, ["totalTokens"] = total,
+        };
+    }
+
+    static AcpEventEnvelope? Context(IReadOnlyList<AcpEventEnvelope> r) =>
+        r.Where(e => e.Kind == AcpEventKind.Usage).Select(e => (AcpEventEnvelope?)e).SingleOrDefault();
+
+    static long InputTokens(IReadOnlyList<AcpEventEnvelope> r) =>
+        r.Where(e => e.Kind == AcpEventKind.TokenUsage).Sum(e => e.UsageInputTokens ?? 0);
+
+    [Test]
+    public async Task Token_usage_reports_the_last_calls_input_as_the_context_in_use() {
+        var m = NewMapper();
+        RunUsage(m, total: 90_000, lastInput: 90_000, lastTotal: 90_100);
+
+        var context = Context(RunUsage(m, total: 190_000, lastInput: 100_000, lastTotal: 100_300));
+
+        await Assert.That(context?.ContextUsedTokens).IsEqualTo(100_000L);
+        await Assert.That(context?.ContextWindowTokens).IsEqualTo(258_400L);
+        await Assert.That(context?.Model).IsEqualTo("gpt-5-codex");
+    }
+
+    /// After a compaction Codex reports no input, and its own estimate of what is left as the total.
+    [Test]
+    public async Task Token_usage_after_a_compaction_reports_codexs_estimate_as_the_context_in_use() {
+        var m = NewMapper();
+        RunUsage(m, total: 244_353, lastInput: 244_353, lastTotal: 244_526);
+
+        var compacted = RunUsage(m, total: 244_353, lastInput: 0, lastTotal: 33_202);
+
+        await Assert.That(Context(compacted)?.ContextUsedTokens).IsEqualTo(33_202L);
+        await Assert.That(InputTokens(compacted)).IsEqualTo(0L);
+    }
+
+    /// The server drops a reading without a window.
+    [Test]
+    [Arguments(null)]
+    [Arguments(0L)]
+    public async Task Token_usage_without_a_window_reports_no_context(long? window) {
+        var usage = RunUsage(NewMapper(), total: 100, lastInput: 100, lastTotal: 110, window: window);
+
+        await Assert.That(Context(usage)).IsNull();
+        await Assert.That(InputTokens(usage)).IsEqualTo(100L);
+    }
+
+    [Test]
+    public async Task A_resumed_threads_baseline_reading_still_reports_its_context() {
+        var m = NewMapper();
+        m.UsageBaselineOnNextNotification();
+
+        var replayed = RunUsage(m, total: 500_000, lastInput: 80_000, lastTotal: 80_200);
+
+        await Assert.That(Context(replayed)?.ContextUsedTokens).IsEqualTo(80_000L);
+        await Assert.That(InputTokens(replayed)).IsEqualTo(0L);
+    }
+
+    /// Each thread reports its own running total, so reading both as one counts a whole total at every switch.
+    [Test]
+    public async Task A_subagents_usage_is_counted_once_and_leaves_the_agents_context_alone() {
+        var m = NewMapper(ownThread: "own");
+        IReadOnlyList<AcpEventEnvelope>[] readings = [
+            RunUsage(m, total: 1_000, lastInput: 1_000, lastTotal: 1_000, thread: "own"),
+            RunUsage(m, total: 30, lastInput: 30, lastTotal: 30, thread: "sub"),
+            RunUsage(m, total: 1_200, lastInput: 200, lastTotal: 200, thread: "own"),
+            RunUsage(m, total: 70, lastInput: 40, lastTotal: 40, thread: "sub"),
+        ];
+
+        await Assert.That(readings.Sum(InputTokens)).IsEqualTo(1_270L);
+        await Assert.That(readings.Select(r => Context(r)?.ContextUsedTokens)).IsEquivalentTo(
+            new long?[] { 1_000, null, 200, null }, CollectionOrdering.Matching);
     }
 
     [Test]

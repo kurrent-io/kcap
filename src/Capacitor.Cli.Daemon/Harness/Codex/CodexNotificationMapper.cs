@@ -19,7 +19,7 @@ namespace Capacitor.Cli.Daemon.Harness.Codex;
 /// <item><description><b>Canonical</b>: only terminal facts become sequenced envelopes —
 /// <c>item/completed</c> snapshots (the one authoritative event for an item's content), the tool-call
 /// OPEN on <c>item/started</c> for executions, <c>turn/plan/updated</c> full snapshots, and the
-/// per-event token DELTA. Append-only: a completed item is the single event for its content, and its
+/// per-event token DELTA with the context it left in use. Append-only: a completed item is the single event for its content, and its
 /// <see cref="AcpEventEnvelope.ItemId"/> lets a viewer finalize the item's transient ephemeral state.</description></item>
 /// <item><description><b>Ephemeral</b>: delta notifications become <see cref="AcpEventEnvelope.Ephemeral"/>
 /// envelopes carrying the item's ACCUMULATED content-so-far (idempotent replacement at the viewer; no
@@ -36,12 +36,16 @@ internal sealed partial class CodexNotificationMapper {
 
     readonly CodexEphemeralAccumulator _ephemeral = new();
     readonly CodexUsageDeltaConverter  _usage     = new();
+    // A subagent's notifications share the connection, and each thread reports its own running total.
+    readonly Dictionary<string, CodexUsageDeltaConverter> _subagentUsage = new(StringComparer.Ordinal);
     readonly Func<string?>             _modelAtInstant;
+    readonly Func<string?>             _ownThreadId;
     readonly ILogger                   _logger;
     readonly HashSet<string>           _loggedUnknownTypes = new(StringComparer.Ordinal);
 
-    public CodexNotificationMapper(Func<string?> modelAtInstant, ILogger logger) {
+    public CodexNotificationMapper(Func<string?> modelAtInstant, Func<string?> ownThreadId, ILogger logger) {
         _modelAtInstant = modelAtInstant;
+        _ownThreadId    = ownThreadId;
         _logger         = logger;
     }
 
@@ -198,16 +202,44 @@ internal sealed partial class CodexNotificationMapper {
     IReadOnlyList<AcpEventEnvelope> MapTokenUsage(JsonElement p) {
         if (p.Obj("tokenUsage") is not { } tu || tu.Obj("total") is not { } total) return None;
 
-        var delta = _usage.Convert(CodexTokenUsage.FromTotal(total));
-        if (delta is not { } d || d.IsZero) return None; // baseline consumed, or a no-op reading
+        var subagent  = SubagentThread(p);
+        var envelopes = new List<AcpEventEnvelope>(2);
 
-        return One(new AcpEventEnvelope(
-            Kind: AcpEventKind.TokenUsage, Model: _modelAtInstant(),
-            UsageInputTokens:           d.InputTokens,
-            UsageCachedInputTokens:     d.CachedInputTokens,
-            UsageCacheWriteInputTokens: d.CacheWriteInputTokens,
-            UsageOutputTokens:          d.OutputTokens,
-            UsageReasoningTokens:       d.ReasoningOutputTokens));
+        // A delta can span several model calls, so the context in use comes from the last call alone.
+        if (subagent is null && ContextInUse(tu) is { } context) envelopes.Add(context);
+
+        // Null when the snapshot was consumed as a resume baseline.
+        if (UsageOf(subagent).Convert(CodexTokenUsage.FromTotal(total)) is { IsZero: false } d)
+            envelopes.Add(new AcpEventEnvelope(
+                Kind: AcpEventKind.TokenUsage, Model: _modelAtInstant(),
+                UsageInputTokens:           d.InputTokens,
+                UsageCachedInputTokens:     d.CachedInputTokens,
+                UsageCacheWriteInputTokens: d.CacheWriteInputTokens,
+                UsageOutputTokens:          d.OutputTokens,
+                UsageReasoningTokens:       d.ReasoningOutputTokens));
+
+        return envelopes;
+    }
+
+    string? SubagentThread(JsonElement p) =>
+        p.Str("threadId") is { } thread && _ownThreadId() is { } own && thread != own ? thread : null;
+
+    CodexUsageDeltaConverter UsageOf(string? subagent) {
+        if (subagent is null) return _usage;
+        if (!_subagentUsage.TryGetValue(subagent, out var usage)) _subagentUsage[subagent] = usage = new();
+        return usage;
+    }
+
+    /// <summary>Null without a window, which the server requires of a reading. After a compaction Codex reports no
+    /// input, and its estimate of the remaining context as the total.</summary>
+    AcpEventEnvelope? ContextInUse(JsonElement tokenUsage) {
+        if (tokenUsage.Obj("last") is not { } last || tokenUsage.Num("modelContextWindow") is not (> 0 and var window)) return null;
+
+        var used = last.Num("inputTokens") is > 0 and var input ? input : last.Num("totalTokens");
+        return used is > 0
+            ? new AcpEventEnvelope(
+                Kind: AcpEventKind.Usage, Model: _modelAtInstant(), ContextUsedTokens: used, ContextWindowTokens: window)
+            : null;
     }
 
     // ── Ephemeral lane ───────────────────────────────────────────────────────────────────────────
