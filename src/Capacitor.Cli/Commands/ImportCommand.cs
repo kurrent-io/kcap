@@ -464,7 +464,10 @@ class ImportCommand(
     /// </summary>
     internal static List<string> ExistingSessionIds(IEnumerable<SessionClassification> classifications) => [
         .. classifications
-            .Where(c => (c.SourceMeta?.GetValueOrDefault(CursorImportSource.StandaloneStatusKey) as ClassificationStatus? ?? c.Status)
+            .Where(c => (c.Status is ClassificationStatus.AlreadyLoaded
+                       && c.SourceMeta?.GetValueOrDefault(CursorImportSource.StandaloneStatusKey) is ClassificationStatus standalone
+                             ? standalone
+                             : c.Status)
                      is ClassificationStatus.Partial or ClassificationStatus.AlreadyLoaded)
             .Select(c => c.SessionId)
             .Distinct(StringComparer.Ordinal)
