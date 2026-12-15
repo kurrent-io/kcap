@@ -2296,6 +2296,38 @@ public class CursorImportSourceTests {
         await Assert.That(paths.Count(p => p == "/hooks/session-start/cursor")).IsEqualTo(1);
     }
 
+    /// <summary>A <c>subagents/</c> child that issues the same Task prompt as its parent leaves the parent's own
+    /// prompt-matched child nested under it: the directory child is never a candidate parent, so the match stays
+    /// unambiguous. It also never claims its parent when its Task repeats the parent's first prompt.</summary>
+    [Test]
+    public async Task a_subagents_dir_childs_task_prompts_change_no_prompt_matched_link() {
+        using var fx = new ProjectsDirFixture();
+        const string prompt = "EXPLORE the repo and report back";
+        var taskLine = "{\"role\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Task\",\"input\":{\"description\":\"d\",\"prompt\":"
+                     + System.Text.Json.JsonSerializer.Serialize(prompt) + ",\"subagent_type\":\"generalPurpose\"}}]}}\n";
+        var goTaskLine = taskLine.Replace(System.Text.Json.JsonSerializer.Serialize(prompt), "\"go\"");
+
+        fx.AddSession("Users-me-proj", "11111111-1111-1111-1111-111111111111",
+            "{\"role\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"go\"}]}}\n" + taskLine);
+        fx.AddSession("Users-me-proj", "22222222-2222-2222-2222-222222222222",
+            "{\"role\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":" + System.Text.Json.JsonSerializer.Serialize("<user_query>\n" + prompt + "\n</user_query>") + "}]}}\n" +
+            "{\"role\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}\n");
+        fx.AddSubagent("Users-me-proj", "11111111-1111-1111-1111-111111111111", SubagentsChildA,
+            "{\"role\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"sub\"}]}}\n" + taskLine + goTaskLine);
+
+        var src = new CursorImportSource(Config.Root, fx.ProjectsDir, fx.WorkspaceStorageDir, router: new GitProviderRouter(), time: TimeProvider.System);
+        using var probe  = new StubHandler(getResponse: _ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        using var client = new HttpClient(probe);
+        var discovered = await src.DiscoverAsync(Filters(), CancellationToken.None);
+        var classified = ImportCommand.ReconcileOrphanedCursorSubagentChildren([.. await src.ClassifyAsync(discovered, Ctx(client, minLines: 1), CancellationToken.None)]);
+
+        var parent = classified.Single(c => c.SessionId == "11111111111111111111111111111111");
+        await Assert.That(parent.SourceMeta!.ContainsKey("IsSubagentChild")).IsFalse();
+        var children = (List<CursorImportSource.CursorSubagentChild>)parent.SourceMeta!["SubagentChildren"]!;
+        await Assert.That(children.Select(c => c.SessionId)).IsEquivalentTo(
+            ["22222222222222222222222222222222", "44444444444444444444444444444444"], CollectionOrdering.Any);
+    }
+
     /// <summary>Once the server holds every line of the parent and both children, a re-import posts no transcript
     /// line again and attaches each child once, without failing.</summary>
     [Test]
