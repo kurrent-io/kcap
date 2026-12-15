@@ -187,13 +187,11 @@ internal sealed class TranscriptJournal : IDisposable {
         }
     }
 
-    /// One buffer per item, so a note and the envelope it precedes reach the file in one append. Redaction
-    /// runs here, on the writer, so the write path never waits on it and nothing unredacted reaches disk.
+    /// One buffer per item, so a note and the envelope it precedes reach the file in one append.
     Task WriteItemAsync(JournalItem item, CancellationToken ct) {
-        var envelope = AcpEnvelopeRedaction.Redact(item.Envelope);
         byte[] bytes = item.GapBefore > 0
-            ? [.. Encode(GapNote(item.GapBefore)), .. Encode(envelope)]
-            : Encode(envelope);
+            ? [.. Encode(GapNote(item.GapBefore)), .. Encode(item.Envelope)]
+            : Encode(item.Envelope);
         return WriteBytesAsync(bytes, ct);
     }
 
