@@ -173,9 +173,10 @@ sealed class MuseHookCommand(
         await WriteContext(memoryTask, sessionId, cwd, activeProfile, audience, stdout, budget);
     }
 
-    /// <summary>The same session carries on after a compaction, so it gets its context back and no second start.</summary>
+    /// <summary>The same session carries on after a compaction, so it gets its context back and no second start. A
+    /// repository now out of scope withholds the context only: a watcher may already be capturing the session.</summary>
     async Task SendContextAgain(string sessionId, string? cwd, Profile? activeProfile, TextWriter stdout, string source, HookBudget budget) {
-        if (DisabledSessions.IsDisabled(sessionId, config) || await IsRepoExcludedAsync(sessionId, cwd, activeProfile, budget)) return;
+        if (DisabledSessions.IsDisabled(sessionId, config) || await IsRepoOutOfScopeAsync(cwd, activeProfile, budget)) return;
 
         var audience   = SessionStartAudience.From(HostedAgentFor(sessionId));
         var scopeRoot  = cwd is null ? null : GitRepository.FindRoot(cwd) ?? cwd;
@@ -235,14 +236,15 @@ sealed class MuseHookCommand(
     /// <summary>An out-of-scope repository disables the session, so its later hooks stop at the
     /// disabled check.</summary>
     async Task<bool> IsRepoExcludedAsync(string sessionId, string? cwd, Profile? activeProfile, HookBudget budget) {
-        var body = new JsonObject { ["cwd"] = cwd }.ToJsonString();
-        if (!await RepoExclusion.IsOutOfScopeAsync(router, config, body,
-                activeProfile?.AllowedRepos, activeProfile?.ExcludedRepos, clock.Time, budget.Remaining))
-            return false;
+        if (!await IsRepoOutOfScopeAsync(cwd, activeProfile, budget)) return false;
 
         DisabledSessions.Exclude(sessionId, config);
         return true;
     }
+
+    Task<bool> IsRepoOutOfScopeAsync(string? cwd, Profile? activeProfile, HookBudget budget) =>
+        RepoExclusion.IsOutOfScopeAsync(router, config, new JsonObject { ["cwd"] = cwd }.ToJsonString(),
+            activeProfile?.AllowedRepos, activeProfile?.ExcludedRepos, clock.Time, budget.Remaining);
 
     /// <summary>Muse documents 15 s for SessionEnd but <c>muse exec</c> kills the hook inside a second, so
     /// a session with a log never has its end posted from here: the hook writes the request it would have
