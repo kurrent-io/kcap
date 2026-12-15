@@ -158,9 +158,12 @@ public partial class PageViewer : UserControl {
                 Console.Error.WriteLine($"kcap: page navigation check failed: {ex.Message}");
             }
         };
-        webView.NavigationCompleted += (_, _) => {
+        webView.NavigationCompleted += (_, e) => {
             try {
-                if (ReferenceEquals(webView, _webView) && _webViewSafe && !_rendered) ShowRendered(true);
+                if (!ReferenceEquals(webView, _webView) || !_webViewSafe || _rendered) return;
+                // A failed first load would uncover a blank or error view in place of the page.
+                if (e.IsSuccess) ShowRendered(true);
+                else _vm?.WebViewUnusable();
             } catch (Exception ex) {
                 Console.Error.WriteLine($"kcap: page load failed: {ex.Message}");
             }
