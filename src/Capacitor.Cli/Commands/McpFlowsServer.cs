@@ -515,7 +515,8 @@ partial class McpFlowsServer(
                     if (answer.StatusCode == HttpStatusCode.Unauthorized)
                         return McpResponses.ToolResult(id, await AuthRejectionNotice.ForPersistentUnauthorizedAsync(store, profiles.Name, apiRoot, time), isError: true);
 
-                    var (text, isError) = StartAgentTool.Render((int)answer.StatusCode, await answer.Content.ReadAsStringAsync(), start.WorkItem);
+                    var (text, isError) = StartAgentTool.Render(
+                        (int)answer.StatusCode, await answer.Content.ReadAsStringAsync(), start.WorkItem, start.RemoteDaemon);
 
                     return McpResponses.ToolResult(id, text, isError);
                 }

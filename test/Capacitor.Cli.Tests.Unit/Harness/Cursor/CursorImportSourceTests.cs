@@ -1396,6 +1396,64 @@ public class CursorImportSourceTests {
         return ("11111111111111111111111111111111", "22222222222222222222222222222222", classified, src);
     }
 
+    /// <summary>A prompt-matched child delivered under its parent plans as already loaded on the next run, though its
+    /// own stream never exists, and is not one the private pass writes to unless it has a stream of its own and is not
+    /// excluded; with its parent left out of the run it gets
+    /// its standalone status back, unless it was excluded. A child the server already held in full is sent nothing,
+    /// and is marked all the same.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task a_prompt_matched_child_delivered_under_its_parent_plans_as_already_loaded(bool serverHeldItAlready) {
+        using var fx = new ProjectsDirFixture();
+        var (parentId, childId, _, src) = await SetupParentChildAsync(fx);
+        var childSent = serverHeldItAlready;
+        using var handler = new StubHandler(
+            getResponse: req => childSent && req.RequestUri!.Query.Contains("agentId")
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"last_line_number":1}""") }
+                : new HttpResponseMessage(HttpStatusCode.NotFound),
+            postCapture: (req, body) => {
+                if (req.RequestUri!.AbsolutePath == "/hooks/transcript" && JsonNode.Parse(body)!["agent_id"] is not null) childSent = true;
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            });
+        using var client  = new HttpClient(handler);
+
+        async Task<List<ImportCommand.SessionClassification>> ClassifyAsync() {
+            var ctx = new ClassifyContext(client, "http://localhost", 1, Home: Home) { TranscriptLedger = TranscriptImportLedger.Load(Config.Root) };
+            return [.. await src.ClassifyAsync(await src.DiscoverAsync(Filters(), CancellationToken.None), ctx, CancellationToken.None)];
+        }
+
+        var first     = await ClassifyAsync();
+        var recording = TranscriptImportLedger.ForRecording(Config.Root);
+        await src.ImportSessionAsync(
+            first.Single(c => c.SessionId == parentId), new ImportContext(client, "http://localhost", ForcePrivate: false) { TranscriptLedger = recording }, CancellationToken.None);
+        await recording.ConfirmAsync(client, TimeProvider.System, CancellationToken.None);
+        recording.Save();
+
+        await Assert.That(first.Single(c => c.SessionId == childId).Status).IsEqualTo(ImportCommand.ClassificationStatus.New);
+
+        var second = await ClassifyAsync();
+        var child  = second.Single(c => c.SessionId == childId);
+        await Assert.That(child.Status).IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
+
+        await Assert.That(ImportCommand.ExistingSessionIds([child])).IsEmpty();
+        var withParent = ImportCommand.RestoreOrphanedCursorStandaloneStatus([.. second]);
+        await Assert.That(withParent.Single(c => c.SessionId == childId).Status).IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
+
+        var orphan = ImportCommand.RestoreOrphanedCursorStandaloneStatus([child]).Single();
+        await Assert.That(orphan.Status).IsEqualTo(ImportCommand.ClassificationStatus.New);
+        await Assert.That(orphan.SourceMeta!.ContainsKey(CursorImportSource.StandaloneStatusKey)).IsFalse();
+
+        var excluded = ImportCommand.RestoreOrphanedCursorStandaloneStatus([child with { Status = ImportCommand.ClassificationStatus.Excluded }]).Single();
+        await Assert.That(excluded.Status).IsEqualTo(ImportCommand.ClassificationStatus.Excluded);
+
+        var heldOnItsOwn = child with {
+            SourceMeta = new Dictionary<string, object?>(child.SourceMeta!) { [CursorImportSource.StandaloneStatusKey] = ImportCommand.ClassificationStatus.Partial },
+        };
+        await Assert.That(ImportCommand.ExistingSessionIds([heldOnItsOwn])).IsEquivalentTo([childId]);
+        await Assert.That(ImportCommand.ExistingSessionIds([heldOnItsOwn with { Status = ImportCommand.ClassificationStatus.Excluded }])).IsEmpty();
+    }
+
     [Test]
     public async Task parent_import_nests_subagent_child_before_its_own_session_end() {
         // the PARENT's import ingests its subagent child under the parent's
@@ -2232,11 +2290,11 @@ public class CursorImportSourceTests {
         "{\"role\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}\n";
 
     async Task<(ImportCommand.SessionClassification Parent, IReadOnlyList<DiscoveredSession> Discovered, CursorImportSource Src)> ClassifySubagentsDirAsync(
-            ProjectsDirFixture fx, HttpClient probe
+            ProjectsDirFixture fx, HttpClient probe, string childTranscript = TwoLineTranscript
         ) {
         fx.AddSession("Users-me-proj", SubagentsParent, TwoLineTranscript);
-        fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildA, TwoLineTranscript);
-        fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildB, TwoLineTranscript);
+        fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildA, childTranscript);
+        fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildB, childTranscript);
 
         var src        = new CursorImportSource(Config.Root, fx.ProjectsDir, fx.WorkspaceStorageDir, router: new GitProviderRouter(), time: TimeProvider.System);
         var discovered = await src.DiscoverAsync(Filters(), CancellationToken.None);
@@ -2411,6 +2469,188 @@ public class CursorImportSourceTests {
         await Assert.That(posted.Where(p => p.Path == "/hooks/transcript")).IsEmpty();
         await Assert.That(posted.Count(p => p.Path == "/hooks/subagent-start")).IsEqualTo(2);
         await Assert.That(posted.Where(p => p.Path == "/hooks/subagent-start").Select(p => p.Body["agent_id"]!.GetValue<string>()).Distinct().Count()).IsEqualTo(2);
+    }
+
+    const string EndsInIgnoredLine = TwoLineTranscript + "{\"type\":\"turn_ended\"}\n";
+
+    static HttpResponseMessage StoredThroughLineOne(HttpRequestMessage _) =>
+        new(HttpStatusCode.OK) { Content = new StringContent("""{"last_line_number":1}""") };
+
+    /// <summary>A child whose last line the server keeps no event for still reads as unfinished by its watermark. Once
+    /// an import has sent that line, the next one sends nothing and the already-stored parent reports no child content.
+    /// The first import must resend the tail, or the second proves nothing.</summary>
+    [Test]
+    public async Task reimport_does_not_resend_a_subagents_dir_childs_tail_the_server_keeps_no_event_for() {
+        var (first, second) = await ImportSubagentsDirTwiceAsync(EndsInIgnoredLine, StoredThroughLineOne);
+
+        await Assert.That(first.ChildPosts).IsEqualTo(2);
+        await Assert.That(second.Status).IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
+        await Assert.That(second.Outcome.Outcome).IsNotEqualTo(ImportOutcome.Failed);
+        await Assert.That(second.ChildPosts).IsEqualTo(0);
+        await Assert.That(second.Outcome.SentChildContent).IsFalse();
+    }
+
+    /// <summary>A server that holds a child's stream without a line answers 204; the mark taken there still stops the
+    /// next import resending the child.</summary>
+    [Test]
+    public async Task reimport_does_not_resend_a_subagents_dir_child_the_server_holds_no_line_of() {
+        static HttpResponseMessage HoldsNoChildLine(HttpRequestMessage req) =>
+            req.RequestUri!.Query.Contains("agentId") ? new HttpResponseMessage(HttpStatusCode.NoContent) : StoredThroughLineOne(req);
+
+        var (first, second) = await ImportSubagentsDirTwiceAsync(EndsInIgnoredLine, HoldsNoChildLine);
+
+        await Assert.That(first.ChildPosts).IsEqualTo(2);
+        await Assert.That(second.ChildPosts).IsEqualTo(0);
+    }
+
+    /// <summary>A child whose tail was rewritten after its mark, at the same watermark, sends the lines past that
+    /// watermark again: the mark covers the lines it was taken over, not whatever the file holds now. Child B is left
+    /// alone, so its mark still holds.</summary>
+    [Test]
+    public async Task reimport_resends_a_subagents_dir_child_rewritten_since_its_mark() {
+        var (_, second) = await ImportSubagentsDirTwiceAsync(EndsInIgnoredLine, StoredThroughLineOne, beforeSecond: fx => {
+            fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildA, TwoLineTranscript + "{\"type\":\"turn_ended\",\"reason\":\"rewritten\"}\n");
+        });
+
+        await Assert.That(second.ChildLines).IsEqualTo(1);
+    }
+
+    /// <summary>A stored parent whose child gained lines since its mark plans as resumable, so a capped run picks it,
+    /// and only the child's new line is sent.</summary>
+    [Test]
+    public async Task a_stored_parent_whose_child_gained_lines_plans_as_resumable() {
+        var (_, second) = await ImportSubagentsDirTwiceAsync(EndsInIgnoredLine, StoredThroughLineOne, beforeSecond: fx => {
+            fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildA, EndsInIgnoredLine + TwoLineTranscript.Split('\n')[0] + "\n");
+        });
+
+        await Assert.That(second.Status).IsEqualTo(ImportCommand.ClassificationStatus.Partial);
+        await Assert.That(second.ChildLines).IsEqualTo(1);
+    }
+
+    /// <summary>A stored parent whose prompt-matched child still has to be sent plans as resumable, so a capped run
+    /// picks it; the same child excluded from the run, or another vendor's session under the parent's id, leaves the
+    /// parent already loaded, so it takes no slot it would send nothing for.</summary>
+    [Test]
+    public async Task a_pending_prompt_matched_child_makes_its_stored_parent_resumable_unless_excluded() {
+        using var fx = new ProjectsDirFixture();
+        var (parentId, childId, _, src) = await SetupParentChildAsync(fx);
+        using var handler = new StubHandler(getResponse: req => req.RequestUri!.AbsolutePath.Contains(childId)
+            ? new HttpResponseMessage(HttpStatusCode.NotFound)
+            : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"last_line_number":99}""") });
+        using var client  = new HttpClient(handler);
+        var ctx = new ClassifyContext(client, "http://localhost", 1, Home: Home) { TranscriptLedger = TranscriptImportLedger.Load(Config.Root) };
+
+        List<ImportCommand.SessionClassification> classified = [.. await src.ClassifyAsync(await src.DiscoverAsync(Filters(), CancellationToken.None), ctx, CancellationToken.None)];
+
+        await Assert.That(classified.Single(c => c.SessionId == parentId).Status).IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
+        await Assert.That(ImportCommand.ResumeCursorParentsWithPendingChildren(classified).Single(c => c.SessionId == parentId).Status)
+            .IsEqualTo(ImportCommand.ClassificationStatus.Partial);
+
+        List<ImportCommand.SessionClassification> otherVendorParent = [
+            .. classified.Select(c => c.SessionId == parentId ? c with { Vendor = HarnessId.Copilot } : c)
+        ];
+        await Assert.That(ImportCommand.ResumeCursorParentsWithPendingChildren(otherVendorParent).Single(c => c.SessionId == parentId).Status)
+            .IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
+
+        List<ImportCommand.SessionClassification> childExcluded = [
+            .. classified.Select(c => c.SessionId == childId ? c with { Status = ImportCommand.ClassificationStatus.Excluded } : c)
+        ];
+        await Assert.That(ImportCommand.ResumeCursorParentsWithPendingChildren(childExcluded).Single(c => c.SessionId == parentId).Status)
+            .IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
+    }
+
+    /// <summary>A child rewritten after classification read its mark, before the import step resumes it, fails the
+    /// import rather than skipping the rewritten lines, so the next run classifies it again.</summary>
+    [Test]
+    public async Task a_subagents_dir_child_rewritten_after_classifying_fails_rather_than_skips() {
+        var (_, second) = await ImportSubagentsDirTwiceAsync(EndsInIgnoredLine, StoredThroughLineOne, betweenSecondClassifyAndImport: fx => {
+            fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildA, TwoLineTranscript + "{\"type\":\"turn_ended\",\"reason\":\"rewritten\"}\n");
+        });
+
+        await Assert.That(second.Outcome.Outcome).IsEqualTo(ImportOutcome.Failed);
+        await Assert.That(second.ChildLines).IsEqualTo(0);
+    }
+
+    /// <summary>A session whose every line produces no event is held by the server with no line, which answers 204. Once
+    /// an import has sent it, the next classifies it as already loaded and sends nothing.</summary>
+    [Test]
+    public async Task a_session_the_server_holds_no_line_of_is_already_loaded_once_sent() {
+        using var fx = new ProjectsDirFixture();
+        fx.AddSession("Users-me-proj", SubagentsParent, "{\"type\":\"turn_ended\",\"status\":\"error\"}\n");
+        var src = new CursorImportSource(Config.Root, fx.ProjectsDir, fx.WorkspaceStorageDir, router: new GitProviderRouter(), time: TimeProvider.System);
+
+        async Task<(ImportCommand.ClassificationStatus Status, int Posts)> ImportAsync() {
+            var posts = 0;
+            using var handler = new StubHandler(
+                getResponse: _ => new HttpResponseMessage(HttpStatusCode.NoContent),
+                postCapture: (req, _) => {
+                    if (req.RequestUri!.AbsolutePath == "/hooks/transcript") Interlocked.Increment(ref posts);
+                    return new HttpResponseMessage(HttpStatusCode.OK);
+                });
+            using var client = new HttpClient(handler);
+
+            var discovered  = await src.DiscoverAsync(Filters(), CancellationToken.None);
+            var classifyCtx = new ClassifyContext(client, "http://localhost", 1, Home: Home) { TranscriptLedger = TranscriptImportLedger.Load(Config.Root) };
+            var session     = (await src.ClassifyAsync(discovered, classifyCtx, CancellationToken.None)).Single();
+
+            var recording = TranscriptImportLedger.ForRecording(Config.Root);
+            await src.ImportSessionAsync(session, new ImportContext(client, "http://localhost", ForcePrivate: false) { TranscriptLedger = recording }, CancellationToken.None);
+            await recording.ConfirmAsync(client, TimeProvider.System, CancellationToken.None);
+            recording.Save();
+            return (session.Status, posts);
+        }
+
+        var first = await ImportAsync();
+        await Assert.That(first.Posts).IsEqualTo(1);
+
+        var second = await ImportAsync();
+        await Assert.That(second.Status).IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
+        await Assert.That(second.Posts).IsEqualTo(0);
+    }
+
+    /// <summary>Two imports wired as <c>kcap import</c> wires them: classification reads the saved ledger, and the import
+    /// step records into one that holds no marks.</summary>
+    async Task<((ImportSessionResult Outcome, int ChildPosts, int ChildLines, ImportCommand.ClassificationStatus Status) First,
+                (ImportSessionResult Outcome, int ChildPosts, int ChildLines, ImportCommand.ClassificationStatus Status) Second)>
+        ImportSubagentsDirTwiceAsync(
+            string childTranscript, Func<HttpRequestMessage, HttpResponseMessage> probe, Action<ProjectsDirFixture>? beforeSecond = null,
+            Action<ProjectsDirFixture>? betweenSecondClassifyAndImport = null) {
+        using var fx = new ProjectsDirFixture();
+        fx.AddSession("Users-me-proj", SubagentsParent, TwoLineTranscript);
+        fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildA, childTranscript);
+        fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildB, childTranscript);
+        var src = new CursorImportSource(Config.Root, fx.ProjectsDir, fx.WorkspaceStorageDir, router: new GitProviderRouter(), time: TimeProvider.System);
+
+        async Task<(ImportSessionResult, int, int, ImportCommand.ClassificationStatus)> ImportAsync(Action<ProjectsDirFixture>? beforeImport = null) {
+            var posts = 0;
+            var lines = 0;
+            using var handler = new StubHandler(
+                getResponse: probe,
+                postCapture: (req, body) => {
+                    if (req.RequestUri!.AbsolutePath == "/hooks/transcript" && JsonNode.Parse(body)! is { } batch && batch["agent_id"] is not null) {
+                        Interlocked.Increment(ref posts);
+                        Interlocked.Add(ref lines, batch["lines"]!.AsArray().Count);
+                    }
+                    return new HttpResponseMessage(HttpStatusCode.OK);
+                });
+            using var client = new HttpClient(handler);
+
+            var discovered  = await src.DiscoverAsync(Filters(), CancellationToken.None);
+            var classifyCtx = new ClassifyContext(client, "http://localhost", 1, Home: Home) { TranscriptLedger = TranscriptImportLedger.Load(Config.Root) };
+            var parent      = ImportCommand.ReconcileOrphanedCursorSubagentChildren([.. await src.ClassifyAsync(discovered, classifyCtx, CancellationToken.None)]).Single();
+
+            beforeImport?.Invoke(fx);
+            var recording = TranscriptImportLedger.ForRecording(Config.Root);
+            var outcome   = await src.ImportSessionAsync(
+                parent, new ImportContext(client, "http://localhost", ForcePrivate: false) { TranscriptLedger = recording }, CancellationToken.None);
+            await recording.ConfirmAsync(client, TimeProvider.System, CancellationToken.None);
+            recording.Save();
+            return (outcome, posts, lines, parent.Status);
+        }
+
+        var first = await ImportAsync();
+        beforeSecond?.Invoke(fx);
+        return (first, await ImportAsync(betweenSecondClassifyAndImport));
     }
 
     static DiscoveryFilters Filters(string? filterCwd = null, string? filterSession = null, DateOnly? since = null, int minLines = 0) =>

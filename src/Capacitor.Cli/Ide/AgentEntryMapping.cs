@@ -13,10 +13,15 @@ internal static class AgentEntryMapping {
     /// <param name="interrupts">Each agent's pending interrupts, by its normalized id.</param>
     public static AgentEntry From(
             AgentRow row, string? localMachineId, string? localDaemonName, IReadOnlySet<string> viewerIds,
-            IReadOnlyDictionary<string, SessionWakeUps> wakeUps, IReadOnlyDictionary<string, List<PendingPermissionRequest>> interrupts) {
+            IReadOnlyDictionary<string, SessionWakeUps> wakeUps, IReadOnlyDictionary<string, List<PendingPermissionRequest>> interrupts,
+            AgentMessagesSnapshot messages) {
         var local = SessionRowMapping.IsLocal(row);
         var id = SessionRowMapping.AgentId(row);
         var waiting = interrupts.GetValueOrDefault(id);
+        var queued = messages.Queue.GetValueOrDefault(id);
+        var ownerIsViewer = local ? true : SessionRowMapping.OwnerIsViewer(row, viewerIds);
+        var rights = local ? Owner : Rights(row.ViewerRights);
+        var held = messages.Held.GetValueOrDefault(id) is { } list && list.ReadUnder == new AgentAccess(ownerIsViewer, rights) ? list.Messages : null;
 
         return new(
             Id: id,
@@ -49,19 +54,28 @@ internal static class AgentEntryMapping {
             TerminalInput: local ? AgentAttention.AcceptsTypedInput(row.Kind) : row.TerminalInput,
             OwnerUserId: row.OwnerUserId,
             OwnerName: row.OwnerName,
-            OwnerIsViewer: local ? true : SessionRowMapping.OwnerIsViewer(row, viewerIds),
+            OwnerIsViewer: ownerIsViewer,
             DaemonName: local ? localDaemonName : row.DaemonName,
             MachineId: local ? localMachineId : row.Recording?.MachineId,
             AccountId: row.AccountId ?? row.Recording?.AccountId,
             AccountLabel: row.AccountLabel,
-            ViewerRights: local ? Owner : Rights(row.ViewerRights),
+            ViewerRights: rights,
             WakeUps: row.SessionId is { } session && wakeUps.TryGetValue(session, out var pending)
                 ? [.. pending.Items.Select(item => new AgentWakeUp(item.WakeUpId.ToString(), item.FireAt, item.Prompt, item.Claimed))]
                 : null,
             Interrupts: waiting is null
                 ? null
                 : [.. waiting.OrderBy(request => request.RequestedAt).ThenBy(request => request.RequestId, StringComparer.Ordinal)
-                    .Select(AgentInterruptMapping.From)]);
+                    .Select(AgentInterruptMapping.From)],
+            Queue: queued is null
+                ? null
+                : [.. queued.Select(item => new AgentQueuedMessage(
+                    item.DispatchId == Guid.Empty ? null : item.DispatchId, item.SenderUserId, item.Text, item.DispatchedAt, item.DeliveryState, item.DeliveryReason))],
+            Held: held is null
+                ? null
+                : [.. held.Select(message => new AgentHeldMessage(
+                    message.DispatchId, message.SenderUserId, message.SenderName, message.Text, message.State, message.Outcome,
+                    message.HeldAt, message.Attachments.Length))]);
     }
 
     static AgentViewerRights? Rights(AgentViewerRightsDto? rights) => rights is null

@@ -161,4 +161,42 @@ public class StartAgentRenderTests {
         await Assert.That(text).IsEqualTo("Error (session_not_found): No such session.");
         await Assert.That(text).DoesNotContain("cannot start agents");
     }
+
+    [Test]
+    public async Task A_remote_start_on_the_named_daemon_reads_like_any_other() {
+        var (text, isError) = StartAgentTool.Render(200, Requested, "wi:item", remoteDaemon: "mac-studio");
+
+        await Assert.That(isError).IsFalse();
+        await Assert.That(text).StartsWith("status: requested\n");
+    }
+
+    /// <summary>A server that ignores <c>remote_daemon</c> runs a hosted caller's start on its hosting
+    /// daemon. The agent did start, so this is no error, but the user must hear where.</summary>
+    [Test]
+    public async Task A_remote_start_that_landed_elsewhere_says_where() {
+        var (text, isError) = StartAgentTool.Render(200, Requested, "wi:item", remoteDaemon: "laptop");
+
+        await Assert.That(isError).IsFalse();
+        await Assert.That(text).StartsWith("Warning: the server started this agent on mac-studio, not on laptop");
+        await Assert.That(text).Contains("agent_id: a1b2c3d4\n");
+    }
+
+    [Test]
+    public async Task A_remote_start_refused_as_not_on_this_machine_says_the_server_needs_an_update() {
+        var (text, isError) = StartAgentTool.Render(
+            404, """{"error":"no_daemon_on_this_machine","message":"No daemon here."}""", "none", remoteDaemon: "laptop");
+
+        await Assert.That(isError).IsTrue();
+        await Assert.That(text).IsEqualTo(StartAgentTool.RemoteNotSupported);
+    }
+
+    [Test]
+    public async Task A_repository_the_daemon_does_not_have_lists_the_ones_it_does() {
+        var (text, isError) = StartAgentTool.Render(
+            409, """{"error":"repo_not_on_daemon","message":"laptop has no repository at /x.","daemon":"laptop","repo_paths":["/src/kcap","/src/web"]}""",
+            "none", remoteDaemon: "laptop");
+
+        await Assert.That(isError).IsTrue();
+        await Assert.That(text).IsEqualTo("Error (repo_not_on_daemon): laptop has no repository at /x.\nrepo_paths: /src/kcap, /src/web");
+    }
 }

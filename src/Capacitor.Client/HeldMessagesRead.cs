@@ -1,6 +1,6 @@
 using Capacitor.Remote.Models;
 
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 /// Messages is null when the read failed and the last list still stands.
 public sealed record HeldMessagesRead(IReadOnlyList<ListedHeldMessageDto>? Messages) {

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
@@ -333,12 +334,17 @@ internal sealed class CursorImportSource : IImportSource {
             if (root != link.ParentSessionId) subagentLinks[childId] = new CursorSubagentCorrelator.SubagentLink(root, link.SubagentType);
         }
         var childrenByParent = new Dictionary<string, List<CursorSubagentChild>>(StringComparer.Ordinal);
+        var childLedger      = ctx.Reimport ? null : ctx.TranscriptLedger;
         foreach (var (childId, lnk) in subagentLinks) {
             if (!childrenByParent.TryGetValue(lnk.ParentSessionId, out var kids)) {
                 kids = [];
                 childrenByParent[lnk.ParentSessionId] = kids;
             }
-            kids.Add(new CursorSubagentChild(childId, pathBySession.GetValueOrDefault(childId, ""), lnk.SubagentType, directoryChildren.Contains(childId)));
+            var childPath = pathBySession.GetValueOrDefault(childId, "");
+            var mark      = childLedger is null || childPath.Length == 0
+                ? null
+                : await childLedger.SubagentFileMarkAsync(ctx.BaseUrl, lnk.ParentSessionId, childId, childPath, ct);
+            kids.Add(new CursorSubagentChild(childId, childPath, lnk.SubagentType, directoryChildren.Contains(childId), mark));
         }
 
         foreach (var s in sessions) {
@@ -396,7 +402,7 @@ internal sealed class CursorImportSource : IImportSource {
 
             int? serverLastLine;
             try {
-                serverLastLine = await Client(ctx.HttpClient, ctx.BaseUrl).FetchServerLastLineAsync(s.SessionId, ct);
+                serverLastLine = await Client(ctx.HttpClient, ctx.BaseUrl).FetchServerWatermarkAsync(s.SessionId, ct);
             } catch (SessionDeletedException) {
                 results.Add(RoutedImportClassifier.Classification(s, meta, Vendor, ImportCommand.ClassificationStatus.Deleted, totalLines: nonBlankCount));
                 continue;
@@ -434,6 +440,33 @@ internal sealed class CursorImportSource : IImportSource {
                     : ImportCommand.ClassificationStatus.Partial;
             }
 
+            // A capped run only picks a parent with something left to send, so a child in its subagents/ directory with
+            // lines past its mark makes the parent resumable; the parent's own lines still start past its end. A
+            // prompt-matched child is left out: this run may exclude it, and then the parent would hold a slot it
+            // sends nothing for.
+            if (status is ImportCommand.ClassificationStatus.AlreadyLoaded
+             && childLedger is not null
+             && childrenByParent.TryGetValue(s.SessionId, out var ownChildren)
+             && await AnyChildPastItsMarkAsync(ownChildren, ct))
+                status = ImportCommand.ClassificationStatus.Partial;
+
+            // A prompt-matched child is delivered under its parent, so once a mark says that delivery covers the file,
+            // its own stream (or its absence) says nothing about what is left. Reconciliation puts the standalone
+            // status back if the parent is not imported in this run.
+            var sourceMeta = StampSubagentMeta(s.SourceMeta, s.SessionId, quarantineIdentity, subagentLinks, childrenByParent, resumeMark);
+            if (status is not ImportCommand.ClassificationStatus.AlreadyLoaded
+             && subagentLinks.TryGetValue(s.SessionId, out var asChild)
+             && childrenByParent.TryGetValue(asChild.ParentSessionId, out var siblings)
+             && siblings.Find(k => k.SessionId == s.SessionId)?.Mark is { } nested
+             && nested.Lines > lastNonBlankIndex.Value) {
+                var d = new Dictionary<string, object?>(sourceMeta) {
+                    [StandaloneStatusKey]         = status,
+                    [StandaloneResumeFromLineKey] = resumeFromLn,
+                };
+                sourceMeta = d;
+                status     = ImportCommand.ClassificationStatus.AlreadyLoaded;
+            }
+
             results.Add(new ImportCommand.SessionClassification {
                 SessionId       = s.SessionId,
                 // FilePath stays empty: ImportCommand routes sessions with an
@@ -451,7 +484,7 @@ internal sealed class CursorImportSource : IImportSource {
                 Vendor          = Vendor,
                 ResumeFromLine  = resumeFromLn,
                 TotalLines      = nonBlankCount,
-                SourceMeta      = StampSubagentMeta(s.SourceMeta, s.SessionId, quarantineIdentity, subagentLinks, childrenByParent, resumeMark),
+                SourceMeta      = sourceMeta,
             });
         }
 
@@ -680,11 +713,16 @@ internal sealed class CursorImportSource : IImportSource {
         return new ImportSessionResult(outcome, SentChildContent: sentChildContent);
     }
 
+    internal const string StandaloneStatusKey         = "StandaloneStatus";
+    internal const string StandaloneResumeFromLineKey = "StandaloneResumeFromLine";
+
     /// <summary>A Cursor subagent child correlated to a parent: its own session id (used as the
     /// AgentSubsession agent id), its transcript path, and the parent's declared subagent_type.
     /// <paramref name="UnderParent"/> marks a transcript in the parent's <c>subagents/</c> directory: it is never
-    /// discovered as a session of its own, so it travels with its parent rather than being pruned from the plan.</summary>
-    internal sealed record CursorSubagentChild(string SessionId, string TranscriptPath, string? SubagentType, bool UnderParent = false);
+    /// discovered as a session of its own, so it travels with its parent rather than being pruned from the plan.
+    /// <paramref name="Mark"/> is the ledger's mark for its stream while the file still holds the lines it covers.</summary>
+    internal sealed record CursorSubagentChild(
+        string SessionId, string TranscriptPath, string? SubagentType, bool UnderParent = false, TranscriptImportMark? Mark = null);
 
     /// <summary>
     /// Stamps subagent correlation onto a session's SourceMeta (SourceMeta is read-only, so every
@@ -836,17 +874,26 @@ internal sealed class CursorImportSource : IImportSource {
         // first attempt. Cancellation is never treated as a transient failure — it propagates
         // immediately.
         var startLine = 0;
+        TranscriptImportMark? resumeMark = null;
         try {
             if (await FetchServerLastLineWithCappedRetryAsync(
-                    probeCt => Client(ctx.HttpClient, ctx.BaseUrl).FetchServerLastLineAsync(parentSessionId, probeCt, string.IsNullOrEmpty(agentId) ? null : agentId), ct
-                ) is { } last)
-                startLine = last + 1;
+                    probeCt => Client(ctx.HttpClient, ctx.BaseUrl).FetchServerWatermarkAsync(parentSessionId, probeCt, agentId), ct
+                ) is { } watermark) {
+                // The watermark counts only lines that produced an event, so a tail the server ignores reads as unsent
+                // until a mark taken at this same watermark says an earlier import sent it.
+                resumeMark = child.Mark is { } mark && mark.Watermark == watermark && mark.Lines > watermark ? mark : null;
+                startLine  = resumeMark?.Lines ?? watermark + 1;
+            }
         } catch (OperationCanceledException) {
             throw;
         } catch {
-            startLine = 0;
+            startLine  = 0;
+            resumeMark = null;
         }
 
+        var completeLines = new StrongBox<int>();
+        // The mark was checked against the file while classifying; a prefix changed since aborts rather than skips it.
+        using var fingerprint = new TranscriptImportFingerprint(resumeMark?.Lines ?? 0, resumeMark?.PrefixSha256);
         int childSent;
         try {
             // failOnError: fail-closed like the parent lifecycle — a rejected/failed child
@@ -867,7 +914,9 @@ internal sealed class CursorImportSource : IImportSource {
                 vendor:        Vendor,
                 progress:      ctx.Progress,
                 failOnError:   true,
-                abortDelivery: () => _markers.IsQuarantined(quarantineIdentity));
+                abortDelivery: () => _markers.IsQuarantined(quarantineIdentity),
+                completeLines: completeLines,
+                fingerprint:   fingerprint);
         } catch (SessionImporter.TranscriptDeliveryAbortedException) {
             // a quarantine trip during THIS child's own
             // transcript delivery must propagate to the caller's close-and-fail path, not collapse
@@ -883,6 +932,10 @@ internal sealed class CursorImportSource : IImportSource {
 
         var stopOk = await Client(ctx.HttpClient, ctx.BaseUrl).PostSyntheticHookAsync("subagent-stop",
             SubagentHookPayloads.Stop(parentSessionId, agentId, subagentType, child.TranscriptPath, strict: true), ct);
+
+        // A child with no mark is marked even when the server already held every line, so the next run can tell.
+        if (stopOk && (childSent > 0 || resumeMark is null) && completeLines.Value > 0 && ctx.TranscriptLedger is { } ledger)
+            await ledger.RecordAsync(ctx.HttpClient, ctx.BaseUrl, parentSessionId, completeLines.Value, ct, fingerprint.Sha256, agentId, finished: true);
 
         // Whether the probe succeeded (known watermark) or failed (fail-open full resend), any
         // lines actually POSTED count as SentContent: a probe failure is indeterminate, never a
@@ -957,6 +1010,23 @@ internal sealed class CursorImportSource : IImportSource {
     /// lines get accepted and counted) and the non-blank line count for
     /// <c>--min-lines</c> filtering.
     /// </summary>
+    static async Task<bool> AnyChildPastItsMarkAsync(List<CursorSubagentChild> children, CancellationToken ct) {
+        foreach (var child in children) {
+            if (!child.UnderParent || child.TranscriptPath.Length == 0) continue;
+
+            int? lastLine;
+            try {
+                (lastLine, _) = await ReadTranscriptStatsAsync(child.TranscriptPath, ct);
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                continue;
+            }
+
+            if (lastLine is { } last && (child.Mark is not { } mark || mark.Lines <= last)) return true;
+        }
+
+        return false;
+    }
+
     static async Task<(int? LastNonBlankIndex, int NonBlankCount)> ReadTranscriptStatsAsync(
         string transcriptPath, CancellationToken ct
     ) {

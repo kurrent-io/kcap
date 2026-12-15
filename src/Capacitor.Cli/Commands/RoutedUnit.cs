@@ -1,3 +1,5 @@
+using Capacitor.Cli.Core.Harness;
+
 namespace Capacitor.Cli.Commands;
 
 /// <summary>One routed server session: a parent plus the correlated children its own call imports
@@ -12,19 +14,23 @@ internal sealed record RoutedUnit(
 
 internal static class RoutedUnits {
     public static List<RoutedUnit> Build(IReadOnlyList<ImportCommand.SessionClassification> routed) {
-        var ids      = routed.Select(c => c.SessionId).ToHashSet(StringComparer.Ordinal);
+        var ids      = PlanKeys(routed);
         var children = routed
-            .Where(c => ParentOf(c) is { } p && ids.Contains(p))
-            .ToLookup(c => ParentOf(c)!, StringComparer.Ordinal);
+            .Where(c => IsCorrelatedChild(c, ids))
+            .ToLookup(c => (c.Vendor, ParentOf(c)!));
 
         return routed
-            .Where(c => ParentOf(c) is not { } p || !ids.Contains(p))
-            .Select(parent => new RoutedUnit(parent, [.. children[parent.SessionId]]))
+            .Where(c => !IsCorrelatedChild(c, ids))
+            .Select(parent => new RoutedUnit(parent, [.. children[(parent.Vendor, parent.SessionId)]]))
             .ToList();
     }
 
-    public static bool IsCorrelatedChild(ImportCommand.SessionClassification c, ISet<string> planIds) =>
-        ParentOf(c) is { } p && planIds.Contains(p);
+    /// <summary>A parent is named by vendor and session id: two vendors can hold sessions under the same id.</summary>
+    public static HashSet<(HarnessId Vendor, string SessionId)> PlanKeys(IEnumerable<ImportCommand.SessionClassification> routed) =>
+        routed.Select(c => (c.Vendor, c.SessionId)).ToHashSet();
+
+    public static bool IsCorrelatedChild(ImportCommand.SessionClassification c, ISet<(HarnessId Vendor, string SessionId)> planKeys) =>
+        ParentOf(c) is { } p && planKeys.Contains((c.Vendor, p));
 
     static string? ParentOf(ImportCommand.SessionClassification c) =>
         c.SourceMeta is { } meta

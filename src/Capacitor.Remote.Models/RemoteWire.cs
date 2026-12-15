@@ -7,6 +7,8 @@ public static class HubMethods {
     public const string RequestLaunchAgentV2   = "RequestLaunchAgentV2";
     public const string RequestStopAgent       = "RequestStopAgent";
     public const string SendUserInput          = "SendUserInput";
+    /// Sends as SendUserInput does and answers a SendUserInputReceiptDto; kcap-server 1.4.3 and later.
+    public const string SendUserInputWithReceipt = "SendUserInputWithReceipt";
     public const string DiscardQueuedInput     = "DiscardQueuedInput";
     public const string SendSpecialKey         = "SendSpecialKey";
     public const string SendTerminalInput      = "SendTerminalInput";

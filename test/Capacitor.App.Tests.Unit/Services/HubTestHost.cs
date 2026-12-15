@@ -22,6 +22,8 @@ public sealed class HubTestHost : IAsyncDisposable {
     public static Func<JsonElement, string> LaunchHandler { get; set; } = _ => "agent-1";
     /// Null throws a HubException from the handler, which is not a missing method.
     public static Func<string[]>? LaunchFeaturesHandler { get; set; }
+    /// What the receipted send answers, serialized with the hub's own JSON policy.
+    public static Func<object?> ReceiptHandler { get; set; } = () => null;
     static int _launchCalls;
     public static int LaunchCalls => _launchCalls;
 
@@ -73,6 +75,7 @@ public sealed class HubTestHost : IAsyncDisposable {
         DaemonsHandler = () => [];
         LaunchHandler = _ => "agent-1";
         LaunchFeaturesHandler = null;
+        ReceiptHandler = () => null;
         _launchCalls = 0;
         ChatSubscribeHandler = _ => true;
         AccessWatchHandler = sid => ChatSubscribeHandler(sid);
@@ -298,6 +301,10 @@ public sealed class HubTestHost : IAsyncDisposable {
             UserInputs.Add((agentId, text));
             UserInputAttachments.Add(attachmentIds);
             return Task.CompletedTask;
+        }
+        public object? SendUserInputWithReceipt(string agentId, string text, string[]? attachmentIds) {
+            UserInputs.Add((agentId, text));
+            return ReceiptHandler();
         }
         public Task DiscardQueuedInput(DiscardQueuedInputRequest request) { Discards.Add(request); return Task.CompletedTask; }
         public Task SendSpecialKey(string agentId, string key) { SpecialKeys.Add((agentId, key)); return Task.CompletedTask; }

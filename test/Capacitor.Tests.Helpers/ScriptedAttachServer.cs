@@ -1,18 +1,18 @@
 using System.Net.Sockets;
 using Capacitor.Cli.Core.LocalIpc;
 
-namespace Capacitor.Cli.Core.Tests.Unit.LocalIpc;
+namespace Capacitor.Tests.Helpers;
 
 /// One accepted connection, scripted: records every inbound frame, sends the
 /// queued replies when told to. Socket path must come from
 /// tmp.GetResolvedPath(...) — sockaddr_un budget.
-sealed class ScriptedAttachServer : IAsyncDisposable {
+public sealed class ScriptedAttachServer : IAsyncDisposable {
     readonly Socket _listener;
     Socket? _conn;
     NetworkStream? _stream;
     Task _pump = Task.CompletedTask;
-    public readonly List<LocalFrame> Received = [];
-    public readonly TaskCompletionSource<LocalFrame> FirstFrame = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public List<LocalFrame> Received { get; } = [];
+    public TaskCompletionSource<LocalFrame> FirstFrame { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public string Path { get; }
 
     public ScriptedAttachServer(string socketPath) {

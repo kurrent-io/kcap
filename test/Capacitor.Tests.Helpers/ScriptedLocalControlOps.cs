@@ -133,6 +133,16 @@ public sealed class ScriptedLocalControlOps : ILocalControlOps {
         return Take(_sendTexts, "SendText").Task.WaitAsync(ct);
     }
 
+    /// <summary>What a compaction answers, per agent.</summary>
+    public Func<string, SendTextResult> CompactResult { get; set; } = _ => new SendTextResult(true, null, null, SendTextOutcomes.Delivered);
+    readonly System.Collections.Concurrent.ConcurrentQueue<string> _compacted = new();
+    public IReadOnlyList<string> Compacted => [.. _compacted];
+
+    public Task<SendTextResult> CompactAsync(string agentId, CancellationToken ct) {
+        _compacted.Enqueue(agentId);
+        return Task.FromResult(CompactResult(agentId));
+    }
+
     public Task<SendTextResult> SendTextWithAttachmentsAsync(string agentId, string text, IReadOnlyList<string> attachmentIds, CancellationToken ct) {
         Record(_sendTextWithAttachmentsPayloads, (agentId, text, attachmentIds), ref _sendTextWithAttachmentsCalls);
         if (ct.IsCancellationRequested) return Task.FromCanceled<SendTextResult>(ct);

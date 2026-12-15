@@ -188,6 +188,15 @@ public sealed class FakeServerLane : IServerLane {
 
     public Task<HubCallOutcome> DiscardQueuedInputAsync(string agentId, Guid dispatchId, CancellationToken ct) => DiscardHandler(dispatchId);
 
+    /// <summary>What a receipted send answers once the hub took it; null as from a server without the receipted method.</summary>
+    public Func<string, SendUserInputReceiptDto?> Receipt { get; set; } = _ => null;
+
+    public async Task<(HubCallOutcome Outcome, SendUserInputReceiptDto? Receipt)> SendUserInputWithReceiptAsync(
+            string agentId, string text, CancellationToken ct) {
+        var outcome = await SendUserInputAsync(agentId, text, [], ct);
+        return (outcome, outcome.Result == HubCallResult.Ok ? Receipt(agentId) : null);
+    }
+
     public Task<HubCallOutcome> SendSpecialKeyAsync(string agentId, string key, CancellationToken ct) {
         Append(ref _calls, $"key:{agentId}:{key}");
         Append(ref _specialKeys, (agentId, key));

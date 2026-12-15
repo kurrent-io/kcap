@@ -68,7 +68,9 @@ public sealed record AgentRow(
         // The session id as the listing spells it, which for an ACP session may be the server's token of SessionId.
         string? ListedSessionId = null,
         // An attached agent whose mod stops its running turn when its owner interrupts it.
-        bool ModInterrupts = false) {
+        bool ModInterrupts = false,
+        // Whether the local daemon runs the agent in a terminal; null on a remote or pending row, and from an older daemon.
+        bool? HasTerminal = null) {
 
     /// A terminal session a daemon steers rather than hosts, from either lane.
     public bool IsAttached => Kind == AgentKinds.Attached;
@@ -101,7 +103,7 @@ public sealed record AgentRow(
         AwaitingInput: dto.AwaitingInput, LiveSubagents: dto.LiveSubagents, UsageLimit: dto.UsageLimit,
         TerminalDialog: dto.TerminalDialog, Interruption: dto.Interruption,
         AccountDirectory: dto.AccountDirectory, AccountId: dto.AccountId, AccountLabel: dto.AccountLabel,
-        KcapSessionId: dto.KcapSessionId);
+        KcapSessionId: dto.KcapSessionId, HasTerminal: dto.HasTerminal);
 
     // Qualified: inside this record, CheckoutLabel names the string property.
     public static string WorktreeKeyFor(AgentStatusDto dto) =>

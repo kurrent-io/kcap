@@ -49,6 +49,24 @@ public class ImportDoneBreakdownTests {
         await Assert.That(counts.Errored).IsEqualTo(1);     // <-- ONLY routed Failed
     }
 
+    /// <summary>A routed session that resumed a stream the server already held counts as resumed, not loaded.</summary>
+    [Test]
+    public async Task routed_vendor_counts_a_resumed_session_as_resumed() {
+        var classifications = new[] {
+            Cls("c1", HarnessId.Cursor, ImportCommand.ClassificationStatus.New),
+            Cls("c2", HarnessId.Cursor, ImportCommand.ClassificationStatus.Partial),
+        };
+
+        var counts = ImportCommand.ComputePerSourceFinalCounts(
+            classifications: classifications,
+            imported:        2,
+            routedOutcomes:  (Loaded: 2, Skipped: 0, Failed: 0),
+            resumed:         1);
+
+        await Assert.That(counts.Loaded).IsEqualTo(1);
+        await Assert.That(counts.Resumed).IsEqualTo(1);
+    }
+
     [Test]
     public async Task routed_vendor_includes_classify_time_excluded_plus_routed_skipped() {
         // 2 classify-time Excluded + 1 routed Skipped → total Excluded == 3.

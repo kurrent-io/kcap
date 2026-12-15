@@ -48,4 +48,5 @@ namespace Capacitor.Remote.Models;
 [JsonSerializable(typeof(NotificationPrefUpdateRequestDto))]
 [JsonSerializable(typeof(PassControlsDto))]
 [JsonSerializable(typeof(PassAgentOptOutRequestDto))]
+[JsonSerializable(typeof(SendUserInputReceiptDto))]
 public partial class RemoteModelsJsonContext : JsonSerializerContext;

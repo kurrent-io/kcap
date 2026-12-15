@@ -19,8 +19,9 @@ namespace Capacitor.Cli.Commands;
 
 /// <summary>
 /// Serves the session services, and a session's work item and plan, to one client over stdin and stdout until the client
-/// closes stdin. It reads the local daemon and the server, and changes them only to start, stop, dismiss or rename an agent
-/// or to answer an agent's permission request or question: a daemon that is not running is reported, never started.
+/// closes stdin. It reads the local daemon and the server, and changes them only to start, stop, dismiss, rename or message an
+/// agent, to cancel its turn, or to answer its permission request or question: a daemon that is not running is reported,
+/// never started.
 /// </summary>
 public sealed class IdeCommand(
         DaemonStore daemons, ProfileContext profiles, ICredentialSource credentials, ICapacitorHttpClient http,
@@ -78,6 +79,11 @@ public sealed class IdeCommand(
             profiles.Resolution.ServerUrl, reconnect.ReconnectAsync, time, CapacitorVersion.Current());
         var workContext = new ServerWorkContextSource(config, profiles, ClientsFrom<WorkContextClient>(http), time);
         var plans = new ServerPlanSource(config, profiles, ClientsFrom<SessionPlansClient>(http));
+        var heldApi = new HeldMessagesApi(http, profiles);
+        // Subscribed before the joins, so an agent is counted as shown before the join whose queue it keeps begins.
+        var messages = new AgentMessages(
+            lane.PendingInputChanged, lane.HeldMessagesChanged, lane.Status, directory.SessionAgents, host.WatchedAccess, access.EstablishedSessions, heldApi);
+        host.Messages = messages.Changes;
         // A pending prompt reaches the server lane only for a session it has joined, so it joins those of the agents shown.
         var joins = new SessionAccessLeases(
             directory.SessionAgents.CombineLatest(host.WatchedAgents, Watched), access.Acquire, TaskPoolScheduler.Default);
@@ -88,7 +94,9 @@ public sealed class IdeCommand(
             new RepoPathStore(config, time).GetSortedPathsAsync, GitRepository.ResolveMainRepoRoot, repoIdentity, machineId,
             profiles.Resolution.ServerUrl, ops.ProbeResumeAsync, ServerSessionsService.HttpSession(http, profiles), new NextWorkApi(http, profiles), time,
             ops.ProbeHandoffAsync);
-        var control = new AgentControlHost(host, ops, lane, remoteAgents);
+        var control = new AgentControlHost(host, ops, lane, remoteAgents, daemon.Status,
+            (agentId, key, ct) => LocalTerminalKeys.PressAsync(daemons.SocketPath(daemon.DaemonName), agentId, key, time, ct),
+            heldApi, messages.Decided);
 
         try {
             host.Attach(loop);
@@ -105,6 +113,7 @@ public sealed class IdeCommand(
                 ("launches", () => Close(launches)),
                 ("work context", () => Close(context)),
                 ("host", () => Close(host)),
+                ("agent messages", () => Close(messages)),
                 ("session joins", () => Close(joins)),
                 ("interrupt feed", () => Close(permissionFeed)),
                 ("session access", () => Close(access)),

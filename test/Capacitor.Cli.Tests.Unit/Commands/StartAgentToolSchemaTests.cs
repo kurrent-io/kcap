@@ -12,11 +12,11 @@ public class StartAgentToolSchemaTests {
     }
 
     [Test]
-    public async Task The_tool_offers_the_eight_arguments_and_each_is_a_string() {
+    public async Task The_tool_offers_the_nine_arguments_and_each_is_a_string() {
         var properties = Tool().InputSchema.Properties;
 
         await Assert.That(properties.Keys.ToArray())
-            .IsEquivalentTo(new[] { "cwd", "prompt", "title", "work_item", "vendor", "model", "daemon", "session_id" });
+            .IsEquivalentTo(new[] { "cwd", "prompt", "title", "work_item", "vendor", "model", "daemon", "remote_daemon", "session_id" });
 
         foreach (var (name, property) in properties)
             await Assert.That(property.Type).IsEqualTo("string").Because(name);
@@ -73,12 +73,13 @@ public class StartAgentToolSchemaTests {
     [Test]
     public async Task The_request_carries_every_option_that_is_set() {
         var json = JsonSerializer.Serialize(
-            new StartAgentDto("s1", "/r", "/r", "p", "t", "none", "codex", "m-1", "a1b2c3d4", "gpt-5-codex", "mac-studio"),
+            new StartAgentDto("s1", "/r", "/r", "p", "t", "none", "codex", "m-1", "a1b2c3d4", "gpt-5-codex", "laptop", "mac-studio"),
             McpJsonContext.Default.StartAgentDto);
 
         await Assert.That(json).Contains("\"machine_id\":\"m-1\"");
         await Assert.That(json).Contains("\"caller_agent_id\":\"a1b2c3d4\"");
         await Assert.That(json).Contains("\"model\":\"gpt-5-codex\"");
+        await Assert.That(json).Contains("\"remote_daemon\":\"laptop\"");
         await Assert.That(json).Contains("\"daemon\":\"mac-studio\"");
     }
 }

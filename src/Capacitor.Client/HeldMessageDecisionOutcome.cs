@@ -1,4 +1,4 @@
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 /// How the server answered a decision on a held message. State is where a decided message now stands; Message is
 /// the server's own line for a refusal it explains.

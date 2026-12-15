@@ -61,6 +61,13 @@ public interface IServerLane {
     Task<HubCallOutcome> RequestResizeTerminalAsync(string agentId, int cols, int rows, CancellationToken ct);
     Task<HubCallOutcome> ReleaseResizeTerminalAsync(string agentId, CancellationToken ct);
     Task<HubCallOutcome> SendUserInputAsync(string agentId, string text, IReadOnlyList<string> attachmentIds, CancellationToken ct);
+
+    /// Sends text and reads whether the server accepted it, held it for the owner's approval or dropped it. The receipt is
+    /// null on a server without the receipted method, which sends the same way and does not say; one it answered but that
+    /// cannot be read is a failed call.
+    async Task<(HubCallOutcome Outcome, Capacitor.Remote.Models.SendUserInputReceiptDto? Receipt)> SendUserInputWithReceiptAsync(
+            string agentId, string text, CancellationToken ct) =>
+        (await SendUserInputAsync(agentId, text, [], ct).ConfigureAwait(false), null);
     Task<HubCallOutcome> DiscardQueuedInputAsync(string agentId, Guid dispatchId, CancellationToken ct);
     Task<HubCallOutcome> SendSpecialKeyAsync(string agentId, string key, CancellationToken ct);
     Task<HubCallOutcome> SendTerminalInputAsync(string agentId, byte[] data, CancellationToken ct);
