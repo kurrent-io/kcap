@@ -95,6 +95,9 @@ internal record AgentInstance(
     /// resume-ledger entry for a later resume.
     public bool                 KeepsResumeState  => ResumePending || KeptInterrupted;
 
+    /// Set when the runtime outlived its teardown's kill: its worktree stays, since it may still be running in it.
+    public bool                 KeepsWorktree     { get; set; }
+
     /// The interrupted session this agent continues, until its own session id is known and the
     /// takeover of that session's work has started.
     public string?              ContinuedFromSessionId { get; set; }
@@ -3629,7 +3632,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
                 // Read before cleanup, since a disposed runtime no longer knows its process, and checked again after it,
                 // since cleanup kills once more.
-                if (!await TerminateConfirmedAsync(agent)) resume.Survivor = SurvivorOf(agent);
+                if (!await TerminateConfirmedAsync(agent)) {
+                    resume.Survivor     = SurvivorOf(agent);
+                    agent.KeepsWorktree = resume.Survivor is not null;
+                }
 
                 await CleanupAgentAsync(agentId);
 
@@ -7096,7 +7102,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         bool? worktreeRemoved = null;
 
         // The branch stays: resuming the ended session checks it out again at this path.
-        if (!keepsResumeState && agent.Work == WorkLocation.OwnedWorktree) {
+        if (!keepsResumeState && !agent.KeepsWorktree && agent.Work == WorkLocation.OwnedWorktree) {
             try { worktreeRemoved = await RemoveOwnedWorktreeAsync(agent.Worktree, agentId, deleteBranch: false); } catch (Exception ex) { LogCleanupStepFailed(ex, "removing worktree", agentId); }
         }
 
