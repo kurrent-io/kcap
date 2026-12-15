@@ -73,7 +73,8 @@ internal static class KiroLiveUsage {
     /// <summary>
     /// Stamps Kiro's live context percentage onto each AssistantMessage line from the sibling
     /// <c>{id}.json</c>, which is derived from the transcript path. It has to be on the first send: the server
-    /// dedupes Kiro events by canonical id, so it can't be backfilled. Order-preserving, and never throws or
+    /// dedupes Kiro events by canonical id, so it can't be backfilled. The turn's credits are left to its
+    /// backfill line, which is keyed by the turn and so counts them once. Order-preserving, and never throws or
     /// drops a line.
     /// </summary>
     internal static List<string> EnrichKiroContextUsage(List<string> lines, string transcriptPath, OnceLog? warnings = null) {
@@ -86,7 +87,7 @@ internal static class KiroLiveUsage {
             var anchors = KiroUsage.AnchorMap(File.ReadAllTextShared(siblingJson)); // never lock Kiro out of its own sidecar
             if (anchors.Count == 0) return lines;
 
-            return lines.Select(l => KiroUsage.EnrichLine(l, anchors)).ToList();
+            return lines.Select(l => KiroUsage.EnrichLine(l, anchors, withCredits: false)).ToList();
 
         } catch (Exception ex) {
             // A persistently unreadable sibling would otherwise log one line per flush.

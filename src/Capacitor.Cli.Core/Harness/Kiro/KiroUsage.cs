@@ -97,9 +97,10 @@ public static class KiroUsage {
     /// <summary>
     /// Returns <paramref name="line"/> with a <c>data._kcap_usage</c> object
     /// added when it is an <c>AssistantMessage</c> whose <c>message_id</c> is a
-    /// turn anchor; otherwise returns it unchanged.
+    /// turn anchor; otherwise returns it unchanged. A live recorder sends the turn's credits on its backfill line
+    /// instead, so it leaves them off with <paramref name="withCredits"/>.
     /// </summary>
-    public static string EnrichLine(string line, IReadOnlyDictionary<string, TurnUsage> anchors) {
+    public static string EnrichLine(string line, IReadOnlyDictionary<string, TurnUsage> anchors, bool withCredits = true) {
         if (anchors.Count == 0) return line;
 
         try {
@@ -111,7 +112,8 @@ public static class KiroUsage {
             // bool/int/double/long/string assign to JsonObject is AOT-reflection-free,
             // so no JsonNode.Parse dance. Credits/context% are doubles; token counts are
             // longs and only present when non-zero (hedge); model rides with them.
-            var usage = new JsonObject { ["credits"] = u.Credits };
+            var usage = new JsonObject();
+            if (withCredits)                      usage["credits"]                  = u.Credits;
             if (u.ContextPct is { } pct)          usage["context_usage_percentage"] = pct;
             if (u.InputTokens is { } inTok)       usage["input_token_count"]        = inTok;
             if (u.OutputTokens is { } outTok)     usage["output_token_count"]       = outTok;
