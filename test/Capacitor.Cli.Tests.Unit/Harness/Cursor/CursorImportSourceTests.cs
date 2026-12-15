@@ -2527,6 +2527,21 @@ public class CursorImportSourceTests {
         await Assert.That(second.ChildLines).IsEqualTo(1);
     }
 
+    /// <summary>An unmarked prompt-matched child does not make its stored parent resumable: the run may exclude that
+    /// child, and the parent would then take a capped slot it sends nothing for.</summary>
+    [Test]
+    public async Task a_prompt_matched_child_without_a_mark_leaves_its_stored_parent_already_loaded() {
+        using var fx = new ProjectsDirFixture();
+        var (parentId, _, _, src) = await SetupParentChildAsync(fx);
+        using var handler = new StubHandler(getResponse: _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"last_line_number":99}""") });
+        using var client  = new HttpClient(handler);
+        var ctx = new ClassifyContext(client, "http://localhost", 1, Home: Home) { TranscriptLedger = TranscriptImportLedger.Load(Config.Root) };
+
+        var classified = await src.ClassifyAsync(await src.DiscoverAsync(Filters(), CancellationToken.None), ctx, CancellationToken.None);
+
+        await Assert.That(classified.Single(c => c.SessionId == parentId).Status).IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
+    }
+
     /// <summary>A child rewritten after classification read its mark, before the import step resumes it, fails the
     /// import rather than skipping the rewritten lines, so the next run classifies it again.</summary>
     [Test]

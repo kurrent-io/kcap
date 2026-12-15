@@ -440,8 +440,10 @@ internal sealed class CursorImportSource : IImportSource {
                     : ImportCommand.ClassificationStatus.Partial;
             }
 
-            // A capped run only picks a parent with something left to send, so a child with lines past its mark makes
-            // its parent resumable; the parent's own lines still start past its end.
+            // A capped run only picks a parent with something left to send, so a child in its subagents/ directory with
+            // lines past its mark makes the parent resumable; the parent's own lines still start past its end. A
+            // prompt-matched child is left out: this run may exclude it, and then the parent would hold a slot it
+            // sends nothing for.
             if (status is ImportCommand.ClassificationStatus.AlreadyLoaded
              && childLedger is not null
              && childrenByParent.TryGetValue(s.SessionId, out var ownChildren)
@@ -1010,7 +1012,7 @@ internal sealed class CursorImportSource : IImportSource {
     /// </summary>
     static async Task<bool> AnyChildPastItsMarkAsync(List<CursorSubagentChild> children, CancellationToken ct) {
         foreach (var child in children) {
-            if (child.TranscriptPath.Length == 0) continue;
+            if (!child.UnderParent || child.TranscriptPath.Length == 0) continue;
 
             int? lastLine;
             try {
