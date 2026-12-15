@@ -459,6 +459,29 @@ class ImportCommand(
     }
 
     /// <summary>
+    /// A stored Cursor parent with a prompt-matched child still to send becomes resumable, since a capped run picks only
+    /// parents with something left to send. The parent's own lines still start past its end. An excluded child never
+    /// counts, and a child in the parent's subagents/ directory is judged while classifying.
+    /// </summary>
+    internal static List<SessionClassification> ResumeCursorParentsWithPendingChildren(List<SessionClassification> classifications) {
+        var pendingParents = classifications
+            .Where(c => string.IsNullOrEmpty(c.FilePath)
+                     && c.Status is ClassificationStatus.New or ClassificationStatus.Partial
+                     && c.SourceMeta is { } meta
+                     && meta.TryGetValue("IsSubagentChild", out var isChild) && isChild is true)
+            .Select(c => c.SourceMeta!.GetValueOrDefault("ParentSessionId") as string)
+            .OfType<string>()
+            .ToHashSet(StringComparer.Ordinal);
+
+        return [
+            .. classifications.Select(c =>
+                string.IsNullOrEmpty(c.FilePath) && c.Status is ClassificationStatus.AlreadyLoaded && pendingParents.Contains(c.SessionId)
+                    ? c with { Status = ClassificationStatus.Partial }
+                    : c)
+        ];
+    }
+
+    /// <summary>
     /// Sessions the server already holds a stream for. A Cursor child that only its parent's stream holds has none of
     /// its own, so it is left out.
     /// </summary>
@@ -1587,6 +1610,7 @@ class ImportCommand(
         }
 
         classifications = RestoreOrphanedCursorStandaloneStatus(classifications);
+        classifications = ResumeCursorParentsWithPendingChildren(classifications);
 
         // --- Plan grid ---
         var planCounts = ComputeCounts(classifications);

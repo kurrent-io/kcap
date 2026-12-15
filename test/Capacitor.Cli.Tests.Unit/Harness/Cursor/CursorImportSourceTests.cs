@@ -2527,19 +2527,30 @@ public class CursorImportSourceTests {
         await Assert.That(second.ChildLines).IsEqualTo(1);
     }
 
-    /// <summary>An unmarked prompt-matched child does not make its stored parent resumable: the run may exclude that
-    /// child, and the parent would then take a capped slot it sends nothing for.</summary>
+    /// <summary>A stored parent whose prompt-matched child still has to be sent plans as resumable, so a capped run
+    /// picks it; the same child excluded from the run leaves the parent already loaded, so it takes no slot it would
+    /// send nothing for.</summary>
     [Test]
-    public async Task a_prompt_matched_child_without_a_mark_leaves_its_stored_parent_already_loaded() {
+    public async Task a_pending_prompt_matched_child_makes_its_stored_parent_resumable_unless_excluded() {
         using var fx = new ProjectsDirFixture();
-        var (parentId, _, _, src) = await SetupParentChildAsync(fx);
-        using var handler = new StubHandler(getResponse: _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"last_line_number":99}""") });
+        var (parentId, childId, _, src) = await SetupParentChildAsync(fx);
+        using var handler = new StubHandler(getResponse: req => req.RequestUri!.AbsolutePath.Contains(childId)
+            ? new HttpResponseMessage(HttpStatusCode.NotFound)
+            : new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"last_line_number":99}""") });
         using var client  = new HttpClient(handler);
         var ctx = new ClassifyContext(client, "http://localhost", 1, Home: Home) { TranscriptLedger = TranscriptImportLedger.Load(Config.Root) };
 
-        var classified = await src.ClassifyAsync(await src.DiscoverAsync(Filters(), CancellationToken.None), ctx, CancellationToken.None);
+        List<ImportCommand.SessionClassification> classified = [.. await src.ClassifyAsync(await src.DiscoverAsync(Filters(), CancellationToken.None), ctx, CancellationToken.None)];
 
         await Assert.That(classified.Single(c => c.SessionId == parentId).Status).IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
+        await Assert.That(ImportCommand.ResumeCursorParentsWithPendingChildren(classified).Single(c => c.SessionId == parentId).Status)
+            .IsEqualTo(ImportCommand.ClassificationStatus.Partial);
+
+        List<ImportCommand.SessionClassification> childExcluded = [
+            .. classified.Select(c => c.SessionId == childId ? c with { Status = ImportCommand.ClassificationStatus.Excluded } : c)
+        ];
+        await Assert.That(ImportCommand.ResumeCursorParentsWithPendingChildren(childExcluded).Single(c => c.SessionId == parentId).Status)
+            .IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
     }
 
     /// <summary>A child rewritten after classification read its mark, before the import step resumes it, fails the
