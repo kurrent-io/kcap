@@ -1081,7 +1081,8 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
 
     // The field clears at once; a refused title comes back unless another is already being typed.
     async Task CreateWorkItemAsync() {
-        if (_createProjectWorkItem is not { } create || _shownProject is not { } project) return;
+        // The picked project, not the shown one: the list lags a pick until its sessions land.
+        if (_createProjectWorkItem is not { } create || _project is not { } project) return;
         var title = NewWorkItemTitle.Trim();
         var workingDirectory = NewWorkItemDirectory;
         NewWorkItemTitle = "";

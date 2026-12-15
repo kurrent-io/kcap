@@ -2250,6 +2250,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         // Captured before anything can await: an upload takes time the user can spend re-pointing
         // the launcher, and the files must reach the machine the composer was aimed at.
         var picked = NextWorkSource;
+        var projectId = _projectId;
         if (HasRepository(picked) && string.IsNullOrEmpty(SelectedRepoPath)) {
             StartError = PickTaskRepository;
             return;
@@ -2346,7 +2347,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         var request = new LaunchRequest(
             draft.Machine, draft.RepoPath, draft.Vendor, draft.Goal, draft.Model, draft.Effort,
             draft.PermissionMode, attachmentIds, draft.CodexPosture, BaseRef: draft.BaseRef, AccountId: draft.AccountId,
-            ProjectId: _projectId,
+            ProjectId: projectId,
             NextWorkTargetKey: picked is { IsLaunchTarget: true } ? picked.Key : null);
         // Captured BEFORE the call, never after: the whole point is to notice a navigation that
         // changed WHILE the launch was in flight.
