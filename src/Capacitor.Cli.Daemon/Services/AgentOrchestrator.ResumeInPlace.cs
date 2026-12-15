@@ -35,10 +35,12 @@ internal partial class AgentOrchestrator {
     /// <summary>Where consent judges a resume runs: the directory itself, or for a gone agent worktree the path it is
     /// checked out again at, under its repository's own resolved path. Null when neither is authorized.</summary>
     async Task<string?> InPlaceConsentPathAsync(string directory) {
-        if (Directory.Exists(directory)) return (await new BorrowAuthorizer(_config).AuthorizeBorrowAsync(directory)).CanonicalCwd;
+        // A denial still carries its canonical path, so Allowed is what refuses.
+        if (Directory.Exists(directory))
+            return await new BorrowAuthorizer(_config).AuthorizeBorrowAsync(directory) is { Allowed: true, CanonicalCwd: { } cwd } ? cwd : null;
 
         return WorktreeManager.RestorableSource(directory) is { } source
-            && (await new BorrowAuthorizer(_config).AuthorizeBorrowAsync(source)).CanonicalCwd is { } repo
+            && await new BorrowAuthorizer(_config).AuthorizeBorrowAsync(source) is { Allowed: true, CanonicalCwd: { } repo }
             ? Path.Join(repo, Path.GetRelativePath(source, directory))
             : null;
     }
