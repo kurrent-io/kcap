@@ -414,7 +414,7 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
             MarkFilled(key);
         } catch (Exception ex) when (ex is not OperationCanceledException) {
             Console.Error.WriteLine($"kcap: picking work item {workItemId} failed: {ex}");
-            _notify?.Invoke($"Couldn't pick this work item: {ex.Message}");
+            _notify?.Invoke("Couldn't pick this work item. Try again.");
         }
     }
 

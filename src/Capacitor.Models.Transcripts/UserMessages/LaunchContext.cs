@@ -6,7 +6,8 @@ public static class LaunchContext {
     const string Open  = "<kcap-launch-context>";
     const string Close = "</kcap-launch-context>";
 
-    public static string Wrap(string context) => $"{Open}\n{context}\n{Close}";
+    /// An opening tag inside the context is escaped: the reader takes the last one as the frame's.
+    public static string Wrap(string context) => $"{Open}\n{context.Replace(Open, "&lt;kcap-launch-context>", StringComparison.Ordinal)}\n{Close}";
 
     /// The length of the ask ahead of a launch context that closes the text; null when none does.
     internal static int? AskLength(ReadOnlySpan<char> text) {

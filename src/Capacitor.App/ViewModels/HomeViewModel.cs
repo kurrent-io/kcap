@@ -1072,7 +1072,9 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         // An update still bringing this machine's local server and daemon back holds local launches until it settles.
         var updateHolds = _updateFinishing.CombineLatest(_machineSelectionChanges, (finishing, sel) => finishing && !sel.Remote)
             .DistinctUntilChanged();
-        var hasPrompt = this.WhenAnyValue(x => x.Goal).CombineLatest(stagedCount, HasPrompt).DistinctUntilChanged();
+        // As StartAsync judges it: a picked task's own line is a prompt, a question chat's hidden context is not.
+        var hasPrompt = this.WhenAnyValue(x => x.Goal, x => x.NextWorkSource, (goal, picked) => picked is { IsChat: false } ? picked.Goal + goal : goal)
+            .CombineLatest(stagedCount, HasPrompt).DistinctUntilChanged();
         var canLaunch = selectedAvailability.Select(a => a == LaunchAvailability.Ready)
             .CombineLatest(
                 stagedCount.CombineLatest(canAttach, (count, attach) => count == 0 || attach),
@@ -2081,6 +2083,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// Selects a checkout on this machine, leaving a remote machine first: a local folder names nothing there.
     public async Task SelectLocalRepositoryAsync(string repoPath) {
         if (RemoteMachineSelected) await SelectMachineAsync(_daemon.DaemonName, isLocal: true);
+        // A remote machine picked during that switch would take this machine's folder as its own path.
+        if (RemoteMachineSelected) return;
         await SelectRepositoryAsync(repoPath);
     }
 
