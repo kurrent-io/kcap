@@ -7064,6 +7064,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // captured on agent.Runtime, so disposing it below doesn't lose it.
         try { await agent.ExitedCts.CancelAsync(); } catch { /* best-effort */ }
 
+        // Read before the dispose, which clears it in some runtimes.
+        var pid = agent.Runtime.Pid;
+
         // Each cleanup step is best-effort so later steps still run
         try { await agent.Runtime.DisposeAsync(); } catch (Exception ex) { LogCleanupStepFailed(ex, "disposing process", agentId); }
 
@@ -7095,7 +7098,6 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // A pending resume keeps everything the successor daemon resumes from.
         bool? worktreeRemoved = null;
 
-        var pid = agent.Runtime.Pid;
         // A child that outlived its kill may still be working in the checkout, so it stays with the quarantine below.
         var mayStillRun = agent.StartIdentity is { } identity && ProcessIdentity.IsAlive(pid) && ProcessIdentity.MatchesTri(pid, identity) != false;
 
