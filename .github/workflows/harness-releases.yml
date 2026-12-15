@@ -15,6 +15,8 @@ concurrency:
 jobs:
   notify:
     name: Post new harness releases to Slack
+    # The daily run cannot restore a cache saved on another branch, so it would post the same releases again.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
