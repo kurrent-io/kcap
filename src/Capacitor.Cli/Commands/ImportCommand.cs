@@ -513,7 +513,7 @@ class ImportCommand(
     internal static List<SessionClassification> ReconcileOrphanedCursorSubagentChildren(
         List<SessionClassification> routed
     ) {
-        var routedIds = routed.Select(c => c.SessionId).ToHashSet(StringComparer.Ordinal);
+        var routedIds = RoutedUnits.PlanKeys(routed);
 
         return [
             .. routed.Select(c => {
@@ -530,7 +530,7 @@ class ImportCommand(
                     // Parent is (or will be) imported in this same run — leave the nested-child
                     // flags in place so CursorImportSource keeps skipping this child's own routed
                     // import in favor of the parent importing it inline.
-                    if (parentId is null || !routedIds.Contains(parentId)) {
+                    if (parentId is null || !routedIds.Contains((c.Vendor, parentId))) {
                         var d = new Dictionary<string, object?>(reconciled);
                         d.Remove("IsSubagentChild");
                         d.Remove("ParentSessionId");
@@ -544,7 +544,7 @@ class ImportCommand(
                 // and imported here.
                 if (reconciled.TryGetValue("SubagentChildren", out var kidsObj)
                  && kidsObj is List<CursorImportSource.CursorSubagentChild> kids) {
-                    var keptKids = kids.Where(k => k.UnderParent || routedIds.Contains(k.SessionId)).ToList();
+                    var keptKids = kids.Where(k => k.UnderParent || routedIds.Contains((c.Vendor, k.SessionId))).ToList();
 
                     if (keptKids.Count != kids.Count) {
                         var d = new Dictionary<string, object?>(reconciled);
