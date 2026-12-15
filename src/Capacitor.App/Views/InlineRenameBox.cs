@@ -49,7 +49,7 @@ public sealed class InlineRenameBox : TextBox {
         if (sender is not SessionTitleEditorViewModel { IsEditing: true, IsSaving: false }) return;
         Dispatcher.UIThread.Post(() => {
             if (!ReferenceEquals(sender, _model)) return;
-            Focus();
+            Focus(InputModality.Method());
             if (entering) SelectAll();
         }, DispatcherPriority.Loaded);
     }

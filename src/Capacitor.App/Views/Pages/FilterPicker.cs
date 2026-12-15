@@ -73,7 +73,7 @@ public sealed class FilterPicker : Button {
             }
         };
         root.KeyDown += (_, e) => FlyoutKeyboard.DismissOnEscape(flyout, this, e, InputModality.Method(NavigationMethod.Directional));
-        flyout.Opened += (_, _) => search.Focus(NavigationMethod.Pointer);
+        flyout.Opened += (_, _) => search.Focus(InputModality.Method());
         Narrow();
         flyout.ShowAt(this);
     }

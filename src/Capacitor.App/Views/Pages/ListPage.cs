@@ -31,6 +31,6 @@ public sealed class ListPage : ContentControl {
     protected override void OnApplyTemplate(TemplateAppliedEventArgs e) {
         base.OnApplyTemplate(e);
         if (e.NameScope.Find<TextBox>("PART_Search") is { } search)
-            Dispatcher.UIThread.Post(() => search.Focus(), DispatcherPriority.Loaded);
+            Dispatcher.UIThread.Post(() => search.Focus(InputModality.Method()), DispatcherPriority.Loaded);
     }
 }

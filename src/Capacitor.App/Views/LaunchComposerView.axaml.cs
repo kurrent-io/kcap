@@ -57,7 +57,7 @@ public partial class LaunchComposerView : UserControl {
         GoalInput.AddHandler(KeyDownEvent, OnGoalKeyDown, RoutingStrategies.Tunnel);
     }
 
-    public void FocusComposer() => GoalInput.Focus();
+    public void FocusComposer() => GoalInput.Focus(InputModality.Method());
 
     /// Focuses the goal and rings the card briefly, so a press that lands here does not read as a dead button.
     public void Nudge() {
@@ -307,7 +307,7 @@ public partial class LaunchComposerView : UserControl {
                 Console.Error.WriteLine($"kcap: enter remote repository failed: {ex}");
             }
         };
-        flyout.Opened += (_, _) => input.Focus();
+        flyout.Opened += (_, _) => input.Focus(InputModality.Method());
 
         ShowMenu(flyout, anchor);
     }
@@ -355,7 +355,7 @@ public partial class LaunchComposerView : UserControl {
             }
         };
         body.KeyDown += (_, args) => FlyoutKeyboard.DismissOnEscape(flyout, anchor, args, InputModality.Method(NavigationMethod.Directional));
-        flyout.Opened += (_, _) => search.Focus();
+        flyout.Opened += (_, _) => search.Focus(InputModality.Method());
         Narrow();
         ShowMenu(flyout, anchor);
     }
@@ -414,7 +414,7 @@ public partial class LaunchComposerView : UserControl {
             Choose(input.Text);
         };
         flyout.Opened += (_, _) => {
-            input.Focus();
+            input.Focus(InputModality.Method());
             input.SelectAll();
         };
 
