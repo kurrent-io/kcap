@@ -1,0 +1,49 @@
+name: Harness releases
+
+on:
+  schedule:
+    - cron: '0 13 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Two runs at once would each post the same change.
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  notify:
+    name: Post new harness releases to Slack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WORK: ${{ github.workspace }}/harness-releases
+    steps:
+      - uses: actions/checkout@v7
+
+      # Cache entries are immutable, so each run saves its own and restores the newest.
+      - name: Restore the versions last posted
+        uses: actions/cache/restore@v6
+        with:
+          path: harness-releases/seen.json
+          key: harness-releases-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: harness-releases-
+
+      - name: Check the version feeds
+        run: |
+          set -euo pipefail
+          mkdir -p "$WORK"
+          cp .github/harness-releases/nvchecker.toml "$WORK/"
+          pipx run --spec 'nvchecker[pypi]==2.22' nvchecker -c "$WORK/nvchecker.toml" --tries 3
+
+      - name: Post to Slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.HARNESS_RELEASES_SLACK_WEBHOOK }}
+        run: bash scripts/notify-harness-releases.sh "$WORK"
+
+      - name: Save the versions posted
+        uses: actions/cache/save@v6
+        with:
+          path: harness-releases/seen.json
+          key: harness-releases-${{ github.run_id }}-${{ github.run_attempt }}

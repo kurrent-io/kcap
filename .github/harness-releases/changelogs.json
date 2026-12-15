@@ -1,0 +1,15 @@
+{
+  "Claude Code": "https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md",
+  "Codex": "https://github.com/openai/codex/releases",
+  "Cursor CLI": "https://cursor.com/changelog",
+  "Copilot CLI": "https://github.com/github/copilot-cli/releases",
+  "Gemini CLI": "https://github.com/google-gemini/gemini-cli/releases",
+  "Kiro CLI": "https://kiro.dev/changelog/cli/",
+  "Pi": "https://github.com/earendil-works/pi/releases",
+  "OpenCode": "https://github.com/anomalyco/opencode/releases",
+  "OpenCode v1": "https://github.com/anomalyco/opencode/releases",
+  "Antigravity CLI": "https://github.com/google-antigravity/antigravity-cli/releases",
+  "Mistral Vibe": "https://github.com/mistralai/mistral-vibe/releases",
+  "Grok": "https://www.npmjs.com/package/@xai-official/grok?activeTab=versions",
+  "Muse Code": "https://dev.meta.ai/docs/muse-code/changelog"
+}
