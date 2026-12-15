@@ -1,0 +1,194 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Canonical tool use, version 1",
+  "description": "Writer contract for one extensions.kcap_tool block. The containing event owns the call ids, arguments, result body and timestamps.",
+  "type": "object",
+  "required": ["v"],
+  "properties": {
+    "v": { "const": 1 },
+    "calls": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "$ref": "#/$defs/call" } },
+    "result": { "$ref": "#/$defs/result" }
+  },
+  "oneOf": [{ "required": ["calls"] }, { "required": ["result"] }],
+  "additionalProperties": false,
+  "$defs": {
+    "label": { "type": "string", "minLength": 1, "maxLength": 1024 },
+    "count": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+    "endpoint": {
+      "type": "object",
+      "required": ["server", "tool"],
+      "properties": {
+        "server": { "$ref": "#/$defs/label" },
+        "tool": { "$ref": "#/$defs/label" }
+      },
+      "additionalProperties": false
+    },
+    "change": {
+      "type": "object",
+      "required": ["op", "path"],
+      "properties": {
+        "op": { "enum": ["write", "create", "edit", "delete", "move"] },
+        "path": { "$ref": "#/$defs/label" },
+        "to": { "$ref": "#/$defs/label" }
+      },
+      "if": { "properties": { "op": { "const": "move" } } },
+      "then": { "required": ["to"] },
+      "else": { "not": { "required": ["to"] } },
+      "additionalProperties": false
+    },
+    "changes": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/change" } },
+    "action": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "type": "string" },
+        "mcp": { "$ref": "#/$defs/endpoint" }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "kind": { "const": "file.read" },
+            "path": { "$ref": "#/$defs/label" },
+            "first_line": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+            "limit": { "$ref": "#/$defs/count" }
+          },
+          "required": ["path"]
+        },
+        {
+          "properties": {
+            "kind": { "const": "file.change" },
+            "changes": { "$ref": "#/$defs/changes", "minItems": 1 }
+          },
+          "required": ["changes"]
+        },
+        {
+          "properties": {
+            "kind": { "const": "file.search" },
+            "query": { "$ref": "#/$defs/label" },
+            "path": { "$ref": "#/$defs/label" },
+            "pattern": { "$ref": "#/$defs/label" }
+          },
+          "required": ["query"]
+        },
+        {
+          "properties": {
+            "kind": { "const": "file.list" },
+            "path": { "$ref": "#/$defs/label" },
+            "pattern": { "$ref": "#/$defs/label" }
+          }
+        },
+        {
+          "properties": { "kind": { "const": "skill.use" }, "name": { "$ref": "#/$defs/label" } },
+          "required": ["name"]
+        },
+        {
+          "properties": { "kind": { "enum": ["web.search", "tool.search"] }, "query": { "$ref": "#/$defs/label" } },
+          "required": ["query"]
+        },
+        {
+          "properties": { "kind": { "const": "web.fetch" }, "url": { "$ref": "#/$defs/label" } },
+          "required": ["url"]
+        },
+        { "properties": { "kind": { "const": "mcp.call" } }, "required": ["mcp"] },
+        { "properties": { "kind": { "enum": ["command.run", "code.run", "other"] } } }
+      ],
+      "unevaluatedProperties": false
+    },
+    "input": {
+      "description": "A string in this call's arguments, located by exact object keys or zero-based array indices. A command may also select an argv array of strings.",
+      "type": "object",
+      "required": ["role", "arg"],
+      "properties": {
+        "role": { "enum": ["command", "code", "patch", "before", "after", "content", "prompt"] },
+        "arg": {
+          "type": "array", "minItems": 1, "maxItems": 6,
+          "items": { "oneOf": [{ "type": "string", "minLength": 1, "maxLength": 64 }, { "$ref": "#/$defs/count" }] }
+        }
+      },
+      "additionalProperties": false
+    },
+    "call": {
+      "type": "object",
+      "required": ["via", "action"],
+      "properties": {
+        "via": { "enum": ["native", "mcp", "shell", "code", "other"] },
+        "language": { "$ref": "#/$defs/label" },
+        "action": { "$ref": "#/$defs/action" },
+        "input": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/input" } },
+        "hints": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/action" } },
+        "partial": { "const": true }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "via": { "const": "code" } } },
+          "then": { "properties": { "action": { "properties": { "kind": { "const": "code.run" } } } } }
+        },
+        {
+          "if": { "properties": { "via": { "const": "shell" } } },
+          "then": {
+            "properties": {
+              "action": { "properties": { "kind": { "enum": ["command.run", "file.read", "file.search", "file.list", "web.fetch"] } } },
+              "input": { "contains": { "properties": { "role": { "const": "command" } } } }
+            },
+            "required": ["input"]
+          }
+        },
+        {
+          "if": { "properties": { "via": { "const": "other" } } },
+          "then": { "properties": { "action": { "properties": { "kind": { "const": "other" } } } } }
+        },
+        {
+          "if": { "properties": { "via": { "const": "mcp" } } },
+          "then": { "properties": { "action": { "required": ["mcp"] } } },
+          "else": { "properties": { "action": { "not": { "required": ["mcp"] } } } }
+        },
+        {
+          "if": { "required": ["hints"] },
+          "then": {
+            "properties": {
+              "via": { "enum": ["shell", "code"] },
+              "action": { "properties": { "kind": { "enum": ["command.run", "code.run"] } } }
+            }
+          }
+        }
+      ],
+      "additionalProperties": false
+    },
+    "preview": {
+      "type": "object",
+      "required": ["role", "text"],
+      "properties": {
+        "role": { "enum": ["text", "stdout", "stderr", "patch", "json", "error"] },
+        "text": { "type": "string", "maxLength": 2048 },
+        "truncated": { "const": true }
+      },
+      "additionalProperties": false
+    },
+    "result": {
+      "type": "object",
+      "required": ["outcome", "origin"],
+      "properties": {
+        "outcome": { "enum": ["succeeded", "failed", "denied", "cancelled", "unknown"] },
+        "origin": { "enum": ["reported", "synthetic"] },
+        "exit_code": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
+        "duration_ms": { "$ref": "#/$defs/count" },
+        "lines": { "$ref": "#/$defs/count" },
+        "matches": { "$ref": "#/$defs/count" },
+        "changes": { "$ref": "#/$defs/changes" },
+        "previews": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/preview" } },
+        "partial": { "const": true }
+      },
+      "additionalProperties": false
+    }
+  },
+  "examples": [
+    { "v": 1, "calls": [{ "via": "native", "action": { "kind": "file.read", "path": "a.cs" } }] },
+    { "v": 1, "calls": [{ "via": "shell", "action": { "kind": "file.read", "path": "a.cs" }, "input": [{ "role": "command", "arg": ["cmd"] }] }] },
+    { "v": 1, "calls": [{ "via": "native", "action": { "kind": "file.change", "changes": [{ "op": "edit", "path": "a.cs" }, { "op": "move", "path": "b.cs", "to": "c.cs" }] }, "input": [{ "role": "patch", "arg": ["input"] }] }] },
+    { "v": 1, "calls": [{ "via": "native", "action": { "kind": "skill.use", "name": "review" } }, { "via": "mcp", "action": { "kind": "mcp.call", "mcp": { "server": "issues", "tool": "get_issue" } } }] },
+    { "v": 1, "calls": [{ "via": "code", "language": "javascript", "action": { "kind": "code.run" }, "input": [{ "role": "code", "arg": ["input"] }], "hints": [{ "kind": "web.fetch", "url": "https://example.org/" }] }] },
+    { "v": 1, "result": { "origin": "reported", "outcome": "failed", "exit_code": 2, "previews": [{ "role": "stderr", "text": "No such file" }] } },
+    { "v": 1, "result": { "origin": "reported", "outcome": "succeeded", "changes": [] } },
+    { "v": 1, "result": { "origin": "synthetic", "outcome": "succeeded" } }
+  ]
+}
