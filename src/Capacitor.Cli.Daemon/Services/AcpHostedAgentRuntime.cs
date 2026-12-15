@@ -283,6 +283,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     AcpUpdateKind?  _openRunKind;
     StringBuilder?  _openRunText;
+    double?         _contextPercent; // the fill last reported, which a turn's credits are sent with
     string?         _openRunAgent; // the subagent the open run belongs to; null for the hosted agent
 
     // Pending tool calls announced before their input was known (OpenCode sends one while the model streams the
@@ -1811,6 +1812,8 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             "session_info_update" => new AcpSessionUpdate(
                 AcpUpdateKind.SessionInfo,
                 Title: GetStringOrNull(update, "title"),
+                Credits: KiroAcpUsage.TurnCredits(update),
+                ContextUsedPercent: KiroAcpUsage.ContextPercent(update),
                 Raw: update),
 
             // The ACP spec's Session Usage RFD, which drives the context chip. Both fields or nothing:
@@ -1926,6 +1929,10 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                         resolvedModel: ResolvedModel);
                     if (metaEnvelope is { } m)
                         EmitEnvelope(m);
+                    _contextPercent = update.ContextUsedPercent ?? _contextPercent;
+                    if (update.Credits is { } credits)
+                        EmitEnvelope(new AcpEventEnvelope(
+                            Kind: AcpEventKind.CreditUsage, Credits: credits, ContextUsedPercent: _contextPercent, TimestampIso: NowIso()));
                     break;
 
                 // A usage reading with nothing to show (Vibe sends used: 0 between thought chunks) is

@@ -1541,6 +1541,11 @@ public static class AcpEventKind {
     /// older server treats it as an unrecognised Kind (dropped, cursor still advances).</summary>
     public const string TokenUsage         = "token_usage";
 
+    /// <summary>What one finished turn was billed, from a vendor that bills in credits and reports no tokens
+    /// (Kiro), with its context fill. An older server treats it as an unrecognised Kind (dropped, cursor still
+    /// advances).</summary>
+    public const string CreditUsage        = "credit_usage";
+
     /// <summary>A subagent the hosted agent started: <see cref="AcpEventEnvelope.AgentId"/> names it,
     /// <see cref="AcpEventEnvelope.AgentType"/> its role. Its own events then carry that
     /// <see cref="AcpEventEnvelope.AgentId"/>. An older server treats it as an unrecognised Kind.</summary>
@@ -1648,6 +1653,12 @@ public readonly record struct AcpEventEnvelope(
         // agent's own events. A server without these fields records a subagent's events as the parent's.
         string? AgentId   = null,
         string? AgentType = null,
+
+        // credit_usage
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        double? Credits = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        double? ContextUsedPercent = null,
 
         // user_message — the vendor turn it opens. Sent only when set, so a server that predates it sees the
         // shape it always has.
