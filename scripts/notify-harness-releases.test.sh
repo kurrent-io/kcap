@@ -42,6 +42,10 @@ versions 1.1 2.1 >"$tmp/latest.json"; run
 check 'a recovered feed reports what it missed' "$(posted)" ":package: *Coding agent releases*
 • *B* 2.0 → 2.1 (<https://b|changes>)"
 
+versions '<!channel>&1' 2.1 >"$tmp/latest.json"; run
+check 'a version cannot carry Slack markup' "$(posted)" ":package: *Coding agent releases*
+• *A* 1.1 → &lt;!channel&gt;&amp;1 (<https://a|changes>)"
+
 config="$here/../.github/harness-releases"
 check 'every feed has a changelog link' "$(sed -nE 's/^\["(.*)"\]$/\1/p' "$config/nvchecker.toml" | sort)" \
   "$(jq -r 'keys_unsorted[]' "$config/changelogs.json" | sort)"

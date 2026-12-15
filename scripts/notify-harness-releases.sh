@@ -11,10 +11,12 @@ latest="$work/latest.json"
 [ -e "$seen" ] || echo '{"version":2,"data":{}}' >"$seen"
 
 text="$(jq -rn --slurpfile seen "$seen" --slurpfile latest "$latest" --slurpfile links "$changelogs" '
+  # Slack reads <!channel> and links out of unescaped text, and versions come from outside.
+  def literal: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
   $seen[0].data as $old | $latest[0].data as $new | $links[0] as $links
   | [$links | to_entries[] | .key as $name | $new[$name].version as $v
      | select($v != null and $v != $old[$name].version)
-     | "• *\($name)* \(if $old[$name] then "\($old[$name].version) → \($v)" else "\($v) (now tracked)" end) (<\(.value)|changes>)"] as $changed
+     | "• *\($name)* \(if $old[$name] then "\($old[$name].version | literal) → \($v | literal)" else "\($v | literal) (now tracked)" end) (<\(.value)|changes>)"] as $changed
   | [$links | keys_unsorted[] | select($new[.] == null)] as $failed
   | [ (if $changed != [] then ":package: *Coding agent releases*\n" + ($changed | join("\n")) else empty end),
       (if $failed != [] then ":warning: No version found for: " + ($failed | join(", ")) else empty end) ]
