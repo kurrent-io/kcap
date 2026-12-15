@@ -546,7 +546,9 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
         if (_scope == RailScope.Mine) {
             next.RemoveAll(row => {
                 if (row.Origin is not (AgentOrigin.Local or AgentOrigin.Remote) || !Matchable(row)) return false;
-                if (listedIdOf.GetValueOrDefault(row.Key) is { } sid) return !mine.Contains(sid) && sid != _serverPinnedId;
+                // A work item lists its viewer's sessions the paged listing may not have reached; their daemon rows stay.
+                if (listedIdOf.GetValueOrDefault(row.Key) is { } sid)
+                    return !mine.Contains(sid) && sid != _serverPinnedId && !(unpaged.Contains(sid) && ViewerOwns(listed[sid]) == true);
                 return row.Origin == AgentOrigin.Remote && !(row.OwnerUserId is { } owner && _viewerIds.Contains(owner));
             });
         }
