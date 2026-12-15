@@ -892,18 +892,18 @@ public class SettingsWindowSmokeTests {
             var font = window.FindControl<ComboBox>("ReadingFontPicker")!;
             var contrast = window.FindControl<CheckBox>("HigherContrastToggle")!;
             var reduceMotion = window.FindControl<CheckBox>("ReduceMotionToggle")!;
-            var classicItem = (ListBoxItem)lookAndFeel.ContainerFromIndex(0)!;
-            await Assert.That(classicItem.IsSelected).IsTrue();
-            await Assert.That(ControlAutomationPeer.CreatePeerForElement(classicItem).GetName()).IsEqualTo("Classic");
-            await Assert.That(classicItem.GetVisualDescendants().OfType<TextBlock>().Any(t => t is { Text: "Beta", IsEffectivelyVisible: true })).IsFalse();
-            await Assert.That(classicItem.Focus(NavigationMethod.Tab)).IsTrue();
+            var modernItem = (ListBoxItem)lookAndFeel.ContainerFromIndex(0)!;
+            await Assert.That(modernItem.IsSelected).IsTrue();
+            await Assert.That(ControlAutomationPeer.CreatePeerForElement(modernItem).GetName()).IsEqualTo("Modern");
+            await Assert.That(modernItem.GetVisualDescendants().OfType<TextBlock>().Any(t => t is { Text: "Beta", IsEffectivelyVisible: true })).IsFalse();
+            await Assert.That(modernItem.Focus(NavigationMethod.Tab)).IsTrue();
             window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
             window.KeyReleaseQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
             Settle(window);
-            var modernItem = (ListBoxItem)lookAndFeel.ContainerFromIndex(1)!;
-            await Assert.That(modernItem is { IsFocused: true, IsSelected: true }).IsTrue();
-            await Assert.That(ControlAutomationPeer.CreatePeerForElement(modernItem).GetName()).IsEqualTo("Modern (Beta)");
-            await Assert.That(modernItem.GetVisualDescendants().OfType<TextBlock>().Any(t => t is { Text: "Beta", IsEffectivelyVisible: true })).IsTrue();
+            var classicItem = (ListBoxItem)lookAndFeel.ContainerFromIndex(1)!;
+            await Assert.That(classicItem is { IsFocused: true, IsSelected: true }).IsTrue();
+            await Assert.That(ControlAutomationPeer.CreatePeerForElement(classicItem).GetName()).IsEqualTo("Classic");
+            await Assert.That(classicItem.GetVisualDescendants().OfType<TextBlock>().Any(t => t is { Text: "Beta", IsEffectivelyVisible: true })).IsFalse();
             foreach (var picker in new[] { density, font }) {
                 await Assert.That(picker.Focus(NavigationMethod.Tab)).IsTrue();
                 window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
@@ -917,7 +917,7 @@ public class SettingsWindowSmokeTests {
                 Settle(window);
             }
             await reading.PendingSave;
-            await Assert.That(reading.LookAndFeel).IsEqualTo(DesktopLookAndFeel.Modern);
+            await Assert.That(reading.LookAndFeel).IsEqualTo(DesktopLookAndFeel.Classic);
             await Assert.That(reading.Density).IsEqualTo(DesktopDensity.Compact);
             await Assert.That(reading.ReadingFont).IsEqualTo(DesktopReadingFont.Monospace);
             await Assert.That(reading.HighContrast).IsTrue();

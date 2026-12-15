@@ -291,13 +291,6 @@
     <Style Selector=":is(TopLevel).modern Button.settingsProfileCard.selected TextBlock.profileManageLabel">
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
-    <Style Selector="ListBox.appearancePicker Border.appearanceBetaBadge">
-        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern ListBox.appearancePicker Border.appearanceBetaBadge">
-        <Setter Property="CornerRadius" Value="5" />
-    </Style>
-
     <!-- Borderless scroll-under headers (iOS progressive backblur) with opaque fallback when glass is off. -->
     <Style Selector=":is(TopLevel).modern Border.workspaceHeader,
                      :is(TopLevel).modern Border.subagentHeader">

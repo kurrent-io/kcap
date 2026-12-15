@@ -9,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Capacitor.App.Platform.Mac;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.App.ViewModels.Onboarding;
@@ -268,6 +269,11 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
         BindFullScreenShortcut();
         BindAppMenu();
         Classes.CollectionChanged += (_, _) => ApplyRailClearance();
+        if (OperatingSystem.IsMacOS()) {
+            void OnWindowButtonsMoved() => ApplyRailClearance();
+            MacTitleBar.LayoutChanged += OnWindowButtonsMoved;
+            Closed += (_, _) => MacTitleBar.LayoutChanged -= OnWindowButtonsMoved;
+        }
         Closing += (_, e) => {
             if (CloseInterceptor?.Invoke() == true) e.Cancel = true;
         };

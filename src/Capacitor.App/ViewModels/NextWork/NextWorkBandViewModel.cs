@@ -9,8 +9,8 @@ namespace Capacitor.App.ViewModels.NextWork;
 /// and grouped by the same rules. It lists only what the viewer can start from here; tracker chores, quiet items and
 /// the overview stay on the dashboard. Pressing a row fills the
 /// composer, so the launch is the composer's own; ▶ starts an agent through the server's next-work launch, which
-/// claims the loose end and attaches the work item as the web does. Shown while its experimental switch is on and
-/// the server has next work. While the pointer or focus is inside, a refreshed snapshot waits, so a row never moves
+/// claims the loose end and attaches the work item as the web does. Shown while the server has next work.
+/// While the pointer or focus is inside, a refreshed snapshot waits, so a row never moves
 /// under the viewer.</summary>
 public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
     /// <summary>Rows the list holds: everyone waiting on the viewer, then the picks, up to this many.</summary>
@@ -66,7 +66,6 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
         _localDaemon     = localDaemon;
         _canLaunch       = canLaunch;
         _enabled         = enabled ?? (() => true);
-        _switchShown     = _enabled();
         _fill            = fill;
         _localCheckout   = localCheckout;
         _preferredVendor = preferredVendor;
@@ -74,14 +73,9 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
         ToggleMoreCommand = ReactiveCommand.Create(() => { MoreExpanded = !MoreExpanded; });
     }
 
-    /// <summary>The list shows from the moment the switch is on, loading until its first read, so the launcher keeps
-    /// its shape; only a server without next work, or no sign-in, hides it.</summary>
+    /// <summary>The list shows while a server can serve it, loading until its first read, so the launcher keeps
+    /// its shape; a server without next work, or no sign-in, hides it.</summary>
     public bool IsAvailable => _enabled() && !_unavailable;
-
-    volatile bool _switchShown;
-
-    /// <summary>The switch as the band last raised its status with, safe to read off the UI thread.</summary>
-    public bool SwitchShown => _switchShown;
 
     /// <summary>True until the first snapshot arrives.</summary>
     public bool IsLoading => IsAvailable && !_loaded && !_failed;
@@ -208,7 +202,6 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
     }
 
     void RaiseStatus() {
-        _switchShown = _enabled();
         this.RaisePropertyChanged(nameof(IsAvailable));
         this.RaisePropertyChanged(nameof(IsLoading));
         this.RaisePropertyChanged(nameof(Note));
