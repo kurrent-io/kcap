@@ -19,8 +19,8 @@
         <Style Selector="Border.startError.calm SelectableTextBlock#StartErrorText">
             <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
         </Style>
-        <!-- A picked work item is named on its chip in the row above, except where that row is hidden. -->
-        <Style Selector="views|LaunchComposerView:not(.compact) Panel#NextWorkSourceSlot.workItem">
+        <!-- A picked work item is named on its chip in the row above while that chip shows, else here. -->
+        <Style Selector="views|LaunchComposerView:not(.compact) Panel#NextWorkSourceSlot.workItem.chipShown">
             <Setter Property="IsVisible" Value="False" />
         </Style>
         <Style Selector="Button#WorkItemChip">
@@ -150,7 +150,9 @@
                 <StackPanel x:Name="CardStack">
                     <!-- The picked next-work task: the launch sends its line, then the goal as context, then the prompt the server
                          built for it. -->
-                    <Panel x:Name="NextWorkSourceSlot" Classes.workItem="{Binding NextWorkSource.IsWorkItem, FallbackValue=False}">
+                    <Panel x:Name="NextWorkSourceSlot" Classes.workItem="{Binding NextWorkSource.IsWorkItem, FallbackValue=False}"
+                           Classes.chipShown="{Binding #WorkItemChipSlot.IsVisible}">
+                    <Panel IsVisible="{Binding NextWorkSource, Converter={x:Static ObjectConverters.IsNotNull}}">
                     <Border x:Name="NextWorkSourceChip" Classes="composerSubCard" HorizontalAlignment="Left" MinHeight="28" Padding="10,2,3,2"
                             ToolTip.Tip="{Binding NextWorkSource.ContextSummary, FallbackValue={x:Null}}"
                             Background="{StaticResource KcapSurfaceRaisedBrush}" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="1">
@@ -172,6 +174,7 @@
                             </Button>
                         </StackPanel>
                     </Border>
+                    </Panel>
                     </Panel>
 
                     <views:AttachmentChipStrip x:Name="ChipStrip" Tray="{Binding Tray}"

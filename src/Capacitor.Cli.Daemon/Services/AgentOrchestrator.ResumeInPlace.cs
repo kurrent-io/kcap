@@ -194,6 +194,9 @@ internal partial class AgentOrchestrator {
 
         var outcome = await LaunchAdmittedAsync(command, consent, hold, resume, cancel, onPublished);
 
+        // Unpublished, no agent's teardown removes the checkout this attempt restored; a surviving runtime still runs in it.
+        if (resume.Agent is null && resume.Survivor is null) await DiscardRestoredAsync(restored, cmd.AgentId);
+
         // Every failure before this point that reached LaunchAdmittedAsync's own paths was reported there.
         if (resume.RefusedRegistration is not null) {
             // Refused, the server holds no live agent on the source, so only the lease fences a runtime that will not die.

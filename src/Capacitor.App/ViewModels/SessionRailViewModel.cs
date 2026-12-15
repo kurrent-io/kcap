@@ -890,7 +890,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         if (!row.HasValue && origin == AgentOrigin.Local)
             row = _directory.Rows.Lookup($"pending:{agentId}");
         if (!row.HasValue) return;
-        var groupKey = row.Value.SessionId is { } id && _workItemOf.Value.GetValueOrDefault(id) is { } workItem
+        var groupKey = row.Value.SessionId is { } id && WorkItemOf.GetValueOrDefault(id) is { } workItem
             ? WorkItemKey(workItem) : GroupKeyOf(row.Value);
         _collapsed.Remove(groupKey);
         Groups.FirstOrDefault(group => group.Key == groupKey)?.Expand();
@@ -922,16 +922,20 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     void RemoveWorkItem(string id) {
         if (_disposables.IsDisposed) return;
         if (_openSessionKey is { } open && _directory.Rows.Lookup(open) is { HasValue: true } row
-            && row.Value.SessionId is { } session && _workItemOf.Value.GetValueOrDefault(session) == id)
+            && row.Value.SessionId is { } session && WorkItemOf.GetValueOrDefault(session) == id)
             _closeWorkspace?.Invoke();
         SetRemoved(_removed.Append(WorkItemKey(id)), persist: true);
     }
 
-    public bool HasMarks => _marked.Value.Count > 0;
+    // Disposing the subjects makes their Value throw, and a quit keeps calling in after Dispose.
+    IReadOnlySet<string> Marked => _disposables.IsDisposed ? FrozenSet<string>.Empty : _marked.Value;
+    IReadOnlyDictionary<string, string> WorkItemOf => _disposables.IsDisposed ? FrozenDictionary<string, string>.Empty : _workItemOf.Value;
+
+    public bool HasMarks => Marked.Count > 0;
 
     /// Adds the row to the marked rows, or takes it out.
     public void ToggleMark(RailSessionViewModel row) {
-        var marked = new HashSet<string>(_marked.Value, StringComparer.Ordinal);
+        var marked = new HashSet<string>(Marked, StringComparer.Ordinal);
         if (!marked.Remove(row.Key)) marked.Add(row.Key);
         _markAnchor = row.Key;
         SetMarks(marked);
@@ -944,7 +948,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         var from = shown.FindIndex(r => r.Key == (_markAnchor ?? _openSessionKey));
         if (to < 0) return;
         if (from < 0) from = to;
-        var marked = new HashSet<string>(_marked.Value, StringComparer.Ordinal);
+        var marked = new HashSet<string>(Marked, StringComparer.Ordinal);
         for (var i = Math.Min(from, to); i <= Math.Max(from, to); i++) marked.Add(shown[i].Key);
         _markAnchor ??= row.Key;
         SetMarks(marked);
@@ -963,9 +967,9 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
 
     /// The menu for a row: over the marked rows when it is one of them, else over it alone.
     public IReadOnlyList<RowMenuItem> MenuFor(RailSessionViewModel row) {
-        if (!_marked.Value.Contains(row.Key)) ClearMarks();
+        if (!Marked.Contains(row.Key)) ClearMarks();
         IReadOnlyList<AgentRow> targets = HasMarks
-            ? [.. ShownRows().Where(r => _marked.Value.Contains(r.Key)).Select(r => r.Row)]
+            ? [.. ShownRows().Where(r => Marked.Contains(r.Key)).Select(r => r.Row)]
             : [row.Row];
         var items = new List<RowMenuItem>();
         foreach (var action in _actions) {
@@ -1057,12 +1061,12 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
 
     /// The rows a drag starting on this one carries: the marked rows when it is one of them, else it alone.
     public IReadOnlyList<RailSessionViewModel> Picked(RailSessionViewModel row) =>
-        _marked.Value.Contains(row.Key) ? [.. ShownRows().Where(r => _marked.Value.Contains(r.Key))] : [row];
+        Marked.Contains(row.Key) ? [.. ShownRows().Where(r => Marked.Contains(r.Key))] : [row];
 
     /// Dropping the sessions under a work item files them there; a null work item takes them out of theirs.
     /// Null when the drop would change nothing.
     public Action? DropOn(IEnumerable<string> sessions, string? workItemId) {
-        var workItemOf = _workItemOf.Value;
+        var workItemOf = WorkItemOf;
         if (workItemId is { } target) {
             List<string> moving = [.. sessions.Where(id => workItemOf.GetValueOrDefault(id) != target)];
             return _fileSession is not { } file || moving.Count == 0 ? null : () => {
@@ -1075,7 +1079,8 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     }
 
     void Drop(IReadOnlyList<string> sessions, string? workItem, Func<string, Task<bool>> send) {
-        var workItemOf = _workItemOf.Value;
+        if (_disposables.IsDisposed) return;
+        var workItemOf = WorkItemOf;
         foreach (var session in sessions) {
             _dropped[session] = workItem;
             if (workItem is null && workItemOf.TryGetValue(session, out var left)) _unfiledFrom[session] = left;

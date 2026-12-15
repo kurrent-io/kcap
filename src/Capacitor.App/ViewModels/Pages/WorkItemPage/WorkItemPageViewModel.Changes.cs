@@ -76,7 +76,10 @@ public sealed partial class WorkItemPageViewModel {
                 && await _api.MoveSessionAsync(sliceId, session.SessionId, ct)
                 && await _api.SetStatusAsync(sliceId, status.Wire(), ct),
             "Couldn't make a slice from that session");
-        if (!made) return;
+        if (!made) {
+            if (sliceId is not null && !IsDisposed) Message = "Made the slice, but couldn't finish moving the session into it";
+            return;
+        }
         _pending.SetStatus(sliceId!, status.Wire());
         Rebuild();
     }
@@ -146,7 +149,9 @@ public sealed partial class WorkItemPageViewModel {
                 && (status == WorkStatus.Open || await _api.SetStatusAsync(sliceId, status.Wire(), ct)),
             "Couldn't add that slice");
         if (!added) {
-            if (sliceId is null && NewPartTitle.Length == 0) NewPartTitle = title;
+            if (IsDisposed) return;
+            if (sliceId is not null) Message = "Added the slice, but couldn't set its status";
+            else if (NewPartTitle.Length == 0) NewPartTitle = title;
             return;
         }
         if (status != WorkStatus.Open) _pending.SetStatus(sliceId!, status.Wire());

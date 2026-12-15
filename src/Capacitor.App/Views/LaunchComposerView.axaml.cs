@@ -118,7 +118,13 @@ public partial class LaunchComposerView : UserControl {
         if (DataContext is not HomeViewModel vm || sender is not Control anchor) return;
 
         var machine = vm.SelectedMachine;
-        var options = await vm.ListRepositoriesAsync();
+        IReadOnlyList<RepositoryOption> options;
+        try {
+            options = await vm.ListRepositoriesAsync();
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap: list repositories failed: {ex}");
+            options = [];
+        }
         // A list read for another machine names paths that do not exist on this one.
         if (vm.SelectedMachine != machine) return;
         var add = vm.RemoteMachineSelected
@@ -183,7 +189,14 @@ public partial class LaunchComposerView : UserControl {
         var muted = this.Brush("KcapMutedBrush");
         var rows = new StackPanel { Spacing = 2, Margin = new Thickness(6) };
         var flyout = ChoiceMenus.PanelFlyout(rows, minWidth: 220);
-        foreach (var option in await vm.ListMachinesAsync())
+        IReadOnlyList<MachineOption> options;
+        try {
+            options = await vm.ListMachinesAsync();
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap: list machines failed: {ex}");
+            return;
+        }
+        foreach (var option in options)
             rows.Children.Add(MachineRow(vm, option, muted, flyout));
 
         ShowMenu(flyout, anchor);
@@ -372,7 +385,13 @@ public partial class LaunchComposerView : UserControl {
         var flyout = ChoiceMenus.PanelFlyout(rows, minWidth: 300);
 
         async void Choose(string? baseRef) {
-            var problem = await vm.ChooseBaseRefAsync(baseRef);
+            string? problem;
+            try {
+                problem = await vm.ChooseBaseRefAsync(baseRef);
+            } catch (Exception ex) {
+                Console.Error.WriteLine($"kcap: choose base ref failed: {ex}");
+                problem = "Picked for this launch, but couldn't remember it for next time. Pick it again to retry.";
+            }
             error.Text = problem;
             error.IsVisible = problem is not null;
             if (problem is null) flyout.Hide();
