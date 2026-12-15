@@ -149,6 +149,13 @@ internal partial class AgentOrchestrator {
     async Task<CommandOutcome> LaunchInPlaceAsync(
             LaunchAgentCommand cmd, ResumeInPlaceLaunch inPlace, SourceLeaseKeeper lease, string consented, LaunchConsentOutcome consent, LaunchHold hold,
             CancellationToken cancel, Action<AgentInstance>? onPublished) {
+        // Before the restore writes anything, and again after it: consent can finish minutes before this runs.
+        if (await InPlaceConsentPathAsync(inPlace.Directory) != consented) {
+            await _server.LaunchFailedAsync(cmd.AgentId, ResumeInPlaceRefusals.DirectoryNotAllowed);
+
+            return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
+        }
+
         var (ready, restored) = await RestoreForResumeAsync(inPlace);
         if (!ready) {
             await _server.LaunchFailedAsync(cmd.AgentId, ResumeInPlaceRefusals.RestoreFailed);
