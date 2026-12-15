@@ -72,6 +72,25 @@ public partial class IdeHostTests {
         await Assert.That(after.ContainsKey("queue")).IsFalse();
     }
 
+    /// <summary>A join's queue arrives before its grant is announced, so another session's grant changing in between
+    /// does not lose it.</summary>
+    [Test]
+    public async Task A_queue_that_arrives_before_its_join_is_announced_is_kept() {
+        using var host = new Host();
+        host.Established.OnNext(new HashSet<string> { "a2" });
+        host.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected));
+        host.Directory.Rows.AddOrUpdate(Row("a1", App));
+        await host.InitializeAsync();
+        await WatchAsync(host, "a1");
+
+        host.Lane.PendingInputSubject.OnNext(new("a1", [new QueuedInputItem { DispatchId = QueuedId, Text = "hi", DispatchedAt = QueuedAt }]));
+        host.Established.OnNext(new HashSet<string>());
+        host.Established.OnNext(new HashSet<string> { "a1" });
+        var after = (await UpsertsAsync(host, "agents-1")).Last().AsObject();
+
+        await Assert.That(after.ContainsKey("queue")).IsTrue();
+    }
+
     /// <summary>What was read under one connection is not shown once it ends.</summary>
     [Test]
     public async Task A_sign_out_drops_the_queue_and_held_messages() {

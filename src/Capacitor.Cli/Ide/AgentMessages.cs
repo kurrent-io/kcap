@@ -172,8 +172,10 @@ internal sealed class AgentMessages : IDisposable {
         lock (_lock) {
             if (_disposed) return;
 
+            // A join's queue arrives before its grant is announced, so only a grant withdrawn retires one.
+            var withdrawn = _established.Where(session => !established.Contains(session)).ToList();
             _established = established;
-            foreach (var session in _bySession.Keys.Where(session => !established.Contains(session)).ToList()) _bySession.Remove(session);
+            foreach (var session in withdrawn) _bySession.Remove(session);
             Publish();
         }
     }
