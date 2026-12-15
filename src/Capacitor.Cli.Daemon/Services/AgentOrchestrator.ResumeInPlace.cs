@@ -64,7 +64,8 @@ internal partial class AgentOrchestrator {
         if (restored is null) return;
 
         try {
-            await WorktreeManager.RemoveAsync(restored, _time, keepUnsavedWork: false);
+            // It goes by path, so work found there belongs to whatever replaced it and stays.
+            await WorktreeManager.RemoveAsync(restored, _time);
         } catch (Exception ex) {
             LogCleanupStepFailed(ex, "removing a refused resume's restored worktree", agentId);
         }
