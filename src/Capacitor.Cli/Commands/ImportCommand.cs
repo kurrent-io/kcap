@@ -441,6 +441,8 @@ class ImportCommand(
     /// Conversely, a routed parent's <c>SubagentChildren</c> is pruned to children that are
     /// actually in <paramref name="routed"/> — the wider discovery scan may only be used to
     /// DISCOVER links, never to WIDEN the import plan with a session the caller filtered out.
+    /// A child in the parent's own <c>subagents/</c> directory is kept: it is never a session of its own,
+    /// so it can only reach the server through its parent.
     /// Children whose parent IS in <paramref name="routed"/> are left untouched.
     /// </summary>
     internal static List<SessionClassification> ReconcileOrphanedCursorSubagentChildren(
@@ -477,7 +479,7 @@ class ImportCommand(
                 // and imported here.
                 if (reconciled.TryGetValue("SubagentChildren", out var kidsObj)
                  && kidsObj is List<CursorImportSource.CursorSubagentChild> kids) {
-                    var keptKids = kids.Where(k => routedIds.Contains(k.SessionId)).ToList();
+                    var keptKids = kids.Where(k => k.UnderParent || routedIds.Contains(k.SessionId)).ToList();
 
                     if (keptKids.Count != kids.Count) {
                         var d = new Dictionary<string, object?>(reconciled);

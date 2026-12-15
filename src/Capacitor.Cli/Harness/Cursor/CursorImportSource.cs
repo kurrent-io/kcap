@@ -307,13 +307,38 @@ internal sealed class CursorImportSource : IImportSource {
         foreach (var workspaceMap in pathsByWorkspace.Values)
             foreach (var (childId, lnk) in CursorSubagentCorrelator.Correlate(workspaceMap.Select(kv => (kv.Key, kv.Value))))
                 subagentLinks[childId] = lnk;
+
+        // A child under its parent's subagents/ directory is linked by that directory alone. It stays out of the
+        // correlator: its own Task prompts would otherwise make it a candidate parent, which can claim its parent or
+        // make another session's match ambiguous.
+        var directoryChildren = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var workspaceMap in pathsByWorkspace.Values) {
+            foreach (var (parentId, parentPath) in workspaceMap) {
+                foreach (var (childId, childPath) in CursorSubagentTranscripts.Under(Path.GetDirectoryName(parentPath)!)) {
+                    pathBySession[childId] = childPath;
+                    if (!subagentLinks.TryGetValue(childId, out var matched) || matched.ParentSessionId != parentId)
+                        subagentLinks[childId] = new CursorSubagentCorrelator.SubagentLink(parentId, null);
+                    directoryChildren.Add(childId);
+                }
+            }
+        }
+
+        // A parent's import sends its children but not theirs, so a directory child of a prompt-matched child goes
+        // under the session at the top of that chain.
+        foreach (var childId in directoryChildren) {
+            var link = subagentLinks[childId];
+            var root = link.ParentSessionId;
+            var seen = new HashSet<string>(StringComparer.Ordinal) { childId };
+            while (subagentLinks.TryGetValue(root, out var up) && seen.Add(root)) root = up.ParentSessionId;
+            if (root != link.ParentSessionId) subagentLinks[childId] = new CursorSubagentCorrelator.SubagentLink(root, link.SubagentType);
+        }
         var childrenByParent = new Dictionary<string, List<CursorSubagentChild>>(StringComparer.Ordinal);
         foreach (var (childId, lnk) in subagentLinks) {
             if (!childrenByParent.TryGetValue(lnk.ParentSessionId, out var kids)) {
                 kids = [];
                 childrenByParent[lnk.ParentSessionId] = kids;
             }
-            kids.Add(new CursorSubagentChild(childId, pathBySession.GetValueOrDefault(childId, ""), lnk.SubagentType));
+            kids.Add(new CursorSubagentChild(childId, pathBySession.GetValueOrDefault(childId, ""), lnk.SubagentType, directoryChildren.Contains(childId)));
         }
 
         foreach (var s in sessions) {
@@ -656,8 +681,10 @@ internal sealed class CursorImportSource : IImportSource {
     }
 
     /// <summary>A Cursor subagent child correlated to a parent: its own session id (used as the
-    /// AgentSubsession agent id), its transcript path, and the parent's declared subagent_type.</summary>
-    internal sealed record CursorSubagentChild(string SessionId, string TranscriptPath, string? SubagentType);
+    /// AgentSubsession agent id), its transcript path, and the parent's declared subagent_type.
+    /// <paramref name="UnderParent"/> marks a transcript in the parent's <c>subagents/</c> directory: it is never
+    /// discovered as a session of its own, so it travels with its parent rather than being pruned from the plan.</summary>
+    internal sealed record CursorSubagentChild(string SessionId, string TranscriptPath, string? SubagentType, bool UnderParent = false);
 
     /// <summary>
     /// Stamps subagent correlation onto a session's SourceMeta (SourceMeta is read-only, so every
