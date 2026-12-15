@@ -112,9 +112,10 @@
       "required": ["via", "action"],
       "properties": {
         "via": { "enum": ["native", "mcp", "shell", "code", "other"] },
+        "actor": { "enum": ["agent", "user"] },
         "language": { "$ref": "#/$defs/label" },
         "action": { "$ref": "#/$defs/action" },
-        "input": { "type": "array", "minItems": 1, "maxItems": 32, "items": { "$ref": "#/$defs/input" } },
+        "input": { "type": "array", "minItems": 1, "maxItems": 64, "items": { "$ref": "#/$defs/input" } },
         "hints": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/action" } },
         "partial": { "const": true }
       },
@@ -170,6 +171,9 @@
       "properties": {
         "outcome": { "enum": ["succeeded", "failed", "denied", "cancelled", "unknown"] },
         "origin": { "enum": ["reported", "synthetic"] },
+        "terminal": { "type": "boolean", "default": true },
+        "mcp": { "$ref": "#/$defs/endpoint" },
+        "output_truncated": { "const": true },
         "exit_code": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 },
         "duration_ms": { "$ref": "#/$defs/count" },
         "lines": { "$ref": "#/$defs/count" },
@@ -177,6 +181,10 @@
         "changes": { "$ref": "#/$defs/changes" },
         "previews": { "type": "array", "minItems": 1, "maxItems": 8, "items": { "$ref": "#/$defs/preview" } },
         "partial": { "const": true }
+      },
+      "if": { "required": ["terminal"], "properties": { "terminal": { "const": false } } },
+      "then": {
+        "properties": { "outcome": { "const": "unknown" }, "exit_code": false, "changes": false }
       },
       "additionalProperties": false
     }
@@ -189,6 +197,11 @@
     { "v": 1, "calls": [{ "via": "code", "language": "javascript", "action": { "kind": "code.run" }, "input": [{ "role": "code", "arg": ["input"] }], "hints": [{ "kind": "web.fetch", "url": "https://example.org/" }] }] },
     { "v": 1, "result": { "origin": "reported", "outcome": "failed", "exit_code": 2, "previews": [{ "role": "stderr", "text": "No such file" }] } },
     { "v": 1, "result": { "origin": "reported", "outcome": "succeeded", "changes": [] } },
+    { "v": 1, "result": { "origin": "reported", "terminal": false, "outcome": "unknown" } },
+    { "v": 1, "result": { "origin": "reported", "outcome": "succeeded", "mcp": { "server": "plans", "tool": "get_plan" } } },
+    { "v": 1, "calls": [{ "via": "native", "action": { "kind": "file.change", "changes": [{ "op": "edit", "path": "a.cs" }] }, "input": [{ "role": "before", "arg": ["edits", 0, "oldText"] }, { "role": "after", "arg": ["edits", 0, "newText"] }] }] },
+    { "v": 1, "calls": [{ "via": "code", "language": "python", "action": { "kind": "code.run" }, "input": [{ "role": "code", "arg": ["code"] }] }] },
+    { "v": 1, "calls": [{ "actor": "user", "via": "shell", "action": { "kind": "command.run" }, "input": [{ "role": "command", "arg": ["command"] }] }] },
     { "v": 1, "result": { "origin": "synthetic", "outcome": "succeeded" } }
   ]
 }

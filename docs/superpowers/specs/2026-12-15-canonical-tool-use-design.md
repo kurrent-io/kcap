@@ -86,7 +86,8 @@ The join produces this read model for both server and desktop. Each half combine
 ```text
 ToolUse
   key          session, agent stream, call event id, slot
-  call         call id, native name, ACP kind, time, via, action, inputs, hints
+  call         call id, recorded name, ACP kind, time, actor, via, action, inputs, hints
+  progress?    latest nonterminal observation
   result?      result event id, time, outcome, origin, output, previews, measurements, changes
   state        pending | answered | missing | unavailable
 ```
@@ -99,7 +100,7 @@ Key the row by the existing session and agent stream, call event id and zero-bas
 
 In stream order, attach a result to the single unanswered matching call. Retain out-of-order halves until the ordered history is available. A reused id after settlement starts another occurrence. If ids collide among open calls, are absent or leave an orphan, preserve the separate records with unresolved status. Never guess from nearby text, tools, timing or a dispatch. A bounded page can ask for the other half using the row key. A closed page alone cannot prove the session ended.
 
-A live, unanswered call is pending. Permission state can overlay it. An ended session without a result shows “No result recorded”. A received result with insufficient evidence is settled with `unknown`. A result outside a loaded slice is “Result unavailable” until resolved. None of those states is success. A late matching result updates the same row.
+A live, unanswered call is pending. Permission state can overlay it. A `terminal: false` observation updates progress and leaves the call open. It carries `outcome: unknown` and cannot supersede a terminal answer. Omission of `terminal` means true. An ended session without a terminal answer shows “No final result recorded”. A terminal answer with insufficient evidence settles as `unknown`. A result outside a loaded slice is “Result unavailable” until resolved. None of those states is success. A late matching result updates the same row.
 
 ## Normalization rules
 
@@ -149,6 +150,27 @@ Apply each adapter’s documented terminal signals. An explicit denial or cancel
 
 Claude’s `is_error` lives on the result block. Share a line’s `toolUseResult` only when there is exactly one result. OpenCode supplies a terminal status. Codex can supply separate exec and patch telemetry. Derive the final block after same-batch amendments in [CanonicalBatchAssembler](../../../src/Capacitor.Cli.Core/Transcripts/CanonicalBatchAssembler.cs). A later batch cannot amend an already stored event today. Leave unsupported facts unknown and test that split explicitly. Do not wait to post a call, rewrite stored history or invent a result for an ACP update that emitted none.
 
+### What Antigravity CLI and Pi change
+
+Replaying local JSONL through the existing projections tested the following cases. These observations describe the sample. Hosted behavior below comes from the daemon readers.
+
+| Harness | Files | Calls | Result records | What the join must preserve |
+|---|---:|---:|---:|---|
+| Antigravity CLI (`agy`) | 92 | 252 | 252 | Four results preceded their planner in file order. All pairs agreed after sorting by step. One record still said `RUNNING`. |
+| Pi | 21 | 3,768 | 3,761 | Seven calls had no matching result. One assistant entry contained twelve calls. |
+
+**Antigravity CLI.** A `PLANNER_RESPONSE.tool_calls[]` entry contains `name` and `args`. The following `GENERIC` steps lack call ids. Keep the [projection’s step and slot ids, planner boundaries and held results](../../../src/Capacitor.Models.Transcripts/Harness/Antigravity/AntigravityTranscriptEvents.cs). Only the adapter resolves this ordering. A standalone model error stays outside tool use.
+
+* [AntigravityToolNames](../../../src/Capacitor.Models.Transcripts/Harness/Antigravity/AntigravityToolNames.cs) already translates names and keys. Keep `antigravity.native_name` for inspection. Read `read_file.Path` or `view_file.AbsolutePath` and convert inclusive `StartLine` and `EndLine` to a range. Point `input` at the **stored** keys, such as `command` for `run_command.CommandLine` and `old_string` for `edit_file.Target`. Take MCP identity from `ServerName` and `ToolName` before flattening `Arguments`.
+* Seventeen `DONE` commands reported nonzero exits. Decode the harness’s leading exit marker after timing headers for a matched command only. Keep the exit code and the adapter’s failure signal. A `RUNNING` background reply needs `terminal: false` before the projection loses that status. Older rows lacking that evidence may remain unknown. Keep this fact in `kcap_tool`, since existing readers interpret an Antigravity result extension as a failure.
+* [Hosted NDJSON](../../../src/Capacitor.Cli.Daemon/Harness/Antigravity/AntigravityNdjson.cs) already correlates by step index and waits for `DONE` or `ERROR`. Reuse those identities and classify an interrupted synthetic settlement separately. Compare action and outcome across paths without requiring identical call ids.
+
+**Pi.** [PiTranscriptEvents](../../../src/Capacitor.Models.Transcripts/Harness/Pi/PiTranscriptEvents.cs) emits each assistant `toolCall` block separately. Match `id` to `toolResult.toolCallId` along the result’s entry ancestry. Never borrow an answer across sibling branches. Preserve `isError` as three states, including absent. When the user runs a `bashExecution` entry, keep the generated pair and mark `actor: user`. Omit the actor when unknown.
+
+* All 615 sampled edits used `path` and `edits[]`. Each edit references `oldText` and `newText` in order. One file with twenty replacements needs forty references and counts as one file. If the budget runs out, keep whole pairs and mark `partial`. Show the reported `details.diff` or `details.patch` as a bounded preview. Preserve `details.truncation.truncated` as `output_truncated` when true. Mark omitted non-text blocks as partial without copying image data.
+* `ctx_execute` and `ctx_execute_file` supplied explicit `language` and `code` on 748 calls, including 610 Python and 89 JavaScript calls. Map these to `code.run`. A file supplied to a script does not prove it read or changed that file. Keep `ctx_batch_execute` as one execution with ordered command references. Treat `ctx_search` as an extension search of unknown scope. Reading `SKILL.md` remains a file read.
+* The [Pi MCP bridge](../../../src/Capacitor.Cli.Core/Harness/Pi/PiMcpExtensionInstaller.cs) sanitizes its registered name. On 399 results the endpoint was explicit in `details.server` and `details.tool`. Emit `result.mcp` for a recognized bridge result. The join may refine a generic matching bridge call into `mcp.call` when the endpoint reproduces its registered name. Never overwrite a conflicting call identity or infer one by splitting underscores. [Pi RPC](../../../src/Capacitor.Cli.Daemon/Harness/Pi/PiRpc.cs) must extract these facts before reducing `tool_execution_end.result` to text.
+
 ## One presentation path
 
 ```text
@@ -174,7 +196,7 @@ Treat every derived value as untrusted and subject to the same redaction and acc
 
 ## Decision test
 
-Pilot one end-to-end slice on Claude, OpenCode and Codex. Use reads, a failed patch, one skill, one MCP invocation and both web actions. Include the literal and ambiguous command pairs above. Run the new presenter beside current readers before retiring any of them.
+Pilot one end-to-end slice on Claude, OpenCode and Codex. Add Antigravity and Pi replay fixtures for out-of-order results, nonterminal progress, branch isolation, multi-edit inputs and late MCP identity. Use reads, a failed patch, one skill, one MCP invocation and both web actions. Include the literal and ambiguous command pairs above. Run the new presenter beside current readers before retiring any of them.
 
 | Question | Evidence required to expand |
 |---|---|
