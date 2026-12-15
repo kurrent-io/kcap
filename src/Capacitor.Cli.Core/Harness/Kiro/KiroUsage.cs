@@ -3,22 +3,12 @@ using System.Text.Json.Nodes;
 namespace Capacitor.Cli.Core.Harness.Kiro;
 
 /// <summary>
-/// Reads Kiro's per-turn usage from a session's <c>{id}.json</c> metadata and
-/// injects it onto the matching JSONL transcript line. Each
-/// <c>user_turn_metadatas[]</c> entry carries billing <c>metering_usage[]</c>
-/// (credits) and an end-of-turn <c>context_usage_percentage</c>, plus
-/// <c>input_token_count</c>/<c>output_token_count</c> that Kiro persists as 0
-/// today (the CLI discards the Amazon-Q API's TokenUsage — upstream aws#2397).
-/// This lives in the <c>.json</c>, not the <c>.jsonl</c> the server normalizer
-/// sees. So the CLI maps each turn's usage to its <b>final</b> message id (the
-/// turn's last entry in <c>message_ids[]</c> — the final assistant response) and
-/// stamps a <c>_kcap_usage</c> object on that transcript line;
-/// <c>KiroTranscriptNormalizer</c> lifts credits/context% onto
-/// <c>extensions.kiro</c> and, when the token counts are non-zero, stamps a
-/// canonical <c>$usage</c> (the hedge: dormant now, auto-lights if a
-/// future kiro-cli release populates them). The session <c>model_id</c> rides
-/// alongside the token counts so that <c>$usage</c> has a model. Import-only today
-/// (the live path would key off Kiro's per-turn <c>stop</c> hook).
+/// Reads Kiro CLI's per-turn usage from a session's <c>{id}.json</c>, which the <c>.jsonl</c> transcript lacks.
+/// Each <c>user_turn_metadatas[]</c> entry carries billed <c>metering_usage[]</c> credits, an end-of-turn
+/// <c>context_usage_percentage</c> and token counts Kiro writes as 0 (upstream aws#2397), keyed here by the turn's
+/// final message id, its reply. The reply carries the context fill and any non-zero token counts in
+/// <c>_kcap_usage</c>; the credits go on a <c>KiroUsageBackfilled</c> line keyed by the same id, from import and
+/// recorder alike, so the server counts them once.
 /// </summary>
 public static class KiroUsage {
     public readonly record struct TurnUsage(
@@ -123,6 +113,63 @@ public static class KiroUsage {
             return root.ToJsonString();
         } catch {
             return line;
+        }
+    }
+
+    /// <summary>Line numbers for backfill lines, clear of real lines and of the other harnesses' bands; the server
+    /// keeps every number at or above its synthetic floor out of the session's line watermark.</summary>
+    public const int BackfillLineBase = 2_000_000_000;
+
+    /// <summary>The line the server stores as a turn's <c>KiroUsageBackfilled</c>, keyed by its anchor.</summary>
+    public static string BackfillLine(string anchor, double credits, double? contextPct) {
+        var data = new JsonObject {
+            ["message_id"] = anchor,
+            ["credits"]    = credits,
+        };
+        if (contextPct is { } pct) data["context_usage_percentage"] = pct;
+
+        return new JsonObject { ["kind"] = "KiroUsageBackfilled", ["data"] = data }.ToJsonString();
+    }
+
+    /// <summary>A turn's backfill line number: its position among the anchors, as a live recorder numbers it.</summary>
+    public static int BackfillLineNumber(int anchorPosition) => checked(BackfillLineBase + anchorPosition);
+
+    /// <summary>
+    /// What an import sends, numbered: the transcript with each reply's context fill and no credits, then a backfill
+    /// line for each turn whose reply is at or after <paramref name="startLine"/>. A turn's credits ride only its
+    /// backfill, which a live recorder sends on the same id, so a session imported while it is recorded counts them
+    /// once. A turn whose reply the server already holds gets none: an import may have stamped its credits there.
+    /// </summary>
+    public static IReadOnlyList<(string Line, int Number)> ImportLines(
+            IReadOnlyList<string> lines, IReadOnlyDictionary<string, TurnUsage> anchors, int startLine) {
+        var rows = new List<(string, int)>(lines.Count + anchors.Count);
+        var sent = new HashSet<string>(StringComparer.Ordinal);
+
+        for (var i = 0; i < lines.Count; i++) {
+            var line = lines[i];
+            if (i >= startLine && ReplyId(line) is { } id && anchors.ContainsKey(id)) sent.Add(id);
+            rows.Add((string.IsNullOrWhiteSpace(line) ? line : EnrichLine(line, anchors, withCredits: false), i));
+        }
+
+        var position = 0;
+        foreach (var (anchor, usage) in anchors) {
+            if (sent.Contains(anchor) && usage is not { Credits: 0, ContextPct: null })
+                rows.Add((BackfillLine(anchor, usage.Credits, usage.ContextPct), BackfillLineNumber(position)));
+            position++;
+        }
+
+        return rows;
+    }
+
+    static string? ReplyId(string line) {
+        if (string.IsNullOrWhiteSpace(line)) return null;
+
+        try {
+            return JsonNode.Parse(line) is JsonObject root && root["kind"]?.GetValue<string>() == "AssistantMessage"
+                ? root["data"]?["message_id"]?.GetValue<string>()
+                : null;
+        } catch {
+            return null;
         }
     }
 }

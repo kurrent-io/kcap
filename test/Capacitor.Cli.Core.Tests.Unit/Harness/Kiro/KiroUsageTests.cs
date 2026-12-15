@@ -48,6 +48,33 @@ public class KiroUsageTests {
         await Assert.That(KiroUsage.EnrichLine(prompt, map)).DoesNotContain("_kcap_usage");
     }
 
+    const string Reply = """{"version":"v1","kind":"AssistantMessage","data":{"message_id":"a2","content":[{"kind":"text","data":"done"}]}}""";
+
+    /// <summary>A live recorder sends the same backfill line, so the turn's credits count once whichever arrives
+    /// first.</summary>
+    [Test]
+    public async Task An_imported_turn_carries_its_credits_on_its_backfill_only() {
+        string[] lines = ["""{"version":"v1","kind":"Prompt","data":{"message_id":"u1","content":[]}}""", Reply];
+
+        var rows = KiroUsage.ImportLines(lines, KiroUsage.AnchorMap(Meta), startLine: 0);
+
+        await Assert.That(rows.Count).IsEqualTo(3);
+        await Assert.That(rows[1].Line).Contains("5.2612");
+        await Assert.That(rows[1].Line).DoesNotContain("credits");
+        await Assert.That(rows[2]).IsEqualTo((KiroUsage.BackfillLine("a2", 0.75, 5.2612), KiroUsage.BackfillLineNumber(0)));
+        await Assert.That(rows.Take(2).Select(r => r.Number)).IsEquivalentTo([0, 1]);
+    }
+
+    /// <summary>The server already holds the reply, which an earlier import may have stamped with the credits.</summary>
+    [Test]
+    public async Task A_turn_the_server_already_holds_gets_no_backfill() {
+        string[] lines = ["""{"version":"v1","kind":"Prompt","data":{"message_id":"u1","content":[]}}""", Reply];
+
+        var rows = KiroUsage.ImportLines(lines, KiroUsage.AnchorMap(Meta), startLine: 2);
+
+        await Assert.That(rows.Count).IsEqualTo(2);
+    }
+
     [Test]
     [Arguments(null)]
     [Arguments("not json")]

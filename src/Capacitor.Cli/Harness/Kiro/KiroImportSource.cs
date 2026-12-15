@@ -192,22 +192,18 @@ internal sealed class KiroImportSource : IImportSource {
             _                                                => 0,
         };
 
-        // Enrich the turn-final assistant lines with per-turn usage (credits /
-        // context%) read from the sibling {id}.json — Kiro's JSONL carries none.
-        // When there's usage, send an enriched copy (same lines/order/numbers, a
-        // _kcap_usage field added to the anchor lines); otherwise send the file
-        // as-is. The enriched copy is a temp file SendTranscriptBatches reads.
-        // KAS logs each turn's usage in the transcript itself.
+        // Kiro CLI keeps each turn's usage in the sibling {id}.json; KAS logs it in the transcript itself.
         var anchors  = KiroUsage.AnchorMap(KiroKasSessions.IsMessagesPath(transcriptPath) ? null : SafeReadText(Path.ChangeExtension(transcriptPath, ".json")));
         var sendPath = transcriptPath;
         string? enrichedTemp = null;
+        Func<int, int?>? lineNumberFor = null;
 
         if (anchors.Count > 0) {
-            enrichedTemp = Path.Combine(Path.GetTempPath(), $"kcap-kiro-usage-{classification.SessionId}-{Guid.NewGuid():N}.jsonl");
-            var enriched = File.ReadLinesShared(transcriptPath)
-                .Select(l => string.IsNullOrWhiteSpace(l) ? l : KiroUsage.EnrichLine(l, anchors));
-            await File.WriteAllLinesAsync(enrichedTemp, enriched, ct);
-            sendPath = enrichedTemp;
+            var rows = KiroUsage.ImportLines(File.ReadLinesShared(transcriptPath).ToList(), anchors, startLine);
+            enrichedTemp  = Path.Combine(Path.GetTempPath(), $"kcap-kiro-usage-{classification.SessionId}-{Guid.NewGuid():N}.jsonl");
+            await File.WriteAllLinesAsync(enrichedTemp, rows.Select(r => r.Line), ct);
+            sendPath      = enrichedTemp;
+            lineNumberFor = i => i < rows.Count ? rows[i].Number : null;
         }
 
         int sent;
@@ -220,8 +216,9 @@ internal sealed class KiroImportSource : IImportSource {
                 agentId:    null,
                 startLine:  startLine,
                 time:       _time,
-                vendor:     Vendor,
-                progress:   ctx.Progress);
+                vendor:        Vendor,
+                lineNumberFor: lineNumberFor,
+                progress:      ctx.Progress);
         } catch {
             return ImportOutcome.Failed;
         } finally {
