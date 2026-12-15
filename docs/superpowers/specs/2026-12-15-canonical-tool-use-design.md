@@ -61,6 +61,16 @@ For example, this is one element of `tool_calls`. The command requests two opera
 
 The [examples](canonical-tool-use.examples.json) contain independent scenarios. Each `events` list shows observations in arrival order. `source`, `id`, `type` and `expect` are fixture labels. Only `payload` goes through the named Protobuf message. These synthetic examples combine edge cases to exercise the reader. Actual projections preserve each vendor’s call grouping, timestamps and ID derivations. No scenario wrapper goes on the wire.
 
+The companion schema repository pairs selected client inputs with proposed payloads in `schema/fixtures/histories/`. Run `python3 schema/fixtures/verify_client_inputs.py /path/to/kcap` from that repository when refreshing them. Review changed inputs and expected mappings together. Preserve the original format-1 expectations in the client suite.
+
+| Client source | What the shared reader should show |
+| --- | --- |
+| [Claude transcript](../../../test/Capacitor.Models.Transcripts.Tests.Unit/Harness/Claude/Fixtures/claude-parity.jsonl) | One charge for repeated usage. Keep the unmatched failure separate from the successful call. |
+| [Codex rollout](../../../test/Capacitor.Models.Transcripts.Tests.Unit/Harness/Codex/Fixtures/codex-parity.jsonl) | A search with a synthetic status and no invented hits. A later patch report amends the result by ID. |
+| [OpenCode write and shell read](../../../test/Capacitor.Models.Transcripts.Tests.Unit/Harness/OpenCode/Fixtures/v2-tool-turn.jsonl) and [native error](../../../test/Capacitor.Models.Transcripts.Tests.Unit/Harness/OpenCode/Fixtures/v2-shell-and-error.jsonl) | A shell read and native read have the same kind. Only the missing-file read fails. |
+| [Kiro tool results](../../../test/Capacitor.Models.Transcripts.Tests.Unit/Harness/Kiro/Fixtures/kiro-turns.jsonl) | Resolve only the matching call. Preserve an unmatched failure and an unknown outcome independently. |
+| [Antigravity resume](../../../test/Capacitor.Cli.Daemon.Tests.Unit/Harness/Antigravity/Engine/Fixtures/resume-trajectory.json) and [next snapshot](../../../test/Capacitor.Cli.Daemon.Tests.Unit/Harness/Antigravity/Engine/Fixtures/resume-snapshot.jsonl) | Distinguish the repeated prefix from a new response with identical text. |
+
 ### Mapping the extension proposal
 
 Use the shared fields for new writes. The earlier `extensions.kcap_tool` schema described an experiment. Do not emit parallel representations or assume that existing data contains that block. When reading an experimental recording, accept only validated, unambiguous fallback evidence and never shift a missing slot to another call.
