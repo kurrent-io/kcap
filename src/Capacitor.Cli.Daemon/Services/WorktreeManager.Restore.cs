@@ -4,12 +4,16 @@ namespace Capacitor.Cli.Daemon.Services;
 
 public partial class WorktreeManager {
     /// <summary>The repository whose agent worktree <paramref name="worktreePath"/> was: only a path directly under an
-    /// existing repository's <c>.capacitor/worktrees</c> is one the daemon may check out again.</summary>
+    /// existing repository's <c>.capacitor/worktrees</c> is one the daemon may check out again. A link at either of
+    /// those two would carry the checkout outside the repository, before anything authorizes where it lands.</summary>
     public static string? RestorableSource(string worktreePath) {
         var path = Path.TrimEndingDirectorySeparator(worktreePath);
-        var repo = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(path)));
+        var root = Path.GetDirectoryName(path);
+        var capacitor = Path.GetDirectoryName(root);
+        var repo = Path.GetDirectoryName(capacitor);
 
         return repo is not null && Path.Combine(repo, ".capacitor", "worktrees", Path.GetFileName(path)) == path && Directory.Exists(repo)
+            && !IsLink(capacitor!) && !IsLink(root!)
             ? repo
             : null;
     }
@@ -19,6 +23,11 @@ public partial class WorktreeManager {
     /// detached at the repository's HEAD, as resuming a session in one's own checkout finds whatever is there.</summary>
     public async Task RestoreAsync(string repoPath, string worktreePath, string? branch, CancellationToken ct) {
         var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(worktreePath));
+
+        // A directory deleted by hand stays registered, holding its branch and refusing an add at its path. Only that
+        // one registration goes: a prune would clear every other stale one too.
+        if (!Directory.Exists(worktreePath))
+            await WithWorktreeMetadataGate(repoPath, time, () => RunGitBestEffort(repoPath, time, "worktree", "remove", "--force", worktreePath));
 
         if (!string.IsNullOrWhiteSpace(branch) && await IsValidRefNameAsync(repoPath, branch)
          && await ReadLocalBranchAsync(repoPath, branch) is { Tip: { } tip, CheckedOut: false }) {
