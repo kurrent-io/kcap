@@ -13,6 +13,8 @@ using Capacitor.Cli.Core.Telemetry;
 using Capacitor.Cli.Core.WorkItems;
 using Capacitor.Cli.Recording.PrDetection;
 using Capacitor.Cli.Recording;
+using Capacitor.Cli.Harness.Claude;
+using Capacitor.Cli.SessionStartMemory;
 
 namespace Capacitor.Cli.Commands;
 
@@ -27,10 +29,15 @@ partial class McpFlowsServer(
         // Prefer the `--driver` stamp from this server's own registration (deterministic for the JSON
         // harnesses); fall back to env inference for Claude/Codex, whose registrations are unstamped.
         var driverVendor  = DriverVendor.Infer(driverArg);
-        var callerAgentId = HostedAgent.FromEnvironment().AgentId;
+        var hosted        = HostedAgent.FromEnvironment();
+        var callerAgentId = hosted.AgentId;
         var repository    = new CwdRepository(config, cwd, router, time);
 
-        var server = new McpServerDescriptor("kcap-flows", "flows", null, BuildToolsList()) {
+        // The last answer the SessionStart hook had from the server: asking it here would hold up the handshake.
+        var takesWakeUps = profiles.Resolution.ServerUrl is { } url && SessionStartFlowsCatalogCache.Default(config).ReadWakeUps(url) is true;
+        var audience     = SessionStartAudience.From(hosted) with { IsHeadless = ClaudeEntrypoint.IsHeadless(Environment.GetEnvironmentVariable) };
+
+        var server = new McpServerDescriptor("kcap-flows", "flows", InstructionsFor(audience, takesWakeUps), BuildToolsList()) {
             OrderKey               = RoundOrderKey,
             RejectsNonStringMethod = false,
             // A start or round POST can be held open server-side for an admission wait or a whole round, and a
@@ -46,6 +53,11 @@ partial class McpFlowsServer(
                 reviewerVendorPreference: LoadReviewerVendorPreferenceAsync,
                 callerAgentId: callerAgentId));
     }
+
+    /// <summary>How to wait, for an agent kcap can wake. Claude Code sends a server's instructions again after a
+    /// compaction, so this holds even when the SessionStart hook could not deliver its copy.</summary>
+    internal static string? InstructionsFor(SessionStartAudience audience, bool takesWakeUps) =>
+        audience.GetsWakeUps && takesWakeUps ? SessionStartFlowsLane.WakeUpNudge : null;
 
     /// <summary>A flow's rounds run one at a time per participant, in the order they arrive: the server refuses a
     /// round for a participant whose previous round is still running.</summary>

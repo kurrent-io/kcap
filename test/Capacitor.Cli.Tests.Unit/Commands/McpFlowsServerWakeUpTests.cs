@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Recording.PrDetection;
+using Capacitor.Cli.SessionStartMemory;
 using WireMock.Logging;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
@@ -19,6 +20,27 @@ public class McpFlowsServerWakeUpTests {
     McpFlowsServer Server() =>
         new(Config.Root, Resolutions.None(Config.Root), AuthFixtures.NewTokenStore(Config.Root),
             new FixedCapacitorHttpClient(), NoTelemetry.Startup, router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), time: TimeProvider.System);
+
+    /// <summary>Only an agent kcap can wake, on a server that takes wake-ups, is told to schedule one.</summary>
+    [Test]
+    [Arguments(HostedSessionKind.HostedAgent, false, true, true)]
+    [Arguments(HostedSessionKind.HostedAgent, false, false, false)]
+    [Arguments(HostedSessionKind.HostedAgent, true, true, false)]
+    [Arguments(HostedSessionKind.FlowParticipant, false, true, false)]
+    [Arguments(HostedSessionKind.None, false, true, false)]
+    public async Task The_server_instructions_say_how_to_wait(HostedSessionKind kind, bool headless, bool takesWakeUps, bool told) {
+        var audience = SessionStartAudience.From(HostedAgent.Terminal with { Kind = kind }) with { IsHeadless = headless };
+
+        await Assert.That(McpFlowsServer.InstructionsFor(audience, takesWakeUps)).IsEqualTo(told ? SessionStartFlowsLane.WakeUpNudge : null);
+    }
+
+    /// <summary>Claude Code keeps only the first 2,048 characters of a server's instructions.</summary>
+    [Test]
+    public async Task The_wake_up_steering_fits_in_server_instructions_and_names_what_does_not_replace_it() {
+        await Assert.That(SessionStartFlowsLane.WakeUpNudge.Length).IsLessThanOrEqualTo(2048);
+        foreach (var substitute in new[] { "`sleep`", "Monitor", "polling loop", "background job's completion notice" })
+            await Assert.That(SessionStartFlowsLane.WakeUpNudge).Contains(substitute);
+    }
 
     sealed record Call(string Text, bool IsError, ILogEntry? Request);
 
