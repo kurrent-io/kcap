@@ -380,7 +380,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         } catch (Exception) {
             return;
         }
-        if (snap is not { Supervisor: "windows_scheduled_task", WindowsServiceInstallable: true }) return;
+        if (snap is not { Supervisor: DaemonSupervisors.ScheduledTask, WindowsServiceInstallable: true }) return;
         RxSchedulers.MainThreadScheduler.Schedule(() => {
             WindowsServiceOffered = true;
             WindowsServiceVisible = true;

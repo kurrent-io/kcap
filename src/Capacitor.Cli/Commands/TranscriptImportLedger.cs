@@ -65,8 +65,19 @@ internal sealed class TranscriptImportLedger {
 
     static string Stream(string sessionId, string? agentId) => agentId is null ? sessionId : $"{sessionId}/{agentId}";
 
-    public async Task<TranscriptImportMark?> MatchFileAsync(string server, string sessionId, int watermark, string path, CancellationToken ct) {
-        var mark = MatchingMark(server, sessionId, watermark);
+    public Task<TranscriptImportMark?> MatchFileAsync(string server, string sessionId, int watermark, string path, CancellationToken ct) =>
+        FileMarkAsync(MatchingMark(server, sessionId, watermark), path, ct);
+
+    /// <summary>A subagent's mark at whatever watermark it was taken, while its file still begins with the lines the mark
+    /// covers. The caller compares that watermark with the server's.</summary>
+    public Task<TranscriptImportMark?> SubagentFileMarkAsync(string server, string sessionId, string agentId, string path, CancellationToken ct) {
+        TranscriptImportMark? mark;
+        lock (_gate) mark = _marks.TryGetValue(server, out var sessions) && sessions.TryGetValue(Stream(sessionId, agentId), out var m) ? m : null;
+
+        return FileMarkAsync(mark, path, ct);
+    }
+
+    static async Task<TranscriptImportMark?> FileMarkAsync(TranscriptImportMark? mark, string path, CancellationToken ct) {
         if (mark?.PrefixSha256 is not { } expected) return null;
         try {
             var actual = await TranscriptImportFingerprint.ReadPrefixAsync(path, mark.Lines, ct);

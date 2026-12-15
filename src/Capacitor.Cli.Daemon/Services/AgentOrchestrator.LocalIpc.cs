@@ -24,7 +24,7 @@ internal partial class AgentOrchestrator {
         withTitles |= withState;
 
         var lines = _agents.Values.Select(a => ListRow(
-            a.Id, a.Status, a.RepoPath, KindText(a.Kind), a.FlowRunId, a.FlowRole, withTitles ? a.ResolvedTitle ?? a.Title : null,
+            a.Id, a.ShownStatus, a.RepoPath, KindText(a.Kind), a.FlowRunId, a.FlowRole, withTitles ? a.ResolvedTitle ?? a.Title : null,
             withState ? (_resumeCandidates.ContainsKey(a.Id) ? "resuming" : "running") : null));
 
         if (withState) {
@@ -173,7 +173,7 @@ internal partial class AgentOrchestrator {
             .OrderBy(a => a.CreatedAt)
             .ThenBy(a => a.Id, StringComparer.Ordinal)
             .Select(a => new AgentStatusDto(
-                a.Id, KindText(a.Kind), a.Vendor, a.Checkout.Repository, a.Status,
+                a.Id, KindText(a.Kind), a.Vendor, a.Checkout.Repository, a.ShownStatus,
                 a.FlowRunId, a.FlowRole, a.RequesterUserId, a.CreatedAt,
                 // Local spawns store "" for "no model" (HandleLocalSpawnAsync's LauncherContext),
                 // and a server-driven launch with a blank requested model can retain "" too
@@ -640,6 +640,33 @@ internal partial class AgentOrchestrator {
 
     static SendTextAckDto Refuse(string reason, string? error) => new(false, reason, error);
 
+    /// <summary>The owner's request to compact an agent, through the gate the server's request passes: refused while a
+    /// prompt is open or an earlier compaction runs, and acknowledged once the runtime has it.</summary>
+    public Task HandleLocalCompactAsync(string agentId, Stream stream, CancellationToken ct) =>
+        WriteSendTextAckAsync(AnswerCompactAsync(agentId), stream, ct);
+
+    async Task<SendTextAckDto> AnswerCompactAsync(string agentId) {
+        if (!_agents.TryGetValue(agentId, out var agent)) return Refuse(SendTextReasons.NoSuchAgent, $"no agent {agentId}");
+        if (agent.Status is "Completed" or "Failed") return Refuse(SendTextReasons.NotRunning, $"agent is {agent.Status}");
+
+        // The gate's drop reasons are spelled as the wire's.
+        if (StartCompaction(agent, Guid.NewGuid(), out var written) is { } refusal) {
+            LogCompactionRefused(agent.Id, agent.Runtime.Vendor, refusal);
+
+            return Refuse(refusal, null);
+        }
+
+        LogCompactionStarted(agent.Id, agent.Runtime.Vendor);
+
+        try {
+            if (written is not null) await written;
+        } catch (Exception ex) when (ex is not OperationCanceledException) {
+            return Refuse(SendTextReasons.DeliveryFailed, ex.Message);
+        }
+
+        return new SendTextAckDto(true, null, null, SendTextOutcomes.Delivered);
+    }
+
     /// <summary>
     /// Spawn a new agent from a local <c>agent start</c> request, then attach the requesting
     /// client. The agent runs <b>PrivateLocal</b> (no per-agent server calls) in either an
@@ -748,6 +775,7 @@ internal partial class AgentOrchestrator {
                     ? factory.AttachmentPlacementFor(LaunchKind.Default)
                     : AttachmentPlacement.Worktree
             };
+            if (!isPrivate && IsClaude(vendor)) ListClaudeCommands(agent, worktree.Path);
             PublishAgent(agent);
             if (recording is { Claimed: true }) _recorder!.StartForAgent(recording.Source);
         } catch (Exception ex) {

@@ -316,6 +316,26 @@ public class DaemonEnablerTests {
         await Assert.That(mutations).IsEqualTo(0);
     }
 
+    /// A status read that fails says nothing about who supervises the daemon, so the word an earlier
+    /// read reported stays on the page.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task An_unreadable_status_keeps_the_supervisor_an_earlier_read_reported() {
+        var (supervisor, row) = await AvaloniaSession.DispatchAsync(async () => {
+            using var h = new Harness();
+            h.Status(Snap(state: "some_future_state") with { Supervisor = DaemonSupervisors.ScheduledTask });
+            await h.Ensure();
+
+            h.Status(null);
+            await h.Ensure();
+
+            return (h.Vm.Supervisor, h.Vm.Row);
+        });
+
+        await Assert.That(supervisor).IsEqualTo(DaemonSupervisors.ScheduledTask);
+        await Assert.That(row).IsEqualTo(DaemonRow.StatusUnknown);
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task An_unrecognized_service_state_never_reads_as_not_installed() {

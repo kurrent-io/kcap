@@ -15,11 +15,13 @@ public sealed class PullRequestClient(HttpClient http, string serverUrl, TimePro
     long _discoveryRevision;
     int _discoveryFailures;
     TimeSpan _discoveryDelay;
+    int _forgetsFailure;
 
     public async Task<PullRequestCapability> DiscoverAsync(bool refresh, CancellationToken ct) {
         var revision = Volatile.Read(ref _discoveryRevision);
         await _discoveryGate.WaitAsync(ct).ConfigureAwait(false);
         try {
+            ApplyForgottenFailure();
             if (_capability is not null && (revision != _discoveryRevision || _time.GetElapsedTime(_discovered) <
                 (refresh && _discoveryFailures == 0 ? TimeSpan.FromSeconds(15) : _discoveryDelay))) return _capability;
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(35), _time);
@@ -44,7 +46,16 @@ public sealed class PullRequestClient(HttpClient http, string serverUrl, TimePro
             catch (Exception exception) when (exception is JsonException or NotSupportedException) { return Save(new(PullRequestCapabilityKind.InvalidProtocol)); }
         } finally { _discoveryGate.Release(); }
     }
+    public void ForgetDiscoveryFailure() => Interlocked.Exchange(ref _forgetsFailure, 1);
+    /// Under the discovery gate. Asked for while a discovery is in flight, it still applies when that one
+    /// lands, so a failure from before the server came back starts the backoff over.
+    void ApplyForgottenFailure() {
+        if (Interlocked.Exchange(ref _forgetsFailure, 0) == 0 || _discoveryFailures == 0) return;
+        _discoveryFailures = 0;
+        _capability = null;
+    }
     PullRequestCapability Save(PullRequestCapability value) {
+        ApplyForgottenFailure();
         var failed = value.Kind is PullRequestCapabilityKind.Unavailable or PullRequestCapabilityKind.InvalidProtocol;
         _discoveryFailures = failed ? Math.Min(_discoveryFailures + 1, 3) : 0;
         _discoveryDelay = TimeSpan.FromSeconds(_discoveryFailures switch { 1 => 30, 2 => 60, _ => 300 });

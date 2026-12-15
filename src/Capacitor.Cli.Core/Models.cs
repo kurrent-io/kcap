@@ -274,6 +274,10 @@ public class WatchState {
     // until its link POST succeeds, so a failed POST retries on the next scan (fail-open).
     public HashSet<string> PostedSubagentLinks { get; } = new(StringComparer.Ordinal);
 
+    // Whether an Antigravity watcher is done linking its own conversation under the one that started it: its database
+    // names no parent, or the link to the one it names was accepted.
+    public bool AntigravityParentSettled { get; set; }
+
     // Kiro turn anchors (the turn's final message_id) already streamed as a
     // synthetic KiroUsageBackfilled line, so a later drain never re-emits the same anchor. Mirrors
     // LastAntigravityGenIdx above, but keyed on the anchor string rather than a row index because
@@ -1250,6 +1254,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(PermissionDecision))]
 [JsonSerializable(typeof(RespondToPermissionRequest))]
 [JsonSerializable(typeof(HostedPermissionRequest))]
+[JsonSerializable(typeof(PermissionAnsweredAtTerminalRequest))]
 [JsonSerializable(typeof(PermissionResolution))]
 [JsonSerializable(typeof(EndAgentSessionResult))]
 [JsonSerializable(typeof(MachineIdFile))]
@@ -1313,6 +1318,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(IReadOnlyDictionary<string, string>))]
 [JsonSerializable(typeof(TelemetryStateFile))]
 [JsonSerializable(typeof(TelemetryDeviceIdFile))]
+[JsonSerializable(typeof(TelemetryRelayStateFile))]
 // UseStringEnumConverter=true matches the server's SignalR JSON protocol, which
 // serialises enums (e.g. LaunchKind) as camelCase strings. Without it the
 // source-gen LaunchKind JsonTypeInfo defaults to numeric and silently drops the
@@ -2517,7 +2523,9 @@ public readonly record struct AgentRegistered(
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProcessKey      = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReplacesAgentId = null,
         // The kcap session id of the session the agent launched in, when the daemon knows it.
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? KcapSessionId   = null
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? KcapSessionId   = null,
+        // What an attached agent's mod does besides taking text, from AttachedAgentControls.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Controls = null
     );
 
 public readonly record struct AgentStatusChanged(

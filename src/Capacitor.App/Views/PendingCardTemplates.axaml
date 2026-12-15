@@ -13,6 +13,8 @@
                            TextTrimming="{x:Static views:ChatTrimming.MiddleEllipsis}" />
                 <TextBlock Text="{Binding WaitingOn}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap"
                            IsVisible="{Binding WaitingOn, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <TextBlock Text="{x:Static vm:AttachedAgentCopy.AlsoWaitingInSession}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}"
+                           TextWrapping="Wrap" IsVisible="{Binding AlsoAtTerminal}" />
                 <TextBlock Text="{Binding ErrorText}" FontSize="{StaticResource KcapFontSizeCaption}" Foreground="{StaticResource KcapDangerBrush}"
                            IsVisible="{Binding ErrorText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 <StackPanel IsVisible="{Binding OffersAnswers}">
@@ -250,6 +252,8 @@
                 </StackPanel>
                 <TextBlock Text="{Binding WaitingOn}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap"
                            IsVisible="{Binding WaitingOn, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <TextBlock Text="{x:Static vm:AttachedAgentCopy.AlsoWaitingInSession}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}"
+                           TextWrapping="Wrap" IsVisible="{Binding AlsoAtTerminal}" />
                 <TextBlock Text="{Binding ErrorText}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapDangerBrush}"
                            IsVisible="{Binding ErrorText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 <DockPanel>

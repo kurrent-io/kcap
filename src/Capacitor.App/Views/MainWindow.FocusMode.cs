@@ -126,7 +126,7 @@ public partial class MainWindow {
 
     void RestoreWorkspaceFocus(Control? previous) {
         if (previous is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true }
-            && GetTopLevel(previous) == this && previous.Focus()) return;
+            && GetTopLevel(previous) == this && previous.Focus(InputModality.Method())) return;
         if (!PaneCycle.Move(this, 1)) Focus();
     }
 

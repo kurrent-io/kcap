@@ -103,6 +103,7 @@ internal sealed class LaunchHost : IDisposable {
         loop.Handle("agents/start", StartAsync);
         loop.Handle("agents/prepare_resume", PrepareResumeAsync);
         loop.Handle("agents/prepare_next_work", PrepareNextWorkAsync);
+        loop.HandleThen("next_work/list", ListNextWorkAsync);
         loop.Handle("agents/prepare_handoff", PrepareHandoffAsync);
 
         _feeds.Add(_lane.LaunchFailures.Subscribe(OnFailure));
@@ -299,12 +300,7 @@ internal sealed class LaunchHost : IDisposable {
         var read = await _nextWork.PrepareLaunchAsync(targetKey, ct);
         // Next work is the viewer's own, so a read straddling an account switch answers for the previous account.
         if (Switched(account)) return await PreparedAsync(targetKey, ct);
-        if (read is not { Kind: NextWorkReadKind.Ready, Value: { } prepared })
-            return new(read.Kind switch {
-                NextWorkReadKind.Unavailable => "unavailable",
-                NextWorkReadKind.SignedOut   => "not_signed_in",
-                _                            => ResumeInPlace.Unknown,
-            }, null, [], null);
+        if (read is not { Kind: NextWorkReadKind.Ready, Value: { } prepared }) return new(Unread(read.Kind), null, [], null);
 
         var local = new HashSet<string>(await LocalRepositoriesAsync(), PlatformPaths.Comparer);
         List<NextWorkCheckout> checkouts = [];
@@ -318,6 +314,49 @@ internal sealed class LaunchHost : IDisposable {
         if (Switched(account)) return await PreparedAsync(targetKey, ct);
         return new(prepared.Refusal, prepared.Repo, [.. checkouts], prepared.Prompt, localCheckout);
     }
+
+    /// <summary>Next work is the viewer's own, so the list is answered again if the client is told of another connection
+    /// before the list reaches it.</summary>
+    async Task<IdeReply> ListNextWorkAsync(JsonObject? parameters, CancellationToken ct) {
+        RequireInitialized();
+        // A connection change already decided is written first, so the list is read for the connection the client knows.
+        await _host.Outbox.DrainAsync();
+        var told = _host.Told;
+        var list = await NextWorkAsync(signedOut: told.Server?.State == "signed_out", ct);
+        return new(JsonSerializer.SerializeToNode(list, IdeJsonContext.Default.NextWorkListResult), Current: () => _host.StillTold(told.Change));
+    }
+
+    async Task<NextWorkListResult> NextWorkAsync(bool signedOut, CancellationToken ct) {
+        int? account;
+        lock (_lock) account = _account;
+        var read = await _nextWork.SnapshotAsync(ct);
+        // A read straddling an account switch answers for the previous account, and one finishing after a sign-out for an
+        // account no longer here.
+        if (Switched(account)) return await NextWorkAsync(signedOut, ct);
+        if (signedOut || SignedOut()) read = NextWorkRead<NextWorkSnapshotDto>.SignedOut;
+        if (read is not { Kind: NextWorkReadKind.Ready, Value: { } snapshot }) return new(Unread(read.Kind), null, false, false, []);
+
+        var repositories = snapshot.Repos ?? [];
+        return new(null, snapshot.AsOf, snapshot.Partial, snapshot.Incomplete, [
+            .. (snapshot.Candidates ?? []).Where(candidate => NextWorkTargets.IsLaunchTarget(candidate.TargetKey)).Select(candidate => new NextWorkItem(
+                candidate.TargetKey, candidate.TargetKind, candidate.TargetId, candidate.TargetLabel,
+                candidate.TargetHref is { } href ? _nextWork.Resolve(href) : null,
+                candidate.RepoHash is { } hash && repositories.TryGetValue(hash, out var name) ? name : null, candidate.RepoHash,
+                candidate.Arm, candidate.Tier, candidate.Rank, candidate.Because,
+                candidate.Facets is { } facets
+                    ? new(facets.OthersWaiting, facets.TrackerPriority, facets.IsBug, facets.SightingCount, facets.StalenessDays)
+                    : null,
+                [.. (candidate.Evidence ?? []).Select(evidence => new NextWorkItemEvidence(
+                    evidence.Kind, evidence.Source, evidence.Summary, evidence.Excerpt, evidence.LooseEndId, evidence.SessionId))],
+                candidate.TrackerDependent, candidate.TrackerStateAsOf)),
+        ]);
+    }
+
+    static string Unread(NextWorkReadKind kind) => kind switch {
+        NextWorkReadKind.Unavailable => "unavailable",
+        NextWorkReadKind.SignedOut   => NotSignedIn,
+        _                            => ResumeInPlace.Unknown,
+    };
 
     bool Switched(int? account) {
         lock (_lock) return _account != account;
@@ -625,11 +664,11 @@ internal sealed class LaunchHost : IDisposable {
 
     /// <summary>Stored under the lock an account switch takes, so a switch either comes first and refuses it or comes
     /// after and forgets it.</summary>
-    bool FailFor(int? account, string agentId, AgentLaunchFailure failure, AgentRow standIn) {
+    bool FailFor(int? account, string agentId, AgentLaunchFailure failure, AgentRow standIn, bool onlyHeld = false) {
         lock (_lock) {
             if (_disposed || _account != account) return false;
 
-            _host.FailLaunch(agentId, failure, standIn);
+            _host.FailLaunch(agentId, failure, standIn, onlyHeld);
             return true;
         }
     }
@@ -643,7 +682,7 @@ internal sealed class LaunchHost : IDisposable {
 
         try {
             if (await _lane.GetLaunchFailureDetailsAsync(agentId, ct) is { Length: > 0 } details)
-                FailFor(account, agentId, failure with { Details = details }, standIn);
+                FailFor(account, agentId, failure with { Details = details }, standIn, onlyHeld: true);
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             // Shutting down; the failure already shows without its details.
         }

@@ -1,4 +1,4 @@
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 /// The server's held-message routes for one hosted agent. Every failure is a value.
 public interface IHeldMessagesApi {

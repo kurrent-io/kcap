@@ -136,6 +136,7 @@ public class ClaudeTranscriptEventsTests {
             ("""{"type":"tool_use","id":"t","name":"Read","input":{"file_path":"a.rs"}}""",           AcpToolKind.Read),
             ("""{"type":"tool_use","id":"t","name":"Edit","input":{"file_path":"a.rs"}}""",           AcpToolKind.Edit),
             ("""{"type":"tool_use","id":"t","name":"Bash","input":{"command":"cat a.rs"}}""",         AcpToolKind.Execute),
+            ("""{"type":"tool_use","id":"t","name":"PowerShell","input":{"command":"git status"}}""", AcpToolKind.Execute),
             ("""{"type":"tool_use","id":"t","name":"Grep","input":{"pattern":"x"}}""",                AcpToolKind.Search),
             ("""{"type":"tool_use","id":"t","name":"WebFetch","input":{"url":"https://x"}}""",        AcpToolKind.Fetch),
             ("""{"type":"tool_use","id":"t","name":"Task","input":{"prompt":"go"}}""",                AcpToolKind.Other),

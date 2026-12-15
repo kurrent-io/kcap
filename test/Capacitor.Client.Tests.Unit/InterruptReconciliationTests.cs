@@ -81,6 +81,25 @@ public class InterruptReconciliationTests {
         await Assert.That(r.Pending.Single().ToolName).IsEqualTo("Bash");
     }
 
+    /// The server marks a Claude permission whose hook waits on kcap's answer; one a steered session only recorded carries
+    /// no mark, nor does any from an older server. An ACP permission always has its agent waiting.
+    [Test]
+    public async Task A_permission_is_answerable_when_the_server_marks_it_or_an_acp_agent_raised_it() {
+        var detail = Detail("""
+            [
+            {"event_type":"InterruptIssued","event_number":1,"payload":{"request_id":"held","kind":"permission","tool_name":"Bash","extensions":{"claude_code":{"permission":{"tool_name":"Bash","answerable":true}}}}},
+            {"event_type":"InterruptIssued","event_number":2,"payload":{"request_id":"recorded","kind":"permission","tool_name":"Bash","extensions":{"claude_code":{"permission":{"tool_name":"Bash"}}}}},
+            {"event_type":"InterruptIssued","event_number":3,"payload":{"request_id":"refused","kind":"permission","tool_name":"Bash","extensions":{"claude_code":{"permission":{"tool_name":"Bash","answerable":false}}}}},
+            {"event_type":"InterruptIssued","event_number":4,"payload":{"request_id":"acp","kind":"permission","tool_name":"fs/write","extensions":{"acp":{"interaction":{"raw_kind":"permission","tool_name":"fs/write","options":[{"label":"Allow","option_id":"allow"}]}}}}}
+            ]
+            """);
+        var pending = InterruptReconciliation.FromDetail(detail).Pending.ToDictionary(p => p.RequestId, p => p.Answerable);
+        await Assert.That(pending["held"]).IsTrue();
+        await Assert.That(pending["recorded"]).IsFalse();
+        await Assert.That(pending["refused"]).IsFalse();
+        await Assert.That(pending["acp"]).IsTrue();
+    }
+
     [Test]
     public async Task Camel_case_names_are_read_too() {
         var detail = Detail("""[{"event_type":"InterruptIssued","event_number":1,"payload":{"requestId":"p1","kind":"permission","toolName":"Bash"}}]""");

@@ -625,6 +625,24 @@ public partial class IdeHostTests {
     }
 
     [Test]
+    public async Task Failure_details_that_arrive_after_the_failed_launch_was_dismissed_do_not_bring_it_back() {
+        using var host = new Host();
+        var details = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.Lane.LaunchFailureDetailsHandler = _ => details.Task;
+        await host.InitializeAsync();
+        await host.CallAsync("agents/start", Start(host.Daemon.DaemonName));
+        host.Lane.LaunchFailuresSubject.OnNext(new LaunchFailure(LaunchedId, "boom"));
+
+        await host.CallAsync("agents/dismiss", new JsonObject { ["agent_id"] = LaunchedId });
+        details.SetResult("engine log tail");
+        await host.Launches.DetailsRead;
+        await host.SettleAsync();
+        var agents = (await host.SubscribeAgentsToEveryRootAsync("agents-1"))["params"]!["agents"]!.AsArray();
+
+        await Assert.That(agents).IsEmpty();
+    }
+
+    [Test]
     public async Task Another_account_signing_in_takes_down_the_last_ones_launch_stand_ins() {
         using var host = new Host();
         await host.InitializeAsync();

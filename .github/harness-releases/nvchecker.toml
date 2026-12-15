@@ -1,0 +1,70 @@
+# Where each supported harness publishes its versions, read by nvchecker. Every entry needs a link of the
+# same name in changelogs.json. npm packages go through dist-tags because nvchecker's npm source reads only the
+# first 1 KiB of the package document, which a package with many tags overruns.
+[__config__]
+oldver = "seen.json"
+newver = "latest.json"
+
+["Claude Code"]
+source = "regex"
+url = "https://registry.npmjs.org/-/package/@anthropic-ai/claude-code/dist-tags"
+regex = '"latest":\s*"([^"]+)"'
+
+["Codex"]
+source = "regex"
+url = "https://registry.npmjs.org/-/package/@openai/codex/dist-tags"
+regex = '"latest":\s*"([^"]+)"'
+
+["Cursor CLI"]
+source = "regex"
+url = "https://formulae.brew.sh/api/cask/cursor-cli.json"
+regex = '"version":\s*"([^"]+)"'
+
+["Copilot CLI"]
+source = "regex"
+url = "https://registry.npmjs.org/-/package/@github/copilot/dist-tags"
+regex = '"latest":\s*"([^"]+)"'
+
+["Gemini CLI"]
+source = "regex"
+url = "https://registry.npmjs.org/-/package/@google/gemini-cli/dist-tags"
+regex = '"latest":\s*"([^"]+)"'
+
+["Kiro CLI"]
+source = "regex"
+url = "https://formulae.brew.sh/api/cask/kiro-cli.json"
+regex = '"version":\s*"([^"]+)"'
+
+["Pi"]
+source = "regex"
+url = "https://registry.npmjs.org/-/package/@earendil-works/pi-coding-agent/dist-tags"
+regex = '"latest":\s*"([^"]+)"'
+
+["OpenCode"]
+source = "regex"
+url = "https://registry.npmjs.org/-/package/@opencode/cli/dist-tags"
+regex = '"latest":\s*"([^"]+)"'
+
+["OpenCode v1"]
+source = "regex"
+url = "https://registry.npmjs.org/-/package/opencode-ai/dist-tags"
+regex = '"latest":\s*"([^"]+)"'
+
+["Antigravity CLI"]
+source = "github"
+github = "google-antigravity/antigravity-cli"
+use_latest_release = true
+
+["Mistral Vibe"]
+source = "pypi"
+pypi = "mistral-vibe"
+
+["Grok"]
+source = "regex"
+url = "https://registry.npmjs.org/-/package/@xai-official/grok/dist-tags"
+regex = '"latest":\s*"([^"]+)"'
+
+["Muse Code"]
+source = "regex"
+url = "https://api.meta.ai/muse-code/channels/muse-stable"
+regex = '"version":\s*"([^"]+)"'

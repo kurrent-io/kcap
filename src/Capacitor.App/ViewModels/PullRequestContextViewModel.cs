@@ -277,10 +277,16 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         if (_lastRefresh is not null) _refreshDiscovery = true;
         _lastRefresh = null; _lastOverview = null; RequestRefresh();
     }
-    /// The backoff a failed discovery or list set was waiting for a server that was not there; it is back, so the
-    /// reads run now through the same path and checks as any refresh, and whatever is shown stays until they answer.
-    /// Retries the server stopped stay stopped until the user asks: a queued refresh there would never run and would
-    /// leave the panel reading forever. A read already in flight gets one follow-up instead.
+    /// The app's server came back, which is what a failed discovery's backoff was waiting for.
+    public void ServerReconnected() {
+        if (_disposed) return;
+        _source.ForgetDiscoveryFailure();
+        Reconnected();
+    }
+    /// A connection came back, the daemon's included, so the reads run now through the same path and checks as any
+    /// refresh, and whatever is shown stays until they answer. Retries the server stopped stay stopped until the user
+    /// asks: a queued refresh there would never run and would leave the panel reading forever. A read already in
+    /// flight gets one follow-up instead.
     public void Reconnected() {
         if (_disposed) return;
         _refreshDiscovery = true;

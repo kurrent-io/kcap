@@ -127,6 +127,55 @@ public class IdeProtocolFixtureTests {
         RoundTripsAsync("interrupts.answer.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AnswerInterruptResult);
 
     [Test]
+    public Task Agents_stop_request() =>
+        RoundTripsAsync("agents.stop.request.json", Kind.Request, "agents/stop", Params, IdeJsonContext.Default.StopAgentParams);
+
+    [Test]
+    public Task Agents_stop_result() =>
+        RoundTripsAsync("agents.stop.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentControlResult);
+
+    [Test]
+    public Task Agents_dismiss_request() =>
+        RoundTripsAsync("agents.dismiss.request.json", Kind.Request, "agents/dismiss", Params, IdeJsonContext.Default.DismissAgentParams);
+
+    [Test]
+    public Task Agents_rename_request() =>
+        RoundTripsAsync("agents.rename.request.json", Kind.Request, "agents/rename", Params, IdeJsonContext.Default.RenameAgentParams);
+
+    [Test]
+    public Task Agents_rename_result() =>
+        RoundTripsAsync("agents.rename.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentControlResult);
+
+    [Test]
+    public Task Agents_send_request() =>
+        RoundTripsAsync("agents.send.request.json", Kind.Request, "agents/send", Params, IdeJsonContext.Default.SendAgentParams);
+
+    [Test]
+    public Task Agents_send_result() =>
+        RoundTripsAsync("agents.send.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentControlResult);
+
+    [Test]
+    public Task Agents_cancel_turn_request() =>
+        RoundTripsAsync("agents.cancel_turn.request.json", Kind.Request, "agents/cancel_turn", Params, IdeJsonContext.Default.CancelTurnParams);
+
+    [Test]
+    public Task Agents_compact_request() =>
+        RoundTripsAsync("agents.compact.request.json", Kind.Request, "agents/compact", Params, IdeJsonContext.Default.CompactAgentParams);
+
+    [Test]
+    public Task Agents_discard_queued_request() =>
+        RoundTripsAsync("agents.discard_queued.request.json", Kind.Request, "agents/discard_queued", Params, IdeJsonContext.Default.DiscardQueuedParams);
+
+    [Test]
+    public Task Agents_decide_held_request() =>
+        RoundTripsAsync("agents.decide_held.request.json", Kind.Request, "agents/decide_held", Params, IdeJsonContext.Default.DecideHeldParams);
+
+    [Test]
+    public Task Control_refused_error() =>
+        RoundTripsAsync("error.control_refused.json", Kind.Error, null, m => m["error"]!["data"]!, IdeJsonContext.Default.ControlRefusal,
+            error: (IdeErrorCodes.ControlRefused, "control_refused", true));
+
+    [Test]
     public Task Answer_failed_error() =>
         RoundTripsAsync("error.answer_failed.json", Kind.Error, null, m => m["error"]!["data"]!, IdeJsonContext.Default.AnswerFailure,
             error: (IdeErrorCodes.AnswerFailed, "answer_failed", true));
@@ -175,6 +224,18 @@ public class IdeProtocolFixtureTests {
     [Test]
     public Task Agents_prepare_next_work_no_matching_daemon_result() =>
         RoundTripsAsync("agents.prepare_next_work.no_matching_daemon.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.PrepareNextWorkResult);
+
+    [Test]
+    public Task Next_work_list_request() =>
+        EnvelopeAsync(Fixture("next_work.list.request.json"), Kind.Request, "next_work/list", withParams: false);
+
+    [Test]
+    public Task Next_work_list_result() =>
+        RoundTripsAsync("next_work.list.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.NextWorkListResult);
+
+    [Test]
+    public Task Next_work_list_refused_result() =>
+        RoundTripsAsync("next_work.list.refused.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.NextWorkListResult);
 
     [Test]
     public Task Agents_start_handoff_request() =>

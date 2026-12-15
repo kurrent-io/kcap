@@ -66,8 +66,8 @@ public partial class LauncherPaneView : UserControl {
                     .Subscribe(_ => Dispatcher.UIThread.Post(HandOffCancelFocus));
             return;
         }
-        if (HistoryImportSetupButton.IsEffectivelyVisible) HistoryImportSetupButton.Focus(NavigationMethod.Tab);
-        else HistoryImportDismissButton.Focus(NavigationMethod.Tab);
+        if (HistoryImportSetupButton.IsEffectivelyVisible) HistoryImportSetupButton.Focus(InputModality.Method());
+        else HistoryImportDismissButton.Focus(InputModality.Method());
     }
 
     /// New session pressed while this pane is already showing: focus the goal and ring the card

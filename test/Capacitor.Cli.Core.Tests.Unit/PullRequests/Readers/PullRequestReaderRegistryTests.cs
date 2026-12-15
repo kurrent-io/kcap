@@ -338,6 +338,7 @@ public class PullRequestReaderRegistryTests {
         public PullRequestReadKind ListKind = PullRequestReadKind.Ready;
         public Task<PullRequestCapability> DiscoverAsync(bool refresh, CancellationToken ct) => Task.FromResult(Capability);
         public void ResetSession(string sessionId) { }
+        public void ForgetDiscoveryFailure() { }
         public Task<PullRequestRead<PullRequestLinkListDto>> ListAsync(string sessionId, CancellationToken ct)
             => Task.FromResult(new PullRequestRead<PullRequestLinkListDto>(ListKind, ListKind == PullRequestReadKind.Ready ? new() { Items = Links } : null, FetchedAt: DateTime.UtcNow));
         public Task<PullRequestRead<PullRequestLinkListDto>> LegacyLinksAsync(string sessionId, CancellationToken ct)

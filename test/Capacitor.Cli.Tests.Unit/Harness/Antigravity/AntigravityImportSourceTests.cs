@@ -6,6 +6,8 @@ using Capacitor.Cli.Harness.Antigravity;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
+using static Capacitor.Tests.Helpers.ProtobufBytes;
+
 namespace Capacitor.Cli.Tests.Unit.Harness.Antigravity;
 
 /// <summary>
@@ -111,6 +113,28 @@ public class AntigravityImportSourceTests {
         await Assert.That(discovered[0].SessionId).IsEqualTo(Dashless(Root));
         var children = (List<string>)discovered[0].SourceMeta["Children"]!;
         await Assert.That(children.OrderBy(x => x).ToList()).IsEquivalentTo(new List<string> { Child, Grand }.OrderBy(x => x).ToList());
+    }
+
+    /// <summary>A <c>run_workflow</c> worker no invoke step names nests under the parent its own database names, in
+    /// either product root; a top-level conversation's database names none.</summary>
+    [Test]
+    [Arguments(GuiSub)]
+    [Arguments(CliSub)]
+    public async Task Discover_nests_a_conversation_under_the_parent_its_database_names(string productSub) {
+        using var home = new TempDir();
+        WriteTranscriptUnder(home.Path, productSub, Root, UserLine("2026-07-02T19:00:00Z"));
+        WriteTranscriptUnder(home.Path, productSub, Child, UserLine("2026-07-02T19:01:00Z"));
+        var conversations = Directory.CreateDirectory(Path.Combine(home.Path, ".gemini", productSub, "conversations")).FullName;
+        AgyConversationDbFile.BuildWithTrajectoryMetadata(Path.Combine(conversations, $"{Root}.db"), AgyTrajectoryMetadata(Root, null));
+        AgyConversationDbFile.BuildWithTrajectoryMetadata(Path.Combine(conversations, $"{Child}.db"), AgyTrajectoryMetadata(Child, Root));
+
+        var source = new AntigravityImportSource(new(new(home.Path), ""), TimeProvider.System);
+        var discovered = await source.DiscoverAsync(
+            new DiscoveryFilters(FilterCwd: null, FilterSession: null, Since: null, MinLines: 0),
+            CancellationToken.None);
+
+        await Assert.That(discovered.Select(d => d.SessionId).ToList()).IsEquivalentTo([Dashless(Root)]);
+        await Assert.That((List<string>)discovered[0].SourceMeta["Children"]!).IsEquivalentTo([Child]);
     }
 
     // G1: an agy conversation lives under antigravity-cli/brain. Before dual-root discovery it was

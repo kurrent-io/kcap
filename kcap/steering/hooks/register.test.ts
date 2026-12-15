@@ -18,6 +18,7 @@ const SECOND = '9b0c7d3e-0000-4000-8000-000000000002'
 const ROW_1 = 'c3d4e5f6-0000-4000-8000-000000000001'
 const ROW_2 = 'c3d4e5f6-0000-4000-8000-000000000002'
 const ROW_3 = 'c3d4e5f6-0000-4000-8000-000000000003'
+const CONTROLS = ['interrupt']
 
 type Body = Record<string, unknown>
 type Reply = { status: number; body?: unknown } | 'refused' | 'missing'
@@ -33,6 +34,7 @@ function world(on: On, options: { socket?: string; alive?: Record<string, string
   const submits: { text: string; origin: unknown }[] = []
   const logs: { text: string; to: string }[] = []
   const handovers: { dispatchId: string; text: string }[] = []
+  const aborts: string[] = []
   let refusedWrites = 0
 
   const w = {
@@ -42,6 +44,7 @@ function world(on: On, options: { socket?: string; alive?: Record<string, string
     submits,
     logs,
     handovers,
+    aborts,
     alive,
     pid: PID,
     socket: options.socket ?? SOCKET,
@@ -49,6 +52,10 @@ function world(on: On, options: { socket?: string; alive?: Record<string, string
     entrypoint: 'cli' as string | undefined,
     down: false,
     storeFails: false,
+    /** The main loop's running turn, as the engine knows it: `$.turn.abort` takes no other. */
+    running: undefined as string | undefined,
+    /** Interrupts the daemon has queued, each carried by the next poll while a turn runs. */
+    interrupts: 0,
     replies: {} as Record<string, (body: Body) => Reply | Promise<Reply>>,
     /** The daemon's usual answer to `route`, given only once `ms` have passed on the mock clock. */
     late: (ms: number, route: string) => async (body: Body) => {
@@ -68,6 +75,10 @@ function world(on: On, options: { socket?: string; alive?: Record<string, string
       case '/attach':
         return { status: 200, body: { agentId: body.sessionId === NEW_SESSION ? NEW_AGENT : AGENT, pollIntervalMs: 1000 } }
       case '/next': {
+        if (body.idle === false && w.interrupts > 0) {
+          w.interrupts--
+          return { status: 200, body: { interrupt: true } }
+        }
         const next = body.idle === true && body.outstanding === undefined ? handovers.shift() : undefined
         return next ? { status: 200, body: next } : { status: 204 }
       }
@@ -137,8 +148,20 @@ function world(on: On, options: { socket?: string; alive?: Record<string, string
   on('session.id', () => ({ value: w.session }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
-  on('turn.start', (_, e) => ({ turnId: e.turnId }))
-  on('turn.complete', (_, e) => ({ text: e.answer }))
+  on('turn.start', (_, e) => {
+    if (e.agentId === undefined) w.running = e.turnId
+    return { turnId: e.turnId }
+  })
+  on('turn.complete', (_, e) => {
+    if (e.agentId === undefined && w.running === e.turnId) w.running = undefined
+    return { text: e.answer }
+  })
+  on('turn.abort', (_, e) => {
+    aborts.push(e.turnId)
+    if (e.turnId !== w.running) throw new Error(`turn ${e.turnId} is not the running turn (${String(w.running)})`)
+    w.running = undefined
+    return { value: undefined }
+  })
   on('classic.SessionStart', () => ({}))
 
   return w
@@ -265,7 +288,7 @@ test('Entries_are_keyed_by_process_and_stale_keys_are_removed', async ($, on) =>
 
   expect([...w.store.keys()].sort()).toEqual([ENTRY, live, 'unrelated'].sort())
   expect(w.entry()?.held).toMatchObject({ dispatchId: FIRST, text: 'mine' })
-  expect(w.sent('/attach')).toEqual([{ sessionId: SESSION, processKey: KEY }])
+  expect(w.sent('/attach')).toEqual([{ sessionId: SESSION, processKey: KEY, controls: CONTROLS }])
 })
 
 test('It_stays_inert_with_no_socket', async ($, on) => {
@@ -307,7 +330,7 @@ test('A_claude_desktop_session_is_steered', async ($, on) => {
   await w.clock.settle()
   await w.clock.advance(1000)
 
-  expect(w.sent('/attach')).toEqual([{ sessionId: SESSION, processKey: KEY }])
+  expect(w.sent('/attach')).toEqual([{ sessionId: SESSION, processKey: KEY, controls: CONTROLS }])
   expect(w.submits).toEqual([{ text: 'from the phone', origin: own }])
 })
 
@@ -461,8 +484,8 @@ test('Session_end_on_clear_attaches_a_replacement_naming_the_old_agent', async (
   await w.clock.advance(1000)
 
   expect(w.sent('/attach')).toEqual([
-    { sessionId: SESSION, processKey: KEY },
-    { sessionId: NEW_SESSION, processKey: KEY, replacesAgentId: AGENT },
+    { sessionId: SESSION, processKey: KEY, controls: CONTROLS },
+    { sessionId: NEW_SESSION, processKey: KEY, replacesAgentId: AGENT, controls: CONTROLS },
   ])
   expect(w.sent('/next').at(-1)).toMatchObject({ agentId: NEW_AGENT, idle: true })
   expect(w.sent('/detach')).toEqual([])
@@ -649,7 +672,7 @@ test('A_resume_attaches_a_replacement_rather_than_detaching', async ($, on) => {
   await w.clock.advance(1000)
 
   expect(w.sent('/detach')).toEqual([])
-  expect(w.sent('/attach').at(-1)).toEqual({ sessionId: NEW_SESSION, processKey: KEY, replacesAgentId: AGENT })
+  expect(w.sent('/attach').at(-1)).toEqual({ sessionId: NEW_SESSION, processKey: KEY, replacesAgentId: AGENT, controls: CONTROLS })
 })
 
 test('The_grace_waits_while_a_turn_runs', async ($, on) => {
@@ -852,7 +875,7 @@ test('A_lost_path_is_looked_up_again_until_the_daemon_is_back', async ($, on) =>
 
   await w.clock.advance(1000)
   expect(w.commands.filter(c => c[0] === 'kcap')).toHaveLength(3)
-  expect(w.sent('/attach').at(-1)).toEqual({ sessionId: NEW_SESSION, processKey: KEY, replacesAgentId: AGENT })
+  expect(w.sent('/attach').at(-1)).toEqual({ sessionId: NEW_SESSION, processKey: KEY, replacesAgentId: AGENT, controls: CONTROLS })
   expect(w.sent('/next').at(-1)).toMatchObject({ agentId: NEW_AGENT, outstanding: FIRST })
 })
 
@@ -867,4 +890,115 @@ test('A_refused_rejection_report_still_settles', async ($, on) => {
 
   expect(w.sent('/undelivered').map(b => b.dispatchId)).toEqual([FIRST])
   expect(w.submits.map(s => s.text)).toEqual(['first drop', 'second drop'])
+})
+
+// What the daemon makes of the report: an aborted turn takes the prompts held in it, and with no turn it leaves them.
+test('An_interrupt_aborts_the_running_turn_and_says_so', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  await w.clock.advance(1000)
+  await turnStart($, 't1')
+
+  w.interrupts = 1
+  await w.clock.advance(1000)
+  expect(w.sent('/next').at(-1)).toMatchObject({ idle: false, turnId: 't1' })
+  expect(w.aborts).toEqual(['t1'])
+  expect(w.sent('/interrupted')).toEqual([{ agentId: AGENT, processKey: KEY, outcome: 'aborted', turnId: 't1' }])
+
+  await w.clock.advance(2000)
+  expect(w.aborts).toEqual(['t1'])
+  expect(w.sent('/interrupted')).toHaveLength(1)
+})
+
+test('A_subagent_turn_is_never_the_one_aborted', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  await w.clock.advance(1000)
+  await turnStart($, 't1')
+  await $.turn.start({ text: '', turnId: 'sub-1', agentId: 'agent-1' })
+
+  w.interrupts = 1
+  await w.clock.advance(1000)
+  expect(w.aborts).toEqual(['t1'])
+})
+
+// A turn that ended before the abort, as the engine says when it refuses the id.
+test('An_interrupt_the_turn_ended_under_reports_no_turn', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  await w.clock.advance(1000)
+  await turnStart($, 't1')
+  w.running = undefined
+
+  w.interrupts = 1
+  await w.clock.advance(1000)
+  expect(w.aborts).toEqual(['t1'])
+  expect(w.sent('/interrupted')).toEqual([{ agentId: AGENT, processKey: KEY, outcome: 'no_turn', turnId: 't1' }])
+})
+
+// The poll ran one turn and its answer came after the next began: the interrupt was for the turn that ended.
+test('An_interrupt_for_a_turn_that_ended_while_the_poll_waited_aborts_nothing', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  await w.clock.advance(1000)
+  await turnStart($, 't1')
+  w.replies['/next'] = async () => {
+    await turnEnd($, 't1')
+    await turnStart($, 't2')
+    return { status: 200, body: { interrupt: true } }
+  }
+
+  await w.clock.advance(1000)
+  expect(w.aborts).toEqual([])
+  expect(w.sent('/interrupted')).toEqual([{ agentId: AGENT, processKey: KEY, outcome: 'no_turn', turnId: 't1' }])
+})
+
+// The daemon withdraws what is held when the report arrives, so a turn started before it could lose its own prompts.
+test('A_turn_starts_only_once_the_daemon_has_the_report_on_the_one_aborted_before_it', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  await w.clock.advance(1000)
+  await turnStart($, 't1')
+  w.replies['/interrupted'] = w.late(5000, '/interrupted')
+  w.interrupts = 1
+  await w.clock.advance(1000)
+  expect(w.aborts).toEqual(['t1'])
+
+  let started = false
+  const next = turnStart($, 't2').then(() => {
+    started = true
+  })
+  await w.clock.advance(1000)
+  expect(started).toBe(false)
+
+  await w.clock.advance(4000)
+  await next
+  expect(started).toBe(true)
+})
+
+test('A_reload_mid_turn_still_aborts_it', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  await w.clock.advance(1000)
+  await turnStart($, 't1')
+
+  await begin($, w)
+  w.interrupts = 1
+  await w.clock.advance(1000)
+  expect(w.aborts).toEqual(['t1'])
+  expect(w.sent('/interrupted').map(b => b.outcome)).toEqual(['aborted'])
+})
+
+// A running turn saved by a mod that kept no turn id: nothing names the turn to abort.
+test('A_turn_with_no_id_is_reported_not_aborted', async ($, on) => {
+  const w = world(on, {
+    store: { [ENTRY]: { sessionId: SESSION, agentId: AGENT, reports: [], turn: { running: true, aborted: false, at: 0 } } },
+  })
+  w.running = 't0'
+  await begin($, w)
+
+  w.interrupts = 1
+  await w.clock.advance(1000)
+  expect(w.aborts).toEqual([])
+  expect(w.sent('/interrupted')).toEqual([{ agentId: AGENT, processKey: KEY, outcome: 'no_turn' }])
 })

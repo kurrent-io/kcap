@@ -47,27 +47,47 @@ If the user asked for a separate agent, the only way is `start_agent`.
 ## First: check the daemon and choose a harness
 
 Call `list_start_agent_options` before anything else. It reads the user's
-daemons and keeps the ones on this machine, because `start_agent` launches only
-there. It answers with the harness running this session, and for each daemon
-here its free agent slots and the harnesses it can start.
+daemons and puts the ones on this machine first, because `start_agent`
+launches there. It answers with the harness running this session, and for each
+daemon here its free agent slots and the harnesses it can start. Daemons on the
+user's other machines follow, apart, with their repositories.
 
-- **No daemon runs on this machine**: stop. Tell the user, with the command it
-  gives (`kcap daemon start -d`), and start nothing.
+- **No daemon runs on this machine**: stop, unless the user asked for another
+  machine. Tell the user, with the command it gives (`kcap daemon start -d`),
+  and start nothing.
 - **A daemon is at capacity**: tell the user how many slots are in use; start
   no more than fit. A daemon with no limit is never at capacity.
 - **Several daemons run here**: ask the user which one, and pass it as
   `daemon`.
 - **You are yourself a hosted agent**: the tool says so. Every start runs on
   the daemon hosting you, so there is no daemon to choose; leave `daemon` out.
+- **The user asked for another machine**: only then, use a daemon from the
+  other-machines list. See the next section.
 - **The harness**: if the user named one, check it is listed. If they did not,
   ask the user which harness to start, offering the listed ones, before going
   further. Do not pick one for them, not even the one you are running in.
+
+## Starting on another machine
+
+The agent starts on this machine. Start it on another one only when the user
+explicitly asked for that machine or for a daemon by name. Never choose
+another machine yourself: not because no daemon runs here, not because one
+here is at capacity, not because another has the harness. In those cases,
+tell the user and let them ask.
+
+When they asked:
+
+- pass the daemon's name as `remote_daemon`, exactly as listed;
+- pass `cwd` as one of that daemon's repositories, exactly as listed. A path on
+  this machine means nothing there; when the repository the user means is not
+  listed, ask them rather than guess;
+- leave `daemon` out.
 
 ## Before any call: show the list, then get a yes
 
 Show the user what you are about to start, one entry per agent, each with:
 
-- the repository it will work in,
+- the repository it will work in, and the daemon when it is not on this machine,
 - the task, in a sentence,
 - the harness,
 - the work item, or that there is none.
@@ -103,6 +123,8 @@ Call `start_agent` once for each agent.
 - `model`: optional. Pass it only when the user named one.
 - `daemon`: only when several daemons run on this machine; the one the user
   chose.
+- `remote_daemon`: only when the user asked for another machine. See
+  "Starting on another machine".
 - `session_id`: optional. Leave it out unless a call was refused for lack of a
   session id; then pass the id your session start stated.
 
@@ -161,6 +183,12 @@ A refusal states its reason. Relay it; do not retry in a loop.
 - `no_daemon_on_this_machine`: none of the user's daemons runs here, or the one
   that does is too old to say which machine it is on. The user starts one with
   `kcap daemon start -d`, or updates kcap and restarts the daemon.
+- `daemon_not_connected`: the daemon named in `remote_daemon` is not
+  connected. The refusal lists the ones that are; ask the user.
+- `repo_not_on_daemon`: that daemon does not have the repository. The refusal
+  lists the ones it has; ask the user which.
+- `no_daemon_on_this_machine` on a start with `remote_daemon`: the server
+  needs an update, or the daemon just moved machines. Nothing was started.
 - `ambiguous_daemon`: several daemons run here. Ask the user which, and pass
   `daemon`.
 - `vendor_unavailable`: the daemon does not host that harness. The refusal

@@ -9,7 +9,7 @@ internal static class ForegroundSelection {
             IReadOnlyList<ImportCommand.SessionClassification> all,
             int                                              maxSessions) {
         var units   = RoutedUnits.Build(routed);
-        var planIds = routed.Select(c => c.SessionId).ToHashSet(StringComparer.Ordinal);
+        var planIds = RoutedUnits.PlanKeys(routed);
 
         var selectedChains = new List<List<ImportCommand.SessionClassification>>();
         var count = 0;

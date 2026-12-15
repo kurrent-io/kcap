@@ -259,6 +259,7 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
             launchDeadline: TimeSpan.FromSeconds(Math.Max(1, config.AntigravityReviewerLaunchTimeoutSeconds)),
             turnDeadline: TimeSpan.FromSeconds(Math.Max(1, config.AntigravityReviewerTurnTimeoutSeconds)),
             onDisposed: HomeDisposal(ctx, home, stateDir, _logger),
+            conversationStore: new AgyConversationStore(home, time),
             resumeConversationId: ctx.ResumeSessionId);
 
         // MUST precede the first turn: a clock assigned later makes every stamp inside the launch a

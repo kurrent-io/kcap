@@ -1,6 +1,7 @@
 namespace Capacitor.Cli.Core.Tests.Unit.Harness.Claude;
 
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Policy;
 
@@ -21,6 +22,31 @@ public class ClaudeActionNormalizerTests {
         var a = ClaudeActionNormalizer.Normalize("Bash", Input("{}"), "/repo");
         await Assert.That(a.Kind).IsEqualTo(ActionKind.Other);
         await Assert.That(a.RawToolName).IsEqualTo("Bash");
+    }
+
+    /// Claude's shell on Windows is `PowerShell`, carrying its command in the same key, but its
+    /// grammar is not POSIX: a typographic quote there closes a string the ASCII quote opened, so an
+    /// analyzer reading `git log “x";Remove-Item -Recurse y;"”` sees one quoted literal where
+    /// PowerShell runs a second command. The call stays a shell action for deny and ask, and stays
+    /// out of every allow rule's coverage until there is a PowerShell-aware analyzer.
+    [Test]
+    [Arguments("git status")]
+    [Arguments("""git log “x";Remove-Item -Recurse y;"”""")]
+    public async Task PowerShell_maps_to_shell_without_analysis(string command) {
+        var a = ClaudeActionNormalizer.Normalize("PowerShell", Input(new JsonObject { ["command"] = command }.ToJsonString()), "/repo");
+        await Assert.That(a.Kind).IsEqualTo(ActionKind.Shell);
+        await Assert.That(a.Analyzed).IsFalse();
+        await Assert.That(a.Segments).IsEmpty();
+        await Assert.That(a.Command).IsEqualTo(command);
+        await Assert.That(PolicyComponents.CoverageOf(a)).IsEmpty();
+        await Assert.That(a.Vendor).IsEqualTo("claude");
+    }
+
+    [Test]
+    public async Task PowerShell_without_command_falls_to_other() {
+        var a = ClaudeActionNormalizer.Normalize("PowerShell", Input("{}"), "/repo");
+        await Assert.That(a.Kind).IsEqualTo(ActionKind.Other);
+        await Assert.That(a.RawToolName).IsEqualTo("PowerShell");
     }
 
     [Test]

@@ -1,10 +1,11 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Core.Harness.Titles;
 
 namespace Capacitor.Cli.Recording;
 
 /// <summary>What a recorder's housekeeping needs that only the process hosting it can do. A host with nothing to
-/// offer answers each member in kind: null for a store, an empty list for usage rows,
+/// offer answers each member in kind: null for a store or a lineage, an empty list for usage rows,
 /// <see cref="CommitObservation.Uncovered"/> for a commit observation. Where a member returns a bool, false is
 /// not a way to decline: <see cref="StartChildAsync"/>'s result is ignored by most scans, and
 /// <see cref="FinishGrokChildAsync"/>'s false means the caller retries.</summary>
@@ -38,6 +39,10 @@ public interface IRecorderHost {
 
     /// <summary>Usage rows of an Antigravity conversation database after row <paramref name="afterIdx"/>.</summary>
     IReadOnlyList<(long Idx, string Line)> ReadAntigravityUsage(string dbPath, long afterIdx, string? createdAt);
+
+    /// <summary>An Antigravity conversation database's record of the conversation that started it; null while it
+    /// cannot be read.</summary>
+    AntigravityLineage? ReadAntigravityLineage(string dbPath);
 
     /// <summary>The commit observation a recorder starts with; <see cref="CommitObservation.Uncovered"/> when no
     /// git hook files this session's commits.</summary>

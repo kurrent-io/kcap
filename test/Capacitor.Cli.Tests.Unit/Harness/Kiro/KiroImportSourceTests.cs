@@ -60,6 +60,14 @@ public class KiroImportSourceTests {
     [Arguments("""{"version":"v1","kind":"AssistantMessage","data":{}}""", true)]
     [Arguments("""{"version":"v1","kind":"ToolResults","data":{}}""", true)]
     [Arguments("""{"version":"v1","kind":"Thinking","data":{}}""", false)]
+    [Arguments("""{"id":"u1","payload":{"type":"user","content":"hi"}}""", true)]
+    [Arguments("""{"id":"a1","payload":{"type":"assistant","content":"hello","operationType":"Say"}}""", true)]
+    [Arguments("""{"id":"c1","payload":{"type":"tool_call","toolCallId":"call_1","toolName":"read_file"}}""", true)]
+    [Arguments("""{"id":"r1","payload":{"type":"tool_result","toolCallId":"call_1","content":"x"}}""", true)]
+    [Arguments("""{"id":"a0","payload":{"type":"assistant","content":"...","operationType":"Reasoning"}}""", false)]
+    [Arguments("""{"id":"t1","payload":{"type":"turn_end","turnId":"t1"}}""", false)]
+    [Arguments("""{"id":"t1-usage","payload":{"type":"usage_summary","turnId":"t1","promptTurnSummaries":[{"unit":"credit","usage":0.5}]}}""", true)]
+    [Arguments("""{"id":"t1-usage","payload":{"type":"usage_summary","turnId":"t1","promptTurnSummaries":[]}}""", false)]
     [Arguments("not json", false)]
     public async Task is_import_relevant_line(string line, bool expected) {
         await Assert.That(KiroImportSource.IsImportRelevantLine(line)).IsEqualTo(expected);
@@ -99,5 +107,70 @@ public class KiroImportSourceTests {
             """{"hook_event_name":"agentSpawn","session_id":"5f6c2b1a-9e3d-4a7c-bb12-1c2d3e4f5a6b","cwd":"/work","model":"auto","started_at":"2026-06-17T10:30:00.0000000\u002B00:00","origin":"historical-import"}""");
         await Assert.That(Body("/hooks/session-end/kiro")).IsEqualTo(
             """{"hook_event_name":"sessionEnd","session_id":"5f6c2b1a-9e3d-4a7c-bb12-1c2d3e4f5a6b","reason":"historical-import","cwd":"/work","ended_at":"2026-06-17T10:45:00.0000000\u002B00:00","origin":"historical-import"}""");
+    }
+
+    const string KasChat  = "5f76193c-b84c-4a21-b059-444bf6baf0da";
+    const string KasChild = "e4124f9f-f0ed-4563-85cc-3811ca3b1972";
+    const string CliChat  = "b25e53e4-ad33-413d-b74f-d212165b1dfb";
+
+    void SeedKas(string hash, string id, string createdAt, string agentMode, string cwd) {
+        Tmp.CreateFile(["sessions", hash, $"sess_{id}", "session.json"],
+            $$$"""{"id":"sess_{{{id}}}","title":"[SESSION CONTEXT -- background reference only, NOT a task to act on","agentMode":"{{{agentMode}}}","workspacePaths":["{{{cwd}}}"],"createdAt":"{{{createdAt}}}","lastModifiedAt":"{{{createdAt}}}","modelId":"gpt-5.6-terra"}""");
+        Tmp.CreateFile(["sessions", hash, $"sess_{id}", "messages.jsonl"],
+            $$$"""{"id":"u-{{{id}}}","timestamp":"{{{createdAt}}}","payload":{"type":"user","content":"hi"}}""" + "\n");
+    }
+
+    /// <summary>A Crew chat on KAS that replaced a Kiro CLI session, and one worker it spawned.</summary>
+    void SeedKasCrewRun() {
+        SeedKas("3cf6183eec465fec", KasChat, "2026-12-14T19:51:46.812Z", "kirocrew", "/Users/tony/dev/kcap-server");
+        SeedKas("972de524ba7a2713", KasChild, "2026-12-14T19:52:03.061Z", "kirocrew-worker", "/work/subagent_415ecab417135b3a");
+        Tmp.CreateFile(["crew", "session_map.json"],
+            $$$"""{"dashboard:chat-3-1797268161":{"sid":"sess_{{{KasChat}}}","provider":"kas","discarded_sid":"{{{CliChat}}}","head_sid":"sess_{{{KasChat}}}"}}""");
+        Tmp.CreateFile(["crew", "subagents", "415ecab417135b3a", "state.json"],
+            $$$"""{"id":"415ecab417135b3a","parent_session":"dashboard:chat-3-1797268161","started":1797277921.322103,"session_id":"sess_{{{KasChild}}}","provider":"kas"}""");
+    }
+
+    KiroImportSource KasSource() =>
+        new(Config.Root, Tmp.PathTo("sessions", "cli"), new KiroCrewPaths(Tmp.Path, null), new GitProviderRouter(), TimeProvider.System, Tmp.PathTo("sessions"));
+
+    [Test]
+    public async Task discovery_finds_kas_sessions_by_their_uuid() {
+        SeedKasCrewRun();
+
+        var found = (await KasSource().DiscoverAsync(new DiscoveryFilters(null, null, null, 0), CancellationToken.None))
+            .ToDictionary(s => s.SessionId);
+
+        await Assert.That(found.Keys).IsEquivalentTo([KasChat.Replace("-", ""), KasChild.Replace("-", "")]);
+        var chat = found[KasChat.Replace("-", "")];
+        await Assert.That(chat.Cwd).IsEqualTo("/Users/tony/dev/kcap-server");
+        await Assert.That(chat.SourceMeta["DashedSessionId"]).IsEqualTo(KasChat);
+        await Assert.That(chat.SourceMeta["Model"]).IsEqualTo("gpt-5.6-terra");
+        await Assert.That(chat.SourceMeta["Title"]).IsNull();
+        await Assert.That(chat.SourceMeta["TranscriptPath"]).IsEqualTo(Tmp.PathTo("sessions", "3cf6183eec465fec", $"sess_{KasChat}", "messages.jsonl"));
+    }
+
+    /// <summary>An import links a KAS chat to the Kiro CLI session it replaced and a worker to the chat.</summary>
+    [Test]
+    public async Task import_links_kas_sessions_to_their_parent_and_previous_session() {
+        SeedKasCrewRun();
+
+        using var server = WireMockServer.Start();
+        server.Given(Request.Create().WithPath("/api/sessions/*/last-line").UsingGet()).RespondWith(Response.Create().WithStatusCode(404));
+        server.Given(Request.Create().UsingPost()).RespondWith(Response.Create().WithStatusCode(200));
+        using var client = new HttpClient();
+
+        var source     = KasSource();
+        var discovered = await source.DiscoverAsync(new DiscoveryFilters(null, null, null, 0), CancellationToken.None);
+        var classified = await source.ClassifyAsync(discovered, new ClassifyContext(client, server.Url!, MinLines: 1, Home: new(Tmp.Path)), CancellationToken.None);
+        foreach (var c in classified) await source.ImportSessionAsync(c, new ImportContext(client, server.Url!, false), CancellationToken.None);
+
+        var starts = server.LogEntries.Where(e => e.RequestMessage.Path == "/hooks/session-start/kiro")
+            .Select(e => System.Text.Json.Nodes.JsonNode.Parse(e.RequestMessage.Body!)!)
+            .ToDictionary(n => n["session_id"]!.GetValue<string>());
+
+        await Assert.That(starts.Keys).IsEquivalentTo([KasChat, KasChild]);
+        await Assert.That(starts[KasChat]["previous_session_id"]?.GetValue<string>()).IsEqualTo(CliChat);
+        await Assert.That(starts[KasChild]["parent_session_id"]?.GetValue<string>()).IsEqualTo(KasChat);
+        await Assert.That(server.LogEntries.Count(e => e.RequestMessage.Path?.StartsWith("/hooks/transcript", StringComparison.Ordinal) == true)).IsGreaterThan(0);
     }
 }

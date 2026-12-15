@@ -207,7 +207,9 @@ public sealed class PermissionService : IPermissionService {
                     switch (evt) {
                         case PermissionStreamEvent.Subscribed: DropLocalLane(); break;
                         case PermissionStreamEvent.Pending p:  UpsertLocal(p.Request); break;
-                        case PermissionStreamEvent.Resolved r: ConcludeLocal(r.Settlement.RequestId); break;
+                        case PermissionStreamEvent.Resolved r:
+                            ConcludeLocal(r.Settlement.RequestId, atTerminal: PermissionSettlementSources.AnsweredAtTerminal(r.Settlement.Source));
+                            break;
                     }
                 }
             } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
@@ -305,14 +307,15 @@ public sealed class PermissionService : IPermissionService {
     /// already left the cache (a lost subscription resurfaces the twin mid-answer) and the lookup
     /// below can no longer supply it.
     /// </param>
-    void ConcludeLocal(string requestId, string? claimedServerRequestId = null) {
+    void ConcludeLocal(string requestId, string? claimedServerRequestId = null, bool atTerminal = false) {
         lock (_lock) {
             if (_disposed) return;
             var key = PendingPermissionRequest.KeyFor(PermissionLane.Local, requestId);
             _tombstones.Add(key);
+            var held = _cache.Lookup(key) is { HasValue: true, Value: var item } ? item : null;
+            if (held is not null && atTerminal) held.AnsweredAtTerminal = true;
             // The daemon has answered the hook, so the server copy is moot even if its relay fails.
-            var cached = _cache.Lookup(key) is { HasValue: true, Value: var item } ? item.ServerTwinId : null;
-            ConcludeServerKey(cached ?? claimedServerRequestId ?? requestId);
+            ConcludeServerKey(held?.ServerTwinId ?? claimedServerRequestId ?? requestId);
             _cache.Remove(key);
         }
     }

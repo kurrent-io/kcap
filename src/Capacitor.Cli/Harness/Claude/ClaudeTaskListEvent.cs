@@ -17,7 +17,7 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
     public sealed record TaskMove(string Task, string Status);
 
     /// <summary>Superpowers' executing-plans and subagent-driven-development keep their ledger under this
-    /// name, usually appended from the same Bash call as the commit.</summary>
+    /// name, usually appended from the same shell call as the commit.</summary>
     internal const string LedgerFileName = "progress.md";
 
     public IReadOnlyList<TaskMove> Moves { get; init; } = [];
@@ -107,12 +107,12 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
             }
         }.ToJsonString();
 
-    /// <summary>The text a call wrote into a ledger file, or null when it wrote none. A Bash command counts
-    /// when it redirects or tees into the file; the path before the name usually sits behind a shell
-    /// variable, so only the name is matched.</summary>
+    /// <summary>The text a call wrote into a ledger file, or null when it wrote none. A shell command
+    /// counts when it redirects or tees into the file; the path before the name usually sits behind a
+    /// variable, so only the name is matched. Claude's Windows shell redirects the same way.</summary>
     static string? LedgerWrite(string? tool, JsonObject? input) {
         switch (tool) {
-            case "Bash":
+            case "Bash" or "PowerShell":
                 return Text(input?["command"]) is { } command && BashLedgerWrite().IsMatch(command) ? command : null;
             case "Write" or "Edit":
                 if (Text(input?["file_path"]) is not { } path || !string.Equals(Path.GetFileName(path), LedgerFileName, StringComparison.OrdinalIgnoreCase)) return null;

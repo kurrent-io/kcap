@@ -67,13 +67,13 @@ public sealed class QuestionCardKeyboard {
                 return;
             }
             claim.Step = step;
-            target.Focus(NavigationMethod.Tab);
+            target.Focus(InputModality.Method());
             return;
         }
 
         var sameChat = focused is null || InSameChat(card, focused);
         claim.Step = step;
-        if (sameChat) target.Focus(NavigationMethod.Tab);
+        if (sameChat) target.Focus(InputModality.Method());
     }
 
     static int StepOf(Control card) => card.DataContext is QuestionCardViewModel q
@@ -196,7 +196,7 @@ public sealed class QuestionCardKeyboard {
                 : -1;
             if (!directional && next < 0) return;
             e.Handled = true;
-            if (next >= 0 && next != index) options[next].Focus(NavigationMethod.Directional);
+            if (next >= 0 && next != index) options[next].Focus(InputModality.Method(NavigationMethod.Directional));
         }
 
         public void ArmRetry() {

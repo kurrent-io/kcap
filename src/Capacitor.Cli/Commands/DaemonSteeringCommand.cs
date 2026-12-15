@@ -15,7 +15,7 @@ public static class DaemonSteeringCommand {
     static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(1);
 
     internal const string NotOfferedReason =
-        "steering isn't offered on Windows yet, because the steering mod's socket transport hasn't been checked there.";
+        "steering isn't offered on Windows yet, because the kcap-steering Claude Code plugin's socket transport hasn't been checked there.";
 
     internal static Task<int> SetAsync(
             DaemonStore store, ProfileContext profiles, TimeProvider time, StandardStreams console, string[] args, ClaudeSteeringMod mod) =>
@@ -24,12 +24,6 @@ public static class DaemonSteeringCommand {
     internal static async Task<int> SetAsync(
             DaemonStore store, ProfileContext profiles, TimeProvider time, StandardStreams console, string[] args,
             ClaudeSteeringMod mod, bool offered) {
-        if (!offered) {
-            await console.Error.WriteLineAsync($"kcap daemon steering: {NotOfferedReason}");
-
-            return 1;
-        }
-
         if (WithoutName(args) is not [(SteeringIpc.On or SteeringIpc.Off) and var state]) {
             await console.Error.WriteLineAsync("Usage: kcap daemon steering <on|off> [--name <n>]");
 
@@ -37,6 +31,20 @@ public static class DaemonSteeringCommand {
         }
 
         if (await ResolveNameAsync(profiles, console, args) is not { } name) return 1;
+
+        // Where steering isn't offered there is no switch to flip, so off has nothing to do; on would install a plugin
+        // this platform has never run.
+        if (!offered) {
+            if (state == SteeringIpc.Off) {
+                await console.Out.WriteLineAsync($"Steering is off for daemon '{name}': {NotOfferedReason}");
+
+                return 0;
+            }
+
+            await console.Error.WriteLineAsync($"kcap daemon steering: {NotOfferedReason}");
+
+            return 1;
+        }
 
         // The mod finds its daemon through `steering-socket` with no name, so another daemon would never be reached.
         if (state == SteeringIpc.On && DaemonNameResolver.Resolve([], profiles.DaemonName) is var found && found != name) {

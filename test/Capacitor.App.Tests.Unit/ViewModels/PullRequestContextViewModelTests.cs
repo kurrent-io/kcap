@@ -543,7 +543,7 @@ public class PullRequestContextViewModelTests {
         h.Source.Capability = PullRequestCapabilityKind.Supported;
         h.Source.CapabilityRetryAt = null;
         var discoveries = h.Source.Discoveries;
-        h.Vm.Reconnected();
+        h.Vm.ServerReconnected();
 
         await WaitUntilAsync(() => h.Vm is { CanReveal: true, IsReading: false }, what: "rediscovered on reconnect");
         await Assert.That(h.Source.Discoveries).IsGreaterThan(discoveries);

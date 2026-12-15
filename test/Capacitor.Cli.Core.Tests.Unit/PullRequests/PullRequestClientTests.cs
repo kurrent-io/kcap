@@ -88,6 +88,57 @@ public class PullRequestClientTests {
     }
 
     [Test]
+    public async Task A_server_known_to_be_back_is_asked_again_before_the_backoff_ends() {
+        var clock = new FakeTimeProvider();
+        using var handler = new Handler { DiscoveryStatus = HttpStatusCode.ServiceUnavailable };
+        using var http = new HttpClient(handler);
+        using var client = new PullRequestClient(http, "https://tenant.test", clock);
+        foreach (var backoff in new[] { 30, 60, 0 }) {
+            await client.DiscoverAsync(false, default);
+            clock.Advance(TimeSpan.FromSeconds(backoff));
+        }
+        handler.DiscoveryStatus = HttpStatusCode.OK;
+        // Otherwise this test proves nothing: a refresh alone still answers from the five-minute backoff.
+        await Assert.That((await client.DiscoverAsync(true, default)).Kind).IsEqualTo(PullRequestCapabilityKind.Unavailable);
+
+        client.ForgetDiscoveryFailure();
+
+        await Assert.That((await client.DiscoverAsync(false, default)).Kind).IsEqualTo(PullRequestCapabilityKind.Supported);
+    }
+
+    [Test]
+    public async Task A_discovery_in_flight_when_the_server_came_back_fails_into_the_shortest_backoff() {
+        var clock = new FakeTimeProvider();
+        using var handler = new Handler { DiscoveryStatus = HttpStatusCode.ServiceUnavailable };
+        using var http = new HttpClient(handler);
+        using var client = new PullRequestClient(http, "https://tenant.test", clock);
+        foreach (var backoff in new[] { 30, 60 }) {
+            await client.DiscoverAsync(false, default);
+            clock.Advance(TimeSpan.FromSeconds(backoff));
+        }
+        handler.DiscoveryGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var inFlight = client.DiscoverAsync(false, default);
+
+        client.ForgetDiscoveryFailure();
+        handler.DiscoveryGate.SetResult();
+
+        await Assert.That((await inFlight).RetryAt).IsEqualTo(clock.GetUtcNow().UtcDateTime.AddSeconds(30));
+    }
+
+    [Test]
+    public async Task A_supported_server_is_not_asked_again_when_it_comes_back() {
+        using var handler = new Handler();
+        using var http = new HttpClient(handler);
+        using var client = new PullRequestClient(http, "https://tenant.test", new FakeTimeProvider());
+        await client.DiscoverAsync(false, default);
+
+        client.ForgetDiscoveryFailure();
+        await client.DiscoverAsync(false, default);
+
+        await Assert.That(handler.Paths.Count).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task A_non_JSON_gateway_failure_is_transient_and_an_off_origin_response_is_invalid() {
         using var handler = new Handler { Status = HttpStatusCode.ServiceUnavailable, Body = "gateway unavailable" };
         using var http = new HttpClient(handler);
@@ -202,20 +253,23 @@ public class PullRequestClientTests {
         internal string Body = "{}";
         internal Func<HttpContent>? Content;
         internal HttpStatusCode Status = HttpStatusCode.OK;
+        internal HttpStatusCode DiscoveryStatus = HttpStatusCode.OK;
+        internal TaskCompletionSource? DiscoveryGate;
         internal TimeSpan? RetryAfter;
         internal Action? BeforeBody;
         internal bool Redirect;
         internal List<string> Paths { get; } = [];
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
             Paths.Add(request.RequestUri!.PathAndQuery);
             var discovery = request.RequestUri.AbsolutePath == "/auth/config";
+            if (discovery && DiscoveryGate is { } gate) await gate.Task.WaitAsync(cancellationToken);
             if (!discovery) BeforeBody?.Invoke();
-            var response = new HttpResponseMessage(discovery ? HttpStatusCode.OK : Status) {
+            var response = new HttpResponseMessage(discovery ? DiscoveryStatus : Status) {
                 RequestMessage = Redirect ? new HttpRequestMessage(HttpMethod.Get, "https://foreign.test/result") : request,
                 Content = !discovery && Content is { } content ? content() : new StringContent(discovery ? Discovery : Body, Encoding.UTF8, "application/json")
             };
             if (!discovery && RetryAfter is { } wait) response.Headers.RetryAfter = new(wait);
-            return Task.FromResult(response);
+            return response;
         }
     }
 

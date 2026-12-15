@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 namespace Capacitor.Cli.Core.LocalIpc;
 
 /// One line of permission-decisions.jsonl. Outcome: allow|deny|withdrawn.
-/// Source: app|server|policy|agent_gone|no_ui|daemon_shutdown|tool_settled.
+/// Source: app|server|policy|agent_gone|no_ui|daemon_shutdown|timeout|tool_settled|turn_ended|transcript|hook_gone|interrupted.
 public sealed record PermissionDecisionRecord(
     string DecidedAt, string AgentId, string SessionId, string Vendor,
     string ToolName, string Outcome, string Source);

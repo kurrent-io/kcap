@@ -29,7 +29,7 @@ public static class RailKeyboard {
     static void OnGotFocus(ItemsControl list, FocusChangedEventArgs e) {
         if (e.NavigationMethod != NavigationMethod.Tab || e.Source is not Button entered) return;
         var selected = Stops(list).FirstOrDefault(b => b.Classes.Contains(Row) && b.DataContext is RailSessionViewModel { IsSelected: true });
-        if (selected is not null && !ReferenceEquals(selected, entered)) selected.Focus(NavigationMethod.Tab);
+        if (selected is not null && !ReferenceEquals(selected, entered)) selected.Focus(e.NavigationMethod);
     }
 
     static void OnKeyDown(ItemsControl list, KeyEventArgs e) {
@@ -58,7 +58,7 @@ public static class RailKeyboard {
             e.Handled = e.Key is Key.Up or Key.Down or Key.Left or Key.Right;
             return;
         }
-        if (!ReferenceEquals(target, focused)) target.Focus(NavigationMethod.Directional);
+        if (!ReferenceEquals(target, focused)) target.Focus(InputModality.Method(NavigationMethod.Directional));
         target.BringIntoView();
         e.Handled = true;
     }
@@ -70,7 +70,7 @@ public static class RailKeyboard {
         group.ToggleCommand.Execute().Subscribe();
         Dispatcher.UIThread.Post(() => {
             if (Stops(list).FirstOrDefault(b => b.Classes.Contains(Header) && ReferenceEquals(b.DataContext, group)) is { IsFocused: false } header)
-                header.Focus(NavigationMethod.Directional);
+                header.Focus(InputModality.Method(NavigationMethod.Directional));
         }, DispatcherPriority.Loaded);
         return true;
     }

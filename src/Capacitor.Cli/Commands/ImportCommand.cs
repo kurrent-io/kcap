@@ -432,6 +432,71 @@ class ImportCommand(
     }
 
     /// <summary>
+    /// A Cursor child planned as already loaded because its parent's delivery covers it gets its own status back when
+    /// its parent is not routed in this run, before anything selects or counts by status.
+    /// </summary>
+    internal static List<SessionClassification> RestoreOrphanedCursorStandaloneStatus(List<SessionClassification> classifications) {
+        var routable = classifications
+            .Where(c => string.IsNullOrEmpty(c.FilePath)
+                     && c.Status is ClassificationStatus.New or ClassificationStatus.Partial or ClassificationStatus.AlreadyLoaded)
+            .Select(c => (c.Vendor, c.SessionId))
+            .ToHashSet();
+
+        return [
+            .. classifications.Select(c => {
+                if (c.SourceMeta is not { } meta
+                 || !meta.TryGetValue(CursorImportSource.StandaloneStatusKey, out var standalone) || standalone is not ClassificationStatus status
+                 || c.Status is ClassificationStatus.Excluded
+                 || meta.TryGetValue("ParentSessionId", out var parentObj) && parentObj is string parentId && routable.Contains((c.Vendor, parentId)))
+                    return c;
+
+                var d = new Dictionary<string, object?>(meta);
+                d.Remove(CursorImportSource.StandaloneStatusKey);
+                d.Remove(CursorImportSource.StandaloneResumeFromLineKey, out var resumeObj);
+                return c with { Status = status, ResumeFromLine = resumeObj is int resumeFrom ? resumeFrom : c.ResumeFromLine, SourceMeta = d };
+            })
+        ];
+    }
+
+    /// <summary>
+    /// A stored Cursor parent with a prompt-matched child still to send becomes resumable, since a capped run picks only
+    /// parents with something left to send. The parent's own lines still start past its end. An excluded child never
+    /// counts, and a child in the parent's subagents/ directory is judged while classifying.
+    /// </summary>
+    internal static List<SessionClassification> ResumeCursorParentsWithPendingChildren(List<SessionClassification> classifications) {
+        var pendingParents = classifications
+            .Where(c => string.IsNullOrEmpty(c.FilePath)
+                     && c.Status is ClassificationStatus.New or ClassificationStatus.Partial
+                     && c.SourceMeta is { } meta
+                     && meta.TryGetValue("IsSubagentChild", out var isChild) && isChild is true)
+            .Select(c => (c.Vendor, ParentSessionId: c.SourceMeta!.GetValueOrDefault("ParentSessionId") as string))
+            .Where(p => p.ParentSessionId is not null)
+            .ToHashSet();
+
+        return [
+            .. classifications.Select(c =>
+                string.IsNullOrEmpty(c.FilePath) && c.Status is ClassificationStatus.AlreadyLoaded && pendingParents.Contains((c.Vendor, c.SessionId))
+                    ? c with { Status = ClassificationStatus.Partial }
+                    : c)
+        ];
+    }
+
+    /// <summary>
+    /// Sessions the server already holds a stream for. A Cursor child that only its parent's stream holds has none of
+    /// its own, so it is left out.
+    /// </summary>
+    internal static List<string> ExistingSessionIds(IEnumerable<SessionClassification> classifications) => [
+        .. classifications
+            .Where(c => (c.Status is ClassificationStatus.AlreadyLoaded
+                       && c.SourceMeta?.GetValueOrDefault(CursorImportSource.StandaloneStatusKey) is ClassificationStatus standalone
+                             ? standalone
+                             : c.Status)
+                     is ClassificationStatus.Partial or ClassificationStatus.AlreadyLoaded)
+            .Select(c => c.SessionId)
+            .Distinct(StringComparer.Ordinal)
+    ];
+
+    /// <summary>
     /// Reconciles Cursor subagent correlation against this run's actual routed plan, which may be
     /// narrower than the same-workspace scan <see cref="CursorImportSource.ClassifyAsync"/> used
     /// to discover links. An orphaned child — correlated to a parent that isn't itself in
@@ -441,12 +506,14 @@ class ImportCommand(
     /// Conversely, a routed parent's <c>SubagentChildren</c> is pruned to children that are
     /// actually in <paramref name="routed"/> — the wider discovery scan may only be used to
     /// DISCOVER links, never to WIDEN the import plan with a session the caller filtered out.
+    /// A child in the parent's own <c>subagents/</c> directory is kept: it is never a session of its own,
+    /// so it can only reach the server through its parent.
     /// Children whose parent IS in <paramref name="routed"/> are left untouched.
     /// </summary>
     internal static List<SessionClassification> ReconcileOrphanedCursorSubagentChildren(
         List<SessionClassification> routed
     ) {
-        var routedIds = routed.Select(c => c.SessionId).ToHashSet(StringComparer.Ordinal);
+        var routedIds = RoutedUnits.PlanKeys(routed);
 
         return [
             .. routed.Select(c => {
@@ -463,7 +530,7 @@ class ImportCommand(
                     // Parent is (or will be) imported in this same run — leave the nested-child
                     // flags in place so CursorImportSource keeps skipping this child's own routed
                     // import in favor of the parent importing it inline.
-                    if (parentId is null || !routedIds.Contains(parentId)) {
+                    if (parentId is null || !routedIds.Contains((c.Vendor, parentId))) {
                         var d = new Dictionary<string, object?>(reconciled);
                         d.Remove("IsSubagentChild");
                         d.Remove("ParentSessionId");
@@ -477,7 +544,7 @@ class ImportCommand(
                 // and imported here.
                 if (reconciled.TryGetValue("SubagentChildren", out var kidsObj)
                  && kidsObj is List<CursorImportSource.CursorSubagentChild> kids) {
-                    var keptKids = kids.Where(k => routedIds.Contains(k.SessionId)).ToList();
+                    var keptKids = kids.Where(k => k.UnderParent || routedIds.Contains((c.Vendor, k.SessionId))).ToList();
 
                     if (keptKids.Count != kids.Count) {
                         var d = new Dictionary<string, object?>(reconciled);
@@ -683,6 +750,8 @@ class ImportCommand(
     /// <param name="classifications">All classifications for this vendor (already filtered).</param>
     /// <param name="imported">Count of sessions in <paramref name="classifications"/> whose SessionId appears in importedSessionIds (i.e. chain-phase imports).</param>
     /// <param name="routedOutcomes">Per-vendor routed-phase outcomes, or null if this vendor ran through the chain phase only.</param>
+    /// <param name="resumed">Sessions in <paramref name="classifications"/> that resumed a stream the server already held; for a
+    /// routed vendor they come out of <c>routedOutcomes.Loaded</c>.</param>
     /// <param name="deferredIds">Sessions a cap left for the background import.</param>
     /// <remarks>
     /// Routed-phase vendors (Cursor today) get exact attribution: <c>routedOutcomes.Skipped</c>
@@ -705,8 +774,8 @@ class ImportCommand(
 
         if (routedOutcomes is { } r) {
             return new FinalCounts(
-                Loaded: r.Loaded,
-                Resumed: 0,
+                Loaded: r.Loaded - resumed,
+                Resumed: resumed,
                 AlreadyLoaded: counts.AlreadyLoaded,
                 TooShort: counts.TooShort,
                 Excluded: counts.Excluded + r.Skipped,
@@ -1540,6 +1609,9 @@ class ImportCommand(
             }
         }
 
+        classifications = RestoreOrphanedCursorStandaloneStatus(classifications);
+        classifications = ResumeCursorParentsWithPendingChildren(classifications);
+
         // --- Plan grid ---
         var planCounts = ComputeCounts(classifications);
 
@@ -1641,7 +1713,9 @@ class ImportCommand(
         var       titleFailures      = new ConcurrentBag<(string SessionId, string Reason)>();
         var       summaryFailures    = new ConcurrentBag<(string SessionId, string Reason)>();
         var       importedSessionIds = new ConcurrentBag<string>();
-        var       resumedSessionIds  = new ConcurrentBag<string>();
+        // Per-vendor Done counts: two vendors can hold sessions under the same id.
+        var       importedByVendor   = new ConcurrentBag<(HarnessId Vendor, string SessionId)>();
+        var       resumedSessionIds  = new ConcurrentBag<(HarnessId Vendor, string SessionId)>();
         var       activeSessionIds   = new ConcurrentBag<string>();
         var       partitionSucceeded = new ConcurrentBag<string>();
         var       partitionSkipped   = new ConcurrentBag<string>();
@@ -1676,7 +1750,8 @@ class ImportCommand(
             OnSessionWarning = (_, sid, message) => WarnSession(sid, message),
             OnSessionEnded = (_, c, outcome, lines) => {
                 importedSessionIds.Add(c.SessionId);
-                if (outcome == SessionImportOutcome.Resumed) resumedSessionIds.Add(c.SessionId);
+                importedByVendor.Add((c.Vendor, c.SessionId));
+                if (outcome == SessionImportOutcome.Resumed) resumedSessionIds.Add((c.Vendor, c.SessionId));
                 if (selectedIds?.Contains(c.SessionId) == true) partitionSucceeded.Add(c.SessionId);
 
                 var verb = outcome == SessionImportOutcome.Resumed
@@ -1758,6 +1833,7 @@ class ImportCommand(
         // Counts for routed-source imports. These add on top of the
         // chain-worker counts when both phases run.
         var routedLoaded   = 0;
+        var routedResumed  = 0;
         var routedErrored  = 0;
         var routedExcluded = 0;
         // Per-vendor routed outcomes for the Done sub-grid. Aggregate
@@ -1838,12 +1914,7 @@ class ImportCommand(
         // Not bounded by a cap's selection: narrowing is the safe direction, and a session this pass
         // leaves for a later one must not stay shared if that later pass never runs.
         if (forcePrivate) {
-            var existing = classifications
-                .Where(c => c.Status is ClassificationStatus.Partial
-                                     or ClassificationStatus.AlreadyLoaded)
-                .Select(c => c.SessionId)
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
+            var existing = ExistingSessionIds(classifications);
 
             if (existing.Count > 0) {
                 display.BeginPhase("Making existing sessions private");
@@ -1976,7 +2047,8 @@ class ImportCommand(
                                 },
                                 OnSessionEnded = (slot, c, outcome, _) => {
                                     importedSessionIds.Add(c.SessionId);
-                                    if (outcome == SessionImportOutcome.Resumed) resumedSessionIds.Add(c.SessionId);
+                                    importedByVendor.Add((c.Vendor, c.SessionId));
+                                    if (outcome == SessionImportOutcome.Resumed) resumedSessionIds.Add((c.Vendor, c.SessionId));
                                     // Partition accounting must happen on BOTH the TTY and non-TTY
                                     // paths (the base handler records it too); it drives the
                                     // foreground outcome and the background-spawn decision.
@@ -2156,13 +2228,18 @@ class ImportCommand(
 
                 if (resolved is not null && outcome is ImportOutcome.Loaded or ImportOutcome.Resumed) {
                     importedSessionIds.Add(c.SessionId);
+                    importedByVendor.Add((c.Vendor, c.SessionId));
                 }
 
                 // Aggregate Done-grid totals. Also a non-rendering effect, so it belongs here
                 // rather than once per renderer — the suppressed (`null`) cases contribute to no
                 // bucket, which is what keeps a replay off the totals.
                 switch (resolved) {
-                    case ImportOutcome.Loaded or ImportOutcome.Resumed: Interlocked.Increment(ref routedLoaded);   break;
+                    case ImportOutcome.Loaded:                          Interlocked.Increment(ref routedLoaded);   break;
+                    case ImportOutcome.Resumed:
+                        Interlocked.Increment(ref routedResumed);
+                        resumedSessionIds.Add((c.Vendor, c.SessionId));
+                        break;
                     case ImportOutcome.Skipped:                         Interlocked.Increment(ref routedExcluded); break;
                     case ImportOutcome.Failed:                          Interlocked.Increment(ref routedErrored);  break;
                 }
@@ -2374,13 +2451,11 @@ class ImportCommand(
         }
 
         // --- Done ---
-        // Aggregate chain + routed outcomes. Routed-source successes are folded
-        // into Loaded (Cursor maps Loaded/Resumed to the same observable
-        // outcome); routed Skipped is folded into Excluded (the watermark
+        // Aggregate chain + routed outcomes. Routed Skipped is folded into Excluded (the watermark
         // already covered them).
         var final = new FinalCounts(
             Loaded: importResult.Loaded + routedLoaded,
-            Resumed: importResult.Resumed,
+            Resumed: importResult.Resumed + routedResumed,
             AlreadyLoaded: planCounts.AlreadyLoaded,
             TooShort: planCounts.TooShort,
             Excluded: planCounts.Excluded + routedExcluded,
@@ -2405,8 +2480,8 @@ class ImportCommand(
         Dictionary<string, FinalCounts>? doneBySource = null;
 
         if (sources.Count > 1) {
-            var importedSet = importedSessionIds.ToHashSet(StringComparer.Ordinal);
-            var resumedSet  = resumedSessionIds.ToHashSet(StringComparer.Ordinal);
+            var importedSet = importedByVendor.ToHashSet();
+            var resumedSet  = resumedSessionIds.ToHashSet();
             var activeSet   = activeSessionIds.ToHashSet(StringComparer.Ordinal);
 
             doneBySource = classifications
@@ -2415,7 +2490,7 @@ class ImportCommand(
                     g => g.Key.VendorId,
                     g => {
                         var slice    = g.ToList();
-                        var imported = slice.Count(c => importedSet.Contains(c.SessionId));
+                        var imported = slice.Count(c => importedSet.Contains((c.Vendor, c.SessionId)));
                         routedOutcomesByVendor.TryGetValue(g.Key, out var routed);
                         var hasRouted = routedOutcomesByVendor.ContainsKey(g.Key);
 
@@ -2423,7 +2498,7 @@ class ImportCommand(
                             slice,
                             imported,
                             hasRouted ? routed : null,
-                            slice.Count(c => resumedSet.Contains(c.SessionId)),
+                            slice.Count(c => resumedSet.Contains((c.Vendor, c.SessionId))),
                             deferredIds,
                             slice.Count(c => activeSet.Contains(c.SessionId))
                         );

@@ -154,6 +154,7 @@ internal static class EnsureFailureMap {
         VerifyExit.StartGateDrift      => "verify_start_gate_drift",
         VerifyExit.RetireRefused       => "verify_retire_refused",
         VerifyExit.ActivationRefused   => VerifyExit.ActivationRefusedToken,
+        VerifyExit.UnitUnreadable      => VerifyExit.UnitUnreadableToken,
         _                              => $"verify_unknown_{exit}",
     };
 }
@@ -201,10 +202,11 @@ internal static class EnsureFlowMap {
 
         // Rows the ladder will not touch, plus the whole start-gate family: that gate refuses in its
         // first phase, before the marker write, so nothing was mutated — and every reason it gives means
-        // something else owns or has invalidated the install, which no retry can change.
+        // something else owns or has invalidated the install, which no retry can change. A replace whose
+        // registered unit could not be read refuses just as early, for the same reason.
         "hosted_caller" or "status_unknown" or "orphan_label" or "stale_marker" or "running_unconfirmed"
             or "directive_missing" or "directive_invalid" or "identity_mismatch" or "foreign_binary"
-            or "evidence_unreadable" or "package_inconsistent" =>
+            or "evidence_unreadable" or "package_inconsistent" or "verify_unit_unreadable" =>
             Refused(FirstRunMachineActionReasons.NeedsAttention),
 
         _ => new(FirstRunMachineActionOutcomes.Failed, null),

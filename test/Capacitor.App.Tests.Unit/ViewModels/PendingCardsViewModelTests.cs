@@ -65,18 +65,27 @@ public class PendingCardsViewModelTests {
     }
 
     /// The dedup fails open, so a local and a remote row can share an agent id while holding two
-    /// unrelated agents. The local lane's card is answerable only through the local workspace.
+    /// unrelated agents. A remote workspace shows the local lane's card only for the same agent in
+    /// the same session on the app's own server: a steered session's, whose daemon holds the prompt
+    /// and hides the server's copy. Without the directory's verdict it shows none.
     [Test]
-    public async Task A_local_item_renders_only_in_the_local_workspace() {
+    [Arguments(true, "a1", "s1", true)]
+    [Arguments(false, "a1", "s1", false)]
+    [Arguments(null, "a1", "s1", false)]
+    [Arguments(true, "a2", "s1", false)]
+    [Arguments(true, "a1", "s9", false)]
+    public async Task A_remote_workspace_shows_a_local_item_only_for_its_agent_and_session_on_the_apps_server(
+            bool? onAppServer, string agentId, string sessionId, bool shown) {
         await RunOnUiAsync(async () => {
             using var permissions = new FakePermissionService();
             using var local = new PendingCardsViewModel("a1", AgentOrigin.Local, Observable.Return<string?>("s1"), permissions, Observable.Return<string?>(null));
-            using var remote = new PendingCardsViewModel("a1", AgentOrigin.Remote, Observable.Return<string?>("s9"), permissions, Observable.Return<string?>(null));
+            using var remote = new PendingCardsViewModel(agentId, AgentOrigin.Remote, Observable.Return<string?>(sessionId), permissions,
+                Observable.Return<string?>(null), onAppServer is { } on ? Observable.Return(on) : null);
 
             permissions.Add(PermissionEntries.Entry("l1", "a1"));
 
             await WaitUntilAsync(() => local.PendingCards.Count == 1, what: "the local card");
-            await Assert.That(remote.PendingCards.Count).IsEqualTo(0);
+            await Assert.That(remote.PendingCards.Count).IsEqualTo(shown ? 1 : 0);
         });
     }
 

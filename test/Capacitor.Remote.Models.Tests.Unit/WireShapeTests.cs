@@ -10,7 +10,7 @@ public class WireShapeTests {
         "client_connected", "registered_at", "repo_owner", "repo_name", "repo_hash",
         "pr_number", "pr_url", "pr_title", "failure_reason", "owner_user_id",
         "visibility_mode", "grants", "vendor", "ended_at", "status_changed_at",
-        "sandbox_policy", "approval_policy", "daemon_name", "permission_preset", "title", "attached",
+        "sandbox_policy", "approval_policy", "daemon_name", "permission_preset", "title", "attached", "mod_interrupts",
         "awaiting_input",
     ];
 
@@ -128,22 +128,24 @@ public class WireShapeTests {
         var item = JsonSerializer.Deserialize(queue, RemoteModelsJsonContext.Default.QueuedInputItemArray)!.Single();
 
         await Assert.That(dto.Attached).IsFalse();
+        await Assert.That(dto.ModInterrupts).IsFalse();
         await Assert.That(item.Text).IsEqualTo("next");
         await Assert.That(item.DeliveryState).IsNull();
         await Assert.That(item.DeliveryReason).IsNull();
     }
 
     /// The queued message is the JSON the server's own wire test pins, escaped plus sign included; the agent carries the
-    /// attached flag as the server writes it.
+    /// attached and mod_interrupts flags as the server writes them.
     [Test]
     public async Task The_servers_attached_payloads_read_with_their_steering_fields() {
-        const string agent = """{"agent_id":"agent-1","session_id":null,"status":"running","prompt":null,"model":null,"effort":null,"repo_path":null,"client_connected":true,"registered_at":"1970-01-01T00:00:00\u002B00:00","terminal_input":false,"attached":true}""";
+        const string agent = """{"agent_id":"agent-1","session_id":null,"status":"running","prompt":null,"model":null,"effort":null,"repo_path":null,"client_connected":true,"registered_at":"1970-01-01T00:00:00\u002B00:00","terminal_input":false,"attached":true,"mod_interrupts":true}""";
         const string queue = """[{"dispatch_id":"3f2c1b1e-1111-4a2b-9c3d-000000000001","sender_user_id":"github:1","text":"next","dispatched_at":"1970-01-01T00:00:00\u002B00:00","delivery_state":"rejected","delivery_reason":"stopped"}]""";
 
         var dto = JsonSerializer.Deserialize(agent, RemoteModelsJsonContext.Default.AgentInstanceDto)!;
         var item = JsonSerializer.Deserialize(queue, RemoteModelsJsonContext.Default.QueuedInputItemArray)!.Single();
 
         await Assert.That(dto.Attached).IsTrue();
+        await Assert.That(dto.ModInterrupts).IsTrue();
         await Assert.That(item.DispatchId).IsEqualTo(Guid.Parse("3f2c1b1e-1111-4a2b-9c3d-000000000001"));
         await Assert.That(item.DeliveryState).IsEqualTo("rejected");
         await Assert.That(item.DeliveryReason).IsEqualTo("stopped");

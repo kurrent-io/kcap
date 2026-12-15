@@ -31,10 +31,12 @@ public sealed class PendingPermissionRequest {
         Questions = dto is { Vendor: "claude", ToolName: ClaudeElicitation.ToolName, ToolInputOmitted: false }
             ? ClaudeElicitation.TryParse(ToolInputJson) : null;
         _serverRequestId = dto.ServerRequestId;
+        Answerable = true;
     }
 
     PendingPermissionRequest(string requestId, string sessionId, string vendor, string toolName, string? toolInputJson,
-            DateTimeOffset requestedAt, ElicitationQuestions? questions, AcpElicitation? acpQuestion, IReadOnlyList<AcpInteractionOption>? options) {
+            DateTimeOffset requestedAt, ElicitationQuestions? questions, AcpElicitation? acpQuestion, IReadOnlyList<AcpInteractionOption>? options,
+            bool answerable) {
         Lane = PermissionLane.Server;
         Key = KeyFor(PermissionLane.Server, requestId);
         RequestId = requestId;
@@ -50,26 +52,28 @@ public sealed class PendingPermissionRequest {
         AcpQuestion = acpQuestion;
         Options = options;
         _serverRequestId = requestId;
+        Answerable = answerable;
     }
 
     internal static PendingPermissionRequest FromServer(ServerPermissionRequest r, string vendor, DateTimeOffset at) {
         var inputJson = r.ToolInput?.GetRawText();
         var questions = r.Options is null && r.ToolName == ClaudeElicitation.ToolName ? ClaudeElicitation.TryParse(inputJson) : null;
-        return new(r.RequestId, r.SessionId, vendor, r.ToolName, inputJson, at, questions, null, r.Options);
+        return new(r.RequestId, r.SessionId, vendor, r.ToolName, inputJson, at, questions, null, r.Options, answerable: true);
     }
 
     internal static PendingPermissionRequest FromServer(ServerElicitationRequest r, DateTimeOffset at) {
         var bounds = r.Options.FirstOrDefault(o => o is { MinSelections: not null, MaxSelections: not null });
         return new(r.RequestId, r.SessionId, "", ClaudeElicitation.ToolName, null, at, null,
-            new AcpElicitation(r.Prompt, r.Options, r.IsMultiSelect, bounds?.MinSelections, bounds?.MaxSelections), null);
+            new AcpElicitation(r.Prompt, r.Options, r.IsMultiSelect, bounds?.MinSelections, bounds?.MaxSelections), null, answerable: true);
     }
 
     /// Null for a transcript-recorded question: nothing the response route can settle.
     internal static PendingPermissionRequest? FromReconciled(string sessionId, PendingInterrupt p) => p.Kind switch {
         PendingInterruptKind.ClaudePermission => FromReconciledClaude(sessionId, p),
-        PendingInterruptKind.AcpPermission => new(p.RequestId, sessionId, "", p.ToolName, p.ToolInput?.GetRawText(), p.RequestedAt, null, null, p.Options),
+        PendingInterruptKind.AcpPermission => new(p.RequestId, sessionId, "", p.ToolName, p.ToolInput?.GetRawText(), p.RequestedAt, null, null, p.Options,
+            p.Answerable),
         PendingInterruptKind.AcpQuestion => new(p.RequestId, sessionId, "", ClaudeElicitation.ToolName, null, p.RequestedAt, null,
-            new AcpElicitation(p.Prompt, p.Options, p.IsMultiSelect, p.MinSelections, p.MaxSelections), null),
+            new AcpElicitation(p.Prompt, p.Options, p.IsMultiSelect, p.MinSelections, p.MaxSelections), null, p.Answerable),
         _ => null,
     };
 
@@ -79,7 +83,7 @@ public sealed class PendingPermissionRequest {
     static PendingPermissionRequest FromReconciledClaude(string sessionId, PendingInterrupt p) {
         var inputJson = p.ToolInput?.GetRawText();
         return new(p.RequestId, sessionId, "claude", p.ToolName, inputJson, p.RequestedAt,
-            p.ToolName == ClaudeElicitation.ToolName ? ClaudeElicitation.TryParse(inputJson) : null, null, null);
+            p.ToolName == ClaudeElicitation.ToolName ? ClaudeElicitation.TryParse(inputJson) : null, null, null, p.Answerable);
     }
 
     public static string KeyFor(PermissionLane lane, string requestId) => lane == PermissionLane.Local ? $"local:{requestId}" : $"server:{requestId}";
@@ -93,6 +97,8 @@ public sealed class PendingPermissionRequest {
     public bool CanAllowOnce { get; }
     public bool CanAllowAlways { get; }
     public bool SubscriptionLost { get => Volatile.Read(ref field); internal set => Volatile.Write(ref field, value); }
+    /// This machine's daemon saw the session itself answer the prompt; set before the request leaves the cache.
+    public bool AnsweredAtTerminal { get => Volatile.Read(ref field); internal set => Volatile.Write(ref field, value); }
     public string ToolName { get; }
     public string? ToolInputJson { get; }
     public bool ToolInputOmitted { get; }
@@ -107,6 +113,10 @@ public sealed class PendingPermissionRequest {
     /// item it does not hold is stale or newer than the snapshot it fetched.
     internal long LiveSequence { get; set; }
     public bool IsQuestion => Questions is not null || AcpQuestion is not null;
+
+    /// Something waits on kcap's answer: every prompt this machine's daemon holds or the server pushes live, and a
+    /// reconciled one the server marked. A steered session's prompt it only recorded is answered in the session.
+    public bool Answerable { get; }
 
     /// The id a local prompt's server copy goes by, known before the daemon's mapping arrives.
     public string ServerTwinId => ServerRequestId ?? RequestId;

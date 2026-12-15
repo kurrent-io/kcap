@@ -33,6 +33,17 @@ public class AgentOrchestratorReviewLaunchTests {
             .IsEqualTo($"{ReviewLaunchBuilder.TaskPrompt("acme", "widgets", 7)}\n\nFocus on the retry loop.");
     }
 
+    /// <summary>A PR review takes typed input, so its composer's slash commands pass the gate a launch's do.</summary>
+    [Test]
+    public async Task A_Claude_review_gates_its_composer_commands() {
+        await using var f = new Fixture();
+
+        await f.Orch.HandleLaunchAgentForTest(Review(f.Repo.Path, null) with { Vendor = "claude" });
+
+        await Assert.That(f.Server.LaunchFailedCalls).IsEmpty();
+        await Assert.That(f.Orch.GetAgentForTest(AgentId)!.TerminalOnlyCommands).IsNotNull();
+    }
+
     static LaunchAgentCommand Review(string repoPath, string? prompt) =>
         new(AgentId: AgentId, Prompt: prompt, Model: "", Effort: null, RepoPath: repoPath, Tools: null,
             AttachmentIds: null, Vendor: "cursor", Kind: LaunchKind.Review, Review: new ReviewLaunchInfo("acme", "widgets", 7));
@@ -52,7 +63,7 @@ public class AgentOrchestratorReviewLaunchTests {
             Server  = new CaptureServerConnection();
             Factory = new SpyHostedAgentRuntimeFactory("cursor");
             Orch    = AgentOrchestratorHarness.BuildOrchestrator(
-                Server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+                Server, new SpyPtyProcessFactory(new OneChunkThenBlockPtyProcess()), new Dictionary<string, IHostedAgentLauncher> { ["claude"] = new SpyHostedAgentLauncher("claude", cliPath: "spy-claude") },
                 allowedRepoPath: Repo.Path, extraRuntimeFactories: [Factory]);
         }
 

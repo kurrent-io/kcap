@@ -28,6 +28,7 @@ public class HostedSessionEnvGlobalSetup {
         ProfileOverrides.UrlVar,
         ProfileOverrides.ProfileVar,
         "KCAP_SESSION_ID",
+        "KIRO_SESSION_ID",
         ReviewLaunchBuilder.BoundPrEnvVar,
     ];
 

@@ -44,12 +44,18 @@ internal sealed class FakePullRequestSource(FakeTimeProvider time) : IPullReques
     public PullRequestCapabilityKind Capability = PullRequestCapabilityKind.Supported;
     /// The backoff a failed discovery hands back, as the server source does after an unreachable server.
     public DateTime? CapabilityRetryAt;
+    PullRequestCapability? _failedDiscovery;
     public int Discoveries;
     public Task<PullRequestCapability> DiscoverAsync(bool refresh, CancellationToken ct) {
         Interlocked.Increment(ref Discoveries);
-        return Task.FromResult(new PullRequestCapability(Capability, 1, RetryAt: CapabilityRetryAt));
+        // As the client does, a refresh included: a failure answers until its backoff ends or is forgotten.
+        if (_failedDiscovery is { } failed && failed.RetryAt > time.GetUtcNow().UtcDateTime) return Task.FromResult(failed);
+        var capability = new PullRequestCapability(Capability, 1, RetryAt: CapabilityRetryAt);
+        _failedDiscovery = capability.Kind == PullRequestCapabilityKind.Unavailable ? capability : null;
+        return Task.FromResult(capability);
     }
     public void ResetSession(string sessionId) { Resets++; }
+    public void ForgetDiscoveryFailure() => _failedDiscovery = null;
     public async Task<PullRequestRead<PullRequestLinkListDto>> ListAsync(string sessionId, CancellationToken ct) {
         Lists++;
         if (ListGate is { } gate) await gate.Task.WaitAsync(ct);

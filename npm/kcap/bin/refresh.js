@@ -33,7 +33,8 @@ function runRefreshes(launcherPath, warn = console.warn) {
     });
     const stderr = (result.stderr || "").trim();
     if (stderr) warn(stderr);
-    if (result.status !== 0)
+    // 3 is the binary's deferral: a service unit waiting for its busy daemon, which the next run repoints.
+    if (result.status !== 0 && result.status !== 3)
       warn("kcap: some agent integrations were not refreshed; run `kcap refresh` to retry.");
   } catch {
     // Never fail the caller.
