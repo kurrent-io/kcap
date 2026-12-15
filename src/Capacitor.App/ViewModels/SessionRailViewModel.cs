@@ -52,6 +52,8 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     // Drops shown ahead of the server: session id → the work item it was dropped on, null when dropped out. Each holds
     // until a read agrees or the server refuses it.
     readonly Dictionary<string, string?> _dropped = new(StringComparer.Ordinal);
+    // A session dropped out → the work item it left: only a read listing that work item can say it is out.
+    readonly Dictionary<string, string> _unfiledFrom = new(StringComparer.Ordinal);
     // Renames shown ahead of the server: work item id → its new title, until a read agrees.
     readonly Dictionary<string, string> _retitled = new(StringComparer.Ordinal);
     readonly Func<AgentRow, string, CancellationToken, Task<SessionRenameResult>>? _renameSession;
@@ -93,6 +95,8 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     // The last read of a project's open work items, in the server's order.
     IReadOnlyList<RailWorkItem> _read = [];
     string? _readProject;
+    // The picked project's read while the list still shows the previous one, taken up when it switches.
+    (string Project, RailWorkItems Read)? _nextRead;
     IReadOnlyList<string> _workItemOrder = [];
     bool _workItemsOffered;
     DateOnly _today;
@@ -315,6 +319,24 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         ProjectShowing?.Invoke();
         _shownProject = _project;
         Refilter();
+        if (_nextRead is { } next && next.Project == _shownProject?.Id) AdoptRead(next.Project, next.Read);
+        else ApplyWorkItems();
+        _nextRead = null;
+    }
+
+    void AdoptRead(string project, RailWorkItems read) {
+        _workItemsOffered = read.Available;
+        _readProject = project;
+        _read = read.Items;
+        foreach (var item in _read)
+            if (_retitled.GetValueOrDefault(item.Id) == item.Title) _retitled.Remove(item.Id);
+        foreach (var drop in _dropped.Where(drop => drop.Value is { } workItem
+                     ? workItem == _read.FirstOrDefault(item => item.PartBySession.ContainsKey(drop.Key))?.Id
+                     : _unfiledFrom.GetValueOrDefault(drop.Key) is { } left && _read.Any(item => item.Id == left)
+                         && !_read.Any(item => item.PartBySession.ContainsKey(drop.Key))).ToList()) {
+            _dropped.Remove(drop.Key);
+            _unfiledFrom.Remove(drop.Key);
+        }
         ApplyWorkItems();
     }
 
@@ -707,14 +729,11 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
                 .Replay(1).RefCount();
         ProjectWorkItems.Subscribe(next => {
             if (_disposables.IsDisposed || next.Project is not { } project || project.Id != _project?.Id || next.Read is not { } read) return;
-            _workItemsOffered = read.Available;
-            _readProject = project.Id;
-            _read = read.Items;
-            foreach (var item in _read)
-                if (_retitled.GetValueOrDefault(item.Id) == item.Title) _retitled.Remove(item.Id);
-            foreach (var drop in _dropped.Where(drop => drop.Value == _read.FirstOrDefault(item => item.PartBySession.ContainsKey(drop.Key))?.Id).ToList())
-                _dropped.Remove(drop.Key);
-            ApplyWorkItems();
+            if (project.Id != _shownProject?.Id) {
+                _nextRead = (project.Id, read);
+                return;
+            }
+            AdoptRead(project.Id, read);
         }).DisposeWith(_disposables);
 
         sessions?.Snapshots.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(snapshot => {
@@ -972,11 +991,18 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         if (_openWorkItem is { } open) items.Add(new(LucideIconKind.FolderOpen, "Open", () => open(id)));
         if (_renameWorkItem is { } rename) {
             var original = group.Label;
+            string? mine = null;
             // Relabels the header alone: regrouping the whole rail holds the frame that closes the field.
             items.Add(new(LucideIconKind.Pencil, "Rename", () => BeginRename(original, "work item", shown => {
-                if (shown is null) _retitled.Remove(id);
-                else _retitled[id] = shown;
-                group.Relabel(shown ?? original);
+                if (shown is not null) {
+                    _retitled[id] = mine = shown;
+                    group.Relabel(shown);
+                    return;
+                }
+                // A later rename's title stays; otherwise the latest read's, which may be newer than the menu's.
+                if (_retitled.TryGetValue(id, out var current) && current != mine) return;
+                _retitled.Remove(id);
+                group.Relabel(_read.FirstOrDefault(item => item.Id == id)?.Title ?? original);
             }, async title => new SessionRenameResult(await rename(id, title), null, null), editor => group.TitleEditor = editor)));
         }
         items.Add(new(LucideIconKind.EyeOff, "Remove from sidebar", () => RemoveWorkItem(id)));
@@ -1049,7 +1075,12 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     }
 
     void Drop(IReadOnlyList<string> sessions, string? workItem, Func<string, Task<bool>> send) {
-        foreach (var session in sessions) _dropped[session] = workItem;
+        var workItemOf = _workItemOf.Value;
+        foreach (var session in sessions) {
+            _dropped[session] = workItem;
+            if (workItem is null && workItemOf.TryGetValue(session, out var left)) _unfiledFrom[session] = left;
+            else _unfiledFrom.Remove(session);
+        }
         ClearMarks();
         ApplyWorkItems();
         foreach (var session in sessions) _ = SettleDropAsync(session, workItem, send(session));
@@ -1060,6 +1091,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         _notifier?.Notify(workItem is null ? "Couldn't remove the session from the work item" : "Couldn't move the session");
         if (!_dropped.TryGetValue(session, out var shown) || shown != workItem) return;
         _dropped.Remove(session);
+        _unfiledFrom.Remove(session);
         ApplyWorkItems();
     }
 
@@ -1209,7 +1241,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         var project = _shownProject;
         var removed = _removed.ToFrozenSet(StringComparer.Ordinal);
         var hidden = _hiddenByWorkItem;
-        return row => row.Key == selected
+        return row => RailSessionViewModel.SelectionKey(row) == selected
             || (!(SessionIds.Canonical(row.SessionId) is { } id && removed.Contains(id)) && !(row.SessionId is { } session && hidden.Contains(session))
                 && (project is null || project.Holds(row)));
     }
@@ -1233,7 +1265,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     /// A row the workspace is on is always shown, whatever the filters say. A null harness set shows
     /// every vendor, one this build has never heard of included; a narrowed one shows only its own.
     internal static bool Admits(RailState state, IReadOnlySet<string>? shownHarnesses, AgentRow row, string? selectedKey) =>
-        row.Key == selectedKey || (StateMatches(state, row) && (shownHarnesses is null || shownHarnesses.Contains(row.Vendor)));
+        RailSessionViewModel.SelectionKey(row) == selectedKey || (StateMatches(state, row) && (shownHarnesses is null || shownHarnesses.Contains(row.Vendor)));
 
     static bool StateMatches(RailState state, AgentRow row) => state switch {
         RailState.Live => !row.IsEndedSession,

@@ -2913,9 +2913,10 @@ public partial class App : Application {
             sessions: sessions, preferences: initialRail, persistPreferences: persistRail,
             scopeLocked: localServer?.IsLocalServer == true, shownRows: railShown, sessionActions: railActions,
             models: sessionModels, wakeUps: wakeUps, bindUserPreferences: bindRailUser,
+            // Distinct before the filter: a reconnect or sign-in clears the viewer first, so the same viewer reads again.
             projects: sessions is null || readProjects is null ? null : Observable.Switch(sessions.ViewerUserId
-                    .Where(id => id is { Length: > 0 })
                     .DistinctUntilChanged()
+                    .Where(id => id is { Length: > 0 })
                     .Select(_ => Observable.FromAsync(readProjects).Catch(Observable.Empty<IReadOnlyList<RailProject>?>())))
                 .Where(list => list is not null)
                 .Select(list => list!),

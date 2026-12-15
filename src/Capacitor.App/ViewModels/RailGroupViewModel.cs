@@ -139,7 +139,9 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
             .TransformWithInlineUpdate(row => new RailSessionViewModel(row, selectedSessionKey, agentsWithPending, remoteStale,
                 openLocal, openRemote, time, agentsAwaitingAnswer, agentsRunningWork,
                 pullRequests, localOnAppServer, openPullRequest, ageTicks, openServer, grouping, sort,
-                workItem is null ? null : _workItem.Select(item => item!.PartBySession.GetValueOrDefault(row.SessionId ?? "", RailWorkItem.NoPart)).DistinctUntilChanged(),
+                // A remote row keeps its key and view model when its session changes, so the part follows the row's current session.
+                workItem is null ? null : _workItem.CombineLatest(group.WatchValue(row.Key).StartWith(row), (item, current) =>
+                    item!.PartBySession.GetValueOrDefault(current.SessionId ?? "", RailWorkItem.NoPart)).DistinctUntilChanged(),
                 workItem is null ? suggested : null, marked, wakeUps, models),
                 (vm, row) => vm.Update(row))
             .DisposeMany()

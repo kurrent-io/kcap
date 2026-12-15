@@ -1184,15 +1184,18 @@ public class MainWindowSmokeTests {
     [NotInParallel("AvaloniaSession")]
     public async Task Rail_click_opens_the_workspace_and_highlights_the_open_row() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var opened = await AvaloniaSession.DispatchAsync(() => {
+            var opened = await AvaloniaSession.DispatchAsync(async () => {
                 var (vm, window) = RailWindow();
                 Button Row(string text) => RailRow(window, text);
                 byte Alpha(Button b) => (b.Background as ISolidColorBrush)?.Color.A ?? 0;
 
                 Row("Fix the flaky test").Command!.Execute(null);
-                Dispatcher.UIThread.RunJobs();
-                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-                Dispatcher.UIThread.RunJobs();
+                // The open is posted from a thread-pool continuation after the frame commits, so one drain can miss it.
+                await WorkspaceFixtures.WaitUntilAsync(() => {
+                    AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                    Dispatcher.UIThread.RunJobs();
+                    return vm.CurrentWorkspace?.AgentId == "a1";
+                }, what: "the rail's deferred open");
 
                 var result = (vm.CurrentWorkspace?.AgentId,
                     SelectedClass: Row("Fix the flaky test").Classes.Contains("selected"),

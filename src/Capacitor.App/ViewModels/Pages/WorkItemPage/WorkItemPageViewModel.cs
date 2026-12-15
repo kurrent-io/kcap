@@ -39,8 +39,7 @@ public sealed partial class WorkItemPageViewModel : ReactiveObject, IPage {
         Layout = Preferences.Layout;
         _disposables.Add(_rereads);
 
-        CanStartSession = launcher?.NextWork?.ServesLaunches == true;
-        Launcher = CanStartSession ? launcher : null;
+        _launcher = launcher;
 
         ShowListCommand = ReactiveCommand.Create(() => Show(WorkItemPageLayout.List)).DisposeWith(_disposables);
         ShowBoardCommand = ReactiveCommand.Create(() => Show(WorkItemPageLayout.Board)).DisposeWith(_disposables);
@@ -63,8 +62,22 @@ public sealed partial class WorkItemPageViewModel : ReactiveObject, IPage {
         TitleEditor = CreateTitleEditor(notifier);
         GoalEditor = CreateGoalEditor(notifier);
 
+        // Readiness can land after the page opens; the rail's start action already follows it.
+        launcher?.NextWork?.WhenAnyValue(x => x.ServesLaunches).Subscribe(ServeLaunches).DisposeWith(_disposables);
         FollowReads(changed);
         FollowAgentsNeedingYou(needsYou);
+    }
+
+    readonly HomeViewModel? _launcher;
+
+    void ServeLaunches(bool serves) {
+        if (serves == CanStartSession) return;
+        CanStartSession = serves;
+        Launcher = serves ? _launcher : null;
+        RaiseModesChanged();
+        if (_read is null) return;
+        Rebuild();
+        AimComposer();
     }
 
     public string WorkItemId { get; }
@@ -238,9 +251,9 @@ public sealed partial class WorkItemPageViewModel : ReactiveObject, IPage {
 
     string? _pickedSourceKey;
 
-    public HomeViewModel? Launcher { get; }
+    public HomeViewModel? Launcher { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
 
-    public bool CanStartSession { get; }
+    public bool CanStartSession { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
 
     public Func<string, string, Task>? StartInLauncher { get; set; }
 
