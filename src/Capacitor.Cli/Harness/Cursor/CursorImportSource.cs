@@ -304,26 +304,24 @@ internal sealed class CursorImportSource : IImportSource {
             pathBySession[s.SessionId] = p;
         }
 
-        // A child under its parent's subagents/ directory is linked by that directory. It still goes
-        // through the correlator, which can only add its subagent type, never move it to another parent.
-        var directoryLinks = new Dictionary<string, CursorSubagentCorrelator.SubagentLink>(StringComparer.Ordinal);
-        foreach (var workspaceMap in pathsByWorkspace.Values) {
-            foreach (var (parentId, parentPath) in workspaceMap.ToList()) {
-                foreach (var (childId, childPath) in CursorSubagentTranscripts.Under(Path.GetDirectoryName(parentPath)!)) {
-                    workspaceMap[childId]   = childPath;
-                    pathBySession[childId]  = childPath;
-                    directoryLinks[childId] = new CursorSubagentCorrelator.SubagentLink(parentId, null);
-                }
-            }
-        }
-
         var subagentLinks = new Dictionary<string, CursorSubagentCorrelator.SubagentLink>(StringComparer.Ordinal);
         foreach (var workspaceMap in pathsByWorkspace.Values)
             foreach (var (childId, lnk) in CursorSubagentCorrelator.Correlate(workspaceMap.Select(kv => (kv.Key, kv.Value))))
                 subagentLinks[childId] = lnk;
-        foreach (var (childId, lnk) in directoryLinks)
-            if (!subagentLinks.TryGetValue(childId, out var correlated) || correlated.ParentSessionId != lnk.ParentSessionId)
-                subagentLinks[childId] = lnk;
+
+        // A child under its parent's subagents/ directory is linked by that directory alone. It stays out of the
+        // correlator: its own Task prompts would otherwise make it a candidate parent, which can claim its parent or
+        // make another session's match ambiguous.
+        var directoryChildren = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var workspaceMap in pathsByWorkspace.Values) {
+            foreach (var (parentId, parentPath) in workspaceMap) {
+                foreach (var (childId, childPath) in CursorSubagentTranscripts.Under(Path.GetDirectoryName(parentPath)!)) {
+                    pathBySession[childId] = childPath;
+                    subagentLinks[childId] = new CursorSubagentCorrelator.SubagentLink(parentId, null);
+                    directoryChildren.Add(childId);
+                }
+            }
+        }
         var childrenByParent = new Dictionary<string, List<CursorSubagentChild>>(StringComparer.Ordinal);
         var childLedger      = ctx.Reimport ? null : ctx.TranscriptLedger;
         foreach (var (childId, lnk) in subagentLinks) {
@@ -335,7 +333,7 @@ internal sealed class CursorImportSource : IImportSource {
             var mark      = childLedger is null || childPath.Length == 0
                 ? null
                 : await childLedger.SubagentFileMarkAsync(ctx.BaseUrl, lnk.ParentSessionId, childId, childPath, ct);
-            kids.Add(new CursorSubagentChild(childId, childPath, lnk.SubagentType, directoryLinks.ContainsKey(childId), mark));
+            kids.Add(new CursorSubagentChild(childId, childPath, lnk.SubagentType, directoryChildren.Contains(childId), mark));
         }
 
         foreach (var s in sessions) {
