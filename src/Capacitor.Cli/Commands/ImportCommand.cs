@@ -446,6 +446,7 @@ class ImportCommand(
             .. classifications.Select(c => {
                 if (c.SourceMeta is not { } meta
                  || !meta.TryGetValue(CursorImportSource.StandaloneStatusKey, out var standalone) || standalone is not ClassificationStatus status
+                 || c.Status is ClassificationStatus.Excluded
                  || meta.TryGetValue("ParentSessionId", out var parentObj) && parentObj is string parentId && routable.Contains(parentId))
                     return c;
 
@@ -1685,7 +1686,7 @@ class ImportCommand(
         var       titleFailures      = new ConcurrentBag<(string SessionId, string Reason)>();
         var       summaryFailures    = new ConcurrentBag<(string SessionId, string Reason)>();
         var       importedSessionIds = new ConcurrentBag<string>();
-        var       resumedSessionIds  = new ConcurrentBag<string>();
+        var       resumedSessionIds  = new ConcurrentBag<(HarnessId Vendor, string SessionId)>();
         var       activeSessionIds   = new ConcurrentBag<string>();
         var       partitionSucceeded = new ConcurrentBag<string>();
         var       partitionSkipped   = new ConcurrentBag<string>();
@@ -1720,7 +1721,7 @@ class ImportCommand(
             OnSessionWarning = (_, sid, message) => WarnSession(sid, message),
             OnSessionEnded = (_, c, outcome, lines) => {
                 importedSessionIds.Add(c.SessionId);
-                if (outcome == SessionImportOutcome.Resumed) resumedSessionIds.Add(c.SessionId);
+                if (outcome == SessionImportOutcome.Resumed) resumedSessionIds.Add((c.Vendor, c.SessionId));
                 if (selectedIds?.Contains(c.SessionId) == true) partitionSucceeded.Add(c.SessionId);
 
                 var verb = outcome == SessionImportOutcome.Resumed
@@ -2016,7 +2017,7 @@ class ImportCommand(
                                 },
                                 OnSessionEnded = (slot, c, outcome, _) => {
                                     importedSessionIds.Add(c.SessionId);
-                                    if (outcome == SessionImportOutcome.Resumed) resumedSessionIds.Add(c.SessionId);
+                                    if (outcome == SessionImportOutcome.Resumed) resumedSessionIds.Add((c.Vendor, c.SessionId));
                                     // Partition accounting must happen on BOTH the TTY and non-TTY
                                     // paths (the base handler records it too); it drives the
                                     // foreground outcome and the background-spawn decision.
@@ -2205,7 +2206,7 @@ class ImportCommand(
                     case ImportOutcome.Loaded:                          Interlocked.Increment(ref routedLoaded);   break;
                     case ImportOutcome.Resumed:
                         Interlocked.Increment(ref routedResumed);
-                        resumedSessionIds.Add(c.SessionId);
+                        resumedSessionIds.Add((c.Vendor, c.SessionId));
                         break;
                     case ImportOutcome.Skipped:                         Interlocked.Increment(ref routedExcluded); break;
                     case ImportOutcome.Failed:                          Interlocked.Increment(ref routedErrored);  break;
@@ -2448,7 +2449,7 @@ class ImportCommand(
 
         if (sources.Count > 1) {
             var importedSet = importedSessionIds.ToHashSet(StringComparer.Ordinal);
-            var resumedSet  = resumedSessionIds.ToHashSet(StringComparer.Ordinal);
+            var resumedSet  = resumedSessionIds.ToHashSet();
             var activeSet   = activeSessionIds.ToHashSet(StringComparer.Ordinal);
 
             doneBySource = classifications
@@ -2465,7 +2466,7 @@ class ImportCommand(
                             slice,
                             imported,
                             hasRouted ? routed : null,
-                            slice.Count(c => resumedSet.Contains(c.SessionId)),
+                            slice.Count(c => resumedSet.Contains((c.Vendor, c.SessionId))),
                             deferredIds,
                             slice.Count(c => activeSet.Contains(c.SessionId))
                         );
