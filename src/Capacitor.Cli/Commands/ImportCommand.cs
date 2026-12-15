@@ -1689,6 +1689,8 @@ class ImportCommand(
         var       titleFailures      = new ConcurrentBag<(string SessionId, string Reason)>();
         var       summaryFailures    = new ConcurrentBag<(string SessionId, string Reason)>();
         var       importedSessionIds = new ConcurrentBag<string>();
+        // Per-vendor Done counts: two vendors can hold sessions under the same id.
+        var       importedByVendor   = new ConcurrentBag<(HarnessId Vendor, string SessionId)>();
         var       resumedSessionIds  = new ConcurrentBag<(HarnessId Vendor, string SessionId)>();
         var       activeSessionIds   = new ConcurrentBag<string>();
         var       partitionSucceeded = new ConcurrentBag<string>();
@@ -1724,6 +1726,7 @@ class ImportCommand(
             OnSessionWarning = (_, sid, message) => WarnSession(sid, message),
             OnSessionEnded = (_, c, outcome, lines) => {
                 importedSessionIds.Add(c.SessionId);
+                importedByVendor.Add((c.Vendor, c.SessionId));
                 if (outcome == SessionImportOutcome.Resumed) resumedSessionIds.Add((c.Vendor, c.SessionId));
                 if (selectedIds?.Contains(c.SessionId) == true) partitionSucceeded.Add(c.SessionId);
 
@@ -2020,6 +2023,7 @@ class ImportCommand(
                                 },
                                 OnSessionEnded = (slot, c, outcome, _) => {
                                     importedSessionIds.Add(c.SessionId);
+                                    importedByVendor.Add((c.Vendor, c.SessionId));
                                     if (outcome == SessionImportOutcome.Resumed) resumedSessionIds.Add((c.Vendor, c.SessionId));
                                     // Partition accounting must happen on BOTH the TTY and non-TTY
                                     // paths (the base handler records it too); it drives the
@@ -2200,6 +2204,7 @@ class ImportCommand(
 
                 if (resolved is not null && outcome is ImportOutcome.Loaded or ImportOutcome.Resumed) {
                     importedSessionIds.Add(c.SessionId);
+                    importedByVendor.Add((c.Vendor, c.SessionId));
                 }
 
                 // Aggregate Done-grid totals. Also a non-rendering effect, so it belongs here
@@ -2451,7 +2456,7 @@ class ImportCommand(
         Dictionary<string, FinalCounts>? doneBySource = null;
 
         if (sources.Count > 1) {
-            var importedSet = importedSessionIds.ToHashSet(StringComparer.Ordinal);
+            var importedSet = importedByVendor.ToHashSet();
             var resumedSet  = resumedSessionIds.ToHashSet();
             var activeSet   = activeSessionIds.ToHashSet(StringComparer.Ordinal);
 
@@ -2461,7 +2466,7 @@ class ImportCommand(
                     g => g.Key.VendorId,
                     g => {
                         var slice    = g.ToList();
-                        var imported = slice.Count(c => importedSet.Contains(c.SessionId));
+                        var imported = slice.Count(c => importedSet.Contains((c.Vendor, c.SessionId)));
                         routedOutcomesByVendor.TryGetValue(g.Key, out var routed);
                         var hasRouted = routedOutcomesByVendor.ContainsKey(g.Key);
 

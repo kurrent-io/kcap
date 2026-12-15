@@ -2484,6 +2484,7 @@ public class CursorImportSourceTests {
         var (first, second) = await ImportSubagentsDirTwiceAsync(EndsInIgnoredLine, StoredThroughLineOne);
 
         await Assert.That(first.ChildPosts).IsEqualTo(2);
+        await Assert.That(second.Status).IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
         await Assert.That(second.Outcome.Outcome).IsNotEqualTo(ImportOutcome.Failed);
         await Assert.That(second.ChildPosts).IsEqualTo(0);
         await Assert.That(second.Outcome.SentChildContent).IsFalse();
@@ -2511,6 +2512,18 @@ public class CursorImportSourceTests {
             fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildA, TwoLineTranscript + "{\"type\":\"turn_ended\",\"reason\":\"rewritten\"}\n");
         });
 
+        await Assert.That(second.ChildLines).IsEqualTo(1);
+    }
+
+    /// <summary>A stored parent whose child gained lines since its mark plans as resumable, so a capped run picks it,
+    /// and only the child's new line is sent.</summary>
+    [Test]
+    public async Task a_stored_parent_whose_child_gained_lines_plans_as_resumable() {
+        var (_, second) = await ImportSubagentsDirTwiceAsync(EndsInIgnoredLine, StoredThroughLineOne, beforeSecond: fx => {
+            fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildA, EndsInIgnoredLine + TwoLineTranscript.Split('\n')[0] + "\n");
+        });
+
+        await Assert.That(second.Status).IsEqualTo(ImportCommand.ClassificationStatus.Partial);
         await Assert.That(second.ChildLines).IsEqualTo(1);
     }
 
@@ -2565,7 +2578,8 @@ public class CursorImportSourceTests {
 
     /// <summary>Two imports wired as <c>kcap import</c> wires them: classification reads the saved ledger, and the import
     /// step records into one that holds no marks.</summary>
-    async Task<((ImportSessionResult Outcome, int ChildPosts, int ChildLines) First, (ImportSessionResult Outcome, int ChildPosts, int ChildLines) Second)>
+    async Task<((ImportSessionResult Outcome, int ChildPosts, int ChildLines, ImportCommand.ClassificationStatus Status) First,
+                (ImportSessionResult Outcome, int ChildPosts, int ChildLines, ImportCommand.ClassificationStatus Status) Second)>
         ImportSubagentsDirTwiceAsync(
             string childTranscript, Func<HttpRequestMessage, HttpResponseMessage> probe, Action<ProjectsDirFixture>? beforeSecond = null,
             Action<ProjectsDirFixture>? betweenSecondClassifyAndImport = null) {
@@ -2575,7 +2589,7 @@ public class CursorImportSourceTests {
         fx.AddSubagent("Users-me-proj", SubagentsParent, SubagentsChildB, childTranscript);
         var src = new CursorImportSource(Config.Root, fx.ProjectsDir, fx.WorkspaceStorageDir, router: new GitProviderRouter(), time: TimeProvider.System);
 
-        async Task<(ImportSessionResult, int, int)> ImportAsync(Action<ProjectsDirFixture>? beforeImport = null) {
+        async Task<(ImportSessionResult, int, int, ImportCommand.ClassificationStatus)> ImportAsync(Action<ProjectsDirFixture>? beforeImport = null) {
             var posts = 0;
             var lines = 0;
             using var handler = new StubHandler(
@@ -2599,7 +2613,7 @@ public class CursorImportSourceTests {
                 parent, new ImportContext(client, "http://localhost", ForcePrivate: false) { TranscriptLedger = recording }, CancellationToken.None);
             await recording.ConfirmAsync(client, TimeProvider.System, CancellationToken.None);
             recording.Save();
-            return (outcome, posts, lines);
+            return (outcome, posts, lines, parent.Status);
         }
 
         var first = await ImportAsync();

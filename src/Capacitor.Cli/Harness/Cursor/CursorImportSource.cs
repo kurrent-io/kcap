@@ -440,6 +440,14 @@ internal sealed class CursorImportSource : IImportSource {
                     : ImportCommand.ClassificationStatus.Partial;
             }
 
+            // A capped run only picks a parent with something left to send, so a child with lines past its mark makes
+            // its parent resumable; the parent's own lines still start past its end.
+            if (status is ImportCommand.ClassificationStatus.AlreadyLoaded
+             && childLedger is not null
+             && childrenByParent.TryGetValue(s.SessionId, out var ownChildren)
+             && await AnyChildPastItsMarkAsync(ownChildren, ct))
+                status = ImportCommand.ClassificationStatus.Partial;
+
             // A prompt-matched child is delivered under its parent, so once a mark says that delivery covers the file,
             // its own stream (or its absence) says nothing about what is left. Reconciliation puts the standalone
             // status back if the parent is not imported in this run.
@@ -1000,6 +1008,23 @@ internal sealed class CursorImportSource : IImportSource {
     /// lines get accepted and counted) and the non-blank line count for
     /// <c>--min-lines</c> filtering.
     /// </summary>
+    static async Task<bool> AnyChildPastItsMarkAsync(List<CursorSubagentChild> children, CancellationToken ct) {
+        foreach (var child in children) {
+            if (child.TranscriptPath.Length == 0) continue;
+
+            int? lastLine;
+            try {
+                (lastLine, _) = await ReadTranscriptStatsAsync(child.TranscriptPath, ct);
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                continue;
+            }
+
+            if (lastLine is { } last && (child.Mark is not { } mark || mark.Lines <= last)) return true;
+        }
+
+        return false;
+    }
+
     static async Task<(int? LastNonBlankIndex, int NonBlankCount)> ReadTranscriptStatsAsync(
         string transcriptPath, CancellationToken ct
     ) {
