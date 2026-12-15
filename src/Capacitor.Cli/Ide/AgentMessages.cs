@@ -103,18 +103,26 @@ internal sealed class AgentMessages : IDisposable {
         }
     }
 
-    /// <summary>Shows the state the server confirmed for a decision, if it confirmed one, until the list read again lands,
-    /// so a later subscriber is not offered a decision already made.</summary>
-    public void Decided(string agentId, Guid dispatchId, string? state) {
+    /// <summary>Shows what a decision settled until the list read again lands, so a later subscriber is not offered a
+    /// decision already made: the state the server confirmed, or, for a message the server says was already decided in a
+    /// way it does not say, no message at all.</summary>
+    public void Decided(string agentId, Guid dispatchId, HeldMessageDecisionOutcome outcome) {
         long read;
         lock (_lock) {
             if (_disposed) return;
 
-            if (state is not null && _held.TryGetValue(agentId, out var held)) {
-                _held[agentId] = held with {
-                    Messages = [.. held.Messages.Select(message => message.DispatchId == dispatchId ? message with { State = state } : message)],
+            if (_held.TryGetValue(agentId, out var held)) {
+                IReadOnlyList<ListedHeldMessageDto>? messages = outcome.Kind switch {
+                    HeldMessageDecisionKind.Decided when outcome.State is { } state =>
+                        [.. held.Messages.Select(message => message.DispatchId == dispatchId ? message with { State = state } : message)],
+                    HeldMessageDecisionKind.AlreadyDecided => [.. held.Messages.Where(message => message.DispatchId != dispatchId)],
+                    _ => null,
                 };
-                Publish();
+                if (messages is not null) {
+                    if (messages.Count == 0) _held.Remove(agentId);
+                    else _held[agentId] = held with { Messages = messages };
+                    Publish();
+                }
             }
 
             // Registered under the same lock, so a read begun before the decision cannot put back what it replaced.

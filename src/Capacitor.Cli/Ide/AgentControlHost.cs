@@ -35,13 +35,13 @@ internal sealed class AgentControlHost {
     readonly IObservable<AttachStatus> _daemon;
     readonly LocalKeyPress _pressLocally;
     readonly IHeldMessagesApi _held;
-    readonly Action<string, Guid, string?> _decided;
+    readonly Action<string, Guid, HeldMessageDecisionOutcome> _decided;
 
-    /// <param name="decided">Takes a decision on a held message, with the state the server confirmed if it did, and reads
-    /// the agent's held messages again.</param>
+    /// <param name="decided">Takes what the server answered a decision on a held message, and reads the agent's held
+    /// messages again.</param>
     public AgentControlHost(
             IdeHost host, ILocalControlOps ops, IServerLane lane, IRemoteAgentsService remoteAgents, IObservable<AttachStatus> daemon,
-            LocalKeyPress pressLocally, IHeldMessagesApi held, Action<string, Guid, string?> decided) {
+            LocalKeyPress pressLocally, IHeldMessagesApi held, Action<string, Guid, HeldMessageDecisionOutcome> decided) {
         _host = host;
         _ops = ops;
         _lane = lane;
@@ -95,7 +95,7 @@ internal sealed class AgentControlHost {
         if (withdraw && owner) throw Refused("not_sender");
 
         var outcome = await _held.DecideAsync(agentId, dispatchId, decision, ct);
-        _decided(agentId, dispatchId, outcome.Kind == HeldMessageDecisionKind.Decided ? outcome.State : null);
+        _decided(agentId, dispatchId, outcome);
 
         return outcome.Kind switch {
             HeldMessageDecisionKind.Decided         => Done(outcome.State ?? "decided"),

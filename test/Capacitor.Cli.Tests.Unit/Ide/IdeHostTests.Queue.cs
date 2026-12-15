@@ -222,6 +222,27 @@ public partial class IdeHostTests {
         await Assert.That(shown["state"]!.GetValue<string>()).IsEqualTo("dispatched");
     }
 
+    /// <summary>A message the server says was already decided is no longer offered, though how it was decided waits for
+    /// the list read again.</summary>
+    [Test]
+    public async Task A_message_already_decided_is_no_longer_shown_as_waiting() {
+        using var host = new Host();
+        host.Held.ListHandler = _ => Task.FromResult(new HeldMessagesRead([FakeHeldMessagesApi.Message(HeldId)]));
+        host.Held.DecideHandler = _ => Task.FromResult(new HeldMessageDecisionOutcome(HeldMessageDecisionKind.AlreadyDecided));
+        host.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected));
+        host.Directory.Rows.AddOrUpdate(Row("a1", App));
+        await host.InitializeAsync();
+        await WatchAsync(host, "a1");
+        await BoundedWait.UntilAsync(() => host.Held.Reads.Count == 1, "the first read");
+        await UpsertsAsync(host, "agents-1");
+
+        host.Held.ListHandler = _ => new TaskCompletionSource<HeldMessagesRead>().Task;
+        await ControlRefusedAsync(await host.CallAsync("agents/decide_held", Decide("a1", HeldId, "approve")), "already_decided");
+        var after = (await UpsertsAsync(host, "agents-1")).Last().AsObject();
+
+        await Assert.That(after.ContainsKey("held")).IsFalse();
+    }
+
     /// <summary>Only the owner approves or rejects, and only a sender withdraws; neither is sent for the other.</summary>
     [Test]
     public async Task A_decision_the_viewer_cannot_make_is_refused_before_it_is_sent() {
