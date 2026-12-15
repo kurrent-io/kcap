@@ -15,7 +15,8 @@
       "next_work/2",
       "handoff/1",
       "control/1",
-      "input/1"
+      "input/1",
+      "queue/1"
     ],
     "scope": "mine"
   }

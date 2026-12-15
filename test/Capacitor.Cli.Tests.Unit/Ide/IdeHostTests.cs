@@ -70,6 +70,9 @@ public partial class IdeHostTests {
                 Daemon, Lane, Sessions, Directory, WakeUps, Permissions, new RepoIdentityResolver(_ => origin),
                 root => { OnResolveRoot?.Invoke(); return root; }, MachineHere, ServerUrl, () => Reconnect(), Time, CliVersion);
             _loop = new IdeRpcLoop(Input, Output);
+            Messages = new AgentMessages(
+                Lane.PendingInputSubject, Lane.HeldMessagesSubject, Lane.Status, Directory.SessionAgents, Ide.WatchedAgents, Ide.ViewerOwns, Held);
+            Ide.Messages = Messages.Changes;
             Ide.Attach(_loop);
             Launches = new LaunchHost(
                 Ide, Daemon, Lane, Launch, Uploader, Directory, Sessions, () => { OnListRepositories?.Invoke(); return Task.FromResult(KnownRepositories); }, root => root,
@@ -77,13 +80,15 @@ public partial class IdeHostTests {
                 (request, _) => ProbeHandoff(request), path => Origins.GetValueOrDefault(path),
                 new LocalCheckoutFinder(new RepoIdentityResolver(path => Origins.GetValueOrDefault(path)), path => path));
             Launches.Attach(_loop);
-            Control = new AgentControlHost(Ide, Ops, Lane, RemoteAgents, Daemon.Status, (id, key, ct) => PressKey(id, key, ct));
+            Control = new AgentControlHost(Ide, Ops, Lane, RemoteAgents, Daemon.Status, (id, key, ct) => PressKey(id, key, ct), Held, Messages.Refresh);
             Control.Attach(_loop);
             _run = _loop.RunAsync(CancellationToken.None);
         }
 
         public FakeDaemonClientService Daemon { get; } = new();
         public FakeServerLane Lane { get; } = new();
+        public FakeHeldMessagesApi Held { get; } = new();
+        public AgentMessages Messages { get; }
         public FakeServerSessionsService Sessions { get; } = new();
         public FakeAgentDirectory Directory { get; } = new();
         public FakePermissionService Permissions { get; } = new();
@@ -188,6 +193,7 @@ public partial class IdeHostTests {
             Launches.Dispose();
             RemoteAgents.Dispose();
             Ide.Dispose();
+            Messages.Dispose();
             _loop.Dispose();
             Directory.Dispose();
             Sessions.Dispose();
@@ -765,6 +771,7 @@ public partial class IdeHostTests {
 
         host.Launches.Dispose();
         host.Ide.Dispose();
+        host.Messages.Dispose();
         host.Directory.Rows.AddOrUpdate(Row("a2", App));
         host.Daemon.StatusSubject.OnNext(new(AttachState.Connected, null, null));
         host.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected));

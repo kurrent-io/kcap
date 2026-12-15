@@ -82,6 +82,26 @@
               }
             ]
           }
+        ],
+        "queue": [
+          {
+            "id": "6f0c2b9e-1d4a-4c3b-8e5f-2a7d9c1b0e44",
+            "sender_user_id": "u2",
+            "text": "Rebase onto main first",
+            "sent_at": "2026-01-01T03:12:05Z",
+            "state": "with_mod"
+          }
+        ],
+        "held": [
+          {
+            "id": "3c1d6a2e-8b4f-4e0a-9a7b-5d2c1e0f9a8b",
+            "sender_user_id": "u3",
+            "sender_name": "Bea",
+            "text": "Run the tests again",
+            "state": "held",
+            "held_at": "2026-01-01T03:13:35Z",
+            "attachments": 1
+          }
         ]
       }
     ]

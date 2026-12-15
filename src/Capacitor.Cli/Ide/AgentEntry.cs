@@ -13,6 +13,10 @@ namespace Capacitor.Cli.Ide;
 /// <param name="WakeUps">Soonest first. Absent when none are pending, and on an agent whose wake-ups the server lists only to
 /// another user.</param>
 /// <param name="Interrupts">Oldest first. Absent when the agent is waiting on none.</param>
+/// <param name="Queue">What the server holds for the agent's next turns, oldest first, while the subscription shows it;
+/// absent when it holds nothing. A message the server accepted shows here once it is queued.</param>
+/// <param name="Held">Messages held for the owner's approval, listed to the owner and to each message's sender; absent when
+/// there are none, or none this viewer may see.</param>
 /// <param name="LaunchFailure">Why a launch failed, on the entry that stands for it, whose status is then <c>failed</c>.</param>
 internal sealed record AgentEntry(
     string Id,
@@ -48,4 +52,6 @@ internal sealed record AgentEntry(
     AgentViewerRights? ViewerRights,
     AgentWakeUp[]? WakeUps,
     AgentInterrupt[]? Interrupts,
+    AgentQueuedMessage[]? Queue = null,
+    AgentHeldMessage[]? Held = null,
     AgentLaunchFailure? LaunchFailure = null);

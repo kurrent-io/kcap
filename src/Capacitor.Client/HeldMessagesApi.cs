@@ -5,7 +5,7 @@ using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Remote.Models;
 
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 /// Each call leases its client, so a token the hub refreshed is what HTTP sends too.
 public sealed class HeldMessagesApi(ICapacitorHttpClient? http, ProfileContext? profiles) : IHeldMessagesApi {

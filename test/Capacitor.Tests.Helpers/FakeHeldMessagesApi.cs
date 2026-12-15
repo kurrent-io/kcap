@@ -1,14 +1,14 @@
 using System.Collections.Concurrent;
-using Capacitor.App.Services;
+using Capacitor.Client;
 using Capacitor.Remote.Models;
 
-namespace Capacitor.App.Tests.Unit.ViewModels;
+namespace Capacitor.Tests.Helpers;
 
-sealed class FakeHeldMessagesApi : IHeldMessagesApi {
-    public readonly ConcurrentQueue<string> Reads = new();
-    public readonly ConcurrentQueue<(Guid DispatchId, HeldMessageDecision Decision)> Decisions = new();
-    public Func<string, Task<HeldMessagesRead>> ListHandler = _ => Task.FromResult(HeldMessagesRead.None);
-    public Func<HeldMessageDecision, Task<HeldMessageDecisionOutcome>> DecideHandler =
+public sealed class FakeHeldMessagesApi : IHeldMessagesApi {
+    public ConcurrentQueue<string> Reads { get; } = new();
+    public ConcurrentQueue<(Guid DispatchId, HeldMessageDecision Decision)> Decisions { get; } = new();
+    public Func<string, Task<HeldMessagesRead>> ListHandler { get; set; } = _ => Task.FromResult(HeldMessagesRead.None);
+    public Func<HeldMessageDecision, Task<HeldMessageDecisionOutcome>> DecideHandler { get; set; } =
         _ => Task.FromResult(new HeldMessageDecisionOutcome(HeldMessageDecisionKind.Decided, "dispatched"));
 
     public Task<HeldMessagesRead> ListAsync(string agentId, CancellationToken ct) {

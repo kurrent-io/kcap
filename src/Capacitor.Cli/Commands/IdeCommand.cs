@@ -83,6 +83,10 @@ public sealed class IdeCommand(
         var joins = new SessionAccessLeases(
             directory.SessionAgents.CombineLatest(host.WatchedAgents, Watched), access.Acquire, TaskPoolScheduler.Default);
         using var showing = host.WatchedAgents.Subscribe(agents => shown.OnNext(agents.Count > 0));
+        var heldApi = new HeldMessagesApi(http, profiles);
+        var messages = new AgentMessages(
+            lane.PendingInputChanged, lane.HeldMessagesChanged, lane.Status, directory.SessionAgents, host.WatchedAgents, host.ViewerOwns, heldApi);
+        host.Messages = messages.Changes;
         var context = new ContextHost(workContext, plans, lane.Status, profiles.Resolution.ServerUrl, time, host.Outbox, () => host.IsInitialized);
         var launches = new LaunchHost(
             host, daemon, lane, lane, new ServerAttachmentUploader(http, profiles), directory, sessions,
@@ -90,7 +94,8 @@ public sealed class IdeCommand(
             profiles.Resolution.ServerUrl, ops.ProbeResumeAsync, ServerSessionsService.HttpSession(http, profiles), new NextWorkApi(http, profiles), time,
             ops.ProbeHandoffAsync);
         var control = new AgentControlHost(host, ops, lane, remoteAgents, daemon.Status,
-            (agentId, key, ct) => LocalTerminalKeys.PressAsync(daemons.SocketPath(daemon.DaemonName), agentId, key, time, ct));
+            (agentId, key, ct) => LocalTerminalKeys.PressAsync(daemons.SocketPath(daemon.DaemonName), agentId, key, time, ct),
+            heldApi, messages.Refresh);
 
         try {
             host.Attach(loop);
@@ -107,6 +112,7 @@ public sealed class IdeCommand(
                 ("launches", () => Close(launches)),
                 ("work context", () => Close(context)),
                 ("host", () => Close(host)),
+                ("agent messages", () => Close(messages)),
                 ("session joins", () => Close(joins)),
                 ("interrupt feed", () => Close(permissionFeed)),
                 ("session access", () => Close(access)),

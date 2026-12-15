@@ -13,10 +13,13 @@ internal static class AgentEntryMapping {
     /// <param name="interrupts">Each agent's pending interrupts, by its normalized id.</param>
     public static AgentEntry From(
             AgentRow row, string? localMachineId, string? localDaemonName, IReadOnlySet<string> viewerIds,
-            IReadOnlyDictionary<string, SessionWakeUps> wakeUps, IReadOnlyDictionary<string, List<PendingPermissionRequest>> interrupts) {
+            IReadOnlyDictionary<string, SessionWakeUps> wakeUps, IReadOnlyDictionary<string, List<PendingPermissionRequest>> interrupts,
+            AgentMessagesSnapshot messages) {
         var local = SessionRowMapping.IsLocal(row);
         var id = SessionRowMapping.AgentId(row);
         var waiting = interrupts.GetValueOrDefault(id);
+        var queued = messages.Queue.GetValueOrDefault(id);
+        var held = messages.Held.GetValueOrDefault(id);
 
         return new(
             Id: id,
@@ -61,7 +64,16 @@ internal static class AgentEntryMapping {
             Interrupts: waiting is null
                 ? null
                 : [.. waiting.OrderBy(request => request.RequestedAt).ThenBy(request => request.RequestId, StringComparer.Ordinal)
-                    .Select(AgentInterruptMapping.From)]);
+                    .Select(AgentInterruptMapping.From)],
+            Queue: queued is null
+                ? null
+                : [.. queued.OrderBy(item => item.DispatchedAt).Select(item => new AgentQueuedMessage(
+                    item.DispatchId, item.SenderUserId, item.Text, item.DispatchedAt, item.DeliveryState, item.DeliveryReason))],
+            Held: held is null
+                ? null
+                : [.. held.OrderBy(message => message.HeldAt).Select(message => new AgentHeldMessage(
+                    message.DispatchId, message.SenderUserId, message.SenderName, message.Text, message.State, message.Outcome,
+                    message.HeldAt, message.Attachments.Length))]);
     }
 
     static AgentViewerRights? Rights(AgentViewerRightsDto? rights) => rights is null

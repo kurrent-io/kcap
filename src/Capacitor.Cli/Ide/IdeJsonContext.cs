@@ -35,6 +35,8 @@ namespace Capacitor.Cli.Ide;
 [JsonSerializable(typeof(SendAgentParams))]
 [JsonSerializable(typeof(CancelTurnParams))]
 [JsonSerializable(typeof(CompactAgentParams))]
+[JsonSerializable(typeof(DiscardQueuedParams))]
+[JsonSerializable(typeof(DecideHeldParams))]
 [JsonSerializable(typeof(AgentControlResult))]
 [JsonSerializable(typeof(ControlRefusal))]
 [JsonSerializable(typeof(PrepareHandoffParams))]

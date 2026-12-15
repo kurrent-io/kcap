@@ -20,6 +20,16 @@ internal sealed record SendAgentParams(string? AgentId, string? Text);
 internal sealed record CancelTurnParams(string? AgentId);
 
 /// <param name="AgentId">The agent's id, as the agents stream names it.</param>
+/// <param name="DispatchId">The queued message's id, as the agent's <c>queue</c> names it.</param>
+internal sealed record DiscardQueuedParams(string? AgentId, Guid? DispatchId);
+
+/// <param name="AgentId">The agent's id, as the agents stream names it.</param>
+/// <param name="DispatchId">The held message's id, as the agent's <c>held</c> names it.</param>
+/// <param name="Decision"><c>approve</c> or <c>reject</c>, which only the agent's owner may make, or <c>withdraw</c>, which only
+/// the message's sender may.</param>
+internal sealed record DecideHeldParams(string? AgentId, Guid? DispatchId, string? Decision);
+
+/// <param name="AgentId">The agent's id, as the agents stream names it.</param>
 internal sealed record CompactAgentParams(string? AgentId);
 
 /// <param name="Outcome"><c>stopped</c>; <c>requested</c> where the server takes a stop on to the daemon running the
@@ -28,7 +38,9 @@ internal sealed record CompactAgentParams(string? AgentId);
 /// <c>renamed</c>; <c>delivered</c> where this machine's daemon typed a message in; <c>accepted</c> where the server took
 /// it for delivery, after which the message's state in the agent's queue says what became of it; <c>held</c> where the
 /// server holds it for the owner's approval; <c>stopped</c> for a message that ends the agent, such as its quit command;
-/// <c>compacting</c> where this machine's daemon started compacting the agent's context. A word the server answers that is
+/// <c>compacting</c> where this machine's daemon started compacting the agent's context; <c>discarded</c> for a queued
+/// message taken back; for a held message decided, where it now stands: <c>dispatched</c>, <c>rejected</c>, <c>withdrawn</c>,
+/// or <c>discarded</c> where the agent had stopped or its sender could no longer reach it. A word the server answers that is
 /// none of these is passed on as it came.</param>
 /// <param name="Title">The title the session now shows, after a rename.</param>
 /// <param name="DispatchId">A held message's id.</param>
@@ -42,7 +54,9 @@ internal sealed record AgentControlResult(string Outcome, string? Title = null, 
 /// takes no typed input, <c>prompt_open</c> where a compaction met a question, permission prompt or terminal dialog,
 /// <c>compaction_running</c>, <c>unsupported</c> for an agent or a daemon that does not take
 /// it, <c>read_only</c> where the daemon attaches to the agent's terminal read-only, <c>too_large</c>, <c>queue_full</c>,
-/// <c>not_connected</c>, <c>daemon_unreachable</c>, <c>failed</c>, <c>unconfirmed</c> for a send, a cancel or a rename
+/// <c>already_taken</c> for a queued message the agent already has, <c>already_decided</c>, <c>not_owner</c> for an approval or
+/// a rejection by anyone but the owner, <c>not_sender</c> for a withdrawal by the owner, <c>not_signed_in</c>,
+/// <c>server_unreachable</c>, <c>not_connected</c>, <c>daemon_unreachable</c>, <c>failed</c>, <c>unconfirmed</c> for a send, a cancel or a rename
 /// whose reply was lost, a key press whose write did not complete, or a rename that met a title service error, any of which may have applied, or a rename's refusal
 /// from the daemon or the server
 /// (<c>no_session</c>, <c>private_agent</c>, <c>identity_mismatch</c>, <c>not_owned</c>, <c>not_found</c>,

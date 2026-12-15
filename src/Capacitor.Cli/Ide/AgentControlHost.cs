@@ -34,16 +34,21 @@ internal sealed class AgentControlHost {
     readonly IRemoteAgentsService _remoteAgents;
     readonly IObservable<AttachStatus> _daemon;
     readonly LocalKeyPress _pressLocally;
+    readonly IHeldMessagesApi _held;
+    readonly Action<string> _refreshHeld;
 
+    /// <param name="refreshHeld">Reads an agent's held messages again, once a decision on one is made.</param>
     public AgentControlHost(
             IdeHost host, ILocalControlOps ops, IServerLane lane, IRemoteAgentsService remoteAgents, IObservable<AttachStatus> daemon,
-            LocalKeyPress pressLocally) {
+            LocalKeyPress pressLocally, IHeldMessagesApi held, Action<string> refreshHeld) {
         _host = host;
         _ops = ops;
         _lane = lane;
         _remoteAgents = remoteAgents;
         _daemon = daemon;
         _pressLocally = pressLocally;
+        _held = held;
+        _refreshHeld = refreshHeld;
     }
 
     public void Attach(IdeRpcLoop loop) {
@@ -53,6 +58,54 @@ internal sealed class AgentControlHost {
         loop.Handle("agents/send", SendAsync);
         loop.Handle("agents/cancel_turn", CancelTurnAsync);
         loop.Handle("agents/compact", CompactAsync);
+        loop.Handle("agents/discard_queued", DiscardQueuedAsync);
+        loop.Handle("agents/decide_held", DecideHeldAsync);
+    }
+
+    async Task<JsonNode?> DiscardQueuedAsync(JsonObject? parameters, CancellationToken ct) {
+        RequireInitialized();
+        var request = IdeHost.Read(parameters, IdeJsonContext.Default.DiscardQueuedParams);
+        if (request.DispatchId is not { } dispatchId) throw IdeHost.InvalidParams("dispatch_id is required");
+
+        var (row, failedLaunch) = Target(request.AgentId);
+        if (failedLaunch) throw Refused("not_running");
+
+        var outcome = await _lane.DiscardQueuedInputAsync(SessionRowMapping.AgentId(row), dispatchId, ct);
+        if (outcome.Result == HubCallResult.Ok) return Done("discarded");
+        throw QueuedInputDiscard.IsAlreadyTaken(outcome) ? Refused("already_taken", outcome.Reason) : HubRefused(outcome);
+    }
+
+    async Task<JsonNode?> DecideHeldAsync(JsonObject? parameters, CancellationToken ct) {
+        RequireInitialized();
+        var request = IdeHost.Read(parameters, IdeJsonContext.Default.DecideHeldParams);
+        if (request.DispatchId is not { } dispatchId) throw IdeHost.InvalidParams("dispatch_id is required");
+        var decision = request.Decision switch {
+            "approve"  => HeldMessageDecision.Approve,
+            "reject"   => HeldMessageDecision.Reject,
+            "withdraw" => HeldMessageDecision.Withdraw,
+            _          => throw IdeHost.InvalidParams("decision must be approve, reject or withdraw"),
+        };
+
+        var (row, failedLaunch) = Target(request.AgentId);
+        if (failedLaunch) throw Refused("not_running");
+
+        var agentId = SessionRowMapping.AgentId(row);
+        var owner = _host.ViewerOwns(agentId);
+        if (decision != HeldMessageDecision.Withdraw && !owner) throw Refused("not_owner");
+        if (decision == HeldMessageDecision.Withdraw && owner) throw Refused("not_sender");
+
+        var outcome = await _held.DecideAsync(agentId, dispatchId, decision, ct);
+        _refreshHeld(agentId);
+
+        return outcome.Kind switch {
+            HeldMessageDecisionKind.Decided         => Done(outcome.State ?? "decided"),
+            HeldMessageDecisionKind.AlreadyDecided  => throw Refused("already_decided"),
+            HeldMessageDecisionKind.QuestionPending => throw Refused("question_pending", outcome.Message),
+            HeldMessageDecisionKind.NotFound        => throw Refused("not_found"),
+            HeldMessageDecisionKind.NotOwner        => throw Refused("not_owner"),
+            HeldMessageDecisionKind.Unauthorized    => throw Refused("not_signed_in"),
+            _                                       => throw Refused("server_unreachable"),
+        };
     }
 
     async Task<JsonNode?> SendAsync(JsonObject? parameters, CancellationToken ct) {
