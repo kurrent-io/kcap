@@ -43,20 +43,30 @@ internal partial class AgentOrchestrator {
             : null;
     }
 
-    /// <summary>Checks a gone agent worktree out again for a consented resume. True when the directory is there
-    /// afterwards.</summary>
-    async Task<bool> RestoreForResumeAsync(ResumeInPlaceLaunch inPlace) {
-        if (Directory.Exists(inPlace.Directory)) return true;
-        if (WorktreeManager.RestorableSource(inPlace.Directory) is not { } source) return false;
+    /// <summary>Checks a gone agent worktree out again for a consented resume. Ready when the directory is there
+    /// afterwards; Restored is the checkout this call made, which a refusal before the agent adopts it removes.</summary>
+    async Task<(bool Ready, WorktreeInfo? Restored)> RestoreForResumeAsync(ResumeInPlaceLaunch inPlace) {
+        if (Directory.Exists(inPlace.Directory)) return (true, null);
+        if (WorktreeManager.RestorableSource(inPlace.Directory) is not { } source) return (false, null);
 
         try {
-            await _worktreeManager.RestoreAsync(source, inPlace.Directory, inPlace.Branch, _shutdownCts.Token);
-
-            return true;
+            return (true, await _worktreeManager.RestoreAsync(source, inPlace.Directory, inPlace.Branch, _shutdownCts.Token));
         } catch (Exception ex) when (ex is not OperationCanceledException) {
             LogWorktreeRestoreFailed(ex, inPlace.Directory);
 
-            return false;
+            return (false, null);
+        }
+    }
+
+    /// <summary>Removes a checkout this attempt restored and then refused: left behind, a later attempt would find the
+    /// directory and take it for one that was already there.</summary>
+    async Task DiscardRestoredAsync(WorktreeInfo? restored, string agentId) {
+        if (restored is null) return;
+
+        try {
+            await WorktreeManager.RemoveAsync(restored, _time, keepUnsavedWork: false);
+        } catch (Exception ex) {
+            LogCleanupStepFailed(ex, "removing a refused resume's restored worktree", agentId);
         }
     }
 
@@ -138,7 +148,8 @@ internal partial class AgentOrchestrator {
     async Task<CommandOutcome> LaunchInPlaceAsync(
             LaunchAgentCommand cmd, ResumeInPlaceLaunch inPlace, SourceLeaseKeeper lease, string consented, LaunchConsentOutcome consent, LaunchHold hold,
             CancellationToken cancel, Action<AgentInstance>? onPublished) {
-        if (!await RestoreForResumeAsync(inPlace)) {
+        var (ready, restored) = await RestoreForResumeAsync(inPlace);
+        if (!ready) {
             await _server.LaunchFailedAsync(cmd.AgentId, ResumeInPlaceRefusals.RestoreFailed);
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
@@ -148,6 +159,7 @@ internal partial class AgentOrchestrator {
         // away from the directory consent judged.
         var authorized = await new BorrowAuthorizer(_config).AuthorizeBorrowAsync(inPlace.Directory);
         if (!authorized.Allowed || authorized.CanonicalCwd is not { } directory || directory != consented) {
+            await DiscardRestoredAsync(restored, cmd.AgentId);
             await _server.LaunchFailedAsync(cmd.AgentId, ResumeInPlaceRefusals.DirectoryNotAllowed);
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
@@ -155,6 +167,7 @@ internal partial class AgentOrchestrator {
 
         // The recorded store is checked again for the same reason: consent can outlast a rename or a retargeted link.
         if (StoreRefusal(cmd.Vendor, inPlace.AccountId, inPlace.ConfigDir) is { } storeRefusal) {
+            await DiscardRestoredAsync(restored, cmd.AgentId);
             await _server.LaunchFailedAsync(cmd.AgentId, storeRefusal);
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
@@ -163,6 +176,7 @@ internal partial class AgentOrchestrator {
         // Until the resumed agent registers on the source, only the lease keeps a hand-off from taking it over. Renewed
         // here rather than trusted: the token may have lapsed while the command queued, before any renewal was due.
         if (!await lease.ConfirmAsync()) {
+            await DiscardRestoredAsync(restored, cmd.AgentId);
             await _server.LaunchFailedAsync(cmd.AgentId, $"{ResumeInPlaceRefusals.Failed}: {SourceLeaseLostReason}");
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
