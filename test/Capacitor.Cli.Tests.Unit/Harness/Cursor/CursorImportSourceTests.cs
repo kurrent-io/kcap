@@ -1396,6 +1396,49 @@ public class CursorImportSourceTests {
         return ("11111111111111111111111111111111", "22222222222222222222222222222222", classified, src);
     }
 
+    /// <summary>A prompt-matched child delivered under its parent plans as already loaded on the next run, though its
+    /// own stream never exists; with its parent left out of the run it gets its standalone status back. A child the
+    /// server already held in full is sent nothing, and is marked all the same.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task a_prompt_matched_child_delivered_under_its_parent_plans_as_already_loaded(bool serverHeldItAlready) {
+        using var fx = new ProjectsDirFixture();
+        var (parentId, childId, _, src) = await SetupParentChildAsync(fx);
+        var childSent = serverHeldItAlready;
+        using var handler = new StubHandler(
+            getResponse: req => childSent && req.RequestUri!.Query.Contains("agentId")
+                ? new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("""{"last_line_number":1}""") }
+                : new HttpResponseMessage(HttpStatusCode.NotFound),
+            postCapture: (req, body) => {
+                if (req.RequestUri!.AbsolutePath == "/hooks/transcript" && JsonNode.Parse(body)!["agent_id"] is not null) childSent = true;
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            });
+        using var client  = new HttpClient(handler);
+
+        async Task<List<ImportCommand.SessionClassification>> ClassifyAsync() {
+            var ctx = new ClassifyContext(client, "http://localhost", 1, Home: Home) { TranscriptLedger = TranscriptImportLedger.Load(Config.Root) };
+            return [.. await src.ClassifyAsync(await src.DiscoverAsync(Filters(), CancellationToken.None), ctx, CancellationToken.None)];
+        }
+
+        var first     = await ClassifyAsync();
+        var recording = TranscriptImportLedger.ForRecording(Config.Root);
+        await src.ImportSessionAsync(
+            first.Single(c => c.SessionId == parentId), new ImportContext(client, "http://localhost", ForcePrivate: false) { TranscriptLedger = recording }, CancellationToken.None);
+        await recording.ConfirmAsync(client, TimeProvider.System, CancellationToken.None);
+        recording.Save();
+
+        await Assert.That(first.Single(c => c.SessionId == childId).Status).IsEqualTo(ImportCommand.ClassificationStatus.New);
+
+        var second = await ClassifyAsync();
+        var child  = second.Single(c => c.SessionId == childId);
+        await Assert.That(child.Status).IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
+
+        var orphan = ImportCommand.ReconcileOrphanedCursorSubagentChildren([child]).Single();
+        await Assert.That(orphan.Status).IsEqualTo(ImportCommand.ClassificationStatus.New);
+        await Assert.That(orphan.SourceMeta!.ContainsKey(CursorImportSource.StandaloneStatusKey)).IsFalse();
+    }
+
     [Test]
     public async Task parent_import_nests_subagent_child_before_its_own_session_end() {
         // the PARENT's import ingests its subagent child under the parent's

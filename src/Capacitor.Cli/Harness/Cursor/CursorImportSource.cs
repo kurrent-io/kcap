@@ -429,6 +429,23 @@ internal sealed class CursorImportSource : IImportSource {
                     : ImportCommand.ClassificationStatus.Partial;
             }
 
+            // A prompt-matched child is delivered under its parent, so once a mark says that delivery covers the file,
+            // its own stream (or its absence) says nothing about what is left. Reconciliation puts the standalone
+            // status back if the parent is not imported in this run.
+            var sourceMeta = StampSubagentMeta(s.SourceMeta, s.SessionId, quarantineIdentity, subagentLinks, childrenByParent, resumeMark);
+            if (status is not ImportCommand.ClassificationStatus.AlreadyLoaded
+             && subagentLinks.TryGetValue(s.SessionId, out var asChild)
+             && childrenByParent.TryGetValue(asChild.ParentSessionId, out var siblings)
+             && siblings.Find(k => k.SessionId == s.SessionId)?.Mark is { } nested
+             && nested.Lines > lastNonBlankIndex.Value) {
+                var d = new Dictionary<string, object?>(sourceMeta) {
+                    [StandaloneStatusKey]         = status,
+                    [StandaloneResumeFromLineKey] = resumeFromLn,
+                };
+                sourceMeta = d;
+                status     = ImportCommand.ClassificationStatus.AlreadyLoaded;
+            }
+
             results.Add(new ImportCommand.SessionClassification {
                 SessionId       = s.SessionId,
                 // FilePath stays empty: ImportCommand routes sessions with an
@@ -446,7 +463,7 @@ internal sealed class CursorImportSource : IImportSource {
                 Vendor          = Vendor,
                 ResumeFromLine  = resumeFromLn,
                 TotalLines      = nonBlankCount,
-                SourceMeta      = StampSubagentMeta(s.SourceMeta, s.SessionId, quarantineIdentity, subagentLinks, childrenByParent, resumeMark),
+                SourceMeta      = sourceMeta,
             });
         }
 
@@ -675,6 +692,9 @@ internal sealed class CursorImportSource : IImportSource {
         return new ImportSessionResult(outcome, SentChildContent: sentChildContent);
     }
 
+    internal const string StandaloneStatusKey         = "StandaloneStatus";
+    internal const string StandaloneResumeFromLineKey = "StandaloneResumeFromLine";
+
     /// <summary>A Cursor subagent child correlated to a parent: its own session id (used as the
     /// AgentSubsession agent id), its transcript path, and the parent's declared subagent_type.
     /// <paramref name="UnderParent"/> marks a transcript in the parent's <c>subagents/</c> directory: it is never
@@ -892,7 +912,8 @@ internal sealed class CursorImportSource : IImportSource {
         var stopOk = await Client(ctx.HttpClient, ctx.BaseUrl).PostSyntheticHookAsync("subagent-stop",
             SubagentHookPayloads.Stop(parentSessionId, agentId, subagentType, child.TranscriptPath, strict: true), ct);
 
-        if (stopOk && childSent > 0 && completeLines.Value > 0 && ctx.TranscriptLedger is { } ledger)
+        // A child with no mark is marked even when the server already held every line, so the next run can tell.
+        if (stopOk && (childSent > 0 || resumeMark is null) && completeLines.Value > 0 && ctx.TranscriptLedger is { } ledger)
             await ledger.RecordAsync(ctx.HttpClient, ctx.BaseUrl, parentSessionId, completeLines.Value, ct, fingerprint.Sha256, agentId, finished: true);
 
         // Whether the probe succeeded (known watermark) or failed (fail-open full resend), any

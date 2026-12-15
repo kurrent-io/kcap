@@ -442,7 +442,8 @@ class ImportCommand(
     /// actually in <paramref name="routed"/> — the wider discovery scan may only be used to
     /// DISCOVER links, never to WIDEN the import plan with a session the caller filtered out.
     /// A child in the parent's own <c>subagents/</c> directory is kept: it is never a session of its own,
-    /// so it can only reach the server through its parent.
+    /// so it can only reach the server through its parent. An orphan classified as already loaded because its
+    /// parent's delivery covered it gets its standalone status back.
     /// Children whose parent IS in <paramref name="routed"/> are left untouched.
     /// </summary>
     internal static List<SessionClassification> ReconcileOrphanedCursorSubagentChildren(
@@ -469,6 +470,9 @@ class ImportCommand(
                         var d = new Dictionary<string, object?>(reconciled);
                         d.Remove("IsSubagentChild");
                         d.Remove("ParentSessionId");
+                        if (d.Remove(CursorImportSource.StandaloneStatusKey, out var standalone) && standalone is ClassificationStatus status
+                         && d.Remove(CursorImportSource.StandaloneResumeFromLineKey, out var resumeObj) && resumeObj is int resumeFrom)
+                            c = c with { Status = status, ResumeFromLine = resumeFrom };
                         reconciled = d;
                         changed    = true;
                     }
