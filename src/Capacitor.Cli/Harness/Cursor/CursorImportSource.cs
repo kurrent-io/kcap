@@ -317,7 +317,8 @@ internal sealed class CursorImportSource : IImportSource {
             foreach (var (parentId, parentPath) in workspaceMap) {
                 foreach (var (childId, childPath) in CursorSubagentTranscripts.Under(Path.GetDirectoryName(parentPath)!)) {
                     pathBySession[childId] = childPath;
-                    subagentLinks[childId] = new CursorSubagentCorrelator.SubagentLink(parentId, null);
+                    if (!subagentLinks.TryGetValue(childId, out var matched) || matched.ParentSessionId != parentId)
+                        subagentLinks[childId] = new CursorSubagentCorrelator.SubagentLink(parentId, null);
                     directoryChildren.Add(childId);
                 }
             }

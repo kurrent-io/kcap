@@ -1249,6 +1249,26 @@ public class CursorHookCommandTests {
         await Assert.That(File.Exists(legacyDir.PathTo($"{Sid}.jsonl"))).IsFalse();
     }
 
+    /// <summary>A subagent's hook arrives with no transcript path; the hook finds the child's transcript under its
+    /// parent's and sends it on, which is what lets the child be stored and linked to its parent. A session with no
+    /// such transcript is sent on unchanged.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_subagent_hook_without_a_transcript_path_is_sent_with_the_one_found_under_its_parent(bool filed) {
+        using var fx    = new Fixture(Config.Root);
+        var       child = Guid.NewGuid();
+        var       path  = filed ? fx.FileSubagentTranscript(Guid.NewGuid(), child) : null;
+
+        await fx.HandleAsync($$"""{"hook_event_name":"preToolUse","session_id":"{{child:D}}","tool_name":"Read","transcript_path":null}""");
+
+        var sent = fx.Sent.Where(s => s.StartsWith("/hooks/", StringComparison.Ordinal))
+            .Select(s => JsonNode.Parse(s.Split('|', 2)[1])!["transcript_path"]?.GetValue<string>())
+            .Distinct()
+            .ToList();
+        await Assert.That(sent).IsEquivalentTo([path]);
+    }
+
     sealed class Fixture : IDisposable {
         readonly TempHome _home = new("cursor-hook");
 
@@ -1378,6 +1398,14 @@ public class CursorHookCommandTests {
                 Client,
                 stdin: new StringReader(stdin),
                 spool: Spool);
+
+        public string FileSubagentTranscript(Guid parent, Guid child) {
+            var path = Path.Combine(TestHarnesses.Under(_home).Of<CursorHarness>().Paths.ProjectsDir,
+                "ws", "agent-transcripts", parent.ToString("D"), "subagents", $"{child:D}.jsonl");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, "");
+            return path;
+        }
 
         public string SentToHook(string segment) =>
             Sent.First(s => s.StartsWith($"/hooks/{segment}", StringComparison.Ordinal)).Split('|', 2)[1];
