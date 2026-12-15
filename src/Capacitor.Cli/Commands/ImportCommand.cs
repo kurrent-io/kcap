@@ -432,6 +432,44 @@ class ImportCommand(
     }
 
     /// <summary>
+    /// A Cursor child planned as already loaded because its parent's delivery covers it gets its own status back when
+    /// its parent is not routed in this run, before anything selects or counts by status.
+    /// </summary>
+    internal static List<SessionClassification> RestoreOrphanedCursorStandaloneStatus(List<SessionClassification> classifications) {
+        var routable = classifications
+            .Where(c => string.IsNullOrEmpty(c.FilePath)
+                     && c.Status is ClassificationStatus.New or ClassificationStatus.Partial or ClassificationStatus.AlreadyLoaded)
+            .Select(c => c.SessionId)
+            .ToHashSet(StringComparer.Ordinal);
+
+        return [
+            .. classifications.Select(c => {
+                if (c.SourceMeta is not { } meta
+                 || !meta.TryGetValue(CursorImportSource.StandaloneStatusKey, out var standalone) || standalone is not ClassificationStatus status
+                 || meta.TryGetValue("ParentSessionId", out var parentObj) && parentObj is string parentId && routable.Contains(parentId))
+                    return c;
+
+                var d = new Dictionary<string, object?>(meta);
+                d.Remove(CursorImportSource.StandaloneStatusKey);
+                d.Remove(CursorImportSource.StandaloneResumeFromLineKey, out var resumeObj);
+                return c with { Status = status, ResumeFromLine = resumeObj is int resumeFrom ? resumeFrom : c.ResumeFromLine, SourceMeta = d };
+            })
+        ];
+    }
+
+    /// <summary>
+    /// Sessions the server already holds a stream for. A Cursor child that only its parent's stream holds has none of
+    /// its own, so it is left out.
+    /// </summary>
+    internal static List<string> ExistingSessionIds(IEnumerable<SessionClassification> classifications) => [
+        .. classifications
+            .Where(c => (c.SourceMeta?.GetValueOrDefault(CursorImportSource.StandaloneStatusKey) as ClassificationStatus? ?? c.Status)
+                     is ClassificationStatus.Partial or ClassificationStatus.AlreadyLoaded)
+            .Select(c => c.SessionId)
+            .Distinct(StringComparer.Ordinal)
+    ];
+
+    /// <summary>
     /// Reconciles Cursor subagent correlation against this run's actual routed plan, which may be
     /// narrower than the same-workspace scan <see cref="CursorImportSource.ClassifyAsync"/> used
     /// to discover links. An orphaned child — correlated to a parent that isn't itself in
@@ -442,8 +480,7 @@ class ImportCommand(
     /// actually in <paramref name="routed"/> — the wider discovery scan may only be used to
     /// DISCOVER links, never to WIDEN the import plan with a session the caller filtered out.
     /// A child in the parent's own <c>subagents/</c> directory is kept: it is never a session of its own,
-    /// so it can only reach the server through its parent. An orphan classified as already loaded because its
-    /// parent's delivery covered it gets its standalone status back.
+    /// so it can only reach the server through its parent.
     /// Children whose parent IS in <paramref name="routed"/> are left untouched.
     /// </summary>
     internal static List<SessionClassification> ReconcileOrphanedCursorSubagentChildren(
@@ -470,9 +507,6 @@ class ImportCommand(
                         var d = new Dictionary<string, object?>(reconciled);
                         d.Remove("IsSubagentChild");
                         d.Remove("ParentSessionId");
-                        if (d.Remove(CursorImportSource.StandaloneStatusKey, out var standalone) && standalone is ClassificationStatus status
-                         && d.Remove(CursorImportSource.StandaloneResumeFromLineKey, out var resumeObj) && resumeObj is int resumeFrom)
-                            c = c with { Status = status, ResumeFromLine = resumeFrom };
                         reconciled = d;
                         changed    = true;
                     }
@@ -1548,6 +1582,8 @@ class ImportCommand(
             }
         }
 
+        classifications = RestoreOrphanedCursorStandaloneStatus(classifications);
+
         // --- Plan grid ---
         var planCounts = ComputeCounts(classifications);
 
@@ -1847,12 +1883,7 @@ class ImportCommand(
         // Not bounded by a cap's selection: narrowing is the safe direction, and a session this pass
         // leaves for a later one must not stay shared if that later pass never runs.
         if (forcePrivate) {
-            var existing = classifications
-                .Where(c => c.Status is ClassificationStatus.Partial
-                                     or ClassificationStatus.AlreadyLoaded)
-                .Select(c => c.SessionId)
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
+            var existing = ExistingSessionIds(classifications);
 
             if (existing.Count > 0) {
                 display.BeginPhase("Making existing sessions private");

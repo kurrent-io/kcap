@@ -1397,8 +1397,8 @@ public class CursorImportSourceTests {
     }
 
     /// <summary>A prompt-matched child delivered under its parent plans as already loaded on the next run, though its
-    /// own stream never exists; with its parent left out of the run it gets its standalone status back. A child the
-    /// server already held in full is sent nothing, and is marked all the same.</summary>
+    /// own stream never exists, and is not one the private pass writes to; with its parent left out of the run it gets
+    /// its standalone status back. A child the server already held in full is sent nothing, and is marked all the same.</summary>
     [Test]
     [Arguments(false)]
     [Arguments(true)]
@@ -1434,7 +1434,11 @@ public class CursorImportSourceTests {
         var child  = second.Single(c => c.SessionId == childId);
         await Assert.That(child.Status).IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
 
-        var orphan = ImportCommand.ReconcileOrphanedCursorSubagentChildren([child]).Single();
+        await Assert.That(ImportCommand.ExistingSessionIds([child])).IsEmpty();
+        var withParent = ImportCommand.RestoreOrphanedCursorStandaloneStatus([.. second]);
+        await Assert.That(withParent.Single(c => c.SessionId == childId).Status).IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
+
+        var orphan = ImportCommand.RestoreOrphanedCursorStandaloneStatus([child]).Single();
         await Assert.That(orphan.Status).IsEqualTo(ImportCommand.ClassificationStatus.New);
         await Assert.That(orphan.SourceMeta!.ContainsKey(CursorImportSource.StandaloneStatusKey)).IsFalse();
     }
