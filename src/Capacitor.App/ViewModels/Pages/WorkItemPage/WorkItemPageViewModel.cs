@@ -63,7 +63,7 @@ public sealed partial class WorkItemPageViewModel : ReactiveObject, IPage {
         GoalEditor = CreateGoalEditor(notifier);
 
         // Readiness can land after the page opens; the rail's start action already follows it.
-        launcher?.NextWork?.WhenAnyValue(x => x.ServesLaunches).Subscribe(ServeLaunches).DisposeWith(_disposables);
+        if (launcher?.NextWork is { } band) band.WhenAnyValue(x => x.ServesLaunches).Subscribe(ServeLaunches).DisposeWith(_disposables);
         FollowReads(changed);
         FollowAgentsNeedingYou(needsYou);
     }
