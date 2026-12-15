@@ -1,3 +1,4 @@
+using System.Reactive.Linq;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Ide;
 using Capacitor.Client;
@@ -36,7 +37,7 @@ public partial class IdeHostTests {
         host.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected));
         host.Directory.Rows.AddOrUpdate(Row("a1", App));
         await host.InitializeAsync();
-        await host.SubscribeAgentsAsync("agents-1", App);
+        await WatchAsync(host, "a1");
 
         host.Lane.PendingInputSubject.OnNext(new("a1", [new QueuedInputItem {
             DispatchId = QueuedId, SenderUserId = "u2", Text = "run the tests", DispatchedAt = QueuedAt, DeliveryState = "rejected",
@@ -97,22 +98,60 @@ public partial class IdeHostTests {
         await Assert.That((second["state"]!.GetValue<string>(), second["outcome"]!.GetValue<string>())).IsEqualTo(("dispatched", "sent"));
     }
 
-    /// <summary>The server lists held messages only to the owner and the sender, so an agent someone else owns costs no read
-    /// until the server says its messages changed.</summary>
+    /// <summary>A sender who subscribes after their message was held hears no change for it, so it is read like any other.</summary>
     [Test]
-    public async Task Held_messages_are_not_read_for_an_agent_someone_else_owns_until_the_server_names_it() {
+    public async Task A_sender_sees_their_held_message_on_an_agent_someone_else_owns() {
         using var host = new Host();
+        host.Held.ListHandler = _ => Task.FromResult(new HeldMessagesRead([FakeHeldMessagesApi.Message(HeldId)]));
         host.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected));
         host.Directory.Rows.AddOrUpdate(RemoteAgent("r1") with { OwnerUserId = "someone", OwnerIsViewer = false });
         await host.InitializeAsync();
         await WatchAsync(host, "r1");
-        var before = host.Held.Reads.Count;
 
-        host.Lane.HeldMessagesSubject.OnNext("r1");
-        await BoundedWait.UntilAsync(() => !host.Held.Reads.IsEmpty, "the named agent read");
+        await BoundedWait.UntilAsync(() => !host.Held.Reads.IsEmpty, "the held messages read");
+        await Assert.That((await UpsertsAsync(host, "agents-1")).Last()["held"]![0]!["id"]!.GetValue<Guid>()).IsEqualTo(HeldId);
+    }
 
-        await Assert.That(before).IsEqualTo(0);
-        await Assert.That(host.Held.Reads).IsEquivalentTo(["r1"]);
+    /// <summary>The server lists an owner more than a sender, so a list read under one access is not shown under another.</summary>
+    [Test]
+    public async Task Held_messages_are_read_again_when_the_viewers_access_to_the_agent_changes() {
+        using var host = new Host();
+        host.Held.ListHandler = _ => Task.FromResult(new HeldMessagesRead([FakeHeldMessagesApi.Message(HeldId)]));
+        host.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected));
+        host.Directory.Rows.AddOrUpdate(RemoteAgent("r1") with { OwnerUserId = "me" });
+        await host.InitializeAsync();
+        await WatchAsync(host, "r1");
+        await BoundedWait.UntilAsync(() => host.Held.Reads.Count == 1, "the first read");
+
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string> { "me" });
+        await UpsertsAsync(host, "agents-1");
+
+        await BoundedWait.UntilAsync(() => host.Held.Reads.Count == 2, "the read under the new access");
+    }
+
+    /// <summary>A read still in flight when its agent stops being shown is not kept, so a later subscriber is not handed
+    /// a list read for a view that has ended.</summary>
+    [Test]
+    public async Task A_read_that_lands_after_its_agent_stopped_being_shown_is_dropped() {
+        using var host = new Host();
+        var gate = new TaskCompletionSource();
+        host.Held.ListHandler = async _ => {
+            await gate.Task;
+            return new HeldMessagesRead([FakeHeldMessagesApi.Message(HeldId)]);
+        };
+        AgentMessagesSnapshot last = AgentMessagesSnapshot.Empty;
+        using var _ = host.Messages.Changes.Subscribe(snapshot => Volatile.Write(ref last, snapshot));
+        host.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected));
+        host.Directory.Rows.AddOrUpdate(Row("a1", App));
+        await host.InitializeAsync();
+        await WatchAsync(host, "a1");
+        await BoundedWait.UntilAsync(() => !host.Held.Reads.IsEmpty, "the read started");
+
+        await host.CallAsync("agents/unsubscribe", new JsonObject { ["subscription_id"] = "agents-1" });
+        await BoundedWait.UntilAsync(() => host.Ide.WatchedAgents.FirstAsync().Wait().Count == 0, "a1 no longer shown");
+        gate.SetResult();
+
+        await Assert.That(Volatile.Read(ref last).Held.ContainsKey("a1")).IsFalse();
     }
 
     [Test]
@@ -140,17 +179,22 @@ public partial class IdeHostTests {
     [Test]
     public async Task The_owner_approving_a_held_message_answers_where_it_now_stands_and_reads_the_list_again() {
         using var host = new Host();
+        host.Held.ListHandler = _ => Task.FromResult(new HeldMessagesRead([FakeHeldMessagesApi.Message(HeldId)]));
         host.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected));
         host.Directory.Rows.AddOrUpdate(Row("a1", App));
         await host.InitializeAsync();
         await WatchAsync(host, "a1");
         await BoundedWait.UntilAsync(() => host.Held.Reads.Count == 1, "the first read");
+        await UpsertsAsync(host, "agents-1");
 
+        host.Held.ListHandler = _ => new TaskCompletionSource<HeldMessagesRead>().Task;
         var reply = await host.CallAsync("agents/decide_held", Decide("a1", HeldId, "approve"));
         await BoundedWait.UntilAsync(() => host.Held.Reads.Count == 2, "the read after the decision");
+        var shown = (await UpsertsAsync(host, "agents-1")).Last()["held"]![0]!;
 
         await Assert.That(Outcome(reply)).IsEqualTo("dispatched");
         await Assert.That(host.Held.Decisions).IsEquivalentTo([(HeldId, HeldMessageDecision.Approve)]);
+        await Assert.That(shown["state"]!.GetValue<string>()).IsEqualTo("dispatched");
     }
 
     /// <summary>Only the owner approves or rejects, and only a sender withdraws; neither is sent for the other.</summary>
@@ -183,6 +227,45 @@ public partial class IdeHostTests {
 
         await ControlRefusedAsync(await host.CallAsync("agents/decide_held", Decide("a1", HeldId, "reject")), code);
     }
+
+    [Test]
+    public async Task A_withdrawal_the_server_refuses_names_the_sender() {
+        using var host = new Host();
+        host.Held.DecideHandler = _ => Task.FromResult(new HeldMessageDecisionOutcome(HeldMessageDecisionKind.NotOwner));
+        host.Directory.Rows.AddOrUpdate(RemoteAgent("r1") with { OwnerUserId = "someone", OwnerIsViewer = false });
+        await host.InitializeAsync();
+
+        await ControlRefusedAsync(await host.CallAsync("agents/decide_held", Decide("r1", HeldId, "withdraw")), "not_sender");
+    }
+
+    /// <summary>The server's rights say who owns an agent even where its listing has not said so yet.</summary>
+    [Test]
+    public async Task The_servers_rights_make_the_viewer_the_owner() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(RemoteAgent("r1") with { OwnerIsViewer = null, ViewerRights = new AgentViewerRightsDto { IsOwner = true } });
+        await host.InitializeAsync();
+
+        await Assert.That(Outcome(await host.CallAsync("agents/decide_held", Decide("r1", HeldId, "approve")))).IsEqualTo("dispatched");
+    }
+
+    /// <summary>A queued message the server sent with no id cannot be addressed, so none is put on the wire.</summary>
+    [Test]
+    public async Task A_queued_message_without_an_id_shows_without_one() {
+        using var host = new Host();
+        host.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected));
+        host.Directory.Rows.AddOrUpdate(Row("a1", App));
+        await host.InitializeAsync();
+        await WatchAsync(host, "a1");
+
+        host.Lane.PendingInputSubject.OnNext(new("a1", [new QueuedInputItem { Text = "hi", DispatchedAt = QueuedAt }]));
+        var queued = (await UpsertsAsync(host, "agents-1")).Last()["queue"]![0]!.AsObject();
+
+        await Assert.That(queued.ContainsKey("id")).IsFalse();
+        await InvalidParamsAsync(await host.CallAsync("agents/discard_queued", Discard("a1", Guid.Empty)));
+    }
+
+    static async Task InvalidParamsAsync(JsonObject reply) =>
+        await Assert.That(reply["error"]!["code"]!.GetValue<int>()).IsEqualTo(IdeErrorCodes.InvalidParams);
 
     [Test]
     public async Task A_decision_kcap_ide_does_not_know_is_invalid() {

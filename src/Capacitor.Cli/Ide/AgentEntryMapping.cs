@@ -67,11 +67,11 @@ internal static class AgentEntryMapping {
                     .Select(AgentInterruptMapping.From)],
             Queue: queued is null
                 ? null
-                : [.. queued.OrderBy(item => item.DispatchedAt).Select(item => new AgentQueuedMessage(
-                    item.DispatchId, item.SenderUserId, item.Text, item.DispatchedAt, item.DeliveryState, item.DeliveryReason))],
+                : [.. queued.Select(item => new AgentQueuedMessage(
+                    item.DispatchId == Guid.Empty ? null : item.DispatchId, item.SenderUserId, item.Text, item.DispatchedAt, item.DeliveryState, item.DeliveryReason))],
             Held: held is null
                 ? null
-                : [.. held.OrderBy(message => message.HeldAt).Select(message => new AgentHeldMessage(
+                : [.. held.Select(message => new AgentHeldMessage(
                     message.DispatchId, message.SenderUserId, message.SenderName, message.Text, message.State, message.Outcome,
                     message.HeldAt, message.Attachments.Length))]);
     }

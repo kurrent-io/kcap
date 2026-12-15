@@ -71,7 +71,7 @@ public partial class IdeHostTests {
                 root => { OnResolveRoot?.Invoke(); return root; }, MachineHere, ServerUrl, () => Reconnect(), Time, CliVersion);
             _loop = new IdeRpcLoop(Input, Output);
             Messages = new AgentMessages(
-                Lane.PendingInputSubject, Lane.HeldMessagesSubject, Lane.Status, Directory.SessionAgents, Ide.WatchedAgents, Ide.ViewerOwns, Held);
+                Lane.PendingInputSubject, Lane.HeldMessagesSubject, Lane.Status, Directory.SessionAgents, Ide.WatchedAccess, Held);
             Ide.Messages = Messages.Changes;
             Ide.Attach(_loop);
             Launches = new LaunchHost(
@@ -80,7 +80,7 @@ public partial class IdeHostTests {
                 (request, _) => ProbeHandoff(request), path => Origins.GetValueOrDefault(path),
                 new LocalCheckoutFinder(new RepoIdentityResolver(path => Origins.GetValueOrDefault(path)), path => path));
             Launches.Attach(_loop);
-            Control = new AgentControlHost(Ide, Ops, Lane, RemoteAgents, Daemon.Status, (id, key, ct) => PressKey(id, key, ct), Held, Messages.Refresh);
+            Control = new AgentControlHost(Ide, Ops, Lane, RemoteAgents, Daemon.Status, (id, key, ct) => PressKey(id, key, ct), Held, Messages.Decided);
             Control.Attach(_loop);
             _run = _loop.RunAsync(CancellationToken.None);
         }

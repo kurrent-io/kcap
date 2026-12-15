@@ -43,7 +43,7 @@ internal sealed class IdeHost : IDisposable {
     readonly CompositeDisposable _feeds = new();
     readonly Dictionary<string, PendingPermissionRequest> _pending = new(StringComparer.Ordinal);
     readonly Dictionary<string, FailedLaunch> _failedLaunches = new(StringComparer.Ordinal);
-    readonly BehaviorSubject<IReadOnlySet<string>> _watched = new(FrozenSet<string>.Empty);
+    readonly BehaviorSubject<IReadOnlyDictionary<string, AgentAccess>> _watched = new(FrozenDictionary<string, AgentAccess>.Empty);
     readonly Lock _publishLock = new();
     long _watchedVersion, _publishedVersion;
     IdeRpcLoop? _loop;
@@ -81,7 +81,12 @@ internal sealed class IdeHost : IDisposable {
 
     /// <summary>The ids of the live agents some agents subscription shows: the agents whose interrupts are worth fetching.
     /// Published outside the lock, distinct, and completed when the host is disposed.</summary>
-    public IObservable<IReadOnlySet<string>> WatchedAgents => _watched.DistinctUntilChanged(SetEquality.Instance);
+    public IObservable<IReadOnlySet<string>> WatchedAgents =>
+        _watched.Select(IReadOnlySet<string> (watched) => watched.Keys.ToFrozenSet(StringComparer.Ordinal)).DistinctUntilChanged(SetEquality.Instance);
+
+    /// <summary>The same live agents, each with what the server says of the viewer's access to it, published with every
+    /// change to either.</summary>
+    public IObservable<IReadOnlyDictionary<string, AgentAccess>> WatchedAccess => _watched.AsObservable();
 
     public void ForgetFailedLaunches() {
         lock (_lock) {
@@ -155,19 +160,20 @@ internal sealed class IdeHost : IDisposable {
         lock (_lock) return _toldChange == change && _serverChanges == change;
     }
 
-    /// <summary>What waits to reach each agent, read with <see cref="WatchedAgents"/> and <see cref="ViewerOwns"/>, so it
-    /// is set after the host is built and before <see cref="Attach"/>.</summary>
+    /// <summary>What waits to reach each agent, read with <see cref="WatchedAccess"/>, so it is set after the host is built
+    /// and before <see cref="Attach"/>.</summary>
     public IObservable<AgentMessagesSnapshot> Messages { get; set; } = Observable.Never<AgentMessagesSnapshot>();
 
     /// <summary>Whether the viewer owns the agent an agents subscription would show: always for one on this machine, and
-    /// for a remote one the server names the viewer the owner of.</summary>
+    /// for a remote one the server's rights say, or failing those its listing.</summary>
     public bool ViewerOwns(string agentId) {
         if (AgentIds.Normalize(agentId) is not { } id) return false;
 
         lock (_lock) {
             var row = Ranked(AgentRows().Where(candidate => AgentEntryMapping.IsAgent(candidate) && SessionRowMapping.AgentId(candidate) == id))
                 .FirstOrDefault();
-            return row is not null && (SessionRowMapping.IsLocal(row) || SessionRowMapping.OwnerIsViewer(row, _viewerIds) == true);
+            return row is not null
+                && (SessionRowMapping.IsLocal(row) || (row.ViewerRights?.IsOwner ?? SessionRowMapping.OwnerIsViewer(row, _viewerIds) == true));
         }
     }
 
@@ -533,7 +539,7 @@ internal sealed class IdeHost : IDisposable {
     /// set is numbered as it is computed, and one computed before a set already published is dropped: the timer and a request
     /// can publish at once, and the joins follow whichever set comes last.</summary>
     void PublishWatched() {
-        IReadOnlySet<string> watched;
+        IReadOnlyDictionary<string, AgentAccess> watched;
         long version;
         lock (_lock) {
             if (_disposed) return;
@@ -541,8 +547,9 @@ internal sealed class IdeHost : IDisposable {
             watched = _agentSubscriptions.Values
                 .SelectMany(ShownAgents)
                 .Where(shown => Liveness(shown.Agent.Status) == 0)
-                .Select(shown => shown.Agent.Id)
-                .ToFrozenSet(StringComparer.Ordinal);
+                .Select(shown => shown.Agent)
+                .DistinctBy(agent => agent.Id, StringComparer.Ordinal)
+                .ToFrozenDictionary(agent => agent.Id, agent => new AgentAccess(agent.OwnerIsViewer, agent.ViewerRights), StringComparer.Ordinal);
             version = ++_watchedVersion;
         }
 

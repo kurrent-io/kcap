@@ -35,12 +35,13 @@ internal sealed class AgentControlHost {
     readonly IObservable<AttachStatus> _daemon;
     readonly LocalKeyPress _pressLocally;
     readonly IHeldMessagesApi _held;
-    readonly Action<string> _refreshHeld;
+    readonly Action<string, Guid, string?> _decided;
 
-    /// <param name="refreshHeld">Reads an agent's held messages again, once a decision on one is made.</param>
+    /// <param name="decided">Takes a decision on a held message, with the state the server confirmed if it did, and reads
+    /// the agent's held messages again.</param>
     public AgentControlHost(
             IdeHost host, ILocalControlOps ops, IServerLane lane, IRemoteAgentsService remoteAgents, IObservable<AttachStatus> daemon,
-            LocalKeyPress pressLocally, IHeldMessagesApi held, Action<string> refreshHeld) {
+            LocalKeyPress pressLocally, IHeldMessagesApi held, Action<string, Guid, string?> decided) {
         _host = host;
         _ops = ops;
         _lane = lane;
@@ -48,7 +49,7 @@ internal sealed class AgentControlHost {
         _daemon = daemon;
         _pressLocally = pressLocally;
         _held = held;
-        _refreshHeld = refreshHeld;
+        _decided = decided;
     }
 
     public void Attach(IdeRpcLoop loop) {
@@ -65,7 +66,7 @@ internal sealed class AgentControlHost {
     async Task<JsonNode?> DiscardQueuedAsync(JsonObject? parameters, CancellationToken ct) {
         RequireInitialized();
         var request = IdeHost.Read(parameters, IdeJsonContext.Default.DiscardQueuedParams);
-        if (request.DispatchId is not { } dispatchId) throw IdeHost.InvalidParams("dispatch_id is required");
+        if (request.DispatchId is not { } dispatchId || dispatchId == Guid.Empty) throw IdeHost.InvalidParams("dispatch_id is required");
 
         var (row, failedLaunch) = Target(request.AgentId);
         if (failedLaunch) throw Refused("not_running");
@@ -78,31 +79,30 @@ internal sealed class AgentControlHost {
     async Task<JsonNode?> DecideHeldAsync(JsonObject? parameters, CancellationToken ct) {
         RequireInitialized();
         var request = IdeHost.Read(parameters, IdeJsonContext.Default.DecideHeldParams);
-        if (request.DispatchId is not { } dispatchId) throw IdeHost.InvalidParams("dispatch_id is required");
-        var decision = request.Decision switch {
-            "approve"  => HeldMessageDecision.Approve,
-            "reject"   => HeldMessageDecision.Reject,
-            "withdraw" => HeldMessageDecision.Withdraw,
-            _          => throw IdeHost.InvalidParams("decision must be approve, reject or withdraw"),
-        };
+        if (request.DispatchId is not { } dispatchId || dispatchId == Guid.Empty) throw IdeHost.InvalidParams("dispatch_id is required");
+        if (!HeldMessageDecisionExtensions.TryParse(request.Decision, out var decision))
+            throw IdeHost.InvalidParams("decision must be approve, reject or withdraw");
 
         var (row, failedLaunch) = Target(request.AgentId);
         if (failedLaunch) throw Refused("not_running");
 
         var agentId = SessionRowMapping.AgentId(row);
+        // Only the owner approves or rejects and only a sender withdraws; whether this viewer sent the message is the
+        // server's to check, so its refusal of a withdrawal names the sender.
+        var withdraw = decision == HeldMessageDecision.Withdraw;
         var owner = _host.ViewerOwns(agentId);
-        if (decision != HeldMessageDecision.Withdraw && !owner) throw Refused("not_owner");
-        if (decision == HeldMessageDecision.Withdraw && owner) throw Refused("not_sender");
+        if (!withdraw && !owner) throw Refused("not_owner");
+        if (withdraw && owner) throw Refused("not_sender");
 
         var outcome = await _held.DecideAsync(agentId, dispatchId, decision, ct);
-        _refreshHeld(agentId);
+        _decided(agentId, dispatchId, outcome.Kind == HeldMessageDecisionKind.Decided ? outcome.State : null);
 
         return outcome.Kind switch {
             HeldMessageDecisionKind.Decided         => Done(outcome.State ?? "decided"),
             HeldMessageDecisionKind.AlreadyDecided  => throw Refused("already_decided"),
             HeldMessageDecisionKind.QuestionPending => throw Refused("question_pending", outcome.Message),
             HeldMessageDecisionKind.NotFound        => throw Refused("not_found"),
-            HeldMessageDecisionKind.NotOwner        => throw Refused("not_owner"),
+            HeldMessageDecisionKind.NotOwner        => throw Refused(withdraw ? "not_sender" : "not_owner"),
             HeldMessageDecisionKind.Unauthorized    => throw Refused("not_signed_in"),
             _                                       => throw Refused("server_unreachable"),
         };

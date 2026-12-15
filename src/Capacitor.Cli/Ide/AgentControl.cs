@@ -55,7 +55,8 @@ internal sealed record AgentControlResult(string Outcome, string? Title = null, 
 /// <c>compaction_running</c>, <c>unsupported</c> for an agent or a daemon that does not take
 /// it, <c>read_only</c> where the daemon attaches to the agent's terminal read-only, <c>too_large</c>, <c>queue_full</c>,
 /// <c>already_taken</c> for a queued message the agent already has, <c>already_decided</c>, <c>not_owner</c> for an approval or
-/// a rejection by anyone but the owner, <c>not_sender</c> for a withdrawal by the owner, <c>not_signed_in</c>,
+/// a rejection by anyone but the owner, <c>not_sender</c> for a withdrawal by the owner or one the server says this viewer
+/// did not send, <c>not_signed_in</c>,
 /// <c>server_unreachable</c>, <c>not_connected</c>, <c>daemon_unreachable</c>, <c>failed</c>, <c>unconfirmed</c> for a send, a cancel or a rename
 /// whose reply was lost, a key press whose write did not complete, or a rename that met a title service error, any of which may have applied, or a rename's refusal
 /// from the daemon or the server

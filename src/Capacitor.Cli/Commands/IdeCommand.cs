@@ -85,7 +85,7 @@ public sealed class IdeCommand(
         using var showing = host.WatchedAgents.Subscribe(agents => shown.OnNext(agents.Count > 0));
         var heldApi = new HeldMessagesApi(http, profiles);
         var messages = new AgentMessages(
-            lane.PendingInputChanged, lane.HeldMessagesChanged, lane.Status, directory.SessionAgents, host.WatchedAgents, host.ViewerOwns, heldApi);
+            lane.PendingInputChanged, lane.HeldMessagesChanged, lane.Status, directory.SessionAgents, host.WatchedAccess, heldApi);
         host.Messages = messages.Changes;
         var context = new ContextHost(workContext, plans, lane.Status, profiles.Resolution.ServerUrl, time, host.Outbox, () => host.IsInitialized);
         var launches = new LaunchHost(
@@ -95,7 +95,7 @@ public sealed class IdeCommand(
             ops.ProbeHandoffAsync);
         var control = new AgentControlHost(host, ops, lane, remoteAgents, daemon.Status,
             (agentId, key, ct) => LocalTerminalKeys.PressAsync(daemons.SocketPath(daemon.DaemonName), agentId, key, time, ct),
-            heldApi, messages.Refresh);
+            heldApi, messages.Decided);
 
         try {
             host.Attach(loop);

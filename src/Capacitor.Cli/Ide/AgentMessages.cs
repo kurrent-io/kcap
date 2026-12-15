@@ -18,13 +18,14 @@ internal sealed record AgentMessagesSnapshot(
 }
 
 /// <summary>What waits to reach each shown agent: the server's queue, which it pushes for a session joined, and the
-/// messages held for an owner's approval, which it lists only to the owner and the sender. Held messages are read for
-/// the agents the viewer owns, and again for any agent the server says changed. Everything read under one connection is
-/// dropped when it ends or another account signs in.</summary>
+/// messages held for an owner's approval. Held messages are read for every shown agent, since the server lists them only
+/// to the owner and each message's sender and answers anyone else with none; again for any agent the server says
+/// changed; and again, unshown until then, when the viewer's access to an agent changes. What was read for an agent no
+/// longer shown is dropped with it, and everything read under one connection is dropped when it ends or another
+/// account signs in.</summary>
 internal sealed class AgentMessages : IDisposable {
     readonly Lock _lock = new();
     readonly IHeldMessagesApi _api;
-    readonly Func<string, bool> _viewerOwns;
     readonly BehaviorSubject<AgentMessagesSnapshot> _changes = new(AgentMessagesSnapshot.Empty);
     readonly CompositeDisposable _feeds = [];
     readonly CancellationTokenSource _lifetime = new();
@@ -33,17 +34,16 @@ internal sealed class AgentMessages : IDisposable {
     readonly Dictionary<string, IReadOnlyList<ListedHeldMessageDto>> _held = new(StringComparer.Ordinal);
     readonly Dictionary<string, long> _reads = new(StringComparer.Ordinal);
     IReadOnlyDictionary<string, string> _sessionAgents = FrozenDictionary<string, string>.Empty;
-    IReadOnlySet<string> _watched = FrozenSet<string>.Empty;
+    IReadOnlyDictionary<string, AgentAccess> _watched = FrozenDictionary<string, AgentAccess>.Empty;
     bool _connected;
     long _read;
     bool _disposed;
 
     public AgentMessages(
             IObservable<PendingInputUpdate> queues, IObservable<string> heldChanged, IObservable<ServerLaneStatus> lane,
-            IObservable<IReadOnlyDictionary<string, string>> sessionAgents, IObservable<IReadOnlySet<string>> watched,
-            Func<string, bool> viewerOwns, IHeldMessagesApi api) {
+            IObservable<IReadOnlyDictionary<string, string>> sessionAgents, IObservable<IReadOnlyDictionary<string, AgentAccess>> watched,
+            IHeldMessagesApi api) {
         _api = api;
-        _viewerOwns = viewerOwns;
         _feeds.Add(lane.Subscribe(OnLane));
         _feeds.Add(sessionAgents.Subscribe(OnSessionAgents));
         _feeds.Add(queues.Subscribe(OnQueue));
@@ -59,7 +59,7 @@ internal sealed class AgentMessages : IDisposable {
     public void Refresh(string agentId) {
         long read;
         lock (_lock) {
-            if (_disposed || !_connected || !_watched.Contains(agentId)) return;
+            if (_disposed || !_connected || !_watched.ContainsKey(agentId)) return;
 
             read = ++_read;
             _reads[agentId] = read;
@@ -89,8 +89,23 @@ internal sealed class AgentMessages : IDisposable {
         }
     }
 
+    /// <summary>Shows the state the server confirmed for a decision, if it confirmed one, until the list read again lands,
+    /// so a later subscriber is not offered a decision already made.</summary>
+    public void Decided(string agentId, Guid dispatchId, string? state) {
+        lock (_lock) {
+            if (_disposed) return;
+
+            if (state is not null && _held.TryGetValue(agentId, out var messages)) {
+                _held[agentId] = [.. messages.Select(message => message.DispatchId == dispatchId ? message with { State = state } : message)];
+                Publish();
+            }
+        }
+
+        Refresh(agentId);
+    }
+
     void OnLane(ServerLaneStatus status) {
-        IReadOnlySet<string> watched;
+        IReadOnlyCollection<string> watched;
         lock (_lock) {
             if (_disposed) return;
 
@@ -105,10 +120,10 @@ internal sealed class AgentMessages : IDisposable {
             Publish();
             if (!connected) return;
 
-            watched = _watched;
+            watched = [.. _watched.Keys];
         }
 
-        foreach (var agent in watched.Where(_viewerOwns)) Refresh(agent);
+        foreach (var agent in watched) Refresh(agent);
     }
 
     void OnSessionAgents(IReadOnlyDictionary<string, string> sessionAgents) {
@@ -130,25 +145,35 @@ internal sealed class AgentMessages : IDisposable {
         }
     }
 
-    void OnWatched(IReadOnlySet<string> watched) {
-        List<string> added;
+    void OnWatched(IReadOnlyDictionary<string, AgentAccess> watched) {
+        List<string> stale;
         lock (_lock) {
             if (_disposed) return;
 
-            added = [.. watched.Where(agent => !_watched.Contains(agent))];
+            var previous = _watched;
             _watched = watched;
-            var gone = _held.Keys.Where(agent => !watched.Contains(agent)).ToList();
-            foreach (var agent in gone) _held.Remove(agent);
-            if (gone.Count > 0) Publish();
+            stale = [.. watched.Where(agent => !previous.TryGetValue(agent.Key, out var access) || access != agent.Value).Select(agent => agent.Key)];
+            var gone = previous.Keys.Where(agent => !watched.ContainsKey(agent)).ToList();
+
+            var changed = false;
+            foreach (var agent in gone.Concat(stale)) {
+                changed |= _held.Remove(agent);
+                _reads.Remove(agent);
+            }
+            foreach (var session in _bySession.Keys.Where(session => AgentOf(session) is { } agent && gone.Contains(agent)).ToList())
+                changed |= _bySession.Remove(session);
+            if (changed) Publish();
         }
 
-        foreach (var agent in added.Where(_viewerOwns)) Refresh(agent);
+        foreach (var agent in stale) Refresh(agent);
     }
+
+    string? AgentOf(string session) => _sessionAgents.TryGetValue(session, out var agent) ? AgentIds.Normalize(agent) : null;
 
     void Publish() {
         var queue = new Dictionary<string, IReadOnlyList<QueuedInputItem>>(StringComparer.Ordinal);
         foreach (var (session, items) in _bySession)
-            if (_sessionAgents.TryGetValue(session, out var agent) && AgentIds.Normalize(agent) is { } id)
+            if (AgentOf(session) is { } id && _watched.ContainsKey(id))
                 queue[id] = items;
 
         _changes.OnNext(new(queue.ToFrozenDictionary(StringComparer.Ordinal), _held.ToFrozenDictionary(StringComparer.Ordinal)));
