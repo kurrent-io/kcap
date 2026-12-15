@@ -1580,7 +1580,6 @@ public partial class App : Application {
         if (profiles?.Resolution.ProfileName is { Length: > 0 } openedProfile) _ = AdoptAppWideExperimentsAsync(openedProfile);
         WatchDesktopExperiment(ExperimentalFeatures.ChatTurnNavigator, profiles?.Resolution.ProfileName, ChatTabView.TurnNavigatorResource);
         var inAppPages = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.InAppPages);
-        var launcherNextWork = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.LauncherNextWork);
         var simplifiedSidebar = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.SimplifiedSidebar);
         var drafts = new ComposerDrafts();
         var chatMarksOn = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.ChatMarks);
@@ -1717,11 +1716,10 @@ public partial class App : Application {
                 newHarnesses: NewHarnessesFeed.Poll(HarnessRegistry.FromEnvironment(_userHome), new HarnessOfferStore(_config, _time), _time),
                 nextWork: string.IsNullOrEmpty(profiles?.Resolution.ServerUrl) ? null : new NextWorkApi(sessionHttp, profiles),
                 openUrl: url => LinkPolicy.Open(opener, url), pickers: pickers, sessionCli: lifecycleCli,
-                nextWorkEnabled: () => launcherNextWork.IsOn,
                 simplifiedSidebarEnabled: () => simplifiedSidebar.IsOn,
                 inbox: string.IsNullOrEmpty(profiles?.Resolution.ServerUrl) ? null : new InboxApi(sessionHttp, profiles),
                 inboxSignInCompleted: serverClients.SignInCompleted,
-                nextWorkSwitchMayChange: _experimentalSaved.Merge(
+                desktopSwitchMayChange: _experimentalSaved.Merge(
                     Window.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault()).Select(_ => Unit.Default)),
                 usage: _usage)))),
             releaseWorkspace: window => (window.DataContext as MainWindowViewModel)?.CloseWorkspace(),
@@ -2755,12 +2753,11 @@ public partial class App : Application {
             IObservable<Func<bool>?>? harnessesSettingsAction = null, IObservable<NewHarnesses?>? newHarnesses = null, INextWorkApi? nextWork = null, Action<string>? openUrl = null,
             ComposerPickers? pickers = null,
             IKcapCli? sessionCli = null,
-            Func<bool>? nextWorkEnabled = null,
             Func<bool>? simplifiedSidebarEnabled = null,
             IInboxApi? inbox = null,
             IObservable<Unit>? inboxSignInCompleted = null,
             IObservable<SessionModelCatalog>? sessionModels = null,
-            IObservable<Unit>? nextWorkSwitchMayChange = null, DesktopUsage? usage = null) {
+            IObservable<Unit>? desktopSwitchMayChange = null, DesktopUsage? usage = null) {
         // Notifier is set on the WINDOW (the toast overlay), not the ViewModel — the toast
         // is a View-level concern (WindowNotificationManager lives on MainWindow) independent of
         // the VM's WhenActivated-scoped projections.
@@ -2789,24 +2786,20 @@ public partial class App : Application {
         MainWindowViewModel? vm = null;
         HomeViewModel? homeRef = null;
         var knownRepos = new RepoPathStore(config, time).GetSortedPathsAsync;
-        var enabled = nextWorkEnabled ?? (() => false);
         var checkouts = new LocalRepoCheckouts(knownRepos);
         var nextWorkBand = nextWork is null ? null : new NextWorkBandViewModel(
             nextWork, time, appServerUrl is { Length: > 0 } seenServer ? new NextWorkSeenStore(appState, seenServer) : null,
             openUrl: openUrl, openSession: sessionId => vm?.OpenSession(sessionId, AgentOrigin.Server), notify: notifier.Notify,
             launched: _ => notifier.Notify("Agent starting. It shows in the sidebar once its daemon picks it up."),
-            localDaemon: service.DaemonName, enabled: enabled,
+            localDaemon: service.DaemonName,
             fill: fill => homeRef?.FillFromNextWorkAsync(fill) ?? Task.CompletedTask,
             localCheckout: checkouts.FindAsync, preferredVendor: () => homeRef?.SelectedVendor);
         // Connecting is when the snapshot first becomes readable; the interval keeps an idle launcher current, as a
-        // web Home tab is kept current by its live nudges. The switch is re-read when Settings saves and whenever a
-        // window gains focus, which is how a `kcap experimental` run in a terminal shows up without a file watcher.
+        // web Home tab is kept current by its live nudges.
         nextWorkBand?.WatchRefreshes(Observable.Merge(
                 (lane?.Status ?? Observable.Never<ServerLaneStatus>()).Select(s => s.State).DistinctUntilChanged()
                     .Where(s => s == ServerLaneState.Connected).Select(_ => Unit.Default),
-                Observable.Interval(TimeSpan.FromMinutes(2)).Select(_ => Unit.Default),
-                ExperimentalSwitch.Flips(enabled, () => nextWorkBand.SwitchShown, nextWorkSwitchMayChange ?? Observable.Never<Unit>(),
-                    TaskPoolScheduler.Default))
+                Observable.Interval(TimeSpan.FromMinutes(2)).Select(_ => Unit.Default))
             .ObserveOn(RxSchedulers.MainThreadScheduler));
         var home = new HomeViewModel(
             service, appState,
@@ -2918,10 +2911,10 @@ public partial class App : Application {
         var window = adopt?.Window ?? new MainWindow();
         railOwner = window;
         window.DataContext = vm;
-        if (simplifiedSidebarEnabled is not null && nextWorkSwitchMayChange is not null) {
+        if (simplifiedSidebarEnabled is not null && desktopSwitchMayChange is not null) {
             // Every read is applied, in order: filtering against the applied value drops a read made while an
             // earlier one is still queued for the UI thread, and the rail then disagrees with the saved setting.
-            var railSwitchWatch = nextWorkSwitchMayChange
+            var railSwitchWatch = desktopSwitchMayChange
                 .ObserveOn(TaskPoolScheduler.Default)
                 .Select(_ => simplifiedSidebarEnabled())
                 .ObserveOn(RxSchedulers.MainThreadScheduler)

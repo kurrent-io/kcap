@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Capacitor.App.Platform.Mac;
 
 namespace Capacitor.App.Views;
 
@@ -9,13 +10,12 @@ namespace Capacitor.App.Views;
 /// with the content under it rather than with the controls. Outside a MainWindow nothing floats there and the
 /// header keeps its own padding.
 public static class RailClearance {
-    // macOS draws its window buttons at a size the UI zoom does not change, centred 14pt down a
-    // 28pt title bar with the last one ending at x=62, and Avalonia offers no way to move them. There
-    // the controls are sized to fit that bar and the toggle keeps its 100% window centre, set apart
-    // from the buttons, at any zoom; only their size scales.
+    // macOS draws its window buttons at a size the UI zoom does not change. MacTitleBar reads where
+    // the zoom button actually sits; until that frame arrives these match the plain title bar, centre
+    // 14pt down with the button ending at x=62. The toggle keeps a 20pt gap from that edge to its own
+    // centre, at any zoom; only its size scales.
     static readonly bool BesideWindowButtons = OperatingSystem.IsMacOS();
-    const double WindowButtonsMiddle = 14;
-    const double CentreBesideWindowButtons = 82;
+    const double ToggleCentrePastZoom = 20;
 
     public static readonly double ButtonSize = BesideWindowButtons ? 24 : 30;
     public const double Spacing = 4;
@@ -27,7 +27,8 @@ public static class RailClearance {
 
     /// The toggle's top-left in the content's units, which the UI zoom scales.
     public static Point ButtonOrigin(bool modern, double scale) => BesideWindowButtons
-        ? new(CentreBesideWindowButtons / scale - ButtonSize / 2, WindowButtonsMiddle / scale - ButtonSize / 2)
+        ? new((MacTitleBar.ZoomRight + ToggleCentrePastZoom) / scale - ButtonSize / 2,
+            MacTitleBar.ButtonCenterY / scale - ButtonSize / 2)
         : new(12, modern ? (ModernIslandTop - ButtonSize) / 2 : 7);
 
     /// How far down a header whose top sits <paramref name="contentTop"/> below the window's top pads to clear

@@ -433,13 +433,7 @@
                                                         <Border Classes="appearanceFrame" Padding="2" BorderThickness="2" CornerRadius="7">
                                                             <views:AppearanceThumbnail LookAndFeel="{Binding .}" FollowActiveLookAndFeel="False" FollowActiveTheme="True" Height="62" />
                                                         </Border>
-                                                        <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center" MinHeight="18">
-                                                            <TextBlock Classes="appearanceCaption" Text="{Binding .}" VerticalAlignment="Center" />
-                                                            <Border Classes="appearanceBetaBadge"
-                                                                    IsVisible="{Binding ., Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:DesktopLookAndFeel.Modern}}">
-                                                                <TextBlock Text="Beta" />
-                                                            </Border>
-                                                        </StackPanel>
+                                                        <TextBlock Classes="appearanceCaption" Text="{Binding .}" HorizontalAlignment="Center" MinHeight="18" />
                                                     </StackPanel>
                                                 </DataTemplate>
                                             </ListBox.ItemTemplate>

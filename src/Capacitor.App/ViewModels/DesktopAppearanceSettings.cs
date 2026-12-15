@@ -23,7 +23,7 @@ public sealed class DesktopAppearanceSettings : ReactiveObject, IDisposable {
         _apply(_selected);
     }
 
-    public static IReadOnlyList<DesktopLookAndFeel> LookAndFeels { get; } = [DesktopLookAndFeel.Classic, DesktopLookAndFeel.Modern];
+    public static IReadOnlyList<DesktopLookAndFeel> LookAndFeels { get; } = [DesktopLookAndFeel.Modern, DesktopLookAndFeel.Classic];
     public static IReadOnlyList<DesktopDensity> Densities { get; } = [DesktopDensity.Comfortable, DesktopDensity.Compact];
     public static IReadOnlyList<DesktopReadingFont> ReadingFonts { get; } = [DesktopReadingFont.Inter, DesktopReadingFont.Monospace];
 

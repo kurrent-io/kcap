@@ -12,6 +12,7 @@ namespace Capacitor.App.Platform.Mac;
 public sealed class MacDesktopHost(string cliDirectory, bool updateRelaunch, SingleInstanceLock singleInstance) : DesktopHost(cliDirectory, updateRelaunch, singleInstance) {
     public override AppBuilder ConfigureAvalonia(AppBuilder builder) {
         AppKitMenus.SuppressFullScreenItem();
+        MacTitleBar.Install();
         return builder.With(new AvaloniaNativePlatformOptions {
             RenderingMode = MacRenderingOrder.Resolve(Environment.GetEnvironmentVariable(MacRenderingOrder.EnvVar)),
             AvaloniaNativeLibraryPath = PatchedAvaloniaNative.Path,
