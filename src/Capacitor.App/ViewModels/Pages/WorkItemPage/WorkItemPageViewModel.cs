@@ -249,7 +249,7 @@ public sealed partial class WorkItemPageViewModel : ReactiveObject, IPage {
         this.RaisePropertyChanged(nameof(CanResize));
     }
 
-    string? _pickedSourceKey;
+    NextWork.NextWorkFill? _picked;
 
     public HomeViewModel? Launcher { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
 
@@ -269,9 +269,8 @@ public sealed partial class WorkItemPageViewModel : ReactiveObject, IPage {
     }
 
     async Task PickChatAsync() {
-        _pickedSourceKey = OwnChatKey;
         await Launcher!.FillFromNextWorkAsync(new(OwnChatKey, "Main chat", "", null, true, null, QuestionChatContext()));
-        if (IsDisposed) ReleasePick();
+        Picked(OwnChatKey);
     }
 
     string QuestionChatContext() =>
@@ -284,12 +283,17 @@ public sealed partial class WorkItemPageViewModel : ReactiveObject, IPage {
             await start(workItemId, title);
             return;
         }
-        _pickedSourceKey = NextWorkLaneLogic.WorkItemPrefix + workItemId;
         await Launcher!.NextWork!.PickWorkItemAsync(workItemId, title);
+        Picked(NextWorkLaneLogic.WorkItemPrefix + workItemId);
+    }
+
+    // The fill itself, not its key: a newer pick of the same item belongs to whoever made it.
+    void Picked(string key) {
+        if (_launcher?.NextWorkSource is { } fill && fill.Key == key) _picked = fill;
         if (IsDisposed) ReleasePick();
     }
 
     void ReleasePick() {
-        if (_pickedSourceKey is not null && _launcher?.NextWorkSource?.Key == _pickedSourceKey) _launcher.ClearNextWorkSource();
+        if (_picked is not null && ReferenceEquals(_launcher?.NextWorkSource, _picked)) _launcher!.ClearNextWorkSource();
     }
 }
