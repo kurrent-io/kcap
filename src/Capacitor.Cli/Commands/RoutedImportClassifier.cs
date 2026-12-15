@@ -61,11 +61,10 @@ internal static class RoutedImportClassifier {
                     results.Add(Classification(s with { SessionId = hosted }, meta, vendor, hostedStatus, nonBlankCount) with { DiscoveredSessionId = s.SessionId });
 
                     // An import by a kcap that did not look for the hosted id left a second copy. A visibility choice
-                    // has to reach it, and it takes no more lines: the hosted session has them.
-                    if (await client.FetchServerWatermarkAsync(s.SessionId, ct) is not null) {
-                        meta.LastTimestamp ??= options.EndedAt(transcriptPath);
-                        results.Add(Classification(s, meta, vendor, ImportCommand.ClassificationStatus.AlreadyLoaded, nonBlankCount));
-                    }
+                    // has to reach it, and it takes no more lines: the hosted session holds the conversation already,
+                    // as the daemon's events rather than transcript lines, so its watermark never shows it.
+                    if (await client.FetchServerWatermarkAsync(s.SessionId, ct) is not null)
+                        results.Add(Classification(s, meta, vendor, ImportCommand.ClassificationStatus.AlreadyLoaded, nonBlankCount) with { DiscoveredSessionId = s.SessionId });
 
                     continue;
                 }

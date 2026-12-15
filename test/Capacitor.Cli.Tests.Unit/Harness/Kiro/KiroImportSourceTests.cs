@@ -230,7 +230,12 @@ public class KiroImportSourceTests {
         var uuid       = discovered.Single().SessionId;
 
         await Assert.That(classified.Select(c => c.SessionId)).IsEquivalentTo([token, uuid]);
-        await Assert.That(classified.Single(c => c.SessionId == uuid).Status).IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
+
+        var copy = classified.Single(c => c.SessionId == uuid);
+        await Assert.That(copy.Status).IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
+        var sent = await source.ImportSessionAsync(copy, new ImportContext(client, server.Url!, false), CancellationToken.None);
+        await Assert.That(sent.Outcome).IsEqualTo(ImportOutcome.Skipped);
+        await Assert.That(server.LogEntries.Count(e => e.RequestMessage.Method == "POST")).IsEqualTo(0);
 
         var excluded = classified[0] with { SessionId = uuid, DiscoveredSessionId = null, Status = ImportCommand.ClassificationStatus.Excluded };
         var other    = excluded with { SessionId = "other" };

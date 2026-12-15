@@ -148,8 +148,7 @@ internal sealed class KiroImportSource : IImportSource {
         var transcriptPath = (string)classification.SourceMeta!["TranscriptPath"]!;
         var dashed = classification.SourceMeta!.TryGetValue("DashedSessionId", out var d) ? d as string : null;
 
-        // Classified under its hosted id: the daemon recorded it, and its hooks name the session by that id.
-        if (Guid.TryParse(dashed, out var own) && classification.SessionId != own.ToString("N")) return ImportOutcome.Skipped;
+        if (classification.DiscoveredSessionId is not null) return ImportOutcome.Skipped;
 
         if (!File.Exists(transcriptPath)) return ImportOutcome.Failed;
 

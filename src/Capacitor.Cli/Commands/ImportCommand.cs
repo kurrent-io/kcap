@@ -410,7 +410,8 @@ class ImportCommand(
         /// </summary>
         public string? ExcludedPathKey { get; init; }
 
-        /// The id discovery found the session under, when the server files it under another one.
+        /// The id discovery found the session under, set only when a daemon hosted the session. The daemon recorded
+        /// it, so the row carries a visibility choice and sends nothing.
         public string? DiscoveredSessionId { get; init; }
 
         /// <summary>
