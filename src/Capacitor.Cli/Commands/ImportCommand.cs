@@ -685,6 +685,8 @@ class ImportCommand(
     /// <param name="classifications">All classifications for this vendor (already filtered).</param>
     /// <param name="imported">Count of sessions in <paramref name="classifications"/> whose SessionId appears in importedSessionIds (i.e. chain-phase imports).</param>
     /// <param name="routedOutcomes">Per-vendor routed-phase outcomes, or null if this vendor ran through the chain phase only.</param>
+    /// <param name="resumed">Sessions in <paramref name="classifications"/> that resumed a stream the server already held; for a
+    /// routed vendor they come out of <c>routedOutcomes.Loaded</c>.</param>
     /// <param name="deferredIds">Sessions a cap left for the background import.</param>
     /// <remarks>
     /// Routed-phase vendors (Cursor today) get exact attribution: <c>routedOutcomes.Skipped</c>
@@ -707,8 +709,8 @@ class ImportCommand(
 
         if (routedOutcomes is { } r) {
             return new FinalCounts(
-                Loaded: r.Loaded,
-                Resumed: 0,
+                Loaded: r.Loaded - resumed,
+                Resumed: resumed,
                 AlreadyLoaded: counts.AlreadyLoaded,
                 TooShort: counts.TooShort,
                 Excluded: counts.Excluded + r.Skipped,
@@ -1760,6 +1762,7 @@ class ImportCommand(
         // Counts for routed-source imports. These add on top of the
         // chain-worker counts when both phases run.
         var routedLoaded   = 0;
+        var routedResumed  = 0;
         var routedErrored  = 0;
         var routedExcluded = 0;
         // Per-vendor routed outcomes for the Done sub-grid. Aggregate
@@ -2164,7 +2167,11 @@ class ImportCommand(
                 // rather than once per renderer — the suppressed (`null`) cases contribute to no
                 // bucket, which is what keeps a replay off the totals.
                 switch (resolved) {
-                    case ImportOutcome.Loaded or ImportOutcome.Resumed: Interlocked.Increment(ref routedLoaded);   break;
+                    case ImportOutcome.Loaded:                          Interlocked.Increment(ref routedLoaded);   break;
+                    case ImportOutcome.Resumed:
+                        Interlocked.Increment(ref routedResumed);
+                        resumedSessionIds.Add(c.SessionId);
+                        break;
                     case ImportOutcome.Skipped:                         Interlocked.Increment(ref routedExcluded); break;
                     case ImportOutcome.Failed:                          Interlocked.Increment(ref routedErrored);  break;
                 }
@@ -2376,13 +2383,11 @@ class ImportCommand(
         }
 
         // --- Done ---
-        // Aggregate chain + routed outcomes. Routed-source successes are folded
-        // into Loaded (Cursor maps Loaded/Resumed to the same observable
-        // outcome); routed Skipped is folded into Excluded (the watermark
+        // Aggregate chain + routed outcomes. Routed Skipped is folded into Excluded (the watermark
         // already covered them).
         var final = new FinalCounts(
             Loaded: importResult.Loaded + routedLoaded,
-            Resumed: importResult.Resumed,
+            Resumed: importResult.Resumed + routedResumed,
             AlreadyLoaded: planCounts.AlreadyLoaded,
             TooShort: planCounts.TooShort,
             Excluded: planCounts.Excluded + routedExcluded,
