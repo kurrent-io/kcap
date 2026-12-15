@@ -185,7 +185,8 @@ public partial class WorktreeManager {
                 }
 
                 await RefuseIfRepositoryMovedAsync(repoPath, pinned, commonDir);
-                // A restore reuses the old worktree's name, so its pin may already be there; a rollback puts it back.
+                // A restore reuses the old worktree's name, so its pin may already be there; a rollback puts it back
+                // only while the ref still holds this attempt's value.
                 var pin = await RunGitCaptureResult(repoPath, GitTimeout, time, true, [], "rev-parse", "--verify", "--quiet", fetchedRef);
                 if (pin.ExitCode == 0) previousPin = pin.Stdout.Trim();
                 pinTouched = true;
@@ -227,8 +228,8 @@ public partial class WorktreeManager {
                         });
                     if (pinTouched && await RepositoryStillAtAsync(repoPath, pinned, commonDir))
                         await (previousPin is null
-                            ? RunGitBestEffort(repoPath, time, "update-ref", "-d", fetchedRef)
-                            : RunGitBestEffort(repoPath, time, "update-ref", fetchedRef, previousPin));
+                            ? RunGitBestEffort(repoPath, time, "update-ref", "-d", fetchedRef, start.Sha)
+                            : RunGitBestEffort(repoPath, time, "update-ref", fetchedRef, previousPin, start.Sha));
                 });
             } catch { /* keep the original failure */ }
             throw;
