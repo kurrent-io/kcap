@@ -7106,9 +7106,12 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
         // A child that outlived its kill may still be working in the checkout, so it stays with the quarantine below.
         var mayStillRun = agent.StartIdentity is { } identity && ProcessIdentity.IsAlive(pid) && ProcessIdentity.MatchesTri(pid, identity) != false;
+        // Two resumed sessions can run in one agent worktree; the last to leave removes it.
+        var shared = _agents.Values.Any(other => !ReferenceEquals(other, agent) && other.Work == WorkLocation.OwnedWorktree
+            && string.Equals(other.Worktree.Path, agent.Worktree.Path, StringComparison.Ordinal));
 
         // The branch stays: resuming the ended session checks it out again at this path.
-        if (!keepsResumeState && !mayStillRun && agent.Work == WorkLocation.OwnedWorktree) {
+        if (!keepsResumeState && !mayStillRun && !shared && agent.Work == WorkLocation.OwnedWorktree) {
             try { worktreeRemoved = await RemoveOwnedWorktreeAsync(agent.Worktree, agentId, deleteBranch: false); } catch (Exception ex) { LogCleanupStepFailed(ex, "removing worktree", agentId); }
         }
 
