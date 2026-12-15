@@ -29,7 +29,7 @@ A running call says “Reading a.cs”. A failed one says “Read failed · a.cs
 
 ## What exists
 
-At CLI `ad51b9d5a` and server `5291655381`, the event shape and broad categories are already shared. Meaning still gets reconstructed downstream.
+At CLI `ad51b9d5a` and server `5291655381` with the subagent and Kiro changes through `a97d3a275`, the event shape and broad categories are already shared. Meaning still gets reconstructed downstream.
 
 * [TranscriptProjection](../../../src/Capacitor.Models.Transcripts/TranscriptProjection.cs) builds `AssistantToolCallsGenerated` with one or more `ToolCallInfo` values and `ToolResultReceived` with a `call_id`. The [ten ACP kinds](../../../src/Capacitor.Models.Transcripts/AcpToolKind.cs) deliberately collapse web search and fetch. Claude keeps `Bash` as `execute`, while Codex refines some commands. Changing those classifications would change existing consumers.
 * [TranscriptEnvelopes.From](../../../src/Capacitor.Cli.Core/TranscriptEnvelopes.cs) passes the name and arguments to desktop chat, omits the kind and error evidence on this path, and caps result text at 4,096 UTF-16 units. [ToolSummary](../../../src/Capacitor.App/ViewModels/ToolSummary.cs), [ToolDetail](../../../src/Capacitor.App/ViewModels/ToolDetail.cs), `ToolInspection` and `ToolCards` recover details. A name-based table cannot distinguish a Codex web search from opening a page.
@@ -102,6 +102,14 @@ In stream order, attach a result to the single unanswered matching call. Retain 
 
 A live, unanswered call is pending. Permission state can overlay it. A `terminal: false` observation updates progress and leaves the call open. It carries `outcome: unknown` and cannot supersede a terminal answer. Omission of `terminal` means true. An ended session without a terminal answer shows “No final result recorded”. A terminal answer with insufficient evidence settles as `unknown`. A result outside a loaded slice is “Result unavailable” until resolved. None of those states is success. A late matching result updates the same row.
 
+### Parent sessions and replay
+
+Keep the recording stream in the row key even when the UI later nests the session under a parent. The recorder can learn the parent after both streams already contain events. That link changes where the row appears. It cannot identify the spawning tool call or supply its result. A parent and child can both have a `call_1`.
+
+* **Antigravity** can record a spawn as `GENERIC`. A `run_workflow` call can start several workers. Use the existing [conversation lineage](../../../src/Capacitor.Cli.Core/Harness/Antigravity/AntigravityLineage.cs) and older `INVOKE_SUBAGENT` links. A worker’s tool results belong to the worker. Keep the workflow’s own answer separate.
+* **Cursor** can record a live child as a session of its own, then [link it to its parent](../../../src/Capacitor.Cli.Recording/SubagentParentLink.cs). Import can instead read [a nested transcript](../../../src/Capacitor.Cli.Core/Harness/Cursor/CursorSubagentTranscript.cs) under the parent with a child `agent_id`. Respect each route’s existing event scope. Never merge rows across streams by tool name, call id or rendered text. A trailing turn-end line can emit zero events. The import ledger owns resume progress independently of the last tool row.
+* **Kiro Crew** can identify the spawning chat through `parent_session_key`. The [Crew resolver](../../../src/Capacitor.Cli.Core/Harness/Kiro/KiroCrewParentResolver.cs) maps that chat to the relevant session. Keep chat keys and parent associations out of the tool payload.
+
 ## Normalization rules
 
 Each harness adapter owns native names, namespaces, argument spellings, result conventions and synthetic records. It produces typed facts from the captured event or from the existing projection while the structured fields are still available. Common code owns action types, command interpretation and presentation. No new reader of a vendor transcript.
@@ -115,6 +123,19 @@ Each harness adapter owns native names, namespaces, argument spellings, result c
 | `mcp.call` | An explicit server and tool from the adapter, including a recognized qualified name. Preserve the original spelling. A known endpoint may yield a more specific action with the `mcp` identity retained. Never split ambiguous `server_tool` names on underscores or treat an arbitrary `query` argument as web search. |
 | `tool.search`, `web.search`, `web.fetch` | Identify the registry, query or URL by operation. Codex `web_search_call` requires inspecting `action.type`. An open-page reference without a recorded URL stays generic. A synthetic completion reports status only. |
 | `command.run`, `code.run`, `other` | Preserve the command, script or arguments. Keep an unfamiliar tool visible by recorded name. ACP titles are display text, so a title alone cannot identify a built-in tool. |
+
+### Kiro CLI and KAS
+
+[KiroTranscriptEvents](../../../src/Capacitor.Models.Transcripts/Harness/Kiro/KiroTranscriptEvents.cs) accepts two formats for the same harness. Normalize from the adapter’s parsed fields before the presenter sees either format.
+
+| Source | Call | Result |
+|---|---|---|
+| Kiro CLI | `AssistantMessage` block `toolUse` with `toolUseId`, `name`, `input` | `ToolResults` block `toolResult` with `toolUseId`, `content`, `status` |
+| KAS `messages.jsonl` | `payload.type = tool_call` with `toolCallId`, `toolName`, `args` | `payload.type = tool_result` with `toolCallId`, `content`, optional `success` |
+
+Reuse [KiroToolKinds](../../../src/Capacitor.Models.Transcripts/Harness/Kiro/KiroToolKinds.cs) for the aliases `fs_read`, `read`, `read_file` and `execute_bash`, `shell`. Require the appropriate arguments before producing a path or a command. Preserve structured KAS output as JSON. Missing result status leaves the outcome unknown.
+
+For example, KAS can write `approved` and `completed` call records with different line ids for one `toolCallId`. The projection gives them the same event id. Show one pending row until the matching result arrives. A failed result must still display failure even if a call record said `completed`. A repeated `usage_summary` belongs to the turn and cannot settle a tool or charge it twice.
 
 ### Commands and scripts
 
