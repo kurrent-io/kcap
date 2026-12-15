@@ -191,7 +191,7 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
             // Deferring the first turn seals the dispatcher — externally-reachable input arriving during
             // the source-claim window enqueues and waits; BeginFirstTurnAsync unseals it.
             sealedAtStart: deferFirstTurn, compact: IssueCompactAsync);
-        _mapper = new(() => ResolvedModel, logger);
+        _mapper = new(() => ResolvedModel, () => ThreadId, logger);
         _submitted = new CodexSubmittedInputs(timeProvider);
         _forwardBuffer = new CodexForwardBuffer(
             ForwardBufferCapacity,
@@ -433,8 +433,13 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
         // Omitting it lets Codex resolve the model from ~/.codex/config.toml.
         if (CodexLauncher.IsConcreteModel(_launch.Model))
             startParams["model"] = _launch.Model;
-        if (isResume)
+        if (isResume) {
             startParams["threadId"] = _launch.ResumeSessionId; // resume-by-thread_id; response.thread.id == this id
+
+            // Codex replays the thread's cumulative usage right behind its answer, and the read loop can handle
+            // that before this method continues, so the baseline is armed ahead of the request.
+            _mapper.UsageBaselineOnNextNotification();
+        }
 
         // A resume the app-server rejects is a clean JSON-RPC error out of RequestAsync -> the launch fails
         // coded; it NEVER silently starts a new thread (that would fork the transcript).
@@ -451,13 +456,6 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
 
         if (string.IsNullOrEmpty(ThreadId))
             throw new InvalidOperationException($"codex app-server: {method} returned no thread id.");
-
-        // Usage baseline: on resume the first thread/tokenUsage/updated carries the thread-CUMULATIVE
-        // total, so baseline off the next snapshot (emits nothing) to avoid double-counting round 1 as the
-        // first delta. Bounded fallback (an exact thread/read baseline is a follow-up); set before the
-        // deferred first turn so it lands ahead of any post-resume usage notification.
-        if (isResume)
-            _mapper.UsageBaselineOnNextNotification();
     }
 
     // ── Turns / rounds ─────────────────────────────────────────────────────────────────────────
