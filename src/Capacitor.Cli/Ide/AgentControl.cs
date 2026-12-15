@@ -23,7 +23,8 @@ internal sealed record CancelTurnParams(string? AgentId);
 internal sealed record CompactAgentParams(string? AgentId);
 
 /// <param name="Outcome"><c>stopped</c>; <c>requested</c> where the server takes a stop on to the daemon running the
-/// agent, or a turn's cancel was pressed, which says nothing of whether the turn ended; <c>dismissed</c>;
+/// agent, or a turn's cancel was sent: on this machine, the key was written to the daemon's attach, not yet seen by the
+/// terminal; through the server, the server took the press. Neither says whether the turn ended; <c>dismissed</c>;
 /// <c>renamed</c>; <c>delivered</c> where this machine's daemon typed a message in; <c>accepted</c> where the server took
 /// it for delivery, after which the message's state in the agent's queue says what became of it; <c>held</c> where the
 /// server holds it for the owner's approval; <c>stopped</c> for a message that ends the agent, such as its quit command;

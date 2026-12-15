@@ -8,8 +8,9 @@ internal static class LocalTerminalKeys {
     /// <summary>A daemon that takes the connection but never answers the attach would otherwise hold the call open.</summary>
     static readonly TimeSpan AttachTimeout = TimeSpan.FromSeconds(10);
 
-    /// <summary>Null once the key is written, or why it was not: <c>read_only</c> where the daemon gives a read-only
-    /// attach, as it does for a protected agent, <c>not_running</c> where the agent exited, <c>failed</c> where the attach failed or the daemon refused
+    /// <summary>Null once the key is written to the daemon's attach socket, which the daemon then passes to the terminal
+    /// without answering, or why it was not: <c>read_only</c> where the daemon gives a
+    /// read-only attach, as it does for a protected agent, <c>not_running</c> where the agent exited, <c>failed</c> where the attach failed or the daemon refused
     /// it, <c>unconfirmed</c> where the write did not complete and part of it may have reached the daemon, or
     /// <c>daemon_unreachable</c> where the daemon took the connection and never answered or dropped it.</summary>
     public static async Task<string?> PressAsync(string socketPath, string agentId, byte[] key, TimeProvider time, CancellationToken ct) {
