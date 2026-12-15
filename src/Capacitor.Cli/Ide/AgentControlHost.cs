@@ -34,16 +34,22 @@ internal sealed class AgentControlHost {
     readonly IRemoteAgentsService _remoteAgents;
     readonly IObservable<AttachStatus> _daemon;
     readonly LocalKeyPress _pressLocally;
+    readonly IHeldMessagesApi _held;
+    readonly Action<string, Guid, HeldMessageDecisionOutcome> _decided;
 
+    /// <param name="decided">Takes what the server answered a decision on a held message, and reads the agent's held
+    /// messages again.</param>
     public AgentControlHost(
             IdeHost host, ILocalControlOps ops, IServerLane lane, IRemoteAgentsService remoteAgents, IObservable<AttachStatus> daemon,
-            LocalKeyPress pressLocally) {
+            LocalKeyPress pressLocally, IHeldMessagesApi held, Action<string, Guid, HeldMessageDecisionOutcome> decided) {
         _host = host;
         _ops = ops;
         _lane = lane;
         _remoteAgents = remoteAgents;
         _daemon = daemon;
         _pressLocally = pressLocally;
+        _held = held;
+        _decided = decided;
     }
 
     public void Attach(IdeRpcLoop loop) {
@@ -53,6 +59,53 @@ internal sealed class AgentControlHost {
         loop.Handle("agents/send", SendAsync);
         loop.Handle("agents/cancel_turn", CancelTurnAsync);
         loop.Handle("agents/compact", CompactAsync);
+        loop.Handle("agents/discard_queued", DiscardQueuedAsync);
+        loop.Handle("agents/decide_held", DecideHeldAsync);
+    }
+
+    async Task<JsonNode?> DiscardQueuedAsync(JsonObject? parameters, CancellationToken ct) {
+        RequireInitialized();
+        var request = IdeHost.Read(parameters, IdeJsonContext.Default.DiscardQueuedParams);
+        if (request.DispatchId is not { } dispatchId || dispatchId == Guid.Empty) throw IdeHost.InvalidParams("dispatch_id is required");
+
+        var (row, failedLaunch) = Target(request.AgentId);
+        if (failedLaunch) throw Refused("not_running");
+
+        var outcome = await _lane.DiscardQueuedInputAsync(SessionRowMapping.AgentId(row), dispatchId, ct);
+        if (outcome.Result == HubCallResult.Ok) return Done("discarded");
+        throw QueuedInputDiscard.IsAlreadyTaken(outcome) ? Refused("already_taken", outcome.Reason) : HubRefused(outcome);
+    }
+
+    async Task<JsonNode?> DecideHeldAsync(JsonObject? parameters, CancellationToken ct) {
+        RequireInitialized();
+        var request = IdeHost.Read(parameters, IdeJsonContext.Default.DecideHeldParams);
+        if (request.DispatchId is not { } dispatchId || dispatchId == Guid.Empty) throw IdeHost.InvalidParams("dispatch_id is required");
+        if (!HeldMessageDecisionExtensions.TryParse(request.Decision, out var decision))
+            throw IdeHost.InvalidParams("decision must be approve, reject or withdraw");
+
+        var (row, failedLaunch) = Target(request.AgentId);
+        if (failedLaunch) throw Refused("not_running");
+
+        var agentId = SessionRowMapping.AgentId(row);
+        // Only the owner approves or rejects and only a sender withdraws; whether this viewer sent the message is the
+        // server's to check, so its refusal of a withdrawal names the sender.
+        var withdraw = decision == HeldMessageDecision.Withdraw;
+        var owner = _host.ViewerOwns(agentId);
+        if (!withdraw && !owner) throw Refused("not_owner");
+        if (withdraw && owner) throw Refused("not_sender");
+
+        var outcome = await _held.DecideAsync(agentId, dispatchId, decision, ct);
+        _decided(agentId, dispatchId, outcome);
+
+        return outcome.Kind switch {
+            HeldMessageDecisionKind.Decided         => Done(outcome.State ?? "decided"),
+            HeldMessageDecisionKind.AlreadyDecided  => throw Refused("already_decided"),
+            HeldMessageDecisionKind.QuestionPending => throw Refused("question_pending", outcome.Message),
+            HeldMessageDecisionKind.NotFound        => throw Refused("not_found"),
+            HeldMessageDecisionKind.NotOwner        => throw Refused(withdraw ? "not_sender" : "not_owner"),
+            HeldMessageDecisionKind.Unauthorized    => throw Refused("not_signed_in"),
+            _                                       => throw Refused("server_unreachable"),
+        };
     }
 
     async Task<JsonNode?> SendAsync(JsonObject? parameters, CancellationToken ct) {
