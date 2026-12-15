@@ -65,7 +65,7 @@ The companion schema repository pairs selected client inputs with proposed paylo
 
 | Client source | What the shared reader should show |
 | --- | --- |
-| [Claude transcript](../../../test/Capacitor.Models.Transcripts.Tests.Unit/Harness/Claude/Fixtures/claude-parity.jsonl) | The two assistant records have equal counters but no shared response ID. Count 20 tokens each, 40 in total. Keep the unmatched failure separate from the successful call. |
+| [Claude transcript](../../../test/Capacitor.Models.Transcripts.Tests.Unit/Harness/Claude/Fixtures/claude-parity.jsonl) | Equal counters alone cannot identify an echo. Lines 1 and 2 contribute 40 tokens in the schema excerpt. Line 5 adds 20 for a full replay total of 60. Exclude line 9 with its invalid UUID. Keep the unmatched failure separate from the successful call. |
 | [Codex rollout](../../../test/Capacitor.Models.Transcripts.Tests.Unit/Harness/Codex/Fixtures/codex-parity.jsonl) | A search with a synthetic status and no invented hits. A later patch report amends the result by ID. |
 | [OpenCode write and shell read](../../../test/Capacitor.Models.Transcripts.Tests.Unit/Harness/OpenCode/Fixtures/v2-tool-turn.jsonl) and [native error](../../../test/Capacitor.Models.Transcripts.Tests.Unit/Harness/OpenCode/Fixtures/v2-shell-and-error.jsonl) | A shell read and native read have the same kind. Only the missing-file read fails. |
 | [Kiro tool results](../../../test/Capacitor.Models.Transcripts.Tests.Unit/Harness/Kiro/Fixtures/kiro-turns.jsonl) | Resolve only the matching call. Preserve an unmatched failure and an unknown outcome independently. |
