@@ -236,9 +236,12 @@ public sealed class AgentAttachClient : IAsyncDisposable {
         try { _socket?.Dispose(); } catch { /* ignored */ }
     }
 
-    public async Task SendInputAsync(byte[] bytes) {
-        if (!_attachedReadWrite || _detachRequested || _cause is not null) return;
-        await WriteOutboundAsync(LocalFrame.Stdin(bytes)).ConfigureAwait(false);
+    public async Task SendInputAsync(byte[] bytes) => await TrySendInputAsync(bytes).ConfigureAwait(false);
+
+    /// <summary>Whether the input frame was written whole to the daemon.</summary>
+    public async Task<bool> TrySendInputAsync(byte[] bytes) {
+        if (!_attachedReadWrite || _detachRequested || _cause is not null) return false;
+        return await WriteOutboundAsync(LocalFrame.Stdin(bytes)).ConfigureAwait(false);
     }
 
     public async Task ResizeAsync(int cols, int rows) {
@@ -249,12 +252,13 @@ public sealed class AgentAttachClient : IAsyncDisposable {
 
     // Outbound writers claim the slot themselves on transport failure — the read
     // side may be blocked; closing the socket completes it and the pump projects.
-    async Task WriteOutboundAsync(LocalFrame frame) {
+    async Task<bool> WriteOutboundAsync(LocalFrame frame) {
         try {
             await _writeLock.WaitAsync().ConfigureAwait(false);
             try {
-                if (_detachRequested || _cause is not null) return;   // re-check under the lock: nothing behind a queued detach
+                if (_detachRequested || _cause is not null) return false;   // re-check under the lock: nothing behind a queued detach
                 await FrameCodec.WriteAsync(_stream!, frame, CancellationToken.None).ConfigureAwait(false);
+                return true;
             } finally { _writeLock.Release(); }
         } catch (Exception ex) {
             // ConnectionLost carries no detail, so winners and losers of a transport
@@ -263,6 +267,7 @@ public sealed class AgentAttachClient : IAsyncDisposable {
             if (TryClaim(new AttachOutcome.ConnectionLost())) Report("outbound write", ex);
             else ReportIfLost("outbound write", ex);
             CloseTransport();
+            return false;
         }
     }
 

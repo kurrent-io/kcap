@@ -147,6 +147,22 @@ public class IdeProtocolFixtureTests {
         RoundTripsAsync("agents.rename.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentControlResult);
 
     [Test]
+    public Task Agents_send_request() =>
+        RoundTripsAsync("agents.send.request.json", Kind.Request, "agents/send", Params, IdeJsonContext.Default.SendAgentParams);
+
+    [Test]
+    public Task Agents_send_result() =>
+        RoundTripsAsync("agents.send.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentControlResult);
+
+    [Test]
+    public Task Agents_cancel_turn_request() =>
+        RoundTripsAsync("agents.cancel_turn.request.json", Kind.Request, "agents/cancel_turn", Params, IdeJsonContext.Default.CancelTurnParams);
+
+    [Test]
+    public Task Agents_compact_request() =>
+        RoundTripsAsync("agents.compact.request.json", Kind.Request, "agents/compact", Params, IdeJsonContext.Default.CompactAgentParams);
+
+    [Test]
     public Task Control_refused_error() =>
         RoundTripsAsync("error.control_refused.json", Kind.Error, null, m => m["error"]!["data"]!, IdeJsonContext.Default.ControlRefusal,
             error: (IdeErrorCodes.ControlRefused, "control_refused", true));

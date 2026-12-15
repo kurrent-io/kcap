@@ -26,6 +26,10 @@ public interface ILocalControlOps {
     Task<ConsentAckDto>    ResolveConsentAsync(ConsentResolveDto resolve, CancellationToken ct);
     Task<PermissionAckDto> ResolvePermissionAsync(PermissionResolveDto resolve, CancellationToken ct);
     Task<SendTextResult>   SendTextAsync(string agentId, string text, CancellationToken ct);
+    /// <summary>Compacts an agent's context: acknowledged once the runtime has the request, refused while a prompt is
+    /// open or an earlier compaction runs. Only for a daemon advertising <see cref="InputWire.CompactCapability"/>.</summary>
+    Task<SendTextResult>   CompactAsync(string agentId, CancellationToken ct) =>
+        Task.FromResult(new SendTextResult(false, SendTextReasons.CompactionUnsupported, "this daemon does not compact", null));
     Task<SendTextResult>   SendTextWithAttachmentsAsync(string agentId, string text, IReadOnlyList<string> attachmentIds, CancellationToken ct);
     Task<DaemonSettingsAckDto> PutDaemonSettingsAsync(DaemonSettingsPutDto put, CancellationToken ct);
     /// Transport failure is returned as Ok=false with SessionRenameReasons.Transport, never thrown.
@@ -161,6 +165,8 @@ public sealed class LocalControlOps(DaemonStore store, string daemonName, TimePr
     public Task<SendTextResult> SendTextWithAttachmentsAsync(string agentId, string text, IReadOnlyList<string> attachmentIds, CancellationToken ct) =>
         ExchangeSendTextAsync(LocalFrame.InputJson(FrameType.SendTextWithAttachments,
             JsonSerializer.Serialize(new SendTextWithAttachmentsDto(agentId, text, [.. attachmentIds]), InputIpcJsonContext.Default.SendTextWithAttachmentsDto)), ct);
+
+    public Task<SendTextResult> CompactAsync(string agentId, CancellationToken ct) => ExchangeSendTextAsync(LocalFrame.CompactAgent(agentId), ct);
 
     async Task<SendTextResult> ExchangeSendTextAsync(LocalFrame request, CancellationToken ct) {
         LocalFrame reply;
