@@ -158,22 +158,17 @@ mcp memory:
       # needs an absolute path (e.g. /opt/homebrew/bin/kcap)
 
 mcp workitems:
-  Exposes fourteen tools for agents to attach the current session (and its
-  continuation chain) to an SDLC work item, to DECLARE that work item's
-  structure — its breakdown (parent -> parts) and dependencies (blocks /
-  blocked-by) — to record the loose ends a session leaves unfinished, to
-  read what the user should work on next, and to dismiss or restore
-  next-work suggestions. Breakdown and relations are declared, never
-  inferred, so an item whose structure nobody declares has an empty
-  topology. Requires `kcap login`.
+  Exposes twenty-one tools for agents to work through an SDLC work item and
+  its parts, to record the loose ends a session leaves unfinished and claim
+  one to work on, to read what the user should work on next, to dismiss or
+  restore next-work suggestions, and to read or request a work item's
+  evaluations. Requires `kcap login` and a server running work items
+  version 2; an older server needs an update.
 
-  On a server running work items version 2, the agent works in a loop: find
-  the work, get its context, do it, publish the result. These seven tools
-  replace declare_work_item, get_session_work_items, detach_work_item,
-  declare_work_incomplete and the breakdown, relation, topology and merge
-  tools; the next work, loose end and evaluation tools stay.
+  The agent works in a loop: find the work, get its context, do it, publish
+  the result.
 
-    Version 2 tools:
+    Work tools:
       create_work_item         Create a work item (title, goal) in the project
                                 the session was started in, else the one of
                                 this checkout's repository, or the one named
@@ -197,11 +192,6 @@ mcp workitems:
                                 on by mistake.
 
     Tools:
-      declare_work_item        Attach the current session to a work item by
-                                issue key, PR number, work item id, or a new
-                                title (exactly one of the four).
-      get_session_work_items   List the work items the current session is
-                                attached to.
       get_next_work            What the user should work on next, ranked, each
                                 row with a because-clause, evidence, and a
                                 target_key for dismiss_next_work (repo_hash
@@ -213,25 +203,6 @@ mcp workitems:
                                 none-class text and flags a subject already
                                 closed in the tracker. work_item_id or
                                 standalone says which item it belongs under.
-      declare_work_breakdown   Declare that a work item is broken into parts
-                                (parent_id + part_ids); idempotent, one parent
-                                per part, every item visible to the caller.
-      retract_work_breakdown   Detach the named parts from the parent.
-      declare_work_relation    Declare a dependency between two items (from_id,
-                                to_id, relation_kind 'blocks' or 'blocked_by');
-                                both ends visible to the caller, no
-                                self-relation.
-      retract_work_relation    Retract a previously declared dependency.
-      get_work_item_topology   Read a work item's parent, parts, and
-                                dependencies (scoped to what the caller sees).
-      merge_work_item          Merge a duplicate work item into the one that
-                                survives (work_item_id, into_work_item_id).
-      detach_work_item         Durably detach a session from a work item it
-                                was wrongly attached to.
-      declare_work_incomplete  Declare that the session's work on an item is
-                                not finished (work_item_id, optional
-                                reason), so a tracker close does not mark
-                                it done.
       dismiss_next_work        Record that the user turned down a presented
                                 next-work suggestion (target_key; repo_hash
                                 defaults to this checkout), so it stops being
@@ -245,6 +216,12 @@ mcp workitems:
                                 loose_end_id (status open or closed;
                                 repo_hash defaults to this checkout; pass
                                 next_cursor back as cursor).
+      claim_loose_end          Claim a loose end before working on it
+                                (loose_end_id); it stays open but leaves
+                                next-work suggestions while claimed. Keep the
+                                claim_id it returns.
+      release_loose_end        Give a claim back without finishing the work
+                                (claim_id); the loose end is offered again.
       close_loose_end          Mark a finished loose end done (loose_end_id,
                                 which also takes the declaration_id
                                 declare_loose_end returned); a later sighting

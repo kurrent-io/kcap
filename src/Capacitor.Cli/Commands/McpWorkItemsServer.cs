@@ -784,7 +784,13 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
 
                 result["links"] = ReadStringArray(links, "result.links");
             }
-            if (McpToolArguments.OptionalString(supplied, "unfinished") is { } unfinished) result["unfinished"] = AotJsonString(unfinished);
+            // Left out, unfinished reads as done: a present one that says nothing must not mark the item done.
+            if (supplied.ContainsKey("unfinished")) {
+                if (McpToolArguments.OptionalString(supplied, "unfinished") is not { } unfinished)
+                    throw new ArgumentException("'result.unfinished' must say what is left; leave it out when nothing is. Nothing was published.");
+
+                result["unfinished"] = AotJsonString(unfinished);
+            }
         }
 
         return new JsonObject { ["session_id"] = AotJsonString(McpSessionId.Resolve(args)), ["result"] = result };
