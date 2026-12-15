@@ -27,8 +27,7 @@ internal sealed class TranscriptRedactionStage {
     readonly Func<AcpEventEnvelope, RedactionBudget, AcpEventEnvelope?> _redact;
     readonly TaskCompletionSource            _draining = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly bool                            _lossless;
-    readonly int                             _capacity;
-    int                                      _dropped;
+    bool                                     _warnedDrop;
 
     /// <param name="lossless">The runtime blocks rather than drops when its channel is full, so this stage
     /// does the same toward the forwarder; otherwise the oldest undelivered envelope gives way.</param>
@@ -46,11 +45,12 @@ internal sealed class TranscriptRedactionStage {
         _journal  = journal;
         _logger   = logger;
         _time     = time;
-        _capacity = capacity;
         _redact   = redact ?? AcpEnvelopeRedaction.TryRedact;
-        _output   = Channel.CreateBounded<AcpEventEnvelope>(new BoundedChannelOptions(capacity) {
-            SingleReader = true, SingleWriter = true,
-            FullMode     = lossless ? BoundedChannelFullMode.Wait : BoundedChannelFullMode.DropOldest });
+        _output   = Channel.CreateBounded<AcpEventEnvelope>(
+            new BoundedChannelOptions(capacity) {
+                SingleReader = true, SingleWriter = true,
+                FullMode     = lossless ? BoundedChannelFullMode.Wait : BoundedChannelFullMode.DropOldest },
+            itemDropped: _ => WarnDropped(capacity));
         Completion = Task.Run(PumpAsync);
     }
 
@@ -73,11 +73,20 @@ internal sealed class TranscriptRedactionStage {
 
     async Task PumpAsync() {
         try {
-            await foreach (var raw in _source.ReadAllAsync().ConfigureAwait(false)) {
-                if (await RedactAsync(raw).ConfigureAwait(false) is not { } redacted) continue;
+            var available = new List<AcpEventEnvelope>();
 
-                _journal?.Record(redacted);
-                await DeliverAsync(redacted).ConfigureAwait(false);
+            while (await _source.WaitToReadAsync().ConfigureAwait(false)) {
+                available.Clear();
+                while (_source.TryRead(out var raw)) available.Add(raw);
+
+                // The forwarder would drop these unsent and the journal keeps no ephemeral, so none is worth redacting.
+                foreach (var raw in AcpTranscriptForwarder.DropSupersededEphemerals(available)) {
+                    if (raw.Ephemeral && AcpTranscriptForwarder.EstimateBytes(raw) > AcpTranscriptForwarder.DefaultMaxBatchBytes) continue;
+                    if (await RedactAsync(raw).ConfigureAwait(false) is not { } redacted) continue;
+
+                    _journal?.Record(redacted);
+                    await DeliverAsync(redacted).ConfigureAwait(false);
+                }
             }
         } catch (Exception ex) {
             _logger.LogWarning(ex, "Transcript redaction stopped; envelopes after this point are neither recorded nor forwarded");
@@ -91,7 +100,7 @@ internal sealed class TranscriptRedactionStage {
             AcpEventEnvelope? redacted;
 
             try {
-                redacted = _redact(raw, new RedactionBudget(_time, BudgetFor(attempt)));
+                redacted = _redact(raw, new RedactionBudget(_time, HeldLineRedaction.BudgetFor(attempt)));
             } catch (Exception ex) {
                 _logger.LogWarning(ex, "Transcript redaction failed on a {Kind} envelope; its text is withheld", raw.Kind);
                 return AcpEnvelopeRedaction.Withheld(raw);
@@ -115,34 +124,29 @@ internal sealed class TranscriptRedactionStage {
             // A drain cuts the wait short, and the next attempt is the last.
             try {
                 await _draining.Task.WaitAsync(delay, _time).ConfigureAwait(false);
-            } catch (TimeoutException) {
-                // The ordinary end of the wait.
-            }
+            } catch (TimeoutException) { }
         }
     }
 
     async ValueTask DeliverAsync(AcpEventEnvelope envelope) {
-        if (_lossless && !envelope.Ephemeral) {
-            // Draining: nothing may be reading any more, so a full channel drops rather than waits.
-            while (!_output.Writer.TryWrite(envelope)) {
-                var room = _output.Writer.WaitToWriteAsync().AsTask();
-                if (await Task.WhenAny(room, _draining.Task).ConfigureAwait(false) != room || !await room.ConfigureAwait(false)) return;
-            }
-
+        if (!_lossless || envelope.Ephemeral) {
+            _output.Writer.TryWrite(envelope);
             return;
         }
 
-        if (!_lossless && _output.Reader.Count >= _capacity && Interlocked.Increment(ref _dropped) == 1)
-            _logger.LogWarning("Transcript channel full (capacity={Capacity}): the oldest undelivered envelope gives way; the forwarder is likely stalled", _capacity);
-
-        _output.Writer.TryWrite(envelope);
+        // Draining: nothing may be reading any more, so a full channel drops rather than waits.
+        while (!_output.Writer.TryWrite(envelope)) {
+            var room = _output.Writer.WaitToWriteAsync().AsTask();
+            if (await Task.WhenAny(room, _draining.Task).ConfigureAwait(false) != room || !await room.ConfigureAwait(false)) return;
+        }
     }
 
-    // The recorder's ladder: a first budget that a loaded machine almost always meets, doubling to a minute.
-    internal static TimeSpan BudgetFor(int attempt) => Doubling(attempt, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60));
+    void WarnDropped(int capacity) {
+        if (_warnedDrop) return;
+        _warnedDrop = true;
+        _logger.LogWarning("Transcript channel full (capacity={Capacity}): the oldest undelivered envelope gives way; the forwarder is likely stalled", capacity);
+    }
 
-    internal static TimeSpan DelayAfter(int attempt) => Doubling(attempt, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30));
-
-    static TimeSpan Doubling(int attempt, TimeSpan first, TimeSpan cap) =>
-        TimeSpan.FromSeconds(Math.Min(first.TotalSeconds * Math.Pow(2, Math.Max(0, attempt - 1)), cap.TotalSeconds));
+    // Shorter than the recorder's: a live agent's channel fills behind a hold, where a file waits for free.
+    internal static TimeSpan DelayAfter(int attempt) => HeldLineRedaction.Doubling(attempt, TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(30));
 }

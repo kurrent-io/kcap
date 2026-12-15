@@ -227,8 +227,7 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
                     pendingInitial = false;
                     // Only reachable when pendingInitial started true, i.e. _initialEnvelope is non-null
                     // (fresh session); resume mode never sets pendingInitial and so never dereferences it.
-                    // The one envelope that reaches the server without passing the redaction stage.
-                    var initial = AcpEnvelopeRedaction.Redact(_initialEnvelope!.Value);
+                    var initial = _initialEnvelope!.Value;
                     _unacked[initial.Seq] = initial;
                     _highestSent = initial.Seq;
                     batch = [initial];

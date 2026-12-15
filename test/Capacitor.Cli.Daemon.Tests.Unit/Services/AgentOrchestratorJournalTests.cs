@@ -67,7 +67,7 @@ public class AgentOrchestratorJournalTests {
         await Assert.That(JournalFiles.ReadText(journal.Path)).Contains("\"bye\"");
     }
 
-    /// <summary>The runtime no longer journals anything itself: what lands here came through the redaction stage.</summary>
+    /// <summary>A runtime writes only to its own channel, so what lands here came through the redaction stage.</summary>
     [Test]
     public async Task A_runtime_envelope_reaches_the_journal_redacted() {
         const string token = "ghp_0123456789abcdefghij";

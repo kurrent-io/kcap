@@ -10,7 +10,6 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
 public class TranscriptRedactionStageTests {
     const string Token = "ghp_0123456789abcdefghij";
-    static readonly TimeSpan Guard = TimeSpan.FromSeconds(10);
 
     static AcpEventEnvelope Text(string text, bool ephemeral = false) =>
         new(Kind: AcpEventKind.AssistantText, Text: text, Ephemeral: ephemeral, ItemId: ephemeral ? "i1" : null);
@@ -22,10 +21,12 @@ public class TranscriptRedactionStageTests {
         return channel.Reader;
     }
 
-    static async Task<List<string?>> ReadAll(ChannelReader<AcpEventEnvelope> reader) {
+    static Task<List<string?>> ReadAll(ChannelReader<AcpEventEnvelope> reader) =>
+        Collect(reader).WithinDeadlineAsync("the stage's output to complete");
+
+    static async Task<List<string?>> Collect(ChannelReader<AcpEventEnvelope> reader) {
         var texts = new List<string?>();
-        using var cts = new CancellationTokenSource(Guard);
-        await foreach (var e in reader.ReadAllAsync(cts.Token)) texts.Add(e.Text);
+        await foreach (var e in reader.ReadAllAsync()) texts.Add(e.Text);
         return texts;
     }
 
@@ -48,7 +49,7 @@ public class TranscriptRedactionStageTests {
             Source(Text("first"), Text($"push with {Token}"), Text("last")), lossless: false, journal, NullLogger.Instance, TimeProvider.System);
 
         var forwarded = await ReadAll(stage.Envelopes);
-        await stage.Completion.WaitAsync(Guard);
+        await stage.Completion.WithinDeadlineAsync("the stage to finish");
         var journaled = await Journaled(journal);
 
         await Assert.That(forwarded).IsEquivalentTo(journaled, CollectionOrdering.Matching);
@@ -72,15 +73,14 @@ public class TranscriptRedactionStageTests {
                 return null;
             });
 
-        await firstTry.Task.WaitAsync(Guard);
+        await firstTry.Task.WithinDeadlineAsync("the first redaction attempt");
         await Task.Delay(50);
         await Assert.That(stage.Envelopes.TryPeek(out _)).IsFalse().Because("nothing may overtake a held envelope");
 
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        while (Volatile.Read(ref attempts) < 2 && sw.Elapsed < Guard) {
+        await BoundedWait.UntilAsync(() => {
             time.Advance(TimeSpan.FromSeconds(1));
-            await Task.Delay(10);
-        }
+            return Volatile.Read(ref attempts) >= 2;
+        }, "the retry of the held envelope");
 
         await Assert.That(await ReadAll(stage.Envelopes)).IsEquivalentTo(new string?[] { "slow", "next" }, CollectionOrdering.Matching);
     }
@@ -95,8 +95,8 @@ public class TranscriptRedactionStageTests {
                 return null;
             });
 
-        await firstTry.Task.WaitAsync(Guard);
-        await Assert.That(await stage.DrainAsync(Guard)).IsTrue();
+        await firstTry.Task.WithinDeadlineAsync("the first redaction attempt");
+        await Assert.That(await stage.DrainAsync(BoundedWait.Deadline)).IsTrue();
 
         await Assert.That(await ReadAll(stage.Envelopes)).IsEquivalentTo(new string?[] { SecretRedactor.RedactedMarker }, CollectionOrdering.Matching);
     }
@@ -111,32 +111,50 @@ public class TranscriptRedactionStageTests {
     }
 
     [Test]
+    public async Task An_ephemeral_the_forwarder_would_discard_is_never_redacted() {
+        var redacted = new List<string?>();
+        var stage = new TranscriptRedactionStage(
+            Source(Text("old", ephemeral: true), Text("newer", ephemeral: true)), lossless: false, journal: null, NullLogger.Instance, TimeProvider.System,
+            redact: (e, _) => {
+                lock (redacted) redacted.Add(e.Text);
+                return e;
+            });
+
+        await Assert.That(await ReadAll(stage.Envelopes)).IsEquivalentTo(new string?[] { "newer" }, CollectionOrdering.Matching);
+        await Assert.That(redacted).IsEquivalentTo(new string?[] { "newer" }, CollectionOrdering.Matching);
+    }
+
+    [Test]
     public async Task An_envelope_evicted_from_a_full_forwarder_channel_is_still_journaled() {
         using var tmp = new TempDir();
         var journal = OpenJournal(tmp);
         var stage = new TranscriptRedactionStage(
             Source(Text("a"), Text("b"), Text("c")), lossless: false, journal, NullLogger.Instance, TimeProvider.System, capacity: 1);
 
-        await stage.Completion.WaitAsync(Guard);
+        await stage.Completion.WithinDeadlineAsync("the stage to finish");
 
         await Assert.That(await ReadAll(stage.Envelopes)).IsEquivalentTo(new string?[] { "c" }, CollectionOrdering.Matching);
         await Assert.That(await Journaled(journal)).IsEquivalentTo(new string?[] { "a", "b", "c" }, CollectionOrdering.Matching);
     }
 
+    /// <summary>The stage reads everything the source holds at once, so the source is written only after the stage
+    /// has taken <c>a</c>: <c>b</c> then waits for room behind it, and <c>c</c> stays in the source.</summary>
     [Test]
     public async Task A_lossless_stage_stops_reading_its_source_while_the_forwarder_is_full_and_still_drains() {
         var source = Channel.CreateUnbounded<AcpEventEnvelope>();
-        foreach (var t in new[] { "a", "b", "c" }) source.Writer.TryWrite(Text(t));
-        var stage = new TranscriptRedactionStage(source.Reader, lossless: true, journal: null, NullLogger.Instance, TimeProvider.System, capacity: 1);
+        var stage  = new TranscriptRedactionStage(source.Reader, lossless: true, journal: null, NullLogger.Instance, TimeProvider.System, capacity: 1);
 
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        while (source.Reader.Count > 1 && sw.Elapsed < Guard) await Task.Delay(10);
+        source.Writer.TryWrite(Text("a"));
+        await BoundedWait.UntilAsync(() => stage.Envelopes.Count == 1, "a to reach the forwarder's channel");
+        source.Writer.TryWrite(Text("b"));
+        await BoundedWait.UntilAsync(() => source.Reader.Count == 0, "the stage to take b");
+        source.Writer.TryWrite(Text("c"));
         await Task.Delay(50);
 
         await Assert.That(source.Reader.Count).IsEqualTo(1).Because("the stage holds b while a fills the forwarder's channel");
-        await Assert.That((await stage.Envelopes.ReadAsync().AsTask().WaitAsync(Guard)).Text).IsEqualTo("a");
+        await Assert.That((await stage.Envelopes.ReadAsync().WithinDeadlineAsync("a")).Text).IsEqualTo("a");
 
         source.Writer.Complete();
-        await Assert.That(await stage.DrainAsync(Guard)).IsTrue();
+        await Assert.That(await stage.DrainAsync(BoundedWait.Deadline)).IsTrue();
     }
 }

@@ -75,29 +75,25 @@ internal sealed class CodexForwardBuffer : IDisposable {
         if (!_channel.Writer.TryWrite(env)) WriteCanonicalBlocking(env);
     }
 
-    /// <summary>True only when <paramref name="env"/> actually entered the channel.</summary>
-    bool WriteCanonicalBlocking(AcpEventEnvelope env) {
+    void WriteCanonicalBlocking(AcpEventEnvelope env) {
         using var cap   = new CancellationTokenSource(_stallTimeout, _time);
         using var stall = CancellationTokenSource.CreateLinkedTokenSource(_shutdown, cap.Token);
         try {
             // Blocks the read-loop thread until space frees — the app-server blocks on stdout (lossless).
             _channel.Writer.WriteAsync(env, stall.Token).AsTask().GetAwaiter().GetResult();
-            return true;
         } catch (ChannelClosedException) {
             // The ordinary teardown race: Complete() ran while this write was blocked (or arrived
             // after). Debug, not Warning — every clean stop can hit this.
             _logger?.LogDebug(
                 "Codex: dropped a transcript envelope (Kind={Kind}) — forward buffer already completed.",
                 env.Kind);
-            return false;
         } catch (OperationCanceledException) {
             // Shutdown fired mid-wait: we are tearing down, so drop this envelope silently (the session
             // is ending anyway) rather than propagating out of the read-loop notification handler.
-            if (_shutdown.IsCancellationRequested) return false;
+            if (_shutdown.IsCancellationRequested) return;
             // Otherwise the buffer stayed full past the stall timeout → deterministic terminal fault. The
             // undrained canonical tail is lost by design and reported loudly by onStall (never silently).
             if (Interlocked.Exchange(ref _stalled, 1) == 0) _onStall(_stallTimeout);
-            return false;
         }
     }
 

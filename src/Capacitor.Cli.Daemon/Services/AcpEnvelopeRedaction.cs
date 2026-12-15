@@ -13,55 +13,51 @@ namespace Capacitor.Cli.Daemon.Services;
 internal static class AcpEnvelopeRedaction {
     /// <summary>Null when a field ran out of time under <paramref name="budget"/>: a longer budget may finish it.</summary>
     internal static AcpEventEnvelope? TryRedact(AcpEventEnvelope envelope, RedactionBudget budget) {
-        if (!Plain(envelope.Text, budget, out var text)
-         || !Plain(envelope.ToolResult, budget, out var toolResult)
-         || !Plain(envelope.RepoRemoteUrl, budget, out var remote)
-         || !Json(envelope.ToolInputJson, budget, out var toolInput))
+        if (!Field(envelope.Text, budget, plain: true, out var text)
+         || !Field(envelope.ToolResult, budget, plain: true, out var toolResult)
+         || !Field(envelope.ToolInputJson, budget, plain: false, out var toolInput))
             return null;
 
-        return envelope with { Text = text, ToolResult = toolResult, RepoRemoteUrl = remote, ToolInputJson = toolInput };
+        return envelope with { Text = text, ToolResult = toolResult, ToolInputJson = toolInput };
     }
-
-    /// <summary>For an envelope nothing can hold back: a field that runs out of time is withheld.</summary>
-    internal static AcpEventEnvelope Redact(AcpEventEnvelope envelope) => TryRedact(envelope, RedactionBudget.Unlimited) ?? Withheld(envelope);
 
     /// <summary>The envelope with every free-text field replaced by the placeholder.</summary>
     internal static AcpEventEnvelope Withheld(AcpEventEnvelope envelope) =>
         envelope with {
-            Text          = envelope.Text is null ? null : SecretRedactor.RedactedMarker,
-            ToolResult    = envelope.ToolResult is null ? null : SecretRedactor.RedactedMarker,
-            RepoRemoteUrl = envelope.RepoRemoteUrl is null ? null : SecretRedactor.RedactedMarker,
-            ToolInputJson = envelope.ToolInputJson is null ? null : WithheldJson,
+            Text          = Marked(envelope.Text, SecretRedactor.RedactedMarker),
+            ToolResult    = Marked(envelope.ToolResult, SecretRedactor.RedactedMarker),
+            ToolInputJson = Marked(envelope.ToolInputJson, WithheldJson),
         };
 
     const string WithheldJson = "{\"redacted\":\"" + SecretRedactor.RedactedMarker + "\"}";
 
-    // A plain string is redacted as the value of a JSON string, so the patterns see the decoded text.
-    static bool Plain(string? value, RedactionBudget budget, out string? redacted) {
-        redacted = null;
+    static string? Marked(string? value, string marker) => value is null ? null : marker;
+
+    // A plain string is redacted as the value of a JSON string, so the patterns see the decoded text; a JSON
+    // object carried as a string has its values redacted, and a refused one becomes the redactor's placeholder.
+    static bool Field(string? value, RedactionBudget budget, bool plain, out string? redacted) {
+        redacted = value;
         if (value is null) return true;
 
-        var outcome = SecretRedactor.RedactLineWithOutcome($"\"{JsonEncodedText.Encode(value)}\"", budget);
+        var line    = plain ? $"\"{JsonEncodedText.Encode(value)}\"" : value;
+        var outcome = SecretRedactor.RedactLineWithOutcome(line, budget);
+
         if (outcome.Loss is { } loss) {
             if (loss.IsTransient()) return false;
-            redacted = SecretRedactor.RedactedMarker;
+            redacted = plain ? SecretRedactor.RedactedMarker : outcome.Line;
             return true;
         }
 
-        using var decoded = JsonDocument.Parse(outcome.Line);
-        redacted = decoded.RootElement.GetString();
-        return true;
-    }
+        // The redactor hands back its input when nothing matched.
+        if (ReferenceEquals(outcome.Line, line)) return true;
 
-    // A JSON object carried as a string: its values are redacted, and a refused line becomes the redactor's placeholder.
-    static bool Json(string? value, RedactionBudget budget, out string? redacted) {
-        redacted = null;
-        if (value is null) return true;
+        if (plain) {
+            using var decoded = JsonDocument.Parse(outcome.Line);
+            redacted = decoded.RootElement.GetString();
+        } else {
+            redacted = outcome.Line;
+        }
 
-        var outcome = SecretRedactor.RedactLineWithOutcome(value, budget);
-        if (outcome.Loss is { } loss && loss.IsTransient()) return false;
-
-        redacted = outcome.Line;
         return true;
     }
 }
