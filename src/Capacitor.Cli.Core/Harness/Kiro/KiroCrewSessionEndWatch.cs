@@ -31,7 +31,7 @@ public sealed class KiroCrewSessionEndWatch(KiroCrewPaths crew, string sessionsD
     /// in place.</summary>
     const int AbsentChatChecks = 3;
 
-    readonly Guid? _session = Guid.TryParse(sessionId, out var id) ? id : null;
+    readonly Guid? _session = KiroSessionId.Parse(sessionId);
 
     string? _subagentDir;
     int     _subagentSearches;

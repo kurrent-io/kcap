@@ -5,12 +5,21 @@ namespace Capacitor.Models.Transcripts.Harness.Kiro;
 public static class KiroCrewPromptEnvelope {
     const string RequestMarker = "[CURRENT USER REQUEST -- respond to this]\n";
 
-    /// A first prompt opens with the agent system prompt, a later one with the runtime block.
-    static readonly string[] EnvelopeOpeners = ["[AGENT SYSTEM PROMPT]", "[RUNTIME]"];
+    /// On Kiro CLI a first prompt opens with the agent system prompt and a later one with the runtime block; on
+    /// KAS every prompt opens with the session context block.
+    static readonly string[] EnvelopeOpeners = ["[AGENT SYSTEM PROMPT]", "[RUNTIME]", "[SESSION CONTEXT"];
 
     /// Every envelope names the Crew interface on its runtime line; the opener alone is too common a shape
     /// to discard a prompt's text on.
     const string CrewRuntimeLine = "[RUNTIME] KiroCrew ";
+
+    /// Whether a title is only an envelope's opening line, which Kiro takes for a Crew session's title.
+    public static bool IsEnvelopeTitle(string title) {
+        var trimmed = title.TrimStart();
+        foreach (var opener in EnvelopeOpeners) if (trimmed.StartsWith(opener, StringComparison.Ordinal)) return true;
+
+        return false;
+    }
 
     /// Where Kiro cuts a prompt it records. A longer envelope loses its request.
     public const int RecordedLimit = 32_767;

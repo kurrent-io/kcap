@@ -4,6 +4,7 @@ using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Harness.Copilot;
 using Capacitor.Cli.Core.Harness.Cursor;
+using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.Harness.Titles;
 using Capacitor.Cli.Recording.Harness.Copilot;
 using Capacitor.Cli.Recording.Harness.Kiro;
@@ -20,7 +21,7 @@ public static class HarnessTitleStores {
         return vendor switch {
             "codex"       => new CodexSessionIndexTitle(CodexHome(transcriptPath, harnesses, accounts, home), sessionId),
             "copilot"     => Copilot(transcriptPath),
-            "kiro"        => new KiroSessionTitle(Path.ChangeExtension(transcriptPath, ".json")),
+            "kiro"        => new KiroSessionTitle(KiroKasSessions.MetadataFor(transcriptPath)),
             "cursor"      => Cursor(harnesses.Of<CursorHarness>().Paths, transcriptPath, host.OpenSqliteTitleStore(vendor, transcriptPath)),
             "antigravity" => host.OpenSqliteTitleStore(vendor, transcriptPath),
             _             => null,
