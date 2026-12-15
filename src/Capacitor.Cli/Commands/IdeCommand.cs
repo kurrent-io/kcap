@@ -85,7 +85,7 @@ public sealed class IdeCommand(
         using var showing = host.WatchedAgents.Subscribe(agents => shown.OnNext(agents.Count > 0));
         var heldApi = new HeldMessagesApi(http, profiles);
         var messages = new AgentMessages(
-            lane.PendingInputChanged, lane.HeldMessagesChanged, lane.Status, directory.SessionAgents, host.WatchedAccess, heldApi);
+            lane.PendingInputChanged, lane.HeldMessagesChanged, lane.Status, directory.SessionAgents, host.WatchedAccess, access.EstablishedSessions, heldApi);
         host.Messages = messages.Changes;
         var context = new ContextHost(workContext, plans, lane.Status, profiles.Resolution.ServerUrl, time, host.Outbox, () => host.IsInitialized);
         var launches = new LaunchHost(

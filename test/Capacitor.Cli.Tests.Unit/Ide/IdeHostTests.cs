@@ -71,7 +71,7 @@ public partial class IdeHostTests {
                 root => { OnResolveRoot?.Invoke(); return root; }, MachineHere, ServerUrl, () => Reconnect(), Time, CliVersion);
             _loop = new IdeRpcLoop(Input, Output);
             Messages = new AgentMessages(
-                Lane.PendingInputSubject, Lane.HeldMessagesSubject, Lane.Status, Directory.SessionAgents, Ide.WatchedAccess, Held);
+                Lane.PendingInputSubject, Lane.HeldMessagesSubject, Lane.Status, Directory.SessionAgents, Ide.WatchedAccess, Established, Held);
             Ide.Messages = Messages.Changes;
             Ide.Attach(_loop);
             Launches = new LaunchHost(
@@ -88,6 +88,8 @@ public partial class IdeHostTests {
         public FakeDaemonClientService Daemon { get; } = new();
         public FakeServerLane Lane { get; } = new();
         public FakeHeldMessagesApi Held { get; } = new();
+        /// <summary>The sessions whose join stands, every test session by default.</summary>
+        public BehaviorSubject<IReadOnlySet<string>> Established { get; } = new(new HashSet<string> { "a1", "a2", "r1" });
         public AgentMessages Messages { get; }
         public FakeServerSessionsService Sessions { get; } = new();
         public FakeAgentDirectory Directory { get; } = new();

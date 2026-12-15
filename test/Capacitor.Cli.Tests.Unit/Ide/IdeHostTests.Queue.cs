@@ -54,6 +54,24 @@ public partial class IdeHostTests {
         await Assert.That((await UpsertsAsync(host, "agents-1")).Last().AsObject().ContainsKey("queue")).IsFalse();
     }
 
+    /// <summary>A session whose join no longer stands keeps no queue, though its agent is still shown.</summary>
+    [Test]
+    public async Task The_queue_goes_when_the_sessions_join_no_longer_stands() {
+        using var host = new Host();
+        host.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected));
+        host.Directory.Rows.AddOrUpdate(Row("a1", App));
+        await host.InitializeAsync();
+        await WatchAsync(host, "a1");
+        host.Lane.PendingInputSubject.OnNext(new("a1", [new QueuedInputItem { DispatchId = QueuedId, Text = "hi", DispatchedAt = QueuedAt }]));
+        var before = (await UpsertsAsync(host, "agents-1")).Last().AsObject();
+
+        host.Established.OnNext(new HashSet<string>());
+        var after = (await UpsertsAsync(host, "agents-1")).Last().AsObject();
+
+        await Assert.That(before.ContainsKey("queue")).IsTrue();
+        await Assert.That(after.ContainsKey("queue")).IsFalse();
+    }
+
     /// <summary>What was read under one connection is not shown once it ends.</summary>
     [Test]
     public async Task A_sign_out_drops_the_queue_and_held_messages() {
@@ -112,7 +130,8 @@ public partial class IdeHostTests {
         await Assert.That((await UpsertsAsync(host, "agents-1")).Last()["held"]![0]!["id"]!.GetValue<Guid>()).IsEqualTo(HeldId);
     }
 
-    /// <summary>The server lists an owner more than a sender, so a list read under one access is not shown under another.</summary>
+    /// <summary>The server lists an owner more than a sender, so a list read under one access is not shown, even once, on an
+    /// entry with another.</summary>
     [Test]
     public async Task Held_messages_are_read_again_when_the_viewers_access_to_the_agent_changes() {
         using var host = new Host();
@@ -123,10 +142,16 @@ public partial class IdeHostTests {
         await WatchAsync(host, "r1");
         await BoundedWait.UntilAsync(() => host.Held.Reads.Count == 1, "the first read");
 
-        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string> { "me" });
-        await UpsertsAsync(host, "agents-1");
+        var before = (await UpsertsAsync(host, "agents-1")).Last()["held"];
+        host.Held.ListHandler = _ => new TaskCompletionSource<HeldMessagesRead>().Task;
 
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string> { "me" });
+        var after = (await UpsertsAsync(host, "agents-1")).Last();
         await BoundedWait.UntilAsync(() => host.Held.Reads.Count == 2, "the read under the new access");
+
+        await Assert.That(before).IsNotNull();
+        await Assert.That(after["owner_is_viewer"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(after.AsObject().ContainsKey("held")).IsFalse();
     }
 
     /// <summary>A read still in flight when its agent stops being shown is not kept, so a later subscriber is not handed

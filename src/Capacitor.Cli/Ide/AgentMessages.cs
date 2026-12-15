@@ -11,18 +11,22 @@ namespace Capacitor.Cli.Ide;
 /// <param name="Held">The messages held for each agent's owner, by its normalized id.</param>
 internal sealed record AgentMessagesSnapshot(
     IReadOnlyDictionary<string, IReadOnlyList<QueuedInputItem>> Queue,
-    IReadOnlyDictionary<string, IReadOnlyList<ListedHeldMessageDto>> Held) {
+    IReadOnlyDictionary<string, HeldList> Held) {
     public static readonly AgentMessagesSnapshot Empty = new(
         FrozenDictionary<string, IReadOnlyList<QueuedInputItem>>.Empty,
-        FrozenDictionary<string, IReadOnlyList<ListedHeldMessageDto>>.Empty);
+        FrozenDictionary<string, HeldList>.Empty);
 }
+
+/// <summary>An agent's held messages and the viewer's access they were read under. The server lists an owner more than a
+/// sender, so the list is shown only on an entry whose access is still the same.</summary>
+internal sealed record HeldList(AgentAccess ReadUnder, IReadOnlyList<ListedHeldMessageDto> Messages);
 
 /// <summary>What waits to reach each shown agent: the server's queue, which it pushes for a session joined, and the
 /// messages held for an owner's approval. Held messages are read for every shown agent, since the server lists them only
 /// to the owner and each message's sender and answers anyone else with none; again for any agent the server says
-/// changed; and again, unshown until then, when the viewer's access to an agent changes. What was read for an agent no
-/// longer shown is dropped with it, and everything read under one connection is dropped when it ends or another
-/// account signs in.</summary>
+/// changed; and again, unshown until then, when the viewer's access to an agent changes. The queue is published only for
+/// sessions whose join stands. What was read for an agent no longer shown is dropped with it, and everything read under
+/// one connection is dropped when it ends or another account signs in.</summary>
 internal sealed class AgentMessages : IDisposable {
     readonly Lock _lock = new();
     readonly IHeldMessagesApi _api;
@@ -31,8 +35,9 @@ internal sealed class AgentMessages : IDisposable {
     readonly CancellationTokenSource _lifetime = new();
     readonly LaneAccount _account = new();
     readonly Dictionary<string, IReadOnlyList<QueuedInputItem>> _bySession = new(StringComparer.Ordinal);
-    readonly Dictionary<string, IReadOnlyList<ListedHeldMessageDto>> _held = new(StringComparer.Ordinal);
-    readonly Dictionary<string, long> _reads = new(StringComparer.Ordinal);
+    readonly Dictionary<string, HeldList> _held = new(StringComparer.Ordinal);
+    readonly Dictionary<string, (long Read, AgentAccess Access)> _reads = new(StringComparer.Ordinal);
+    IReadOnlySet<string> _established = FrozenSet<string>.Empty;
     IReadOnlyDictionary<string, string> _sessionAgents = FrozenDictionary<string, string>.Empty;
     IReadOnlyDictionary<string, AgentAccess> _watched = FrozenDictionary<string, AgentAccess>.Empty;
     bool _connected;
@@ -42,8 +47,9 @@ internal sealed class AgentMessages : IDisposable {
     public AgentMessages(
             IObservable<PendingInputUpdate> queues, IObservable<string> heldChanged, IObservable<ServerLaneStatus> lane,
             IObservable<IReadOnlyDictionary<string, string>> sessionAgents, IObservable<IReadOnlyDictionary<string, AgentAccess>> watched,
-            IHeldMessagesApi api) {
+            IObservable<IReadOnlySet<string>> established, IHeldMessagesApi api) {
         _api = api;
+        _feeds.Add(established.Subscribe(OnEstablished));
         _feeds.Add(lane.Subscribe(OnLane));
         _feeds.Add(sessionAgents.Subscribe(OnSessionAgents));
         _feeds.Add(queues.Subscribe(OnQueue));
@@ -59,13 +65,21 @@ internal sealed class AgentMessages : IDisposable {
     public void Refresh(string agentId) {
         long read;
         lock (_lock) {
-            if (_disposed || !_connected || !_watched.ContainsKey(agentId)) return;
+            if (Register(agentId) is not { } registered) return;
 
-            read = ++_read;
-            _reads[agentId] = read;
+            read = registered;
         }
 
         _ = ReadAsync(agentId, read);
+    }
+
+    /// <summary>Makes a new read the only one whose answer is kept, under the access the agent is shown with now.</summary>
+    long? Register(string agentId) {
+        if (_disposed || !_connected || !_watched.TryGetValue(agentId, out var access)) return null;
+
+        var read = ++_read;
+        _reads[agentId] = (read, access);
+        return read;
     }
 
     async Task ReadAsync(string agentId, long read) {
@@ -80,11 +94,11 @@ internal sealed class AgentMessages : IDisposable {
         }
 
         lock (_lock) {
-            if (_disposed || !_reads.TryGetValue(agentId, out var latest) || latest != read || result.Messages is not { } messages) return;
+            if (_disposed || !_reads.TryGetValue(agentId, out var latest) || latest.Read != read || result.Messages is not { } messages) return;
 
             _reads.Remove(agentId);
             if (messages.Count == 0) _held.Remove(agentId);
-            else _held[agentId] = messages;
+            else _held[agentId] = new(latest.Access, messages);
             Publish();
         }
     }
@@ -92,16 +106,27 @@ internal sealed class AgentMessages : IDisposable {
     /// <summary>Shows the state the server confirmed for a decision, if it confirmed one, until the list read again lands,
     /// so a later subscriber is not offered a decision already made.</summary>
     public void Decided(string agentId, Guid dispatchId, string? state) {
+        long read;
         lock (_lock) {
             if (_disposed) return;
 
-            if (state is not null && _held.TryGetValue(agentId, out var messages)) {
-                _held[agentId] = [.. messages.Select(message => message.DispatchId == dispatchId ? message with { State = state } : message)];
+            if (state is not null && _held.TryGetValue(agentId, out var held)) {
+                _held[agentId] = held with {
+                    Messages = [.. held.Messages.Select(message => message.DispatchId == dispatchId ? message with { State = state } : message)],
+                };
                 Publish();
             }
+
+            // Registered under the same lock, so a read begun before the decision cannot put back what it replaced.
+            if (Register(agentId) is not { } registered) {
+                _reads.Remove(agentId);
+                return;
+            }
+
+            read = registered;
         }
 
-        Refresh(agentId);
+        _ = ReadAsync(agentId, read);
     }
 
     void OnLane(ServerLaneStatus status) {
@@ -135,9 +160,21 @@ internal sealed class AgentMessages : IDisposable {
         }
     }
 
+    void OnEstablished(IReadOnlySet<string> established) {
+        lock (_lock) {
+            if (_disposed) return;
+
+            _established = established;
+            foreach (var session in _bySession.Keys.Where(session => !established.Contains(session)).ToList()) _bySession.Remove(session);
+            Publish();
+        }
+    }
+
     void OnQueue(PendingInputUpdate update) {
         lock (_lock) {
             if (_disposed || !_connected) return;
+            // A push can land after its agent stopped being shown, while the join is still being let go.
+            if (AgentOf(update.SessionId) is { } agent && !_watched.ContainsKey(agent)) return;
 
             if (update.Items.Count == 0) _bySession.Remove(update.SessionId);
             else _bySession[update.SessionId] = update.Items;
@@ -173,7 +210,7 @@ internal sealed class AgentMessages : IDisposable {
     void Publish() {
         var queue = new Dictionary<string, IReadOnlyList<QueuedInputItem>>(StringComparer.Ordinal);
         foreach (var (session, items) in _bySession)
-            if (AgentOf(session) is { } id && _watched.ContainsKey(id))
+            if (_established.Contains(session) && AgentOf(session) is { } id && _watched.ContainsKey(id))
                 queue[id] = items;
 
         _changes.OnNext(new(queue.ToFrozenDictionary(StringComparer.Ordinal), _held.ToFrozenDictionary(StringComparer.Ordinal)));
