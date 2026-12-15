@@ -33,15 +33,19 @@ static class StartAgentTool {
     internal const string UnreadableAnswer =
         "Error: the server's start response (POST /api/agents/start) could not be read. Dispatch cannot be confirmed: inspect the agents page and loose-end ledger before starting again.";
 
+    internal const string RemoteNotSupported =
+        "The server answered no_daemon_on_this_machine to a start on another machine: either it does not know remote_daemon and needs an update, or the daemon re-registered from another machine while the start was chosen. Nothing was started.";
+
     internal const string RequestedNotice =
         "Requested, not confirmed: this call returned when the launch command was sent, before the agent registered. The agent runs on its own from here. Do not wait for it and do not poll; give the user the url.";
 
     internal static McpTool Describe() => new(
         Name,
-        "Start a SEPARATE hosted agent in a git repository on this machine, give it a task, and return at once. " +
+        "Start a SEPARATE hosted agent in a git repository, on this machine unless the user asked for another, give it a task, and return at once. " +
         "This is the tool for handing work to another agent that runs on its own: not your harness's built-in subagent or background-agent tool, which runs inside this session and is recorded as part of it, not a flow (start_flow, start_review_flow), and not the `kcap agent` CLI. " +
         "EXPLICIT INTENT: call only after the user asked for separate agents and approved the list of starts. Each call starts one agent, which runs a paid model in its own session and its own worktree. " +
-        "Call list_start_agent_options first: it says whether a daemon runs on this machine and which harnesses it can start. When none runs here, do not call this. When the user did not name a harness, ask which one before calling. " +
+        "Call list_start_agent_options first: it says whether a daemon runs on this machine and which harnesses it can start. When none runs here, do not call this unless the user asked for another machine. When the user did not name a harness, ask which one before calling. " +
+        "ANOTHER MACHINE: the agent starts on a daemon on this machine. Pass remote_daemon only when the user explicitly asked to start it on another machine or a named daemon; never choose one yourself, not even when no daemon runs here. " +
         "This call does not block and nothing polls: `requested` means the launch command was sent, not that the agent registered. `pending` means loose-end ownership was reserved but dispatch is unknown or not_sent; do not launch again. Return the claim id and agent page for inspection. The user supervises the agent from the dashboard. Do not wait for it, and do not call this again to check on it. " +
         "The prompt is all the agent gets. It shares none of this conversation, so write a task that stands alone and name this session's id as its source. " +
         "title is required: it names the new session from its first moment, and titles the harness or kcap generate later do not replace it. " +
@@ -50,13 +54,14 @@ static class StartAgentTool {
         new(
             "object",
             new() {
-                ["cwd"]        = new("string", "Absolute path of a directory on this machine, inside the git repository the agent should work in. The agent gets its own worktree of that repository; a path inside a linked worktree resolves to the repository the worktree belongs to."),
+                ["cwd"]        = new("string", "Absolute path of a directory on this machine, inside the git repository the agent should work in. The agent gets its own worktree of that repository; a path inside a linked worktree resolves to the repository the worktree belongs to. With remote_daemon: one of that daemon's repositories, exactly as list_start_agent_options lists it."),
                 ["prompt"]     = new("string", "The task, self-contained. At most 16384 bytes of UTF-8."),
                 ["title"]      = new("string", $"Required. The new session's title: a short phrase naming this agent's task, specific enough to tell it apart from the other sessions in the repository, e.g. 'Cap gh output while the PR reader reads it'. At most {MaxTitleLength} characters."),
                 ["work_item"]  = new("string", "Required. One of: a `wi:` or `le:` target key exactly as get_next_work printed it; a work item id; `requester` (this session's primary work item); `none`."),
                 ["vendor"]     = new("string", "The harness to start, as a lowercase token listed by list_start_agent_options (e.g. 'claude', 'codex'). Pass the one the user chose; ask them when they did not name one. Defaults to the harness running this session, and is required when that harness cannot be identified."),
                 ["model"]      = new("string", "Optional. The vendor's own model id or alias: letters, digits and . _ : - / only, at most 64 characters. Omit to let the daemon use the vendor's default."),
                 ["daemon"]     = new("string", "Optional. A daemon's name. Needed only after the server answers ambiguous_daemon because several of your daemons run on this machine."),
+                ["remote_daemon"] = new("string", "Optional. A daemon on another machine, by name as list_start_agent_options lists it. Only when the user explicitly asked to start the agent there; never chosen on your own. daemon is then ignored."),
                 ["session_id"] = new("string", "Optional. The calling session. Defaults to the session this server runs in; a value given here wins.")
             },
             ["cwd", "prompt", "title", "work_item"]
@@ -73,6 +78,7 @@ static class StartAgentTool {
         var workItem  = McpToolArguments.RequireString(arguments, "work_item").Trim();
         var vendor    = (McpToolArguments.OptionalString(arguments, "vendor") ?? driverVendor)?.ToLowerInvariant()
                      ?? throw new ArgumentException(NoVendorMessage);
+        var remote    = McpToolArguments.OptionalString(arguments, "remote_daemon");
 
         var promptBytes = Encoding.UTF8.GetByteCount(prompt);
 
@@ -80,10 +86,19 @@ static class StartAgentTool {
             throw new ArgumentException(
                 $"'prompt' is {promptBytes} bytes of UTF-8; the limit is {MaxPromptBytes}. Shorten it, or have the agent read the detail from a file.");
 
+        // Another machine's path cannot be checked here; the server holds it to the daemon's
+        // advertised repositories. No machine id goes with it, so a server that ignores
+        // remote_daemon refuses the start instead of running it here.
+        if (remote is not null)
+            return new(
+                sessionId, cwd, cwd, prompt, title, workItem, vendor, null, callerAgentId,
+                McpToolArguments.OptionalString(arguments, "model"),
+                RemoteDaemon: remote);
+
         return new(
             sessionId, cwd, RepoPathOf(cwd), prompt, title, workItem, vendor, machineId, callerAgentId,
             McpToolArguments.OptionalString(arguments, "model"),
-            McpToolArguments.OptionalString(arguments, "daemon"));
+            Daemon: McpToolArguments.OptionalString(arguments, "daemon"));
     }
 
     static string RepoPathOf(string cwd) {
@@ -108,14 +123,22 @@ static class StartAgentTool {
 
     internal static string Unanswered(string how) => $"Error: the start request (POST {Route}) {how}. {OutcomeUnknown}";
 
-    internal static (string Text, bool IsError) Render(int status, string body, string workItem) {
+    internal static (string Text, bool IsError) Render(int status, string body, string workItem, string? remoteDaemon = null) {
         using var document = TryParse(body);
         var root = document?.RootElement ?? default;
 
-        if (status is >= 200 and < 300)
-            return FormatStart(root, workItem.StartsWith(NextWorkTargets.LooseEndPrefix, StringComparison.Ordinal)) is { } result ? (result, false) : (UnreadableAnswer, true);
+        if (status is >= 200 and < 300) {
+            if (FormatStart(root, workItem.StartsWith(NextWorkTargets.LooseEndPrefix, StringComparison.Ordinal)) is not { } result) return (UnreadableAnswer, true);
+
+            // A hosted caller's start lands on its hosting daemon when the server ignores remote_daemon.
+            return remoteDaemon is not null && root.Str("daemon") is { Length: > 0 } daemon && daemon != remoteDaemon
+                ? ($"Warning: the server started this agent on {daemon}, not on {remoteDaemon}: it does not know remote_daemon and needs an update.\n{result}", false)
+                : (result, false);
+        }
 
         var code = root.Str("error") is { Length: > 0 } stated ? stated : null;
+
+        if (remoteDaemon is not null && code == "no_daemon_on_this_machine") return (RemoteNotSupported, true);
 
         if ((status is 404 or 405) && code is null) return (ServerCannotStartAgents, true);
 
@@ -129,6 +152,7 @@ static class StartAgentTool {
 
             AppendNames(text, root, "daemons");
             AppendNames(text, root, "vendors");
+            AppendNames(text, root, "repo_paths");
             AppendNumber(text, root, "active");
             AppendNumber(text, root, "max");
             AppendNumber(text, root, "limit");
