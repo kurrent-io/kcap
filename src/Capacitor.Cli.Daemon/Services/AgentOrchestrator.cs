@@ -362,10 +362,6 @@ internal record AgentInstance(
     /// never capturable (a non-live/degenerate pid — nothing to track).</summary>
     public string? StartIdentity { get; set; }
 
-    /// <summary>The pid <see cref="StartIdentity"/> was captured for. Some runtimes report 0 once torn down, and a teardown
-    /// still has to tell whether that child outlived its kill.</summary>
-    public int StartPid { get; set; }
-
     /// <summary>Temp MCP config path written for hosted PR reviews; deleted on cleanup.</summary>
     public string? McpConfigPath { get; set; }
 
@@ -2079,7 +2075,6 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // The record's identity_kind makes "" a well-formed, distinguishable
             // IdentityUnavailable marker rather than an inferred-from-emptiness convention.
             agent.StartIdentity = capturedStartIdentity; // "" is intentional, not a bug
-            agent.StartPid      = pid;
 
             var identityKind = capturedStartIdentity.Length == 0
                 ? PidIdentityKind.IdentityUnavailable
@@ -2103,7 +2098,6 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
 
         agent.StartIdentity = identity;
-        agent.StartPid      = pid;
 
         // Write throws on I/O failure → propagates → post-insert single-flight cleanup (fail closed):
         // a spawned, capturable child we cannot durably record must not stay admitted without a record.
@@ -2827,7 +2821,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // Consent judges where a resume will run, not the path recorded for it, which may be a symlink.
         var consentPath = cmd.RepoPath;
         if (inPlace is { } resolving) {
-            if (await InPlaceConsentPathAsync(resolving.Launch.Directory) is not { } canonical) {
+            if ((await new BorrowAuthorizer(_config).AuthorizeBorrowAsync(resolving.Launch.Directory)).CanonicalCwd is not { } canonical) {
                 await _server.LaunchFailedAsync(cmd.AgentId, ResumeInPlaceRefusals.DirectoryNotAllowed);
 
                 return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
@@ -7070,9 +7064,6 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // captured on agent.Runtime, so disposing it below doesn't lose it.
         try { await agent.ExitedCts.CancelAsync(); } catch { /* best-effort */ }
 
-        // The pid StartIdentity was captured for: a runtime's own can change with a respawn or read 0 once disposed.
-        var pid = agent.StartPid > 0 ? agent.StartPid : agent.Runtime.Pid;
-
         // Each cleanup step is best-effort so later steps still run
         try { await agent.Runtime.DisposeAsync(); } catch (Exception ex) { LogCleanupStepFailed(ex, "disposing process", agentId); }
 
@@ -7104,15 +7095,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // A pending resume keeps everything the successor daemon resumes from.
         bool? worktreeRemoved = null;
 
-        // A child that outlived its kill may still be working in the checkout, so it stays with the quarantine below.
-        var mayStillRun = agent.StartIdentity is { } identity && ProcessIdentity.IsAlive(pid) && ProcessIdentity.MatchesTri(pid, identity) != false;
-        // Two resumed sessions can run in one agent worktree; the last to leave removes it.
-        var shared = _agents.Values.Any(other => !ReferenceEquals(other, agent) && other.Work == WorkLocation.OwnedWorktree
-            && string.Equals(other.Worktree.Path, agent.Worktree.Path, StringComparison.Ordinal));
-
-        // The branch stays: resuming the ended session checks it out again at this path.
-        if (!keepsResumeState && !mayStillRun && !shared && agent.Work == WorkLocation.OwnedWorktree) {
-            try { worktreeRemoved = await RemoveOwnedWorktreeAsync(agent.Worktree, agentId, deleteBranch: false); } catch (Exception ex) { LogCleanupStepFailed(ex, "removing worktree", agentId); }
+        if (!keepsResumeState && agent.Work == WorkLocation.OwnedWorktree) {
+            try { worktreeRemoved = await RemoveOwnedWorktreeAsync(agent.Worktree, agentId); } catch (Exception ex) { LogCleanupStepFailed(ex, "removing worktree", agentId); }
         }
 
         if (!keepsResumeState) {
@@ -7128,6 +7112,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // recycled pid (proven mismatch), or an agent with no captured identity → confirmed gone, delete
         // the record. Add to quarantine BEFORE removing from _agents so EffectiveCount never dips
         // (Activeized→quarantined is count-preserving).
+        var pid = agent.Runtime.Pid;
         // Quarantine (retain + count) when the child may still be OURS-and-alive: a stored identity that
         // still matches (true) OR is uncomparable (null — unreadable/foreign token). Delete only on a
         // proven-gone pid: dead, a conclusive recycle (MatchesTri == false), or an agent that was never
@@ -7694,8 +7679,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     partial void LogWorktreeKept(string agentId, string path, string branch, string reason);
 
     /// <summary>True when the worktree is gone, false when it holds work and stays.</summary>
-    async Task<bool> RemoveOwnedWorktreeAsync(WorktreeInfo worktree, string agentId, bool deleteBranch = true) {
-        var removal = await WorktreeManager.RemoveAsync(worktree, _time, deleteBranch);
+    async Task<bool> RemoveOwnedWorktreeAsync(WorktreeInfo worktree, string agentId) {
+        var removal = await WorktreeManager.RemoveAsync(worktree, _time);
 
         if (removal.KeptBecause is { } reason) {
             if (removal.TreeRemoved) LogCleanupStoppedAfterRemoval(agentId, worktree.Path, worktree.Branch, reason);

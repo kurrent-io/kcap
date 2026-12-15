@@ -172,16 +172,6 @@ public partial class WorktreeManager {
         var noHooks = NoBranchHooks();
 
         var registered = false;
-        var pinTouched = false;
-        string? previousPin = null;
-
-        // Every rollback restores the pin this way, never through RemoveAsync, which would delete one a restore found there.
-        async Task RollBackPinAsync() {
-            if (pinTouched && await RepositoryStillAtAsync(repoPath, pinned, commonDir))
-                await (previousPin is null
-                    ? RunGitBestEffort(repoPath, time, "update-ref", "-d", fetchedRef, start.Sha)
-                    : RunGitBestEffort(repoPath, time, "update-ref", fetchedRef, previousPin, start.Sha));
-        }
 
         try {
             await WithWorktreeMetadataGate(repoPath, time, async () => {
@@ -193,11 +183,6 @@ public partial class WorktreeManager {
                 }
 
                 await RefuseIfRepositoryMovedAsync(repoPath, pinned, commonDir);
-                // A restore reuses the old worktree's name, so its pin may already be there; a rollback puts it back
-                // only while the ref still holds this attempt's value.
-                var pin = await RunGitCaptureResult(repoPath, GitTimeout, time, true, [], "rev-parse", "--verify", "--quiet", fetchedRef);
-                if (pin.ExitCode == 0) previousPin = pin.Stdout.Trim();
-                pinTouched = true;
                 await RunGit(repoPath, GitTimeout, time, "update-ref", fetchedRef, start.Sha);
                 await RefuseIfRepositoryMovedAsync(repoPath, pinned, commonDir);
 
@@ -234,18 +219,14 @@ public partial class WorktreeManager {
                             if (await RepositoryStillAtAsync(repoPath, pinned, commonDir))
                                 await RunGitBestEffort(repoPath, time, "worktree", "remove", "--force", worktreePath);
                         });
-                    await RollBackPinAsync();
+                    if (await RepositoryStillAtAsync(repoPath, pinned, commonDir))
+                        await RunGitBestEffort(repoPath, time, "update-ref", "-d", fetchedRef);
                 });
             } catch { /* keep the original failure */ }
             throw;
         }
 
-        try {
-            await StripOrRollBackAsync(created with { FetchedRef = null }, pinned, commonDir);
-        } catch {
-            try { await RollBackPinAsync(); } catch { /* keep the original failure */ }
-            throw;
-        }
+        await StripOrRollBackAsync(created, pinned, commonDir);
 
         try {
             // Written directly: --set-upstream-to refuses a branch outside a single-branch clone's refspec.
@@ -260,8 +241,7 @@ public partial class WorktreeManager {
             if (head != start.Sha) throw StartChanged($"the worktree is at {head}, not {start.Sha}");
         } catch {
             try {
-                await RollBackUnlessMovedAsync(repoPath, pinned, commonDir, () => RemoveAsync(created with { FetchedRef = null }, time, keepUnsavedWork: false));
-                await RollBackPinAsync();
+                await RollBackUnlessMovedAsync(repoPath, pinned, commonDir, () => RemoveAsync(created, time, keepUnsavedWork: false));
             } catch { /* keep the original failure */ }
             throw;
         }

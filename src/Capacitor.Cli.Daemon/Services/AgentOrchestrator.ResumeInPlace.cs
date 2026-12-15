@@ -32,50 +32,8 @@ internal partial class AgentOrchestrator {
         }
     }
 
-    /// <summary>Where consent judges a resume runs: the directory itself, or for a gone agent worktree the path it is
-    /// checked out again at, under its repository's own resolved path. Null when neither is authorized.</summary>
-    async Task<string?> InPlaceConsentPathAsync(string directory) {
-        // A denial still carries its canonical path, so Allowed is what refuses.
-        if (Directory.Exists(directory))
-            return await new BorrowAuthorizer(_config).AuthorizeBorrowAsync(directory) is { Allowed: true, CanonicalCwd: { } cwd } ? cwd : null;
-
-        return WorktreeManager.RestorableSource(directory) is { } source
-            && await new BorrowAuthorizer(_config).AuthorizeBorrowAsync(source) is { Allowed: true, CanonicalCwd: { } repo }
-            ? Path.Join(repo, Path.GetRelativePath(source, directory))
-            : null;
-    }
-
-    /// <summary>Checks a gone agent worktree out again for a consented resume. Ready when the directory is there
-    /// afterwards; Restored is the checkout this call made, which a refusal before the agent adopts it removes.</summary>
-    async Task<(bool Ready, WorktreeInfo? Restored)> RestoreForResumeAsync(ResumeInPlaceLaunch inPlace) {
-        if (Directory.Exists(inPlace.Directory)) return (true, null);
-        if (WorktreeManager.RestorableSource(inPlace.Directory) is not { } source) return (false, null);
-
-        try {
-            return (true, await _worktreeManager.RestoreAsync(source, inPlace.Directory, inPlace.Branch, _shutdownCts.Token));
-        } catch (Exception ex) when (ex is not OperationCanceledException) {
-            LogWorktreeRestoreFailed(ex, inPlace.Directory);
-
-            return (false, null);
-        }
-    }
-
-    /// <summary>Removes a checkout this attempt restored and then refused: left behind, a later attempt would find the
-    /// directory and take it for one that was already there.</summary>
-    async Task DiscardRestoredAsync(WorktreeInfo? restored, string agentId) {
-        if (restored is null) return;
-
-        try {
-            // It goes by path, so work found there belongs to whatever replaced it and stays.
-            await WorktreeManager.RemoveAsync(restored, _time);
-        } catch (Exception ex) {
-            LogCleanupStepFailed(ex, "removing a refused resume's restored worktree", agentId);
-        }
-    }
-
     /// <summary>Why the session cannot be resumed natively in <paramref name="directory"/> under the store it was
-    /// recorded with, or null when it can. A gone agent worktree counts as there, since the launch checks it out again at
-    /// its path. The probe and the launch run this same check.</summary>
+    /// recorded with, or null when it can. The probe and the launch run this same check.</summary>
     internal async Task<string?> InPlaceResumeRefusalAsync(string vendor, string sessionId, string directory, string? accountId, string? configDir) {
         if (NativeResumeId.For(vendor, sessionId) is null
          || !_runtimeFactories.TryGetValue(vendor.ToLowerInvariant(), out var factory)
@@ -84,17 +42,9 @@ internal partial class AgentOrchestrator {
 
         if (SessionId.Parse(SessionIds.Canonical(sessionId)) is { } session && HostsSession(session)) return ResumeInPlaceRefusals.SourceActive;
 
-        if (string.IsNullOrWhiteSpace(directory)) return ResumeInPlaceRefusals.DirectoryMissing;
+        if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) return ResumeInPlaceRefusals.DirectoryMissing;
 
-        var authorized = directory;
-        if (!Directory.Exists(directory)) {
-            if (WorktreeManager.RestorableSource(directory) is not { } source) return ResumeInPlaceRefusals.DirectoryMissing;
-            // The launch authorizes the restored worktree itself, so the allowlist must already cover its path.
-            if (!_config.IsRepoAllowed(directory)) return ResumeInPlaceRefusals.DirectoryNotAllowed;
-            authorized = source;
-        }
-
-        if (!(await new BorrowAuthorizer(_config).AuthorizeBorrowAsync(authorized)).Allowed) return ResumeInPlaceRefusals.DirectoryNotAllowed;
+        if (!(await new BorrowAuthorizer(_config).AuthorizeBorrowAsync(directory)).Allowed) return ResumeInPlaceRefusals.DirectoryNotAllowed;
 
         return StoreRefusal(vendor, accountId, configDir);
     }
@@ -145,31 +95,15 @@ internal partial class AgentOrchestrator {
     /// Resumes the source natively in its own directory through the restart-resume protocol: the runtime is bound to
     /// the original session from the start and judged by the readiness window, transcript included. A failure after
     /// the agent published retires it before <c>LaunchFailed</c> goes out, so the app's fallback cannot race it. Nothing
-    /// is kept for a later resume: the app falls back to a hand-off. An agent worktree resumes as the daemon's own, prepared
-    /// and torn down like any hosted agent's; any other directory is the user's and is left as it is.
+    /// is kept for a later resume: the app falls back to a hand-off, and the directory was never the daemon's.
     /// </summary>
     async Task<CommandOutcome> LaunchInPlaceAsync(
             LaunchAgentCommand cmd, ResumeInPlaceLaunch inPlace, SourceLeaseKeeper lease, string consented, LaunchConsentOutcome consent, LaunchHold hold,
             CancellationToken cancel, Action<AgentInstance>? onPublished) {
-        // Before the restore writes anything, and again after it: consent can finish minutes before this runs.
-        if (await InPlaceConsentPathAsync(inPlace.Directory) != consented) {
-            await _server.LaunchFailedAsync(cmd.AgentId, ResumeInPlaceRefusals.DirectoryNotAllowed);
-
-            return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
-        }
-
-        var (ready, restored) = await RestoreForResumeAsync(inPlace);
-        if (!ready) {
-            await _server.LaunchFailedAsync(cmd.AgentId, ResumeInPlaceRefusals.RestoreFailed);
-
-            return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
-        }
-
         // Re-resolved after consent, which can take minutes: a symlink retargeted meanwhile must not move the runtime
         // away from the directory consent judged.
         var authorized = await new BorrowAuthorizer(_config).AuthorizeBorrowAsync(inPlace.Directory);
         if (!authorized.Allowed || authorized.CanonicalCwd is not { } directory || directory != consented) {
-            await DiscardRestoredAsync(restored, cmd.AgentId);
             await _server.LaunchFailedAsync(cmd.AgentId, ResumeInPlaceRefusals.DirectoryNotAllowed);
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
@@ -177,7 +111,6 @@ internal partial class AgentOrchestrator {
 
         // The recorded store is checked again for the same reason: consent can outlast a rename or a retargeted link.
         if (StoreRefusal(cmd.Vendor, inPlace.AccountId, inPlace.ConfigDir) is { } storeRefusal) {
-            await DiscardRestoredAsync(restored, cmd.AgentId);
             await _server.LaunchFailedAsync(cmd.AgentId, storeRefusal);
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
@@ -186,7 +119,6 @@ internal partial class AgentOrchestrator {
         // Until the resumed agent registers on the source, only the lease keeps a hand-off from taking it over. Renewed
         // here rather than trusted: the token may have lapsed while the command queued, before any renewal was due.
         if (!await lease.ConfirmAsync()) {
-            await DiscardRestoredAsync(restored, cmd.AgentId);
             await _server.LaunchFailedAsync(cmd.AgentId, $"{ResumeInPlaceRefusals.Failed}: {SourceLeaseLostReason}");
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
@@ -194,18 +126,15 @@ internal partial class AgentOrchestrator {
 
         var factory = _runtimeFactories[cmd.Vendor];
         var native  = NativeResumeId.For(cmd.Vendor, inPlace.SourceSessionId)!;
-        var entry   = InPlaceEntry(cmd, inPlace, directory, WorktreeManager.RestorableSource(directory), native, consent);
-        var resume  = new ResumeLaunch(entry, ResumedWorktree(entry)) {
+        var entry   = InPlaceEntry(cmd, inPlace, directory, native, consent);
+        var resume  = new ResumeLaunch(entry, WorktreeInfo.Borrowed(directory)) {
             Token         = cancel,
             StartsWaiting = string.IsNullOrWhiteSpace(cmd.Prompt) && factory.ResumesIdleWithoutPrompt(entry.Transport),
             KeepsNothing  = true,
         };
-        var command = cmd with { RepoPath = entry.Launch.RepoPath, ResumeSessionId = native, ResumeInPlace = null, Prompt = cmd.Prompt ?? "" };
+        var command = cmd with { RepoPath = directory, ResumeSessionId = native, ResumeInPlace = null, Prompt = cmd.Prompt ?? "" };
 
         var outcome = await LaunchAdmittedAsync(command, consent, hold, resume, cancel, onPublished);
-
-        // Unpublished, no agent's teardown removes the checkout this attempt restored; a surviving runtime still runs in it.
-        if (resume.Agent is null && resume.Survivor is null) await DiscardRestoredAsync(restored, cmd.AgentId);
 
         // Every failure before this point that reached LaunchAdmittedAsync's own paths was reported there.
         if (resume.RefusedRegistration is not null) {
@@ -302,18 +231,15 @@ internal partial class AgentOrchestrator {
             ? new ProcessEvidence(pid, identity)
             : null;
 
-    /// <summary>The resume's ledger entry: in <paramref name="source"/>'s agent worktree when it has one, otherwise in
-    /// the user's own directory.</summary>
-    ResumeLedgerEntry InPlaceEntry(
-            LaunchAgentCommand cmd, ResumeInPlaceLaunch inPlace, string directory, string? source, string native, LaunchConsentOutcome consent) {
+    ResumeLedgerEntry InPlaceEntry(LaunchAgentCommand cmd, ResumeInPlaceLaunch inPlace, string directory, string native, LaunchConsentOutcome consent) {
         var now    = _time.GetUtcNow();
         var launch = new ResumeLaunchDescriptor(
             Prompt:           cmd.Prompt,
             Model:            cmd.Model,
             Effort:           cmd.Effort,
-            RepoPath:         source ?? directory,
+            RepoPath:         directory,
             WorktreePath:     directory,
-            Work:             source is null ? WorkLocation.InPlace : WorkLocation.OwnedWorktree,
+            Work:             WorkLocation.InPlace,
             GitRelativeCwd:   null,
             SandboxPolicy:    cmd.CodexPosture?.Sandbox,
             ApprovalPolicy:   cmd.CodexPosture?.Approval,
@@ -329,15 +255,11 @@ internal partial class AgentOrchestrator {
             ConsentAt:        now.ToString("O"),
             FlowRunId:        null,
             FlowRole:         null,
-            WorktreeBranch:     source is null ? null : GitRepository.ShowCurrentBranch(directory) ?? "",
-            WorktreeIsStandalone: source is null ? null : false,
-            WorktreeSourceRepo: source,
             WorktreeOwnsBranch: false,
             PermissionMode:     cmd.PermissionMode,
             AccountDirectory:   inPlace.ConfigDir,
             AccountId:          inPlace.AccountId,
-            ApprovalsReviewer:  cmd.CodexPosture?.ApprovalsReviewer,
-            ProjectId:          cmd.ProjectId);
+            ApprovalsReviewer:  cmd.CodexPosture?.ApprovalsReviewer);
 
         return NewRunningEntry(cmd.AgentId, cmd.Vendor, cmd.ExpectedRuntimeTransport ?? PreStartTransport,
             SessionIds.Canonical(inPlace.SourceSessionId), native, launch, prior: null) with {
@@ -453,7 +375,4 @@ internal partial class AgentOrchestrator {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "In-place resume: the lease on session {Session} was lost")]
     partial void LogSourceLeaseLost(string session);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "In-place resume: the worktree at {Path} could not be restored")]
-    partial void LogWorktreeRestoreFailed(Exception ex, string path);
 }
