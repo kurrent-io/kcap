@@ -32,7 +32,7 @@ public static class WorkStatusExtensions {
     };
 
     public static string BrushKey(this WorkStatus status) => status switch {
-        WorkStatus.InProgress => "KcapPurpleBrush",
+        WorkStatus.InProgress => "KcapActivityBrush",
         WorkStatus.InReview   => "KcapInfoBrush",
         WorkStatus.Blocked    => "KcapWarningBrush",
         WorkStatus.Done       => "KcapSuccessBrush",

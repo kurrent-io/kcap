@@ -9,10 +9,18 @@ namespace Capacitor.App.Views;
 public sealed class PaneSlide(ColumnDefinition column, Control pane, Dock edge) {
     CancellationTokenSource? _slide;
     bool? _collapsed;
+    double _width;
 
+    // The latest request wins: one that cannot slide stops a running slide from settling the state it was started for.
     public void Apply(bool collapsed, double width) {
+        _width = width;
         if (_collapsed is { } was && was != collapsed && pane.IsLoaded && Motion.IsEnabledFor(pane)) _ = SlideAsync(collapsed, width);
-        else if (_slide is null) Settle(collapsed, width);
+        else if (_slide is null || _collapsed != collapsed) {
+            _slide?.Cancel();
+            _slide = null;
+            pane.ClearValue(Layoutable.WidthProperty);
+            Settle(collapsed, width);
+        }
         _collapsed = collapsed;
     }
 
@@ -35,7 +43,7 @@ public sealed class PaneSlide(ColumnDefinition column, Control pane, Dock edge) 
 
         _slide = null;
         pane.ClearValue(Layoutable.WidthProperty);
-        Settle(collapsed, width);
+        Settle(collapsed, _width);
     }
 
     void Settle(bool collapsed, double width) {

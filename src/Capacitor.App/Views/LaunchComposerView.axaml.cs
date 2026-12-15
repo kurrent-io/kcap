@@ -117,7 +117,10 @@ public partial class LaunchComposerView : UserControl {
     async void OnRepositoryChipClick(object? sender, RoutedEventArgs e) {
         if (DataContext is not HomeViewModel vm || sender is not Control anchor) return;
 
+        var machine = vm.SelectedMachine;
         var options = await vm.ListRepositoriesAsync();
+        // A list read for another machine names paths that do not exist on this one.
+        if (vm.SelectedMachine != machine) return;
         var add = vm.RemoteMachineSelected
             ? this.ChoiceRow($"Enter a path on {vm.SelectedMachine}…", selected: false, () => ShowRemotePathEntry(vm, anchor))
             : this.ChoiceRow("Add repository…", selected: false, () => _ = AddRepositoryAsync(vm));

@@ -32,11 +32,12 @@ public sealed class RowMenu {
             item.StartsGroup ? new StackPanel { Spacing = 2, Children = { _list.ChoiceSeparator(), ItemButton(item) } } : ItemButton(item));
         _flyout.FlyoutPresenterClasses.Add("kcapPanel");
         _flyout.Content = _items;
-        // Pointer-opened: focus for Escape without the keyboard focus ring, once the items are realized.
-        _flyout.Opened += (_, _) => Dispatcher.UIThread.Post(() => FlyoutKeyboard.FocusFirstItem(_items, NavigationMethod.Pointer), DispatcherPriority.Loaded);
+        // Focused once the items are realized, so Escape reaches the menu; a keyboard-opened menu rings its first item.
+        _flyout.Opened += (_, _) => Dispatcher.UIThread.Post(
+            () => FlyoutKeyboard.FocusFirstItem(_items, InputModality.Method(NavigationMethod.Directional)), DispatcherPriority.Loaded);
         _flyout.Closed += (_, _) => _anchor?.Classes.Remove(OpenClass);
         _items.AddHandler(InputElement.KeyDownEvent,
-            (_, e) => FlyoutKeyboard.DismissOnEscape(_flyout, (Control?)_anchor ?? _list, e, NavigationMethod.Pointer), RoutingStrategies.Bubble);
+            (_, e) => FlyoutKeyboard.DismissOnEscape(_flyout, (Control?)_anchor ?? _list, e, InputModality.Method(NavigationMethod.Directional)), RoutingStrategies.Bubble);
         list.AddHandler(Control.ContextRequestedEvent, OnContextRequested);
     }
 

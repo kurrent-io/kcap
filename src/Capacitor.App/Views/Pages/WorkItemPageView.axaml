@@ -269,7 +269,7 @@
             <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
                 <views:AppIcon Kind="{Binding Icon}" Size="14" Foreground="{StaticResource KcapFaintBrush}"
                                IsVisible="{Binding !IsMerged}" />
-                <views:AppIcon Kind="{Binding Icon}" Size="14" Foreground="{StaticResource KcapSuccessBrush}"
+                <views:AppIcon Kind="{Binding Icon}" Size="14" Foreground="{StaticResource KcapPrMergedBrush}"
                                IsVisible="{Binding IsMerged}" />
                 <TextBlock Grid.Column="1" Text="{Binding DisplayKey}" MinWidth="64" Foreground="{StaticResource KcapMutedBrush}"
                            VerticalAlignment="Center" />
@@ -734,7 +734,7 @@
                                                             <Panel VerticalAlignment="Center">
                                                                 <views:AppIcon Kind="{Binding Icon}" Size="14" Foreground="{StaticResource KcapMutedBrush}"
                                                                                IsVisible="{Binding !IsMerged}" />
-                                                                <views:AppIcon Kind="{Binding Icon}" Size="14" Foreground="{StaticResource KcapSuccessBrush}"
+                                                                <views:AppIcon Kind="{Binding Icon}" Size="14" Foreground="{StaticResource KcapPrMergedBrush}"
                                                                                IsVisible="{Binding IsMerged}" />
                                                             </Panel>
                                                             <TextBlock Grid.Column="1" Text="{Binding DisplayTitle}" FontSize="13" TextTrimming="CharacterEllipsis"

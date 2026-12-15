@@ -52,7 +52,7 @@ public sealed class FilterPicker : Button {
         void Pick(PageFilterOption choice) {
             Selected = choice;
             flyout.Hide();
-            Focus(NavigationMethod.Pointer);
+            Focus(InputModality.Method());
         }
         var matches = new List<PageFilterOption>();
         void Narrow() {

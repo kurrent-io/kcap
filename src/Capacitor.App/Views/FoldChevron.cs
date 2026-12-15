@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
-using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Transformation;
 using Lucide.Avalonia;
@@ -31,17 +30,20 @@ public sealed class FoldChevron : Decorator {
     public double Size { get => GetValue(SizeProperty); set => SetValue(SizeProperty, value); }
     public IBrush? Foreground { get => GetValue(ForegroundProperty); set => SetValue(ForegroundProperty, value); }
 
-    // Turning only once loaded keeps a row that arrives open from spinning into place.
-    protected override void OnLoaded(RoutedEventArgs e) {
-        base.OnLoaded(e);
-        Transitions ??= [new TransformOperationsTransition {
-            Property = RenderTransformProperty, Duration = Motion.Standard.Duration, Easing = Motion.Standard.Easing,
-        }];
-    }
+    Transitions? _turn;
 
+    // Judged at each turn, so reduced motion or Classic chosen later stops it; turning only once loaded keeps a row
+    // that arrives open from spinning into place.
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
         base.OnPropertyChanged(change);
-        if (change.Property == IsOpenProperty) RenderTransform = change.GetNewValue<bool>() ? Open : Closed;
+        if (change.Property == IsOpenProperty) {
+            Transitions = IsLoaded && Motion.IsEnabledFor(this)
+                ? _turn ??= [new TransformOperationsTransition {
+                    Property = RenderTransformProperty, Duration = Motion.Standard.Duration, Easing = Motion.Standard.Easing,
+                }]
+                : null;
+            RenderTransform = change.GetNewValue<bool>() ? Open : Closed;
+        }
         else if (change.Property == SizeProperty) _icon.Size = change.GetNewValue<double>();
     }
 }
