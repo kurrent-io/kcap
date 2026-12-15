@@ -43,6 +43,18 @@ public class KiroAcpUsageTests {
     [Arguments("null")]
     [Arguments("[]")]
     [Arguments("""[7,{"unit":"credit","value":"0.5"}]""")]
+    [Arguments("""[{"unit":"credit","value":1e999}]""")]
+    [Arguments("""[{"unit":"credit","value":1.7e308},{"unit":"credit","value":1.7e308}]""")]
     public async Task Metadata_without_credits_reports_nothing(string? metering) =>
         await Assert.That(KiroAcpUsage.ReadMetadata(Notification(metering))).IsEmpty();
+
+    [Test]
+    public async Task A_v3_usage_that_json_cannot_carry_is_dropped() {
+        var completion = JsonElement.Parse(
+            """{"_meta":{"kiro":{"kind":"turn_completion","promptTurnSummaries":[{"unit":"credit","usage":1.7e308},{"unit":"credit","usage":1.7e308}]}}}""");
+        var context = JsonElement.Parse("""{"_meta":{"kiro":{"kind":"context_usage","contextUsage":{"usagePercentage":1e999}}}}""");
+
+        await Assert.That(KiroAcpUsage.TurnCredits(completion)).IsNull();
+        await Assert.That(KiroAcpUsage.ContextPercent(context)).IsNull();
+    }
 }

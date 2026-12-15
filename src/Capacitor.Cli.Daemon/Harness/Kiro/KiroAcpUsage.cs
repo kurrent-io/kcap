@@ -16,7 +16,7 @@ internal static class KiroAcpUsage {
     /// <summary>Read from the turn's completion only: <c>session_usage</c> restates the session's running
     /// total, so adding it would count every earlier turn again.</summary>
     public static double? TurnCredits(JsonElement update) =>
-        Meta(update) is { } kiro && kiro.Str("kind") == "turn_completion" ? KiroKasLine.Credits(kiro) : null;
+        Meta(update) is { } kiro && kiro.Str("kind") == "turn_completion" ? Finite(KiroKasLine.Credits(kiro)) : null;
 
     public static double? ContextPercent(JsonElement update) => Number(Meta(update)?.Obj("contextUsage"), "usagePercentage");
 
@@ -29,7 +29,7 @@ internal static class KiroAcpUsage {
         foreach (var entry in metering.EnumerateArray())
             if (entry.Str("unit") == "credit" && Number(entry, "value") is { } used) credits = (credits ?? 0) + used;
 
-        return credits is null
+        return Finite(credits) is null
             ? []
             : [new AcpEventEnvelope(
                 Kind: AcpEventKind.CreditUsage, Credits: credits,
@@ -39,5 +39,9 @@ internal static class KiroAcpUsage {
     static JsonElement? Meta(JsonElement update) => update.Obj("_meta")?.Obj("kiro");
 
     static double? Number(JsonElement? element, string name) =>
-        element is { } e && e.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? value.GetDouble() : null;
+        element is { } e && e.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number ? Finite(value.GetDouble()) : null;
+
+    /// <summary>JSON cannot carry infinity, and an envelope that fails to serialize holds back the session's whole
+    /// transcript, not only its usage.</summary>
+    static double? Finite(double? value) => value is { } v && double.IsFinite(v) ? v : null;
 }
