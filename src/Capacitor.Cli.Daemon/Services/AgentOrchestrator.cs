@@ -7070,8 +7070,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // captured on agent.Runtime, so disposing it below doesn't lose it.
         try { await agent.ExitedCts.CancelAsync(); } catch { /* best-effort */ }
 
-        // Read before the dispose, which clears it in some runtimes; an earlier dispose leaves the spawn-time pid.
-        var pid = agent.Runtime.Pid is > 0 and var current ? current : agent.StartPid;
+        // The pid StartIdentity was captured for: a runtime's own can change with a respawn or read 0 once disposed.
+        var pid = agent.StartPid > 0 ? agent.StartPid : agent.Runtime.Pid;
 
         // Each cleanup step is best-effort so later steps still run
         try { await agent.Runtime.DisposeAsync(); } catch (Exception ex) { LogCleanupStepFailed(ex, "disposing process", agentId); }
