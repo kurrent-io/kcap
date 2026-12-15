@@ -45,9 +45,21 @@ public static class KiroCrewParentResolver {
     public static string? ParentOfChat(KiroCrewPaths crew, string sessionsDir, string chatKey, string sessionId, DateTimeOffset childStarted) {
         if (!KiroSessionId.TryParse(sessionId, out var child) || string.IsNullOrEmpty(chatKey) || !crew.IsPresent()) return null;
 
-        var started = KiroCrewRecords.SessionCreatedAt(sessionsDir, child) ?? childStarted;
+        var started = KiroCrewRecords.SessionCreatedAt(sessionsDir, child) ?? DirectoryCreatedAt(sessionsDir, child) ?? childStarted;
 
         return ParentFor(new SubagentRecord(child, chatKey, started), KiroCrewRecords.Read(crew.SessionMapJson), sessionsDir);
+    }
+
+    /// <summary>When the child's KAS directory appeared, for metadata Kiro has not written or that cannot be read: the
+    /// time of a later prompt would let a chat session newer than the child pass for its parent.</summary>
+    static DateTimeOffset? DirectoryCreatedAt(string sessionsDir, Guid child) {
+        try {
+            return Path.GetDirectoryName(sessionsDir) is { } root && KiroKasSessions.Find(root, child) is { } dir
+                ? new DateTimeOffset(Directory.GetCreationTimeUtc(dir), TimeSpan.Zero)
+                : null;
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            return null;
+        }
     }
 
     /// <summary>A JSON array of session ids, built by parsing: assigning strings into a

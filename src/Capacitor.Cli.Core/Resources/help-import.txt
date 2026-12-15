@@ -10,6 +10,7 @@ ship a per-session .jsonl transcript (OpenCode is a SQLite db):
              history-session-state/ root; dirs without events.jsonl are skipped)
   Gemini   — ~/.gemini/tmp/<project>/chats/session-<ISO>-<shortId>.jsonl
   Kiro     — ~/.kiro/sessions/cli/<sid>.jsonl (+ <sid>.json metadata; honours KIRO_HOME)
+             and KAS sessions (Kiro Crew): ~/.kiro/sessions/<hash>/sess_<sid>/messages.jsonl
   Pi       — ~/.pi/agent/sessions/.../<timestamp>_<sid>.jsonl (badlogic/pi-mono)
   OpenCode — ~/.local/share/opencode/opencode.db (SQLite; sessions + parts tables)
   Antigravity — ~/.gemini/antigravity/brain/<id>/.system_generated/logs/transcript_full.jsonl
@@ -32,7 +33,7 @@ Vendor filters (additive — pass one or more to restrict the run):
   --cursor                Import Cursor agent-session transcripts
   --copilot               Import GitHub Copilot CLI session transcripts
   --gemini                Import Gemini CLI session transcripts
-  --kiro                  Import AWS Kiro CLI sessions (~/.kiro/sessions/cli)
+  --kiro                  Import AWS Kiro CLI and KAS (Kiro Crew) sessions (~/.kiro/sessions)
   --pi                    Import Pi (badlogic/pi-mono) session transcripts
   --opencode              Import SST OpenCode v1 and v2 sessions (~/.local/share/opencode/opencode.db)
   --antigravity           Import Google Antigravity conversations (~/.gemini/antigravity/brain)

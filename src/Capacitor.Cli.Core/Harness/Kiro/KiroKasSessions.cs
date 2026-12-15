@@ -14,14 +14,9 @@ public static class KiroKasSessions {
     public static string? Find(string sessionsRoot, Guid id) {
         var name = DirName(id);
 
-        try {
-            foreach (var workspace in Directory.EnumerateDirectories(sessionsRoot)) {
-                var dir = Path.Combine(workspace, name);
-                if (Directory.Exists(dir)) return dir;
-            }
-        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-            // A missing or unreadable root holds no KAS session.
-        }
+        foreach (var workspace in Directories(sessionsRoot, "*"))
+        foreach (var dir in Directories(workspace, name))
+            return dir;
 
         return null;
     }
@@ -34,10 +29,23 @@ public static class KiroKasSessions {
         }
     }
 
-    /// <summary>An unreadable or vanished directory holds nothing, and costs none of its siblings.</summary>
+    /// <summary>A session's log, unless it is a link: a link would send whatever file it names under this session.</summary>
+    public static string? Messages(string sessionDir) {
+        var file = new FileInfo(MessagesPath(sessionDir));
+
+        return file.Exists && file.LinkTarget is null ? file.FullName : null;
+    }
+
+    static readonly EnumerationOptions RealDirectories = new() {
+        AttributesToSkip   = FileAttributes.ReparsePoint,
+        IgnoreInaccessible = true,
+    };
+
+    /// <summary>A link is skipped, so nothing outside the root is taken for a session. An unreadable or vanished
+    /// directory holds nothing, and costs none of its siblings.</summary>
     static List<string> Directories(string parent, string pattern) {
         try {
-            return Directory.EnumerateDirectories(parent, pattern).ToList();
+            return Directory.EnumerateDirectories(parent, pattern, RealDirectories).ToList();
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
             return [];
         }

@@ -119,8 +119,7 @@ internal sealed class KiroImportSource : IImportSource {
         if (_kasSessionsRoot is null) yield break;
 
         foreach (var (id, dir) in KiroKasSessions.Enumerate(_kasSessionsRoot)) {
-            var messages = KiroKasSessions.MessagesPath(dir);
-            if (File.Exists(messages)) yield return (id, messages);
+            if (KiroKasSessions.Messages(dir) is { } messages) yield return (id, messages);
         }
     }
 
@@ -218,6 +217,7 @@ internal sealed class KiroImportSource : IImportSource {
                 time:       _time,
                 vendor:        Vendor,
                 lineNumberFor: lineNumberFor,
+                failOnError:   true,
                 progress:      ctx.Progress);
         } catch {
             return ImportOutcome.Failed;

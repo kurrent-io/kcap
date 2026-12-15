@@ -243,4 +243,17 @@ public class KiroCrewParentResolverTests {
 
         await Assert.That(KiroCrewParentResolver.ParentOfChat(Crew, SessionsDir, Chat, $"sess_{Child}", DateTimeOffset.UtcNow)).IsEqualTo(Earlier);
     }
+
+    /// <summary>A later prompt's time would let the chat's newer session pass for the parent; the child's directory
+    /// dates it when its metadata cannot be read.</summary>
+    [Test]
+    public async Task A_child_without_readable_metadata_is_dated_by_its_directory_not_the_prompt() {
+        var now = DateTimeOffset.UtcNow;
+        SeedSessionMap(sid: $"sess_{Parent}", discarded: Earlier);
+        SeedKasSession(Parent, now.AddMinutes(5));
+        SeedKiroSession(Earlier, now.AddMinutes(-60));
+        Tmp.CreateFile(["sessions", "3cf6183eec465fec", $"sess_{Child}", "session.json"], "not json");
+
+        await Assert.That(KiroCrewParentResolver.ParentOfChat(Crew, SessionsDir, Chat, $"sess_{Child}", now.AddHours(1))).IsEqualTo(Earlier);
+    }
 }
