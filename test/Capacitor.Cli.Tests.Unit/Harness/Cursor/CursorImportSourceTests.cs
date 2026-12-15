@@ -2375,6 +2375,35 @@ public class CursorImportSourceTests {
             ["22222222222222222222222222222222", "44444444444444444444444444444444"], CollectionOrdering.Any);
     }
 
+    /// <summary>A <c>subagents/</c> child of a prompt-matched child is delivered by the session at the top of the
+    /// chain, since a parent's import does not send its children's children.</summary>
+    [Test]
+    public async Task a_subagents_dir_child_of_a_prompt_matched_child_goes_under_the_top_session() {
+        using var fx = new ProjectsDirFixture();
+        const string prompt = "EXPLORE the repo and report back";
+        fx.AddSession("Users-me-proj", "11111111-1111-1111-1111-111111111111",
+            "{\"role\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"go\"}]}}\n"
+          + "{\"role\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Task\",\"input\":{\"description\":\"d\",\"prompt\":"
+          + System.Text.Json.JsonSerializer.Serialize(prompt) + ",\"subagent_type\":\"explore\"}}]}}\n");
+        fx.AddSession("Users-me-proj", "22222222-2222-2222-2222-222222222222",
+            "{\"role\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":"
+          + System.Text.Json.JsonSerializer.Serialize("<user_query>\n" + prompt + "\n</user_query>") + "}]}}\n"
+          + "{\"role\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}}\n");
+        fx.AddSubagent("Users-me-proj", "22222222-2222-2222-2222-222222222222", SubagentsChildA,
+            "{\"role\":\"user\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"sub\"}]}}\n");
+
+        var src = new CursorImportSource(Config.Root, fx.ProjectsDir, fx.WorkspaceStorageDir, router: new GitProviderRouter(), time: TimeProvider.System);
+        using var probe  = new StubHandler(getResponse: _ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        using var client = new HttpClient(probe);
+        var discovered = await src.DiscoverAsync(Filters(), CancellationToken.None);
+        var classified = ImportCommand.ReconcileOrphanedCursorSubagentChildren([.. await src.ClassifyAsync(discovered, Ctx(client, minLines: 1), CancellationToken.None)]);
+
+        var top = classified.Single(c => c.SessionId == "11111111111111111111111111111111");
+        await Assert.That(((List<CursorImportSource.CursorSubagentChild>)top.SourceMeta!["SubagentChildren"]!).Select(c => c.SessionId))
+            .IsEquivalentTo(["22222222222222222222222222222222", "44444444444444444444444444444444"], CollectionOrdering.Any);
+        await Assert.That(classified.Single(c => c.SessionId == "22222222222222222222222222222222").SourceMeta!.ContainsKey("SubagentChildren")).IsFalse();
+    }
+
     /// <summary>A <c>subagents/</c> child that a prompt match also links to the same parent keeps the subagent type the
     /// match found.</summary>
     [Test]

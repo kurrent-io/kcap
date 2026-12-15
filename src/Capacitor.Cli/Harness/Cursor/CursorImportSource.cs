@@ -323,6 +323,16 @@ internal sealed class CursorImportSource : IImportSource {
                 }
             }
         }
+
+        // A parent's import sends its children but not theirs, so a directory child of a prompt-matched child goes
+        // under the session at the top of that chain.
+        foreach (var childId in directoryChildren) {
+            var link = subagentLinks[childId];
+            var root = link.ParentSessionId;
+            var seen = new HashSet<string>(StringComparer.Ordinal) { childId };
+            while (subagentLinks.TryGetValue(root, out var up) && seen.Add(root)) root = up.ParentSessionId;
+            if (root != link.ParentSessionId) subagentLinks[childId] = new CursorSubagentCorrelator.SubagentLink(root, link.SubagentType);
+        }
         var childrenByParent = new Dictionary<string, List<CursorSubagentChild>>(StringComparer.Ordinal);
         var childLedger      = ctx.Reimport ? null : ctx.TranscriptLedger;
         foreach (var (childId, lnk) in subagentLinks) {
