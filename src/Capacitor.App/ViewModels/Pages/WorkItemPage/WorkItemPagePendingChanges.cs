@@ -8,13 +8,12 @@ internal sealed class WorkItemPagePendingChanges {
     readonly Dictionary<string, SessionMove> _sessionMovesBySessionId = new(StringComparer.Ordinal);
     List<string>? _partOrder;
 
-    public string? FindStatus(string partId) => _statusesByPartId.GetValueOrDefault(partId);
-
     public void SetStatus(string partId, string status) => _statusesByPartId[partId] = status;
 
-    public void RestoreStatus(string partId, string? previous) {
-        if (previous is null) _statusesByPartId.Remove(partId);
-        else _statusesByPartId[partId] = previous;
+    /// Null forgets any overlay. A failed change passes its own value, so a newer change's overlay stays and no earlier
+    /// unrecorded one comes back.
+    public void ForgetStatus(string partId, string? status) {
+        if (status is null || _statusesByPartId.GetValueOrDefault(partId) == status) _statusesByPartId.Remove(partId);
     }
 
     public string ResolveStatus(string partId, string readStatus) {
@@ -37,7 +36,9 @@ internal sealed class WorkItemPagePendingChanges {
 
     public void SetBlocker(string partId, string blockerId, bool isBlocker) => _blockerChanges[(partId, blockerId)] = isBlocker;
 
-    public void ForgetBlocker(string partId, string blockerId) => _blockerChanges.Remove((partId, blockerId));
+    public void ForgetBlocker(string partId, string blockerId, bool isBlocker) {
+        if (_blockerChanges.GetValueOrDefault((partId, blockerId), !isBlocker) == isBlocker) _blockerChanges.Remove((partId, blockerId));
+    }
 
     public WorkItemPageBlockerGraph ResolveBlockers(IReadOnlyList<WorkItemPartDetailDto> parts) {
         var partIds = parts.Select(part => part.WorkItemId).ToHashSet(StringComparer.Ordinal);
@@ -66,8 +67,9 @@ internal sealed class WorkItemPagePendingChanges {
         }
     }
 
-    public void ForgetSessionMoves(IEnumerable<string> sessionIds) {
-        foreach (var sessionId in sessionIds) _sessionMovesBySessionId.Remove(sessionId);
+    public void ForgetSessionMoves(IEnumerable<string> sessionIds, string? to) {
+        foreach (var sessionId in sessionIds)
+            if (_sessionMovesBySessionId.TryGetValue(sessionId, out var move) && move.To == to) _sessionMovesBySessionId.Remove(sessionId);
     }
 
     public void ResolveSessionMoves(IReadOnlyList<WorkItemSessionDto> sessions, string workItemId) {

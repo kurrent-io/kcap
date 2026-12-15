@@ -1140,13 +1140,18 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     /// it from a search does.
     async Task DockUnlistedMainChatAsync(WorkItemPageViewModel item, string sessionId) {
         if (_sessions is null || _directory is null) return;
+        (string Id, PinPresentation Presentation)? restore =
+            _sessions.PinnedSessionId is { } held ? (held, _searchPinPresentation) : null;
         var previousPin = _searchPin;
         _searchPin = sessionId;
         if (await _sessions.PinAsync(sessionId, new PinPresentation(null, null, null), CancellationToken.None) is not PinOutcome.Pinned) {
             if (_searchPin == sessionId) _searchPin = previousPin;
             return;
         }
-        if (Page != item || !SessionIds.SameSession(item.MainChat, sessionId) || _directory.RowForSession(sessionId) is not { } row) return;
+        if (Page != item || !SessionIds.SameSession(item.MainChat, sessionId) || _directory.RowForSession(sessionId) is not { } row) {
+            ReleaseUnopenedPin(sessionId, restore);
+            return;
+        }
         DockMainChat(item, row);
     }
 

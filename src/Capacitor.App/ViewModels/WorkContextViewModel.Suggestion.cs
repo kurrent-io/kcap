@@ -35,8 +35,10 @@ public sealed partial class WorkContextViewModel {
         if (_workItems is not { } api || _suggestion is not { } suggestion || SessionIds.Canonical(_reader.CurrentState) is not { } session) return;
         IsAnsweringSuggestion = true;
         try {
-            if (await answer(api, suggestion.WorkItemId, session)) SetSuggestion(null);
-            else _notifier?.Notify(failure);
+            // Only the answered suggestion goes, and a read already out for it cannot bring it back.
+            if (await answer(api, suggestion.WorkItemId, session)) {
+                if (ReferenceEquals(_suggestion, suggestion)) ClearSuggestion();
+            } else _notifier?.Notify(failure);
         } finally {
             IsAnsweringSuggestion = false;
         }

@@ -119,7 +119,10 @@ public sealed class WorkItemPageApi(ICapacitorHttpClient http, ProfileContext pr
 
     async Task<bool> ChangeAsync(string route, Func<HttpClient, string, Task<HttpResponseMessage>> send,
             Func<HttpResponseMessage, Task>? read, CancellationToken ct) {
-        var recorded = await SendAsync(route, send, read, ct).ConfigureAwait(false);
+        // An accepted change whose reply cannot be read still happened: it returns no id, but readers must reread.
+        var recorded = await SendAsync(route, send, read is null ? null : async response => {
+            try { await read(response).ConfigureAwait(false); } catch (System.Text.Json.JsonException) { }
+        }, ct).ConfigureAwait(false);
         if (recorded) _changed.OnNext(Unit.Default);
         return recorded;
     }

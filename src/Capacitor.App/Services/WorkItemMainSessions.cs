@@ -47,9 +47,10 @@ public sealed class WorkItemMainSessions {
         });
     }
 
+    // Recorded even when nothing is held yet: a load still out would otherwise bring the stored chat back.
     public void Remove(string workItemId) {
         lock (_lock) {
-            if (!_byWorkItem.Remove(workItemId)) return;
+            _byWorkItem.Remove(workItemId);
             _changedThisRun.Add(workItemId);
         }
         _ = _state.UpdateAsync(s => s with {

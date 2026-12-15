@@ -36,15 +36,15 @@ public sealed partial class WorkItemPageViewModel {
         ChangeAsync(ct => _api.RemoveSessionAsync(WorkItemId, session.SessionId, ct), "Couldn't remove that session");
 
     internal async Task SetStatusAsync(string partId, string status) {
-        var previous = _pending.FindStatus(partId);
         var handsBack = status.Length == 0;
         if (!handsBack) {
             _pending.SetStatus(partId, status);
             Rebuild();
         }
         var recorded = await ChangeAsync(ct => _api.SetStatusAsync(partId, handsBack ? null : status, ct), "Couldn't set that status");
-        if (recorded && !handsBack) return;
-        _pending.RestoreStatus(partId, recorded ? null : previous);
+        // Recorded, a set status stays until a read shows it; refused, a hand-back changed nothing.
+        if (recorded != handsBack) return;
+        _pending.ForgetStatus(partId, handsBack ? null : status);
         Rebuild();
     }
 
@@ -54,7 +54,7 @@ public sealed partial class WorkItemPageViewModel {
         if (await ChangeAsync(ct => _api.SetWaitAsync(partId, blockerId, isBlocker, ct),
                 isBlocker ? "Couldn't make that slice wait" : "Couldn't stop that slice waiting")) return true;
         if (IsDisposed) return false;
-        _pending.ForgetBlocker(partId, blockerId);
+        _pending.ForgetBlocker(partId, blockerId, isBlocker);
         Rebuild();
         return false;
     }
@@ -86,7 +86,7 @@ public sealed partial class WorkItemPageViewModel {
         Rebuild();
         if (await ChangeAsync(change, failure)) return true;
         if (IsDisposed) return false;
-        _pending.ForgetSessionMoves(sessionIds);
+        _pending.ForgetSessionMoves(sessionIds, to);
         Rebuild();
         return false;
     }
