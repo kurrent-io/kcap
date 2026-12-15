@@ -2528,8 +2528,8 @@ public class CursorImportSourceTests {
     }
 
     /// <summary>A stored parent whose prompt-matched child still has to be sent plans as resumable, so a capped run
-    /// picks it; the same child excluded from the run leaves the parent already loaded, so it takes no slot it would
-    /// send nothing for.</summary>
+    /// picks it; the same child excluded from the run, or another vendor's session under the parent's id, leaves the
+    /// parent already loaded, so it takes no slot it would send nothing for.</summary>
     [Test]
     public async Task a_pending_prompt_matched_child_makes_its_stored_parent_resumable_unless_excluded() {
         using var fx = new ProjectsDirFixture();
@@ -2545,6 +2545,12 @@ public class CursorImportSourceTests {
         await Assert.That(classified.Single(c => c.SessionId == parentId).Status).IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
         await Assert.That(ImportCommand.ResumeCursorParentsWithPendingChildren(classified).Single(c => c.SessionId == parentId).Status)
             .IsEqualTo(ImportCommand.ClassificationStatus.Partial);
+
+        List<ImportCommand.SessionClassification> otherVendorParent = [
+            .. classified.Select(c => c.SessionId == parentId ? c with { Vendor = HarnessId.Copilot } : c)
+        ];
+        await Assert.That(ImportCommand.ResumeCursorParentsWithPendingChildren(otherVendorParent).Single(c => c.SessionId == parentId).Status)
+            .IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
 
         List<ImportCommand.SessionClassification> childExcluded = [
             .. classified.Select(c => c.SessionId == childId ? c with { Status = ImportCommand.ClassificationStatus.Excluded } : c)

@@ -439,15 +439,15 @@ class ImportCommand(
         var routable = classifications
             .Where(c => string.IsNullOrEmpty(c.FilePath)
                      && c.Status is ClassificationStatus.New or ClassificationStatus.Partial or ClassificationStatus.AlreadyLoaded)
-            .Select(c => c.SessionId)
-            .ToHashSet(StringComparer.Ordinal);
+            .Select(c => (c.Vendor, c.SessionId))
+            .ToHashSet();
 
         return [
             .. classifications.Select(c => {
                 if (c.SourceMeta is not { } meta
                  || !meta.TryGetValue(CursorImportSource.StandaloneStatusKey, out var standalone) || standalone is not ClassificationStatus status
                  || c.Status is ClassificationStatus.Excluded
-                 || meta.TryGetValue("ParentSessionId", out var parentObj) && parentObj is string parentId && routable.Contains(parentId))
+                 || meta.TryGetValue("ParentSessionId", out var parentObj) && parentObj is string parentId && routable.Contains((c.Vendor, parentId)))
                     return c;
 
                 var d = new Dictionary<string, object?>(meta);
@@ -469,13 +469,13 @@ class ImportCommand(
                      && c.Status is ClassificationStatus.New or ClassificationStatus.Partial
                      && c.SourceMeta is { } meta
                      && meta.TryGetValue("IsSubagentChild", out var isChild) && isChild is true)
-            .Select(c => c.SourceMeta!.GetValueOrDefault("ParentSessionId") as string)
-            .OfType<string>()
-            .ToHashSet(StringComparer.Ordinal);
+            .Select(c => (c.Vendor, ParentSessionId: c.SourceMeta!.GetValueOrDefault("ParentSessionId") as string))
+            .Where(p => p.ParentSessionId is not null)
+            .ToHashSet();
 
         return [
             .. classifications.Select(c =>
-                string.IsNullOrEmpty(c.FilePath) && c.Status is ClassificationStatus.AlreadyLoaded && pendingParents.Contains(c.SessionId)
+                string.IsNullOrEmpty(c.FilePath) && c.Status is ClassificationStatus.AlreadyLoaded && pendingParents.Contains((c.Vendor, c.SessionId))
                     ? c with { Status = ClassificationStatus.Partial }
                     : c)
         ];
