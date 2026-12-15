@@ -2,7 +2,7 @@
 # Posts harness versions that changed since the last run to Slack, with any feed that returned none.
 # Usage: notify-harness-releases.sh <work-dir>
 # <work-dir> holds nvchecker's latest.json and, after a first run, seen.json, which is rewritten only once
-# Slack has accepted the post. Without SLACK_WEBHOOK_URL the message is printed and seen.json is left alone.
+# Slack has accepted the post. Without SLACK_WEBHOOK_URL the message is only printed and the run fails.
 set -euo pipefail
 work="$1"
 changelogs="${CHANGELOGS:-$(cd "$(dirname "$0")/.." && pwd)/.github/harness-releases/changelogs.json}"
@@ -27,7 +27,7 @@ fi
 printf '%s\n' "$text"
 if [ -z "${SLACK_WEBHOOK_URL:-}" ]; then
   echo 'SLACK_WEBHOOK_URL is not set; nothing was posted.' >&2
-  exit 0
+  exit 1
 fi
 
 jq -n --arg text "$text" '{text: $text, unfurl_links: false}' |

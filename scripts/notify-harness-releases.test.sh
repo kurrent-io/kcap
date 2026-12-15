@@ -30,7 +30,8 @@ run; check 'an unchanged run posts nothing' "$(posted)" ''
 versions 1.1 2.0 >"$tmp/latest.json"
 if CURL_EXIT=22 run; then echo 'FAIL: a refused post must fail the run'; fail=1; fi
 check 'a refused post keeps the old versions' "$(seen)" '1.0 2.0'
-SLACK_WEBHOOK_URL='' run; check 'no webhook keeps the old versions' "$(seen)" '1.0 2.0'
+if SLACK_WEBHOOK_URL='' run; then echo 'FAIL: a missing webhook must fail the run'; fail=1; fi
+check 'no webhook keeps the old versions' "$(seen)" '1.0 2.0'
 run; check 'the change is posted once accepted' "$(posted)" ":package: *Coding agent releases*
 • *A* 1.0 → 1.1 (<https://a|changes>)"
 
