@@ -57,9 +57,12 @@ internal static class RoutedImportClassifier {
 
             int? serverLastLine;
             try {
-                if (options.HostedSessionId?.Invoke(s) is { } hosted && await client.FetchServerWatermarkAsync(hosted, ct) is not null) {
-                    results.Add(Classification(s with { SessionId = hosted }, meta, vendor, ImportCommand.ClassificationStatus.AlreadyLoaded, nonBlankCount));
-                    continue;
+                if (options.HostedSessionId?.Invoke(s) is { } hosted && await HostedStatusAsync(client, hosted, ct) is { } hostedStatus) {
+                    results.Add(Classification(s with { SessionId = hosted }, meta, vendor, hostedStatus, nonBlankCount) with { DiscoveredSessionId = s.SessionId });
+
+                    // An import by a kcap that did not look for the hosted id left a second copy, which a visibility
+                    // choice has to reach too.
+                    if (await client.FetchServerWatermarkAsync(s.SessionId, ct) is null) continue;
                 }
 
                 serverLastLine = await client.FetchServerLastLineAsync(s.SessionId, ct);
@@ -97,6 +100,14 @@ internal static class RoutedImportClassifier {
         }
 
         return results;
+    }
+
+    static async Task<ImportCommand.ClassificationStatus?> HostedStatusAsync(RoutedImportClient client, string hosted, CancellationToken ct) {
+        try {
+            return await client.FetchServerWatermarkAsync(hosted, ct) is null ? null : ImportCommand.ClassificationStatus.AlreadyLoaded;
+        } catch (SessionDeletedException) {
+            return ImportCommand.ClassificationStatus.Deleted;
+        }
     }
 
     /// <summary>A routed classification that resumes nowhere: a local failure, an exclusion candidate, or a server-side verdict.</summary>

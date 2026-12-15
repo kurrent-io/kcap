@@ -205,4 +205,35 @@ public class KiroImportSourceTests {
         await Assert.That(result.Outcome).IsEqualTo(ImportOutcome.Skipped);
         await Assert.That(server.LogEntries.Count(e => e.RequestMessage.Method == "POST")).IsEqualTo(0);
     }
+
+    /// <summary>A copy an older import stored under the UUID is classified beside the hosted session, so a visibility
+    /// choice reaches both, and both replace the row of an excluded session the user approved.</summary>
+    [Test]
+    [Arguments(204)]
+    [Arguments(410)]
+    public async Task a_hosted_kas_sessions_older_copy_is_classified_too(int hostedStatus) {
+        SeedKas("3cf6183eec465fec", KasChat, "2026-12-14T19:51:46.812Z", "kirocrew", "/work");
+        var token = SessionIds.ServerToken($"sess_{KasChat}");
+
+        using var server = WireMockServer.Start();
+        server.Given(Request.Create().WithPath("/api/sessions/*/last-line").UsingGet()).AtPriority(10)
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody("""{"last_line_number":999}"""));
+        server.Given(Request.Create().WithPath($"/api/sessions/{token}/last-line").UsingGet()).AtPriority(1)
+            .RespondWith(Response.Create().WithStatusCode(hostedStatus).WithBody(hostedStatus == 410 ? """{"error":"session_deleted"}""" : ""));
+        using var client = new HttpClient();
+
+        var source     = KasSource();
+        var discovered = await source.DiscoverAsync(new DiscoveryFilters(null, null, null, 0), CancellationToken.None);
+        var classified = await source.ClassifyAsync(discovered, new ClassifyContext(client, server.Url!, MinLines: 1, Home: new(Tmp.Path)), CancellationToken.None);
+        var uuid       = discovered.Single().SessionId;
+
+        await Assert.That(classified.Select(c => c.SessionId)).IsEquivalentTo([token, uuid]);
+
+        var excluded = classified[0] with { SessionId = uuid, DiscoveredSessionId = null, Status = ImportCommand.ClassificationStatus.Excluded };
+        var other    = excluded with { SessionId = "other" };
+        var replaced = ImportCommand.ReplaceOptedIn([excluded, other], classified);
+
+        await Assert.That(replaced.Select(c => c.SessionId)).IsEquivalentTo([token, uuid, "other"]);
+        await Assert.That(replaced.Count(c => c.Status == ImportCommand.ClassificationStatus.Excluded)).IsEqualTo(1);
+    }
 }

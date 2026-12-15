@@ -410,6 +410,9 @@ class ImportCommand(
         /// </summary>
         public string? ExcludedPathKey { get; init; }
 
+        /// The id discovery found the session under, when the server files it under another one.
+        public string? DiscoveredSessionId { get; init; }
+
         /// <summary>
         /// Set when an allow list is configured and the session is not admitted by it — its cwd
         /// under no <c>allowed_paths</c> root, or its repo not on <c>allowed_repos</c>, a cwd or
@@ -1595,9 +1598,12 @@ class ImportCommand(
             var resumed = await Task.WhenAll(sources.Select((s, idx) => s.ClassifyAsync(
                 [.. filteredPerSource[idx].Where(d => optedIn.Contains((d.Vendor, d.SessionId)))],
                 optedInContext, CancellationToken.None)));
-            var bySession = resumed.SelectMany(r => r).ToDictionary(c => (c.Vendor, c.SessionId));
 
-            classifications = [.. classifications.Select(c => bySession.GetValueOrDefault((c.Vendor, c.SessionId)) ?? c)];
+            for (var i = 0; i < sources.Count; i++) {
+                foreach (var c in resumed[i]) sourceBySession.TryAdd((c.Vendor, c.SessionId), sources[i]);
+            }
+
+            classifications = ReplaceOptedIn(classifications, [.. resumed.SelectMany(r => r)]);
             RefreshClassifiedCwds(classifications);
         }
 
@@ -4208,6 +4214,14 @@ class ImportCommand(
 
     sealed class CallbackProgress(Action<ImportProgress> onReport) : IProgress<ImportProgress> {
         public void Report(ImportProgress value) => onReport(value);
+    }
+
+    /// <summary>Puts each session's server classifications in place of its excluded row. A session can come back
+    /// under another id, or as two copies, so it is matched by the id discovery gave it.</summary>
+    internal static List<SessionClassification> ReplaceOptedIn(List<SessionClassification> classifications, IReadOnlyList<SessionClassification> resumed) {
+        var byDiscovered = resumed.ToLookup(c => (c.Vendor, c.DiscoveredSessionId ?? c.SessionId));
+
+        return [.. classifications.SelectMany(c => byDiscovered[(c.Vendor, c.SessionId)].DefaultIfEmpty(c))];
     }
 
     /// <summary>
