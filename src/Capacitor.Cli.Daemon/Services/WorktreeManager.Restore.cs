@@ -25,9 +25,11 @@ public partial class WorktreeManager {
         var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(worktreePath));
 
         // A directory deleted by hand stays registered, holding its branch and refusing an add at its path. Only that
-        // one registration goes: a prune would clear every other stale one too.
-        if (!Directory.Exists(worktreePath))
-            await WithWorktreeMetadataGate(repoPath, time, () => RunGitBestEffort(repoPath, time, "worktree", "remove", "--force", worktreePath));
+        // one registration goes: a prune would clear every other stale one too. Absence is checked inside the gate, so a
+        // checkout recreated meanwhile is not the one removed.
+        await WithWorktreeMetadataGate(repoPath, time, () => Directory.Exists(worktreePath)
+            ? Task.CompletedTask
+            : RunGitBestEffort(repoPath, time, "worktree", "remove", "--force", worktreePath));
 
         if (!string.IsNullOrWhiteSpace(branch) && await IsValidRefNameAsync(repoPath, branch)
          && await ReadLocalBranchAsync(repoPath, branch) is { Tip: { } tip, CheckedOut: false }) {
