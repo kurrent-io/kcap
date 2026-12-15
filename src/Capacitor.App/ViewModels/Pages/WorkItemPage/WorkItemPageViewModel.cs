@@ -141,15 +141,17 @@ public sealed partial class WorkItemPageViewModel : ReactiveObject, IPage {
             })
             .DisposeWith(_disposables);
 
+    const string LoadFailed = "Couldn't load this work item";
+
     void OnRead(WorkItemPartsDto? read) {
         if (read is null) {
             IsLoading = false;
-            if (_read is null) Message = "Couldn't load this work item";
+            if (_read is null) Message = LoadFailed;
             return;
         }
         var isFirst = _read is null;
         _read = read;
-        Message = null;
+        if (Message == LoadFailed) Message = null;
         Rebuild();
         IsLoading = false;
         if (isFirst) AimComposer();

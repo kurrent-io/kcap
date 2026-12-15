@@ -11,8 +11,9 @@ public sealed partial class WorkItemPageViewModel {
         Message = null;
         var recorded = await change(CancellationToken.None);
         if (IsDisposed) return recorded;
-        if (recorded) _rereads.OnNext(Unit.Default);
-        else Message = failure;
+        // A multi-step change can fail after an earlier step landed, so a failure rereads too.
+        if (!recorded) Message = failure;
+        _rereads.OnNext(Unit.Default);
         return recorded;
     }
 

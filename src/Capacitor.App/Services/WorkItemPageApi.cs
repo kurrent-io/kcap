@@ -138,6 +138,10 @@ public sealed class WorkItemPageApi(ICapacitorHttpClient http, ProfileContext pr
             }
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             throw;
+        } catch (OperationCanceledException) {
+            // An HTTP timeout: the server may have applied it, so readers reread rather than trust the optimistic view.
+            _changed.OnNext(Unit.Default);
+            return false;
         } catch (Exception ex) when (ex is HttpRequestException or System.Text.Json.JsonException) {
             return false;
         }
