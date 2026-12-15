@@ -19,13 +19,21 @@ public static unsafe class WebKitGtkNavigationGuard {
     public static bool TryInstall(nint webView, Func<Uri, bool> cancel, Action<Uri> newWindow) {
         if (!OperatingSystem.IsLinux() || webView == 0) return false;
         var signal = SignalLookup("decide-policy", WebViewGetType());
-        if (signal == 0 || SignalHandlersBlockMatched(webView, SignalMatchId, signal, 0, 0, 0, 0) == 0) return false;
+        if (signal == 0 || BlockHandlers(webView, signal) == 0) return false;
         var rule = GCHandle.Alloc(new Rule(cancel, newWindow));
         delegate* unmanaged[Cdecl]<nint, nint, int, nint, int> decide = &Decide;
         delegate* unmanaged[Cdecl]<nint, nint, void> release = &Release;
         if (SignalConnectData(webView, "decide-policy", (nint)decide, GCHandle.ToIntPtr(rule), (nint)release, 0) != 0) return true;
         rule.Free();
         return false;
+    }
+
+    // One at a time: GLib before 2.78 refuses to block by signal id alone, and Debian 12 ships 2.74.
+    static int BlockHandlers(nint instance, uint signal) {
+        var blocked = 0;
+        for (nuint id; (id = SignalHandlerFind(instance, SignalMatchId | SignalMatchUnblocked, signal, 0, 0, 0, 0)) != 0; blocked++)
+            SignalHandlerBlock(instance, id);
+        return blocked;
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

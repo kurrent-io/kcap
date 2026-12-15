@@ -99,6 +99,8 @@ public partial class PageViewer : UserControl {
     NativeWebView EnsureWebView() {
         if (_webView is not null) return _webView;
         var webView = new NativeWebView();
+        // The package tries WPE first, which none of the GTK hardening below can secure.
+        if (OperatingSystem.IsLinux()) webView.AdapterPreference = [WebViewAdapterType.WebKitGtk];
         // WebView2's adapter raises NavigationStarted for the top-level document only.
         var webView2 = false;
         webView.EnvironmentRequested += (_, e) => {
@@ -177,6 +179,13 @@ public partial class PageViewer : UserControl {
             } catch (Exception ex) {
                 Console.Error.WriteLine($"kcap: page message failed: {ex.Message}");
             }
+        };
+        // An adapter that fails to start raises no AdapterCreated; the package reports it only on AdapterInfo.
+        webView.PropertyChanged += (_, e) => {
+            if (e.Property != NativeWebView.AdapterInfoProperty || !ReferenceEquals(webView, _webView)
+             || webView.AdapterInfo is not DetailedWebViewAdapterInfo { UnavailableReason: { } reason }) return;
+            Console.Error.WriteLine($"kcap: the page web view could not start ({reason}); pages open in the browser");
+            _vm?.WebViewUnusable();
         };
         _webView = webView;
         WebHost.Child = webView;

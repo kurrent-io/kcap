@@ -12,6 +12,7 @@ internal static partial class WebKitGtkInterop {
     public const int PolicyNavigationAction = 0;
     public const int PolicyNewWindowAction = 1;
     public const uint SignalMatchId = 1;
+    public const uint SignalMatchUnblocked = 32;
 
     [LibraryImport(WebKit, EntryPoint = "webkit_web_view_get_type")]
     public static partial nuint WebViewGetType();
@@ -49,8 +50,11 @@ internal static partial class WebKitGtkInterop {
     [LibraryImport(GObject, EntryPoint = "g_signal_lookup", StringMarshalling = StringMarshalling.Utf8)]
     public static partial uint SignalLookup(string name, nuint type);
 
-    [LibraryImport(GObject, EntryPoint = "g_signal_handlers_block_matched")]
-    public static partial uint SignalHandlersBlockMatched(nint instance, uint mask, uint signalId, uint detail, nint closure, nint func, nint data);
+    [LibraryImport(GObject, EntryPoint = "g_signal_handler_find")]
+    public static partial nuint SignalHandlerFind(nint instance, uint mask, uint signalId, uint detail, nint closure, nint func, nint data);
+
+    [LibraryImport(GObject, EntryPoint = "g_signal_handler_block")]
+    public static partial void SignalHandlerBlock(nint instance, nuint handlerId);
 
     [LibraryImport(GObject, EntryPoint = "g_signal_connect_data", StringMarshalling = StringMarshalling.Utf8)]
     public static partial nuint SignalConnectData(nint instance, string signal, nint handler, nint data, nint destroyData, int flags);
