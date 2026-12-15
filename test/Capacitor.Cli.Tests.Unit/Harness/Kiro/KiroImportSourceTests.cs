@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core.Harness;
@@ -172,5 +173,75 @@ public class KiroImportSourceTests {
         await Assert.That(starts[KasChat]["previous_session_id"]?.GetValue<string>()).IsEqualTo(CliChat);
         await Assert.That(starts[KasChild]["parent_session_id"]?.GetValue<string>()).IsEqualTo(KasChat);
         await Assert.That(server.LogEntries.Count(e => e.RequestMessage.Path?.StartsWith("/hooks/transcript", StringComparison.Ordinal) == true)).IsGreaterThan(0);
+    }
+
+    /// <summary>The daemon records a hosted KAS session under the server's token of <c>sess_{uuid}</c>; an import that
+    /// looked for the UUID alone would store it a second time.</summary>
+    [Test]
+    [Arguments(204, nameof(ImportCommand.ClassificationStatus.AlreadyLoaded))]
+    [Arguments(200, nameof(ImportCommand.ClassificationStatus.AlreadyLoaded))]
+    [Arguments(410, nameof(ImportCommand.ClassificationStatus.Deleted))]
+    public async Task a_kas_session_the_daemon_recorded_is_not_sent(int hostedStatus, string expected) {
+        SeedKas("3cf6183eec465fec", KasChat, "2026-12-14T19:51:46.812Z", "kirocrew", "/work");
+        var token = SessionIds.ServerToken($"sess_{KasChat}");
+
+        using var server = WireMockServer.Start();
+        server.Given(Request.Create().WithPath("/api/sessions/*/last-line").UsingGet()).AtPriority(10).RespondWith(Response.Create().WithStatusCode(404));
+        server.Given(Request.Create().WithPath($"/api/sessions/{token}/last-line").UsingGet()).AtPriority(1)
+            .RespondWith(Response.Create().WithStatusCode(hostedStatus).WithBody(hostedStatus == 410 ? """{"error":"session_deleted"}""" : """{"last_line_number":3}"""));
+        server.Given(Request.Create().UsingPost()).RespondWith(Response.Create().WithStatusCode(200));
+        using var client = new HttpClient();
+
+        var source     = KasSource();
+        var discovered = await source.DiscoverAsync(new DiscoveryFilters(null, null, null, 0), CancellationToken.None);
+        var classified = (await source.ClassifyAsync(discovered, new ClassifyContext(client, server.Url!, MinLines: 1, Home: new(Tmp.Path)), CancellationToken.None)).Single();
+
+        await Assert.That(classified.Status.ToString()).IsEqualTo(expected);
+        if (classified.Status is not ImportCommand.ClassificationStatus.AlreadyLoaded) return;
+
+        await Assert.That(classified.SessionId).IsEqualTo(token);
+        var result = await source.ImportSessionAsync(classified, new ImportContext(client, server.Url!, false), CancellationToken.None);
+
+        await Assert.That(result.Outcome).IsEqualTo(ImportOutcome.Skipped);
+        await Assert.That(server.LogEntries.Count(e => e.RequestMessage.Method == "POST")).IsEqualTo(0);
+    }
+
+    /// <summary>A copy an older import stored under the UUID is classified beside the hosted session, so a visibility
+    /// choice reaches both before anything is sent, and both replace the row of an excluded session the user approved.
+    /// The copy is already loaded however few lines it holds: one classified new is narrowed only after its upload.</summary>
+    [Test]
+    [Arguments(204, 200)]
+    [Arguments(410, 200)]
+    [Arguments(204, 204)]
+    public async Task a_hosted_kas_sessions_older_copy_is_classified_too(int hostedStatus, int copyStatus) {
+        SeedKas("3cf6183eec465fec", KasChat, "2026-12-14T19:51:46.812Z", "kirocrew", "/work");
+        var token = SessionIds.ServerToken($"sess_{KasChat}");
+
+        using var server = WireMockServer.Start();
+        server.Given(Request.Create().WithPath("/api/sessions/*/last-line").UsingGet()).AtPriority(10)
+            .RespondWith(Response.Create().WithStatusCode(copyStatus).WithBody(copyStatus == 200 ? """{"last_line_number":0}""" : ""));
+        server.Given(Request.Create().WithPath($"/api/sessions/{token}/last-line").UsingGet()).AtPriority(1)
+            .RespondWith(Response.Create().WithStatusCode(hostedStatus).WithBody(hostedStatus == 410 ? """{"error":"session_deleted"}""" : ""));
+        using var client = new HttpClient();
+
+        var source     = KasSource();
+        var discovered = await source.DiscoverAsync(new DiscoveryFilters(null, null, null, 0), CancellationToken.None);
+        var classified = await source.ClassifyAsync(discovered, new ClassifyContext(client, server.Url!, MinLines: 1, Home: new(Tmp.Path)), CancellationToken.None);
+        var uuid       = discovered.Single().SessionId;
+
+        await Assert.That(classified.Select(c => c.SessionId)).IsEquivalentTo([token, uuid]);
+
+        var copy = classified.Single(c => c.SessionId == uuid);
+        await Assert.That(copy.Status).IsEqualTo(ImportCommand.ClassificationStatus.AlreadyLoaded);
+        var sent = await source.ImportSessionAsync(copy, new ImportContext(client, server.Url!, false), CancellationToken.None);
+        await Assert.That(sent.Outcome).IsEqualTo(ImportOutcome.Skipped);
+        await Assert.That(server.LogEntries.Count(e => e.RequestMessage.Method == "POST")).IsEqualTo(0);
+
+        var excluded = classified[0] with { SessionId = uuid, DiscoveredSessionId = null, Status = ImportCommand.ClassificationStatus.Excluded };
+        var other    = excluded with { SessionId = "other" };
+        var replaced = ImportCommand.ReplaceOptedIn([excluded, other], classified);
+
+        await Assert.That(replaced.Select(c => c.SessionId)).IsEquivalentTo([token, uuid, "other"]);
+        await Assert.That(replaced.Count(c => c.Status == ImportCommand.ClassificationStatus.Excluded)).IsEqualTo(1);
     }
 }

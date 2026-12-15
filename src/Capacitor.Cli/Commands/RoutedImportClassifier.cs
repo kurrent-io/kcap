@@ -57,6 +57,18 @@ internal static class RoutedImportClassifier {
 
             int? serverLastLine;
             try {
+                if (options.HostedSessionId?.Invoke(s) is { } hosted && await HostedStatusAsync(client, hosted, ct) is { } hostedStatus) {
+                    results.Add(Classification(s with { SessionId = hosted }, meta, vendor, hostedStatus, nonBlankCount) with { DiscoveredSessionId = s.SessionId });
+
+                    // An import by a kcap that did not look for the hosted id left a second copy. A visibility choice
+                    // has to reach it, and it takes no more lines: the hosted session holds the conversation already,
+                    // as the daemon's events rather than transcript lines, so its watermark never shows it.
+                    if (await client.FetchServerWatermarkAsync(s.SessionId, ct) is not null)
+                        results.Add(Classification(s, meta, vendor, ImportCommand.ClassificationStatus.AlreadyLoaded, nonBlankCount) with { DiscoveredSessionId = s.SessionId });
+
+                    continue;
+                }
+
                 serverLastLine = await client.FetchServerLastLineAsync(s.SessionId, ct);
             } catch (OperationCanceledException) when (options.RethrowProbeCancellation) {
                 throw;
@@ -92,6 +104,14 @@ internal static class RoutedImportClassifier {
         }
 
         return results;
+    }
+
+    static async Task<ImportCommand.ClassificationStatus?> HostedStatusAsync(RoutedImportClient client, string hosted, CancellationToken ct) {
+        try {
+            return await client.FetchServerWatermarkAsync(hosted, ct) is null ? null : ImportCommand.ClassificationStatus.AlreadyLoaded;
+        } catch (SessionDeletedException) {
+            return ImportCommand.ClassificationStatus.Deleted;
+        }
     }
 
     /// <summary>A routed classification that resumes nowhere: a local failure, an exclusion candidate, or a server-side verdict.</summary>

@@ -47,7 +47,9 @@ public class AcpEventEnvelopeWireCompatTests {
             RepoRemoteUrl:     "https://github.com/kurrent-io/widgets.git",
             RepoBranch:        "main",
             AgentId:           "agent-7",
-            AgentType:         "general-purpose"
+            AgentType:         "general-purpose",
+            Credits:            0.25,
+            ContextUsedPercent: 1.5
         );
 
         var json = JsonSerializer.Serialize(env, CapacitorJsonContext.Default.AcpEventEnvelope);
@@ -80,7 +82,9 @@ public class AcpEventEnvelopeWireCompatTests {
             ["context_window_tokens"] = 200_000,
             ["timestamp_iso"]         = "2026-07-08T00:00:00Z",
             ["ephemeral"]             = true,
-            ["item_id"]               = "item-42"
+            ["item_id"]               = "item-42",
+            ["credits"]               = 0.25,
+            ["context_used_percent"]  = 1.5
         };
         await Assert.That(WireJson.Pick(json, expected)).IsEqualTo(expected.ToJsonString());
 
@@ -136,6 +140,7 @@ public class AcpEventEnvelopeWireCompatTests {
         await Assert.That(AcpEventKind.SystemNote).IsEqualTo("system_note");
         await Assert.That(AcpEventKind.Plan).IsEqualTo("plan");
         await Assert.That(AcpEventKind.TokenUsage).IsEqualTo("token_usage");
+        await Assert.That(AcpEventKind.CreditUsage).IsEqualTo("credit_usage");
     }
 
     [Test]
