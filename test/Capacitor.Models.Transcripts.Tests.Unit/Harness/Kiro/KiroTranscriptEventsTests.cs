@@ -416,6 +416,9 @@ public class KiroTranscriptEventsTests {
 
     [Test]
     [Arguments("fs_read", AcpToolKind.Read)]
+    [Arguments("read", AcpToolKind.Read)]
+    [Arguments("read_file", AcpToolKind.Read)]
+    [Arguments("shell", AcpToolKind.Execute)]
     [Arguments("fs_write", AcpToolKind.Edit)]
     [Arguments("execute_bash", AcpToolKind.Execute)]
     [Arguments("grep", AcpToolKind.Search)]
