@@ -135,27 +135,26 @@ public static class KiroUsage {
     public static int BackfillLineNumber(int anchorPosition) => checked(BackfillLineBase + anchorPosition);
 
     /// <summary>
-    /// What an import sends, numbered: the transcript with each reply's context fill and no credits, then a backfill
-    /// line for each turn whose reply is at or after <paramref name="startLine"/>. A turn's credits ride only its
+    /// What an import sends, numbered: the transcript with each reply's context fill and no credits, and before each
+    /// reply at or after <paramref name="startLine"/> its turn's backfill line. A turn's credits ride only its
     /// backfill, which a live recorder sends on the same id, so a session imported while it is recorded counts them
-    /// once. A turn whose reply the server already holds gets none: an import may have stamped its credits there.
+    /// once. Backfill numbers never move the server's watermark, so a retry resuming before a reply sends its backfill
+    /// again rather than losing it. A turn whose reply the server already holds gets none: an earlier import may have
+    /// stamped its credits there.
     /// </summary>
     public static IReadOnlyList<(string Line, int Number)> ImportLines(
             IReadOnlyList<string> lines, IReadOnlyDictionary<string, TurnUsage> anchors, int startLine) {
-        var rows = new List<(string, int)>(lines.Count + anchors.Count);
-        var sent = new HashSet<string>(StringComparer.Ordinal);
+        var positions = anchors.Keys.Select((anchor, i) => (anchor, i)).ToDictionary(x => x.anchor, x => x.i, StringComparer.Ordinal);
+        var rows      = new List<(string, int)>(lines.Count + anchors.Count);
+        var sent      = new HashSet<string>(StringComparer.Ordinal);
 
         for (var i = 0; i < lines.Count; i++) {
             var line = lines[i];
-            if (i >= startLine && ReplyId(line) is { } id && anchors.ContainsKey(id)) sent.Add(id);
-            rows.Add((string.IsNullOrWhiteSpace(line) ? line : EnrichLine(line, anchors, withCredits: false), i));
-        }
+            if (i >= startLine && ReplyId(line) is { } id && anchors.TryGetValue(id, out var usage) && sent.Add(id)
+             && usage is not { Credits: 0, ContextPct: null })
+                rows.Add((BackfillLine(id, usage.Credits, usage.ContextPct), BackfillLineNumber(positions[id])));
 
-        var position = 0;
-        foreach (var (anchor, usage) in anchors) {
-            if (sent.Contains(anchor) && usage is not { Credits: 0, ContextPct: null })
-                rows.Add((BackfillLine(anchor, usage.Credits, usage.ContextPct), BackfillLineNumber(position)));
-            position++;
+            rows.Add((string.IsNullOrWhiteSpace(line) ? line : EnrichLine(line, anchors, withCredits: false), i));
         }
 
         return rows;

@@ -28,18 +28,18 @@ public static class KiroKasSessions {
 
     /// <summary>Every KAS session directory under the root with its id.</summary>
     public static IEnumerable<(Guid Id, string Dir)> Enumerate(string sessionsRoot) {
-        List<string> dirs;
-
-        try {
-            dirs = Directory.EnumerateDirectories(sessionsRoot)
-                .SelectMany(workspace => Directory.EnumerateDirectories(workspace, KiroSessionId.KasPrefix + "*"))
-                .ToList();
-        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-            yield break;
-        }
-
-        foreach (var dir in dirs) {
+        foreach (var workspace in Directories(sessionsRoot, "*"))
+        foreach (var dir in Directories(workspace, KiroSessionId.KasPrefix + "*")) {
             if (KiroSessionId.TryParse(Path.GetFileName(dir), out var id)) yield return (id, dir);
+        }
+    }
+
+    /// <summary>An unreadable or vanished directory holds nothing, and costs none of its siblings.</summary>
+    static List<string> Directories(string parent, string pattern) {
+        try {
+            return Directory.EnumerateDirectories(parent, pattern).ToList();
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            return [];
         }
     }
 

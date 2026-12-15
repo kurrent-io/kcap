@@ -59,10 +59,22 @@ public class KiroUsageTests {
         var rows = KiroUsage.ImportLines(lines, KiroUsage.AnchorMap(Meta), startLine: 0);
 
         await Assert.That(rows.Count).IsEqualTo(3);
-        await Assert.That(rows[1].Line).Contains("5.2612");
-        await Assert.That(rows[1].Line).DoesNotContain("credits");
-        await Assert.That(rows[2]).IsEqualTo((KiroUsage.BackfillLine("a2", 0.75, 5.2612), KiroUsage.BackfillLineNumber(0)));
-        await Assert.That(rows.Take(2).Select(r => r.Number)).IsEquivalentTo([0, 1]);
+        await Assert.That(rows[1]).IsEqualTo((KiroUsage.BackfillLine("a2", 0.75, 5.2612), KiroUsage.BackfillLineNumber(0)));
+        await Assert.That(rows[2].Line).Contains("5.2612");
+        await Assert.That(rows[2].Line).DoesNotContain("credits");
+        await Assert.That(new[] { rows[0].Number, rows[2].Number }).IsEquivalentTo([0, 1]);
+    }
+
+    /// <summary>The backfill goes ahead of its reply and never moves the server's watermark, so an import that fails
+    /// after the server took the backfill resumes at or before the reply and sends it again.</summary>
+    [Test]
+    public async Task A_resumed_import_sends_the_backfill_of_a_reply_it_resends() {
+        string[] lines = ["""{"version":"v1","kind":"Prompt","data":{"message_id":"u1","content":[]}}""", Reply];
+
+        var rows = KiroUsage.ImportLines(lines, KiroUsage.AnchorMap(Meta), startLine: 1);
+
+        await Assert.That(rows[1].Number).IsEqualTo(KiroUsage.BackfillLineNumber(0));
+        await Assert.That(rows[2].Number).IsEqualTo(1);
     }
 
     /// <summary>The server already holds the reply, which an earlier import may have stamped with the credits.</summary>
