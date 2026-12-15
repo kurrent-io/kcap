@@ -79,14 +79,15 @@ public sealed class IdeCommand(
             profiles.Resolution.ServerUrl, reconnect.ReconnectAsync, time, CapacitorVersion.Current());
         var workContext = new ServerWorkContextSource(config, profiles, ClientsFrom<WorkContextClient>(http), time);
         var plans = new ServerPlanSource(config, profiles, ClientsFrom<SessionPlansClient>(http));
+        var heldApi = new HeldMessagesApi(http, profiles);
+        // Subscribed before the joins, so an agent is counted as shown before the join whose queue it keeps begins.
+        var messages = new AgentMessages(
+            lane.PendingInputChanged, lane.HeldMessagesChanged, lane.Status, directory.SessionAgents, host.WatchedAccess, access.EstablishedSessions, heldApi);
+        host.Messages = messages.Changes;
         // A pending prompt reaches the server lane only for a session it has joined, so it joins those of the agents shown.
         var joins = new SessionAccessLeases(
             directory.SessionAgents.CombineLatest(host.WatchedAgents, Watched), access.Acquire, TaskPoolScheduler.Default);
         using var showing = host.WatchedAgents.Subscribe(agents => shown.OnNext(agents.Count > 0));
-        var heldApi = new HeldMessagesApi(http, profiles);
-        var messages = new AgentMessages(
-            lane.PendingInputChanged, lane.HeldMessagesChanged, lane.Status, directory.SessionAgents, host.WatchedAccess, access.EstablishedSessions, heldApi);
-        host.Messages = messages.Changes;
         var context = new ContextHost(workContext, plans, lane.Status, profiles.Resolution.ServerUrl, time, host.Outbox, () => host.IsInitialized);
         var launches = new LaunchHost(
             host, daemon, lane, lane, new ServerAttachmentUploader(http, profiles), directory, sessions,
