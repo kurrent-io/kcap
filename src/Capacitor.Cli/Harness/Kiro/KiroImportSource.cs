@@ -218,6 +218,7 @@ internal sealed class KiroImportSource : IImportSource {
                 vendor:        Vendor,
                 lineNumberFor: lineNumberFor,
                 failOnError:   true,
+                requireFile:   true,
                 progress:      ctx.Progress);
         } catch {
             return ImportOutcome.Failed;
