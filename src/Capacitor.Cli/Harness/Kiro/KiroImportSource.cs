@@ -130,7 +130,15 @@ internal sealed class KiroImportSource : IImportSource {
         ) =>
         RoutedImportClassifier.ClassifyAsync(sessions, ctx, new RoutedClassifyOptions(Vendor, _time, IsImportRelevantLine, ImportPaths.TryGetLastWriteUtc) {
             RecordedEndedAt = s => s.SourceMeta.TryGetValue("LastTimestamp", out var lt) ? lt as DateTimeOffset? : null,
+            HostedSessionId = HostedSessionId,
         }, ct);
+
+    /// <summary>The id the server files a daemon-hosted KAS session under: ACP reports <c>sess_{uuid}</c>, which the
+    /// server encodes, so the UUID alone would store the session again.</summary>
+    static string? HostedSessionId(DiscoveredSession s) =>
+        KiroKasSessions.IsMessagesPath((string)s.SourceMeta["TranscriptPath"]!)
+            ? SessionIds.ServerToken(KiroSessionId.KasPrefix + (string)s.SourceMeta["DashedSessionId"]!)
+            : null;
 
     public async Task<ImportSessionResult> ImportSessionAsync(
             ImportCommand.SessionClassification classification,
@@ -138,10 +146,14 @@ internal sealed class KiroImportSource : IImportSource {
             CancellationToken                   ct
         ) {
         var transcriptPath = (string)classification.SourceMeta!["TranscriptPath"]!;
+        var dashed = classification.SourceMeta!.TryGetValue("DashedSessionId", out var d) ? d as string : null;
+
+        // Classified under its hosted id: the daemon recorded it, and its hooks name the session by that id.
+        if (Guid.TryParse(dashed, out var own) && classification.SessionId != own.ToString("N")) return ImportOutcome.Skipped;
+
         if (!File.Exists(transcriptPath)) return ImportOutcome.Failed;
 
         var cwd    = classification.SourceMeta!.TryGetValue("Cwd", out var c) ? c as string : null;
-        var dashed = classification.SourceMeta!.TryGetValue("DashedSessionId", out var d) ? d as string : null;
         var model  = classification.SourceMeta!.TryGetValue("Model", out var m) ? m as string : null;
 
         // Lifecycle uses the dashed id (matches the live agentSpawn hook so a

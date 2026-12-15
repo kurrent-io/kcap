@@ -57,6 +57,11 @@ internal static class RoutedImportClassifier {
 
             int? serverLastLine;
             try {
+                if (options.HostedSessionId?.Invoke(s) is { } hosted && await client.FetchServerWatermarkAsync(hosted, ct) is not null) {
+                    results.Add(Classification(s with { SessionId = hosted }, meta, vendor, ImportCommand.ClassificationStatus.AlreadyLoaded, nonBlankCount));
+                    continue;
+                }
+
                 serverLastLine = await client.FetchServerLastLineAsync(s.SessionId, ct);
             } catch (OperationCanceledException) when (options.RethrowProbeCancellation) {
                 throw;
