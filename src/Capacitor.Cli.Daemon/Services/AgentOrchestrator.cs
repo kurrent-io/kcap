@@ -362,6 +362,10 @@ internal record AgentInstance(
     /// never capturable (a non-live/degenerate pid — nothing to track).</summary>
     public string? StartIdentity { get; set; }
 
+    /// <summary>The pid <see cref="StartIdentity"/> was captured for. Some runtimes report 0 once torn down, and a teardown
+    /// still has to tell whether that child outlived its kill.</summary>
+    public int StartPid { get; set; }
+
     /// <summary>Temp MCP config path written for hosted PR reviews; deleted on cleanup.</summary>
     public string? McpConfigPath { get; set; }
 
@@ -2075,6 +2079,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // The record's identity_kind makes "" a well-formed, distinguishable
             // IdentityUnavailable marker rather than an inferred-from-emptiness convention.
             agent.StartIdentity = capturedStartIdentity; // "" is intentional, not a bug
+            agent.StartPid      = pid;
 
             var identityKind = capturedStartIdentity.Length == 0
                 ? PidIdentityKind.IdentityUnavailable
@@ -2098,6 +2103,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
 
         agent.StartIdentity = identity;
+        agent.StartPid      = pid;
 
         // Write throws on I/O failure → propagates → post-insert single-flight cleanup (fail closed):
         // a spawned, capturable child we cannot durably record must not stay admitted without a record.
@@ -7064,8 +7070,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // captured on agent.Runtime, so disposing it below doesn't lose it.
         try { await agent.ExitedCts.CancelAsync(); } catch { /* best-effort */ }
 
-        // Read before the dispose, which clears it in some runtimes.
-        var pid = agent.Runtime.Pid;
+        // Read before the dispose, which clears it in some runtimes; an earlier dispose leaves the spawn-time pid.
+        var pid = agent.Runtime.Pid is > 0 and var current ? current : agent.StartPid;
 
         // Each cleanup step is best-effort so later steps still run
         try { await agent.Runtime.DisposeAsync(); } catch (Exception ex) { LogCleanupStepFailed(ex, "disposing process", agentId); }

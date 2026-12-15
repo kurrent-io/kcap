@@ -120,8 +120,6 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
 
     CodexAppServerConnection? _connection;
     IAcpProcess?              _process;
-    // Outlives the teardown that clears _process, so cleanup can still check whether the child survived its kill.
-    int                       _lastPid;
     Task                      _runLoop = Task.CompletedTask;
     CancellationTokenSource?  _childCts;   // per-child read-loop token, so a teardown unblocks the loop
     volatile bool             _restarting; // true only across the hook-trust seed-and-restart window
@@ -204,7 +202,7 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
     // ── IHostedAgentRuntime: identity / lifecycle observables ──────────────────────────────────
 
     public string Vendor              => "codex";
-    public int    Pid                 => _process?.Pid ?? _lastPid;
+    public int    Pid                 => _process?.Pid ?? 0;
     public bool   HasExited           => _process?.HasExited ?? false;
     public int?   ExitCode            => _process?.ExitCode;
     public bool   EmitsTerminalOutput => false;
@@ -352,7 +350,6 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
         var (connection, process) = await _spawn(hookStateSeed, ct).ConfigureAwait(false);
         _connection = connection;
         _process    = process;
-        _lastPid    = process.Pid;
 
         connection.OnNotification  += HandleNotification;
         // A launch that raises approvals forwards requestApproval to the user; one under never keeps
