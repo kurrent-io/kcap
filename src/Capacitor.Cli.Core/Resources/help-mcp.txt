@@ -124,6 +124,10 @@ mcp flows:
   catalogue flows an operator marked `offer: proactive`, so the agent can offer
   them at the right moment. Nothing is listed against a server that predates
   flow guidance.
+  On Claude Code, Codex and Muse the hook sends the team memory index, these
+  flows and, for a hosted agent, how to wait with `schedule_wakeup` again after
+  each compaction. `kcap-flows` also gives a hosted agent its waiting rule in
+  the server instructions.
 
 mcp memory:
   Exposes ten tools — search_memories, get_memory, save_memory, update_memory,

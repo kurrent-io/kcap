@@ -24,7 +24,7 @@ static partial class WakeUpTools {
         new(Schedule,
             "The only way a hosted agent comes back to its work later: after the delay, kcap delivers the prompt to you as your next input, waking you if you are idle. " +
             "Use it whenever your next step depends on something that finishes later, such as CI and the reviewers' findings after a push, a deploy or a long build, " +
-            "instead of sleeping, polling, or ending your turn with a promise to check back, which nothing will keep. " +
+            "instead of sleeping, polling, relying on a background job's completion notice, or ending your turn with a promise to check back, which nothing will keep. " +
             "After scheduling, END YOUR TURN. When it fires and the thing is still not done, schedule another, unless it is plainly stuck: then report it as the blocker. " +
             "Give exactly one of delay_minutes and at; a wake-up fires between 1 minute and 7 days from now. " +
             "The prompt is delivered exactly as written, so name what to check; the task itself is already in your context. " +
