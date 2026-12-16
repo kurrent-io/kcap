@@ -56,7 +56,7 @@ _+3 more_
 *B* 2.0: no change in 1 day"
 
 versions 1.1 '' >"$tmp/latest.json"; dates 3 1; run
-check 'a failed feed is named' "$(posted)" "$none
+check 'a failed feed is named, and nothing new is not claimed' "$(posted)" "$some
 
 *A* 1.1: no change in 3 days
 :warning: *B* could not be checked, last seen at 2.0"

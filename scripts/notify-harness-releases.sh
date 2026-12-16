@@ -32,7 +32,7 @@ text="$(jq -rn --slurpfile seen "$seen" --slurpfile latest "$latest" --slurpfile
      | "*\(.name)* \(.new | literal): \(.notes.released | age)"] as $same
   | [$all[] | select(.new == null)
      | ":warning: *\(.name)* could not be checked" + (if .old then ", last seen at \(.old | literal)" else "" end)] as $failed
-  | [ (if $changed == [] and all($all[]; .old != null) then ":package: *No new coding agent releases since the last post*"
+  | [ (if $changed == [] and all($all[]; .old != null and .new != null) then ":package: *No new coding agent releases since the last post*"
         else ":package: *Coding agent releases*" end),
       $changed[],
       ($same + $failed | if . != [] then join("\n") else empty end) ]
