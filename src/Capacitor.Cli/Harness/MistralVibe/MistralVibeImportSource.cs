@@ -212,7 +212,7 @@ internal sealed class MistralVibeImportSource(
             var agentType = subagent.AgentType ?? "subagent";
 
             // The server forgets across a restart that it recorded a start, and would record a second run of the subagent.
-            var watermark = await client.FetchServerLastLineAsync(sessionId, ct, agentId);
+            var watermark = await client.FetchServerWatermarkAsync(sessionId, ct, agentId);
             if (watermark is null
              && !await client.PostSyntheticHookAsync("subagent-start", SubagentHookPayloads.Start(sessionId, agentId, agentType, childDir, strict: true), ct))
                 throw new HttpRequestException($"subagent-start failed for {subagent.ChildSessionId}");
@@ -221,7 +221,7 @@ internal sealed class MistralVibeImportSource(
             try {
                 sentAny |= await SessionImporter.SendTranscriptBatches(
                     httpClient: ctx.HttpClient, baseUrl: ctx.BaseUrl, sessionId: sessionId,
-                    filePath: filePath, agentId: agentId, startLine: watermark is { } w ? w + 1 : 0,
+                    filePath: filePath, agentId: agentId, startLine: watermark is { } w and >= 0 ? w + 1 : 0,
                     time: time, vendor: Vendor, failOnError: true, progress: ctx.Progress) > 0;
             } finally {
                 DeleteTemporary(filePath);

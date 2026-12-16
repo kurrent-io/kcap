@@ -93,10 +93,10 @@ public class MistralVibeImportSourceTests : IDisposable {
             string.Join('\n', [Message("c1", "user", "count them"), Message("c2", "assistant", "three")]));
 
     /// <param name="parentLastLine">The last line the server holds for the parent; null when it has never seen it.</param>
-    /// <param name="childLastLine">The same for the subagent.</param>
+    /// <param name="childLastLine">The same for the subagent; <see cref="TranscriptImportLedger.NoLines"/> when it was registered and no line followed.</param>
     async Task<ImportSessionResult> ImportAsync(
             Func<string, Task<RepositoryPayload?>>? detectRepository = null, int? parentLastLine = null, int? childLastLine = null, int subagentStartStatus = 200) {
-        static IResponseBuilder LastLine(int? line) => line is { } n
+        static IResponseBuilder LastLine(int? line) => line is TranscriptImportLedger.NoLines ? Response.Create().WithStatusCode(204) : line is { } n
             ? Response.Create().WithStatusCode(200).WithBody($$"""{"last_line_number":{{n}}}""")
             : Response.Create().WithStatusCode(404);
 
@@ -178,16 +178,17 @@ public class MistralVibeImportSourceTests : IDisposable {
     /// what adds them. A subagent the server already holds is not registered again, which would start a second
     /// run of it, but is still completed, since live capture never posts its stop.</summary>
     [Test]
-    [Arguments(null, true)]
-    [Arguments(1, false)]
-    public async Task An_already_loaded_session_sends_only_the_subagent_lines_the_server_lacks(int? childLastLine, bool sends) {
+    [Arguments(null, true, true)]
+    [Arguments(TranscriptImportLedger.NoLines, false, true)]
+    [Arguments(1, false, false)]
+    public async Task An_already_loaded_session_sends_only_what_the_server_lacks_of_a_subagent(int? childLastLine, bool registers, bool sends) {
         LayOutParent(Spawn($"child-{AgentId}"));
         LayOutChild();
 
         var result = await ImportAsync(parentLastLine: 2, childLastLine: childLastLine);
 
         await Assert.That(result.SentChildContent).IsEqualTo(sends);
-        await Assert.That(PostedRoutes().Contains("/hooks/subagent-start")).IsEqualTo(sends);
+        await Assert.That(PostedRoutes().Contains("/hooks/subagent-start")).IsEqualTo(registers);
         await Assert.That(PostedRoutes()).Contains("/hooks/subagent-stop");
         await Assert.That(Posted("/hooks/transcript").Select(b => (string?)b["agent_id"])).IsEquivalentTo(sends ? new string?[] { AgentId } : []);
     }
