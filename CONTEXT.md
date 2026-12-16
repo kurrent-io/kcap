@@ -12,6 +12,12 @@ A session records tool invocations and the outcomes the harness reports. See [Ca
 
 **Hint** is an unconfirmed possibility suggested by a command or script. It cannot establish execution or count as a requested operation.
 
+**Skill availability** is a snapshot of versions present on disk, visible to the harness or offered on a specific turn. These are distinct observations.
+
+**Skill load** records evidence of instruction delivery. An inferred file read stays distinguishable from a confirmed injection. Neither proves the agent followed the instructions.
+
+**MCP server key** groups observed aliases only when a known binding establishes identity. The original spelling and its source remain available for inspection.
+
 **Interrupt** is a request for approval or input. Its resolution records the decision. An approval alone cannot establish execution.
 
 **Progress** is a nonterminal observation. It leaves the call open.

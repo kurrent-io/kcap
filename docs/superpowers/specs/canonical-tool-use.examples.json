@@ -376,7 +376,8 @@
           "details": {
             "mcp": {
               "server": "issues",
-              "tool": "get_issue"
+              "tool": "get_issue",
+              "provenance": "harness_reported"
             }
           },
           "timestamp": "2026-12-15T12:00:01Z"
@@ -571,8 +572,28 @@
   },
   {
     "scenario": "Skill and web search are independent of retrieval",
-    "expect": "One explicit skill, one search and one fetch. The synthetic status for the search supplies no hits.",
+    "expect": "One native request, one confirmed load of the discoverable version, one search and one fetch. Count the load once. The synthetic search status supplies no hits.",
     "events": [
+      {
+        "source": "root",
+        "id": "catalogue",
+        "type": "SkillsAvailable",
+        "payload": {
+          "basis": "discoverable",
+          "coverage": "complete",
+          "skills": [
+            {
+              "name": "review",
+              "doc_id": "13164b83-0870-42da-8be9-83fd687b7148",
+              "slug": "review",
+              "version": 3,
+              "content_hash": "sha256:bacd97bdbacd97bdbacd97bdbacd97bdbacd97bdbacd97bdbacd97bdbacd97bd"
+            }
+          ],
+          "turn_id": "turn-1",
+          "timestamp": "2026-12-15T11:59:59Z"
+        }
+      },
       {
         "source": "root",
         "id": "web",
@@ -656,6 +677,30 @@
       },
       {
         "source": "root",
+        "id": "review-loaded",
+        "type": "SkillLoaded",
+        "payload": {
+          "skill": {
+            "name": "review",
+            "doc_id": "13164b83-0870-42da-8be9-83fd687b7148",
+            "slug": "review",
+            "version": 3,
+            "content_hash": "sha256:bacd97bdbacd97bdbacd97bdbacd97bdbacd97bdbacd97bdbacd97bdbacd97bd"
+          },
+          "evidence": "native",
+          "confidence": "confirmed",
+          "turn_id": "turn-1",
+          "source_event_id": "skill-result",
+          "call": {
+            "call_event_id": "web",
+            "call_index": 0
+          },
+          "availability_event_id": "catalogue",
+          "timestamp": "2026-12-15T12:00:02Z"
+        }
+      },
+      {
+        "source": "root",
         "id": "page",
         "type": "ToolResultReceived",
         "payload": {
@@ -667,6 +712,391 @@
           "details": {
             "output_truncated": true
           },
+          "timestamp": "2026-12-15T12:00:03Z"
+        }
+      }
+    ]
+  },
+  {
+    "scenario": "An injected skill is reread in a mixed shell command",
+    "expect": "One confirmed activation. Keep the read inference separately. The ledger establishes only materialization. No discoverable denominator. The whole command stays execute.",
+    "events": [
+      {
+        "source": "root",
+        "id": "installed",
+        "type": "SkillsAvailable",
+        "payload": {
+          "basis": "materialized",
+          "coverage": "complete",
+          "skills": [
+            {
+              "name": "review",
+              "doc_id": "13164b83-0870-42da-8be9-83fd687b7148",
+              "slug": "review",
+              "version": 3,
+              "content_hash": "sha256:bacd97bdbacd97bdbacd97bdbacd97bdbacd97bdbacd97bdbacd97bdbacd97bd"
+            }
+          ],
+          "timestamp": "2026-12-15T12:00:00Z"
+        }
+      },
+      {
+        "source": "root",
+        "id": "instructions",
+        "type": "SkillLoaded",
+        "payload": {
+          "skill": {
+            "name": "review",
+            "doc_id": "13164b83-0870-42da-8be9-83fd687b7148",
+            "slug": "review",
+            "version": 3,
+            "content_hash": "sha256:bacd97bdbacd97bdbacd97bdbacd97bdbacd97bdbacd97bdbacd97bdbacd97bd"
+          },
+          "evidence": "injected",
+          "confidence": "confirmed",
+          "turn_id": "t2",
+          "availability_event_id": "installed",
+          "extensions": {
+            "codex": {
+              "record_id": "injection-7"
+            }
+          },
+          "timestamp": "2026-12-15T12:00:01Z"
+        }
+      },
+      {
+        "source": "root",
+        "id": "mixed",
+        "type": "AssistantToolCallsGenerated",
+        "payload": {
+          "tool_calls": [
+            {
+              "call_id": "mix",
+              "tool_name": "exec_command",
+              "arguments": {
+                "cmd": "rtk cat RTK.md skills/review/SKILL.md && rtk git status"
+              },
+              "tool_kind": "execute",
+              "invocation": {
+                "via": "shell",
+                "inputs": [
+                  {
+                    "role": "command",
+                    "argument_pointer": "/cmd"
+                  }
+                ]
+              }
+            }
+          ],
+          "timestamp": "2026-12-15T12:00:02Z"
+        }
+      },
+      {
+        "source": "root",
+        "id": "read-output",
+        "type": "ToolResultReceived",
+        "payload": {
+          "call_id": "mix",
+          "origin": "reported",
+          "outcome": "succeeded",
+          "result": "[redacted matched instruction text]\nclean",
+          "details": {
+            "exit_code": 0
+          },
+          "timestamp": "2026-12-15T12:00:03Z"
+        }
+      },
+      {
+        "source": "root",
+        "id": "reread",
+        "type": "SkillLoaded",
+        "payload": {
+          "skill": {
+            "name": "review",
+            "doc_id": "13164b83-0870-42da-8be9-83fd687b7148",
+            "slug": "review",
+            "version": 3,
+            "content_hash": "sha256:bacd97bdbacd97bdbacd97bdbacd97bdbacd97bdbacd97bdbacd97bdbacd97bd"
+          },
+          "evidence": "file_read",
+          "confidence": "inferred",
+          "turn_id": "t2",
+          "source_event_id": "read-output",
+          "call": {
+            "call_event_id": "mixed",
+            "call_index": 0
+          },
+          "availability_event_id": "installed",
+          "timestamp": "2026-12-15T12:00:04Z"
+        }
+      }
+    ]
+  },
+  {
+    "scenario": "An explicit parent and three different MCP failures",
+    "expect": "The alias has a verified registry binding. The parsed name has none. A returned resource link is no additional request. Count three MCP calls and one script. Only the first call has a known parent.",
+    "events": [
+      {
+        "source": "root",
+        "id": "wrapper",
+        "type": "AssistantToolCallsGenerated",
+        "payload": {
+          "tool_calls": [
+            {
+              "call_id": "js",
+              "tool_name": "exec",
+              "tool_kind": "execute",
+              "arguments": {
+                "input": "await tools[name](args)"
+              },
+              "invocation": {
+                "via": "code",
+                "language": "javascript"
+              }
+            }
+          ],
+          "timestamp": "2026-12-15T12:00:00Z"
+        }
+      },
+      {
+        "source": "root",
+        "id": "nested",
+        "type": "AssistantToolCallsGenerated",
+        "payload": {
+          "tool_calls": [
+            {
+              "call_id": "mc1",
+              "tool_name": "get_plan",
+              "tool_kind": "other",
+              "arguments": {},
+              "invocation": {
+                "via": "mcp",
+                "mcp": {
+                  "server": "plugin_kcap_kcap-plans",
+                  "tool": "get_plan",
+                  "method": "tools/call",
+                  "server_key": "kcap-plans",
+                  "provenance": "harness_reported",
+                  "read_only_hint": true
+                },
+                "parent_call": {
+                  "call_event_id": "wrapper",
+                  "call_index": 0
+                }
+              }
+            },
+            {
+              "call_id": "mc2",
+              "tool_name": "mcp__local__test",
+              "tool_kind": "other",
+              "arguments": {},
+              "invocation": {
+                "via": "mcp",
+                "mcp": {
+                  "server": "local",
+                  "tool": "test",
+                  "method": "tools/call",
+                  "provenance": "name_parsed"
+                }
+              }
+            },
+            {
+              "call_id": "mc3",
+              "tool_name": "read_resource",
+              "tool_kind": "other",
+              "arguments": {
+                "uri": "docs://help"
+              },
+              "invocation": {
+                "via": "mcp",
+                "mcp": {
+                  "server": "docs",
+                  "method": "resources/read",
+                  "resource_uri": "docs://help",
+                  "provenance": "harness_reported"
+                }
+              }
+            }
+          ],
+          "timestamp": "2026-12-15T12:00:01Z"
+        }
+      },
+      {
+        "source": "root",
+        "id": "fault",
+        "type": "ToolResultReceived",
+        "payload": {
+          "call_id": "mc1",
+          "origin": "reported",
+          "outcome": "failed",
+          "result": "{\"isError\":true,\"content\":[{\"type\":\"resource_link\",\"uri\":\"docs://help\",\"name\":\"Help\"}],\"structuredContent\":{\"reason\":\"missing\"}}",
+          "details": {
+            "mcp_result": {
+              "is_error": true,
+              "error_kind": "tool",
+              "body_format": "call_tool_result"
+            }
+          },
+          "timestamp": "2026-12-15T12:00:02Z"
+        }
+      },
+      {
+        "source": "root",
+        "id": "bad-method",
+        "type": "ToolResultReceived",
+        "payload": {
+          "call_id": "mc2",
+          "origin": "reported",
+          "outcome": "failed",
+          "result": "Method unavailable",
+          "details": {
+            "mcp_result": {
+              "error_kind": "protocol"
+            }
+          },
+          "timestamp": "2026-12-15T12:00:03Z"
+        }
+      },
+      {
+        "source": "root",
+        "id": "offline",
+        "type": "ToolResultReceived",
+        "payload": {
+          "call_id": "mc3",
+          "origin": "reported",
+          "outcome": "failed",
+          "result": "Connection lost",
+          "details": {
+            "mcp_result": {
+              "error_kind": "transport"
+            }
+          },
+          "timestamp": "2026-12-15T12:00:04Z"
+        }
+      }
+    ]
+  },
+  {
+    "scenario": "A watched question accompanies plan and agent requests",
+    "expect": "Three requested actions. The observed question and answer form one historical interrupt linked to slot two. No live prompt or child lifecycle is inferred.",
+    "events": [
+      {
+        "source": "root",
+        "id": "actions",
+        "type": "AssistantToolCallsGenerated",
+        "payload": {
+          "tool_calls": [
+            {
+              "call_id": "agent1",
+              "tool_name": "spawn_agent",
+              "arguments": {
+                "message": "Check logs"
+              },
+              "tool_kind": "other",
+              "invocation": {
+                "via": "native"
+              },
+              "operations": [
+                {
+                  "tool_kind": "other",
+                  "agent": {
+                    "action": "spawn"
+                  }
+                }
+              ]
+            },
+            {
+              "call_id": "plan1",
+              "tool_name": "update_plan",
+              "arguments": {
+                "plan": []
+              },
+              "tool_kind": "other",
+              "invocation": {
+                "via": "native"
+              },
+              "operations": [
+                {
+                  "tool_kind": "other",
+                  "plan_update": {
+                    "action": "replace"
+                  }
+                }
+              ]
+            },
+            {
+              "call_id": "q1",
+              "tool_name": "request_user_input_async",
+              "arguments": {
+                "questions": [
+                  {
+                    "title": "Continue?"
+                  }
+                ]
+              },
+              "tool_kind": "other",
+              "invocation": {
+                "via": "native"
+              },
+              "operations": [
+                {
+                  "tool_kind": "other",
+                  "user_question": {
+                    "question_count": 1
+                  }
+                }
+              ]
+            }
+          ],
+          "timestamp": "2026-12-15T12:00:00Z"
+        }
+      },
+      {
+        "source": "root",
+        "id": "question",
+        "type": "InterruptIssued",
+        "payload": {
+          "request_id": "ask-1",
+          "kind": "input",
+          "call_id": "q1",
+          "call_event_id": "actions",
+          "call_index": 2,
+          "questions": [
+            {
+              "id": "q",
+              "prompt": "Continue?"
+            }
+          ],
+          "evidence_limited": true,
+          "timestamp": "2026-12-15T12:00:01Z"
+        }
+      },
+      {
+        "source": "root",
+        "id": "answer",
+        "type": "InterruptResolved",
+        "payload": {
+          "request_id": "ask-1",
+          "outcome": "answered",
+          "answers": [
+            {
+              "question_id": "q",
+              "text": "Yes"
+            }
+          ],
+          "evidence_limited": true,
+          "timestamp": "2026-12-15T12:00:02Z"
+        }
+      },
+      {
+        "source": "root",
+        "id": "accepted",
+        "type": "ToolResultReceived",
+        "payload": {
+          "call_id": "q1",
+          "origin": "reported",
+          "outcome": "succeeded",
+          "result": "Question submitted",
           "timestamp": "2026-12-15T12:00:03Z"
         }
       }

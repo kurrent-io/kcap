@@ -78,6 +78,14 @@ The hosted dispatch matcher may inspect the original line in memory for a record
 
 A short transaction may cover multiple inputs for efficiency. Its boundaries have no effect on event identity, payload or meaning. A redaction timeout holds that source at the line and retries under the existing longer budget. A permanently unreadable or oversized record follows the existing numbered capture-loss rule. A projection failure blocks the source and reports the first affected record. No raw fallback, skipped gap or fabricated success is allowed.
 
+### What the recorder can prove
+
+Use the [tool and skill rules](2026-12-15-canonical-tool-use-design.md) at the source. Persist the active discovery boundary, snapshot IDs by basis, version identities, turn-local read ranges, pending direct-call evidence and proven item aliases with the cursor. Keep path resolution and content matching local. Use only approved identifiers and bounded match state. Never retain raw instruction text in the checkpoint. A restart of the recorder can continue the same discovery interval. A fresh harness launch must establish visibility again.
+
+Append `SkillsAvailable` on the first observation and changes. Keep materialization separate from the visible catalogue and turn offers. A lost catalogue invalidates earlier certainty. Append `SkillLoaded` when delivery evidence arrives, even after a call has synced. Derive its ID from the source observation, skill identity and occurrence, independent of batch or restart. Count correlated evidence once in the projection. An import without contemporaneous evidence leaves versions and visibility unknown. None of these observations needs an agent-facing tool or blocks a live request.
+
+For hosted Codex, route by thread before committing the item and its aliases. A permitted rollout can supplement app-server coverage. Choose an authoritative source for each fact and deduplicate by proven identity across the two cursors. Never use order across feeds as a parent link. A missing rollout limits what the recorder can observe. The live lane still records decision evidence in session history independently.
+
 ### Storage and resume
 
 Use [Eventuous SQLite](https://eventuous.dev/dotnet/infra/sqlite/) as the preferred store. Pair the session stream with private streams of source state changes and periodic snapshots. Use an expected-version, atomic multi-stream append for history and progress. Advance a private session control stream on every commit, takeover and disable. Compare its version even on a state-only commit so a concurrent disable or takeover defeats a stale append. A subscription checkpoint written later cannot stand in for this transaction.
