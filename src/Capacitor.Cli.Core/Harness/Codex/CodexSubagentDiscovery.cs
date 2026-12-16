@@ -400,6 +400,9 @@ public static class CodexSubagentDiscovery {
                 : null;
     }
 
+    /// <summary>A subagent's agent id: its own thread id, dashless. Null for anything that is not a thread id.</summary>
+    public static string? AgentIdOf(string threadId) => Dashless(threadId);
+
     /// <summary>Normalizes a dashed or dashless GUID string to dashless lowercase; null in → null out.</summary>
     static string? Dashless(string? id) =>
         id is not null && Guid.TryParse(id, out var guid) ? guid.ToString("N") : null;

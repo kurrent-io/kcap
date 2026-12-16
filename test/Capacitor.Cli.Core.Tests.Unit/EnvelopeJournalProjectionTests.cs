@@ -51,6 +51,38 @@ public class EnvelopeJournalProjectionTests {
         await Assert.That(finished.At).IsEqualTo(new DateTimeOffset(2026, 10, 21, 9, 5, 0, TimeSpan.Zero));
     }
 
+    static ChatProjectionResult Read(IChatTranscriptProjection projection, AcpEventEnvelope envelope) =>
+        projection.ProjectWithInputs(EnvelopeJournalFormat.Write(envelope), 1, DateTimeOffset.UnixEpoch, projection.CreateContext("s", null));
+
+    /// Every agent of a session shares its journal, and a subagent's prompt is not something the person sent.
+    [Test]
+    [Arguments(AcpEventKind.UserMessage)]
+    [Arguments(AcpEventKind.AssistantText)]
+    [Arguments(AcpEventKind.ToolCall)]
+    [Arguments(AcpEventKind.ToolResult)]
+    public async Task What_a_subagent_did_stays_out_of_the_main_agents_chat(string kind) {
+        var result = Read(Sut, new AcpEventEnvelope(Kind: kind, Text: "t", ToolCallId: "c1", AgentId: "a1"));
+
+        await Assert.That(result.Envelopes).IsEmpty();
+        await Assert.That(result.SubmittedInputs).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_subagents_own_chat_shows_what_it_did_and_nothing_else() {
+        var own = TranscriptChat.SubagentJournal("a1");
+
+        await Assert.That(Read(own, new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "mine", AgentId: "a1")).Envelopes.Single().Text).IsEqualTo("mine");
+        await Assert.That(Read(own, new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "the main agent's")).Envelopes).IsEmpty();
+        await Assert.That(Read(own, new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "another's", AgentId: "a2")).Envelopes).IsEmpty();
+    }
+
+    /// Its start and finish are its parent's to show: in its own chat they would list it as a subagent of itself.
+    [Test]
+    [Arguments(AcpEventKind.SubagentStarted)]
+    [Arguments(AcpEventKind.SubagentCompleted)]
+    public async Task A_subagents_own_chat_does_not_list_it_as_a_run(string kind) =>
+        await Assert.That(Read(TranscriptChat.SubagentJournal("a1"), new AcpEventEnvelope(Kind: kind, AgentId: "a1")).Runs).IsEmpty();
+
     [Test]
     public async Task Vendor_registry_is_unchanged() {
         await Assert.That(TranscriptChat.For("claude")).IsNotNull();
