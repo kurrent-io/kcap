@@ -192,9 +192,8 @@ internal sealed class AgentControlHost {
         // A server without the receipt sends as one with it does, and does not say whether it held the text.
         return receipt?.Outcome switch {
             null      => new("accepted"),
-            "held"    => new("held", DispatchId: receipt.DispatchId),
             "dropped" => throw Refused("dropped", "The server took nothing: the agent takes no typed input, as a flow participant does."),
-            var word  => new(word),
+            var word  => new(word, DispatchId: receipt.DispatchId),
         };
     }
 
