@@ -128,7 +128,7 @@ public sealed partial class WindowsSingleInstanceLock : SingleInstanceLock {
     static async Task<string?> ReadAndCloseAsync(NamedPipeServerStream pipe) {
         await using (pipe) {
             try {
-                return await ReadLinkAsync(pipe);
+                return await ReadLinkAsync(pipe.ReadAsync, LinkTimeout);
             } catch (Exception ex) when (ex is IOException or OperationCanceledException) {
                 return null;
             }
@@ -139,19 +139,6 @@ public sealed partial class WindowsSingleInstanceLock : SingleInstanceLock {
         var link = await read;
         await earlier;
         if (link is not null) _links.Raise(link);
-    }
-
-    static async Task<string?> ReadLinkAsync(Stream pipe) {
-        var buffer = new byte[MaxLinkBytes + 1];
-        var length = 0;
-        while (length < buffer.Length) {
-            // One deadline per read: a continuation the thread pool runs late must not cancel a read whose bytes are already here.
-            using var timeout = new CancellationTokenSource(LinkTimeout, TimeProvider.System);
-            var read = await pipe.ReadAsync(buffer.AsMemory(length), timeout.Token);
-            if (read == 0) break;
-            length += read;
-        }
-        return length is 0 or > MaxLinkBytes ? null : Encoding.UTF8.GetString(buffer, 0, length);
     }
 
     // False when the running copy does not take links: it is shown, and the link opens on the web.
