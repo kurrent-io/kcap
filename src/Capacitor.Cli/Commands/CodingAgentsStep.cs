@@ -245,7 +245,7 @@ internal static class CodingAgentsStep {
         // decline (or a no-agents machine) guarantees zero artifact mutations. See
         // SetupDecisions.DecideInstallAgents for how SetupCommand derives InstallAgents.
         if (detected is { Claude: false, Codex: false, Cursor: false, Copilot: false, Gemini: false, Kiro: false, Pi: false, OpenCode: false, Antigravity: false, Vibe: false, Grok: false, Muse: false }) {
-            writeLine("  [yellow]⚠ No supported agent CLI detected.[/] Install Claude Code, Codex CLI, Cursor, Copilot CLI, Gemini CLI, Kiro CLI, Pi, OpenCode, Antigravity, Mistral Vibe, Grok, or Muse Code to start storing sessions.");
+            writeLine("  [yellow]⚠ No supported agent CLI detected.[/] Install Claude Code, Codex CLI, Cursor, Copilot CLI, Gemini CLI, Kiro CLI, Pi, OpenCode, Antigravity, Mistral Vibe, Grok Build, or Muse Code to start storing sessions.");
             writeLine("  [dim]· For Copilot in VS Code, open VS Code once and run setup again.[/]");
 
             return Task.FromResult(new Result(false, false, false, false, false));
@@ -840,22 +840,22 @@ internal static class CodingAgentsStep {
             Action<string>     writeLine
         ) {
         if (!detected.Grok) {
-            writeLine("  [dim]· Grok not detected — skipping[/]");
+            writeLine("  [dim]· Grok Build not detected — skipping[/]");
 
             return false;
         }
 
-        writeLine("  [green]✓[/] Grok detected");
+        writeLine("  [green]✓[/] Grok Build detected");
 
         if (options.SkipGrok) {
-            writeLine("  [dim]· Grok hooks skipped by flag[/]");
+            writeLine("  [dim]· Grok Build hooks skipped by flag[/]");
 
             return false;
         }
 
         // The hook file names the bare "kcap hook --grok" command, so Grok must find kcap on PATH.
         if (!installers.CapacitorOnPath()) {
-            writeLine("  [yellow]⚠[/] Grok hooks not installed — 'kcap' is not on PATH.");
+            writeLine("  [yellow]⚠[/] Grok Build hooks not installed — 'kcap' is not on PATH.");
             writeLine("    [dim]" + Markup.Escape(InstallProvenance.NotOnPathHint()) + "[/]");
 
             return false;
@@ -864,16 +864,16 @@ internal static class CodingAgentsStep {
         var edit = installers.InstallGrokHooks?.Invoke(paths.GrokHooksPath) ?? SettingsEdit.Failed;
 
         if (!Installed(edit)) {
-            writeLine($"  [yellow]⚠[/] Could not write Grok hooks to {Markup.Escape(paths.GrokHooksPath)}.");
+            writeLine($"  [yellow]⚠[/] Could not write Grok Build hooks to {Markup.Escape(paths.GrokHooksPath)}.");
 
             return false;
         }
 
         if (edit == SettingsEdit.Unchanged) {
-            writeLine(AlreadyInstalledLine("Grok hooks"));
+            writeLine(AlreadyInstalledLine("Grok Build hooks"));
         } else {
-            writeLine($"  [green]✓[/] Grok hooks installed ({Markup.Escape(paths.GrokHooksPath)})");
-            writeLine("  [dim]  Note: Grok loads hooks at startup — restart any running grok session to pick them up.[/]");
+            writeLine($"  [green]✓[/] Grok Build hooks installed ({Markup.Escape(paths.GrokHooksPath)})");
+            writeLine("  [dim]  Note: Grok Build loads hooks at startup — restart any running grok session to pick them up.[/]");
         }
 
         return true;

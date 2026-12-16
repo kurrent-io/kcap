@@ -27,7 +27,7 @@ internal static class GrokReviewerCapability {
     internal static string DenialReason(GrokReviewerDecision decision, string? installedVersion, string? minimumVersion) =>
         decision switch {
             GrokReviewerDecision.Disabled =>
-                "grok_unattended_reviewer_disabled: this daemon has explicitly disabled Grok as an unattended "
+                "grok_unattended_reviewer_disabled: this daemon has explicitly disabled Grok Build as an unattended "
               + "review-flow reviewer. Unset KCAP_GROK_UNATTENDED_REVIEWER in the daemon's environment (not on "
               + "the server) to restore the default, which is enabled, or set it to 1.",
             GrokReviewerDecision.VersionUnresolved =>

@@ -59,7 +59,7 @@ use_latest_release = true
 source = "pypi"
 pypi = "mistral-vibe"
 
-["Grok"]
+["Grok Build"]
 source = "regex"
 url = "https://registry.npmjs.org/-/package/@xai-official/grok/dist-tags"
 regex = '"latest":\s*"([^"]+)"'

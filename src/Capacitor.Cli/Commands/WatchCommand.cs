@@ -751,9 +751,9 @@ class WatchCommand(
                     () => new GrokSubagentTeardown(profiles, http, watchers, time).DrainAsync(sessionId, transcriptPath),
                     GrokSubagentTeardown.DrainCap, time);
 
-                if (!finalized) Log(time, "Parent-exit Grok subagent teardown cap elapsed; unfinalized subagents recover via: kcap import --grok");
+                if (!finalized) Log(time, "Parent-exit Grok Build subagent teardown cap elapsed; unfinalized subagents recover via: kcap import --grok");
             } catch (Exception ex) {
-                Log(time, $"Parent-exit Grok subagent teardown failed: {ex.Message}");
+                Log(time, $"Parent-exit Grok Build subagent teardown failed: {ex.Message}");
             }
         }
 
