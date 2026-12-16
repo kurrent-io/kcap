@@ -100,7 +100,9 @@ internal sealed class MistralVibeImportSource(
             try { lines = Materialize(s.SourceMeta).Lines; }
             catch { results.Add(RoutedImportClassifier.Classification(s, meta, Vendor, ImportCommand.ClassificationStatus.ProbeError, 0, "transcript read failed")); continue; }
 
-            meta.LastTimestamp = LastEntryTime(lines);
+            // A store that names no start falls back to its folder's creation time, which a copy makes later than its entries.
+            if (FirstEntryTime(lines) is { } first && (meta.FirstTimestamp is not { } named || first < named)) meta.FirstTimestamp = first;
+            meta.LastTimestamp = FirstEntryTime(lines.Reverse());
 
             var nonBlank = lines.Count(l => !string.IsNullOrWhiteSpace(l));
             if (nonBlank == 0) { results.Add(RoutedImportClassifier.Classification(s, meta, Vendor, ImportCommand.ClassificationStatus.ProbeError, 0, "empty transcript")); continue; }
@@ -298,11 +300,11 @@ internal sealed class MistralVibeImportSource(
         try { return File.GetCreationTimeUtc(dir); } catch { return null; }
     }
 
-    /// <summary>When the newest entry was created; null for a legacy transcript, whose lines carry no time.</summary>
-    static DateTimeOffset? LastEntryTime(IReadOnlyList<string> lines) {
-        for (var i = lines.Count - 1; i >= 0; i--) {
+    /// <summary>The time of the first line that carries one; null for a legacy transcript, whose lines carry none.</summary>
+    static DateTimeOffset? FirstEntryTime(IEnumerable<string> lines) {
+        foreach (var line in lines) {
             try {
-                using var doc = JsonDocument.Parse(lines[i]);
+                using var doc = JsonDocument.Parse(line);
                 if (doc.RootElement.IsObject && doc.RootElement.Num("createdAt") is { } ms) return DateTimeOffset.FromUnixTimeMilliseconds(ms);
             } catch (Exception e) when (e is JsonException or ArgumentOutOfRangeException) { }
         }

@@ -138,15 +138,21 @@ public class MistralVibeImportSourceTests : IDisposable {
         await Assert.That((string?)batch["repository"]!["repo_name"]).IsEqualTo("demo");
     }
 
-    /// <summary>Without a time of its own the end is stamped with the import's, which stretches the session to today.</summary>
+    /// <summary>The server stamps an end it is given no time for with the import's own. The store here names no start, and its
+    /// folder is newer than its entries, as a copied one is.</summary>
     [Test]
-    public async Task An_imported_session_ends_at_its_last_entry() {
-        LayOutParent(Entry("""{"id":"m3","type":"message","role":"assistant","content":"bye","createdAt":1791384615123,"generationStatus":"completed"}"""));
+    public async Task An_imported_session_spans_its_entries() {
+        LayOutParent(
+            Entry("""{"id":"m0","type":"message","role":"assistant","content":"hi","createdAt":1791384600000,"generationStatus":"completed"}"""),
+            Entry("""{"id":"m3","type":"message","role":"assistant","content":"bye","createdAt":1791384615123,"generationStatus":"completed"}"""));
 
         await ImportAsync();
 
         var end = Posted("/hooks/session-end/mistral-vibe").Single();
         await Assert.That((DateTimeOffset?)end["ended_at"]).IsEqualTo(DateTimeOffset.FromUnixTimeMilliseconds(1791384615123));
+
+        var start = Posted("/hooks/session-start/mistral-vibe").Single();
+        await Assert.That((DateTimeOffset?)start["started_at"]).IsEqualTo(DateTimeOffset.FromUnixTimeMilliseconds(1791384600000));
     }
 
     [Test]
