@@ -222,9 +222,9 @@ public class MistralVibeUnifiedStoreTests {
 
         Dictionary<string, (long Size, long Ticks)> mine = [], another = [];
 
-        await Assert.That(MistralVibeLiveTranscript.Refresh(live, mine).Count).IsEqualTo(1);
-        await Assert.That(MistralVibeLiveTranscript.Refresh(live, mine)).IsEmpty();
-        await Assert.That(MistralVibeLiveTranscript.Refresh(live, another).Count).IsEqualTo(1);
+        await Assert.That(MistralVibeLiveTranscript.Refresh(live, mine)!.Subagents.Count).IsEqualTo(1);
+        await Assert.That(MistralVibeLiveTranscript.Refresh(live, mine)).IsNull();
+        await Assert.That(MistralVibeLiveTranscript.Refresh(live, another)!.Subagents.Count).IsEqualTo(1);
     }
 
     [Test]
