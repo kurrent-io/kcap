@@ -93,11 +93,12 @@ public sealed class LinuxSingleInstanceLock : SingleInstanceLock {
 
     // Whatever the launch wrote before closing its end: nothing from one that only asks for the window.
     static async Task<string?> ReadLinkAsync(Socket client) {
-        using var timeout = new CancellationTokenSource(LinkTimeout, TimeProvider.System);
         var buffer = new byte[MaxLinkBytes + 1];
         var length = 0;
         try {
             while (length < buffer.Length) {
+                // One deadline per read: a continuation the thread pool runs late must not cancel a read whose bytes are already here.
+                using var timeout = new CancellationTokenSource(LinkTimeout, TimeProvider.System);
                 var read = await client.ReceiveAsync(buffer.AsMemory(length), SocketFlags.None, timeout.Token);
                 if (read == 0) break;
                 length += read;

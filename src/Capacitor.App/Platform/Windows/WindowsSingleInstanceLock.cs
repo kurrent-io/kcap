@@ -142,10 +142,11 @@ public sealed partial class WindowsSingleInstanceLock : SingleInstanceLock {
     }
 
     static async Task<string?> ReadLinkAsync(Stream pipe) {
-        using var timeout = new CancellationTokenSource(LinkTimeout, TimeProvider.System);
         var buffer = new byte[MaxLinkBytes + 1];
         var length = 0;
         while (length < buffer.Length) {
+            // One deadline per read: a continuation the thread pool runs late must not cancel a read whose bytes are already here.
+            using var timeout = new CancellationTokenSource(LinkTimeout, TimeProvider.System);
             var read = await pipe.ReadAsync(buffer.AsMemory(length), timeout.Token);
             if (read == 0) break;
             length += read;
