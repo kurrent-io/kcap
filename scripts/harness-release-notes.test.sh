@@ -72,6 +72,7 @@ except urllib.error.HTTPError as error:
 P
 }
 check 'a refused token is dropped' "$(requests 403 200)" 'token anonymous read'
+check 'a dropped token costs no retry' "$(requests 403 503 503 200)" 'token anonymous anonymous anonymous read'
 check 'a refusal without the token is final' "$(requests 403 403)" 'token anonymous 403'
 check 'a server error is retried' "$(requests 504 504 200)" 'token token token read'
 check 'a lasting server error gives up' "$(requests 504 504 504)" 'token token token 504'
