@@ -95,7 +95,8 @@ public class MistralVibeImportSourceTests : IDisposable {
     /// <param name="parentLastLine">The last line the server holds for the parent; null when it has never seen it.</param>
     /// <param name="childLastLine">The same for the subagent; <see cref="TranscriptImportLedger.NoLines"/> when it was registered and no line followed.</param>
     async Task<ImportSessionResult> ImportAsync(
-            Func<string, Task<RepositoryPayload?>>? detectRepository = null, int? parentLastLine = null, int? childLastLine = null, int subagentStartStatus = 200) {
+            Func<string, Task<RepositoryPayload?>>? detectRepository = null, int? parentLastLine = null, int? childLastLine = null, int subagentStartStatus = 200,
+            Action? afterClassify = null) {
         static IResponseBuilder LastLine(int? line) => line is TranscriptImportLedger.NoLines ? Response.Create().WithStatusCode(204) : line is { } n
             ? Response.Create().WithStatusCode(200).WithBody($$"""{"last_line_number":{{n}}}""")
             : Response.Create().WithStatusCode(404);
@@ -111,6 +112,7 @@ public class MistralVibeImportSourceTests : IDisposable {
         var source     = Source(detectRepository);
         var discovered = await source.DiscoverAsync(NoFilters, CancellationToken.None);
         var classified = await source.ClassifyAsync(discovered, new ClassifyContext(client, _server.Url!, MinLines: 1, Home: Home), CancellationToken.None);
+        afterClassify?.Invoke();
 
         return await source.ImportSessionAsync(classified.Single(), new ImportContext(client, _server.Url!, ForcePrivate: false), CancellationToken.None);
     }
@@ -156,6 +158,18 @@ public class MistralVibeImportSourceTests : IDisposable {
 
         var dayAfter = NoFilters with { Since = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(1791384600000).UtcDateTime).AddDays(1) };
         await Assert.That(await Source().DiscoverAsync(dayAfter, CancellationToken.None)).IsEmpty();
+    }
+
+    /// <summary>The import sends what the store holds when it runs, so its end must come from that too.</summary>
+    [Test]
+    public async Task A_session_that_grows_before_it_is_imported_ends_at_the_entry_it_gained() {
+        LayOutParent();
+
+        await ImportAsync(afterClassify: () => Tmp.CreateFile($"logs/session/unified/{ParentId}/journal/2.jsonl",
+            Entry("""{"id":"m3","type":"message","role":"assistant","content":"bye","createdAt":1791384615123,"generationStatus":"completed"}""")));
+
+        var end = Posted("/hooks/session-end/mistral-vibe").Single();
+        await Assert.That((DateTimeOffset?)end["ended_at"]).IsEqualTo(DateTimeOffset.FromUnixTimeMilliseconds(1791384615123));
     }
 
     [Test]

@@ -100,8 +100,6 @@ internal sealed class MistralVibeImportSource(
             try { lines = Materialize(s.SourceMeta).Lines; }
             catch { results.Add(RoutedImportClassifier.Classification(s, meta, Vendor, ImportCommand.ClassificationStatus.ProbeError, 0, "transcript read failed")); continue; }
 
-            meta.LastTimestamp = FirstEntryTime(lines.Reverse());
-
             var nonBlank = lines.Count(l => !string.IsNullOrWhiteSpace(l));
             if (nonBlank == 0) { results.Add(RoutedImportClassifier.Classification(s, meta, Vendor, ImportCommand.ClassificationStatus.ProbeError, 0, "empty transcript")); continue; }
             if (nonBlank < ctx.MinLines) { results.Add(RoutedImportClassifier.Classification(s, meta, Vendor, ImportCommand.ClassificationStatus.TooShort, nonBlank)); continue; }
@@ -186,7 +184,7 @@ internal sealed class MistralVibeImportSource(
         }
 
         if (!await Client(ctx.HttpClient, ctx.BaseUrl).PostSyntheticHookAsync("session-end/mistral-vibe",
-                BuildSessionEndPayload(classification.SessionId, SessionDir(classification), classification.Meta.Cwd, classification.Meta.LastTimestamp), ct)) return ImportOutcome.Failed;
+                BuildSessionEndPayload(classification.SessionId, SessionDir(classification), classification.Meta.Cwd, FirstEntryTime(lines.Reverse())), ct)) return ImportOutcome.Failed;
 
         if (classification.SourceMeta![FormatKey] is "legacy")
             await checkpoint.RecordAsync(classification.SessionId, ct);
