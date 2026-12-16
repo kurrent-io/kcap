@@ -176,6 +176,7 @@ public class MistralVibeTranscriptEventsTests {
     [Arguments("bash", @"<tool_error>bash failed: no such file</tool_error>", true)]
     [Arguments("write_file", @"<tool_error>write_file failed: read-only</tool_error>", true)]
     [Arguments("bash", @"command: make\nstdout: \nstderr: no rule\nreturncode: 2", true)]
+    [Arguments("file_system.bash", @"command: make\nstdout: \nstderr: no rule\nreturncode: 2", true)]
     [Arguments("bash", @"command: cat log\nstdout: returncode: 2\nstderr: \nreturncode: 0\nwas_truncated: false", false)]
     [Arguments("read_file", @"content: \nreturncode: 2", false)]
     [Arguments("bash", @"<user_cancellation>Tool execution interrupted by user.</user_cancellation>", false)]

@@ -81,7 +81,7 @@ public sealed partial class MistralVibeTranscriptEvents : ITranscriptProjection 
             }
             case "tool" when (msg.Str("tool_call_id") ?? msg.Str("call_id")) is { } callId: {
                 var result = new ToolResultReceived { CallId = callId, Result = ContentText(msg), Timestamp = ts };
-                if (LegacyFailed(msg.Str("name"), result.Result)) result.Extensions[AcpExtension.Slug] = AcpExtension.ToolResultError();
+                if (LegacyFailed(ToolName(msg.Str("name") ?? ""), result.Result)) result.Extensions[AcpExtension.Slug] = AcpExtension.ToolResultError();
                 Add(events, result, recordId, at, recordTs);
                 break;
             }
@@ -92,7 +92,7 @@ public sealed partial class MistralVibeTranscriptEvents : ITranscriptProjection 
     }
 
     /// Whether a legacy result, which is only text, reports a failure: Vibe's own tag, or a shell's exit code.
-    static bool LegacyFailed(string? toolName, string result) =>
+    static bool LegacyFailed(string toolName, string result) =>
         result.StartsWith("<tool_error>", StringComparison.Ordinal)
      || (toolName == "bash" && ExitCode().Match(result) is { Success: true } exit && exit.Groups[1].Value != "0");
 
