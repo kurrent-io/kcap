@@ -8,7 +8,8 @@ app_name = os.path.basename(app)
 format = "UDZO"
 files = [app]
 symlinks = {"Applications": "/Applications"}
-icon = os.path.join(here, "..", "..", "src", "Capacitor.App", "Assets", "kcap-icon.icns")
+# The disk's own icon, on the desktop and in the sidebar. The app inside the window keeps its icon.
+icon = os.path.join(here, "volume-icon.icns")
 background = os.path.join(here, "background.tiff")
 
 # Must match the gap the arrow in background.svg is drawn across.
