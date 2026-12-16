@@ -16,16 +16,21 @@ using ReactiveUI.Reactive;
 namespace Capacitor.App.Views;
 
 public partial class SettingsWindow : Window {
-    /// The page header row's height in SettingsStyles, which the drag strip matches.
+    /// Classic's drag strip. Modern's islands start lower, and the strip grows to that band.
     internal const double UnscaledChromeHeight = 40;
+    const double ModernChromeHeight = 52;
 
     IDisposable? _contentScaleSubscription;
     double _scale = UiScale.Default;
     // The screen PlaceOver chose. Until the window is shown, it is on no screen the platform can name.
     Screen? _placedOn;
 
+    readonly TextBlock? _windowTitle;
+    double _compactProgress;
+
     public SettingsWindow() {
         InitializeComponent();
+        _windowTitle = WindowChrome.UseTitle(this);
         // Coming back from System Settings is an activation, and the only signal that access changed.
         Activated += (_, _) => (DataContext as SettingsViewModel)?.RefreshNotificationAccess();
         // A move, a display scaling change and a resized work area each change what the screen offers.
@@ -44,6 +49,7 @@ public partial class SettingsWindow : Window {
             _compactTitle = e.NameScope.Find<TextBlock>("PART_CompactTitle");
             ShowCompactTitle(0, null);
         };
+        Classes.CollectionChanged += (_, _) => ApplyChromeHeight();
         AddHandler(ScrollViewer.ScrollChangedEvent, OnPageScrolled, RoutingStrategies.Bubble);
         SettingsTabs.SelectionChanged += (_, _) => {
             _pageScroll = null;
@@ -70,8 +76,19 @@ public partial class SettingsWindow : Window {
     void ApplyScale(double scale) {
         _scale = scale;
         ScaleHost.LayoutTransform = scale == UiScale.Default ? null : new ScaleTransform(scale, scale);
-        ChromeStrip.Height = UnscaledChromeHeight * scale;
+        ApplyChromeHeight();
         RefreshSize();
+    }
+
+    void ApplyChromeHeight() {
+        ChromeStrip.Height = (Classes.Contains(global::Capacitor.App.DesktopModernChrome.ModernClass) ? ModernChromeHeight : UnscaledChromeHeight) * _scale;
+        ApplyTitleOpacity();
+    }
+
+    // Classic's compact page title occupies this band once the page scrolls; Modern's band stays empty.
+    void ApplyTitleOpacity() {
+        if (_windowTitle is null) return;
+        _windowTitle.Opacity = Classes.Contains(global::Capacitor.App.DesktopModernChrome.ModernClass) ? 1 : 1 - _compactProgress;
     }
 
     /// Call before Show(): opens centred over <paramref name="owner"/>, on the screen it is on and
@@ -140,6 +157,8 @@ public partial class SettingsWindow : Window {
     }
 
     void ShowCompactTitle(double progress, string? text) {
+        _compactProgress = progress;
+        ApplyTitleOpacity();
         if (_compactTitle is null || _compactHeader is null) return;
         _compactTitle.Text = text;
         _compactTitle.Opacity = progress;

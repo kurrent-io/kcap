@@ -9,6 +9,7 @@ namespace Capacitor.App.Views;
 public partial class LifecyclePromptWindow : ReactiveWindow<LifecyclePromptViewModel> {
     public LifecyclePromptWindow() {
         InitializeComponent();
+        WindowChrome.UseTitle(this);
 
         this.WhenActivated(disposables => {
             ViewModel?.CloseRequested.Subscribe(_ => Close()).DisposeWith(disposables);

@@ -9,6 +9,7 @@ public partial class LaunchApprovalsWindow : Window {
 
     public LaunchApprovalsWindow() {
         InitializeComponent();
+        WindowChrome.UseTitle(this);
         Closed += (_, _) => {
             _activity?.OnTabVisibleChanged(false);
             _activity = null;

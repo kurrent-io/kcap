@@ -9,7 +9,7 @@
         Background="{StaticResource KcapCanvasBrush}"
         ExtendClientAreaToDecorationsHint="True">
     <Panel>
-        <Border Height="32" VerticalAlignment="Top" Background="Transparent"
+        <Border Height="40" VerticalAlignment="Top" Background="Transparent"
                 PointerPressed="OnChromePointerPressed" />
 
         <Grid Margin="36,52,36,28" RowDefinitions="*,Auto">

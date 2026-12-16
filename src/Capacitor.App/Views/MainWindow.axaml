@@ -48,7 +48,7 @@
         <TextBlock x:Name="AssertiveAnnouncer" Width="1" Height="1" Opacity="0" IsHitTestVisible="False"
                    HorizontalAlignment="Left" VerticalAlignment="Top" AutomationProperties.LiveSetting="Assertive" />
         <!-- Outside the scale, so the drag strip stays the title bar's height at any zoom. -->
-        <Border Height="40" VerticalAlignment="Top" Background="Transparent"
+        <Border Height="52" VerticalAlignment="Top" Background="Transparent"
                 PointerPressed="OnChromePointerPressed" />
 
         <LayoutTransformControl x:Name="ScaleHost">
@@ -192,8 +192,8 @@
         <onboarding:OnboardingPaneView x:Name="OnboardingPane" DataContext="{x:Null}" IsVisible="False" />
 
         <TextBlock x:Name="InstanceTitle" IsVisible="False" IsHitTestVisible="False"
-                   Height="40" VerticalAlignment="Top" HorizontalAlignment="Center"
-                   Padding="0,12,0,0" FontSize="{StaticResource KcapFontSizeSmall}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                   Height="52" VerticalAlignment="Top" HorizontalAlignment="Center"
+                   Padding="0,18,0,0" FontSize="{StaticResource KcapFontSizeSmall}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                    MaxWidth="480" Foreground="{StaticResource KcapMutedBrush}" />
     </Panel>
 </rxui:ReactiveWindow>

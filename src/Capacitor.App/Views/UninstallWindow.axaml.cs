@@ -12,6 +12,7 @@ public partial class UninstallWindow : ReactiveWindow<UninstallRunViewModel> {
 
     public UninstallWindow() {
         InitializeComponent();
+        WindowChrome.UseTitle(this);
     }
 
     internal static UninstallWindow ShowProgress(IEnumerable<Window> appWindows, UninstallRunViewModel run) {
