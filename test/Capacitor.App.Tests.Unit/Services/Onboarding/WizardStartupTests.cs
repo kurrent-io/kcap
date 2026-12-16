@@ -1147,6 +1147,27 @@ public class WizardStartupTests {
         });
     }
 
+    /// Preflight already detected harnesses on this machine, so Harnesses reuses that result without
+    /// probing the login shell a second time, and entering Harnesses warms history discovery in the background.
+    [Test]
+    public async Task Preflight_detection_is_reused_by_harnesses_and_history_discovery_warms_on_harnesses_entry() {
+        await AvaloniaSession.DispatchAsync(async () => {
+            using var harness = new WizardFixtures.GraphHarness(Config.Root);
+            harness.Detected = VendorDetection.Build("claude");
+
+            var graph = WizardComposition.BuildGraph(harness.Options() with { AlreadyAuthenticated = true });
+            await graph.ViewModel.PendingPreflightForTesting;
+            await graph.ViewModel.PendingEnterForTesting;
+            await graph.History.Discovery;
+
+            await Assert.That(graph.ViewModel.Current.Id).IsEqualTo(WizardStepId.Harnesses);
+            await Assert.That(harness.DetectCalls).IsEqualTo(1);
+            await Assert.That(harness.Cli.DiscoverCalls.Count).IsEqualTo(1);
+
+            return true;
+        });
+    }
+
     [Test]
     public async Task The_daemon_enabler_reads_status_through_a_freshly_resolved_cli() {
         await AvaloniaSession.DispatchAsync(async () => {

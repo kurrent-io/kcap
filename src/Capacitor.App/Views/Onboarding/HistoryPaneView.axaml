@@ -11,26 +11,23 @@
             <StackPanel Spacing="12">
                 <StackPanel Spacing="14" IsVisible="{Binding Looking}">
                     <StackPanel Orientation="Horizontal" Spacing="14">
-                        <Border Width="40" Height="40" CornerRadius="20" Background="{StaticResource OnboardingAccentWashBrush}">
+                        <Border Classes="onboardingSpinnerTile">
                             <Panel Classes="onboardingSpinner">
                                 <icons:AppIcon Kind="LoaderCircle" Size="20" icons:BusyIndicator.IsBusy="{Binding Looking}"
-                                               Foreground="{StaticResource OnboardingAccentBrush}" />
+                                               Foreground="{StaticResource KcapActivityBrush}" />
                             </Panel>
                         </Border>
                         <StackPanel VerticalAlignment="Center" Spacing="2">
                             <TextBlock Classes="onboardingLabel" FontSize="{StaticResource KcapFontSizeLarge}" Text="Looking for history" />
-                            <TextBlock Classes="onboardingBody" FontSize="{StaticResource KcapFontSizeBody}">
+                            <TextBlock Classes="onboardingDetail" FontSize="{StaticResource KcapFontSizeBody}">
                                 <Run Text="on " /><Run Text="{Binding MachineName}" FontFamily="{StaticResource OnboardingMonoFont}" /><Run Text=" — usually a few seconds" />
                             </TextBlock>
                         </StackPanel>
                     </StackPanel>
                     <StackPanel Spacing="6" icons:PulseClock.IsActive="{Binding Looking}">
-                        <Border Height="44" CornerRadius="4" BorderThickness="1" BorderBrush="{StaticResource OnboardingPanelBorderBrush}"
-                                Background="{StaticResource OnboardingSkeletonBrush}" />
-                        <Border Height="44" CornerRadius="4" BorderThickness="1" BorderBrush="{StaticResource OnboardingPanelBorderBrush}"
-                                Background="{StaticResource OnboardingSkeletonBrush}" />
-                        <Border Height="44" CornerRadius="4" BorderThickness="1" BorderBrush="{StaticResource OnboardingPanelBorderBrush}"
-                                Background="{StaticResource OnboardingSkeletonBrush}" />
+                        <Border Classes="onboardingSkeleton" />
+                        <Border Classes="onboardingSkeleton" />
+                        <Border Classes="onboardingSkeleton" />
                     </StackPanel>
                 </StackPanel>
 
@@ -196,7 +193,7 @@
                                   AutomationProperties.Name="Name sessions with my agent, sending excerpts to its model provider" />
                         <StackPanel Grid.Column="1" Spacing="3">
                             <TextBlock Classes="onboardingLabel" FontSize="{StaticResource KcapFontSizeBody}" Text="Name sessions as they import" />
-                            <TextBlock Classes="onboardingDetail" Foreground="{StaticResource OnboardingMutedBrush}"
+                            <TextBlock Classes="onboardingDetail"
                                        Text="{x:Static vm:HistoryStepViewModel.TitlingDisclosure}" />
                         </StackPanel>
                     </Grid>
@@ -210,7 +207,7 @@
                                   AutomationProperties.Name="Also summarize what each session achieved" />
                         <StackPanel Grid.Column="1" Spacing="3">
                             <TextBlock Classes="onboardingLabel" FontSize="{StaticResource KcapFontSizeBody}" Text="Also summarize what each session achieved" />
-                            <TextBlock x:Name="ImportPaceText" Classes="onboardingDetail" Foreground="{StaticResource OnboardingMutedBrush}"
+                            <TextBlock x:Name="ImportPaceText" Classes="onboardingDetail"
                                        TextWrapping="Wrap" Text="{Binding PaceLine}"
                                        IsVisible="{Binding PaceLine, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                             <TextBlock x:Name="SummariseErrorText" Classes="onboardingError"
@@ -223,15 +220,15 @@
                 <!-- Import is all this page decides; which repositories record from now on is a setting. -->
                 <TextBlock Classes="onboardingNote" IsVisible="{Binding DetailsVisible}">
                     <Run Text="To record only some repositories from now on, set " /><Run Text="allowed_repos" FontFamily="{StaticResource OnboardingMonoFont}"
-                        Foreground="{StaticResource OnboardingMutedBrush}" /><Run Text=" or " /><Run Text="excluded_repos" FontFamily="{StaticResource OnboardingMonoFont}"
-                        Foreground="{StaticResource OnboardingMutedBrush}" /><Run Text=" in your configuration." />
+                        Foreground="{StaticResource KcapTextBrush}" /><Run Text=" or " /><Run Text="excluded_repos" FontFamily="{StaticResource OnboardingMonoFont}"
+                        Foreground="{StaticResource KcapTextBrush}" /><Run Text=" in your configuration." />
                 </TextBlock>
-                <Button x:Name="RepoSettingsDocsButton" Classes="onboardingLink" HorizontalAlignment="Left"
+                <Button x:Name="RepoSettingsDocsButton" Classes="onboardingLink opens" HorizontalAlignment="Left"
                         AutomationProperties.Name="Repository settings in the docs"
-                        Click="OnDocsClick" IsVisible="{Binding DetailsVisible}" Margin="0,-6,0,0">
+                        Click="OnDocsClick" IsVisible="{Binding DetailsVisible}" Margin="-6,-4,0,0">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <TextBlock Text="Repository settings in the docs" VerticalAlignment="Center" />
-                        <icons:AppIcon Kind="ArrowRight" Size="14" />
+                        <icons:AppIcon Kind="ExternalLink" Size="14" VerticalAlignment="Center" />
                     </StackPanel>
                 </Button>
             </StackPanel>
@@ -239,7 +236,7 @@
 
         <TextBlock Classes="onboardingNote" IsVisible="{Binding LocalDeclineVisible}" Text="{Binding DeclineNote}" />
         <TextBlock Classes="onboardingNote" IsVisible="{Binding CloudDeclineVisible}">
-            <Run Text="Not now means kcap starts its history from today. Nothing is deleted either way, and you can widen the window later with " /><Run Text="kcap import" FontFamily="{StaticResource OnboardingMonoFont}" Foreground="{StaticResource OnboardingMutedBrush}" /><Run Text="." />
+            <Run Text="Not now means kcap starts its history from today. Nothing is deleted either way, and you can widen the window later with " /><Run Text="kcap import" FontFamily="{StaticResource OnboardingMonoFont}" Foreground="{StaticResource KcapTextBrush}" /><Run Text="." />
         </TextBlock>
     </StackPanel>
 </UserControl>

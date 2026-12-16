@@ -11,11 +11,13 @@
         </Style>
         <!-- A link inside a sentence: underlined text, no button chrome on hover or press. -->
         <Style Selector="Button.inlineLink">
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="2,2" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="CornerRadius" Value="4" />
             <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
         <Style Selector="Button.inlineLink /template/ ContentPresenter#PART_ContentPresenter,
                          Button.inlineLink:pointerover /template/ ContentPresenter#PART_ContentPresenter,
@@ -73,7 +75,7 @@
                   IsVisible="{Binding OllamaStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                 <WrapPanel VerticalAlignment="Center">
                     <TextBlock x:Name="OllamaStatusText" Classes="detail" Text="{Binding OllamaStatus}" Margin="0,0,4,0" />
-                    <Button x:Name="OllamaSiteLink" Classes="inlineLink" Command="{Binding OpenOllamaSiteCommand}"
+                    <Button x:Name="OllamaSiteLink" Classes="inlineLink opens" Command="{Binding OpenOllamaSiteCommand}"
                             AutomationProperties.ControlTypeOverride="Hyperlink"
                             IsVisible="{Binding OllamaLinkVisible}" ToolTip.Tip="{x:Static vm:SearchChoiceViewModel.OllamaDownloadUrl}">
                         <TextBlock Text="Get it free at ollama.com" />

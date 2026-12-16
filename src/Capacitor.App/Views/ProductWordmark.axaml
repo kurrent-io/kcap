@@ -3,6 +3,18 @@
              x:Class="Capacitor.App.Views.ProductWordmark"
              Width="104.06" Height="31"
              AutomationProperties.Name="kcap">
-    <Image Source="avares://kcap-desktop/Assets/kcap-logo-on-dark.png"
-           Stretch="Uniform" RenderOptions.BitmapInterpolationMode="HighQuality" />
+    <Viewbox Stretch="Uniform">
+        <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+            <Image Source="avares://kcap-desktop/Assets/kcap-icon.png"
+                   Width="30" Height="30" Stretch="Uniform"
+                   RenderOptions.BitmapInterpolationMode="HighQuality" />
+            <TextBlock Text="kcap"
+                       FontSize="{StaticResource KcapFontSizeDisplay}"
+                       FontWeight="Bold"
+                       LetterSpacing="-0.8"
+                       VerticalAlignment="Center"
+                       Margin="0,-2,0,0"
+                       Foreground="{StaticResource KcapTextBrush}" />
+        </StackPanel>
+    </Viewbox>
 </UserControl>

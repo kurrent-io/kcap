@@ -30,7 +30,8 @@
             </Setter>
         </Style>
         <Style Selector=":is(TopLevel):not(.modern) Button.kcapPrimary,
-                         :is(TopLevel):not(.modern) Button.kcapDangerFill">
+                         :is(TopLevel):not(.modern) Button.kcapDangerFill,
+                         :is(TopLevel):not(.modern) Button.onboardingPrimary">
             <Setter Property="views:FocusOutline.Brush" Value="{DynamicResource KcapOnPrimaryBrush}" />
             <Setter Property="views:FocusOutline.Inset" Value="1" />
         </Style>

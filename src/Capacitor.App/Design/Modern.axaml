@@ -1,6 +1,7 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:views="clr-namespace:Capacitor.App.Views">
+        xmlns:views="clr-namespace:Capacitor.App.Views"
+        xmlns:onboarding="clr-namespace:Capacitor.App.Views.Onboarding">
     <Styles.Resources>
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
@@ -114,7 +115,8 @@
                      :is(TopLevel).modern views|UnifiedPullRequestReader,
                      :is(TopLevel).modern views|ArtefactsView,
                      :is(TopLevel).modern views|DocumentReader,
-                     :is(TopLevel).modern views|PageViewer">
+                     :is(TopLevel).modern views|PageViewer,
+                     :is(TopLevel).modern onboarding|OnboardingPaneView">
         <Setter Property="Background" Value="Transparent" />
     </Style>
     <Style Selector=":is(TopLevel).modern Grid#SessionsSurface">
@@ -167,14 +169,44 @@
         <Setter Property="BorderBrush" Value="{StaticResource KcapPaneRimBrush}" />
         <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
     </Style>
+    <Style Selector=":is(TopLevel).modern Border.onboardingIslandShadow">
+        <Setter Property="Margin" Value="10,34,10,10" />
+        <Setter Property="CornerRadius" Value="16" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapPaneRimBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
+    </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.workspaceIslandShadow,
-                     :is(TopLevel).modernGlass Border.launcherIslandShadow">
+                     :is(TopLevel).modernGlass Border.launcherIslandShadow,
+                     :is(TopLevel).modernGlass Border.onboardingIslandShadow">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernIslandShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.workspaceIsland,
-                     :is(TopLevel).modern Border.launcherIsland">
+                     :is(TopLevel).modern Border.launcherIsland,
+                     :is(TopLevel).modern Border.onboardingIsland">
         <Setter Property="CornerRadius" Value="15" />
         <Setter Property="ClipToBounds" Value="True" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern TextBlock.onboardingModernWindowTitle">
+        <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern TextBlock.onboardingWindowTitle">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.onboardingTitleBar">
+        <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass Border.onboardingTitleBar">
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass Border#TitleBarRule">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern StackPanel.onboardingColumn">
+        <Setter Property="Margin" Value="32,48,32,24" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass StackPanel.onboardingColumn">
+        <Setter Property="Margin" Value="32,28,32,24" />
     </Style>
     <Style Selector=":is(TopLevel).modern Grid#LauncherPane">
         <Setter Property="Margin" Value="24,14,24,20" />
@@ -213,14 +245,16 @@
     <Style Selector=":is(TopLevel).modern views|WorkContextView ScrollBar:vertical,
                      :is(TopLevel).modern views|SessionRailView ScrollBar:vertical,
                      :is(TopLevel).modern TabControl.settingsSidebar ScrollBar:vertical,
-                     :is(TopLevel).modern views|LauncherPaneView ScrollBar:vertical">
+                     :is(TopLevel).modern views|LauncherPaneView ScrollBar:vertical,
+                     :is(TopLevel).modern onboarding|OnboardingPaneView ScrollBar:vertical">
         <Setter Property="Margin" Value="0,12,1,12" />
     </Style>
     <Style Selector=":is(TopLevel).modern views|SessionRailView ScrollViewer#RailScroll,
                      :is(TopLevel).modern views|WorkContextView ScrollViewer#PaneScroll,
                      :is(TopLevel).modern views|LauncherPaneView > ScrollViewer,
                      :is(TopLevel).modern TabControl.settingsSidebar /template/ ScrollViewer#PART_SidebarScroll,
-                     :is(TopLevel).modern ScrollViewer#InboxList">
+                     :is(TopLevel).modern ScrollViewer#InboxList,
+                     :is(TopLevel).modern onboarding|OnboardingPaneView ScrollViewer#StepScroll">
         <Setter Property="views:ScrollEdgeFade.FadeLength" Value="22" />
     </Style>
     <Style Selector=":is(TopLevel).modern views|SessionSearchView Panel#SearchResultsHost">
@@ -421,16 +455,52 @@
     <Style Selector=":is(TopLevel).modern views|WorkContextView Border.card,
                      :is(TopLevel).modern Border.prSection,
                      :is(TopLevel).modern Border.settingsCard,
+                     :is(TopLevel).modern Border.onboardingCard,
+                     :is(TopLevel).modern Border.onboardingHeroVisual,
+                     :is(TopLevel).modern Border.onboardingWarning,
+                     :is(TopLevel).modern Border.onboardingCallout,
                      :is(TopLevel).modern Border.chatPromptCard,
                      :is(TopLevel).modern Border.notice">
         <Setter Property="CornerRadius" Value="12" />
     </Style>
+    <Style Selector=":is(TopLevel).modern Button.onboardingEditionCard">
+        <Setter Property="CornerRadius" Value="12" />
+    </Style>
+    <!-- Concentric inner containers and choice rows inside 12-DIP Modern cards use 8-DIP radii, matching Settings and popups. -->
+    <Style Selector=":is(TopLevel).modern Border.onboardingCard Border.onboardingCallout,
+                     :is(TopLevel).modern Border.onboardingCard Border.onboardingWarning,
+                     :is(TopLevel).modern Border.onboardingSkeleton,
+                     :is(TopLevel).modern Border.onboardingEditionIcon">
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern RadioButton.onboardingOption,
+                     :is(TopLevel).modern RadioButton.onboardingSegment,
+                     :is(TopLevel).modern ListBox.onboardingList ListBoxItem">
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.onboardingList ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
     <Style Selector=":is(TopLevel).modernGlass views|WorkContextView Border.card,
                      :is(TopLevel).modernGlass Border.prSection,
                      :is(TopLevel).modernGlass Border.settingsCard,
+                     :is(TopLevel).modernGlass Border.onboardingCard,
+                     :is(TopLevel).modernGlass Border.onboardingWarning,
                      :is(TopLevel).modernGlass Border.chatPromptCard,
                      :is(TopLevel).modernGlass Border.notice">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernCardShadow}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass Border.onboardingCard Border.onboardingWarning">
+        <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass Button.onboardingEditionCard /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernCardShadow}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass Button.onboardingEditionCard:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernCardHoverShadow}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass RadioButton.onboardingSegment:checked /template/ Border#SegmentChrome">
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernSelectionShadow}" />
     </Style>
     <Style Selector="views|WorkContextView Button.toggle:not(:disabled):pointerover Border.card">
         <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
@@ -570,7 +640,12 @@
                      :is(TopLevel).modern Button.kcapDanger,
                      :is(TopLevel).modern Button.kcapDangerFill,
                      :is(TopLevel).modern Button.kcapField,
+                     :is(TopLevel).modern Button.onboardingPrimary,
+                     :is(TopLevel).modern Button.onboardingSecondary,
+                     :is(TopLevel).modern Button.onboardingQuiet,
+                     :is(TopLevel).modern Button.onboardingLink,
                      :is(TopLevel).modern TextBox.kcapField,
+                     :is(TopLevel).modern TextBox.onboardingField,
                      :is(TopLevel).modern ComboBox.kcapField,
                      :is(TopLevel).modern NumericUpDown.kcapField">
         <Setter Property="CornerRadius" Value="10" />
@@ -579,6 +654,7 @@
         <Setter Property="CornerRadius" Value="8" />
     </Style>
     <Style Selector=":is(TopLevel).modern TextBox.kcapField /template/ Border#PART_BorderElement,
+                     :is(TopLevel).modern TextBox.onboardingField /template/ Border#PART_BorderElement,
                      :is(TopLevel).modern ComboBox.kcapField /template/ Border#Background">
         <Setter Property="CornerRadius" Value="10" />
     </Style>
@@ -588,6 +664,14 @@
                      :is(TopLevel).modern Border.settingsCard TextBox.kcapField,
                      :is(TopLevel).modern Border.settingsCard ComboBox.kcapField,
                      :is(TopLevel).modern Border.settingsCard NumericUpDown.kcapField,
+                     :is(TopLevel).modern Border.onboardingCard Button.onboardingPrimary,
+                     :is(TopLevel).modern Border.onboardingCard Button.onboardingSecondary,
+                     :is(TopLevel).modern Border.onboardingCard Button.onboardingLink,
+                     :is(TopLevel).modern Border.onboardingCard TextBox.onboardingField,
+                     :is(TopLevel).modern Border.onboardingCard ComboBox.kcapField,
+                     :is(TopLevel).modern Border.onboardingWarning Button.onboardingPrimary,
+                     :is(TopLevel).modern Border.onboardingWarning Button.onboardingSecondary,
+                     :is(TopLevel).modern Border.onboardingWarning Button.onboardingLink,
                      :is(TopLevel).modern Border.composerTrayCard Button.kcapChip,
                      :is(TopLevel).modern Border.composerTrayCard Button.kcapPrimary,
                      :is(TopLevel).modern Border.chatPromptCard Button.kcapChip,
@@ -595,7 +679,9 @@
         <Setter Property="CornerRadius" Value="8" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.settingsCard TextBox.kcapField /template/ Border#PART_BorderElement,
-                     :is(TopLevel).modern Border.settingsCard ComboBox.kcapField /template/ Border#Background">
+                     :is(TopLevel).modern Border.settingsCard ComboBox.kcapField /template/ Border#Background,
+                     :is(TopLevel).modern Border.onboardingCard TextBox.onboardingField /template/ Border#PART_BorderElement,
+                     :is(TopLevel).modern Border.onboardingCard ComboBox.kcapField /template/ Border#Background">
         <Setter Property="CornerRadius" Value="8" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.composerCard Button.kcapPrimary,
@@ -623,18 +709,27 @@
         <Setter Property="FocusAdorner" Value="{x:Null}" />
     </Style>
     <!-- A BoxShadow, not an Effect: an Effect renders the button's text in an offscreen layer, which shifts the glyphs on hover. Declared before the focus rings so they win. -->
-    <Style Selector=":is(TopLevel).modernGlass Button.kcapPrimary:not(:disabled):not(.sendIdle):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector=":is(TopLevel).modernGlass Button.kcapPrimary:not(:disabled):not(.sendIdle):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modernGlass Button.onboardingPrimary:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernPrimaryGlow}" />
     </Style>
-    <Style Selector=":is(TopLevel).modern Button:not(.toggle):not(.kcapPrimary):not(.kcapDangerFill):focus-visible /template/ ContentPresenter#PART_ContentPresenter,
+    <Style Selector=":is(TopLevel).modern Button:not(.toggle):not(.kcapPrimary):not(.kcapDangerFill):not(.onboardingPrimary):focus-visible /template/ ContentPresenter#PART_ContentPresenter,
                      :is(TopLevel).modern ToggleButton:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
     </Style>
     <Style Selector=":is(TopLevel).modern Button.kcapPrimary:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
-                     :is(TopLevel).modern Button.kcapDangerFill:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+                     :is(TopLevel).modern Button.kcapDangerFill:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern Button.onboardingPrimary:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BorderBrush" Value="{StaticResource KcapOnPrimaryBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFilledFocusRing}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern RadioButton.onboardingOption:focus-visible /template/ Border#OptionChrome,
+                     :is(TopLevel).modern RadioButton.onboardingSegment:focus-visible /template/ Border#SegmentChrome">
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.onboardingList ListBoxItem:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
     </Style>
     <Style Selector=":is(TopLevel).modern FlyoutPresenter.kcapPanel Button.kcapGhost:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
@@ -642,10 +737,12 @@
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFlyoutFocusRing}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass TextBox.kcapField /template/ Border#PART_BorderElement,
+                     :is(TopLevel).modernGlass TextBox.onboardingField /template/ Border#PART_BorderElement,
                      :is(TopLevel).modernGlass ComboBox.kcapField /template/ Border#Background">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFieldShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass TextBox.kcapField:focus /template/ Border#PART_BorderElement,
+                     :is(TopLevel).modernGlass TextBox.onboardingField:focus /template/ Border#PART_BorderElement,
                      :is(TopLevel).modernGlass ComboBox.kcapField:focus-visible /template/ Border#Background">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFieldFocusShadow}" />
     </Style>
@@ -724,7 +821,9 @@
     <Style Selector=":is(TopLevel).modernMotion Button.kcapPrimary:not(#SendButton):not(#SendModeButton),
                      :is(TopLevel).modernMotion Button.kcapChip,
                      :is(TopLevel).modernMotion Button.kcapGhost.kcapIcon,
-                     :is(TopLevel).modernMotion Button.kcapDangerFill">
+                     :is(TopLevel).modernMotion Button.kcapDangerFill,
+                     :is(TopLevel).modernMotion Button.onboardingPrimary,
+                     :is(TopLevel).modernMotion Button.onboardingSecondary">
         <Setter Property="RenderTransform" Value="none" />
         <Setter Property="Transitions">
             <Transitions>
@@ -735,7 +834,9 @@
     <Style Selector=":is(TopLevel).modernMotion Button.kcapPrimary:not(#SendButton):not(#SendModeButton):pressed,
                      :is(TopLevel).modernMotion Button.kcapChip:pressed,
                      :is(TopLevel).modernMotion Button.kcapGhost.kcapIcon:pressed,
-                     :is(TopLevel).modernMotion Button.kcapDangerFill:pressed">
+                     :is(TopLevel).modernMotion Button.kcapDangerFill:pressed,
+                     :is(TopLevel).modernMotion Button.onboardingPrimary:pressed,
+                     :is(TopLevel).modernMotion Button.onboardingSecondary:pressed">
         <Setter Property="RenderTransform" Value="scale(0.97)" />
     </Style>
     <Style Selector=":is(TopLevel).modernMotion Button[HorizontalAlignment=Stretch]:pressed">
@@ -761,12 +862,23 @@
     </Style>
     <Style Selector=":is(TopLevel).modernMotion views|WorkContextView Border.card,
                      :is(TopLevel).modernMotion Border.settingsCard,
+                     :is(TopLevel).modernMotion Border.onboardingCard,
                      :is(TopLevel).modernMotion Border.findBar,
                      :is(TopLevel).modernMotion Border.turnGutter,
                      :is(TopLevel).modernMotion Border.turnOutline,
                      :is(TopLevel).modernMotion Border.searchModalCard,
                      :is(TopLevel).modernMotion TextBox.kcapField /template/ Border#PART_BorderElement,
+                     :is(TopLevel).modernMotion TextBox.onboardingField /template/ Border#PART_BorderElement,
                      :is(TopLevel).modernMotion ComboBox.kcapField /template/ Border#Background">
+        <Setter Property="Transitions">
+            <Transitions>
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.16" Easing="CubicEaseOut" />
+            </Transitions>
+        </Setter>
+    </Style>
+    <Style Selector=":is(TopLevel).modernMotion Button.onboardingEditionCard /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Transitions">
             <Transitions>
                 <BrushTransition Property="BorderBrush" Duration="0:0:0.14" Easing="CubicEaseOut" />
@@ -790,6 +902,8 @@
                      :is(TopLevel).reduceMotion ScrollBar /template/ Rectangle#TrackRect,
                      :is(TopLevel).reduceMotion ScrollBar /template/ Thumb /template/ Border#ThumbPill,
                      :is(TopLevel).reduceMotion GridSplitter.sidebarSplitter /template/ Border#SplitterLine,
+                     :is(TopLevel).reduceMotion Border#TitleBarRule,
+                     :is(TopLevel).reduceMotion Border.onboardingProgressSegment,
                      :is(TopLevel).reduceMotion TabControl.settingsSidebar /template/ TextBlock#PART_CompactTitle,
                      :is(TopLevel).reduceMotion TabControl.settingsSidebar TextBlock.kcapTitle">
         <Setter Property="Transitions" Value="{x:Null}" />

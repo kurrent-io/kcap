@@ -354,6 +354,13 @@ public sealed class HistoryStepViewModel : ReactiveObject, IWizardStep {
 
     HistoryWindowOption SelectedWindow => _windows.FirstOrDefault(w => w.IsSelected) ?? _windows[1];
 
+    /// Starts discovery ahead of entering the page when the edition is settled and no run is already in flight.
+    internal void WarmDiscovery(CancellationToken ct) {
+        if (_discovered && _discoveredLocal == _onLocalPath() && State != HistoryState.Unreadable) return;
+        if (_cli.CliPath is null) return;
+        _ = OnEnterAsync(ct);
+    }
+
     public Task OnEnterAsync(CancellationToken ct) {
         // The list the user may already have adjusted stands. A discovery that could not read the disk
         // is asked again.
@@ -396,12 +403,23 @@ public sealed class HistoryStepViewModel : ReactiveObject, IWizardStep {
 
     internal Task Discovery { get; private set; } = Task.CompletedTask;
 
+    internal void CancelDiscovery() {
+        _discovery?.Cancel();
+        _discovery?.Dispose();
+        _discovery = null;
+    }
+
     async Task DiscoverAsync(CancellationToken ct) {
         ImportDiscoveryReport? report;
         try {
             // No vendor flag: every harness with history, not only the ones recording from now on.
             report = await _cli.ImportDiscoverAsync([], ct).ConfigureAwait(false);
         } catch (OperationCanceledException) {
+            _post(() => {
+                if (_discovery is null || _discovery.Token == ct) {
+                    _discovered = false;
+                }
+            });
             return;
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: import discovery failed: {ex.Message}");

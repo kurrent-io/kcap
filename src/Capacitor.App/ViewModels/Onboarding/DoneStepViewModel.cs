@@ -23,6 +23,7 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
     readonly IUrlOpener?     _opener;
     readonly Func<bool, Task<WorkspaceReadiness>>? _prepare;
     readonly Action?         _addAgent;
+    readonly IDisposable?    _restateSub;
 
     DoneFacts          _current = DoneFacts.Empty;
     WorkspaceReadiness _readiness;
@@ -50,9 +51,15 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
         ToggleDetailsCommand = ReactiveCommand.Create(() => { DetailsVisible = !DetailsVisible; });
         AddAgentCommand      = ReactiveCommand.Create(() => _addAgent?.Invoke());
 
-        restate?.Subscribe(_ => {
+        _restateSub = restate?.Subscribe(_ => {
             if (_entered) Refresh();
         });
+    }
+
+    internal void Detach() {
+        _entered = false;
+        _restateSub?.Dispose();
+        if (_current.Import is INotifyPropertyChanged import) import.PropertyChanged -= OnImportChanged;
     }
 
     public WizardStepId Id         => WizardStepId.Done;

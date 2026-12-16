@@ -34,6 +34,9 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
 
     static readonly HashSet<string> StartFailureCodes = new(StringComparer.Ordinal) { "start_failed", "recovery_failed", "commit_failed" };
     public static readonly string RepairingText = $"Updating an older kcap on {ThisDevice.Name}";
+    public static readonly string PreparingText = "Preparing local setup";
+    public static readonly string PreparingDetailText = "Checking your search options…";
+    public const string ClientProblemTitle = "Update an older kcap";
     public static readonly string OldClientText = $"An older kcap on {ThisDevice.Name} is still in the way. Try again to update it.";
 
     public const string WindowsServiceLabel  = "Run kcap as a Windows service";
@@ -57,9 +60,10 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
     readonly Func<IReadOnlyList<string>, FeedbackMailOutcome>? _mailSupport;
     readonly Func<CancellationToken, Task<WindowsServiceOffer>> _windowsServiceOffer;
     readonly Func<bool>?            _bundleUnpublished;
-    bool                            _titleNotPublished;
+    string                          _announcedTitle;
     readonly List<string>           _startFailures = [];
     CancellationTokenSource?        _retryGap;
+    CancellationTokenSource?        _prepareCts;
     CancellationToken               _lifetime;
     bool                            _installPressed;
     LocalSetupProgress?             _watched;
@@ -116,13 +120,26 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
         _controller.PropertyChanged += OnControllerChanged;
         _controller.Settled         += OnSettled;
         Rewire(_controller.Progress);
+        _announcedTitle = ComputeTitle();
     }
 
     public WizardStepId Id                => WizardStepId.Install;
-    /// Nothing installs while the search choice is up, so the headline says the page is still asking.
-    public string       Title             => ChoiceVisible ? "One more step before installing"
-                                           : NotPublished ? NotPublishedTitle
-                                           : $"Installing kcap on {ThisDevice.Name}";
+    /// Nothing installs while preparing or while the search choice is up, so the headline names the active stage.
+    public string       Title             => ComputeTitle();
+
+    string ComputeTitle() => ChoiceVisible ? "Choose how search works"
+                           : NotPublished ? NotPublishedTitle
+                           : ClientProblemVisible ? ClientProblemTitle
+                           : (Running || AutoRetrying || _controller.Outcome is not null || _installPressed)
+                               ? $"Installing kcap on {ThisDevice.Name}"
+                           : PreparingText;
+
+    void SyncTitle() {
+        var next = ComputeTitle();
+        if (next == _announcedTitle) return;
+        _announcedTitle = next;
+        this.RaisePropertyChanged(nameof(Title));
+    }
     public string       Eyebrow           => "Install";
     public bool         Applicable        => true;
     public bool         Satisfied         => _controller.Outcome is LocalInstallOutcome.Installed;
@@ -145,7 +162,7 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
         get;
         private set {
             this.RaiseAndSetIfChanged(ref field, value);
-            this.RaisePropertyChanged(nameof(Title));
+            SyncTitle();
             this.RaisePropertyChanged(nameof(ProgressVisible));
             this.RaisePropertyChanged(nameof(OwnsPrimaryAction));
             this.RaisePropertyChanged(nameof(NextLabel));
@@ -201,7 +218,7 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
     public bool NotPublished =>
         _bundleUnpublished is not null && Failure is { Code: var code } && code == LocalInstallFailureCode.BundleNotPublished.Wire();
 
-    public bool OtherEditionVisible => NotPublished && !Running;
+    public bool OtherEditionVisible => NotPublished && !Running && Failure is not { LockedToLocal: true };
 
     public string? FailureMessage => Failure switch {
         null                                         => null,
@@ -247,7 +264,18 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
     public bool CancelVisible   => Running || AutoRetrying;
     public bool BackVisible     => !Running && !AutoRetrying && !Repairing && Failure is not { LockedToLocal: true };
 
-    public bool ProgressVisible => RefusalMessage is null && !ChoiceVisible && !Repairing && !ClientProblemVisible && !NotPublished;
+    public bool ProgressVisible =>
+        (Running || AutoRetrying || _controller.Outcome is not null || _installPressed)
+        && RefusalMessage is null && !ChoiceVisible && !Repairing && !Preparing && !ClientProblemVisible && !NotPublished;
+
+    /// Reading recorded choices and available search options before showing the choice or resuming.
+    public bool Preparing {
+        get;
+        private set {
+            this.RaiseAndSetIfChanged(ref field, value);
+            this.RaisePropertyChanged(nameof(ProgressVisible));
+        }
+    }
 
     /// Another kcap is being brought up to date; nothing has been asked or installed yet.
     public bool Repairing {
@@ -266,6 +294,7 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
             this.RaiseAndSetIfChanged(ref field, value);
             this.RaisePropertyChanged(nameof(ClientProblemVisible));
             this.RaisePropertyChanged(nameof(ProgressVisible));
+            SyncTitle();
         }
     }
 
@@ -319,7 +348,7 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
         }
 
         RefusalMessage = null;
-        if (Repairing || SettleUnpublished() || ChoiceVisible) return;
+        if (Repairing || Preparing || SettleUnpublished() || ChoiceVisible) return;
 
         await PrepareAsync(ct);
     }
@@ -341,39 +370,66 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
     /// already known.
     async Task PrepareAsync(CancellationToken ct) {
         _installPressed = false;
-        if (!await RepairAsync(ct)) return;
+        CancelPrepare();
+        var cts = _prepareCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var token = cts.Token;
 
-        LocalEmbeddingSetting? recorded;
-        try {
-            recorded = await Task.Run(_recorded, ct);
-        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
-            return;
-        }
-        Search.Prefill(recorded);
-        // Only a known answer resumes unasked: the earlier run's choice may never have reached the record. A run
-        // refused for an older kcap keeps the answer it was given.
-        if ((_controller.Embeddings ?? (_resuming() ? Known(recorded) : null)) is { } known) {
-            await _controller.StartAsync(known, ct, _controller.WindowsService);
-            return;
-        }
+        if (!await RepairAsync(token)) return;
+        if (token.IsCancellationRequested) return;
 
-        var service = AskWindowsServiceAsync(ct);
-        LocalEmbeddingModelManifest? offered;
+        Preparing = true;
         try {
-            offered = await _builtinOffer(ct);
-        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
-            return;
-        } catch (Exception ex) {
-            Console.Error.WriteLine($"kcap app: looking up the built-in search model failed: {ex.Message}");
-            offered = null;
+            LocalEmbeddingSetting? recorded;
+            try {
+                recorded = await Task.Run(_recorded, token);
+            } catch (OperationCanceledException) when (token.IsCancellationRequested) {
+                return;
+            }
+            if (token.IsCancellationRequested) return;
+            Search.Prefill(recorded);
+            // Only a known answer resumes unasked: the earlier run's choice may never have reached the record. A run
+            // refused for an older kcap keeps the answer it was given.
+            if ((_controller.Embeddings ?? (_resuming() ? Known(recorded) : null)) is { } known) {
+                _installPressed = true;
+                SyncTitle();
+                Preparing = false;
+                await _controller.StartAsync(known, token, _controller.WindowsService);
+                return;
+            }
+
+            var service = AskWindowsServiceAsync(token);
+            LocalEmbeddingModelManifest? offered;
+            try {
+                offered = await _builtinOffer(token);
+            } catch (OperationCanceledException) when (token.IsCancellationRequested) {
+                return;
+            } catch (Exception ex) {
+                Console.Error.WriteLine($"kcap app: looking up the built-in search model failed: {ex.Message}");
+                offered = null;
+            }
+            if (token.IsCancellationRequested) return;
+            Search.OfferBuiltin(offered);
+            var offer = await service;
+            // The fetch may have found the bundle missing while the model was looked up.
+            if (token.IsCancellationRequested || SettleUnpublished()) return;
+            WindowsServiceOffered = offer != WindowsServiceOffer.Hidden;
+            RunAsWindowsService   = offer == WindowsServiceOffer.On;
+            ChoiceVisible = true;
+        } finally {
+            Preparing = false;
+            if (ReferenceEquals(_prepareCts, cts)) {
+                _prepareCts = null;
+                cts.Dispose();
+            }
         }
-        Search.OfferBuiltin(offered);
-        var offer = await service;
-        // The fetch may have found the bundle missing while the model was looked up.
-        if (ct.IsCancellationRequested || SettleUnpublished()) return;
-        WindowsServiceOffered = offer != WindowsServiceOffer.Hidden;
-        RunAsWindowsService   = offer == WindowsServiceOffer.On;
-        ChoiceVisible = true;
+    }
+
+    void CancelPrepare() {
+        var existing = _prepareCts;
+        _prepareCts = null;
+        if (existing is null) return;
+        existing.Cancel();
+        existing.Dispose();
     }
 
     /// Never throws: an offer that cannot be decided is not shown, and the install goes ahead as before.
@@ -440,6 +496,11 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
             return false;
         }
 
+        if (direction == WizardNavigation.Back && BackVisible) {
+            CancelPrepare();
+            return true;
+        }
+
         return direction switch {
             WizardNavigation.Back => BackVisible,
             WizardNavigation.Next => _controller.Outcome is LocalInstallOutcome.Installed,
@@ -449,6 +510,7 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
 
     /// Stops following the controller, which outlives this page and the wizard that showed it.
     public void Detach() {
+        CancelPrepare();
         _retryGap?.Cancel();
         _retryGap?.Dispose();
         _retryGap = null;
@@ -469,6 +531,7 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
     Task InstallAsync() {
         if (!ChoiceVisible || !CanContinue || SettleUnpublished()) return Task.CompletedTask;
 
+        _installPressed = true;
         ChoiceVisible = false;
         return StartChosenAsync(_lifetime);
     }
@@ -565,11 +628,7 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
         this.RaisePropertyChanged(nameof(NotPublished));
         this.RaisePropertyChanged(nameof(OtherEditionVisible));
         this.RaisePropertyChanged(nameof(ProgressVisible));
-        // The headline is announced when it changes; a refresh that leaves it as it was must not repeat it.
-        if (NotPublished != _titleNotPublished) {
-            _titleNotPublished = NotPublished;
-            this.RaisePropertyChanged(nameof(Title));
-        }
+        SyncTitle();
     }
 
     void Rewire(LocalSetupProgress next) {

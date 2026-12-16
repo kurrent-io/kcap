@@ -113,7 +113,6 @@ public class HarnessesStepViewModelTests {
                 Dispatcher.UIThread.RunJobs();
                 await Assert.That(scroll.Offset.Y > 0).IsTrue();
                 await vm.NextCommand.Execute().ToTask();
-                await vm.NextCommand.Execute().ToTask();
                 await history.Discovery;
                 Dispatcher.UIThread.RunJobs();
                 await Assert.That(scroll.Offset.Y).IsEqualTo(0);
@@ -264,7 +263,7 @@ public class HarnessesStepViewModelTests {
         await Assert.That(tools).IsFalse();
     }
 
-    /// The first Next turns the rows on and stays, so each row's outcome is read on the page that ran it.
+    /// A clean install runs each selected row with the options its answer needs and advances straight away.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Next_installs_each_selected_row_with_the_options_its_answer_needs() {
@@ -285,32 +284,33 @@ public class HarnessesStepViewModelTests {
         await Assert.That(options[0]).IsEmpty();
         await Assert.That(options[1]).IsEquivalentTo(["--tools-only"]);
         await Assert.That(options[2]).IsEquivalentTo(["--skip-pi-mcp", "--skip-pi-skills", "--skip-pi-instructions"]);
-        await Assert.That(left).IsFalse();
+        await Assert.That(left).IsTrue();
         await Assert.That(again).IsTrue();
         await Assert.That(label).IsEqualTo("Continue");
         await Assert.That(satisfied).IsTrue();
     }
 
-    /// Turning harnesses on is confirmed on the page that did it: the wizard stays with the rows'
-    /// outcomes, offers only Continue, and that Continue moves on without installing again.
+    /// A clean install advances straight to the next page in one click, and going back offers Continue without installing again.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_clean_install_stays_on_the_page_until_continue() {
-        var (afterInstall, label, skipVisible, saved, afterContinue, calls) = await AvaloniaSession.DispatchAsync(async () => {
+    public async Task A_clean_install_advances_straight_away_and_revisiting_does_not_reinstall() {
+        var (afterInstall, backLabel, skipVisible, saved, afterContinue, calls) = await AvaloniaSession.DispatchAsync(async () => {
             var h = new Harness(Config.Root);
             var vm = new OnboardingViewModel([h.Vm, new DoneStepViewModel(() => DoneFacts.Empty)]);
             await vm.PendingEnterForTesting;
             h.Vm.Visibility = "private";
 
             await vm.NextCommand.Execute().ToTask();
-            var stayed = (vm.Current.Id, vm.NextLabel, vm.SkipVisible, h.Vm.ConnectionsSaved);
+            var landed = vm.Current.Id;
+            await vm.BackCommand.Execute().ToTask();
+            var revisited = (vm.NextLabel, vm.SkipVisible, h.Vm.ConnectionsSaved);
             await vm.NextCommand.Execute().ToTask();
 
-            return (stayed.Id, stayed.NextLabel, stayed.SkipVisible, stayed.ConnectionsSaved, vm.Current.Id, h.Cli.PluginInstallCallCount);
+            return (landed, revisited.NextLabel, revisited.SkipVisible, revisited.ConnectionsSaved, vm.Current.Id, h.Cli.PluginInstallCallCount);
         });
 
-        await Assert.That(afterInstall).IsEqualTo(WizardStepId.Harnesses);
-        await Assert.That(label).IsEqualTo("Continue");
+        await Assert.That(afterInstall).IsEqualTo(WizardStepId.Done);
+        await Assert.That(backLabel).IsEqualTo("Continue");
         await Assert.That(skipVisible).IsFalse();
         await Assert.That(saved).IsTrue();
         await Assert.That(afterContinue).IsEqualTo(WizardStepId.Done);
@@ -563,7 +563,7 @@ public class HarnessesStepViewModelTests {
             return (leave, fix.Fixed, h.Vm.NextLabel, h.Cli.PluginInstallCallCount);
         });
 
-        await Assert.That(left).IsFalse(); // the outcome stays on screen until Continue
+        await Assert.That(left).IsTrue();
         await Assert.That(installed).IsTrue();
         await Assert.That(label).IsEqualTo("Continue");
         await Assert.That(calls).IsEqualTo(2); // Cursor, found only by its settings folder, starts off
@@ -676,12 +676,8 @@ public class HarnessesStepViewModelTests {
             var h = new Harness(Config.Root, detectsAgents ? null : new Dictionary<HarnessId, DetectedAgent>(), local: true);
             await h.Vm.OnEnterAsync(CancellationToken.None);
             var canLeave = await h.Vm.CanLeaveAsync(direction, CancellationToken.None);
-            // Turning detected agents on stays to show the outcome; Continue then leaves.
-            if (direction == WizardNavigation.Next && detectsAgents) {
-                await Assert.That(canLeave).IsFalse();
+            if (direction == WizardNavigation.Next && detectsAgents)
                 await Assert.That(h.Vm.ConnectionsSaved).IsTrue();
-                canLeave = await h.Vm.CanLeaveAsync(direction, CancellationToken.None);
-            }
 
             return (canLeave && h.Vm is { CanContinue: true, CanSkip: true }, h.Vm.VisibilityVisible,
                 ConfigMutator.LoadPure(ConfigPath).Profiles["default"].DefaultVisibility);
@@ -870,7 +866,6 @@ public class HarnessesStepViewModelTests {
                 scroll.Offset = new Vector(0, 400);
                 Dispatcher.UIThread.RunJobs();
                 h.Vm.Visibility = "private";
-                await vm.NextCommand.Execute().ToTask();
                 await vm.NextCommand.Execute().ToTask();
                 await Assert.That(vm.Current.Id).IsEqualTo(WizardStepId.Done);
                 Dispatcher.UIThread.RunJobs();

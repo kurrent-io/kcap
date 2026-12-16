@@ -12,8 +12,8 @@ namespace Capacitor.App.ViewModels.Onboarding;
 /// <summary>
 /// Which harnesses record and get the tools, who can read what they record, and — when the login
 /// shell cannot find kcap — the PATH fix the hooks depend on. Next writes the profile, then runs one
-/// <c>kcap plugin install</c> per selected row in registry order. The page then stays, so each row's
-/// outcome and the terminal note are read where they happened; a second Next moves on.
+/// <c>kcap plugin install</c> per selected row in registry order. A clean install advances straight
+/// away; a failed row holds the page so its error and Retry stay in reach.
 /// </summary>
 public sealed class HarnessesStepViewModel : ReactiveObject, IWizardStep {
     /// Every answer, narrowest first, offered when the server does not say which this tenant can honour
@@ -354,8 +354,8 @@ public sealed class HarnessesStepViewModel : ReactiveObject, IWizardStep {
         this.RaisePropertyChanged(nameof(ConnectionsSaved));
         this.RaisePropertyChanged(nameof(Skippable));
 
-        // Nothing selected installed nothing, so there is no outcome to stay for.
-        return !Rows.Any(r => r.Selected);
+        // Advance straight away once every selected harness succeeded; stay only when a row failed so Retry stays in reach.
+        return !Rows.Any(r => r.Selected && r.Failed);
     }
 
     async Task<bool> PersistAsync(CancellationToken ct) {

@@ -8,11 +8,15 @@
              x:DataType="vm:SignInStepViewModel">
     <StackPanel Spacing="16">
         <Border Classes="onboardingCard" IsVisible="{Binding SignUpPanelVisible}">
-            <StackPanel Spacing="16">
-                <Button x:Name="ContinueAfterSignUpButton" Classes="onboardingPrimary" HorizontalAlignment="Stretch"
-                        HorizontalContentAlignment="Center" Content="Continue"
-                        Command="{Binding ContinueAfterSignUpCommand}" />
-                <TextBlock Classes="onboardingNote" Text="Continue finds your new workspace and signs this machine in to it." />
+            <StackPanel Spacing="14">
+                <TextBlock Classes="onboardingBody" Text="Continue in your browser to connect your new workspace. You'll return here to finish setup." />
+                <Button x:Name="ContinueAfterSignUpButton" Classes="onboardingPrimary opens" HorizontalAlignment="Left"
+                        AutomationProperties.Name="Continue" Command="{Binding ContinueAfterSignUpCommand}">
+                    <StackPanel Orientation="Horizontal" Spacing="7">
+                        <TextBlock Text="Continue" VerticalAlignment="Center" />
+                        <icons:AppIcon Kind="ExternalLink" Size="14" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
 
                 <StackPanel Spacing="4" IsVisible="{Binding StatusLineVisible}">
                     <TextBlock x:Name="SignUpStatusText" Classes="onboardingLabel" Text="{Binding Status}" TextWrapping="Wrap"
@@ -27,23 +31,26 @@
                                IsVisible="{Binding StatusDetail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 </StackPanel>
 
-                <WrapPanel Orientation="Horizontal">
-                    <Button x:Name="ReopenSignUpButton" Classes="onboardingLink" Margin="0,0,24,0"
+                <Border Classes="onboardingDivider" Margin="0,2,0,-2" />
+
+                <WrapPanel Orientation="Horizontal" Margin="-6,0,0,0">
+                    <Button x:Name="ReopenSignUpButton" Classes="onboardingLink opens" Margin="0,0,12,0"
                             Content="Open the sign-up page again" Command="{Binding ReopenSignUpCommand}" />
-                    <Button x:Name="SignUpUseCodeButton" Classes="onboardingLink" Margin="0,0,24,0" Content="Use a sign-in code"
+                    <Button x:Name="SignUpUseCodeButton" Classes="onboardingLink" Margin="0,0,12,0" Content="Use a sign-in code"
                             Command="{Binding UseCodeCommand}" />
                     <Button x:Name="SignUpWorkspaceUrlButton" Classes="onboardingLink" Content="Use a workspace URL"
                             Command="{Binding ToggleUrlPanelCommand}" />
                 </WrapPanel>
 
-                <StackPanel Spacing="8" IsVisible="{Binding UrlPanelVisible}">
+                <StackPanel Spacing="8" IsVisible="{Binding UrlPanelVisible}" IsEnabled="{Binding Idle}">
                     <TextBlock Classes="onboardingLabel" Text="Workspace name or URL" />
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                         <TextBox x:Name="SignUpServerInputBox" Classes="onboardingField" PlaceholderText="acme  ·  https://acme.kcap.ai"
                                  AutomationProperties.Name="Workspace name or URL"
+                                 KeyDown="OnServerInputKeyDown"
                                  Text="{Binding Connect.ServerInputText, Mode=TwoWay}" />
                         <Button Grid.Column="1" x:Name="SignUpContinueWithUrlButton" Classes="onboardingSecondary" Content="Connect"
-                                Command="{Binding ContinueWithUrlCommand}" />
+                                Command="{Binding ContinueWithUrlCommand}" IsEnabled="{Binding Idle}" />
                     </Grid>
                     <TextBlock Classes="onboardingError" Text="{Binding Connect.InputError}"
                                IsVisible="{Binding Connect.InputError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -52,13 +59,18 @@
         </Border>
 
         <Border Classes="onboardingCard" IsVisible="{Binding StartPanelVisible}">
-            <StackPanel Spacing="16">
-                <Button x:Name="WorkAccountButton" Classes="onboardingPrimary" HorizontalAlignment="Stretch"
-                        HorizontalContentAlignment="Center" Content="{Binding WorkAccountLabel}"
-                        Command="{Binding ContinueWithWorkAccountCommand}"
-                        IsEnabled="{Binding Idle}" IsVisible="{Binding ShowPrimaryAction}" />
-                <TextBlock Classes="onboardingNote" Text="Sign in securely in your browser. You'll return here to finish setup."
+            <StackPanel Spacing="14">
+                <TextBlock Classes="onboardingBody" Text="Continue in your browser to connect this machine. You'll return here to finish setup."
                            IsVisible="{Binding ShowPrimaryAction}" />
+                <Button x:Name="WorkAccountButton" Classes="onboardingPrimary opens" HorizontalAlignment="Left"
+                        AutomationProperties.Name="{Binding WorkAccountLabel}"
+                        Command="{Binding ContinueWithWorkAccountCommand}"
+                        IsEnabled="{Binding Idle}" IsVisible="{Binding ShowPrimaryAction}">
+                    <StackPanel Orientation="Horizontal" Spacing="7">
+                        <TextBlock Text="{Binding WorkAccountLabel}" VerticalAlignment="Center" />
+                        <icons:AppIcon Kind="ExternalLink" Size="14" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
 
                 <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding Satisfied}">
                     <icons:AppIcon Kind="Check" Size="14" VerticalAlignment="Center" Foreground="{StaticResource KcapSuccessBrush}" />
@@ -73,7 +85,7 @@
                     <StackPanel Orientation="Horizontal" Spacing="10">
                         <Panel Classes="onboardingSpinner" IsVisible="{Binding Busy}">
                             <icons:AppIcon Kind="LoaderCircle" Size="20" icons:BusyIndicator.IsBusy="{Binding Busy}"
-                                           Foreground="{StaticResource OnboardingAccentBrush}" />
+                                           Foreground="{StaticResource KcapActivityBrush}" />
                         </Panel>
                         <TextBlock x:Name="SignInStatusText" Classes="onboardingLabel" Text="{Binding Status}" TextWrapping="Wrap"
                                    VerticalAlignment="Center" Classes.failed="{Binding StatusIsError}">
@@ -91,8 +103,8 @@
                 <Border Classes="onboardingCallout" IsVisible="{Binding BrowserUrl, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                     <StackPanel Spacing="8">
                         <TextBlock Classes="onboardingMicro" Text="BROWSER DIDN'T OPEN?" />
-                        <StackPanel Orientation="Horizontal" Spacing="16">
-                            <Button x:Name="OpenSignInUrlButton" Classes="onboardingLink" Content="Open browser"
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <Button x:Name="OpenSignInUrlButton" Classes="onboardingLink opens" Content="Open browser"
                                     Command="{Binding OpenSignInUrlCommand}" />
                             <Button x:Name="CopySignInUrlButton" Classes="onboardingLink" Content="Copy sign-in link" Click="OnCopySignInUrlClick" />
                         </StackPanel>
@@ -104,15 +116,17 @@
                         <TextBlock Classes="onboardingMicro" Text="ENTER THIS CODE TO FINISH SIGNING IN" />
                         <TextBlock x:Name="DeviceCodeText" Text="{Binding DeviceCode}" FontSize="{StaticResource KcapFontSizeDisplay}" FontWeight="Bold"
                                    LetterSpacing="3" FontFamily="{StaticResource OnboardingMonoFont}"
-                                   Foreground="{StaticResource OnboardingTextBrush}" />
-                        <Button x:Name="OpenVerificationUriButton" Classes="onboardingLink" HorizontalAlignment="Left"
+                                   Foreground="{StaticResource KcapTextBrush}" />
+                        <Button x:Name="OpenVerificationUriButton" Classes="onboardingLink opens" HorizontalAlignment="Left"
                                 Content="{Binding VerificationUri}" Command="{Binding OpenVerificationUriCommand}" />
                         <Button Classes="onboardingLink" HorizontalAlignment="Left" Content="Copy code" Click="OnCopyDeviceCodeClick" />
                     </StackPanel>
                 </Border>
 
-                <WrapPanel Orientation="Horizontal" IsVisible="{Binding ShowPrimaryAction}">
-                    <Button x:Name="UseCodeButton" Classes="onboardingLink" Margin="0,0,24,0" Content="Use a sign-in code"
+                <Border Classes="onboardingDivider" Margin="0,2,0,-2" IsVisible="{Binding ShowPrimaryAction}" />
+
+                <WrapPanel Orientation="Horizontal" Margin="-6,0,0,0" IsVisible="{Binding ShowPrimaryAction}">
+                    <Button x:Name="UseCodeButton" Classes="onboardingLink" Margin="0,0,12,0" Content="Use a sign-in code"
                             Command="{Binding UseCodeCommand}" />
                     <Button x:Name="WorkspaceUrlButton" Classes="onboardingLink" Content="Use a workspace URL"
                             Command="{Binding ToggleUrlPanelCommand}" />
@@ -125,6 +139,7 @@
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
                         <TextBox x:Name="ServerInputBox" Classes="onboardingField" PlaceholderText="acme  ·  https://acme.kcap.ai"
                                  AutomationProperties.Name="Workspace name or URL"
+                                 KeyDown="OnServerInputKeyDown"
                                  Text="{Binding Connect.ServerInputText, Mode=TwoWay}" />
                         <Button Grid.Column="1" x:Name="ContinueWithUrlButton" Classes="onboardingSecondary" Content="Connect"
                                 Command="{Binding ContinueWithUrlCommand}" IsEnabled="{Binding Idle}" />
@@ -150,7 +165,7 @@
                                     <TextBlock Classes="kcapStatusWord" Text="{Binding Origin}" TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                                 <icons:AppIcon Kind="Check" Size="14" Grid.Column="1" Classes="onboardingChoiceMark" VerticalAlignment="Center"
-                                               Foreground="{StaticResource OnboardingAccentBrush}" />
+                                               Foreground="{StaticResource KcapTextBrush}" />
                             </Grid>
                         </DataTemplate>
                     </ListBox.ItemTemplate>
