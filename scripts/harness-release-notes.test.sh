@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+fail=0
+check() { if [ "$2" != "$3" ]; then printf 'FAIL: %s\n got: %s\nwant: %s\n' "$1" "$2" "$3"; fail=1; fi; }
+
+cat >"$tmp/changes.md" <<'M'
+# Changelog
+
+## 1.11.0
+
+- Not released to this feed yet
+
+## 1.10.0
+
+*December 8, 2026*
+
+- chore(deps): update pins
+- **Fast** [tabs](https://x.invalid/a) ([#12](https://x.invalid/12))
+- Second by @someone in https://x.invalid/pull/3
+- #99 Raw pull request title @someone
+* @someone made their first contribution in https://x.invalid/pull/3
+
+## 1.9.1
+
+- Patch note
+- Four
+- Five
+
+## 1.9.0
+
+- Already posted
+M
+touch -t 202601021200 "$tmp/build-1.10.0"
+export CHANGELOGS="$tmp/links.json"
+jq -n --arg tmp "file://$tmp" '{A: {markdown: ($tmp + "/changes.md"), dated: ($tmp + "/build-{version}")},
+  Same: {markdown: ($tmp + "/changes.md"), dated: ($tmp + "/none")}, New: {dated: ($tmp + "/build-{version}")},
+  Broken: {markdown: ($tmp + "/none"), dated: ($tmp + "/none")}, Undated: {}, Gone: {}}' >"$CHANGELOGS"
+echo '{"data":{"A":{"version":"1.9.0","released":"2025-12-01"},"Same":{"version":"1.9.0","released":"2025-12-01"},
+  "Broken":{"version":"1.0"},"Undated":{"version":"1.0"},"Gone":{"version":"1.0"}}}' >"$tmp/seen.json"
+echo '{"data":{"A":{"version":"1.10.0"},"Same":{"version":"1.9.0"},"New":{"version":"1.10.0"},
+  "Broken":{"version":"1.1"},"Undated":{"version":"1.1"}}}' >"$tmp/latest.json"
+today="$(date -u +%F)"
+python3 "$here/harness-release-notes.py" "$tmp" 2>/dev/null
+notes() { jq -c "$1" "$tmp/notes.json"; }
+
+check 'every release since the last post contributes, routine notes last' "$(notes .A)" \
+  '{"released":"2026-01-02","shown":["Patch note","Fast tabs","Four","Second","Five"],"more":1}'
+check 'an unchanged version keeps its date' "$(notes .Same)" '{"released":"2025-12-01"}'
+check 'a harness not seen before has a date and no notes' "$(notes .New)" '{"released":"2026-01-02"}'
+check 'unreadable sources fail nothing and leave the date to the next run' "$(notes .Broken)" '{"released":null}'
+check 'a vendor without dates counts from the day its version appeared' "$(notes .Undated.released)" "\"$today\""
+check 'a failed feed is left out' "$(notes .Gone)" null
+[ "$fail" -eq 0 ] && echo ok || exit 1
