@@ -19,7 +19,7 @@
                 <TextBlock Classes="onboardingDetail" Text="Choose a privacy setting before continuing, even if you connect your harnesses later." />
                 <TextBlock Classes="onboardingDetail">
                     <Run Text="Applies to sessions recorded on " /><Run Text="{Binding MachineName}" FontFamily="{StaticResource OnboardingMonoFont}"
-                        Foreground="{StaticResource OnboardingTextBrush}" /><Run Text=". Sessions can still be shared or hidden individually." />
+                        Foreground="{StaticResource KcapTextBrush}" /><Run Text=". Sessions can still be shared or hidden individually." />
                 </TextBlock>
                 <ItemsControl x:Name="VisibilityOptions" ItemsSource="{Binding VisibilityOptions}"
                               IsEnabled="{Binding Idle}">
@@ -46,30 +46,28 @@
 
                 <StackPanel Spacing="14" IsVisible="{Binding IsDetecting}">
                     <StackPanel Orientation="Horizontal" Spacing="14">
-                        <Border Width="40" Height="40" CornerRadius="20" Background="{StaticResource OnboardingAccentWashBrush}">
+                        <Border Classes="onboardingSpinnerTile">
                             <Panel Classes="onboardingSpinner">
                                 <icons:AppIcon Kind="LoaderCircle" Size="20" icons:BusyIndicator.IsBusy="{Binding IsDetecting}"
-                                               Foreground="{StaticResource OnboardingAccentBrush}" />
+                                               Foreground="{StaticResource KcapActivityBrush}" />
                             </Panel>
                         </Border>
                         <StackPanel VerticalAlignment="Center" Spacing="2">
                             <TextBlock Classes="onboardingLabel" FontSize="{StaticResource KcapFontSizeLarge}" Text="Looking for harnesses" />
-                            <TextBlock Classes="onboardingBody" FontSize="{StaticResource KcapFontSizeBody}">
+                            <TextBlock Classes="onboardingDetail" FontSize="{StaticResource KcapFontSizeBody}">
                                 <Run Text="on " /><Run Text="{Binding MachineName}" FontFamily="{StaticResource OnboardingMonoFont}" /><Run Text=" — usually a moment" />
                             </TextBlock>
                         </StackPanel>
                     </StackPanel>
                     <StackPanel Spacing="6" icons:PulseClock.IsActive="{Binding IsDetecting}">
-                        <Border Height="44" CornerRadius="4" BorderThickness="1" BorderBrush="{StaticResource OnboardingPanelBorderBrush}"
-                                Background="{StaticResource OnboardingSkeletonBrush}" />
-                        <Border Height="44" CornerRadius="4" BorderThickness="1" BorderBrush="{StaticResource OnboardingPanelBorderBrush}"
-                                Background="{StaticResource OnboardingSkeletonBrush}" />
+                        <Border Classes="onboardingSkeleton" />
+                        <Border Classes="onboardingSkeleton" />
                     </StackPanel>
                 </StackPanel>
 
                 <TextBlock Classes="onboardingBody" IsVisible="{Binding NoneFound}">
                     <Run Text="No coding tools were found on " /><Run Text="{Binding MachineName}" FontFamily="{StaticResource OnboardingMonoFont}"
-                        Foreground="{StaticResource OnboardingTextBrush}" /><Run Text="{x:Static vm:SetupLocation.NoneFoundTail}" />
+                        Foreground="{StaticResource KcapTextBrush}" /><Run Text="{x:Static vm:SetupLocation.NoneFoundTail}" />
                 </TextBlock>
 
                 <!-- The table: one row per detected harness, record and tools in fixed cells. -->
@@ -113,8 +111,8 @@
                                                       ToolTip.Tip="{Binding Label, StringFormat='Give {0} kcap tools'}"
                                                       AutomationProperties.Name="{Binding Label, StringFormat='Give {0} kcap tools'}" />
                                             <TextBlock Grid.Row="0" Grid.RowSpan="2" Grid.Column="2" Text="BUNDLED" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                       FontSize="{StaticResource KcapFontSizeCaption}" FontWeight="SemiBold" LetterSpacing="0.6"
-                                                       Foreground="{StaticResource OnboardingDimBrush}" IsVisible="{Binding ToolsBundled}" />
+                                                       FontSize="{StaticResource KcapFontSizeSmall}" FontWeight="SemiBold" LetterSpacing="0.5"
+                                                       Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding ToolsBundled}" />
                                         </Grid>
                                         <TextBlock Classes="onboardingDetail" Text="{Binding ConsentNote}" Margin="0,0,152,0"
                                                    IsVisible="{Binding ConsentNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -151,7 +149,7 @@
                            views:OnboardingSpans.Spans="{Binding PathNote}" />
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9" IsVisible="{Binding PathResolved}">
                     <icons:AppIcon Kind="Check" Size="14" VerticalAlignment="Center" Foreground="{StaticResource KcapSuccessBrush}" />
-                    <TextBlock Grid.Column="1" x:Name="PathResolvedText" Classes="onboardingDetail" Foreground="{StaticResource OnboardingMutedBrush}"
+                    <TextBlock Grid.Column="1" x:Name="PathResolvedText" Classes="onboardingDetail"
                                views:OnboardingSpans.Spans="{Binding PathResolvedNote}" />
                 </Grid>
 

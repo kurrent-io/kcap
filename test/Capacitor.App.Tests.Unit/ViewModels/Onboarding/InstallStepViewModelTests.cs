@@ -516,7 +516,7 @@ public class InstallStepViewModelTests {
 
         await Assert.That(choice).IsTrue();
         await Assert.That(headlines).IsEquivalentTo(
-            ["One more step before installing", $"Installing kcap on {ThisDevice.Name}", "One more step before installing"],
+            ["Choose how search works", $"Installing kcap on {ThisDevice.Name}", "Choose how search works"],
             CollectionOrdering.Matching);
     }
 
@@ -770,5 +770,76 @@ public class InstallStepViewModelTests {
         await Assert.That(started.Count).IsEqualTo(2);
         await Assert.That(started[1]).IsEqualTo(LocalEmbeddingChoice.KeywordOnly);
         await Assert.That(started[0]).IsNotEqualTo(LocalEmbeddingChoice.KeywordOnly);
+    }
+
+    /// The progress card must stay hidden before and while search options are looked up, so it never flashes ahead of the choice.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Progress_stays_hidden_while_preparing_the_search_choice() {
+        var enteredOffer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var offer = new TaskCompletionSource<LocalEmbeddingModelManifest?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cli   = new FakeKcapCli();
+
+        var (before, during, after) = await AvaloniaSession.DispatchAsync(async () => {
+            var install = new InstallStepViewModel(
+                Controller(cli, LocalSetupScript.NoSetup(Config), Probe()), () => "default", () => "default", () => true,
+                _ => {
+                    enteredOffer.TrySetResult();
+                    return offer.Task;
+                });
+            var before = (install.ProgressVisible, install.Preparing, install.ChoiceVisible, install.Title);
+
+            var entering = install.OnEnterAsync(CancellationToken.None);
+            await enteredOffer.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var during = (install.ProgressVisible, install.Preparing, install.ChoiceVisible, install.Title);
+
+            offer.SetResult(Offered);
+            await entering;
+            var after = (install.ProgressVisible, install.Preparing, install.ChoiceVisible, install.Title);
+
+            return (before, during, after);
+        });
+
+        await Assert.That(before).IsEqualTo((false, false, false, InstallStepViewModel.PreparingText));
+        await Assert.That(during).IsEqualTo((false, true, false, InstallStepViewModel.PreparingText));
+        await Assert.That(after).IsEqualTo((false, false, true, "Choose how search works"));
+        await Assert.That(cli.SetupLocalCallCount).IsEqualTo(0);
+    }
+
+    /// Backing out while preparation is still in flight cancels it so a late offer cannot flip ChoiceVisible afterwards.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Leaving_back_while_preparing_cancels_the_pending_lookup() {
+        var enteredOffer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var offerCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cli = new FakeKcapCli();
+
+        var (left, cancelled, choiceAfter) = await AvaloniaSession.DispatchAsync(async () => {
+            var install = new InstallStepViewModel(
+                Controller(cli, LocalSetupScript.NoSetup(Config), Probe()), () => "default", () => "default", () => true,
+                async ct => {
+                    enteredOffer.TrySetResult();
+                    try {
+                        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                        return Offered;
+                    } catch (OperationCanceledException) {
+                        offerCancelled.TrySetResult();
+                        throw;
+                    }
+                });
+
+            var entering = install.OnEnterAsync(CancellationToken.None);
+            await enteredOffer.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var left = await install.CanLeaveAsync(WizardNavigation.Back, CancellationToken.None);
+            await offerCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await entering;
+
+            return (left, offerCancelled.Task.IsCompletedSuccessfully, install.ChoiceVisible);
+        });
+
+        await Assert.That(left).IsTrue();
+        await Assert.That(cancelled).IsTrue();
+        await Assert.That(choiceAfter).IsFalse();
+        await Assert.That(cli.SetupLocalCallCount).IsEqualTo(0);
     }
 }

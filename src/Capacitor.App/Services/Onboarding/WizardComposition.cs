@@ -329,9 +329,23 @@ internal static class WizardComposition {
         // The name persists to the same fresh identity the enabler gates on, falling back to ActiveProfile.
         var machineName = new MachineNameViewModel(options.Root, options.DefaultDaemonName, () => options.ResolveIdentity()?.Profile);
         var machine     = MachineLabel(Environment.MachineName, HostName());
-        // ONE detection feed for both vendor steps: two would probe the login shell twice for the
-        // same answer, and the two steps' vendor lists could then disagree.
-        var detect = options.DetectionFeed(options.Probe);
+        // ONE detection feed for preflight and Harnesses: once preflight finds harnesses, Harnesses
+        // reuses that snapshot briefly instead of probing the login shell a second time. An empty result
+        // or a snapshot older than a minute probes fresh so tools installed mid-setup are found.
+        var rawDetect = options.DetectionFeed(options.Probe);
+        IReadOnlyDictionary<HarnessId, DetectedAgent>? cachedDetected = null;
+        DateTimeOffset cachedDetectedAt = default;
+        async Task<IReadOnlyDictionary<HarnessId, DetectedAgent>> DetectAsync(CancellationToken ct) {
+            if (cachedDetected is { } found && options.Time.GetUtcNow() - cachedDetectedAt < TimeSpan.FromSeconds(60))
+                return found;
+            var result = await rawDetect(ct).ConfigureAwait(false);
+            if (result.Values.Any(d => d.Detected)) {
+                cachedDetected = result;
+                cachedDetectedAt = options.Time.GetUtcNow();
+            }
+            return result;
+        }
+        Func<CancellationToken, Task<IReadOnlyDictionary<HarnessId, DetectedAgent>>> detect = DetectAsync;
         var offers = new HarnessOfferStore(options.Root, options.Time);
         var harnesses = new HarnessesStepViewModel(
             cli, detect,
@@ -423,17 +437,6 @@ internal static class WizardComposition {
             addAgent: () => shell?.TryGoTo(WizardStepId.Harnesses));
         IWizardStep[] steps = [edition, installStep, signIn, harnesses, intelligence, history, new UsageDataStepViewModel(options.UsageNotice), done];
 
-        // Until an edition is chosen the step count follows the one the first page leads with, so taking it leaves
-        // the total where it was.
-        bool Counted(IWizardStep step) =>
-            edition.Choice is null && !OnLocalPath() && edition.LocalPreselected
-                ? step switch {
-                    SignInStepViewModel                                => false,
-                    InstallStepViewModel or IntelligenceStepViewModel => true,
-                    _                                                  => !step.PassThrough,
-                }
-                : !step.PassThrough;
-
         // Before a server is connected the app has nothing to show, so deferring is offered only for the optional steps after.
         var canFinishLater = signIn.WhenAnyValue(x => x.Satisfied).Select(_ => Unit.Default)
             .Merge(install.WhenAnyValue(x => x.Outcome).Select(_ => Unit.Default))
@@ -455,7 +458,7 @@ internal static class WizardComposition {
         options.Bridges.Telemetry.Funnel.Started();
         var wizard = shell = new OnboardingViewModel(
             steps, options.ShutdownToken, options.Surface, startAt, canFinishLater,
-            preflight: new HarnessPreflight(detect), restate: durable.Select(_ => Unit.Default), counted: Counted);
+            preflight: new HarnessPreflight(detect), restate: durable.Select(_ => Unit.Default));
         signIn.SignUpExpired += () => {
             edition.ShowNotice(SignInStepViewModel.SignUpExpiredNotice);
             wizard.TryGoTo(WizardStepId.Edition);
@@ -465,6 +468,13 @@ internal static class WizardComposition {
             daemon.WhenAnyValue(x => x.Satisfied, x => x.Busy, x => x.Row, (satisfied, busy, row) => new WizardDaemonState(satisfied, busy, row)),
             () => (Connected() ? ServerEditions.For(options.ResolveIdentity()?.Server, LocalEndpoints.Read(root)) : TelemetryEdition.None,
                    harnesses.Rows.Count(r => r is { Record: true, Succeeded: true })));
+        // Start scanning local session history once the edition has settled and the user reaches Harnesses,
+        // so the History page opens ready instead of waiting on a cold disk scan.
+        var warmHistory = wizard.WhenAnyValue(x => x.Current, x => x.StepVisible,
+                (step, visible) => visible && step.Id == WizardStepId.Harnesses)
+            .DistinctUntilChanged()
+            .Where(atHarnesses => atHarnesses)
+            .Subscribe(_ => history.WarmDiscovery(options.ShutdownToken));
         wizard.CloseRequested += signIn.EndSignUpWait;
         // The controller outlives this graph: a later wizard over it must not drive this one's enabler.
         wizard.CloseRequested += () => {
@@ -472,6 +482,9 @@ internal static class WizardComposition {
             install.Settled -= OnInstallSettled;
             if (options.Prefetch is not null) options.Prefetch.NotPublishedFound -= OnNotPublishedFound;
             installStep.Detach();
+            history.CancelDiscovery();
+            done.Detach();
+            warmHistory.Dispose();
             funnel.Dispose();
             retarget.Dispose();
         };

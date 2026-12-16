@@ -28,7 +28,7 @@ public class ControlVariantTests {
         public Color Canvas { get; }
 
         public Rig(string variant) {
-            var canvasKey = variant.StartsWith("onboarding", StringComparison.Ordinal) ? "OnboardingCanvasBrush" : "KcapSurfaceBrush";
+            var canvasKey = variant.StartsWith("onboarding", StringComparison.Ordinal) ? "KcapReadingPaneBrush" : "KcapSurfaceBrush";
             Canvas = ((ISolidColorBrush)Application.Current!.FindResource(canvasKey)!).Color;
             Button = new Button { Content = "Action", Classes = { variant } };
             Window = new Window {
@@ -157,6 +157,8 @@ public class ControlVariantTests {
     [Arguments(false, "kcapPrimary")]
     [Arguments(true, "kcapDangerFill")]
     [Arguments(false, "kcapDangerFill")]
+    [Arguments(true, "onboardingPrimary")]
+    [Arguments(false, "onboardingPrimary")]
     public Task The_keyboard_outline_contrasts_with_a_filled_button(bool light, string variant) => AvaloniaSession.RunOnUiAsync(async () => {
         var palette = new DesktopPalette(Application.Current!);
         try {
@@ -412,7 +414,8 @@ public class ControlVariantTests {
                 await Assert.That(palette.TryApply(theme)).IsTrue();
                 chrome.Apply(DesktopLookAndFeel.Modern, highContrast: false);
 
-                foreach (var variant in new[] { "kcapPrimary", "kcapChip", "kcapGhost", "kcapDanger", "kcapDangerFill", "acpOption" }) {
+                foreach (var variant in new[] { "kcapPrimary", "kcapChip", "kcapGhost", "kcapDanger", "kcapDangerFill", "acpOption",
+                    "onboardingPrimary", "onboardingSecondary", "onboardingQuiet", "onboardingLink" }) {
                     using var rig = new Rig(variant);
                     await Assert.That(rig.Window.Classes.Contains(DesktopModernChrome.ModernClass)).IsTrue();
                     await Assert.That(rig.Window.Classes.Contains(DesktopModernChrome.GlassClass)).IsTrue();

@@ -463,37 +463,6 @@
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
     </Style>
 
-    <!-- The search choices are shared with setup, whose radio rows use setup's palette. -->
-    <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption">
-        <Setter Property="CornerRadius" Value="6" />
-    </Style>
-    <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption:pointerover">
-        <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
-    </Style>
-    <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption:checked">
-        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-    </Style>
-    <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption /template/ Ellipse#Ring">
-        <Setter Property="Stroke" Value="{StaticResource KcapFieldBorderBrush}" />
-    </Style>
-    <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption:checked /template/ Ellipse#Ring">
-        <Setter Property="Stroke" Value="{StaticResource KcapTextBrush}" />
-    </Style>
-    <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption /template/ Ellipse#Dot">
-        <Setter Property="Fill" Value="{StaticResource KcapTextBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption">
-        <Setter Property="CornerRadius" Value="8" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked">
-        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked /template/ Ellipse#Ring">
-        <Setter Property="Stroke" Value="{StaticResource KcapTextBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption /template/ Ellipse#Dot">
-        <Setter Property="Fill" Value="{StaticResource KcapTextBrush}" />
-    </Style>
     <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked TextBlock.kcapLabel,
                      :is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked StackPanel > TextBlock:nth-child(1)">
         <Setter Property="FontWeight" Value="SemiBold" />

@@ -17,6 +17,7 @@ sealed class FakeWizardStep(WizardStepId id, string? title = null) : IWizardStep
     public bool Applicable { get; init; } = true;
     public bool Satisfied { get; set; }
     public bool PassThrough { get; set; }
+    public bool CountsInProgress { get; init; } = true;
     public int EnterCount { get; private set; }
     public bool ThrowOnEnter { get; init; }
     public bool AdvanceOnEnter { get; init; }
@@ -606,6 +607,76 @@ public class OnboardingViewModelTests {
         });
 
         await Assert.That(accepted).IsFalse();
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task StepProgress_tracks_the_current_and_completed_steps_in_the_active_path() {
+        var (first, second, sameInstances) = await AvaloniaSession.DispatchAsync(async () => {
+            var vm = new OnboardingViewModel([
+                new FakeWizardStep(WizardStepId.Edition),
+                new FakeWizardStep(WizardStepId.SignIn) { PassThrough = true },
+                new FakeWizardStep(WizardStepId.Harnesses),
+                new FakeWizardStep(WizardStepId.Done),
+            ]);
+            await vm.PendingEnterForTesting;
+            var initialRefs = vm.StepProgress.ToList();
+            var atStart = initialRefs.Select(s => (s.Completed, s.Current)).ToList();
+
+            await vm.NextCommand.Execute().ToTask();
+            var secondRefs = vm.StepProgress.ToList();
+            var atSecond = secondRefs.Select(s => (s.Completed, s.Current)).ToList();
+            var same = initialRefs.Count == secondRefs.Count
+                && initialRefs.Zip(secondRefs).All(pair => ReferenceEquals(pair.First, pair.Second));
+
+            return (atStart, atSecond, same);
+        });
+
+        await Assert.That(sameInstances).IsTrue();
+        await Assert.That(first).IsEquivalentTo(
+            [(false, true), (false, false), (false, false)],
+            CollectionOrdering.Matching);
+        await Assert.That(second).IsEquivalentTo(
+            [(true, false), (false, true), (false, false)],
+            CollectionOrdering.Matching);
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Uncounted_entry_step_hides_progress_and_backing_out_clears_abandoned_branch_steps() {
+        var (onChooser, onBranchA, onBranchB, sameBranchBack) = await AvaloniaSession.DispatchAsync(async () => {
+            var chooser = new FakeWizardStep(WizardStepId.Edition) { CountsInProgress = false };
+            var install = new FakeWizardStep(WizardStepId.Install);
+            var signIn  = new FakeWizardStep(WizardStepId.SignIn) { PassThrough = true };
+            var privacy = new FakeWizardStep(WizardStepId.Privacy);
+            var done    = new FakeWizardStep(WizardStepId.Done);
+            var vm      = new OnboardingViewModel([chooser, install, signIn, privacy, done]);
+            await vm.PendingEnterForTesting;
+            var onChooser = (vm.StepProgressVisible, vm.Eyebrow, vm.StepProgress.Count);
+
+            await vm.NextCommand.Execute().ToTask();
+            var onBranchA = (vm.Current.Id, vm.StepProgressVisible, vm.Eyebrow, vm.StepProgress.Count);
+
+            await vm.BackCommand.Execute().ToTask();
+            install.PassThrough = true;
+            signIn.PassThrough  = false;
+            await vm.NextCommand.Execute().ToTask();
+            var onBranchB = (vm.Current.Id, vm.StepProgressVisible, vm.Eyebrow, vm.StepProgress.Count);
+
+            // Stepping back inside the same branch after a step becomes satisfied preserves its place.
+            await vm.NextCommand.Execute().ToTask(); // Privacy
+            privacy.PassThrough = true;
+            await vm.NextCommand.Execute().ToTask(); // Done
+            await vm.BackCommand.Execute().ToTask(); // Back skips satisfied Privacy -> SignIn, total stays 3
+            var sameBranchBack = (vm.Current.Id, vm.Eyebrow, vm.StepProgress.Count);
+
+            return (onChooser, onBranchA, onBranchB, sameBranchBack);
+        });
+
+        await Assert.That(onChooser).IsEqualTo((false, string.Empty, 0));
+        await Assert.That(onBranchA).IsEqualTo((WizardStepId.Install, true, "STEP 1 OF 3 · INSTALL", 3));
+        await Assert.That(onBranchB).IsEqualTo((WizardStepId.SignIn, true, "STEP 1 OF 3 · SIGNIN", 3));
+        await Assert.That(sameBranchBack).IsEqualTo((WizardStepId.SignIn, "STEP 1 OF 3 · SIGNIN", 3));
     }
 
     // TryGoTo's navigation is fire-and-forget by design (it answers the caller immediately), so
