@@ -45,6 +45,9 @@ internal interface IAcpTranscriptSource {
     /// envelope, and everything downstream must keep that canonical envelopes are never dropped.</summary>
     bool EnvelopesAreLossless => false;
 
+    /// <summary>Canonical envelopes a full <see cref="Envelopes"/> channel dropped before anything read them.</summary>
+    int DroppedCanonicalEnvelopes => 0;
+
     /// <summary>A session reopened for a restart resume: the server already holds its history, and no
     /// turn of it, the first included, reaches the vendor before <see cref="ReleaseFirstTurn"/>.</summary>
     bool Reopened => false;

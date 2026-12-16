@@ -125,6 +125,11 @@ internal sealed class TranscriptJournal : IDisposable {
         if (!_queue.Writer.TryWrite(new JournalItem(envelope, gap))) Interlocked.Add(ref _pendingGap, gap + 1);
     }
 
+    /// <summary>Counts envelopes that will never reach <see cref="Record"/>, for the next gap note.</summary>
+    public void NoteUnrecorded(int count) {
+        if (count > 0) Interlocked.Add(ref _pendingGap, count);
+    }
+
     public async Task<bool> CompleteAsync() {
         if (Interlocked.Exchange(ref _completed, 1) != 0) return Drained;
         try {

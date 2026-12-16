@@ -77,7 +77,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     readonly EngineStepTranslator   _translator;
     readonly JsonElement            _subscribeBody;
 
-    readonly Channel<AcpEventEnvelope> _transcript;
+    readonly TranscriptChannel _transcript;
     readonly Channel<PendingTurn>      _pendingTurns;
     readonly TranscriptWriter          _writer;
     readonly Lock                      _stateLock   = new();
@@ -132,9 +132,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
             _firstTurnRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
-        _transcript = Channel.CreateBounded<AcpEventEnvelope>(
-            new BoundedChannelOptions(TranscriptCapacity)
-                { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
+        _transcript = new TranscriptChannel(TranscriptCapacity);
         _writer = new TranscriptWriter(_transcript.Writer, logger, "Antigravity engine");
 
         // Wait mode paired with TryWrite makes a full queue a refusal instead of a silent drop.
@@ -185,6 +183,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     public string  Cwd           => _cwd;
     public string? ResolvedModel => _model;
     public ChannelReader<AcpEventEnvelope> Envelopes => _transcript.Reader;
+    public int DroppedCanonicalEnvelopes => _transcript.DroppedCanonical;
 
     bool IsTerminal {
         get {

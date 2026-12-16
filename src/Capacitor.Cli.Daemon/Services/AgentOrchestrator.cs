@@ -3562,7 +3562,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 TranscriptPath      = start.Transcript is null ? null : journal.IsOpen ? journal.Path : null,
                 Journal             = start.Transcript is null ? null : journal,
                 TranscriptStage     = start.Transcript is { } source
-                    ? new TranscriptRedactionStage(source.Envelopes, source.EnvelopesAreLossless, journal, _logger, _time)
+                    ? new TranscriptRedactionStage(source.Envelopes, source.EnvelopesAreLossless, journal, _logger, _time,
+                        droppedUpstream: () => source.DroppedCanonicalEnvelopes)
                     : null,
                 ActivityClock       = activityClock,
                 McpConfigPath       = mcpConfigPath,
@@ -6465,6 +6466,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         } catch (Exception ex) {
             LogCleanupStepFailed(ex, "disposing ACP runtime for final transcript drain", agent.Id);
         }
+
+        // A held envelope's retry wait would outlast the budget below, and everything behind it with it.
+        agent.TranscriptStage?.StopHolding();
 
         var drained = await acpForwarder.RunTask.FinishedWithinAsync(AcpFinalDrainBudget, _time);
 

@@ -234,7 +234,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     /// <c>DropOldest</c> forecloses that class of bug entirely: a stalled forwarder degrades to
     /// "lost some trailing transcript", never a blocked connection or unbounded memory growth.
     /// </summary>
-    readonly Channel<AcpEventEnvelope> _transcript;
+    readonly TranscriptChannel _transcript;
 
     /// <summary>
     /// FIFO queue of pending prompt-turn texts. Public entry points (<see cref="StartAsync"/>'s
@@ -548,8 +548,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         _transcriptCapacity  = transcriptCapacity ?? DefaultTranscriptCapacity;
         _pendingTurnsCapacity = pendingTurnsCapacity ?? DefaultPendingTurnsCapacity;
 
-        _transcript = Channel.CreateBounded<AcpEventEnvelope>(
-            new BoundedChannelOptions(_transcriptCapacity) { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
+        _transcript = new TranscriptChannel(_transcriptCapacity);
 
         _pendingTurns = Channel.CreateBounded<PendingTurn>(
             new BoundedChannelOptions(_pendingTurnsCapacity) { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropWrite });
@@ -815,6 +814,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     /// <inheritdoc cref="IAcpTranscriptSource.Envelopes"/>
     public ChannelReader<AcpEventEnvelope> Envelopes => _transcript.Reader;
+    public int DroppedCanonicalEnvelopes => _transcript.DroppedCanonical;
 
     /// <summary>
     /// Performs the ACP handshake: starts the connection's read loop, then

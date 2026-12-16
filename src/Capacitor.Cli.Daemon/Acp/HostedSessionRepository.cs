@@ -34,8 +34,8 @@ public readonly record struct HostedSessionRepository(string Owner, string Name,
                    : -1;
         if (scheme < 0) return url;
 
-        var slash     = url.IndexOf('/', scheme);
-        var authority = (slash < 0 ? url.Length : slash) - scheme;
+        var end       = url.AsSpan(scheme).IndexOfAny('/', '?', '#');
+        var authority = end < 0 ? url.Length - scheme : end;
         var at        = url.LastIndexOf('@', scheme + authority - 1, authority);
 
         return at < 0 ? url : string.Concat(url.AsSpan(0, scheme), url.AsSpan(at + 1));

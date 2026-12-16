@@ -13,8 +13,9 @@ namespace Capacitor.Cli.Daemon.Services;
 /// <remarks>
 /// A canonical envelope whose redaction runs out of time is held and retried under a longer budget, and nothing
 /// behind it moves until it is redacted: the runtime's own channel absorbs what arrives meanwhile, under that
-/// runtime's overflow policy. Once <see cref="DrainAsync"/> starts there is no later to retry in, so a held
-/// envelope is withheld instead. An ephemeral is never held: the item's canonical envelope carries its content.
+/// runtime's overflow policy, and what it drops is noted in the journal as a gap. Once <see cref="StopHolding"/>
+/// runs there is no later to retry in, so a held envelope is withheld instead. An ephemeral is never held: the
+/// item's canonical envelope carries its content.
 /// </remarks>
 internal sealed class TranscriptRedactionStage {
     internal const int Capacity = 2000;
@@ -25,12 +26,19 @@ internal sealed class TranscriptRedactionStage {
     readonly ILogger                         _logger;
     readonly TimeProvider                    _time;
     readonly Func<AcpEventEnvelope, RedactionBudget, AcpEventEnvelope?> _redact;
-    readonly TaskCompletionSource            _draining = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly Func<int>                       _droppedUpstream;
+    readonly TaskCompletionSource            _stopHolding   = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly TaskCompletionSource            _forwarderGone = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly Lock                            _journalGate   = new();
     readonly bool                            _lossless;
+    int                                      _notedUpstream;
+    int                                      _unrecorded;
+    bool                                     _abandoned;
     bool                                     _warnedDrop;
 
     /// <param name="lossless">The runtime blocks rather than drops when its channel is full, so this stage
     /// does the same toward the forwarder; otherwise the oldest undelivered envelope gives way.</param>
+    /// <param name="droppedUpstream">How many canonical envelopes the runtime's channel has dropped so far.</param>
     /// <param name="redact">Test-only: replaces <see cref="AcpEnvelopeRedaction.TryRedact"/>.</param>
     public TranscriptRedactionStage(
             ChannelReader<AcpEventEnvelope> source,
@@ -38,6 +46,7 @@ internal sealed class TranscriptRedactionStage {
             TranscriptJournal?              journal,
             ILogger                         logger,
             TimeProvider                    time,
+            Func<int>?                      droppedUpstream = null,
             int                             capacity = Capacity,
             Func<AcpEventEnvelope, RedactionBudget, AcpEventEnvelope?>? redact = null) {
         _source   = source;
@@ -46,6 +55,7 @@ internal sealed class TranscriptRedactionStage {
         _logger   = logger;
         _time     = time;
         _redact   = redact ?? AcpEnvelopeRedaction.TryRedact;
+        _droppedUpstream = droppedUpstream ?? (() => 0);
         _output   = Channel.CreateBounded<AcpEventEnvelope>(
             new BoundedChannelOptions(capacity) {
                 SingleReader = true, SingleWriter = true,
@@ -60,15 +70,31 @@ internal sealed class TranscriptRedactionStage {
     /// <summary>Completes once the runtime's channel is completed and everything in it has been handed on.</summary>
     public Task Completion { get; }
 
+    /// <summary>Ends every hold: an envelope still unredacted after its current attempt is withheld. Call it once the
+    /// runtime has completed its channel, before the forwarder's final drain, so a hold does not outlast it.</summary>
+    public void StopHolding() => _stopHolding.TrySetResult();
+
     /// <summary>
-    /// Stops holding and waits up to <paramref name="grace"/> for the stage to hand on what the runtime's channel
-    /// still holds. Call it after the runtime has completed its channel and before the journal is completed.
+    /// Stops holding, stops waiting for the forwarder, and waits up to <paramref name="grace"/> for the stage to hand
+    /// on what the runtime's channel still holds. Call it after the forwarder has stopped and before the journal is
+    /// completed: what the stage has not recorded by then is noted in the journal as a gap, and never recorded.
     /// </summary>
     public async Task<bool> DrainAsync(TimeSpan grace) {
-        _draining.TrySetResult();
+        _stopHolding.TrySetResult();
+        _forwarderGone.TrySetResult();
 
         // Wall-clock, as the journal's own grace: a test clock advancing is not the stage making progress.
-        return await Completion.FinishedWithinAsync(grace, TimeProvider.System).ConfigureAwait(false);
+        if (await Completion.FinishedWithinAsync(grace, TimeProvider.System).ConfigureAwait(false)) return true;
+
+        // An attempt in flight cannot be interrupted, and the journal closes next. The source's count includes any
+        // ephemerals it holds, so the note can overstate the gap but never hide one.
+        lock (_journalGate) {
+            _abandoned = true;
+            _journal?.NoteUnrecorded(_unrecorded + _source.Count);
+        }
+
+        _logger.LogWarning("Transcript redaction did not finish within {Grace}; what it still held is a gap in the journal", grace);
+        return false;
     }
 
     async Task PumpAsync() {
@@ -79,14 +105,29 @@ internal sealed class TranscriptRedactionStage {
                 available.Clear();
                 while (_source.TryRead(out var raw)) available.Add(raw);
 
+                lock (_journalGate) {
+                    if (_abandoned) return;
+                    NoteDroppedUpstream();
+                    _unrecorded = available.Count(e => !e.Ephemeral);
+                }
+
                 // The forwarder would drop these unsent and the journal keeps no ephemeral, so none is worth redacting.
                 foreach (var raw in AcpTranscriptForwarder.DropSupersededEphemerals(available)) {
                     if (raw.Ephemeral && AcpTranscriptForwarder.EstimateBytes(raw) > AcpTranscriptForwarder.DefaultMaxBatchBytes) continue;
                     if (await RedactAsync(raw).ConfigureAwait(false) is not { } redacted) continue;
 
-                    _journal?.Record(redacted);
+                    lock (_journalGate) {
+                        if (_abandoned) return;
+                        _journal?.Record(redacted);
+                        if (!redacted.Ephemeral) _unrecorded--;
+                    }
+
                     await DeliverAsync(redacted).ConfigureAwait(false);
                 }
+            }
+
+            lock (_journalGate) {
+                if (!_abandoned) NoteDroppedUpstream();
             }
         } catch (Exception ex) {
             _logger.LogWarning(ex, "Transcript redaction stopped; envelopes after this point are neither recorded nor forwarded");
@@ -113,7 +154,7 @@ internal sealed class TranscriptRedactionStage {
 
             if (raw.Ephemeral) return null;
 
-            if (_draining.Task.IsCompleted) {
+            if (_stopHolding.Task.IsCompleted) {
                 _logger.LogWarning("Held {Kind} envelope still unredacted at shutdown after {Attempts} attempts; its text is withheld", raw.Kind, attempt);
                 return AcpEnvelopeRedaction.Withheld(raw);
             }
@@ -121,9 +162,9 @@ internal sealed class TranscriptRedactionStage {
             var delay = DelayAfter(attempt);
             _logger.LogInformation("Holding a {Kind} envelope: redaction ran out of time on attempt {Attempt}; next in {Delay}", raw.Kind, attempt, delay);
 
-            // A drain cuts the wait short, and the next attempt is the last.
+            // Stopping the hold cuts the wait short, and the next attempt is the last.
             try {
-                await _draining.Task.WaitAsync(delay, _time).ConfigureAwait(false);
+                await _stopHolding.Task.WaitAsync(delay, _time).ConfigureAwait(false);
             } catch (TimeoutException) { }
         }
     }
@@ -134,11 +175,17 @@ internal sealed class TranscriptRedactionStage {
             return;
         }
 
-        // Draining: nothing may be reading any more, so a full channel drops rather than waits.
+        // Once the forwarder is gone nothing reads any more, so a full channel drops rather than waits.
         while (!_output.Writer.TryWrite(envelope)) {
             var room = _output.Writer.WaitToWriteAsync().AsTask();
-            if (await Task.WhenAny(room, _draining.Task).ConfigureAwait(false) != room || !await room.ConfigureAwait(false)) return;
+            if (await Task.WhenAny(room, _forwarderGone.Task).ConfigureAwait(false) != room || !await room.ConfigureAwait(false)) return;
         }
+    }
+
+    void NoteDroppedUpstream() {
+        var dropped = _droppedUpstream();
+        _journal?.NoteUnrecorded(dropped - _notedUpstream);
+        _notedUpstream = dropped;
     }
 
     void WarnDropped(int capacity) {

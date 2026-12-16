@@ -36,6 +36,8 @@ public class HostedSessionRepositoryTests {
     [Arguments("https://ghp_token@github.com/o/r.git", "https://github.com/o/r.git")]
     [Arguments("HTTP://user:p@ss@host:8080/o/r", "HTTP://host:8080/o/r")]
     [Arguments("https://github.com/o/r@v1", "https://github.com/o/r@v1")]
+    [Arguments("https://host?user=a@b/team/repo.git", "https://host?user=a@b/team/repo.git")]
+    [Arguments("https://host#a@b/team/repo.git", "https://host#a@b/team/repo.git")]
     [Arguments("git@github.com:o/r.git", "git@github.com:o/r.git")]
     [Arguments("ssh://git@github.com/o/r.git", "ssh://git@github.com/o/r.git")]
     public async Task Only_an_http_origins_userinfo_is_dropped(string url, string expected) =>

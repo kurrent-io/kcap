@@ -85,20 +85,60 @@ public class TranscriptRedactionStageTests {
         await Assert.That(await ReadAll(stage.Envelopes)).IsEquivalentTo(new string?[] { "slow", "next" }, CollectionOrdering.Matching);
     }
 
+    /// <summary>The stage stops holding before the forwarder's final drain, so its output is still read and the
+    /// stage completes without being drained.</summary>
     [Test]
-    public async Task A_held_envelope_is_withheld_once_the_stage_drains() {
+    public async Task A_held_envelope_is_withheld_once_the_stage_stops_holding() {
         var firstTry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var stage = new TranscriptRedactionStage(
-            Source(Text($"never redacted {Token}")), lossless: false, journal: null, NullLogger.Instance, new FakeTimeProvider(),
-            redact: (_, _) => {
+            Source(Text($"never redacted {Token}"), Text("next")), lossless: true, journal: null, NullLogger.Instance, new FakeTimeProvider(),
+            redact: (e, _) => {
+                if (e.Text == "next") return e;
                 firstTry.TrySetResult();
                 return null;
             });
 
         await firstTry.Task.WithinDeadlineAsync("the first redaction attempt");
-        await Assert.That(await stage.DrainAsync(BoundedWait.Deadline)).IsTrue();
+        stage.StopHolding();
 
-        await Assert.That(await ReadAll(stage.Envelopes)).IsEquivalentTo(new string?[] { SecretRedactor.RedactedMarker }, CollectionOrdering.Matching);
+        await Assert.That(await ReadAll(stage.Envelopes)).IsEquivalentTo(new string?[] { SecretRedactor.RedactedMarker, "next" }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_drain_that_runs_out_of_grace_leaves_a_gap_note_and_records_nothing_later() {
+        using var tmp = new TempDir();
+        var journal  = OpenJournal(tmp);
+        var entered  = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        var stage = new TranscriptRedactionStage(
+            Source(Text("recorded"), Text("stuck"), Text("behind")), lossless: false, journal, NullLogger.Instance, TimeProvider.System,
+            redact: (e, _) => {
+                if (e.Text != "stuck") return e;
+                entered.TrySetResult();
+                release.Wait();
+                return e;
+            });
+
+        await entered.Task.WithinDeadlineAsync("the redaction that will not finish");
+        await Assert.That(await stage.DrainAsync(TimeSpan.FromMilliseconds(50))).IsFalse();
+        var journaled = await Journaled(journal);
+        release.Set();
+        await stage.Completion.WithinDeadlineAsync("the stage to finish once the redaction returns");
+
+        await Assert.That(journaled).IsEquivalentTo(new string?[] { "recorded", "2 envelopes were not recorded to this journal" }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task Canonical_envelopes_the_runtime_dropped_are_a_gap_in_the_journal() {
+        using var tmp = new TempDir();
+        var journal = OpenJournal(tmp);
+        var stage = new TranscriptRedactionStage(
+            Source(Text("survivor")), lossless: false, journal, NullLogger.Instance, TimeProvider.System, droppedUpstream: () => 3);
+
+        await stage.Completion.WithinDeadlineAsync("the stage to finish");
+
+        await Assert.That(await Journaled(journal)).IsEquivalentTo(
+            new string?[] { "3 envelopes were not recorded to this journal", "survivor" }, CollectionOrdering.Matching);
     }
 
     [Test]

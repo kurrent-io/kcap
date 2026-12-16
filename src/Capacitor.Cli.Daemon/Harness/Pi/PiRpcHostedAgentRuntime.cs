@@ -61,7 +61,7 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
     readonly TimeSpan      _stopGrace;
     readonly Action?       _onDisposed;
 
-    readonly Channel<AcpEventEnvelope> _transcript;
+    readonly TranscriptChannel _transcript;
 
     readonly TranscriptWriter _writer;
 
@@ -196,9 +196,7 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
         // DropOldest with SingleWriter=false: the pump is the only writer that matters for
         // ordering, but EnterTerminal's TryComplete and a caller's own send-time user_message emit
         // both race it. Same shape as AntigravityHostedAgentRuntime's transcript channel.
-        _transcript = Channel.CreateBounded<AcpEventEnvelope>(
-            new BoundedChannelOptions(DefaultTranscriptCapacity)
-                { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
+        _transcript = new TranscriptChannel(DefaultTranscriptCapacity);
         _writer = new TranscriptWriter(_transcript.Writer, _logger, "Pi");
 
         if (reopened) {
@@ -244,6 +242,8 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
     public string? ResolvedModel => _resolvedModel;
 
     public ChannelReader<AcpEventEnvelope> Envelopes => _transcript.Reader;
+
+    public int DroppedCanonicalEnvelopes => _transcript.DroppedCanonical;
 
     public void ServerBindSettled(bool bound) => _bindSettled.TrySetResult(bound);
 
