@@ -12,6 +12,8 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
 import xml.etree.ElementTree as ET
 
@@ -23,11 +25,20 @@ ROUTINE = re.compile(r"(?:chore|ci|test|tests|docs|build|refactor|style)(?:\([^)
 CREDIT = re.compile(r"#\d+ |@\S+ made their first contribution")
 
 
-def request(url, method="GET"):
+def request(url, method="GET", token=os.environ.get("GITHUB_TOKEN")):
     headers = {"User-Agent": "harness-releases"}
-    if url.startswith("https://api.github.com/") and os.environ.get("GITHUB_TOKEN"):
-        headers["Authorization"] = f"Bearer {os.environ['GITHUB_TOKEN']}"
-    return urllib.request.urlopen(urllib.request.Request(url, headers=headers, method=method), timeout=30)
+    if token and url.startswith("https://api.github.com/"):
+        headers["Authorization"] = f"Bearer {token}"
+    for pause in (2, 10, None):
+        try:
+            return urllib.request.urlopen(urllib.request.Request(url, headers=headers, method=method), timeout=30)
+        except urllib.error.HTTPError as error:
+            if error.code == 403 and "Authorization" in headers:
+                # An organization can refuse the workflow's token for a repository anyone may read.
+                return request(url, method, token=None)
+            if error.code < 500 or pause is None:
+                raise
+            time.sleep(pause)
 
 
 def fetch(url):
