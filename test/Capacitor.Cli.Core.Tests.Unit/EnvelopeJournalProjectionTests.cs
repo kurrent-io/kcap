@@ -128,6 +128,18 @@ public class EnvelopeJournalProjectionTests {
         await Assert.That(lost).IsEmpty();
     }
 
+    /// An agent has one run at a time, so nothing else would end the row of the first.
+    [Test]
+    public async Task A_second_start_ends_a_run_whose_finish_was_lost() {
+        var context = Sut.CreateContext("s", null);
+        Runs(context, new AcpEventEnvelope(Kind: AcpEventKind.SubagentStarted, AgentId: "a1", TimestampIso: "2026-10-21T09:00:00Z"));
+
+        var second = Runs(context, new AcpEventEnvelope(Kind: AcpEventKind.SubagentStarted, AgentId: "a1", TimestampIso: "2026-10-21T09:05:00Z"));
+
+        await Assert.That(second[0]).IsEqualTo(new RunSignal.Finished(null, "a1", null, new DateTimeOffset(2026, 10, 21, 9, 5, 0, TimeSpan.Zero)));
+        await Assert.That(second[1]).IsTypeOf<RunSignal.Started>();
+    }
+
     static IReadOnlyList<RunSignal> Runs(TranscriptContext context, AcpEventEnvelope envelope) =>
         Sut.ProjectWithInputs(EnvelopeJournalFormat.Write(envelope), 1, DateTimeOffset.UnixEpoch, context).Runs;
 

@@ -47,8 +47,9 @@ public sealed class EnvelopeJournalProjection(string? shownAgentId = null) : ICh
         // row, so without a start the first line about it starts the row.
         IReadOnlyList<RunSignal> start = [];
         if (context.WithRows.Add(agentId) || envelope.Kind == AcpEventKind.SubagentStarted) {
-            context.Running.Add(agentId);
             start = TranscriptChat.SubagentStart(agentId, envelope.AgentType, at, rules: null);
+            // A subagent has one run at a time, so the finish of one still open here was lost.
+            if (!context.Running.Add(agentId)) start = [new RunSignal.Finished(null, agentId, null, at), .. start];
         }
 
         if (envelope.Kind != AcpEventKind.SubagentCompleted) return start;
