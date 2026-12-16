@@ -115,11 +115,20 @@ public sealed class MistralVibeTranscriptEvents : ITranscriptProjection {
 
         if (effect.Obj("state") is { } state && EffectResultText(state) is { } resultText) {
             var result = new ToolResultReceived { CallId = callId, Result = resultText, Timestamp = ts };
+            if (Failed(state)) result.Extensions[AcpExtension.Slug] = AcpExtension.ToolResultError();
             events.Add(new CanonicalEvent(CanonicalEventTypes.Of(result), result, TranscriptIds.Sibling(recordId, "result"), at, recordTs));
         }
 
         return ProjectionResult.Of(events);
     }
+
+    /// Whether a settled effect failed, a denied one included. A cancelled or skipped call was called off, not failed.
+    static bool Failed(JsonElement state) =>
+        state.Str("status") switch {
+            "failed"    => true,
+            "completed" => MistralVibeToolOutput.ShellFailed(state.Obj("output")),
+            _           => false,
+        };
 
     /// The settled text of an effect's <c>state</c>, or null while it is still pending or running.
     static string? EffectResultText(JsonElement state) {

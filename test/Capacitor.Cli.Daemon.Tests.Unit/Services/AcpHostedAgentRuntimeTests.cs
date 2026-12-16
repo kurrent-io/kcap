@@ -70,13 +70,13 @@ public class AcpHostedAgentRuntimeTests {
         public AcpHostedAgentRuntime Runtime { get; }
         public CancellationTokenSource Cts   { get; } = new();
 
-        public Harness(TranscriptJournal? journal = null, int? transcriptCapacity = null, int? pendingTurnsCapacity = null) {
+        public Harness(TranscriptJournal? journal = null, int? transcriptCapacity = null, int? pendingTurnsCapacity = null, string vendor = "cursor") {
             Fake    = new FakeAcpAgent();
             Conn    = new AcpConnection(Fake.ClientWriteStream, Fake.ClientReadStream, NullLogger.Instance);
             Process = new FakeAcpProcess();
             Runtime = new AcpHostedAgentRuntime(
                 Conn, Process, NullLogger.Instance, TimeProvider.System, transcriptCapacity: transcriptCapacity, journal: journal,
-                pendingTurnsCapacity: pendingTurnsCapacity);
+                pendingTurnsCapacity: pendingTurnsCapacity, vendor: vendor);
         }
 
         public void StartFakeAgentLoop() => FakeRunTask = Fake.RunAsync(Cts.Token);
@@ -326,6 +326,27 @@ public class AcpHostedAgentRuntimeTests {
         await Assert.That(received.ToolStatus).IsEqualTo("failed");
         await Assert.That(received.ToolResultText).IsEqualTo("boom");
         await Assert.That(received.ToolIsError).IsTrue();
+    }
+
+    /// <summary>Vibe completes a command that exited non-zero; another vendor's output of that shape is its tool's own business.</summary>
+    [Test]
+    [Arguments("mistral-vibe", 2, true)]
+    [Arguments("mistral-vibe", 0, false)]
+    [Arguments("cursor", 2, false)]
+    public async Task A_completed_vibe_command_with_a_non_zero_exit_is_an_error(string vendor, int returnCode, bool isError) {
+        await using var h = new Harness(vendor: vendor);
+
+        var statusUpdate = FakeAcpAgent.BuildToolCallStatusUpdate(
+            "call-1", "completed", rawOutputJson: $$"""{"structured_content":{"returncode":{{returnCode}},"stdout":"","stderr":"no such file"} }""");
+        var notification = FakeAcpAgent.BuildSessionUpdateNotification(FakeAcpAgent.FixedSessionId, statusUpdate);
+        h.Fake.EnqueuePromptScript(new[] { notification }, System.Text.Json.JsonElement.Parse("""{"stopReason":"end_turn"}"""));
+
+        h.StartFakeAgentLoop();
+        await h.Runtime.StartAsync("/abs/worktree", "prompt", h.Cts.Token).WaitAsync(HangGuard);
+
+        var received = await h.Runtime.Updates.ReadAsync().AsTask().WaitAsync(HangGuard);
+
+        await Assert.That(received.ToolIsError).IsEqualTo(isError);
     }
 
     [Test]

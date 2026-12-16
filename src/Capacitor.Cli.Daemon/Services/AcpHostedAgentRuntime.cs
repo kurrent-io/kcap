@@ -9,6 +9,7 @@ using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Core.Policy;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Harness.Kiro;
+using Capacitor.Models.Transcripts.Harness.MistralVibe;
 using Microsoft.Extensions.Logging;
 
 namespace Capacitor.Cli.Daemon.Services;
@@ -1701,6 +1702,9 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         _announcedToolCalls?.Observe(updateElement);
 
         var reduced = Reduce(updateElement.Clone());
+
+        if (Vendor == AcpVendorDescriptors.MistralVibe.Vendor && MistralVibeToolOutput.ShellFailed(updateElement.Obj("rawOutput")))
+            reduced = reduced with { ToolIsError = true };
 
         // The command list is not transcript content (the translator still drops it), so capture it
         // here and hand it to the picker path rather than emitting an envelope. A subagent's own list
