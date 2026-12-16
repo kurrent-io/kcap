@@ -160,16 +160,20 @@ public class MistralVibeImportSourceTests : IDisposable {
         await Assert.That(await Source().DiscoverAsync(dayAfter, CancellationToken.None)).IsEmpty();
     }
 
-    /// <summary>The import sends what the store holds when it runs, so its end must come from that too.</summary>
+    /// <summary>The import sends what the store holds when it runs, so its end must come from that too, even when the
+    /// server already held everything the store had before.</summary>
     [Test]
-    public async Task A_session_that_grows_before_it_is_imported_ends_at_the_entry_it_gained() {
+    [Arguments(null)]
+    [Arguments(1)]
+    public async Task A_session_that_grows_before_it_is_imported_sends_and_ends_at_the_entry_it_gained(int? parentLastLine) {
         LayOutParent();
 
-        await ImportAsync(afterClassify: () => Tmp.CreateFile($"logs/session/unified/{ParentId}/journal/2.jsonl",
+        await ImportAsync(parentLastLine: parentLastLine, afterClassify: () => Tmp.CreateFile($"logs/session/unified/{ParentId}/journal/2.jsonl",
             Entry("""{"id":"m3","type":"message","role":"assistant","content":"bye","createdAt":1791384615123,"generationStatus":"completed"}""")));
 
         var end = Posted("/hooks/session-end/mistral-vibe").Single();
         await Assert.That((DateTimeOffset?)end["ended_at"]).IsEqualTo(DateTimeOffset.FromUnixTimeMilliseconds(1791384615123));
+        await Assert.That(Posted("/hooks/transcript").Any(b => b["lines"]!.ToJsonString().Contains("bye"))).IsTrue();
     }
 
     [Test]

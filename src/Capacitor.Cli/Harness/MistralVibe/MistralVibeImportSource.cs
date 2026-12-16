@@ -155,12 +155,7 @@ internal sealed class MistralVibeImportSource(
         if (classification.Meta.Cwd is { Length: > 0 } cwd && await detectRepository(cwd) is { } repo)
             await Client(ctx.HttpClient, ctx.BaseUrl).PostRepositoryAsync(classification.SessionId, Vendor, repo, ct);
 
-        var startLine = classification.Status switch {
-            ImportCommand.ClassificationStatus.Partial       => classification.ResumeFromLine,
-            // TotalLines counts nonblank lines; the server's watermark is a raw line index.
-            ImportCommand.ClassificationStatus.AlreadyLoaded => LastNonBlankIndex(lines) + 1,
-            _                                                => 0,
-        };
+        var startLine = classification.ResumeFromLine;
 
         // SendTranscriptBatches reads a file; a legacy session already is one, a unified session is
         // flattened into a temporary file that is deleted once sent.
