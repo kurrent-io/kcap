@@ -100,6 +100,8 @@ internal sealed class MistralVibeImportSource(
             try { lines = Materialize(s.SourceMeta).Lines; }
             catch { results.Add(RoutedImportClassifier.Classification(s, meta, Vendor, ImportCommand.ClassificationStatus.ProbeError, 0, "transcript read failed")); continue; }
 
+            meta.LastTimestamp = LastEntryTime(lines);
+
             var nonBlank = lines.Count(l => !string.IsNullOrWhiteSpace(l));
             if (nonBlank == 0) { results.Add(RoutedImportClassifier.Classification(s, meta, Vendor, ImportCommand.ClassificationStatus.ProbeError, 0, "empty transcript")); continue; }
             if (nonBlank < ctx.MinLines) { results.Add(RoutedImportClassifier.Classification(s, meta, Vendor, ImportCommand.ClassificationStatus.TooShort, nonBlank)); continue; }
@@ -294,6 +296,18 @@ internal sealed class MistralVibeImportSource(
 
     static DateTimeOffset? TryGetCreationUtc(string dir) {
         try { return File.GetCreationTimeUtc(dir); } catch { return null; }
+    }
+
+    /// <summary>When the newest entry was created; null for a legacy transcript, whose lines carry no time.</summary>
+    static DateTimeOffset? LastEntryTime(IReadOnlyList<string> lines) {
+        for (var i = lines.Count - 1; i >= 0; i--) {
+            try {
+                using var doc = JsonDocument.Parse(lines[i]);
+                if (doc.RootElement.IsObject && doc.RootElement.Num("createdAt") is { } ms) return DateTimeOffset.FromUnixTimeMilliseconds(ms);
+            } catch (Exception e) when (e is JsonException or ArgumentOutOfRangeException) { }
+        }
+
+        return null;
     }
 
     static int LastNonBlankIndex(IReadOnlyList<string> lines) {
