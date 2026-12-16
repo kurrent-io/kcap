@@ -3,33 +3,73 @@
         xmlns:views="clr-namespace:Capacitor.App.Views"
         xmlns:onboarding="clr-namespace:Capacitor.App.Views.Onboarding"
         xmlns:vm="clr-namespace:Capacitor.App.ViewModels.Onboarding">
-    <!-- Onboarding shares the desktop palette (Themes.axaml) so Light, Dark, Auto, Higher contrast
-         and Modern glass apply live from the first window. -->
+    <!-- Onboarding always uses the Modern floating-island design on the shared desktop palette
+         (Themes.axaml), degrading glass under Higher contrast / OS reduced transparency (.noGlass)
+         and dropping transitions under Reduce motion (.reduceMotion). -->
 
     <!-- Shell -->
     <Style Selector="onboarding|OnboardingPaneView">
+        <Setter Property="Background" Value="{StaticResource KcapDeskBrush}" />
+    </Style>
+    <Style Selector="onboarding|OnboardingPaneView views|ModernBackdrop,
+                     onboarding|OnboardingPaneView views|BackdropBlur">
+        <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <Style Selector=":is(TopLevel).noGlass onboarding|OnboardingPaneView views|ModernBackdrop,
+                     :is(TopLevel).noGlass onboarding|OnboardingPaneView views|BackdropBlur">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Border.onboardingDragStrip">
+        <Setter Property="Height" Value="{x:Static views:RailClearance.ModernIslandTop}" />
+    </Style>
+    <Style Selector="Border.onboardingIslandShadow">
+        <Setter Property="Margin" Value="10,0,10,10" />
+        <Setter Property="CornerRadius" Value="16" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapPaneRimBrush}" />
         <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernIslandShadow}" />
+    </Style>
+    <Style Selector=":is(TopLevel).noGlass Border.onboardingIslandShadow">
+        <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+    </Style>
+    <Style Selector="Border.onboardingIsland">
+        <Setter Property="CornerRadius" Value="15" />
+        <Setter Property="ClipToBounds" Value="True" />
+    </Style>
+    <Style Selector="onboarding|OnboardingPaneView ScrollBar:vertical">
+        <Setter Property="Margin" Value="0,12,1,12" />
+    </Style>
+    <Style Selector="onboarding|OnboardingPaneView ScrollViewer#StepScroll">
+        <Setter Property="views:ScrollEdgeFade.FadeLength" Value="22" />
     </Style>
     <Style Selector="Border.onboardingTitleBar">
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector=":is(TopLevel).noGlass Border.onboardingTitleBar">
         <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
     </Style>
     <Style Selector="StackPanel.onboardingColumn">
-        <Setter Property="Margin" Value="32,56,32,24" />
+        <Setter Property="Margin" Value="32,28,32,24" />
+    </Style>
+    <Style Selector=":is(TopLevel).noGlass StackPanel.onboardingColumn">
+        <Setter Property="Margin" Value="32,48,32,24" />
     </Style>
     <Style Selector="Border#TitleBarRule">
+        <Setter Property="IsVisible" Value="False" />
         <Setter Property="Transitions">
             <Transitions>
                 <DoubleTransition Property="Opacity" Duration="0:0:0.14" />
             </Transitions>
         </Setter>
     </Style>
-    <Style Selector="TextBlock.onboardingWindowTitle, TextBlock.onboardingModernWindowTitle">
+    <Style Selector=":is(TopLevel).noGlass Border#TitleBarRule">
+        <Setter Property="IsVisible" Value="True" />
+    </Style>
+    <Style Selector="TextBlock.onboardingWindowTitle">
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
-    </Style>
-    <Style Selector="TextBlock.onboardingModernWindowTitle">
-        <Setter Property="IsVisible" Value="False" />
     </Style>
     <Style Selector="Border.onboardingFooter">
         <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
@@ -129,19 +169,27 @@
         <Setter Property="Foreground" Value="{StaticResource KcapDangerBrush}" />
     </Style>
 
-    <!-- Surfaces -->
+    <!-- Surfaces: Level 1 Modern cards (12-DIP outer) with concentric 8-DIP inner containers. -->
     <Style Selector="Border.onboardingCard">
         <Setter Property="Background" Value="{StaticResource KcapCardBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="CornerRadius" Value="12" />
         <Setter Property="Padding" Value="16" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernCardShadow}" />
+        <Setter Property="Transitions">
+            <Transitions>
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.16" Easing="CubicEaseOut" />
+            </Transitions>
+        </Setter>
     </Style>
     <Style Selector="Border.onboardingHeroVisual">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="CornerRadius" Value="12" />
         <Setter Property="ClipToBounds" Value="True" />
     </Style>
     <Style Selector="Border.onboardingDivider">
@@ -156,12 +204,14 @@
         <Setter Property="Background" Value="{StaticResource KcapWarningDimBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapWarningBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="CornerRadius" Value="12" />
         <Setter Property="Padding" Value="16,12" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernCardShadow}" />
     </Style>
     <Style Selector="Border.onboardingCard Border.onboardingWarning">
-        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="CornerRadius" Value="8" />
         <Setter Property="Padding" Value="12,10" />
+        <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
     </Style>
     <Style Selector="Border.onboardingWarning.danger">
         <Setter Property="Background" Value="{StaticResource KcapDangerDimBrush}" />
@@ -171,16 +221,20 @@
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="CornerRadius" Value="12" />
         <Setter Property="Padding" Value="14,12" />
     </Style>
     <Style Selector="Border.onboardingCard Border.onboardingCallout">
-        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="CornerRadius" Value="8" />
         <Setter Property="Padding" Value="12,10" />
+    </Style>
+    <Style Selector=":is(TopLevel).noGlass Border.onboardingCard,
+                     :is(TopLevel).noGlass Border.onboardingWarning">
+        <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
     </Style>
     <Style Selector="Border.onboardingSkeleton">
         <Setter Property="Height" Value="44" />
-        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="CornerRadius" Value="8" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
@@ -194,7 +248,7 @@
     <Style Selector="Border.onboardingEditionIcon">
         <Setter Property="Width" Value="36" />
         <Setter Property="Height" Value="36" />
-        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="CornerRadius" Value="8" />
         <Setter Property="VerticalAlignment" Value="Top" />
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
@@ -204,16 +258,41 @@
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
 
-    <!-- Buttons: Primary, Secondary (a real alternative), Quiet (a costless dismissal), Link. Fluent
-         paints PART_ContentPresenter, so each state pins it, as the kcap button classes do. -->
+    <!-- Buttons: Modern 10-DIP standalone controls (8-DIP concentric inside 12-DIP cards) with
+         border-following BoxShadow focus rings. Fluent paints PART_ContentPresenter, so each state
+         pins it, as the kcap button classes do. -->
     <Style Selector="Button.onboardingPrimary, Button.onboardingSecondary, Button.onboardingQuiet, Button.onboardingLink">
-        <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
+        <Setter Property="CornerRadius" Value="10" />
         <Setter Property="Padding" Value="{DynamicResource KcapActionPadding}" />
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="FocusAdorner" Value="{x:Null}" />
         <Setter Property="HorizontalContentAlignment" Value="Center" />
         <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.onboardingCard Button.onboardingPrimary,
+                     Border.onboardingCard Button.onboardingSecondary,
+                     Border.onboardingCard Button.onboardingLink,
+                     Border.onboardingWarning Button.onboardingPrimary,
+                     Border.onboardingWarning Button.onboardingSecondary,
+                     Border.onboardingWarning Button.onboardingLink">
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector="Button.onboardingPrimary, Button.onboardingSecondary">
+        <Setter Property="RenderTransform" Value="none" />
+        <Setter Property="Transitions">
+            <Transitions>
+                <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.10" Easing="CubicEaseOut" />
+            </Transitions>
+        </Setter>
+    </Style>
+    <Style Selector="Button.onboardingPrimary:pressed, Button.onboardingSecondary:pressed">
+        <Setter Property="RenderTransform" Value="scale(0.97)" />
+    </Style>
+    <Style Selector="Button.onboardingPrimary[HorizontalAlignment=Stretch]:pressed,
+                     Button.onboardingSecondary[HorizontalAlignment=Stretch]:pressed">
+        <Setter Property="RenderTransform" Value="none" />
     </Style>
     <Style Selector="Button.onboardingPrimary">
         <Setter Property="Background" Value="{StaticResource KcapPrimaryBrush}" />
@@ -230,10 +309,21 @@
         <Setter Property="BorderBrush" Value="{StaticResource KcapPrimaryHoverBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapOnPrimaryBrush}" />
     </Style>
+    <Style Selector="Button.onboardingPrimary:not(:disabled):not(:focus-visible):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernPrimaryGlow}" />
+    </Style>
+    <Style Selector=":is(TopLevel).noGlass Button.onboardingPrimary:not(:disabled):not(:focus-visible):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+    </Style>
     <Style Selector="Button.onboardingPrimary:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapPrimaryPressedBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapPrimaryPressedBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapOnPrimaryBrush}" />
+    </Style>
+    <Style Selector="Button.onboardingPrimary:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
+                     Button.onboardingPrimary:not(:disabled):pointerover:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapOnPrimaryBrush}" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFilledFocusRing}" />
     </Style>
     <Style Selector="Button.onboardingPrimary:disabled /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapBorderBrush}" />
@@ -325,13 +415,19 @@
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="Foreground" Value="{StaticResource KcapFaintBrush}" />
     </Style>
+    <Style Selector="Button.onboardingSecondary:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
+                     Button.onboardingQuiet:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
+                     Button.onboardingLink:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
+    </Style>
 
     <Style Selector="Button.onboardingEditionCard">
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         <Setter Property="FocusAdorner" Value="{x:Null}" />
         <Setter Property="Padding" Value="16,14" />
-        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="CornerRadius" Value="12" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Background" Value="{StaticResource KcapCardBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
@@ -341,21 +437,36 @@
         <Setter Property="Background" Value="{StaticResource KcapCardBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernCardShadow}" />
+        <Setter Property="Transitions">
+            <Transitions>
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.16" Easing="CubicEaseOut" />
+            </Transitions>
+        </Setter>
     </Style>
     <Style Selector="Button.onboardingEditionCard:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapChipHoverRimBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
+    <Style Selector="Button.onboardingEditionCard:not(:disabled):not(:focus-visible):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernCardHoverShadow}" />
+    </Style>
+    <Style Selector=":is(TopLevel).noGlass Button.onboardingEditionCard:not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).noGlass Button.onboardingEditionCard:not(:disabled):not(:focus-visible):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+    </Style>
     <Style Selector="Button.onboardingEditionCard:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapControlPressedBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapChipRimBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
-    <Style Selector="Button.onboardingEditionCard:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="Button.onboardingEditionCard:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
+                     Button.onboardingEditionCard:not(:disabled):pointerover:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
-        <Setter Property="BorderThickness" Value="2" />
-        <Setter Property="Padding" Value="15,13" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector="Button.onboardingEditionCard:disabled /template/ ContentPresenter#PART_ContentPresenter">
@@ -383,8 +494,7 @@
     <Style Selector="Button.onboardingEditionCard.preselected:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapCardBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
-        <Setter Property="BorderThickness" Value="2" />
-        <Setter Property="Padding" Value="15,13" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
     </Style>
     <Style Selector="Border.onboardingRecommended">
         <Setter Property="CornerRadius" Value="999" />
@@ -419,17 +529,31 @@
         <Setter Property="CaretBrush" Value="{StaticResource KcapTextBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapFieldBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
+        <Setter Property="CornerRadius" Value="10" />
         <Setter Property="Padding" Value="12,9" />
         <Setter Property="MinHeight" Value="36" />
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
         <Setter Property="PlaceholderForeground" Value="{StaticResource KcapPlaceholderBrush}" />
     </Style>
+    <Style Selector="Border.onboardingCard TextBox.onboardingField">
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
     <Style Selector="TextBox.onboardingField /template/ Border#PART_BorderElement">
         <Setter Property="Background" Value="{StaticResource KcapFieldBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapFieldBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFieldShadow}" />
+        <Setter Property="Transitions">
+            <Transitions>
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.16" Easing="CubicEaseOut" />
+            </Transitions>
+        </Setter>
+    </Style>
+    <Style Selector="Border.onboardingCard TextBox.onboardingField /template/ Border#PART_BorderElement">
+        <Setter Property="CornerRadius" Value="8" />
     </Style>
     <Style Selector="TextBox.onboardingField:pointerover /template/ Border#PART_BorderElement">
         <Setter Property="Background" Value="{StaticResource KcapFieldHoverBrush}" />
@@ -440,6 +564,42 @@
         <Setter Property="Background" Value="{StaticResource KcapFieldBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFieldFocusShadow}" />
+    </Style>
+    <Style Selector=":is(TopLevel).noGlass TextBox.onboardingField /template/ Border#PART_BorderElement,
+                     :is(TopLevel).noGlass TextBox.onboardingField:focus /template/ Border#PART_BorderElement">
+        <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+    </Style>
+    <!-- Embedded ComboBox fields inside onboarding cards keep Modern concentric geometry & shadow. -->
+    <Style Selector="onboarding|OnboardingPaneView Border.onboardingCard ComboBox.kcapField">
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector="onboarding|OnboardingPaneView Border.onboardingCard ComboBox.kcapField /template/ Border#Background">
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFieldShadow}" />
+        <Setter Property="Transitions">
+            <Transitions>
+                <BrushTransition Property="BorderBrush" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                <BoxShadowsTransition Property="BoxShadow" Duration="0:0:0.16" Easing="CubicEaseOut" />
+            </Transitions>
+        </Setter>
+    </Style>
+    <Style Selector="onboarding|OnboardingPaneView Border.onboardingCard ComboBox.kcapField:focus-visible /template/ Border#Background">
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFieldFocusShadow}" />
+    </Style>
+    <Style Selector=":is(TopLevel).noGlass onboarding|OnboardingPaneView Border.onboardingCard ComboBox.kcapField /template/ Border#Background,
+                     :is(TopLevel).noGlass onboarding|OnboardingPaneView Border.onboardingCard ComboBox.kcapField:focus-visible /template/ Border#Background">
+        <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+    </Style>
+    <Style Selector="onboarding|OnboardingPaneView Border.onboardingCard ComboBox.kcapField /template/ Border#PopupBorder">
+        <Setter Property="CornerRadius" Value="12" />
+    </Style>
+    <Style Selector="onboarding|OnboardingPaneView Border.onboardingCard ComboBox.kcapField ComboBoxItem /template/ ContentPresenter">
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector="onboarding|OnboardingPaneView Border.onboardingCard ComboBox.kcapField ComboBoxItem:selected /template/ ContentPresenter">
+        <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
 
     <!-- Checkbox: a 16px square in a 24px target, primary fill when on. -->
@@ -521,7 +681,7 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="CornerRadius" Value="8" />
         <Setter Property="Padding" Value="10,9" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -571,6 +731,9 @@
     <Style Selector="RadioButton.onboardingOption:focus-visible">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
     </Style>
+    <Style Selector="RadioButton.onboardingOption:focus-visible /template/ Border#OptionChrome">
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
+    </Style>
     <Style Selector="RadioButton.onboardingOption:disabled">
         <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />
     </Style>
@@ -584,7 +747,7 @@
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapChoiceBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="CornerRadius" Value="8" />
         <Setter Property="Padding" Value="12,9" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -609,8 +772,17 @@
         <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
     </Style>
+    <Style Selector="RadioButton.onboardingSegment:checked:not(:focus-visible) /template/ Border#SegmentChrome">
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernSelectionShadow}" />
+    </Style>
+    <Style Selector=":is(TopLevel).noGlass RadioButton.onboardingSegment:checked:not(:focus-visible) /template/ Border#SegmentChrome">
+        <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+    </Style>
     <Style Selector="RadioButton.onboardingSegment:focus-visible">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
+    </Style>
+    <Style Selector="RadioButton.onboardingSegment:focus-visible /template/ Border#SegmentChrome">
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
     </Style>
     <Style Selector="RadioButton.onboardingSegment:disabled">
         <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />
@@ -625,7 +797,7 @@
     <Style Selector="ListBox.onboardingList ListBoxItem">
         <Setter Property="Padding" Value="12,10" />
         <Setter Property="Margin" Value="0,0,0,6" />
-        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="CornerRadius" Value="8" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapChoiceBorderBrush}" />
         <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
@@ -635,7 +807,7 @@
     <Style Selector="ListBox.onboardingList ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapChoiceBorderBrush}" />
-        <Setter Property="CornerRadius" Value="6" />
+        <Setter Property="CornerRadius" Value="8" />
     </Style>
     <Style Selector="ListBox.onboardingList ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
@@ -648,6 +820,7 @@
     </Style>
     <Style Selector="ListBox.onboardingList ListBoxItem:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
     </Style>
     <Style Selector="views|AppIcon.onboardingChoiceMark">
         <Setter Property="IsVisible" Value="False" />
@@ -661,5 +834,21 @@
     <Style Selector="Panel.onboardingSpinner">
         <Setter Property="Width" Value="20" />
         <Setter Property="Height" Value="20" />
+    </Style>
+
+    <!-- Reduce Motion gate for onboarding surfaces and controls. -->
+    <Style Selector=":is(TopLevel).reduceMotion Button.onboardingPrimary,
+                     :is(TopLevel).reduceMotion Button.onboardingSecondary,
+                     :is(TopLevel).reduceMotion Border.onboardingCard,
+                     :is(TopLevel).reduceMotion Border#TitleBarRule,
+                     :is(TopLevel).reduceMotion Border.onboardingProgressSegment,
+                     :is(TopLevel).reduceMotion Button.onboardingEditionCard /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).reduceMotion TextBox.onboardingField /template/ Border#PART_BorderElement,
+                     :is(TopLevel).reduceMotion onboarding|OnboardingPaneView Border.onboardingCard ComboBox.kcapField /template/ Border#Background">
+        <Setter Property="Transitions" Value="{x:Null}" />
+    </Style>
+    <Style Selector=":is(TopLevel).reduceMotion Button.onboardingPrimary:pressed,
+                     :is(TopLevel).reduceMotion Button.onboardingSecondary:pressed">
+        <Setter Property="RenderTransform" Value="none" />
     </Style>
 </Styles>

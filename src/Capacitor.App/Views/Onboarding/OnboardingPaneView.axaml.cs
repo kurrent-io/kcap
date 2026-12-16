@@ -60,7 +60,6 @@ public partial class OnboardingPaneView : UserControl {
         StepScroll.Offset = default;
         TitleBarRule.Opacity = 0;
         TitleBarBlur.Opacity = 0;
-        WindowTitleText.Opacity = 1;
         CompactStepTitle.Opacity = 0;
         StepTitleText.Opacity = 1;
 
@@ -133,7 +132,6 @@ public partial class OnboardingPaneView : UserControl {
         var linear = Math.Clamp(-position.Y / StepTitleText.Bounds.Height, 0, 1);
         var progress = linear * linear * (3 - 2 * linear);
         StepTitleText.Opacity = 1 - progress;
-        WindowTitleText.Opacity = 1 - progress;
         CompactStepTitle.Opacity = progress;
         CompactStepTitle.RenderTransform = new TranslateTransform(0, (1 - progress) * 8);
     }

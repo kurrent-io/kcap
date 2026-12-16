@@ -146,13 +146,15 @@
     </UserControl.DataTemplates>
 
     <Panel>
-        <Border Classes="modernDragStrip" VerticalAlignment="Top" Background="Transparent"
-                PointerPressed="OnChromePointerPressed">
-            <TextBlock x:Name="ModernWindowTitleText" Classes="onboardingModernWindowTitle" Text="kcap Setup" Margin="96,0"
-                       TextAlignment="Center" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                       AutomationProperties.AccessibilityView="Raw" IsHitTestVisible="False" />
-        </Border>
-        <Border Classes="onboardingIslandShadow">
+        <app:ModernBackdrop Classes="onboardingBackdrop" />
+        <Grid RowDefinitions="Auto,*">
+            <Border Grid.Row="0" Classes="onboardingDragStrip" Background="Transparent"
+                    PointerPressed="OnChromePointerPressed">
+                <TextBlock x:Name="WindowTitleText" Classes="onboardingWindowTitle" Text="kcap Setup" Margin="96,0"
+                           TextAlignment="Center" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                           AutomationProperties.AccessibilityView="Raw" IsHitTestVisible="False" />
+            </Border>
+            <Border Grid.Row="1" Classes="onboardingIslandShadow">
             <Border Classes="onboardingIsland">
                 <Grid RowDefinitions="*,Auto">
                     <Panel Grid.Row="0">
@@ -223,16 +225,13 @@
                             </StackPanel>
                         </ScrollViewer>
 
-                        <!-- The window title sits centred in the title bar at rest; scrolling hands the strip to the
-                             step heading. Symmetric insets keep both clear of the window controls. -->
-                        <Panel VerticalAlignment="Top" Height="40" ZIndex="4">
+                        <!-- Scrolling hands the step heading to this top strip inside the island over a progressive
+                             backdrop blur, or an opaque rule under reduced transparency / higher contrast. -->
+                        <Panel VerticalAlignment="Top" Height="40" ZIndex="4" IsHitTestVisible="False">
                             <app:BackdropBlur x:Name="TitleBarBlur" Kind="TopEdge" Margin="0,0,0,-24"
                                               TintOpacity="0.64" Opacity="0" IsHitTestVisible="False" />
-                            <Border x:Name="TitleBar" Classes="onboardingTitleBar" PointerPressed="OnChromePointerPressed">
+                            <Border x:Name="TitleBar" Classes="onboardingTitleBar" IsHitTestVisible="False">
                                 <Panel>
-                                    <TextBlock x:Name="WindowTitleText" Classes="onboardingWindowTitle" Text="kcap Setup" Margin="96,0"
-                                               TextAlignment="Center" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                               AutomationProperties.AccessibilityView="Raw" IsHitTestVisible="False" />
                                     <TextBlock x:Name="CompactStepTitle" Text="{Binding Current.Title}" Margin="96,0"
                                                FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                                                Foreground="{StaticResource KcapTextBrush}"
@@ -276,6 +275,7 @@
                     </Border>
                 </Grid>
             </Border>
-        </Border>
+            </Border>
+        </Grid>
     </Panel>
 </UserControl>
