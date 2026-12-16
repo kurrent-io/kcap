@@ -40,6 +40,7 @@ public class HostedHarnessCatalogTests {
         var options = HostedHarnessCatalog.Build(null);
 
         await Assert.That(HostedHarnessCatalog.LabelFor(options, "mistral-vibe")).IsEqualTo("Mistral Vibe");
+        await Assert.That(HostedHarnessCatalog.LabelFor(options, "grok")).IsEqualTo("Grok Build");
         await Assert.That(HostedHarnessCatalog.LabelFor(options, "newvendor")).IsEqualTo("newvendor");
     }
 

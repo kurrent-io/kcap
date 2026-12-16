@@ -56,7 +56,7 @@ public class PluginCommandStrictRefreshTests {
             "--if-installed")).IsEqualTo(0);
         await Assert.That(await Run(stderr, "plugin", "install", "--grok", "--grok-hooks-path", hooks,
             "--if-installed", "--strict-refresh")).IsEqualTo(1);
-        await Assert.That(stderr.ToString()).Contains("Could not write Grok hooks");
+        await Assert.That(stderr.ToString()).Contains("Could not write Grok Build hooks");
     }
 
     [Test]

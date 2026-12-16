@@ -105,7 +105,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
                 return RefuseToolsOnlyAsync("Codex", "its hooks and skills install as one unit");
 
             if (args.Contains("--grok"))
-                return RefuseToolsOnlyAsync("Grok", "kcap installs no tools for it; Grok loads the ones set up for Claude Code");
+                return RefuseToolsOnlyAsync("Grok Build", "kcap installs no tools for it; Grok Build loads the ones set up for Claude Code");
 
             if (!ExclusiveTargetFlags.Any(args.Contains))
                 return RefuseToolsOnlyAsync("Claude Code", "its MCP servers and skills ship inside the plugin that records sessions");
@@ -2772,17 +2772,17 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         // The hook file names the bare `kcap hook --grok` command, so Grok must find kcap on PATH.
         if (!refreshOnly && !KcapOnPath) {
             await env.Stderr.WriteLineAsync(
-                "Cannot install Grok hooks: 'kcap' is not on PATH. " + InstallProvenance.NotOnPathHint());
+                "Cannot install Grok Build hooks: 'kcap' is not on PATH. " + InstallProvenance.NotOnPathHint());
             return 1;
         }
 
         if (!GrokHooksInstaller.Install(hooksPath)) {
             _refreshFailed = true;
-            await env.Stderr.WriteLineAsync($"Could not write Grok hooks to {hooksPath}.");
+            await env.Stderr.WriteLineAsync($"Could not write Grok Build hooks to {hooksPath}.");
             return refreshOnly ? 0 : 1;
         }
 
-        await env.Stdout.WriteLineAsync(refreshOnly ? $"Grok hooks refreshed ({hooksPath})" : $"Grok hooks installed ({hooksPath})");
+        await env.Stdout.WriteLineAsync(refreshOnly ? $"Grok Build hooks refreshed ({hooksPath})" : $"Grok Build hooks installed ({hooksPath})");
 
         await SharedSkillsAsync(HarnessId.Grok, args, refreshOnly);
 
@@ -2795,10 +2795,10 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         var hooksFailed = false;
         try {
             await env.Stdout.WriteLineAsync(GrokHooksInstaller.Remove(hooksPath)
-                ? $"Grok hooks removed ({hooksPath})"
-                : "Grok hooks were not installed.");
+                ? $"Grok Build hooks removed ({hooksPath})"
+                : "Grok Build hooks were not installed.");
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-            await env.Stderr.WriteLineAsync($"Could not remove Grok hooks at {hooksPath}: {ex.Message}");
+            await env.Stderr.WriteLineAsync($"Could not remove Grok Build hooks at {hooksPath}: {ex.Message}");
             hooksFailed = true;
         }
 
