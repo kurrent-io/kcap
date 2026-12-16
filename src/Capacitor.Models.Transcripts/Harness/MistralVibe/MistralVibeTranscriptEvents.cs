@@ -126,9 +126,14 @@ public sealed class MistralVibeTranscriptEvents : ITranscriptProjection {
     static bool Failed(JsonElement state) =>
         state.Str("status") switch {
             "failed"    => true,
-            "completed" => MistralVibeToolOutput.ShellFailed(state.Obj("output")),
+            "completed" => ShellFailed(state.Obj("output")),
             _           => false,
         };
+
+    /// Vibe completes a shell command that ran whatever it exited with, so its exit code is what tells a failure.
+    static bool ShellFailed(JsonElement? output) =>
+        output?.Obj("structured_content") is { } shell
+     && (shell.Num("returncode") is not (null or 0) || shell.Bool("timed_out") == true);
 
     /// The settled text of an effect's <c>state</c>, or null while it is still pending or running.
     static string? EffectResultText(JsonElement state) {
