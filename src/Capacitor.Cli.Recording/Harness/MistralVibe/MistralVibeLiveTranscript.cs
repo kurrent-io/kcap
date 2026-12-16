@@ -45,19 +45,19 @@ public static class MistralVibeLiveTranscript {
     }
 
     /// <summary>Brings the copy up to date when its store has changed since the last sync, and
-    /// returns the subagents that store has spawned; empty when nothing changed.</summary>
+    /// returns what that store now holds; null when nothing changed.</summary>
     /// <param name="lastSynced">What the caller last synced, by transcript. It belongs to one recorder.</param>
-    public static IReadOnlyList<MistralVibeSubagent> Refresh(string transcriptPath, Dictionary<string, (long Size, long Ticks)> lastSynced) {
-        if (SourceOf(transcriptPath) is not { } source || !Directory.Exists(source.SessionDir)) return [];
+    public static MistralVibeSession? Refresh(string transcriptPath, Dictionary<string, (long Size, long Ticks)> lastSynced) {
+        if (SourceOf(transcriptPath) is not { } source || !Directory.Exists(source.SessionDir)) return null;
 
         var signature = StoreSignature(source.SessionDir);
-        if (lastSynced.TryGetValue(transcriptPath, out var seen) && seen == signature) return [];
+        if (lastSynced.TryGetValue(transcriptPath, out var seen) && seen == signature) return null;
 
         var session = Sync(source.SessionDir, transcriptPath, source.Model);
-        if (session is null) return [];
+        if (session is null) return null;
 
         lastSynced[transcriptPath] = signature;
-        return session.Subagents;
+        return session;
     }
 
     /// <summary>A publish rewrites <c>CURRENT</c> and every change between publishes appends to the

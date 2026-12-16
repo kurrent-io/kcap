@@ -41,18 +41,21 @@ public static class MistralVibeUnifiedStore {
         return new(
             [.. fold.Entries.Where(e => e is { IsTranscript: true, Completed: true }).Select(e => e.Raw)],
             fold.Usage,
-            [.. fold.Entries.Select(e => e.Subagent).OfType<MistralVibeSubagent>().DistinctBy(s => s.ChildSessionId)]);
+            [.. fold.Entries.Select(e => e.Subagent).OfType<MistralVibeSubagent>().DistinctBy(s => s.ChildSessionId)],
+            fold.FinishedTurn);
     }
 
     readonly record struct HistoryEntry(string? Id, string Raw, bool IsTranscript, bool Completed, MistralVibeSubagent? Subagent);
 
-    /// <summary>The history being folded, and the running token total from the session envelope.</summary>
+    /// <summary>The history being folded, and what the session envelope says of its tokens and latest turn.</summary>
     sealed class FoldState {
         public List<HistoryEntry>     Entries { get; } = [];
         public MistralVibeTokenUsage? Usage   { get; private set; }
+        public string?                FinishedTurn { get; private set; }
 
         public void TakeEnvelope(JsonElement? state) {
             if (MistralVibeTokenUsage.From(state?.Obj("session")?.Obj("tokenUsage")) is { } usage) Usage = usage;
+            if (state?.Obj("latestTurn") is { } turn) FinishedTurn = turn.Str("status") is null or "in_progress" ? null : turn.Str("id");
         }
     }
 

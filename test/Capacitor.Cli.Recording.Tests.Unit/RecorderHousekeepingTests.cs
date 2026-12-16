@@ -9,6 +9,7 @@ using Capacitor.Cli.Core.Harness.Titles;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.RepoInstructions;
 using Capacitor.Cli.Core.Workspace;
+using Capacitor.Cli.Recording.Harness.MistralVibe;
 using Capacitor.Cli.Recording.PrDetection;
 using Microsoft.Extensions.Time.Testing;
 using WireMock.RequestBuilders;
@@ -42,8 +43,8 @@ public class RecorderHousekeepingTests {
 
     RecorderHousekeeping MuseHousekeeping(
         string transcript, string serverUrl = "http://127.0.0.1:1", string vendor = "muse", Action<string>? log = null, Action? beat = null,
-        Func<Func<Task>, Task>? carry = null) => new(
-        new RecordingSource(Session, null, transcript, vendor, null), skipTitle: false, parentPid: null, _host,
+        Func<Func<Task>, Task>? carry = null, string? agentId = null) => new(
+        new RecordingSource(Session, agentId, transcript, vendor, null), skipTitle: false, parentPid: null, _host,
         Config.Root, Resolutions.At(serverUrl, Config.Root), TestHarnesses.Under(Home), new FixedCapacitorHttpClient(),
         new GitProviderRouter(), TimeProvider.System, new AccountStore(Config.PathTo("accounts")), Home, log ?? (_ => { }), beat ?? (() => { })) {
         Carry = carry,
@@ -86,6 +87,60 @@ public class RecorderHousekeepingTests {
 
         await Assert.That(await housekeeping.PostLinkedPullRequestAsync(Session, Pr, createdInSession: true, CancellationToken.None)).IsTrue();
         await Assert.That(sentInside).IsEqualTo(1);
+    }
+
+    static string TurnDelta(string turn, string status) =>
+        """{"type":"projection_delta","payload":{"delta":[{"op":"set_envelope","state":{"latestTurn":{"id":"TURN","status":"STATUS"}}}]}}"""
+            .Replace("TURN", turn).Replace("STATUS", status);
+
+    static async Task TickAsync(RecorderHousekeeping housekeeping, string transcript) {
+        housekeeping.RefreshTranscript(transcript);
+        await housekeeping.AfterDrainAsync(new WatchState(), transcript, [], CancellationToken.None);
+    }
+
+    /// <summary>The store names a turn finished in the same write as its last message, so the stop goes out once
+    /// that message is drained, and once for each turn.</summary>
+    [Test]
+    public async Task Each_finished_vibe_turn_posts_one_stop() {
+        using var server     = Answering("/hooks/stop", 200);
+        var       transcript = Tmp.PathTo("live/s.jsonl");
+        var       journal    = Tmp.CreateFile("store/journal/1.jsonl", new[] { TurnDelta("turn-1", "in_progress") });
+        MistralVibeLiveTranscript.Follow(Tmp.PathTo("store"), transcript, model: null);
+        var housekeeping = MuseHousekeeping(transcript, server.Url!, vendor: "mistral-vibe");
+
+        await TickAsync(housekeeping, transcript);
+        await Assert.That(server.LogEntries).IsEmpty();
+
+        File.AppendAllLines(journal, [TurnDelta("turn-1", "completed")]);
+        housekeeping.RefreshTranscript(transcript);
+        await Assert.That(server.LogEntries).IsEmpty().Because("the turn's last message has not been drained yet");
+        await housekeeping.AfterDrainAsync(new WatchState(), transcript, [], CancellationToken.None);
+        await TickAsync(housekeeping, transcript);
+
+        var stop = JsonNode.Parse(server.LogEntries.Single().RequestMessage.Body!)!;
+        await Assert.That((string?)stop["session_id"]).IsEqualTo(Session);
+        await Assert.That((string?)stop["hook_event_name"]).IsEqualTo("Stop");
+
+        File.AppendAllLines(journal, [TurnDelta("turn-2", "in_progress")]);
+        await TickAsync(housekeeping, transcript);
+        await Assert.That(server.LogEntries.Count).IsEqualTo(1);
+
+        File.AppendAllLines(journal, [TurnDelta("turn-2", "completed")]);
+        await TickAsync(housekeeping, transcript);
+        await Assert.That(server.LogEntries.Count).IsEqualTo(2);
+    }
+
+    /// <summary>A subagent's turn ending says nothing about whether its parent is waiting.</summary>
+    [Test]
+    public async Task A_vibe_subagents_finished_turn_posts_no_stop() {
+        using var server     = Answering("/hooks/stop", 200);
+        var       transcript = Tmp.PathTo("live/child.jsonl");
+        Tmp.CreateFile("child-1/journal/1.jsonl", new[] { TurnDelta("turn-1", "completed") });
+        MistralVibeLiveTranscript.Follow(Tmp.PathTo("child-1"), transcript, model: null);
+
+        await TickAsync(MuseHousekeeping(transcript, server.Url!, vendor: "mistral-vibe", agentId: "child-1"), transcript);
+
+        await Assert.That(server.LogEntries).IsEmpty();
     }
 
     static readonly string[] LinkFields = ["owner", "repo_name", "pr_number", "pr_title", "pr_url", "pr_head_ref", "branch"];
