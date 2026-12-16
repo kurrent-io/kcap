@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
 using Kurrent.Agent.Schema.Events;
@@ -26,7 +27,7 @@ public sealed class MistralVibeContext : TranscriptContext;
 /// <c>status</c> with <c>outputText</c>, or an <c>error</c> on failure. Reads are defensive — an
 /// unreadable entry degrades to <see cref="ProjectionResult.Empty"/>, never a crash.</para>
 /// </summary>
-public sealed class MistralVibeTranscriptEvents : ITranscriptProjection {
+public sealed partial class MistralVibeTranscriptEvents : ITranscriptProjection {
     public static readonly MistralVibeTranscriptEvents Instance = new();
 
     MistralVibeTranscriptEvents() { }
@@ -78,14 +79,26 @@ public sealed class MistralVibeTranscriptEvents : ITranscriptProjection {
                         Add(events, toolCall, TranscriptIds.VibeToolCall(recordId, callId), at, recordTs);
                 break;
             }
-            case "tool" when (msg.Str("tool_call_id") ?? msg.Str("call_id")) is { } callId:
-                Add(events, new ToolResultReceived { CallId = callId, Result = ContentText(msg), Timestamp = ts }, recordId, at, recordTs);
+            case "tool" when (msg.Str("tool_call_id") ?? msg.Str("call_id")) is { } callId: {
+                var result = new ToolResultReceived { CallId = callId, Result = ContentText(msg), Timestamp = ts };
+                if (LegacyFailed(msg.Str("name"), result.Result)) result.Extensions[AcpExtension.Slug] = AcpExtension.ToolResultError();
+                Add(events, result, recordId, at, recordTs);
                 break;
+            }
             // "system" and anything else is not conversation we record.
         }
 
         return events.Count == 0 ? ProjectionResult.Empty : ProjectionResult.Of(events);
     }
+
+    /// Whether a legacy result, which is only text, reports a failure: Vibe's own tag, or a shell's exit code.
+    static bool LegacyFailed(string? toolName, string result) =>
+        result.StartsWith("<tool_error>", StringComparison.Ordinal)
+     || (toolName == "bash" && ExitCode().Match(result) is { Success: true } exit && exit.Groups[1].Value != "0");
+
+    // Right to left, because the command's own output comes first and can hold such a line too.
+    [GeneratedRegex(@"^returncode: (-?\d+)\r?$", RegexOptions.Multiline | RegexOptions.RightToLeft)]
+    private static partial Regex ExitCode();
 
     // ── unified "effect": one tool call, carrying its own settled result ────────────────────────
 
