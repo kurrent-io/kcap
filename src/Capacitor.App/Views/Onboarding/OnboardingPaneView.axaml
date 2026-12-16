@@ -10,40 +10,37 @@
     <UserControl.DataTemplates>
         <DataTemplate DataType="vm:EditionStepViewModel">
             <StackPanel Spacing="18">
-                <Border Classes="onboardingHeroVisual">
-                    <views:OnboardingStreamBanner x:Name="WelcomeStreamBanner" />
-                </Border>
+                <views:OnboardingStreamBanner x:Name="WelcomeStreamBanner" Margin="0,2,0,4" />
                 <Border Classes="onboardingCallout" IsVisible="{Binding NoticeVisible}">
                     <TextBlock x:Name="EditionNoticeText" Classes="onboardingBody" Text="{Binding Notice}" />
                 </Border>
 
-                <StackPanel Spacing="8">
-                    <TextBlock Classes="onboardingMicro" Text="START A NEW WORKSPACE" />
-                    <StackPanel x:Name="NewWorkspaceChoices" Spacing="10">
-                        <Button x:Name="LocalEditionButton" Classes="onboardingEditionCard" Command="{Binding ChooseLocalCommand}"
+                <StackPanel Spacing="12">
+                    <Grid x:Name="NewWorkspaceChoices" ColumnDefinitions="*,*" ColumnSpacing="12">
+                        <Button Grid.Column="0" x:Name="LocalEditionButton" Classes="onboardingEditionCard"
+                                Command="{Binding ChooseLocalCommand}"
                                 AutomationProperties.Name="{x:Static vm:EditionStepViewModel.LocalTitle}"
                                 AutomationProperties.HelpText="{Binding LocalUnavailableReason}"
                                 ToolTip.Tip="{Binding LocalUnavailableReason}" ToolTip.ShowOnDisabled="True">
-                            <StackPanel>
-                                <Grid Classes="onboardingEditionHead" ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="14" RowSpacing="3">
-                                    <Border Grid.RowSpan="2" Classes="onboardingEditionIcon">
-                                        <app:AppIcon Kind="Laptop" Size="16" />
-                                    </Border>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                        <TextBlock Classes="onboardingLabel" VerticalAlignment="Center"
-                                                   Text="{x:Static vm:EditionStepViewModel.LocalTitle}" />
-                                        <Border Classes="onboardingRecommended" VerticalAlignment="Center"
+                            <StackPanel Spacing="0">
+                                <StackPanel Classes="onboardingEditionHead" Spacing="12">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" MinHeight="24">
+                                        <app:AppIcon Kind="Laptop" Size="16" VerticalAlignment="Center"
+                                                     Foreground="{StaticResource KcapTextBrush}" />
+                                        <Border Grid.Column="2" Classes="onboardingRecommended" VerticalAlignment="Center"
                                                 IsVisible="{Binding LocalPreselected}">
                                             <TextBlock x:Name="LocalRecommendedTag" AutomationProperties.AutomationId="LocalRecommendedTag" Text="Recommended" />
                                         </Border>
+                                    </Grid>
+                                    <StackPanel Spacing="5">
+                                        <TextBlock Classes="onboardingLabel" TextWrapping="Wrap"
+                                                   Text="{x:Static vm:EditionStepViewModel.LocalTitle}" />
+                                        <TextBlock Classes="onboardingDetail" Text="{x:Static vm:EditionStepViewModel.LocalDetail}" />
                                     </StackPanel>
-                                    <app:AppIcon Grid.Column="2" Grid.RowSpan="2" Kind="ChevronRight" Size="16"
-                                                 VerticalAlignment="Center" Foreground="{StaticResource KcapMutedBrush}" />
-                                    <TextBlock Grid.Row="1" Grid.Column="1" Classes="onboardingDetail" Text="{x:Static vm:EditionStepViewModel.LocalDetail}" />
-                                </Grid>
+                                </StackPanel>
                                 <StackPanel Classes="onboardingEditionFooter" IsVisible="{Binding LocalUnavailableVisible}">
                                     <Border Classes="onboardingDivider" />
-                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                                         <app:AppIcon Kind="Info" Size="14" HorizontalAlignment="Center" VerticalAlignment="Top"
                                                      Margin="0,2,0,0" Foreground="{StaticResource KcapMutedBrush}" />
                                         <TextBlock Grid.Column="1" x:Name="LocalUnavailableText" Classes="onboardingNote"
@@ -53,38 +50,39 @@
                             </StackPanel>
                         </Button>
 
-                        <Button x:Name="CloudEditionButton" Classes="onboardingEditionCard" Command="{Binding ChooseCloudCommand}"
+                        <Button Grid.Column="1" x:Name="CloudEditionButton" Classes="onboardingEditionCard"
+                                Command="{Binding ChooseCloudCommand}"
                                 AutomationProperties.Name="{x:Static vm:EditionStepViewModel.CloudTitle}"
                                 AutomationProperties.HelpText="{x:Static vm:EditionStepViewModel.CloudDetail}">
-                            <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="14" RowSpacing="3">
-                                <Border Grid.RowSpan="2" Classes="onboardingEditionIcon">
-                                    <app:AppIcon Kind="Users" Size="16" />
-                                </Border>
-                                <TextBlock Grid.Column="1" Classes="onboardingLabel" VerticalAlignment="Center"
-                                           Text="{x:Static vm:EditionStepViewModel.CloudTitle}" />
-                                <app:AppIcon Grid.Column="2" Grid.RowSpan="2" Kind="ChevronRight" Size="16"
-                                             VerticalAlignment="Center" Foreground="{StaticResource KcapMutedBrush}" />
-                                <TextBlock Grid.Row="1" Grid.Column="1" Classes="onboardingDetail" Text="{x:Static vm:EditionStepViewModel.CloudDetail}" />
-                            </Grid>
+                            <StackPanel Spacing="12">
+                                <Grid MinHeight="24">
+                                    <app:AppIcon Kind="Users" Size="16" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                 Foreground="{StaticResource KcapTextBrush}" />
+                                </Grid>
+                                <StackPanel Spacing="5">
+                                    <TextBlock Classes="onboardingLabel" TextWrapping="Wrap"
+                                               Text="{x:Static vm:EditionStepViewModel.CloudTitle}" />
+                                    <TextBlock Classes="onboardingDetail" Text="{x:Static vm:EditionStepViewModel.CloudDetail}" />
+                                </StackPanel>
+                            </StackPanel>
                         </Button>
-                    </StackPanel>
-                </StackPanel>
+                    </Grid>
 
-                <StackPanel Spacing="8">
-                    <TextBlock Classes="onboardingMicro" Text="ALREADY HAVE A WORKSPACE?" />
-                    <Button x:Name="ExistingWorkspaceButton" Classes="onboardingEditionCard"
+                    <Button x:Name="ExistingWorkspaceButton" Classes="onboardingEditionCard onboardingSignInRow"
                             AutomationProperties.Name="{x:Static vm:EditionStepViewModel.ExistingTitle}"
                             AutomationProperties.HelpText="{x:Static vm:EditionStepViewModel.ExistingDetail}"
                             Command="{Binding SignInCommand}">
-                        <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="14" RowSpacing="3">
-                            <Border Grid.RowSpan="2" Classes="onboardingEditionIcon">
-                                <app:AppIcon Kind="LogIn" Size="16" />
-                            </Border>
-                            <TextBlock Grid.Column="1" Classes="onboardingLabel" VerticalAlignment="Center"
-                                       Text="{x:Static vm:EditionStepViewModel.ExistingTitle}" />
-                            <app:AppIcon Grid.Column="2" Grid.RowSpan="2" Kind="ChevronRight" Size="16"
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                            <app:AppIcon Kind="LogIn" Size="16" VerticalAlignment="Center"
+                                         Foreground="{StaticResource KcapMutedBrush}" />
+                            <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Classes="onboardingLabel"
+                                           Text="{x:Static vm:EditionStepViewModel.ExistingTitle}" />
+                                <TextBlock Classes="onboardingDetail"
+                                           Text="{x:Static vm:EditionStepViewModel.ExistingDetail}" />
+                            </StackPanel>
+                            <app:AppIcon Grid.Column="2" Kind="ChevronRight" Size="16"
                                          VerticalAlignment="Center" Foreground="{StaticResource KcapMutedBrush}" />
-                            <TextBlock Grid.Row="1" Grid.Column="1" Classes="onboardingDetail" Text="{x:Static vm:EditionStepViewModel.ExistingDetail}" />
                         </Grid>
                     </Button>
                 </StackPanel>

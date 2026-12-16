@@ -185,13 +185,6 @@
             </Transitions>
         </Setter>
     </Style>
-    <Style Selector="Border.onboardingHeroVisual">
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="CornerRadius" Value="12" />
-        <Setter Property="ClipToBounds" Value="True" />
-    </Style>
     <Style Selector="Border.onboardingDivider">
         <Setter Property="Height" Value="1" />
         <Setter Property="Background" Value="{StaticResource KcapBorderBrush}" />
@@ -244,18 +237,6 @@
         <Setter Property="Height" Value="38" />
         <Setter Property="CornerRadius" Value="19" />
         <Setter Property="Background" Value="{StaticResource KcapActivityDimBrush}" />
-    </Style>
-    <Style Selector="Border.onboardingEditionIcon">
-        <Setter Property="Width" Value="36" />
-        <Setter Property="Height" Value="36" />
-        <Setter Property="CornerRadius" Value="8" />
-        <Setter Property="VerticalAlignment" Value="Top" />
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
-    </Style>
-    <Style Selector="Border.onboardingEditionIcon views|AppIcon">
-        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
 
     <!-- Buttons: Modern 10-DIP standalone controls (8-DIP concentric inside 12-DIP cards) with
@@ -425,8 +406,10 @@
     <Style Selector="Button.onboardingEditionCard">
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="VerticalAlignment" Value="Stretch" />
+        <Setter Property="VerticalContentAlignment" Value="Top" />
         <Setter Property="FocusAdorner" Value="{x:Null}" />
-        <Setter Property="Padding" Value="16,14" />
+        <Setter Property="Padding" Value="18,16" />
         <Setter Property="CornerRadius" Value="12" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Background" Value="{StaticResource KcapCardBrush}" />
@@ -508,8 +491,29 @@
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{StaticResource KcapOnPrimaryBrush}" />
     </Style>
+    <!-- Quieter full-width Sign-in row beneath the two primary workspace cards. -->
+    <Style Selector="Button.onboardingEditionCard.onboardingSignInRow">
+        <Setter Property="Padding" Value="16,13" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+    </Style>
+    <Style Selector="Button.onboardingEditionCard.onboardingSignInRow /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+    </Style>
+    <Style Selector="Button.onboardingEditionCard.onboardingSignInRow:not(:disabled):not(:focus-visible):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapChipHoverRimBrush}" />
+        <Setter Property="BoxShadow" Value="0 0 0 0 #00000000" />
+    </Style>
+    <Style Selector="Button.onboardingEditionCard.onboardingSignInRow:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapControlPressedBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapChipRimBrush}" />
+    </Style>
     <!-- An edition this machine cannot take: the head fades, the footer saying why stays legible. -->
-    <Style Selector="Button.onboardingEditionCard:disabled Grid.onboardingEditionHead">
+    <Style Selector="Button.onboardingEditionCard:disabled StackPanel.onboardingEditionHead">
         <Setter Property="Opacity" Value="0.5" />
     </Style>
     <Style Selector="StackPanel.onboardingEditionFooter">
