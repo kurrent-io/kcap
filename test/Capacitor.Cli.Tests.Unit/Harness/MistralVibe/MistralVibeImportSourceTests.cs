@@ -167,6 +167,7 @@ public class MistralVibeImportSourceTests : IDisposable {
         await Assert.That((string?)start["session_id"]).IsEqualTo(ParentId.Replace("-", ""));
         await Assert.That((string?)start["agent_id"]).IsEqualTo(AgentId);
         await Assert.That((string?)start["agent_type"]).IsEqualTo("generic");
+        await Assert.That((bool?)start["strict"]).IsTrue();
 
         var child = Posted("/hooks/transcript").Last();
         await Assert.That((string?)child["agent_id"]).IsEqualTo(AgentId);
@@ -174,7 +175,8 @@ public class MistralVibeImportSourceTests : IDisposable {
     }
 
     /// <summary>A session imported before kcap read subagents is already loaded, and importing it again is
-    /// what adds them; one whose subagent the server holds in full sends nothing twice.</summary>
+    /// what adds them. A subagent the server already holds is not registered again, which would start a second
+    /// run of it, but is still completed, since live capture never posts its stop.</summary>
     [Test]
     [Arguments(null, true)]
     [Arguments(1, false)]
@@ -185,6 +187,8 @@ public class MistralVibeImportSourceTests : IDisposable {
         var result = await ImportAsync(parentLastLine: 2, childLastLine: childLastLine);
 
         await Assert.That(result.SentChildContent).IsEqualTo(sends);
+        await Assert.That(PostedRoutes().Contains("/hooks/subagent-start")).IsEqualTo(sends);
+        await Assert.That(PostedRoutes()).Contains("/hooks/subagent-stop");
         await Assert.That(Posted("/hooks/transcript").Select(b => (string?)b["agent_id"])).IsEquivalentTo(sends ? new string?[] { AgentId } : []);
     }
 

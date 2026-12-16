@@ -211,11 +211,13 @@ internal sealed class MistralVibeImportSource(
 
             var agentType = subagent.AgentType ?? "subagent";
 
-            if (!await client.PostSyntheticHookAsync("subagent-start", SubagentHookPayloads.Start(sessionId, agentId, agentType, childDir), ct))
+            // The server forgets across a restart that it recorded a start, and would record a second run of the subagent.
+            var watermark = await client.FetchServerLastLineAsync(sessionId, ct, agentId);
+            if (watermark is null
+             && !await client.PostSyntheticHookAsync("subagent-start", SubagentHookPayloads.Start(sessionId, agentId, agentType, childDir, strict: true), ct))
                 throw new HttpRequestException($"subagent-start failed for {subagent.ChildSessionId}");
 
-            var watermark = await client.FetchServerLastLineAsync(sessionId, ct, agentId);
-            var filePath  = WriteTemporary(StampedLines(MistralVibeUnifiedStore.Read(childDir)));
+            var filePath = WriteTemporary(StampedLines(MistralVibeUnifiedStore.Read(childDir)));
             try {
                 sentAny |= await SessionImporter.SendTranscriptBatches(
                     httpClient: ctx.HttpClient, baseUrl: ctx.BaseUrl, sessionId: sessionId,
@@ -225,7 +227,7 @@ internal sealed class MistralVibeImportSource(
                 DeleteTemporary(filePath);
             }
 
-            if (!await client.PostSyntheticHookAsync("subagent-stop", SubagentHookPayloads.Stop(sessionId, agentId, agentType, childDir), ct))
+            if (!await client.PostSyntheticHookAsync("subagent-stop", SubagentHookPayloads.Stop(sessionId, agentId, agentType, childDir, strict: true), ct))
                 throw new HttpRequestException($"subagent-stop failed for {subagent.ChildSessionId}");
         }
 
