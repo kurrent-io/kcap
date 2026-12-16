@@ -251,9 +251,7 @@ internal sealed class MistralVibeImportSource(
 
     static (string Path, bool IsTemp) ResolveTranscriptFile(IReadOnlyDictionary<string, object?> sourceMeta, IReadOnlyList<string> lines) {
         var dir = (string)sourceMeta[DirKey]!;
-        if ((string)sourceMeta[FormatKey]! == "legacy") return (Path.Combine(dir, "messages.jsonl"), false);
-
-        return (WriteTemporary(lines), true);
+        return (string)sourceMeta[FormatKey]! == "legacy" ? (Path.Combine(dir, "messages.jsonl"), false) : (WriteTemporary(lines), true);
     }
 
     static string WriteTemporary(IReadOnlyList<string> lines) {

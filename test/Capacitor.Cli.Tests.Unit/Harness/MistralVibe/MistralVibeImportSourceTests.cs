@@ -90,16 +90,18 @@ public class MistralVibeImportSourceTests : IDisposable {
 
     void LayOutChild() =>
         Tmp.CreateFile($"logs/session/unified/child-{AgentId}/journal/1.jsonl",
-            string.Join('\n', [Message("c1", "user", "count them"), Message("c2", "assistant", "three")]));
+            string.Join('\n', Message("c1", "user", "count them"), Message("c2", "assistant", "three")));
 
     /// <param name="parentLastLine">The last line the server holds for the parent; null when it has never seen it.</param>
     /// <param name="childLastLine">The same for the subagent; <see cref="TranscriptImportLedger.NoLines"/> when it was registered and no line followed.</param>
     async Task<ImportSessionResult> ImportAsync(
             Func<string, Task<RepositoryPayload?>>? detectRepository = null, int? parentLastLine = null, int? childLastLine = null, int subagentStartStatus = 200,
             Action? afterClassify = null) {
-        static IResponseBuilder LastLine(int? line) => line is TranscriptImportLedger.NoLines ? Response.Create().WithStatusCode(204) : line is { } n
-            ? Response.Create().WithStatusCode(200).WithBody($$"""{"last_line_number":{{n}}}""")
-            : Response.Create().WithStatusCode(404);
+        static IResponseBuilder LastLine(int? line) => line switch {
+            TranscriptImportLedger.NoLines => Response.Create().WithStatusCode(204),
+            { } n                          => Response.Create().WithStatusCode(200).WithBody($$"""{"last_line_number":{{n}}}"""),
+            null                           => Response.Create().WithStatusCode(404),
+        };
 
         _server.Given(Request.Create().WithPath("/api/sessions/*/last-line").WithParam("agentId", AgentId).UsingGet()).AtPriority(1).RespondWith(LastLine(childLastLine));
         _server.Given(Request.Create().WithPath("/api/sessions/*/last-line").UsingGet()).AtPriority(2).RespondWith(LastLine(parentLastLine));
