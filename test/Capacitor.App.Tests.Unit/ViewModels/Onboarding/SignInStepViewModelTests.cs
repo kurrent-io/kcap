@@ -708,6 +708,44 @@ public class SignInStepViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public async Task Backing_out_of_sign_in_clears_a_remembered_web_sign_up() {
+        var (afterOpen, afterBack) = await AvaloniaSession.DispatchAsync(async () => {
+            using var h = new Harness { SigningUp = true };
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            var afterOpen = h.AppState.State.WebSignUpOpenedAt;
+
+            var left = await h.Vm.CanLeaveAsync(WizardNavigation.Back, CancellationToken.None);
+            await Assert.That(left).IsTrue();
+
+            return (afterOpen, h.AppState.State.WebSignUpOpenedAt);
+        });
+
+        await Assert.That(afterOpen).IsNotNull();
+        await Assert.That(afterBack).IsNull();
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Expiring_the_sign_up_wait_clears_the_remembered_web_sign_up() {
+        var (afterOpen, afterExpire) = await AvaloniaSession.DispatchAsync(async () => {
+            using var h = new Harness { SigningUp = true };
+            var expired = 0;
+            h.Vm.SignUpExpired += () => expired++;
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            var afterOpen = h.AppState.State.WebSignUpOpenedAt;
+
+            h.Time.Advance(SignInStepViewModel.SignUpWait + TimeSpan.FromMinutes(1));
+            await WaitUntil(() => expired > 0, "the wait to expire");
+
+            return (afterOpen, h.AppState.State.WebSignUpOpenedAt);
+        });
+
+        await Assert.That(afterOpen).IsNotNull();
+        await Assert.That(afterExpire).IsNull();
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public async Task Reopening_the_sign_up_opens_the_same_page() {
         var opened = await AvaloniaSession.DispatchAsync(async () => {
             using var h = new Harness { SigningUp = true };
