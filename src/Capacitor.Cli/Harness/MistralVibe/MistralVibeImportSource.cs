@@ -186,7 +186,9 @@ internal sealed class MistralVibeImportSource(
 
         var outcome = startLine > 0 ? ImportOutcome.Resumed : sent == 0 ? ImportOutcome.Skipped : ImportOutcome.Loaded;
 
-        return new ImportSessionResult(outcome, sentChildContent);
+        var loadedSessionGrew = classification.Status is ImportCommand.ClassificationStatus.AlreadyLoaded && sent > 0;
+
+        return new ImportSessionResult(outcome, sentChildContent || loadedSessionGrew);
     }
 
     /// <summary>Each spawned subagent whose store is on disk, registered first (fail-closed) and resumed

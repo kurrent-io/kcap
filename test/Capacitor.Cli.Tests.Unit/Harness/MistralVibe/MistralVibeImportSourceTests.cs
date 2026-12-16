@@ -168,12 +168,15 @@ public class MistralVibeImportSourceTests : IDisposable {
     public async Task A_session_that_grows_before_it_is_imported_sends_and_ends_at_the_entry_it_gained(int? parentLastLine) {
         LayOutParent();
 
-        await ImportAsync(parentLastLine: parentLastLine, afterClassify: () => Tmp.CreateFile($"logs/session/unified/{ParentId}/journal/2.jsonl",
+        var result = await ImportAsync(parentLastLine: parentLastLine, afterClassify: () => Tmp.CreateFile($"logs/session/unified/{ParentId}/journal/2.jsonl",
             Entry("""{"id":"m3","type":"message","role":"assistant","content":"bye","createdAt":1791384615123,"generationStatus":"completed"}""")));
 
         var end = Posted("/hooks/session-end/mistral-vibe").Single();
         await Assert.That((DateTimeOffset?)end["ended_at"]).IsEqualTo(DateTimeOffset.FromUnixTimeMilliseconds(1791384615123));
         await Assert.That(Posted("/hooks/transcript").Any(b => b["lines"]!.ToJsonString().Contains("bye"))).IsTrue();
+        await Assert.That(ImportCommand.ResolveRoutedOutcomeForCounting(
+            parentLastLine is null ? ImportCommand.ClassificationStatus.New : ImportCommand.ClassificationStatus.AlreadyLoaded,
+            result.Outcome, result.SentChildContent)).IsNotNull().Because("the import summary must count a session that sent something");
     }
 
     [Test]
