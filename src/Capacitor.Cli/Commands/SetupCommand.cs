@@ -2488,6 +2488,10 @@ sealed class SetupCommand(
         var codexRoots  = DistinctRoots(harnesses.Of<CodexHarness>().Paths.Sessions, accounts, home, HarnessId.Codex,
                                         dir => AccountLayouts.Codex(home!, dir).Sessions);
 
+        // An imported session is historical, so today's open pull request is not looked up for it.
+        Func<string, Task<RepositoryPayload?>> detectRepository =
+            cwd => RepositoryDetection.DetectRepositoryAsync(router, config, cwd, time, detectPullRequest: false);
+
         IReadOnlyList<IImportSource> all = [
             .. claudeRoots.Select(r => (IImportSource)new ClaudeImportSource(config, r, router, time)),
             .. codexRoots.Select(r => (IImportSource)new CodexImportSource(config, r, router, time)),
@@ -2500,11 +2504,8 @@ sealed class SetupCommand(
                     Path.Combine(opencode.DataDir, "opencode.db"),
                     opencode.ImportLedgerJson, time),
             new AntigravityImportSource(harnesses.Of<AntigravityHarness>().Paths, time),
-            new MistralVibeImportSource(harnesses.Of<MistralVibeHarness>().Paths, time),
-            new GrokImportSource(
-                harnesses.Of<GrokHarness>().Paths,
-                cwd => RepositoryDetection.DetectRepositoryAsync(router, config, cwd, time, detectPullRequest: false),
-                time),
+            new MistralVibeImportSource(harnesses.Of<MistralVibeHarness>().Paths, detectRepository, time),
+            new GrokImportSource(harnesses.Of<GrokHarness>().Paths, detectRepository, time),
             new MuseImportSource(harnesses.Of<MuseHarness>().Paths, WatcherPaths.FromEnvironment(config), time)
         ];
 

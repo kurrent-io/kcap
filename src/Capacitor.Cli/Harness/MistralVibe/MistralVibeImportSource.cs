@@ -17,13 +17,17 @@ namespace Capacitor.Cli.Harness.MistralVibe;
 /// the raw lines are POSTed with <c>vendor: mistral-vibe</c>, and the SERVER's Vibe normalizer turns them into
 /// canonical events — the client-side projection
 /// (<see cref="Capacitor.Models.Transcripts.Harness.MistralVibe.MistralVibeTranscriptEvents"/>) is for
-/// local display, not ingestion.
+/// local display, not ingestion. A subagent is its own <c>child-&lt;hex&gt;</c> directory beside its
+/// parent's, imported through the parent whose spawning call names it.
 ///
 /// <para><b>Certification note:</b> session-id/cwd field names in <c>meta.json</c> and the unified
 /// line shape are reconstructed from documentation; confirm against a real <c>vibe</c> install.
-/// Subagents (Vibe's <c>parent_session_id</c> child sessions) are not yet imported.</para>
+/// </para>
 /// </summary>
-internal sealed class MistralVibeImportSource(MistralVibePaths paths, TimeProvider time) : IImportSource {
+/// <param name="detectRepository">The repository a session's cwd belongs to, without PR detection: an
+/// imported session is historical, and today's open PR is not the one it worked on.</param>
+internal sealed class MistralVibeImportSource(
+        MistralVibePaths paths, Func<string, Task<RepositoryPayload?>> detectRepository, TimeProvider time) : IImportSource {
     readonly string _sessionLogsDir = paths.SessionLogsDir;
 
     const string FormatKey = "Format";
@@ -32,7 +36,7 @@ internal sealed class MistralVibeImportSource(MistralVibePaths paths, TimeProvid
     public HarnessId Vendor => HarnessId.MistralVibe;
     public bool IsAvailable => Directory.Exists(_sessionLogsDir);
     public bool SupportsTitleGeneration => false; // the server computes a fallback title at session-end
-    public bool AttachesChildContentOnReplay => false; // no subagent import yet
+    public bool AttachesChildContentOnReplay => true; // subagents are resent on every replay
 
     public Task<IReadOnlyList<DiscoveredSession>> DiscoverAsync(DiscoveryFilters filters, CancellationToken ct) {
         var sessionFilter = filters.FilterSession is { } sf ? ImportCommand.NormalizeGuid(sf) : null;
@@ -93,7 +97,7 @@ internal sealed class MistralVibeImportSource(MistralVibePaths paths, TimeProvid
             var meta = new SessionMetadata { SessionId = s.SessionId, Cwd = s.Cwd, FirstTimestamp = s.FirstTimestamp };
 
             IReadOnlyList<string> lines;
-            try { lines = MaterializeLines(s.SourceMeta); }
+            try { lines = Materialize(s.SourceMeta).Lines; }
             catch { results.Add(RoutedImportClassifier.Classification(s, meta, Vendor, ImportCommand.ClassificationStatus.ProbeError, 0, "transcript read failed")); continue; }
 
             var nonBlank = lines.Count(l => !string.IsNullOrWhiteSpace(l));
@@ -135,8 +139,9 @@ internal sealed class MistralVibeImportSource(MistralVibePaths paths, TimeProvid
 
     public async Task<ImportSessionResult> ImportSessionAsync(
             ImportCommand.SessionClassification classification, ImportContext ctx, CancellationToken ct) {
-        IReadOnlyList<string> lines;
-        try { lines = MaterializeLines(classification.SourceMeta!); }
+        IReadOnlyList<string>              lines;
+        IReadOnlyList<MistralVibeSubagent> subagents;
+        try { (lines, subagents) = Materialize(classification.SourceMeta!); }
         catch { return ImportOutcome.Failed; }
         if (lines.Count == 0) return ImportOutcome.Failed;
 
@@ -146,63 +151,120 @@ internal sealed class MistralVibeImportSource(MistralVibePaths paths, TimeProvid
         if (ctx.VisibilityStampFor(classification.Status) is { } visibility) startPayload["default_visibility"] = visibility;
         if (!await Client(ctx.HttpClient, ctx.BaseUrl).PostSyntheticHookAsync("session-start/mistral-vibe", startPayload, ct)) return ImportOutcome.Failed;
 
-        var startLine = classification.Status switch {
-            ImportCommand.ClassificationStatus.Partial       => classification.ResumeFromLine,
-            // TotalLines counts nonblank lines; the server's watermark is a raw line index.
-            ImportCommand.ClassificationStatus.AlreadyLoaded => LastNonBlankIndex(lines) + 1,
-            _                                                => 0,
-        };
+        // Best effort: a session the server cannot attribute is still worth importing.
+        if (classification.Meta.Cwd is { Length: > 0 } cwd && await detectRepository(cwd) is { } repo)
+            await Client(ctx.HttpClient, ctx.BaseUrl).PostRepositoryAsync(classification.SessionId, Vendor, repo, ct);
+
+        var startLine = classification.ResumeFromLine;
 
         // SendTranscriptBatches reads a file; a legacy session already is one, a unified session is
         // flattened into a temporary file that is deleted once sent.
         var (filePath, isTemp) = ResolveTranscriptFile(classification.SourceMeta!, lines);
         var checkpoint = new TranscriptImportCheckpoint(ctx);
-        int sent;
+        int  sent;
+        bool sentChildContent;
         try {
             sent = await SessionImporter.SendTranscriptBatches(
                 httpClient: ctx.HttpClient, baseUrl: ctx.BaseUrl, sessionId: classification.SessionId,
                 filePath: filePath, agentId: null, startLine: startLine, time: time, vendor: Vendor,
                 progress: checkpoint, completeLines: checkpoint.CompleteLines);
+
+            sentChildContent = await ImportSubagentsAsync(ctx, classification.SessionId, SessionDir(classification), subagents, ct);
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+            throw;
         } catch {
             return ImportOutcome.Failed;
         } finally {
-            if (isTemp) { try { File.Delete(filePath); } catch { /* best effort */ } }
+            if (isTemp) DeleteTemporary(filePath);
         }
 
         if (!await Client(ctx.HttpClient, ctx.BaseUrl).PostSyntheticHookAsync("session-end/mistral-vibe",
-                BuildSessionEndPayload(classification.SessionId, SessionDir(classification), classification.Meta.Cwd, classification.Meta.LastTimestamp), ct)) return ImportOutcome.Failed;
+                BuildSessionEndPayload(classification.SessionId, SessionDir(classification), classification.Meta.Cwd, FirstEntryTime(lines.Reverse())), ct)) return ImportOutcome.Failed;
 
         if (classification.SourceMeta![FormatKey] is "legacy")
             await checkpoint.RecordAsync(classification.SessionId, ct);
 
-        if (sent == 0) return startLine > 0 ? ImportOutcome.Resumed : ImportOutcome.Skipped;
-        return startLine > 0 ? ImportOutcome.Resumed : ImportOutcome.Loaded;
+        var outcome = startLine > 0 ? ImportOutcome.Resumed : sent == 0 ? ImportOutcome.Skipped : ImportOutcome.Loaded;
+
+        var loadedSessionGrew = classification.Status is ImportCommand.ClassificationStatus.AlreadyLoaded && sent > 0;
+
+        return new ImportSessionResult(outcome, sentChildContent || loadedSessionGrew);
+    }
+
+    /// <summary>Each spawned subagent whose store is on disk, registered first (fail-closed) and resumed
+    /// above what the server already holds for it. True when any of them sent content.</summary>
+    async Task<bool> ImportSubagentsAsync(
+            ImportContext ctx, string sessionId, string sessionDir, IReadOnlyList<MistralVibeSubagent> subagents, CancellationToken ct) {
+        var client  = Client(ctx.HttpClient, ctx.BaseUrl);
+        var sentAny = false;
+
+        foreach (var subagent in subagents) {
+            ct.ThrowIfCancellationRequested();
+
+            if (subagent.AgentId is not { } agentId) continue;
+
+            var childDir = Path.Combine(Path.GetDirectoryName(sessionDir)!, subagent.ChildSessionId);
+            if (!Directory.Exists(childDir)) continue;
+
+            var agentType = subagent.AgentType ?? "subagent";
+
+            // The server forgets across a restart that it recorded a start, and would record a second run of the subagent.
+            var watermark = await client.FetchServerWatermarkAsync(sessionId, ct, agentId);
+            if (watermark is null
+             && !await client.PostSyntheticHookAsync("subagent-start", SubagentHookPayloads.Start(sessionId, agentId, agentType, childDir, strict: true), ct))
+                throw new HttpRequestException($"subagent-start failed for {subagent.ChildSessionId}");
+
+            var filePath = WriteTemporary(StampedLines(MistralVibeUnifiedStore.Read(childDir)));
+            try {
+                sentAny |= await SessionImporter.SendTranscriptBatches(
+                    httpClient: ctx.HttpClient, baseUrl: ctx.BaseUrl, sessionId: sessionId,
+                    filePath: filePath, agentId: agentId, startLine: watermark is { } w and >= 0 ? w + 1 : 0,
+                    time: time, vendor: Vendor, failOnError: true, progress: ctx.Progress) > 0;
+            } finally {
+                DeleteTemporary(filePath);
+            }
+
+            if (!await client.PostSyntheticHookAsync("subagent-stop", SubagentHookPayloads.Stop(sessionId, agentId, agentType, childDir, strict: true), ct))
+                throw new HttpRequestException($"subagent-stop failed for {subagent.ChildSessionId}");
+        }
+
+        return sentAny;
     }
 
     // ── format resolution ────────────────────────────────────────────────────────────────────────
 
-    /// <summary>A unified session's whole token total rides its last assistant message, the same
-    /// stamp a live recording spreads across turns.</summary>
-    IReadOnlyList<string> MaterializeLines(IReadOnlyDictionary<string, object?> sourceMeta) {
-        var dir    = (string)sourceMeta[DirKey]!;
-        var format = (string)sourceMeta[FormatKey]!;
-        if (format != "unified") return File.ReadLinesShared(Path.Combine(dir, "messages.jsonl")).ToList();
+    (IReadOnlyList<string> Lines, IReadOnlyList<MistralVibeSubagent> Subagents) Materialize(IReadOnlyDictionary<string, object?> sourceMeta) =>
+        Materialize((string)sourceMeta[DirKey]!, (string)sourceMeta[FormatKey]!);
+
+    (IReadOnlyList<string> Lines, IReadOnlyList<MistralVibeSubagent> Subagents) Materialize(string dir, string format) {
+        if (format != "unified") return (File.ReadLinesShared(Path.Combine(dir, "messages.jsonl")).ToList(), []);
 
         var session = MistralVibeUnifiedStore.Read(dir);
-        return MistralVibeUsageStamp.Apply(session.Lines, MistralVibeTokenUsage.Zero, session.Usage,
-            MistralVibeConfigToml.ConfiguredModel(paths.ConfigToml));
+        return (StampedLines(session), session.Subagents);
     }
+
+    /// <summary>A unified session's whole token total rides its last assistant message, the same
+    /// stamp a live recording spreads across turns.</summary>
+    IReadOnlyList<string> StampedLines(MistralVibeSession session) =>
+        MistralVibeUsageStamp.Apply(session.Lines, MistralVibeTokenUsage.Zero, session.Usage,
+            MistralVibeConfigToml.ConfiguredModel(paths.ConfigToml));
 
     static (string Path, bool IsTemp) ResolveTranscriptFile(IReadOnlyDictionary<string, object?> sourceMeta, IReadOnlyList<string> lines) {
         var dir = (string)sourceMeta[DirKey]!;
-        if ((string)sourceMeta[FormatKey]! == "legacy") return (Path.Combine(dir, "messages.jsonl"), false);
-
-        var temp = Path.Combine(Path.GetTempPath(), $"kcap-vibe-{Guid.NewGuid():N}.jsonl");
-        File.WriteAllLines(temp, lines);
-        return (temp, true);
+        return (string)sourceMeta[FormatKey]! == "legacy" ? (Path.Combine(dir, "messages.jsonl"), false) : (WriteTemporary(lines), true);
     }
 
-    static (string? SessionId, string? Cwd, DateTimeOffset? FirstTs) ReadMeta(string dir, string format) {
+    static string WriteTemporary(IReadOnlyList<string> lines) {
+        var temp = Path.Combine(Path.GetTempPath(), $"kcap-vibe-{Guid.NewGuid():N}.jsonl");
+        File.WriteAllLines(temp, lines);
+        return temp;
+    }
+
+    static void DeleteTemporary(string path) {
+        try { File.Delete(path); } catch { /* best effort */ }
+    }
+
+    (string? SessionId, string? Cwd, DateTimeOffset? FirstTs) ReadMeta(string dir, string format) {
         var metaPath = Path.Combine(dir, "meta.json");
         string? sessionId = format == "unified" ? Path.GetFileName(dir) : null; // unified dir name IS the session id
         string? cwd = null;
@@ -222,12 +284,29 @@ internal sealed class MistralVibeImportSource(MistralVibePaths paths, TimeProvid
             } catch { /* fall through to what we have */ }
         }
 
-        firstTs ??= TryGetCreationUtc(dir);
+        // The folder's own time comes last: copying a store makes it later than the entries.
+        firstTs ??= TryGetFirstEntryTime(dir, format) ?? TryGetCreationUtc(dir);
         return (sessionId, cwd, firstTs);
+    }
+
+    DateTimeOffset? TryGetFirstEntryTime(string dir, string format) {
+        try { return FirstEntryTime(Materialize(dir, format).Lines); } catch { return null; }
     }
 
     static DateTimeOffset? TryGetCreationUtc(string dir) {
         try { return File.GetCreationTimeUtc(dir); } catch { return null; }
+    }
+
+    /// <summary>The time of the first line that carries one; null for a legacy transcript, whose lines carry none.</summary>
+    static DateTimeOffset? FirstEntryTime(IEnumerable<string> lines) {
+        foreach (var line in lines) {
+            try {
+                using var doc = JsonDocument.Parse(line);
+                if (doc.RootElement.IsObject && doc.RootElement.Num("createdAt") is { } ms) return DateTimeOffset.FromUnixTimeMilliseconds(ms);
+            } catch (Exception e) when (e is JsonException or ArgumentOutOfRangeException) { }
+        }
+
+        return null;
     }
 
     static int LastNonBlankIndex(IReadOnlyList<string> lines) {

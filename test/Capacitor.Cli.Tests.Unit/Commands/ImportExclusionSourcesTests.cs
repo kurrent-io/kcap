@@ -169,7 +169,7 @@ public class ImportExclusionSourcesTests {
                 Tmp.CreateFile($"vibe/logs/session/unified/{Id}/generations/1/manifest.json", "{\"projection_state\":{\"path\":\"projection.json\"}}");
                 Tmp.CreateFile($"vibe/logs/session/unified/{Id}/generations/1/projection.json",
                     $$$$"""{"snapshot":{"history":{"entries":[{"id":"m1","type":"message","role":"user","content":"hello","createdAt":"{{{{Timestamp}}}}"}]}}}""");
-                return new MistralVibeImportSource(new MistralVibePaths(Home, Tmp.PathTo("vibe")), time);
+                return new MistralVibeImportSource(new MistralVibePaths(Home, Tmp.PathTo("vibe")), _ => Task.FromResult<RepositoryPayload?>(null), time);
             case "grok":
                 var grok = new GrokPaths(Home, Tmp.PathTo("grok"));
                 var dir = Path.Combine(Uri.EscapeDataString(cwd), Id);
