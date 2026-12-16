@@ -33,6 +33,10 @@ static partial class ProcessHelpers {
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     private static partial int setsid_native();
 
+    [LibraryImport("libc", EntryPoint = "getsid")]
+    [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
+    private static partial int getsid_native(int pid);
+
     [LibraryImport("libc", EntryPoint = "signal", SetLastError = true)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     private static partial nint signal_native(int signum, nint handler);
@@ -974,19 +978,14 @@ static partial class ProcessHelpers {
     /// parent-PID poll could post session-end, leaving the session active forever. After <c>setsid()</c>
     /// the recorded parent PID still resolves, so the poll still ends the session. No-op on Windows.
     /// </remarks>
-    /// <returns>False if <c>setsid()</c> failed, typically because the process already leads a process
-    /// group and is isolated anyway.</returns>
+    /// <returns>False if the process still shares its parent's session.</returns>
     public static bool DetachFromControllingTerminal() {
         if (OperatingSystem.IsWindows()) {
             return true;
         }
 
-        // setsid() fails with EPERM if the caller is already a process-group
-        // leader. That's fine — it means we're already isolated. Any other
-        // failure is logged by the caller but isn't fatal: SIGHUP delivery may
-        // kill the watcher in that edge case, but the worst outcome is the
-        // pre-existing bug, not a regression.
-        return setsid_native() != -1;
+        // setsid() refuses a process that already leads its group, as one started detached does.
+        return setsid_native() != -1 || getsid_native(0) == getpid_native();
     }
 
     /// <summary>

@@ -13,7 +13,9 @@ public sealed class SystemProcessStarter : IProcessStarter {
     /// only cut that keeps an agent's pipes out of a detached child — see
     /// <see cref="ProcessHelpers.StartDetachedWindows"/> for why the alternatives don't hold.
     /// Unix marks its own pipe descriptors close-on-exec instead, which <c>exec</c> honours,
-    /// and hands back the parent's ends of the redirect pipes.
+    /// and hands back the parent's ends of the redirect pipes. The child gets its own session as part
+    /// of the start: Mistral Vibe SIGKILLs a hook's process group as the hook exits, before a child
+    /// that detaches itself has got that far.
     /// </summary>
     public int? StartDetached(ProcessStartInfo psi) {
         if (OperatingSystem.IsWindows()) {
@@ -21,6 +23,7 @@ public sealed class SystemProcessStarter : IProcessStarter {
         }
 
         ProcessHelpers.PreventInheritedHandles();
+        psi.StartDetached = true;
 
         if (Process.Start(psi) is not { } process) {
             return null;
@@ -49,6 +52,7 @@ public sealed class SystemProcessStarter : IProcessStarter {
         }
 
         ProcessHelpers.PreventInheritedHandles();
+        psi.StartDetached = true;
 
         if (Process.Start(psi) is not { } process) {
             return null;
