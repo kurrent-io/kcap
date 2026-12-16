@@ -36,7 +36,7 @@ public sealed class OnboardingStreamBanner : Control {
     bool _snapped;
 
     public OnboardingStreamBanner() {
-        Height = 92;
+        Height = 84;
         IsHitTestVisible = false;
         Focusable = false;
         AutomationProperties.SetAccessibilityView(this, AccessibilityView.Raw);
@@ -186,8 +186,8 @@ public sealed class OnboardingStreamBanner : Control {
 
         var p = ResolvePalette();
         var midY = h / 2.0;
-        var startX = 28.0;
-        var hubCenterX = w - 38.0;
+        var startX = BadgeRadius + 1.5;
+        var hubCenterX = w - HubSize / 2.0 - 1.0;
         var hubLeft = hubCenterX - HubSize / 2.0;
         var railStart = startX + BadgeRadius + 2.0;
         var span = Math.Max(60.0, hubLeft - railStart);
