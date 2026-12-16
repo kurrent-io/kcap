@@ -39,11 +39,13 @@ internal sealed class CodexSubagentThreads(TimeProvider time) {
         return [new(Kind: AcpEventKind.SubagentStarted, TimestampIso: Now(), AgentId: subagent.AgentId, AgentType: subagent.AgentType)];
     }
 
-    /// <summary>The end of a run, or nothing when none is running.</summary>
-    public IReadOnlyList<AcpEventEnvelope> Finish(string thread) {
+    /// <summary>The end of a run, or nothing when none is running. The status is that of the turn that ended it, when a turn
+    /// did.</summary>
+    public IReadOnlyList<AcpEventEnvelope> Finish(string thread, string? turnStatus = null) {
         if (_byThread.GetValueOrDefault(thread) is not { Running: true } subagent) return [];
         subagent.Running = false;
-        return [new(Kind: AcpEventKind.SubagentCompleted, TimestampIso: Now(), AgentId: subagent.AgentId)];
+        var endReason = turnStatus is SubagentEndReason.Interrupted or SubagentEndReason.Failed ? turnStatus : null;
+        return [new(Kind: AcpEventKind.SubagentCompleted, TimestampIso: Now(), AgentId: subagent.AgentId, EndReason: endReason)];
     }
 
     string Now() => time.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);

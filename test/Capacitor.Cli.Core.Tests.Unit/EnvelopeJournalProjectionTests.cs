@@ -25,7 +25,7 @@ public class EnvelopeJournalProjectionTests {
     }
 
     [Test]
-    public async Task Context_is_stateless_and_reusable() {
+    public async Task One_context_reads_every_line_of_a_journal() {
         var context = Sut.CreateContext("s", null);
         context.BeginBatch();
         var line = EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "x"));
@@ -74,6 +74,45 @@ public class EnvelopeJournalProjectionTests {
         await Assert.That(Read(own, new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "mine", AgentId: "a1")).Envelopes.Single().Text).IsEqualTo("mine");
         await Assert.That(Read(own, new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "the main agent's")).Envelopes).IsEmpty();
         await Assert.That(Read(own, new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "another's", AgentId: "a2")).Envelopes).IsEmpty();
+    }
+
+    /// The daemon drops journal lines rather than wait for a slow disk, and what a subagent did is reached only
+    /// through its row.
+    [Test]
+    public async Task A_subagent_whose_start_was_lost_gets_its_row_from_the_first_thing_it_did() {
+        var context = Sut.CreateContext("s", null);
+        IReadOnlyList<RunSignal> Runs(AcpEventEnvelope envelope) =>
+            Sut.ProjectWithInputs(EnvelopeJournalFormat.Write(envelope), 1, DateTimeOffset.UnixEpoch, context).Runs;
+
+        var first = Runs(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "a", AgentId: "a1", TimestampIso: "2026-10-21T09:00:00Z"));
+        var second = Runs(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "b", AgentId: "a1", TimestampIso: "2026-10-21T09:00:01Z"));
+
+        await Assert.That(((RunSignal.Started)first[0]).At).IsEqualTo(new DateTimeOffset(2026, 10, 21, 9, 0, 0, TimeSpan.Zero));
+        await Assert.That(((RunSignal.Identified)first[1]).AgentId).IsEqualTo("a1");
+        await Assert.That(second).IsEmpty();
+    }
+
+    /// What it was still doing can arrive after its finish, and does not start it again.
+    [Test]
+    public async Task A_subagent_whose_start_was_read_gets_no_second_row_from_what_it_did() {
+        var context = Sut.CreateContext("s", null);
+        foreach (var kind in new[] { AcpEventKind.SubagentStarted, AcpEventKind.SubagentCompleted })
+            Sut.ProjectWithInputs(EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: kind, AgentId: "a1")), 1, DateTimeOffset.UnixEpoch, context);
+
+        var late = Sut.ProjectWithInputs(
+            EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.ToolResult, ToolCallId: "c1", AgentId: "a1")), 3, DateTimeOffset.UnixEpoch, context);
+
+        await Assert.That(late.Runs).IsEmpty();
+    }
+
+    [Test]
+    [Arguments("interrupted", RunOutcome.Stopped)]
+    [Arguments("failed", RunOutcome.Failed)]
+    [Arguments(null, null)]
+    public async Task A_subagents_finish_says_how_its_run_ended(string? reason, RunOutcome? outcome) {
+        var finished = Read(Sut, new AcpEventEnvelope(Kind: AcpEventKind.SubagentCompleted, AgentId: "a1", EndReason: reason)).Runs.Single();
+
+        await Assert.That(((RunSignal.Finished)finished).Outcome).IsEqualTo(outcome);
     }
 
     /// Its start and finish are its parent's to show: in its own chat they would list it as a subagent of itself.

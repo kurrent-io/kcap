@@ -131,6 +131,17 @@ public class CodexSubagentNotificationTests {
         await Assert.That(OpenCalls(seen)).IsEmpty();
     }
 
+    /// The turn's status is the only word on how a run ended, and a run that went well needs none.
+    [Test]
+    [Arguments("interrupted", "interrupted")]
+    [Arguments("failed", "failed")]
+    [Arguments("completed", null)]
+    public async Task A_runs_end_says_when_it_did_not_complete(string status, string? reason) {
+        Item(Main, Activity("started", Sub, "/root/reader", "call-1"));
+
+        await Assert.That(Turn("turn/completed", Sub, status).Single().EndReason).IsEqualTo(reason);
+    }
+
     /// The completed activity's second notification can arrive after the next run's turn has started.
     [Test]
     public async Task A_late_finish_notification_does_not_end_the_next_run() {
@@ -251,6 +262,16 @@ public class CodexSubagentNotificationTests {
         await Assert.That(usage.AgentId).IsNull();
         await Assert.That(usage.Model).IsEqualTo("gpt-sub");
         await Assert.That(usage.UsageInputTokens).IsEqualTo(30L);
+    }
+
+    [Test]
+    public async Task A_rerouted_subagents_later_usage_is_under_the_model_it_moved_to() {
+        Item(Main, Activity("started", Sub, "/root/reader", "call-1", model: "gpt-sub"));
+
+        var rerouted = Map("model/rerouted", new JsonObject { ["threadId"] = Sub, ["turnId"] = "u", ["fromModel"] = "gpt-sub", ["toModel"] = "gpt-elsewhere" });
+
+        await Assert.That(rerouted).IsEmpty();
+        await Assert.That(Usage(Sub, total: 30, last: 30).Single(e => e.Kind == AcpEventKind.TokenUsage).Model).IsEqualTo("gpt-elsewhere");
     }
 
     /// A resumed subagent's first reading is everything it used since it was created, most of it counted already.

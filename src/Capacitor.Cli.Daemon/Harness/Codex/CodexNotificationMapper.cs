@@ -84,9 +84,11 @@ internal sealed partial class CodexNotificationMapper {
             return None;
         }
 
+        if (method == "model/rerouted") _subagents.Name(thread, agentPath: null, p.Str("toModel"));
+
         return method switch {
             "turn/started"   => _subagents.Start(thread),
-            "turn/completed" => _subagents.Finish(thread),
+            "turn/completed" => _subagents.Finish(thread, p.Obj("turn")?.Str("status")),
             // A subagent it started itself already carries its own id.
             _ => [.. MapContent(method, p).Select(e => e.AgentId is null ? e with { AgentId = agentId } : e)],
         };
