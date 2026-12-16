@@ -153,6 +153,9 @@ public class MistralVibeImportSourceTests : IDisposable {
 
         var start = Posted("/hooks/session-start/mistral-vibe").Single();
         await Assert.That((DateTimeOffset?)start["started_at"]).IsEqualTo(DateTimeOffset.FromUnixTimeMilliseconds(1791384600000));
+
+        var dayAfter = NoFilters with { Since = DateOnly.FromDateTime(DateTimeOffset.FromUnixTimeMilliseconds(1791384600000).UtcDateTime).AddDays(1) };
+        await Assert.That(await Source().DiscoverAsync(dayAfter, CancellationToken.None)).IsEmpty();
     }
 
     [Test]

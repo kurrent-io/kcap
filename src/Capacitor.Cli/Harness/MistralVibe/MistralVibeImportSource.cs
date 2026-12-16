@@ -100,8 +100,6 @@ internal sealed class MistralVibeImportSource(
             try { lines = Materialize(s.SourceMeta).Lines; }
             catch { results.Add(RoutedImportClassifier.Classification(s, meta, Vendor, ImportCommand.ClassificationStatus.ProbeError, 0, "transcript read failed")); continue; }
 
-            // A store that names no start falls back to its folder's creation time, which a copy makes later than its entries.
-            if (FirstEntryTime(lines) is { } first && (meta.FirstTimestamp is not { } named || first < named)) meta.FirstTimestamp = first;
             meta.LastTimestamp = FirstEntryTime(lines.Reverse());
 
             var nonBlank = lines.Count(l => !string.IsNullOrWhiteSpace(l));
@@ -240,9 +238,10 @@ internal sealed class MistralVibeImportSource(
 
     // ── format resolution ────────────────────────────────────────────────────────────────────────
 
-    (IReadOnlyList<string> Lines, IReadOnlyList<MistralVibeSubagent> Subagents) Materialize(IReadOnlyDictionary<string, object?> sourceMeta) {
-        var dir    = (string)sourceMeta[DirKey]!;
-        var format = (string)sourceMeta[FormatKey]!;
+    (IReadOnlyList<string> Lines, IReadOnlyList<MistralVibeSubagent> Subagents) Materialize(IReadOnlyDictionary<string, object?> sourceMeta) =>
+        Materialize((string)sourceMeta[DirKey]!, (string)sourceMeta[FormatKey]!);
+
+    (IReadOnlyList<string> Lines, IReadOnlyList<MistralVibeSubagent> Subagents) Materialize(string dir, string format) {
         if (format != "unified") return (File.ReadLinesShared(Path.Combine(dir, "messages.jsonl")).ToList(), []);
 
         var session = MistralVibeUnifiedStore.Read(dir);
@@ -272,7 +271,7 @@ internal sealed class MistralVibeImportSource(
         try { File.Delete(path); } catch { /* best effort */ }
     }
 
-    static (string? SessionId, string? Cwd, DateTimeOffset? FirstTs) ReadMeta(string dir, string format) {
+    (string? SessionId, string? Cwd, DateTimeOffset? FirstTs) ReadMeta(string dir, string format) {
         var metaPath = Path.Combine(dir, "meta.json");
         string? sessionId = format == "unified" ? Path.GetFileName(dir) : null; // unified dir name IS the session id
         string? cwd = null;
@@ -292,8 +291,13 @@ internal sealed class MistralVibeImportSource(
             } catch { /* fall through to what we have */ }
         }
 
-        firstTs ??= TryGetCreationUtc(dir);
+        // The folder's own time comes last: copying a store makes it later than the entries.
+        firstTs ??= TryGetFirstEntryTime(dir, format) ?? TryGetCreationUtc(dir);
         return (sessionId, cwd, firstTs);
+    }
+
+    DateTimeOffset? TryGetFirstEntryTime(string dir, string format) {
+        try { return FirstEntryTime(Materialize(dir, format).Lines); } catch { return null; }
     }
 
     static DateTimeOffset? TryGetCreationUtc(string dir) {
