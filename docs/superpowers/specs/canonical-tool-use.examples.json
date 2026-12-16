@@ -834,7 +834,7 @@
   },
   {
     "scenario": "An explicit parent and three different MCP failures",
-    "expect": "The alias has a verified registry binding. The parsed name has none. A returned resource link is no additional request. Count three MCP calls and one script. Only the first call has a known parent.",
+    "expect": "The alias has a verified registry binding. The parsed name has none. A returned resource link adds no request. The generic read_resource tool remains tools/call. Count three MCP calls and one script. Only the first call has a known parent.",
     "events": [
       {
         "source": "root",
@@ -911,9 +911,9 @@
                 "via": "mcp",
                 "mcp": {
                   "server": "docs",
-                  "method": "resources/read",
-                  "resource_uri": "docs://help",
-                  "provenance": "harness_reported"
+                  "method": "tools/call",
+                  "provenance": "harness_reported",
+                  "tool": "read_resource"
                 }
               }
             }
