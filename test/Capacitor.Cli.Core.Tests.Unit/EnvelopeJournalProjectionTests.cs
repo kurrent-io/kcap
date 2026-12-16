@@ -81,11 +81,9 @@ public class EnvelopeJournalProjectionTests {
     [Test]
     public async Task A_subagent_whose_start_was_lost_gets_its_row_from_the_first_thing_it_did() {
         var context = Sut.CreateContext("s", null);
-        IReadOnlyList<RunSignal> Runs(AcpEventEnvelope envelope) =>
-            Sut.ProjectWithInputs(EnvelopeJournalFormat.Write(envelope), 1, DateTimeOffset.UnixEpoch, context).Runs;
 
-        var first = Runs(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "a", AgentId: "a1", TimestampIso: "2026-10-21T09:00:00Z"));
-        var second = Runs(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "b", AgentId: "a1", TimestampIso: "2026-10-21T09:00:01Z"));
+        var first = Runs(context, new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "a", AgentId: "a1", TimestampIso: "2026-10-21T09:00:00Z"));
+        var second = Runs(context, new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "b", AgentId: "a1", TimestampIso: "2026-10-21T09:00:01Z"));
 
         await Assert.That(((RunSignal.Started)first[0]).At).IsEqualTo(new DateTimeOffset(2026, 10, 21, 9, 0, 0, TimeSpan.Zero));
         await Assert.That(((RunSignal.Identified)first[1]).AgentId).IsEqualTo("a1");
@@ -97,22 +95,50 @@ public class EnvelopeJournalProjectionTests {
     public async Task A_subagent_whose_start_was_read_gets_no_second_row_from_what_it_did() {
         var context = Sut.CreateContext("s", null);
         foreach (var kind in new[] { AcpEventKind.SubagentStarted, AcpEventKind.SubagentCompleted })
-            Sut.ProjectWithInputs(EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: kind, AgentId: "a1")), 1, DateTimeOffset.UnixEpoch, context);
+            Runs(context, new AcpEventEnvelope(Kind: kind, AgentId: "a1"));
 
-        var late = Sut.ProjectWithInputs(
-            EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.ToolResult, ToolCallId: "c1", AgentId: "a1")), 3, DateTimeOffset.UnixEpoch, context);
+        var late = Runs(context, new AcpEventEnvelope(Kind: AcpEventKind.ToolResult, ToolCallId: "c1", AgentId: "a1"));
 
-        await Assert.That(late.Runs).IsEmpty();
+        await Assert.That(late).IsEmpty();
     }
+
+    /// A row opened by what came late would read as running, and nothing would end it.
+    [Test]
+    public async Task A_subagent_known_only_by_its_finish_has_a_finished_row_that_later_activity_leaves_alone() {
+        var context = Sut.CreateContext("s", null);
+
+        var finish = Runs(context, new AcpEventEnvelope(Kind: AcpEventKind.SubagentCompleted, AgentId: "a1"));
+        var late   = Runs(context, new AcpEventEnvelope(Kind: AcpEventKind.ToolResult, ToolCallId: "c1", AgentId: "a1"));
+
+        await Assert.That(finish.Select(r => r.GetType())).IsEquivalentTo([typeof(RunSignal.Started), typeof(RunSignal.Identified), typeof(RunSignal.Finished)]);
+        await Assert.That(late).IsEmpty();
+    }
+
+    /// The only row it could end is an earlier run's, which has its own outcome.
+    [Test]
+    [Arguments(AcpEventKind.SubagentCompleted)]
+    [Arguments(AcpEventKind.SessionStarted)]
+    public async Task The_finish_of_a_run_whose_start_was_lost_leaves_the_earlier_runs_row_alone(string earlierRunEndedBy) {
+        var context = Sut.CreateContext("s", null);
+        Runs(context, new AcpEventEnvelope(Kind: AcpEventKind.SubagentStarted, AgentId: "a1"));
+        Runs(context, new AcpEventEnvelope(Kind: earlierRunEndedBy, AgentId: earlierRunEndedBy == AcpEventKind.SubagentCompleted ? "a1" : null));
+
+        var lost = Runs(context, new AcpEventEnvelope(Kind: AcpEventKind.SubagentCompleted, AgentId: "a1", EndReason: SubagentEndReason.Failed));
+
+        await Assert.That(lost).IsEmpty();
+    }
+
+    static IReadOnlyList<RunSignal> Runs(TranscriptContext context, AcpEventEnvelope envelope) =>
+        Sut.ProjectWithInputs(EnvelopeJournalFormat.Write(envelope), 1, DateTimeOffset.UnixEpoch, context).Runs;
 
     [Test]
     [Arguments("interrupted", RunOutcome.Stopped)]
     [Arguments("failed", RunOutcome.Failed)]
     [Arguments(null, null)]
     public async Task A_subagents_finish_says_how_its_run_ended(string? reason, RunOutcome? outcome) {
-        var finished = Read(Sut, new AcpEventEnvelope(Kind: AcpEventKind.SubagentCompleted, AgentId: "a1", EndReason: reason)).Runs.Single();
+        var finished = Read(Sut, new AcpEventEnvelope(Kind: AcpEventKind.SubagentCompleted, AgentId: "a1", EndReason: reason)).Runs.OfType<RunSignal.Finished>().Single();
 
-        await Assert.That(((RunSignal.Finished)finished).Outcome).IsEqualTo(outcome);
+        await Assert.That(finished.Outcome).IsEqualTo(outcome);
     }
 
     /// Its start and finish are its parent's to show: in its own chat they would list it as a subagent of itself.
