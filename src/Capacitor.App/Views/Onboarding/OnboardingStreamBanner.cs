@@ -13,7 +13,7 @@ namespace Capacitor.App.Views.Onboarding;
 /// ticks draw once into the kcap hub and settle calmly. Renders settled immediately under Reduce Motion.
 public sealed class OnboardingStreamBanner : Control {
     const double TotalDurationSeconds = 3.85;
-    const double HubSize = 38;
+    const double HubSize = 42;
     const double BadgeRadius = 10.5;
     const double BranchBadgeRadius = 7.5;
 
@@ -36,7 +36,7 @@ public sealed class OnboardingStreamBanner : Control {
     bool _snapped;
 
     public OnboardingStreamBanner() {
-        Height = 84;
+        Height = 124;
         IsHitTestVisible = false;
         Focusable = false;
         AutomationProperties.SetAccessibilityView(this, AccessibilityView.Raw);
@@ -192,8 +192,8 @@ public sealed class OnboardingStreamBanner : Control {
         var railStart = startX + BadgeRadius + 2.0;
         var span = Math.Max(60.0, hubLeft - railStart);
 
-        double[] startYs = [midY - 22.0, midY, midY + 22.0];
-        double[] hubYs = [midY - 9.0, midY, midY + 9.0];
+        double[] startYs = [midY - 34.0, midY, midY + 34.0];
+        double[] hubYs = [midY - 12.0, midY, midY + 12.0];
         double[] bendFractions = [0.58, 0.50, 0.66];
 
         for (var i = 0; i < MainSpecs.Length; i++) {
@@ -209,7 +209,7 @@ public sealed class OnboardingStreamBanner : Control {
                     new Point(hubLeft, y1),
                 };
 
-            var polyline = BuildRoundedPolyline(pts, cornerRadius: 9.0);
+            var polyline = BuildRoundedPolyline(pts, cornerRadius: 11.0);
             var rawT = Math.Clamp((_elapsed - spec.Launch) / spec.Duration, 0.0, 1.0);
             var eased = EaseOutQuad(rawT);
 
@@ -230,11 +230,11 @@ public sealed class OnboardingStreamBanner : Control {
             if (spec.ForkFraction is { } forkF && spec.BranchVendor is { } branchVendor) {
                 var forkX = railStart + span * forkF;
                 var branchEndX = railStart + span * (forkF + 0.22);
-                var branchY = spec.BranchUp ? Math.Max(14.0, y0 - 12.0) : Math.Min(h - 14.0, y0 + 12.0);
+                var branchY = spec.BranchUp ? Math.Max(12.0, y0 - 16.0) : Math.Min(h - 12.0, y0 + 16.0);
                 var branchPts = new[] {
                     new Point(forkX, y0),
                     new Point(forkX + 12.0, y0),
-                    new Point(forkX + 22.0, branchY),
+                    new Point(forkX + 26.0, branchY),
                     new Point(branchEndX, branchY),
                 };
                 var branchPoly = BuildRoundedPolyline(branchPts, cornerRadius: 6.0);
