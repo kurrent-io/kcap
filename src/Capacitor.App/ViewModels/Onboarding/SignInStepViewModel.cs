@@ -341,18 +341,21 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
     }
 
     // A relaunch while the workspace is being created in the browser opens on sign-in rather than on the edition choice.
-    void RememberWebSignUp(DateTimeOffset? openedAt) {
-        _ = PersistAsync();
+    void RememberWebSignUp(DateTimeOffset? openedAt) => _ = RememberWebSignUpAsync(openedAt);
 
-        async Task PersistAsync() {
-            try {
-                if (openedAt is null && (await _appState.LoadAsync().ConfigureAwait(false)).WebSignUpOpenedAt is null) return;
+    async Task RememberWebSignUpAsync(DateTimeOffset? openedAt) {
+        try {
+            if (openedAt is null && (await _appState.LoadAsync().ConfigureAwait(false)).WebSignUpOpenedAt is null) return;
 
-                await _appState.UpdateAsync(state => state with { WebSignUpOpenedAt = openedAt }).ConfigureAwait(false);
-            } catch (Exception ex) {
-                Console.Error.WriteLine($"kcap: could not record the browser sign-up: {ex.Message}");
-            }
+            await _appState.UpdateAsync(state => state with { WebSignUpOpenedAt = openedAt }).ConfigureAwait(false);
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap: could not record the browser sign-up: {ex.Message}");
         }
+    }
+
+    void ExpireSignUp() {
+        RememberWebSignUp(null);
+        SignUpExpired?.Invoke();
     }
 
     /// The wizard closed: nothing is left to return to the edition screen.
@@ -385,7 +388,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
                 _expireAfterRun = true;
                 _attempt?.Cancel();
             } else {
-                SignUpExpired?.Invoke();
+                ExpireSignUp();
             }
         });
     }
@@ -416,6 +419,8 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
         var leaving = direction == WizardNavigation.Back || Satisfied && QuarantineNotice is null;
         // A refused move leaves the user on the wait, so its clock keeps running.
         if (leaving) StopSignUpClock();
+        if (leaving && direction == WizardNavigation.Back)
+            await RememberWebSignUpAsync(null).ConfigureAwait(true);
 
         return leaving;
     }
@@ -473,7 +478,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
         if (Satisfied) StopSignUpClock();
         if (_expireAfterRun) {
             _expireAfterRun = false;
-            SignUpExpired?.Invoke();
+            ExpireSignUp();
         }
 
         if (Satisfied && QuarantineNotice is null) Completed?.Invoke();
