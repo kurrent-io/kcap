@@ -264,7 +264,7 @@ public sealed class RecorderHousekeeping(
             }
         } else if (agentId is null && vendor == "mistral-vibe") {
             await MistralVibeSubagentScan.ScanMistralVibeSubagents(_scans, sessionId, transcriptPath, _vibeSubagents, _seenSubagents, _spawnedChildWatcherKeys, ct);
-            if (_vibeTurnEnds.TakeUnposted()) await PostVibeStopAsync(sessionId, transcriptPath, ct);
+            if (_vibeTurnEnds.TakeUnposted(() => state.LinesProcessed >= File.ReadLinesShared(transcriptPath).Count())) await PostVibeStopAsync(sessionId, transcriptPath, ct);
         } else if (agentId is null && vendor == "grok") {
             await GrokSubagentScan.ScanGrokSubagents(_scans, sessionId, transcriptPath, drained, _grokSubagents, _spawnedChildWatcherKeys, ct);
         } else if (agentId is null && vendor == "muse") {

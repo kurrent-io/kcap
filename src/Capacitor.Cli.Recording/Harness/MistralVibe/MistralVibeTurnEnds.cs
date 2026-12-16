@@ -7,8 +7,9 @@ internal sealed class MistralVibeTurnEnds {
 
     public void Saw(string? finishedTurn) => _finished = finishedTurn;
 
-    public bool TakeUnposted() {
-        if (_finished is null || _finished == _posted) return false;
+    /// <param name="delivered">Whether the server has taken everything the turn wrote; until it has, the turn stays unposted.</param>
+    public bool TakeUnposted(Func<bool> delivered) {
+        if (_finished is null || _finished == _posted || !delivered()) return false;
 
         _posted = _finished;
         return true;

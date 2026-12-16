@@ -89,14 +89,17 @@ public class RecorderHousekeepingTests {
         await Assert.That(sentInside).IsEqualTo(1);
     }
 
+    /// <summary>One journal record, as Vibe writes it: the turn's newest message beside the state the turn is in.</summary>
     static string TurnDelta(string turn, string status) =>
-        """{"type":"projection_delta","payload":{"delta":[{"op":"set_envelope","state":{"latestTurn":{"id":"TURN","status":"STATUS"}}}]}}"""
+        """{"type":"projection_delta","payload":{"delta":[{"op":"append_entry","entry":{"id":"TURN-STATUS","type":"message","role":"assistant","content":"x"}},{"op":"set_envelope","state":{"latestTurn":{"id":"TURN","status":"STATUS"}}}]}}"""
             .Replace("TURN", turn).Replace("STATUS", status);
 
     static async Task TickAsync(RecorderHousekeeping housekeeping, string transcript) {
         housekeeping.RefreshTranscript(transcript);
-        await housekeeping.AfterDrainAsync(new WatchState(), transcript, [], CancellationToken.None);
+        await housekeeping.AfterDrainAsync(Delivered(transcript), transcript, [], CancellationToken.None);
     }
+
+    static WatchState Delivered(string transcript) => new() { LinesProcessed = File.ReadAllLines(transcript).Length };
 
     /// <summary>The store names a turn finished in the same write as its last message, so the stop goes out once
     /// that message is drained, and once for each turn.</summary>
@@ -112,9 +115,12 @@ public class RecorderHousekeepingTests {
         await Assert.That(server.LogEntries).IsEmpty();
 
         File.AppendAllLines(journal, [TurnDelta("turn-1", "completed")]);
+        var beforeTheLastMessage = Delivered(transcript);
         housekeeping.RefreshTranscript(transcript);
-        await Assert.That(server.LogEntries).IsEmpty().Because("the turn's last message has not been drained yet");
-        await housekeeping.AfterDrainAsync(new WatchState(), transcript, [], CancellationToken.None);
+        await housekeeping.AfterDrainAsync(beforeTheLastMessage, transcript, [], CancellationToken.None);
+        await Assert.That(server.LogEntries).IsEmpty().Because("the server has not taken the turn's last message yet");
+
+        await TickAsync(housekeeping, transcript);
         await TickAsync(housekeeping, transcript);
 
         var stop = JsonNode.Parse(server.LogEntries.Single().RequestMessage.Body!)!;
