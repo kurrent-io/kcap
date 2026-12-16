@@ -873,7 +873,7 @@ internal static class CodingAgentsStep {
             writeLine(AlreadyInstalledLine("Grok Build hooks"));
         } else {
             writeLine($"  [green]✓[/] Grok Build hooks installed ({Markup.Escape(paths.GrokHooksPath)})");
-            writeLine("  [dim]  Note: Grok Build loads hooks at startup — restart any running grok session to pick them up.[/]");
+            writeLine("  [dim]  Note: Grok Build loads hooks at startup — restart any running Grok Build session to pick them up.[/]");
         }
 
         return true;

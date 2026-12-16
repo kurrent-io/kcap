@@ -31,20 +31,20 @@ internal static class GrokReviewerCapability {
               + "review-flow reviewer. Unset KCAP_GROK_UNATTENDED_REVIEWER in the daemon's environment (not on "
               + "the server) to restore the default, which is enabled, or set it to 1.",
             GrokReviewerDecision.VersionUnresolved =>
-                "grok_reviewer_version_unresolved: the installed grok version could not be determined, so it "
+                "grok_reviewer_version_unresolved: the installed Grok Build version could not be determined, so it "
               + "cannot be compared against this daemon's recorded minimum.",
             GrokReviewerDecision.VersionNoMinimum =>
-                "grok_reviewer_version_no_minimum: this daemon has no recorded minimum grok version. A daemon "
+                "grok_reviewer_version_no_minimum: this daemon has no recorded minimum Grok Build version. A daemon "
               + "records one at startup, so check that `grok --version` succeeds for the daemon user and "
               + "restart, or run `kcap daemon reviewer affirm --vendor grok`.",
             GrokReviewerDecision.VersionIncomparable =>
-                $"grok_reviewer_version_incomparable: grok {Describe(installedVersion)} and this daemon's recorded "
+                $"grok_reviewer_version_incomparable: Grok Build {Describe(installedVersion)} and this daemon's recorded "
               + $"minimum {Describe(minimumVersion)} cannot be ordered. Record the installed build with "
               + "`kcap daemon reviewer affirm --vendor grok`.",
             GrokReviewerDecision.VersionBelowMinimum =>
-                $"grok_reviewer_version_below_minimum: grok {Describe(installedVersion)} is installed but this "
+                $"grok_reviewer_version_below_minimum: Grok Build {Describe(installedVersion)} is installed but this "
               + $"daemon's recorded minimum is {Describe(minimumVersion)}. The reviewer depends on the build "
-              + "asking before an edit or command, so an older build is refused. Upgrade grok, or lower "
+              + "asking before an edit or command, so an older build is refused. Upgrade Grok Build, or lower "
               + "the minimum with `kcap daemon reviewer affirm --vendor grok`.",
             GrokReviewerDecision.Allowed =>
                 throw new ArgumentOutOfRangeException(nameof(decision), decision, "Allowed is not a denial and has no reason.")
