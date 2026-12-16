@@ -104,14 +104,17 @@ public class TranscriptRedactionStageTests {
         await Assert.That(await ReadAll(stage.Envelopes)).IsEquivalentTo(new string?[] { SecretRedactor.RedactedMarker, "next" }, CollectionOrdering.Matching);
     }
 
+    /// <summary>The gap covers the envelope in flight, the one behind it, and one the runtime evicted during the hold.</summary>
     [Test]
     public async Task A_drain_that_runs_out_of_grace_leaves_a_gap_note_and_records_nothing_later() {
         using var tmp = new TempDir();
         var journal  = OpenJournal(tmp);
         var entered  = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
+        var evicted  = 0;
         var stage = new TranscriptRedactionStage(
             Source(Text("recorded"), Text("stuck"), Text("behind")), lossless: false, journal, NullLogger.Instance, TimeProvider.System,
+            droppedUpstream: () => Volatile.Read(ref evicted),
             redact: (e, _) => {
                 if (e.Text != "stuck") return e;
                 entered.TrySetResult();
@@ -120,12 +123,13 @@ public class TranscriptRedactionStageTests {
             });
 
         await entered.Task.WithinDeadlineAsync("the redaction that will not finish");
+        Volatile.Write(ref evicted, 1);
         await Assert.That(await stage.DrainAsync(TimeSpan.FromMilliseconds(50))).IsFalse();
         var journaled = await Journaled(journal);
         release.Set();
         await stage.Completion.WithinDeadlineAsync("the stage to finish once the redaction returns");
 
-        await Assert.That(journaled).IsEquivalentTo(new string?[] { "recorded", "2 envelopes were not recorded to this journal" }, CollectionOrdering.Matching);
+        await Assert.That(journaled).IsEquivalentTo(new string?[] { "recorded", "3 envelopes were not recorded to this journal" }, CollectionOrdering.Matching);
     }
 
     [Test]

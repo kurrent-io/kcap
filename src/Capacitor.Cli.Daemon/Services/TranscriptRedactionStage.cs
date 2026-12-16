@@ -90,6 +90,7 @@ internal sealed class TranscriptRedactionStage {
         // ephemerals it holds, so the note can overstate the gap but never hide one.
         lock (_journalGate) {
             _abandoned = true;
+            NoteDroppedUpstream();
             _journal?.NoteUnrecorded(_unrecorded + _source.Count);
         }
 
@@ -103,10 +104,11 @@ internal sealed class TranscriptRedactionStage {
 
             while (await _source.WaitToReadAsync().ConfigureAwait(false)) {
                 available.Clear();
-                while (_source.TryRead(out var raw)) available.Add(raw);
 
+                // Under the gate, so an abandonment counts each envelope either in the source or in the batch.
                 lock (_journalGate) {
                     if (_abandoned) return;
+                    while (_source.TryRead(out var raw)) available.Add(raw);
                     NoteDroppedUpstream();
                     _unrecorded = available.Count(e => !e.Ephemeral);
                 }

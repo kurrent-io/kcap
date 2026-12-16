@@ -3030,6 +3030,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // Hoisted for the same reason: a launch that fails after the factory opened the journal must
         // be able to complete it, and remove a file no other incarnation has written to.
         TranscriptJournal? journal = null;
+        TranscriptRedactionStage? transcriptStage = null;
 
         // Hoisted so the finally below can drop a store batch no launch completed. Disposing after
         // Keep() is a no-op, so the success path and the post-publish cleanup path both stay correct.
@@ -3553,6 +3554,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
              && SessionIds.Canonical(resumedSessionId) != SessionIds.Canonical(requestedSession))
                 resumedSessionId = null;
 
+            if (start.Transcript is { } source)
+                transcriptStage = new TranscriptRedactionStage(source.Envelopes, source.EnvelopesAreLossless, journal, _logger, _time,
+                    droppedUpstream: () => source.DroppedCanonicalEnvelopes);
+
             var agent = new AgentInstance(agentId, prompt, registeredModel, effort, repoPath, cmd.Vendor, runtime, worktree, cts, account) {
                 CreatedAt = startedAtUtc, LastOutputAt = startedAtUtc, KcapSessionId = kcapSessionId,
                 // Set in the initializer, not after: PublishAgent below is the first snapshot anyone
@@ -3561,10 +3566,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 VendorSession       = start.Runtime.VendorResumeToken ?? start.Transcript?.AcpSessionId ?? pinnedSessionId ?? cmd.ResumeSessionId ?? resume?.Entry.VendorSession,
                 TranscriptPath      = start.Transcript is null ? null : journal.IsOpen ? journal.Path : null,
                 Journal             = start.Transcript is null ? null : journal,
-                TranscriptStage     = start.Transcript is { } source
-                    ? new TranscriptRedactionStage(source.Envelopes, source.EnvelopesAreLossless, journal, _logger, _time,
-                        droppedUpstream: () => source.DroppedCanonicalEnvelopes)
-                    : null,
+                TranscriptStage     = transcriptStage,
                 ActivityClock       = activityClock,
                 McpConfigPath       = mcpConfigPath,
                 CurrentCols         = HostedPtyCols,
@@ -3811,7 +3813,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             }
 
             // No AgentInstance owns the journal, so complete it here.
-            await DiscardFailedLaunchJournalAsync(journal, agentId);
+            await DiscardFailedLaunchJournalAsync(journal, agentId, transcriptStage);
             if (resume is null) DiscardFailedLaunchLedger(agentId);
 
             // If a reviewer token was minted before the failure and no AgentInstance was created to
@@ -3949,9 +3951,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// <see cref="HandleLaunchAgentCore"/> routes here so none can drift from another. Only a
     /// file THIS launch created is removed, and only once the writer is proven gone: a rebind's
     /// failed launch must leave the prior incarnation's records where the app is already reading
-    /// them.
+    /// them. A redaction stage already feeding the journal drains first, as in <see cref="CleanupAgentAsync"/>.
     /// </summary>
-    async Task DiscardFailedLaunchJournalAsync(TranscriptJournal? journal, string agentId) {
+    async Task DiscardFailedLaunchJournalAsync(TranscriptJournal? journal, string agentId, TranscriptRedactionStage? stage = null) {
+        if (stage is not null) {
+            try { await stage.DrainAsync(TranscriptJournal.CompleteGrace); } catch (Exception ex) { LogCleanupStepFailed(ex, "draining transcript redaction", agentId); }
+        }
+
         if (journal is not { IsOpen: true }) return;
         var drained = await journal.CompleteAsync();
         if (!journal.CreatedFile || !drained) return;
