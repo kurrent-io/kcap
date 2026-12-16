@@ -6,21 +6,30 @@ using Avalonia.Threading;
 
 namespace Capacitor.App.Platform.Mac;
 
-/// Puts each extended window's traffic lights in the system compact title bar. An empty toolbar is
+/// Puts each extended window's traffic lights in the system title bar. An empty toolbar is
 /// what draws them in the window material and down from the top edge; Avalonia never moves them.
 /// A toolbar left in place through fullscreen draws a bar across the content, so it comes off for
 /// that state and the transparent title bar is put back once the state change has cleared it.
 internal static partial class MacTitleBar {
     const string ObjC = "/usr/lib/libobjc.A.dylib";
     const string ToolbarId = "kcap.chrome";
+    const long Unified = 3;
     const long UnifiedCompact = 4;
     const long SeparatorNone = 1;
     const long TitleHidden = 1;
     const long ZoomButton = 2;
 
-    /// Centre and zoom-button right edge of the plain title bar, until a live frame replaces them.
-    internal static double ButtonCenterY { get; private set; } = 14;
-    internal static double ZoomRight { get; private set; } = 62;
+    /// Centre and zoom-button right edge until a live frame replaces them. Modern's unified bar
+    /// centres the buttons 26pt down, with the zoom button ending at x=79; Classic's compact bar
+    /// centres them 20pt down, ending at x=72. Classic's own header is the title bar, so it keeps
+    /// the shorter one.
+    internal static double ButtonCenterY { get; private set; } = 26;
+    internal static double ZoomRight { get; private set; } = 79;
+
+    internal static void Note(Window window) {
+        if (!OperatingSystem.IsMacOS() || !_installed) return;
+        Sync(window);
+    }
 
     internal static event Action? LayoutChanged;
 
@@ -58,7 +67,7 @@ internal static partial class MacTitleBar {
             return;
         }
 
-        Adopt(ns);
+        Adopt(window, ns);
         Dispatcher.UIThread.Post(() => Finish(window), DispatcherPriority.Loaded);
     }
 
@@ -70,18 +79,22 @@ internal static partial class MacTitleBar {
         Measure(ns);
     }
 
-    static void Adopt(nint window) {
-        if (Responds(window, "setToolbarStyle:"))
-            AppKitInterop.SendVoid(window, AppKitInterop.Selector("setToolbarStyle:"), (nint)UnifiedCompact);
-        if (Responds(window, "setTitlebarSeparatorStyle:"))
-            AppKitInterop.SendVoid(window, AppKitInterop.Selector("setTitlebarSeparatorStyle:"), (nint)SeparatorNone);
-        AppKitInterop.SendVoid(window, AppKitInterop.Selector("setTitleVisibility:"), (nint)TitleHidden);
-        AppKitInterop.SendVoid(window, AppKitInterop.Selector("setTitlebarAppearsTransparent:"), 1);
+    static void Adopt(Window window, nint ns) {
+        // Modern's islands leave a band tall enough for the unified bar. Classic fills that space
+        // with its header, so the lights stay in the compact bar.
+        var modern = window.Classes.Contains(global::Capacitor.App.DesktopModernChrome.ModernClass);
+        if (Responds(ns, "setToolbarStyle:"))
+            AppKitInterop.SendVoid(ns, AppKitInterop.Selector("setToolbarStyle:"), (nint)(modern ? Unified : UnifiedCompact));
+        Seed(modern ? 26 : 20, modern ? 79 : 72);
+        if (Responds(ns, "setTitlebarSeparatorStyle:"))
+            AppKitInterop.SendVoid(ns, AppKitInterop.Selector("setTitlebarSeparatorStyle:"), (nint)SeparatorNone);
+        AppKitInterop.SendVoid(ns, AppKitInterop.Selector("setTitleVisibility:"), (nint)TitleHidden);
+        AppKitInterop.SendVoid(ns, AppKitInterop.Selector("setTitlebarAppearsTransparent:"), 1);
 
-        var toolbar = AppKitInterop.Send(window, AppKitInterop.Selector("toolbar"));
+        var toolbar = AppKitInterop.Send(ns, AppKitInterop.Selector("toolbar"));
         if (IsOurs(toolbar)) return;
         var created = CreateToolbar();
-        AppKitInterop.SendVoid(window, AppKitInterop.Selector("setToolbar:"), created);
+        AppKitInterop.SendVoid(ns, AppKitInterop.Selector("setToolbar:"), created);
         AppKitInterop.Release(created);
     }
 
@@ -113,6 +126,10 @@ internal static partial class MacTitleBar {
         var centerY = bounds.Height - frame.Y - frame.Height / 2;
         var right = frame.X + frame.Width;
         if (centerY is < 8 or > 64 || right is < 40 or > 160) return;
+        Seed(centerY, right);
+    }
+
+    static void Seed(double centerY, double right) {
         if (Math.Abs(ButtonCenterY - centerY) < 0.5 && Math.Abs(ZoomRight - right) < 0.5) return;
         ButtonCenterY = centerY;
         ZoomRight = right;

@@ -11,9 +11,10 @@ namespace Capacitor.App.Views;
 /// header keeps its own padding.
 public static class RailClearance {
     // macOS draws its window buttons at a size the UI zoom does not change. MacTitleBar reads where
-    // the zoom button actually sits; until that frame arrives these match the plain title bar, centre
-    // 14pt down with the button ending at x=62. The toggle keeps a 20pt gap from that edge to its own
-    // centre, at any zoom; only its size scales.
+    // the zoom button actually sits; until that frame arrives these match the unified title bar,
+    // centre 26pt down with the button ending at x=79. The islands start at twice that centre, so
+    // the lights sit in the middle of the band. The toggle keeps a 20pt gap from that edge to its
+    // own centre, at any zoom; only its size scales.
     static readonly bool BesideWindowButtons = OperatingSystem.IsMacOS();
     const double ToggleCentrePastZoom = 20;
 
@@ -23,7 +24,7 @@ public static class RailClearance {
     const double Gap = 10;
 
     /// Where Modern's islands start; the controls centre in the gap above them rather than overhang the rail.
-    public const double ModernIslandTop = 34;
+    public const double ModernIslandTop = 52;
 
     /// The toggle's top-left in the content's units, which the UI zoom scales.
     public static Point ButtonOrigin(bool modern, double scale) => BesideWindowButtons
