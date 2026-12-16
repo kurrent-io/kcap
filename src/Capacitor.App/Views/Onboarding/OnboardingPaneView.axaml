@@ -72,7 +72,7 @@
                             AutomationProperties.Name="{x:Static vm:EditionStepViewModel.ExistingTitle}"
                             AutomationProperties.HelpText="{x:Static vm:EditionStepViewModel.ExistingDetail}"
                             Command="{Binding SignInCommand}">
-                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                             <app:AppIcon Kind="LogIn" Size="16" VerticalAlignment="Center"
                                          Foreground="{StaticResource KcapMutedBrush}" />
                             <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
@@ -81,8 +81,6 @@
                                 <TextBlock Classes="onboardingDetail"
                                            Text="{x:Static vm:EditionStepViewModel.ExistingDetail}" />
                             </StackPanel>
-                            <app:AppIcon Grid.Column="2" Kind="ChevronRight" Size="16"
-                                         VerticalAlignment="Center" Foreground="{StaticResource KcapMutedBrush}" />
                         </Grid>
                     </Button>
                 </StackPanel>
