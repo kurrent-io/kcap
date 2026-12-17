@@ -391,7 +391,9 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
             }
             if (token.IsCancellationRequested || !ReferenceEquals(_prepareCts, cts)) return;
 
-            if (!await RepairAsync(token)) return;
+            // Client repair can run a global npm update that abandon-wait cancellation would not stop;
+            // keep it on the app-lifetime token and only drop UI updates if this step leaves or detaches.
+            if (!await RepairAsync(lifetime, token)) return;
             if (token.IsCancellationRequested || !ReferenceEquals(_prepareCts, cts)) return;
 
             Preparing = true;
@@ -461,7 +463,7 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
     }
 
     /// False, with the reason shown, when another kcap the installer would refuse is still there.
-    async Task<bool> RepairAsync(CancellationToken ct) {
+    async Task<bool> RepairAsync(CancellationToken ct, CancellationToken uiToken = default) {
         ClientProblem = null;
         Repairing     = true;
         ClientRepairOutcome repair;
@@ -470,9 +472,9 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             return false;
         } finally {
-            if (!ct.IsCancellationRequested) Repairing = false;
+            if (!uiToken.IsCancellationRequested) Repairing = false;
         }
-        if (ct.IsCancellationRequested) return false;
+        if (uiToken.IsCancellationRequested) return false;
         if (repair is ClientRepairOutcome.Failed failed)
             Console.Error.WriteLine($"kcap app: could not update the older copy at {failed.Path}: {SecretRedactor.RedactLine(failed.Reason)}");
         if (!repair.Ready) ClientProblem = ProblemText(repair, LocalClientFloor.CurrentOs);

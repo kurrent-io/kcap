@@ -903,4 +903,46 @@ public class InstallStepViewModelTests {
         await Assert.That(calls).IsEqualTo(2);
         await Assert.That(maxConcurrentLookups).IsEqualTo(1);
     }
+
+    /// Closing onboarding detaches the step without cancelling an in-flight client repair (which runs
+    /// on the app-lifetime token so an npm update is not abandoned mid-flight), while preventing late
+    /// completion from advancing or showing choices on the detached view model.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Detaching_during_client_repair_leaves_repair_running_and_suppresses_late_ui_updates() {
+        var repairStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishRepair = new TaskCompletionSource<ClientRepairOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var repairCancelled = false;
+        var offerCalled = false;
+        var cli = new FakeKcapCli();
+
+        var (cancelledAfterDetach, choiceVisible, clientProblemVisible) = await AvaloniaSession.DispatchAsync(async () => {
+            var install = new InstallStepViewModel(
+                Controller(cli, LocalSetupScript.NoSetup(Config), Probe()), () => "default", () => "default", () => true,
+                _ => {
+                    offerCalled = true;
+                    return Task.FromResult<LocalEmbeddingModelManifest?>(Offered);
+                },
+                repairClients: async ct => {
+                    using var _ = ct.Register(() => repairCancelled = true);
+                    repairStarted.TrySetResult();
+                    return await finishRepair.Task;
+                });
+
+            var entering = install.OnEnterAsync(CancellationToken.None);
+            await repairStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            install.Detach();
+            var cancelledRightAfterDetach = repairCancelled;
+            finishRepair.TrySetResult(new ClientRepairOutcome.Unrepairable("/usr/local/bin/kcap"));
+            await entering;
+
+            return (cancelledRightAfterDetach, install.ChoiceVisible, install.ClientProblemVisible);
+        });
+
+        await Assert.That(cancelledAfterDetach).IsFalse();
+        await Assert.That(repairCancelled).IsFalse();
+        await Assert.That(offerCalled).IsFalse();
+        await Assert.That(choiceVisible).IsFalse();
+        await Assert.That(clientProblemVisible).IsFalse();
+    }
 }
