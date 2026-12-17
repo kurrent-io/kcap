@@ -64,7 +64,8 @@ public class GatedReviewerRegistryTests {
         ("antigravity", c => c.AntigravityUnattendedReviewerEnabled),
         ("pi",          c => c.PiUnattendedReviewerEnabled),
         ("grok",        c => c.GrokUnattendedReviewerEnabled),
-        ("muse",        c => c.MuseUnattendedReviewerEnabled)
+        ("muse",        c => c.MuseUnattendedReviewerEnabled),
+        ("mistral-vibe", c => c.MistralVibeUnattendedReviewerEnabled)
     ];
 
     /// <summary>An unmapped vendor is refused loudly, not silently no-op'd.</summary>

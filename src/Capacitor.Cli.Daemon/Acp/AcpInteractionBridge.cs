@@ -66,7 +66,9 @@ internal sealed partial class AcpInteractionBridge(
         // The vendor's own match for an admitted frame; Kiro's title match when unset.
         Func<JsonElement, IReadOnlySet<string>, bool>?                                admissionMatcher = null,
         // The vendor's own question method, answered through question cards; unhandled when null.
-        AcpQuestionProtocol?                                                          questionProtocol = null
+        AcpQuestionProtocol?                                                          questionProtocol = null,
+        // The name a tool call was announced under, by its id; what RejectAndContinue admits a call by.
+        Func<string, string?>?                                                        announcedToolName = null
     ) {
     static readonly IReadOnlySet<string> EmptyAdmitted = new HashSet<string>(StringComparer.Ordinal);
 
@@ -116,6 +118,15 @@ internal sealed partial class AcpInteractionBridge(
         return CancelledResult();
     }
 
+    /// <summary>Whether the call was announced as a tool this launch injected. Nothing in the request can admit
+    /// it, since a shell command can spell a tool's name in its title or input; a request that names a
+    /// different tool than its announcement is not admitted either.</summary>
+    bool IsAnnouncedAsAdmitted(JsonElement toolCall) =>
+        toolCall.Str("toolCallId") is { } id
+     && announcedToolName?.Invoke(id) is { } announced
+     && (admittedToolIds ?? EmptyAdmitted).Contains(announced)
+     && (toolCall.Obj("_meta")?.Str("tool_name") is not { } requested || requested == announced);
+
     /// <summary>
     /// Handles one inbound <see cref="AcpRequest"/>. Returns <see langword="null"/> for any method
     /// this bridge doesn't recognize (letting <see cref="AcpConnection.HandleServerRequestAsync"/>'s
@@ -163,6 +174,18 @@ internal sealed partial class AcpInteractionBridge(
                 return declined.Reply(null);
 
             return request.Method == "session/request_permission" ? CancelledResult() : null;
+        }
+
+        if (unattendedPolicy == AcpUnattendedInteractionPolicy.RejectAndContinue && request.Method != "session/request_permission") {
+            LogUnattendedRequestRejected(agentId, request.Method);
+
+            if (request.Method == "elicitation/create") {
+                AcpMetrics.RecordElicitationUnrenderable("unattended_forbidden");
+
+                return ElicitationCancelResult();
+            }
+
+            return questionProtocol is { } asked && request.Method == asked.Method ? asked.Reply(null) : null;
         }
 
         return request.Method switch {
@@ -363,6 +386,19 @@ internal sealed partial class AcpInteractionBridge(
             // Admitted tool, but no allow option we can identify. Reap rather than guess: an
             // unrecognised option set is exactly where a wrong pick grants something nobody asked for.
             return ReapForbiddenPermissionFrame(parsed.ToolCall);
+        }
+
+        if (unattendedPolicy == AcpUnattendedInteractionPolicy.RejectAndContinue) {
+            if (IsAnnouncedAsAdmitted(parsed.ToolCall) && TrySelectLeastPrivilegeAllow(options) is { } injectedChoice) {
+                LogUnattendedAutoApproved(
+                    agentId, injectedChoice.Kind ?? "", TryGetToolTitle(parsed.ToolCall) ?? "(untitled)");
+
+                return SelectedResult(injectedChoice);
+            }
+
+            LogUnattendedRequestRejected(agentId, TryGetToolTitle(parsed.ToolCall) ?? "(untitled)");
+
+            return DenyResult(options);
         }
 
         // Unattended reviewer: auto-approve a least-privilege allow option without a human, fail
@@ -1085,6 +1121,9 @@ internal sealed partial class AcpInteractionBridge(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "ACP unattended review-flow: declined elicitation for agent {AgentId} (reviewers state assumptions in findings); returning cancelled")]
     partial void LogUnattendedElicitationDeclined(string agentId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "ACP unattended review-flow: refused {Request} for agent {AgentId}; the review goes on")]
+    partial void LogUnattendedRequestRejected(string agentId, string request);
 
     // Payload-free by construction (same rule as the interaction lifecycle logs above): the
     // reason token and counts only — never option labels, free text, or schema content.
