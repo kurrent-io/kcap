@@ -239,7 +239,7 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
         }
         // The negative right margin keeps a wide count from widening the toggle's slot and moving Back.
         var iconInset = (RailClearance.ButtonSize - 16) / 2;
-        RailAttentionMark.Margin = new Thickness(iconInset + 8, iconInset - 4, -24, 0);
+        RailAttentionMark.Margin = new Thickness(iconInset + 8, iconInset - 7, -28, 0);
         SessionsSurface.SizeChanged += (_, _) => LimitRail();
         Panes.Changed += (_, _) => {
             ApplyRail();

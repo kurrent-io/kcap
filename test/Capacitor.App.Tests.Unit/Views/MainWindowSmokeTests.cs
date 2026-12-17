@@ -638,7 +638,11 @@ public class MainWindowSmokeTests {
             var peer = ControlAutomationPeer.CreatePeerForElement(toggle);
             await Assert.That(rail.Groups).IsEmpty();
             await Assert.That(mark.IsEffectivelyVisible).IsTrue();
-            await Assert.That(mark.GetVisualDescendants().OfType<TextBlock>().Single(t => t.IsEffectivelyVisible).Text).IsEqualTo("2");
+            var countLabel = mark.GetVisualDescendants().OfType<TextBlock>().Single(t => t.IsEffectivelyVisible);
+            var pill = window.FindControl<Border>("RailAttentionPill")!;
+            await Assert.That(countLabel.Text).IsEqualTo("2");
+            await Assert.That(countLabel.Bounds.Height).IsLessThanOrEqualTo(pill.Bounds.Height);
+            await Assert.That(pill.Bounds.Height).IsGreaterThanOrEqualTo(16);
             await Assert.That(peer.GetName()).IsEqualTo("Show sidebar: 2 sessions need attention (1 failed)");
             ToolTip.SetIsOpen(toggle, true);
             Dispatcher.UIThread.RunJobs();
