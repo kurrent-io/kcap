@@ -18,7 +18,7 @@ namespace Capacitor.Cli.Harness.MistralVibe;
 /// canonical events — the client-side projection
 /// (<see cref="Capacitor.Models.Transcripts.Harness.MistralVibe.MistralVibeTranscriptEvents"/>) is for
 /// local display, not ingestion. A subagent is its own <c>child-&lt;hex&gt;</c> directory beside its
-/// parent's, imported through the parent whose spawning call names it.
+/// parent's, imported through the session its spawning call or its own store ties it to.
 ///
 /// <para><b>Certification note:</b> session-id/cwd field names in <c>meta.json</c> and the unified
 /// line shape are reconstructed from documentation; confirm against a real <c>vibe</c> install.
@@ -29,6 +29,8 @@ namespace Capacitor.Cli.Harness.MistralVibe;
 internal sealed class MistralVibeImportSource(
         MistralVibePaths paths, Func<string, Task<RepositoryPayload?>> detectRepository, TimeProvider time) : IImportSource {
     readonly string _sessionLogsDir = paths.SessionLogsDir;
+
+    readonly Lazy<ILookup<string, MistralVibeSubagent>> _childrenBySession = new(() => MistralVibeSubagentFinder.BySession(paths.UnifiedDir));
 
     const string FormatKey = "Format";
     const string DirKey    = "Dir";
@@ -240,7 +242,8 @@ internal sealed class MistralVibeImportSource(
         if (format != "unified") return (File.ReadLinesShared(Path.Combine(dir, "messages.jsonl")).ToList(), []);
 
         var session = MistralVibeUnifiedStore.Read(dir);
-        return (StampedLines(session), session.Subagents);
+        // The session's own word first, because only it names a subagent's type.
+        return (StampedLines(session), [.. session.Subagents.Concat(_childrenBySession.Value[Path.GetFileName(dir)]).DistinctBy(s => s.ChildSessionId, StringComparer.Ordinal)]);
     }
 
     /// <summary>A unified session's whole token total rides its last assistant message, the same

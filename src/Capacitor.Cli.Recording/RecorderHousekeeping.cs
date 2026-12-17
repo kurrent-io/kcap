@@ -53,7 +53,7 @@ public sealed class RecorderHousekeeping(
 
     internal Task? RepoInstructionsRun => _repoInstructionsRun;
 
-    readonly List<MistralVibeSubagent> _vibeSubagents = [];
+    readonly MistralVibeSubagentFinder _vibeSubagents = new(time, RecorderHost.Guarded(unguardedLog));
     readonly MistralVibeTurnEnds       _vibeTurnEnds  = new();
     readonly GrokSubagentTracker       _grokSubagents = new();
     readonly MuseChildWatchers         _museChildren  = new();
@@ -172,7 +172,7 @@ public sealed class RecorderHousekeeping(
         try {
             if (MistralVibeLiveTranscript.Refresh(transcriptPath, _vibeLastSynced) is not { } session) return;
 
-            _vibeSubagents.AddRange(session.Subagents);
+            _vibeSubagents.Name(session.Subagents);
             _vibeTurnEnds.Saw(session.FinishedTurn);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }

@@ -11,6 +11,7 @@ public static class CommandEvents {
     static readonly HashSet<string> Denylisted = new(StringComparer.Ordinal) {
         "hook", "watch", "mcp", "permission-request", "generate-whats-done", "generate-title",
         "set-title", "copilot-finalize", "cursor-verify-appendonly", "refresh-token", "muse-assistant", "grok-bot", "ide",
+        "vibe-subagents",
 
         "uninstall",
     };
@@ -25,7 +26,7 @@ public static class CommandEvents {
         "curate", "cleanup", "uninstall", "disable", "hide", "import", "watch",
         "copilot-finalize", "set-title", "hook", "cursor", "cursor-verify-appendonly",
         "generate-whats-done", "generate-title", "permission-request", "feedback", "refresh-token",
-        "page", "artefact", "sharing", "muse-assistant", "grok-bot", "ide",
+        "page", "artefact", "sharing", "muse-assistant", "grok-bot", "ide", "vibe-subagents",
     };
 
     // Verbs whose args[1] is a known literal rather than user data; every other verb reports no subcommand.

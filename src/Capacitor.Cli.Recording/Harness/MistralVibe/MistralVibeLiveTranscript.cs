@@ -62,7 +62,7 @@ public static class MistralVibeLiveTranscript {
 
     /// <summary>A publish rewrites <c>CURRENT</c> and every change between publishes appends to the
     /// journal, so their sizes and write times move whenever the history does.</summary>
-    static (long Size, long Ticks) StoreSignature(string sessionDir) {
+    public static (long Size, long Ticks) StoreSignature(string sessionDir) {
         var journal = Path.Combine(sessionDir, "journal");
         var files   = Directory.Exists(journal) ? Directory.EnumerateFiles(journal, "*.jsonl") : [];
         long size = 0, ticks = 0;

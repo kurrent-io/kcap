@@ -316,6 +316,8 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     readonly Func<AcpNotification, IReadOnlyList<AcpEventEnvelope>>? _turnUsageReader;
     readonly Func<AcpNotification, AcpSubagentSignal?>? _subagentReader;
     readonly AcpQuestionProtocol? _questionProtocol;
+
+    readonly AcpFailedCommandReader? _failedCommandReader;
     readonly AcpAnnouncedToolCalls? _announcedToolCalls;
 
     // A subagent's ACP sessionId → the agent id its events carry. Entries stay after it finishes, so a
@@ -527,12 +529,14 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             Func<AcpNotification, IReadOnlyList<AcpEventEnvelope>>?                         turnUsageReader = null,
             Func<AcpNotification, AcpSubagentSignal?>?                                      subagentReader = null,
             bool                                                                            completesPermissionToolCall = false,
-            AcpQuestionProtocol?                                                            questionProtocol = null
+            AcpQuestionProtocol?                                                            questionProtocol = null,
+            AcpFailedCommandReader?                                                         failedCommandReader = null
         ) {
         _sessionNewMeta = sessionNewMeta;
         _turnUsageReader = turnUsageReader;
         _subagentReader  = subagentReader;
         _questionProtocol = questionProtocol;
+        _failedCommandReader = failedCommandReader;
         _announcedToolCalls = completesPermissionToolCall ? new AcpAnnouncedToolCalls() : null;
         _journal = journal;
         _policySnapshot = policySnapshot;
@@ -1701,6 +1705,11 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         _announcedToolCalls?.Observe(updateElement);
 
         var reduced = Reduce(updateElement.Clone());
+
+        if (_failedCommandReader is { } commandFailed
+         && reduced is { Kind: AcpUpdateKind.ToolCallUpdate, ToolStatus: "completed", ToolIsError: false, ToolCallId: { } callId }
+         && updateElement.Str("kind") == "execute" && _sessionId is { } sessionId && commandFailed(sessionId, callId))
+            reduced = reduced with { ToolIsError = true };
 
         // The command list is not transcript content (the translator still drops it), so capture it
         // here and hand it to the picker path rather than emitting an envelope. A subagent's own list

@@ -108,6 +108,49 @@ public class AgentOrchestratorAcpForwardingTests {
         await orch.HandleStopAgentForTest("agent-acp-displaced");
     }
 
+    // ── Subagents ───────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A subagent's last lines landing behind the session's end would reactivate it.</summary>
+    [Test]
+    public async Task Subagents_are_followed_from_the_bind_and_finished_before_the_session_ends() {
+        using var repoPath = GitRepo.CreateWithCommit();
+
+        var server        = new CaptureServerConnection();
+        var cursorFactory = new SpyAcpHostedAgentRuntimeFactory();
+        var subagents     = new SpySubagents(server);
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [cursorFactory], subagents: subagents
+        );
+        orch.AcpFinalDrainBudget = TimeSpan.FromMilliseconds(200);
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-acp-subs", repoPath));
+        await WaitHarness.PollUntilAsync(() => cursorFactory.LastRuntime?.ServerBindSettledCalls == 1);
+
+        await Assert.That(subagents.Started).IsEquivalentTo([("agent-acp-subs", "cursor", cursorFactory.LastRuntime!.AcpSessionId)]);
+
+        await orch.HandleStopAgentForTest("agent-acp-subs");
+        await WaitHarness.PollUntilAsync(() => { lock (server.AcpCallOrder) return server.AcpCallOrder.Any(e => e.StartsWith("endSession:", StringComparison.Ordinal)); });
+
+        List<string> order;
+        lock (server.AcpCallOrder) order = [.. server.AcpCallOrder];
+        await Assert.That(order.IndexOf("subagents-finished")).IsGreaterThanOrEqualTo(0);
+        await Assert.That(order.IndexOf("subagents-finished")).IsLessThan(order.FindIndex(e => e.StartsWith("endSession:", StringComparison.Ordinal)));
+    }
+
+    sealed class SpySubagents(CaptureServerConnection server) : IHostedSubagents {
+        public List<(string, string, string)> Started { get; } = [];
+
+        public void Start(string agentId, string vendor, string sessionId, string? model) => Started.Add((agentId, vendor, sessionId));
+
+        public Task FinishAgentAsync(string agentId, TimeSpan budget) {
+            lock (server.AcpCallOrder) server.AcpCallOrder.Add("subagents-finished");
+
+            return Task.CompletedTask;
+        }
+    }
+
     // ── Forwarding ──────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The server attributes a hosted session to a repository only from what session_started

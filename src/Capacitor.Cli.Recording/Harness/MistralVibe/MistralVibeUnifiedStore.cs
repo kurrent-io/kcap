@@ -45,6 +45,48 @@ public static class MistralVibeUnifiedStore {
             fold.FinishedTurn);
     }
 
+    /// <summary>How much of a journal's end <see cref="LatestEntry"/> reads: several times the longest entry, since Vibe
+    /// moves a tool result past 16,000 characters out of the entry.</summary>
+    const int EntrySearchBytes = 1 << 20;
+
+    /// <summary>The newest version of one entry, as JSON, from the end of the two newest journal segments: Vibe writes an
+    /// entry there as it changes, and starts an empty segment each time it publishes. Null when it is not there.</summary>
+    public static string? LatestEntry(string sessionDir, string entryId) {
+        var journalDir = Path.Combine(sessionDir, "journal");
+
+        try {
+            if (entryId.Length == 0 || !Directory.Exists(journalDir)) return null;
+
+            foreach (var segment in Directory.GetFiles(journalDir, "*.jsonl").OrderByDescending(JournalSeq).Take(2))
+                if (LatestEntryIn(segment, entryId) is { } entry) return entry;
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+
+        return null;
+    }
+
+    static string? LatestEntryIn(string segment, string entryId) {
+        using var file = new FileStream(segment, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        file.Seek(Math.Max(0, file.Length - EntrySearchBytes), SeekOrigin.Begin);
+        using var reader = new StreamReader(file, Encoding.UTF8);
+
+        foreach (var line in reader.ReadToEnd().Split('\n').Reverse()) {
+            if (!line.Contains(entryId, StringComparison.Ordinal)) continue;
+
+            // The first line read may start mid-record, and Vibe may still be writing the last.
+            JsonDocument record;
+            try { record = JsonDocument.Parse(line); } catch (JsonException) { continue; }
+
+            using (record) {
+                if (!record.RootElement.IsObject || record.RootElement.Obj("payload")?.Arr("delta") is not { } delta) continue;
+
+                foreach (var op in delta.EnumerateArray().Reverse())
+                    if (op.IsObject && op.Obj("entry") is { } entry && entry.Str("id") == entryId) return entry.GetRawText();
+            }
+        }
+
+        return null;
+    }
+
     readonly record struct HistoryEntry(string? Id, string Raw, bool IsTranscript, bool Completed, MistralVibeSubagent? Subagent);
 
     /// <summary>The history being folded, and what the session envelope says of its tokens and latest turn.</summary>

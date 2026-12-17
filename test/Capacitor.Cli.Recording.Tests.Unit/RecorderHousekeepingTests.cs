@@ -150,6 +150,29 @@ public class RecorderHousekeepingTests {
         await Assert.That(server.LogEntries).IsEmpty();
     }
 
+    /// <summary>A child store names its own parent, so a subagent is recorded even when the parent's history stops naming it.</summary>
+    [Test]
+    public async Task A_vibe_subagent_its_parent_never_names_is_recorded_once() {
+        using var server     = SubagentStartAnswers(200);
+        var       transcript = Tmp.PathTo("live/s.jsonl");
+        var       time       = new FakeTimeProvider();
+        Tmp.CreateFile("store/parent-1/journal/1.jsonl", new[] { TurnDelta("turn-1", "in_progress") });
+        Tmp.CreateFile("store/child-abc1/journal/1.jsonl", new[] { TurnDelta("turn-1", "in_progress") });
+        Tmp.CreateFile("store/child-abc1/listing-summary.json",
+            """{"entry":{"identity":{"kind":"subagent","root_session_id":"parent-1","parent_session_id":"parent-1"}}}""");
+        MistralVibeLiveTranscript.Follow(Tmp.PathTo("store/parent-1"), transcript, model: null);
+        var housekeeping = MuseHousekeeping(transcript, server.Url!, vendor: "mistral-vibe", time: time);
+
+        for (var i = 0; i < 4; i++) {
+            await TickAsync(housekeeping, transcript);
+            time.Advance(TimeSpan.FromSeconds(4));
+        }
+
+        var start = JsonNode.Parse(server.LogEntries.Single().RequestMessage.Body!)!;
+        await Assert.That((string?)start["agent_id"]).IsEqualTo("abc1");
+        await Assert.That(_host.Started.Single().AgentId).IsEqualTo("abc1");
+    }
+
     static readonly string[] LinkFields = ["owner", "repo_name", "pr_number", "pr_title", "pr_url", "pr_head_ref", "branch"];
 
     async Task<JsonObject> PostedLink(bool createdInSession) {

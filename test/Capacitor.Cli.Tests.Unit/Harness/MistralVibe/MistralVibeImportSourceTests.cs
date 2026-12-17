@@ -217,6 +217,20 @@ public class MistralVibeImportSourceTests : IDisposable {
         await Assert.That(child["lines"]!.AsArray().Count).IsEqualTo(2);
     }
 
+    /// <summary>A child store names its own parent, so a spawn the parent's history does not show still brings its subagent.</summary>
+    [Test]
+    public async Task An_import_sends_a_subagent_the_parent_never_names() {
+        LayOutParent();
+        LayOutChild();
+        Tmp.CreateFile($"logs/session/unified/child-{AgentId}/listing-summary.json",
+            $$"""{"entry":{"identity":{"kind":"subagent","root_session_id":"{{ParentId}}","parent_session_id":"{{ParentId}}"} } }""");
+
+        var result = await ImportAsync();
+
+        await Assert.That(result.SentChildContent).IsTrue();
+        await Assert.That((string?)Posted("/hooks/subagent-start").Single()["agent_id"]).IsEqualTo(AgentId);
+    }
+
     /// <summary>A session imported before kcap read subagents is already loaded, and importing it again is
     /// what adds them. A subagent the server already holds is not registered again, which would start a second
     /// run of it, but is still completed, since live capture never posts its stop.</summary>
