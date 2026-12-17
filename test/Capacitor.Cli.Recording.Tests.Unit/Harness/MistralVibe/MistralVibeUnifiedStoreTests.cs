@@ -59,6 +59,22 @@ public class MistralVibeUnifiedStoreTests {
         await Assert.That(MistralVibeUnifiedStore.Read(Tmp.PathTo("s")).Partial).IsTrue();
     }
 
+    /// <summary>Vibe publishes a new generation while the old one is being read, and the journal holds only what follows it.</summary>
+    [Test]
+    [Arguments("manifest.json", null)]
+    [Arguments("projection-state.json", null)]
+    [Arguments("projection-state.json", "{")]
+    [Arguments("manifest.json", """{"projection_state":{"path":"projection-state.json","chunks":["gone"]}}""")]
+    public async Task A_published_snapshot_with_a_part_missing_makes_the_session_partial(string file, string? content) {
+        PublishInline("s", Message("m1", "user", "list files"));
+        Tmp.CreateFile("s/journal/0000000000000002.jsonl", "");
+        var path = Tmp.PathTo($"s/generations/{Generation}/{file}");
+        File.Delete(path);
+        if (content is not null) File.WriteAllText(path, content);
+
+        await Assert.That(MistralVibeUnifiedStore.Read(Tmp.PathTo("s")).Partial).IsTrue();
+    }
+
     [Test]
     public async Task Replays_the_journal_over_the_published_snapshot_and_yields_the_settled_effect() {
         PublishInline("s", Message("m1", "user", "list files"));

@@ -150,7 +150,7 @@ public static class MistralVibeUnifiedStore {
     }
 
     static (FoldState, IReadOnlyList<(string, long)>)? Generation(string sessionDir, string generationDir, ref bool unread) {
-        using var manifest = ReadJson(Path.Combine(generationDir, "manifest.json"), ref unread);
+        using var manifest = ReadPart(Path.Combine(generationDir, "manifest.json"), ref unread);
         if (manifest?.RootElement.Obj("projection_state") is not { } projection) return null;
         if (FileName(projection.Str("path")) is not { } projectionFile) return null;
 
@@ -158,14 +158,14 @@ public static class MistralVibeUnifiedStore {
         var entries = state.Entries;
 
         // The envelope rides the projection document whether its history is inline or pooled.
-        using var document = ReadJson(Path.Combine(generationDir, projectionFile), ref unread);
+        using var document = ReadPart(Path.Combine(generationDir, projectionFile), ref unread);
         var snapshot = document?.RootElement.Obj("snapshot");
         state.TakeEnvelope(snapshot);
 
         if (projection.Arr("chunks") is { } chunks) {
             foreach (var digest in chunks.EnumerateArray()) {
                 if (!digest.IsString || FileName(digest.GetString()) is not { } name) return null;
-                using var chunk = ReadJson(Path.Combine(sessionDir, "chunks", name + ".json"), ref unread);
+                using var chunk = ReadPart(Path.Combine(sessionDir, "chunks", name + ".json"), ref unread);
                 if (chunk?.RootElement is not { IsArray: true } items) return null;
                 entries.AddRange(items.EnumerateArray().Where(i => i.IsObject).Select(Capture));
             }
@@ -243,6 +243,14 @@ public static class MistralVibeUnifiedStore {
         return meta?.RootElement is { IsObject: true } root
             ? root.Obj("environment")?.Str("working_directory") ?? root.Str("origin_directory")
             : null;
+    }
+
+    /// <summary>A file the published generation names. One that is gone or malformed counts as unread too: Vibe may have
+    /// replaced the generation meanwhile, and the journal does not repeat the history it held.</summary>
+    static JsonDocument? ReadPart(string path, ref bool unread) {
+        var part = ReadJson(path, ref unread);
+        unread |= part is null;
+        return part;
     }
 
     /// <param name="unread">Set when the file cannot be read, which may pass, unlike one that is absent or malformed.
