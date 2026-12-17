@@ -133,6 +133,11 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
 
         await Assert.That(f.Failures()).IsEmpty();
         await Assert.That(f.Factory.Context!.ResumeSessionId).IsEqualTo(kas);
+
+        await f.Orch.ReRegisterAgentsAsync();
+
+        await Assert.That(f.Server.AgentRegisteredResumes.Where(r => r.AgentId == AgentId).Select(r => (r.ResumedSessionId, r.FirstAnnounce)))
+            .IsEquivalentTo(new (string?, bool)[] { (kas, true), (kas, false) }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     /// <summary>An in-place resume reopens the session it resumes: its launch registration names that session as the

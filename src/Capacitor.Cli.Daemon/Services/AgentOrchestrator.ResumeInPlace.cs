@@ -268,8 +268,10 @@ internal partial class AgentOrchestrator {
             AccountId:          inPlace.AccountId,
             ApprovalsReviewer:  cmd.CodexPosture?.ApprovalsReviewer);
 
+        // The native id, as a restart's entry has: the runtime reports it, and the session is announced as resumed only
+        // while the two match. The server encodes it to the id it listed.
         return NewRunningEntry(cmd.AgentId, cmd.Vendor, cmd.ExpectedRuntimeTransport ?? PreStartTransport,
-            SessionIds.Canonical(inPlace.SourceSessionId), native, launch, prior: null) with {
+            SessionIds.Canonical(native), native, launch, prior: null) with {
             State = ResumeState.Resuming, ResumingAt = now,
         };
     }
