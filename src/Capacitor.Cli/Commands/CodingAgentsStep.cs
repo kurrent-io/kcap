@@ -206,7 +206,7 @@ internal static class CodingAgentsStep {
             Add(true, PluginCommand.KiroSettingsPathFor(p.KiroHooksPath));
         Add(r.KiroMcpRegistered, p.KiroMcpPath);
         Add(r.KiroSkillsInstalled, p.KiroSkillsDir);
-        Add(r.KiroCrewHookInstalled, p.KiroCrewHookScript);
+        Add(Wrote(r.KiroCrewHookInstalled, p.KiroCrewHookScript), p.KiroCrewHookScript);
         Add(r.KiroCrewSkillsInstalled, p.KiroCrewSkillsDir);
         Add(Wrote(r.PiExtensionInstalled, p.PiExtensionPath), p.PiExtensionPath);
         Add(Wrote(r.PiMcpInstalled, p.PiMcpExtensionPath), p.PiMcpExtensionPath);
@@ -258,7 +258,7 @@ internal static class CodingAgentsStep {
         }
 
         var unchanged = new HashSet<string>(StringComparer.Ordinal);
-        installers = Tracking(installers, unchanged);
+        installers = Tracking(installers, unchanged, paths);
 
         var claudeInstalled       = HandleClaude(options, detected, paths, installers, writeLine);
         var codexHooksInstalled   = HandleCodexHooks(options, detected, paths, installers, writeLine);
@@ -362,7 +362,7 @@ internal static class CodingAgentsStep {
     }
 
     /// <summary>Notes the path of every install that found its file already current.</summary>
-    static Installers Tracking(Installers i, ISet<string> unchanged) {
+    static Installers Tracking(Installers i, ISet<string> unchanged, Paths paths) {
         SettingsEdit Note(SettingsEdit edit, string path) {
             if (edit == SettingsEdit.Unchanged) unchanged.Add(path);
 
@@ -379,6 +379,12 @@ internal static class CodingAgentsStep {
             InstallCopilotHooks      = Wrap(i.InstallCopilotHooks)!,
             InstallGeminiHooks       = Wrap(i.InstallGeminiHooks)!,
             InstallKiroHooks         = Wrap(i.InstallKiroHooks),
+            InstallKiroCrewHook      = i.InstallKiroCrewHook is not { } installCrew ? null : () => {
+                var outcome = installCrew();
+                if (outcome == KiroCrewHookInstaller.Outcome.Unchanged) unchanged.Add(paths.KiroCrewHookScript);
+
+                return outcome;
+            },
             InstallPiExtension       = Wrap(i.InstallPiExtension),
             InstallOpenCodeExtension = Wrap(i.InstallOpenCodeExtension),
             InstallAntigravityHooks  = Wrap(i.InstallAntigravityHooks),
@@ -535,7 +541,7 @@ internal static class CodingAgentsStep {
             case KiroCrewHookInstaller.Outcome.Unchanged:
                 writeLine("  [dim]· Kiro Crew hook already installed — no change needed[/]");
 
-                return false;
+                return true;
             case KiroCrewHookInstaller.Outcome.Unowned:
                 writeLine($"  [yellow]⚠[/] {script} exists and was not written by kcap — left alone, so Kiro Crew sessions are not recorded.");
 

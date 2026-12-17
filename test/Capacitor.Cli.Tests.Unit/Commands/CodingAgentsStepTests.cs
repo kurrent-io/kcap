@@ -2203,6 +2203,21 @@ public class CodingAgentsStepTests {
     }
 
     [Test]
+    [Arguments(KiroCrewHookInstaller.Outcome.Written, true)]
+    [Arguments(KiroCrewHookInstaller.Outcome.Unchanged, false)]
+    public async Task Kiro_crew_hook_already_current_still_counts_as_installed(KiroCrewHookInstaller.Outcome outcome, bool listed) {
+        var options    = new Options(SkipClaude: true, SkipCodex: true, SkipCursor: true, SkipCopilot: true, NoPrompt: true, SkipKiro: false);
+        var detected   = new DetectedAgents(Claude: false, Codex: false, Cursor: false, Copilot: false, Kiro: true, KiroCli: false);
+        var paths      = WithCrew(TestPaths());
+        var installers = new InstallerCalls().AsInstallers() with { InstallKiroCrewHook = () => outcome };
+
+        var result = await RunAsync(options, detected, paths, installers, prompt: _ => true, writeLine: new Sink().Write);
+
+        await Assert.That(SetupCommand.InstalledHarnesses(result)).Contains(HarnessId.Kiro.VendorId);
+        await Assert.That(CodingAgentsStep.InstalledPaths(result, paths).Contains(paths.KiroCrewHookScript)).IsEqualTo(listed);
+    }
+
+    [Test]
     public async Task Kiro_crew_hook_honours_skip_kiro_hooks() {
         var hookCalls = 0;
         var options   = new Options(SkipClaude: true, SkipCodex: true, SkipCursor: true, SkipCopilot: true, NoPrompt: true, SkipKiro: true);
