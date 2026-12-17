@@ -225,6 +225,7 @@ public class MistralVibeUnifiedStoreTests {
         Tmp.CreateFile($"s/generations/{Generation}/projection-state.json",
             "{\"snapshot\":{\"session\":{\"tokenUsage\":{\"inputTokens\":100,\"outputTokens\":10,\"cachedInputTokens\":0}},\"history\":{\"entries\":["
           + Message("m1", "user", "go") + "," + Message("a1", "assistant", "first") + "]}}}");
+        Tmp.CreateFile("s/journal/0000000000000002.jsonl", "");
 
         MistralVibeLiveTranscript.Sync(Tmp.PathTo("s"), copy, model: null);
 
@@ -236,6 +237,30 @@ public class MistralVibeUnifiedStoreTests {
 
         var resumed = File.ReadAllLines(copy).Single(line => line.Contains("\"a2\""));
         await Assert.That(resumed).Contains("\"kcapUsage\":{\"inputTokens\":50,\"outputTokens\":5");
+    }
+
+    /// <summary>The copy only grows, so an entry appended ahead of the history it follows would stay ahead of it.</summary>
+    [Test]
+    public async Task A_partial_read_adds_nothing_to_the_copy_until_the_store_reads_whole_again() {
+        var live = Tmp.PathTo("live/s.jsonl");
+        var seen = new Dictionary<string, (long Size, long Ticks)>();
+        PublishInline("s", Message("m1", "user", "first"));
+        Tmp.CreateFile("s/journal/0000000000000002.jsonl", new[] { Delta(2, Append(Message("m2", "user", "second"))) });
+        var manifest = Tmp.PathTo($"s/generations/{Generation}/manifest.json");
+        File.Move(manifest, manifest + ".away");
+
+        MistralVibeLiveTranscript.Follow(Tmp.PathTo("s"), live, null);
+        MistralVibeLiveTranscript.Refresh(live, seen);
+        var whilePartial = File.ReadAllLines(live);
+
+        File.Move(manifest + ".away", manifest);
+        MistralVibeLiveTranscript.Refresh(live, seen);
+        var lines = File.ReadAllLines(live);
+
+        await Assert.That(whilePartial).IsEmpty();
+        await Assert.That(lines.Length).IsEqualTo(2);
+        await Assert.That(lines[0]).Contains("first");
+        await Assert.That(lines[1]).Contains("second");
     }
 
     [Test]
