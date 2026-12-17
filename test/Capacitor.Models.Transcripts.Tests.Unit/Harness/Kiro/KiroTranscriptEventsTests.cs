@@ -107,9 +107,11 @@ public class KiroTranscriptEventsTests {
 
     /// <summary>Crew opens a sub-agent's request with its own note about AWS.</summary>
     [Test]
-    public async Task A_crew_sub_agents_request_drops_crews_aws_note() {
-        const string text = "[SESSION CONTEXT -- background reference only]\n[RUNTIME] KiroCrew subagent\n[CURRENT USER REQUEST -- respond to this]\n"
-                          + "[AWS ACCESS] Run `aws` plainly. Pass `--profile <name>` only with a name the owner gave you.\n\nCount the words in note.txt";
+    [Arguments("[SESSION CONTEXT -- background reference only]\n")]
+    [Arguments("")]
+    public async Task A_crew_sub_agents_request_drops_crews_aws_note(string opening) {
+        var text = opening + "[RUNTIME] KiroCrew subagent\n[CURRENT USER REQUEST -- respond to this]\n"
+                 + "[AWS ACCESS] Run `aws` plainly. Pass `--profile <name>` only with a name the owner gave you.\n\nCount the words in note.txt";
 
         await Assert.That(ContentOf(text)).IsEqualTo("Count the words in note.txt");
     }

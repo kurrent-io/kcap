@@ -19,7 +19,7 @@ public static class KiroCrewPromptEnvelope {
 
     /// Crew's own note ahead of a sub-agent's request, closed by a blank line.
     const string AwsNote = "[AWS ACCESS] ";
-    const string SubagentRuntimeLine = "\n[RUNTIME] KiroCrew subagent";
+    const string SubagentRuntimeLine = "[RUNTIME] KiroCrew subagent";
 
     /// Every envelope names the Crew interface on its runtime line; the opener alone is too common a shape
     /// to discard a prompt's text on.
