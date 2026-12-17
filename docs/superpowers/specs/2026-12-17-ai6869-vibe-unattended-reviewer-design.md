@@ -35,7 +35,7 @@ Vibe can be chosen as a review flow's reviewer and finishes several rounds with 
 | `VIBE_BYPASS_TOOL_PERMISSIONS` | `false` | a config file can set it to true |
 | `VIBE_DEFAULT_AGENT` | `default` | a custom agent replaces the tool list, which brought the user's MCP servers back |
 | `VIBE_ENABLE_SUBAGENTS` | `false` | subagents wrote outside the worktree where the main agent was refused. Claude's reviewer has none either |
-| `VIBE_ENABLED_TOOLS` | Vibe's file, search, shell, process, todo and web tools, plus each injected kcap tool | removes the tools of the user's MCP servers and connectors |
+| `VIBE_ENABLED_TOOLS` | Vibe's file, search, shell, process, todo and web tools, plus each injected kcap tool | removes the tools of the user's MCP servers and connectors. Exact names only, since Vibe matches entries as patterns and `process*` would let in a server named `process-…`. The process tools come with the shells |
 | `VIBE_TOOLS`, kcap tools and `web_fetch` | `permission = "always"` | the classifier otherwise refuses the result tool at times, without a prompt the daemon could answer |
 | `VIBE_TOOLS`, each shell | `permission = "ask"` and Vibe's own read-only command list | see below |
 | `VIBE_TOOLS`, `edit` and `write_file` | `permission = "ask"`, no allowed paths, `outside_workdir = "deny"` | a hard refusal outside the worktree, whatever the classifier thinks |

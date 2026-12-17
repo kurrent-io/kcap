@@ -49,7 +49,7 @@ public class MistralVibeReviewerLaunchTests {
         await Assert.That(env["VIBE_DEFAULT_AGENT"]).IsEqualTo("default");
         await Assert.That(env["VIBE_ENABLE_SUBAGENTS"]).IsEqualTo("false");
         await Assert.That(Strings(env["VIBE_ENABLED_TOOLS"]!)).IsEquivalentTo([
-            "read_file", "grep", "edit", "write_file", "bash", "powershell", "git_bash", "process*", "todo", "web_search", "web_fetch",
+            "read_file", "grep", "edit", "write_file", "bash", "powershell", "git_bash", "todo", "web_search", "web_fetch",
             "kcap_flow_result_11111111111111111111111111111111_submit_review_result",
             "kcap_flow_result_11111111111111111111111111111111_send_flow_message",
         ]);
@@ -60,6 +60,13 @@ public class MistralVibeReviewerLaunchTests {
             "kcap-flow-result-11111111111111111111111111111111_send_flow_message",
         ]);
     }
+
+    /// <summary>Vibe matches each entry as a pattern against every MCP tool's name too, so a wildcard would let
+    /// in the tools of a configured server whose name fits it.</summary>
+    [Test]
+    public async Task The_tool_list_holds_exact_names_only() =>
+        await Assert.That(Strings(Psi(isReviewFlow: true).Environment["VIBE_ENABLED_TOOLS"]!)
+            .Where(t => t.AsSpan().IndexOfAny("*?[:") >= 0)).IsEmpty();
 
     /// <summary>Vibe merges each tool's settings key by key, so a key left out keeps what the user or the
     /// repository set: a shell they allow always, or a pattern that allows everything, would never be judged.</summary>

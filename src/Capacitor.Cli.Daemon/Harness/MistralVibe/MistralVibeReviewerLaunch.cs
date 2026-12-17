@@ -17,8 +17,9 @@ internal static class MistralVibeReviewerLaunch {
 
     static readonly string[] Shells = ["bash", "powershell", "git_bash"];
 
+    // Exact names: Vibe matches these as patterns against MCP tools too. Its process tools come with the shells.
     static readonly string[] BuiltInTools = [
-        "read_file", "grep", "edit", "write_file", .. Shells, "process*", "todo", "web_search", WebFetch
+        "read_file", "grep", "edit", "write_file", .. Shells, "todo", "web_search", WebFetch
     ];
 
     // Vibe's own default list of commands that only read.
