@@ -125,11 +125,12 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
     [Test]
     public async Task A_hosted_kiro_session_is_reopened_under_the_id_kiro_gave_it() {
         const string kas = $"sess_{Dashed}";
+        var uuid = Guid.Parse(Dashed).ToString("N");
         await using var f = new Fixture(Tmp, new LoadableFactory("kiro") { Reopens = true });
         var paths = f.Orch.HarnessesForTest.Of<KiroHarness>().Paths;
         Directory.CreateDirectory(Path.Combine(paths.SessionsRoot, "3cf6183eec465fec", kas));
 
-        await f.Orch.HandleLaunchAgentForTest(f.Launch(session: SessionIds.ServerToken(kas), store: AccountDirectory.Normalize(paths.ConfigRoot)));
+        await f.Orch.HandleLaunchAgentForTest(f.Launch(session: uuid, store: AccountDirectory.Normalize(paths.ConfigRoot)));
 
         await Assert.That(f.Failures()).IsEmpty();
         await Assert.That(f.Factory.Context!.ResumeSessionId).IsEqualTo(kas);
@@ -137,7 +138,7 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         await f.Orch.ReRegisterAgentsAsync();
 
         await Assert.That(f.Server.AgentRegisteredResumes.Where(r => r.AgentId == AgentId).Select(r => (r.ResumedSessionId, r.FirstAnnounce)))
-            .IsEquivalentTo(new (string?, bool)[] { (kas, true), (kas, false) }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            .IsEquivalentTo(new (string?, bool)[] { (uuid, true), (uuid, false) }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     /// <summary>An in-place resume reopens the session it resumes: its launch registration names that session as the
