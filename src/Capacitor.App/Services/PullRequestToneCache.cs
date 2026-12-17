@@ -130,6 +130,12 @@ public sealed class PullRequestToneCache : IDisposable {
         _ => row.OwnerIsViewer != false,
     };
 
+    /// The rail's filter while the main window is shown, and no row while it is not: only the main window shows
+    /// these tones, so a window hidden to the tray reads nothing, and a row that came due while it was hidden is
+    /// read as soon as it shows again.
+    public static IObservable<Func<AgentRow, bool>> RowsShownWhile(IObservable<bool> windowShown, IObservable<Func<AgentRow, bool>> rail) =>
+        rail.CombineLatest(windowShown.DistinctUntilChanged(), (shown, visible) => visible ? shown : _ => false);
+
     public IObservable<IReadOnlyDictionary<string, PullRequestTone>> Tones => _published.DistinctUntilChanged(new MapEquality());
 
     public IReadOnlyDictionary<string, PullRequestTone> Current => _published.Value;

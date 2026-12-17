@@ -1443,9 +1443,11 @@ public partial class App : Application {
         var readingSubject = appSubject.Replay(1).RefCount();
         var remoteTranscripts = new RemoteTranscriptCache(readingSubject, sessionAccess.Transitions);
         _remoteTranscripts = remoteTranscripts;
-        // Sessions the rail hides are not read: nothing would show their PRs.
+        // Sessions the rail hides, or every session while the main window is hidden, are not read: nothing would show their PRs.
         var railShown = new ReplaySubject<Func<AgentRow, bool>>(1);
-        var pullRequestTones = new PullRequestToneCache(directory, readers, TimeProvider.System, railShown);
+        var mainWindowShown = new BehaviorSubject<bool>(false);
+        var pullRequestTones = new PullRequestToneCache(directory, readers, TimeProvider.System,
+            PullRequestToneCache.RowsShownWhile(mainWindowShown, railShown));
         _pullRequestTones = pullRequestTones;
         var pendingWakeUps = new PendingWakeUps(directory, wakeUpSource, _time, serverClients.SignInCompleted);
         _pendingWakeUps = pendingWakeUps;
@@ -1724,11 +1726,18 @@ public partial class App : Application {
                 nextWorkSwitchMayChange: _experimentalSaved.Merge(
                     Window.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault()).Select(_ => Unit.Default)),
                 usage: _usage)))),
-            releaseWorkspace: window => (window.DataContext as MainWindowViewModel)?.CloseWorkspace(),
+            releaseWorkspace: window => {
+                if (ReferenceEquals(_coordinator?.Window, window)) mainWindowShown.OnNext(false);
+                (window.DataContext as MainWindowViewModel)?.CloseWorkspace();
+            },
             parkWorkspace: window => (window.DataContext as MainWindowViewModel)?.ParkWorkspace(),
             restoreWorkspace: window => (window.DataContext as MainWindowViewModel)?.RestoreParkedWorkspace(),
-            onHidden: () => _ = _closeToTrayHint?.OnHiddenAsync(),
+            onHidden: () => {
+                mainWindowShown.OnNext(false);
+                _ = _closeToTrayHint?.OnHiddenAsync();
+            },
             onShown: () => {
+                mainWindowShown.OnNext(true);
                 _closeToTrayHint?.OnShown();
                 if (!_holdingMainWindow && _coordinator?.Window is { } shown) chatWarmup.Shown(shown);
             },
