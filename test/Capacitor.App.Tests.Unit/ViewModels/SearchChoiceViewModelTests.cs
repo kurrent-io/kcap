@@ -1,6 +1,10 @@
 using System.Reactive.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Capacitor.App.Services.LocalSetup;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core.LocalEdition;
@@ -371,5 +375,67 @@ public class SearchChoiceViewModelTests {
         });
 
         await Assert.That(useMeaning).IsTrue();
+    }
+
+    /// The setup card is plum in either app theme. Light-theme ink on it, and a disabled row's fade, hide the option copy.
+    [Test]
+    public async Task Setup_search_copy_stays_readable_in_the_light_theme() {
+        await AvaloniaSession.DispatchAsync(async () => {
+            var app = Application.Current!;
+            var palette = new DesktopPalette(app);
+            var restore = app.RequestedThemeVariant == ThemeVariant.Dark ? DesktopTheme.Dark : DesktopTheme.Light;
+            palette.TryApply(DesktopTheme.Light);
+            var vm = new SearchChoiceViewModel(_ => Task.FromResult(false), _ => Task.FromResult(false));
+            vm.OfferBuiltin(null);
+            await vm.CheckOllamaCommand.Execute().ToTask();
+            var setup = new SearchChoiceView { DataContext = vm, Classes = { "setupChoice" } };
+            var settings = new SearchChoiceView { DataContext = vm };
+            var window = new Window { Content = new StackPanel { Children = { setup, settings } } };
+            try {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                var card = ((ISolidColorBrush)app.FindResource("OnboardingSurfaceBrush")!).Color;
+                var builtin = setup.FindControl<RadioButton>("SearchBuiltinOption")!;
+                await Assert.That(builtin.IsEnabled).IsFalse();
+                await Assert.That(builtin.Opacity).IsEqualTo(1);
+                foreach (var block in new[] {
+                    Title(builtin), Detail(builtin),
+                    Title(setup.FindControl<RadioButton>("SearchKeywordOption")!),
+                    setup.FindControl<TextBlock>("BuiltinStatusText")!,
+                    setup.FindControl<TextBlock>("OllamaStatusText")!,
+                    setup.FindControl<Button>("OllamaSiteLink")!.GetVisualDescendants().OfType<TextBlock>().Single(),
+                })
+                    await Assert.That(Contrast(Ink(block), card)).IsGreaterThan(4.5);
+
+                var settingsDetail = Detail(settings.FindControl<RadioButton>("SearchBuiltinOption")!);
+                await Assert.That(Contrast(Ink(settingsDetail), Colors.White)).IsGreaterThan(4.5);
+            } finally {
+                window.Close();
+                palette.TryApply(restore);
+            }
+            return true;
+        });
+
+        static TextBlock Title(RadioButton option) =>
+            option.GetVisualDescendants().OfType<TextBlock>().Single(block => !block.Classes.Contains("detail"));
+
+        static TextBlock Detail(RadioButton option) =>
+            option.GetVisualDescendants().OfType<TextBlock>().Single(block => block.Classes.Contains("detail"));
+
+        static Color Ink(TextBlock block) => ((ISolidColorBrush)block.Foreground!).Color;
+
+        static double Contrast(Color ink, Color ground) {
+            var lighter = Math.Max(Luminance(ink), Luminance(ground));
+            var darker = Math.Min(Luminance(ink), Luminance(ground));
+            return (lighter + 0.05) / (darker + 0.05);
+        }
+
+        static double Luminance(Color color) {
+            static double Channel(byte value) {
+                var c = value / 255d;
+                return c <= 0.04045 ? c / 12.92 : Math.Pow((c + 0.055) / 1.055, 2.4);
+            }
+            return 0.2126 * Channel(color.R) + 0.7152 * Channel(color.G) + 0.0722 * Channel(color.B);
+        }
     }
 }
