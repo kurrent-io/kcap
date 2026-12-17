@@ -23,9 +23,9 @@ public class ClaudeCommandProbeTests {
         var commands = ClaudeCommandProbe.ParseCommands(Stdout);
 
         await Assert.That(commands.Count).IsEqualTo(3);
-        await Assert.That(commands[0].Listed).IsEqualTo(new HostedAgentCommand("compact", "Compact the conversation", null));
+        await Assert.That(commands[0].Listed).IsEqualTo(new HostedAgentCommand("compact", "Compact the conversation", null, BuiltIn: true));
         // Blank description and blank argumentHint both collapse to null.
-        await Assert.That(commands[1].Listed).IsEqualTo(new HostedAgentCommand("model", null, "[model]"));
+        await Assert.That(commands[1].Listed).IsEqualTo(new HostedAgentCommand("model", null, "[model]", BuiltIn: true));
         await Assert.That(commands[2].Listed.Name).IsEqualTo("plugin:kcap:recap");
     }
 
@@ -36,9 +36,26 @@ public class ClaudeCommandProbeTests {
         await Assert.That(commands[0].BuiltIn).IsTrue();
         await Assert.That(commands[1].BuiltIn).IsTrue();
         await Assert.That(commands[2].BuiltIn).IsFalse();
+        await Assert.That(commands[2].Listed.BuiltIn).IsFalse();
         await Assert.That(commands[1].Aliases).IsEquivalentTo(["m"]);
         await Assert.That(commands[1].Answers("m")).IsTrue();
         await Assert.That(commands[2].Aliases).IsEmpty();
+    }
+
+    /// <summary>A Claude that marks nothing as built in has not said that its commands are not.</summary>
+    [Test]
+    public async Task ParseCommands_leaves_built_in_unsaid_for_a_Claude_without_the_mark() {
+        var commands = ClaudeCommandProbe.ParseCommands(Stdout.Replace(",\"builtin\":true", ""));
+
+        await Assert.That(commands.Select(command => command.Listed.BuiltIn)).IsEquivalentTo(new bool?[] { null, null, null });
+    }
+
+    /// <summary>A hosted agent refuses a built-in that only its terminal takes, so it is not offered.</summary>
+    [Test]
+    public async Task A_picker_is_offered_only_what_a_message_can_run() {
+        var offered = ClaudeCommand.TakenFromComposer(ClaudeCommandProbe.ParseCommands(Stdout));
+
+        await Assert.That(offered.Select(command => command.Name)).IsEquivalentTo(["compact", "plugin:kcap:recap"]);
     }
 
     [Test]

@@ -14,12 +14,12 @@ public class CommandCatalogTests {
 
     static CommandCatalog Catalog(ScriptedLocalControlOps ops, string[] capabilities, Func<IReadOnlyList<HostedAgentCommand>> probe, List<string> probes) =>
         new(ops, Observable.Return(new AttachStatus(AttachState.Connected, null, capabilities)),
-            new Dictionary<HarnessId, CommandCatalog.Source> {
-                [HarnessId.Claude] = new((directory, account, _) => {
+            new HarnessCommandProbes(new Dictionary<HarnessId, HarnessCommandProbes.Probe> {
+                [HarnessId.Claude] = (directory, account, _) => {
                     probes.Add(account is null ? directory : $"{directory} as {account.Directory}");
                     return Task.FromResult(probe());
-                }),
-            }, CancellationToken.None);
+                },
+            }, CancellationToken.None), CancellationToken.None);
 
     [Test]
     public async Task A_running_agent_lists_from_its_daemon_without_probing() {

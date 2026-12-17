@@ -2,6 +2,9 @@ using System.Reactive.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Accounts;
+using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Client;
 using Capacitor.Remote.Models;
@@ -36,12 +39,15 @@ internal sealed class AgentControlHost {
     readonly LocalKeyPress _pressLocally;
     readonly IHeldMessagesApi _held;
     readonly Action<string, Guid, HeldMessageDecisionOutcome> _decided;
+    readonly HarnessCommandProbes _probes;
 
     /// <param name="decided">Takes what the server answered a decision on a held message, and reads the agent's held
     /// messages again.</param>
+    /// <param name="probes">Lists an agent's commands where this machine's daemon cannot.</param>
     public AgentControlHost(
             IdeHost host, ILocalControlOps ops, IServerLane lane, IRemoteAgentsService remoteAgents, IObservable<AttachStatus> daemon,
-            LocalKeyPress pressLocally, IHeldMessagesApi held, Action<string, Guid, HeldMessageDecisionOutcome> decided) {
+            LocalKeyPress pressLocally, IHeldMessagesApi held, Action<string, Guid, HeldMessageDecisionOutcome> decided,
+            HarnessCommandProbes probes) {
         _host = host;
         _ops = ops;
         _lane = lane;
@@ -50,6 +56,7 @@ internal sealed class AgentControlHost {
         _pressLocally = pressLocally;
         _held = held;
         _decided = decided;
+        _probes = probes;
     }
 
     public void Attach(IdeRpcLoop loop) {
@@ -57,6 +64,7 @@ internal sealed class AgentControlHost {
         loop.Handle("agents/dismiss", DismissAsync);
         loop.Handle("agents/rename", RenameAsync);
         loop.Handle("agents/send", SendAsync);
+        loop.Handle("agents/commands", CommandsAsync);
         loop.Handle("agents/cancel_turn", CancelTurnAsync);
         loop.Handle("agents/compact", CompactAsync);
         loop.Handle("agents/discard_queued", DiscardQueuedAsync);
@@ -111,15 +119,54 @@ internal sealed class AgentControlHost {
     async Task<JsonNode?> SendAsync(JsonObject? parameters, CancellationToken ct) {
         RequireInitialized();
         var request = IdeHost.Read(parameters, IdeJsonContext.Default.SendAgentParams);
-        if (string.IsNullOrWhiteSpace(request.Text)) throw IdeHost.InvalidParams("text is required");
-        if (Encoding.UTF8.GetByteCount(request.Text) > InputWire.MaxTextBytes) throw Refused("too_large");
+        if ((request.Text is null ? 0 : 1) + (request.Message is null ? 0 : 1) + (request.Shell is null ? 0 : 1) != 1)
+            throw IdeHost.InvalidParams("send one of text, message or shell");
+        if (request.Message is { } message) MessageSpelling.Read(message);
+        else if (string.IsNullOrWhiteSpace(request.Text ?? request.Shell)) throw IdeHost.InvalidParams("there is nothing to send");
 
         var (row, failedLaunch) = Target(request.AgentId);
         if (failedLaunch) throw Refused("not_running");
-        // A quit typed into a review or a flow participant ends it, which only a forced stop may.
-        if (IsProtected(row) && InputWire.IsQuitCommand(request.Text)) throw Refused("protected", "Stop it with force instead.");
+        if (request.Shell is not null && AgentTakesMapping.Shell(row) is { Ok: false } shell) throw Refused(Unsupported, shell.Reason);
 
-        return Result(await SendTextAsync(row, request.Text, ct));
+        var text = request.Text ?? (request.Shell is { } command ? MessageSpelling.WriteShell(command) : await WriteAsync(request.Message!, row, ct));
+        if (Encoding.UTF8.GetByteCount(text) > InputWire.MaxTextBytes) throw Refused("too_large");
+        // A quit typed into a review or a flow participant ends it, which only a forced stop may.
+        if (IsProtected(row) && InputWire.IsQuitCommand(text)) throw Refused("protected", "Stop it with force instead.");
+
+        return Result(await SendTextAsync(row, text, ct));
+    }
+
+    async Task<string> WriteAsync(MessagePiece[] message, AgentRow row, CancellationToken ct) =>
+        MessageSpelling.Write(message, row.Vendor, MessageSpelling.NeedsCommands(message, row.Vendor) ? await CommandsOfAsync(row, ct) : []);
+
+    async Task<JsonNode?> CommandsAsync(JsonObject? parameters, CancellationToken ct) {
+        RequireInitialized();
+        var request = IdeHost.Read(parameters, IdeJsonContext.Default.AgentCommandsParams);
+        var (row, _) = Target(request.AgentId);
+
+        return JsonSerializer.SerializeToNode(AgentCommandsResult.From(await CommandsOfAsync(row, ct)), IdeJsonContext.Default.AgentCommandsResult);
+    }
+
+    /// <summary>What the daemon running the agent last listed: this machine's is asked, and another's reported it to the
+    /// server. An agent here that its daemon lists none for is asked through its coding tool.</summary>
+    async Task<IReadOnlyList<HostedAgentCommand>> CommandsOfAsync(AgentRow row, CancellationToken ct) {
+        if (row.Origin == AgentOrigin.Remote) {
+            var reported = _remoteAgents.Agents.Lookup(row.Id);
+            return reported is { HasValue: true, Value.Commands: { } commands }
+                ? [.. commands.Items.Select(command => new HostedAgentCommand(command.Name, command.Description, command.ArgumentHint, command.BuiltIn))]
+                : [];
+        }
+
+        var status = await _daemon.FirstAsync();
+        if (status is { State: AttachState.Connected, Capabilities: { } capabilities } && capabilities.Contains(AgentCommandsIpc.Capability)
+         && await _ops.ListCommandsAsync(row.Id, ct) is { Count: > 0 } listed)
+            return listed;
+        if ((row.WorktreePath ?? row.RepoPath) is not { Length: > 0 } directory) return [];
+
+        var account = row.AccountDirectory is { Length: > 0 } accountDirectory
+            ? new ResolvedAccount(accountDirectory, row.AccountId, row.AccountLabel ?? "")
+            : null;
+        return await _probes.ListAsync(directory, HarnessId.From(row.Vendor), account).WaitAsync(ct);
     }
 
     async Task<JsonNode?> CompactAsync(JsonObject? parameters, CancellationToken ct) {
@@ -327,7 +374,7 @@ internal sealed class AgentControlHost {
     /// <summary>Any kind but a plain agent is protected, one this build does not know included. Stopping an attached
     /// session only lets go of the terminal, so it is not. A remote row is always kind <c>agent</c>, and says what it was
     /// launched as in its launch kind.</summary>
-    static bool IsProtected(AgentRow row) =>
+    internal static bool IsProtected(AgentRow row) =>
         row.Kind is not ("agent" or AgentKinds.Attached) || row.LaunchKind is not (null or "Default");
 
     static JsonNode Done(string outcome) => Result(new AgentControlResult(outcome));

@@ -1,0 +1,22 @@
+{
+  "jsonrpc": "2.0",
+  "id": 41,
+  "method": "agents/send",
+  "params": {
+    "agent_id": "0f8b7c6d5e4a4b3c9d2e1f0a9b8c7d6e",
+    "message": [
+      {
+        "text": "lets start a "
+      },
+      {
+        "command": "board"
+      },
+      {
+        "text": " for "
+      },
+      {
+        "file": "docs/plan.md"
+      }
+    ]
+  }
+}

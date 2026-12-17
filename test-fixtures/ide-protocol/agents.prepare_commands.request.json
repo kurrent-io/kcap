@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 45,
+  "method": "agents/prepare_commands",
+  "params": {
+    "runner": "laptop",
+    "local": true,
+    "repository": "/home/dev/src/app",
+    "vendor": "claude",
+    "account_id": "acct-1"
+  }
+}
