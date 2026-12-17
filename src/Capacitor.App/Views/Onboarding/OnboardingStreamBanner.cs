@@ -134,7 +134,6 @@ public sealed class OnboardingStreamBanner : Control {
         var filamentColor = dark ? Color.FromArgb(0x96, 0xDE, 0xD9, 0xFF) : Color.FromArgb(0x88, 0xFF, 0xFF, 0xFF);
         var hubRimColor = Color.FromArgb(dark ? (byte)0x55 : (byte)0x66, border.R, border.G, border.B);
 
-        var streamColors = new Color[MainSpecs.Length];
         var streamPens = new Pen[MainSpecs.Length];
         var branchPens = new Pen[MainSpecs.Length];
         var badgeRimPens = new Pen[MainSpecs.Length];
@@ -143,7 +142,6 @@ public sealed class OnboardingStreamBanner : Control {
 
         for (var i = 0; i < MainSpecs.Length; i++) {
             var accent = ResourceColor(MainSpecs[i].ColorResource, primary);
-            streamColors[i] = accent;
             var brush = new SolidColorBrush(accent);
             streamPens[i] = new Pen(brush, 4.5, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
             branchPens[i] = new Pen(brush, 2.6, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round);
@@ -155,14 +153,13 @@ public sealed class OnboardingStreamBanner : Control {
         return _palette = new ThemePalette(
             TrackPen: new Pen(new SolidColorBrush(trackColor), 4.5, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round),
             BranchTrackPen: new Pen(new SolidColorBrush(trackColor), 2.6, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round),
-            FilamentPen: new Pen(new SolidColorBrush(filamentColor), 1.0, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round),
+            FilamentPen: new Pen(new SolidColorBrush(filamentColor), lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round),
             BranchFilamentPen: new Pen(new SolidColorBrush(filamentColor), 0.7, lineCap: PenLineCap.Round, lineJoin: PenLineJoin.Round),
             TickColor: muted,
             BadgeBrush: new SolidColorBrush(card),
             IconBrush: new SolidColorBrush(text),
-            HubRimPen: new Pen(new SolidColorBrush(hubRimColor), 1.0),
+            HubRimPen: new Pen(new SolidColorBrush(hubRimColor)),
             PrimaryColor: primary,
-            StreamColors: streamColors,
             StreamPens: streamPens,
             BranchPens: branchPens,
             BadgeRimPens: badgeRimPens,
@@ -170,13 +167,14 @@ public sealed class OnboardingStreamBanner : Control {
             GlowBrushes: glowBrushes);
     }
 
-    Color ResourceColor(string key, Color fallback) {
-        if (this.TryFindResource(key, ActualThemeVariant, out var value)) {
-            if (value is ISolidColorBrush brush) return brush.Color;
-            if (value is Color color) return color;
-        }
-        return fallback;
-    }
+    Color ResourceColor(string key, Color fallback) =>
+        this.TryFindResource(key, ActualThemeVariant, out var value)
+            ? value switch {
+                ISolidColorBrush brush => brush.Color,
+                Color color => color,
+                _ => fallback,
+            }
+            : fallback;
 
     public override void Render(DrawingContext context) {
         base.Render(context);
@@ -186,7 +184,7 @@ public sealed class OnboardingStreamBanner : Control {
 
         var p = ResolvePalette();
         var midY = h / 2.0;
-        var startX = BadgeRadius + 1.5;
+        const double startX = BadgeRadius + 1.5;
         var hubCenterX = w - HubSize / 2.0 - 1.0;
         var hubLeft = hubCenterX - HubSize / 2.0;
         var railStart = startX + BadgeRadius + 2.0;
@@ -227,7 +225,7 @@ public sealed class OnboardingStreamBanner : Control {
                 }
             }
 
-            if (spec.ForkFraction is { } forkF && spec.BranchVendor is { } branchVendor) {
+            if (spec is { ForkFraction: { } forkF, BranchVendor: { } branchVendor }) {
                 var forkX = railStart + span * forkF;
                 var branchEndX = railStart + span * (forkF + 0.22);
                 var branchY = spec.BranchUp ? Math.Max(12.0, y0 - 16.0) : Math.Min(h - 12.0, y0 + 16.0);
@@ -264,7 +262,7 @@ public sealed class OnboardingStreamBanner : Control {
 
         var hubRect = new Rect(hubCenterX - HubSize / 2.0, midY - HubSize / 2.0, HubSize, HubSize);
         var arrivalWindow = Math.Clamp((_elapsed - 2.65) / 1.10, 0.0, 1.0);
-        if (arrivalWindow > 0.0 && arrivalWindow < 1.0 && !ReducedMotion.IsOn && !_snapped) {
+        if (arrivalWindow is > 0.0 and < 1.0 && !ReducedMotion.IsOn && !_snapped) {
             var ringScale = 1.0 + 0.34 * EaseOutQuad(arrivalWindow);
             var ringAlpha = (byte)(Math.Clamp((1.0 - arrivalWindow) * 0.42, 0.0, 1.0) * 255);
             var ringColor = Color.FromArgb(ringAlpha, p.PrimaryColor.R, p.PrimaryColor.G, p.PrimaryColor.B);
@@ -424,7 +422,6 @@ public sealed class OnboardingStreamBanner : Control {
         SolidColorBrush IconBrush,
         Pen HubRimPen,
         Color PrimaryColor,
-        Color[] StreamColors,
         Pen[] StreamPens,
         Pen[] BranchPens,
         Pen[] BadgeRimPens,

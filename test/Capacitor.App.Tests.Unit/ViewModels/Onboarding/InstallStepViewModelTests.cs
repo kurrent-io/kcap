@@ -842,4 +842,65 @@ public class InstallStepViewModelTests {
         await Assert.That(choiceAfter).IsFalse();
         await Assert.That(cli.SetupLocalCallCount).IsEqualTo(0);
     }
+
+    /// Going Back during Repair-again preparation and returning before the cancelled lookup exits must still
+    /// prepare cleanly and show the search choice without overlapping preparations.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Reentering_before_cancelled_repair_again_preparation_exits_still_shows_the_choice() {
+        var firstLookupEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirstLookup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var activeLookups = 0;
+        var maxConcurrentLookups = 0;
+        var lookupCalls = 0;
+        var repairCalls = 0;
+        var cli = new FakeKcapCli();
+
+        var (choiceVisible, preparingAfter, calls) = await AvaloniaSession.DispatchAsync(async () => {
+            var install = new InstallStepViewModel(
+                Controller(cli, LocalSetupScript.NoSetup(Config), Probe()), () => "default", () => "default", () => true,
+                async ct => {
+                    var call = Interlocked.Increment(ref lookupCalls);
+                    var active = Interlocked.Increment(ref activeLookups);
+                    maxConcurrentLookups = Math.Max(maxConcurrentLookups, active);
+                    try {
+                        if (call == 1) {
+                            firstLookupEntered.TrySetResult();
+                            // Delay exiting even after cancellation so re-entry races the unwinding run.
+                            await releaseFirstLookup.Task;
+                            ct.ThrowIfCancellationRequested();
+                        }
+                        return Offered;
+                    } finally {
+                        Interlocked.Decrement(ref activeLookups);
+                    }
+                },
+                repairClients: _ => Task.FromResult<ClientRepairOutcome>(
+                    Interlocked.Increment(ref repairCalls) == 1
+                        ? new ClientRepairOutcome.Unrepairable("/usr/local/bin/kcap")
+                        : new ClientRepairOutcome.Clear()));
+
+            await install.OnEnterAsync(CancellationToken.None);
+            await Assert.That(install.ClientProblemVisible).IsTrue();
+
+            var repairAgain = install.RepairAgainCommand.Execute().ToTask();
+            await firstLookupEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var left = await install.CanLeaveAsync(WizardNavigation.Back, CancellationToken.None);
+            await Assert.That(left).IsTrue();
+
+            // Re-enter BEFORE the cancelled repair-again lookup has finished unwinding.
+            var reentry = install.OnEnterAsync(CancellationToken.None);
+            releaseFirstLookup.TrySetResult();
+            await repairAgain;
+            await reentry;
+
+            return (install.ChoiceVisible, install.Preparing, lookupCalls);
+        });
+
+        await Assert.That(choiceVisible).IsTrue();
+        await Assert.That(preparingAfter).IsFalse();
+        await Assert.That(calls).IsEqualTo(2);
+        await Assert.That(maxConcurrentLookups).IsEqualTo(1);
+    }
 }

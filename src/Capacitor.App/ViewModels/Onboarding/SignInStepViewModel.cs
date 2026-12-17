@@ -51,6 +51,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
     bool    _expireAfterRun;
 
     CancellationTokenSource? _signUpClock;
+    DateTimeOffset?          _webSignUpOpenedAt;
 
     public SignInStepViewModel(
             WizardAuthService    service,
@@ -332,7 +333,9 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
     void OpenSignUp() {
         try {
             _urlOpener.Open(_signUpUrl);
-            RememberWebSignUp(_time.GetUtcNow());
+            var openedAt = _time.GetUtcNow();
+            _webSignUpOpenedAt = openedAt;
+            RememberWebSignUp(openedAt);
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: could not open the browser for sign-in: {ex.Message}");
             SetStatus("Couldn't open your browser.", isError: true,
@@ -341,20 +344,26 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
     }
 
     // A relaunch while the workspace is being created in the browser opens on sign-in rather than on the edition choice.
-    void RememberWebSignUp(DateTimeOffset? openedAt) => _ = RememberWebSignUpAsync(openedAt);
+    void RememberWebSignUp(DateTimeOffset? openedAt, DateTimeOffset? expected = null) =>
+        _ = RememberWebSignUpAsync(openedAt, expected);
 
-    async Task RememberWebSignUpAsync(DateTimeOffset? openedAt) {
+    async Task RememberWebSignUpAsync(DateTimeOffset? openedAt, DateTimeOffset? expected = null) {
         try {
             if (openedAt is null && (await _appState.LoadAsync().ConfigureAwait(false)).WebSignUpOpenedAt is null) return;
 
-            await _appState.UpdateAsync(state => state with { WebSignUpOpenedAt = openedAt }).ConfigureAwait(false);
+            await _appState.UpdateAsync(state =>
+                expected is null || state.WebSignUpOpenedAt == expected
+                    ? state with { WebSignUpOpenedAt = openedAt }
+                    : state).ConfigureAwait(false);
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: could not record the browser sign-up: {ex.Message}");
         }
     }
 
     void ExpireSignUp() {
-        RememberWebSignUp(null);
+        var expected = _webSignUpOpenedAt;
+        _webSignUpOpenedAt = null;
+        if (expected is not null) RememberWebSignUp(null, expected);
         SignUpExpired?.Invoke();
     }
 
@@ -419,8 +428,10 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
         var leaving = direction == WizardNavigation.Back || Satisfied && QuarantineNotice is null;
         // A refused move leaves the user on the wait, so its clock keeps running.
         if (leaving) StopSignUpClock();
-        if (leaving && direction == WizardNavigation.Back)
+        if (leaving && direction == WizardNavigation.Back) {
+            _webSignUpOpenedAt = null;
             await RememberWebSignUpAsync(null).ConfigureAwait(true);
+        }
 
         return leaving;
     }
@@ -496,6 +507,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
                 _workspace = committed.CanonicalServer;
                 this.RaisePropertyChanged(nameof(ConnectionStatus));
                 Satisfied = true;
+                _webSignUpOpenedAt = null;
                 RememberWebSignUp(null);
                 SetStatus(CommittedStatus(committed), isError: false, _committedDetail);
 

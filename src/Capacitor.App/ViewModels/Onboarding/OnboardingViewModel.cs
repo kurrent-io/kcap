@@ -42,10 +42,8 @@ public sealed class OnboardingViewModel : ReactiveObject {
     int _index;
     readonly bool[] _visited;
     readonly ObservableCollection<StepProgressItem> _stepProgress = [];
-    bool _lastProgressVisible;
     int _lastPosition;
     int _lastTotal;
-    string _lastEyebrow = string.Empty;
 
     public IWizardStep Current {
         // ReSharper disable once RedundantAccessorBody — with `get;` the backing field is non-nullable and `ref field` below fails CS8601
@@ -65,11 +63,11 @@ public sealed class OnboardingViewModel : ReactiveObject {
     }
 
     /// Hidden on a branching entry page (like Edition) where the path and step count are not chosen yet.
-    public bool StepProgressVisible => _lastProgressVisible;
+    public bool StepProgressVisible { get; private set; }
 
     /// Counts the pages in the chosen path: one already shown keeps its place forward; returning to a branching
     /// entry step clears the abandoned branch.
-    public string Eyebrow => _lastEyebrow;
+    public string Eyebrow { get; private set; } = string.Empty;
 
     public IReadOnlyList<StepProgressItem> StepProgress => _stepProgress;
 
@@ -78,7 +76,7 @@ public sealed class OnboardingViewModel : ReactiveObject {
         var (position, total) = visible ? StepPosition() : (0, 0);
         var eyebrow = visible ? $"STEP {position} OF {total} · {Current.Eyebrow.ToUpper(CultureInfo.CurrentCulture)}" : string.Empty;
 
-        var shapeChanged = visible != _lastProgressVisible || position != _lastPosition || total != _lastTotal;
+        var shapeChanged = visible != StepProgressVisible || position != _lastPosition || total != _lastTotal;
         if (shapeChanged) {
             while (_stepProgress.Count > total) _stepProgress.RemoveAt(_stepProgress.Count - 1);
             for (var i = 0; i < total; i++) {
@@ -92,15 +90,15 @@ public sealed class OnboardingViewModel : ReactiveObject {
                 }
             }
 
-            var visibilityChanged = visible != _lastProgressVisible;
-            _lastProgressVisible = visible;
+            var visibilityChanged = visible != StepProgressVisible;
+            StepProgressVisible = visible;
             _lastPosition = position;
             _lastTotal = total;
             if (visibilityChanged) this.RaisePropertyChanged(nameof(StepProgressVisible));
         }
 
-        if (!string.Equals(eyebrow, _lastEyebrow, StringComparison.Ordinal)) {
-            _lastEyebrow = eyebrow;
+        if (!string.Equals(eyebrow, Eyebrow, StringComparison.Ordinal)) {
+            Eyebrow = eyebrow;
             this.RaisePropertyChanged(nameof(Eyebrow));
         }
     }
@@ -179,9 +177,10 @@ public sealed class OnboardingViewModel : ReactiveObject {
     internal Task PendingAdvanceForTesting { get; private set; } = Task.CompletedTask;
 
     public OnboardingViewModel(
-            IEnumerable<IWizardStep> steps, CancellationToken shutdownToken = default,
+            IEnumerable<IWizardStep> steps,
             WizardLifecycleSurface? surface = null, WizardStepId? startAt = null,
-            IObservable<bool>? canFinishLater = null, HarnessPreflight? preflight = null, IObservable<Unit>? restate = null) {
+            IObservable<bool>? canFinishLater = null, HarnessPreflight? preflight = null, IObservable<Unit>? restate = null,
+            CancellationToken shutdownToken = default) {
         _shutdownToken = shutdownToken;
         Surface = surface;
         Preflight = preflight;

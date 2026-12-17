@@ -329,23 +329,9 @@ internal static class WizardComposition {
         // The name persists to the same fresh identity the enabler gates on, falling back to ActiveProfile.
         var machineName = new MachineNameViewModel(options.Root, options.DefaultDaemonName, () => options.ResolveIdentity()?.Profile);
         var machine     = MachineLabel(Environment.MachineName, HostName());
-        // ONE detection feed for preflight and Harnesses: once preflight finds harnesses, Harnesses
-        // reuses that snapshot briefly instead of probing the login shell a second time. An empty result
-        // or a snapshot older than a minute probes fresh so tools installed mid-setup are found.
-        var rawDetect = options.DetectionFeed(options.Probe);
-        IReadOnlyDictionary<HarnessId, DetectedAgent>? cachedDetected = null;
-        DateTimeOffset cachedDetectedAt = default;
-        async Task<IReadOnlyDictionary<HarnessId, DetectedAgent>> DetectAsync(CancellationToken ct) {
-            if (cachedDetected is { } found && options.Time.GetUtcNow() - cachedDetectedAt < TimeSpan.FromSeconds(60))
-                return found;
-            var result = await rawDetect(ct).ConfigureAwait(false);
-            if (result.Values.Any(d => d.Detected)) {
-                cachedDetected = result;
-                cachedDetectedAt = options.Time.GetUtcNow();
-            }
-            return result;
-        }
-        Func<CancellationToken, Task<IReadOnlyDictionary<HarnessId, DetectedAgent>>> detect = DetectAsync;
+        // ONE detection feed for preflight and Harnesses, probed fresh on each step so tool availability
+        // and offer-ledger checks never act on a stale snapshot.
+        var detect = options.DetectionFeed(options.Probe);
         var offers = new HarnessOfferStore(options.Root, options.Time);
         var harnesses = new HarnessesStepViewModel(
             cli, detect,
@@ -457,8 +443,9 @@ internal static class WizardComposition {
         // Ahead of the shell: building it enters the first page, which reports its own events.
         options.Bridges.Telemetry.Funnel.Started();
         var wizard = shell = new OnboardingViewModel(
-            steps, options.ShutdownToken, options.Surface, startAt, canFinishLater,
-            preflight: new HarnessPreflight(detect), restate: durable.Select(_ => Unit.Default));
+            steps, options.Surface, startAt, canFinishLater,
+            preflight: new HarnessPreflight(detect), restate: durable.Select(_ => Unit.Default),
+            shutdownToken: options.ShutdownToken);
         signIn.SignUpExpired += () => {
             edition.ShowNotice(SignInStepViewModel.SignUpExpiredNotice);
             wizard.TryGoTo(WizardStepId.Edition);
@@ -468,13 +455,6 @@ internal static class WizardComposition {
             daemon.WhenAnyValue(x => x.Satisfied, x => x.Busy, x => x.Row, (satisfied, busy, row) => new WizardDaemonState(satisfied, busy, row)),
             () => (Connected() ? ServerEditions.For(options.ResolveIdentity()?.Server, LocalEndpoints.Read(root)) : TelemetryEdition.None,
                    harnesses.Rows.Count(r => r is { Record: true, Succeeded: true })));
-        // Start scanning local session history once the edition has settled and the user reaches Harnesses,
-        // so the History page opens ready instead of waiting on a cold disk scan.
-        var warmHistory = wizard.WhenAnyValue(x => x.Current, x => x.StepVisible,
-                (step, visible) => visible && step.Id == WizardStepId.Harnesses)
-            .DistinctUntilChanged()
-            .Where(atHarnesses => atHarnesses)
-            .Subscribe(_ => history.WarmDiscovery(options.ShutdownToken));
         wizard.CloseRequested += signIn.EndSignUpWait;
         // The controller outlives this graph: a later wizard over it must not drive this one's enabler.
         wizard.CloseRequested += () => {
@@ -484,7 +464,6 @@ internal static class WizardComposition {
             installStep.Detach();
             history.CancelDiscovery();
             done.Detach();
-            warmHistory.Dispose();
             funnel.Dispose();
             retarget.Dispose();
         };

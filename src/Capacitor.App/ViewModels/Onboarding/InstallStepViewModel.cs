@@ -64,6 +64,7 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
     readonly List<string>           _startFailures = [];
     CancellationTokenSource?        _retryGap;
     CancellationTokenSource?        _prepareCts;
+    Task?                           _prepareTask;
     CancellationToken               _lifetime;
     bool                            _installPressed;
     LocalSetupProgress?             _watched;
@@ -368,24 +369,39 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
 
     /// Brings the other kcap copies up to date, then asks about search, or starts straight away when the answer is
     /// already known.
-    async Task PrepareAsync(CancellationToken ct) {
+    Task PrepareAsync(CancellationToken ct) {
         _installPressed = false;
+        var prior = _prepareTask;
         CancelPrepare();
         var cts = _prepareCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var run = RunPrepareAsync(cts, ct, prior);
+        _prepareTask = run;
+        return run;
+    }
+
+    async Task RunPrepareAsync(CancellationTokenSource cts, CancellationToken lifetime, Task? prior) {
         var token = cts.Token;
-
-        if (!await RepairAsync(token)) return;
-        if (token.IsCancellationRequested) return;
-
-        Preparing = true;
         try {
+            if (prior is not null) {
+                try {
+                    await prior;
+                } catch {
+                    // Prior preparation's cancellation or failure is already handled by that run.
+                }
+            }
+            if (token.IsCancellationRequested || !ReferenceEquals(_prepareCts, cts)) return;
+
+            if (!await RepairAsync(token)) return;
+            if (token.IsCancellationRequested || !ReferenceEquals(_prepareCts, cts)) return;
+
+            Preparing = true;
             LocalEmbeddingSetting? recorded;
             try {
                 recorded = await Task.Run(_recorded, token);
             } catch (OperationCanceledException) when (token.IsCancellationRequested) {
                 return;
             }
-            if (token.IsCancellationRequested) return;
+            if (token.IsCancellationRequested || !ReferenceEquals(_prepareCts, cts)) return;
             Search.Prefill(recorded);
             // Only a known answer resumes unasked: the earlier run's choice may never have reached the record. A run
             // refused for an older kcap keeps the answer it was given.
@@ -393,7 +409,7 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
                 _installPressed = true;
                 SyncTitle();
                 Preparing = false;
-                await _controller.StartAsync(known, token, _controller.WindowsService);
+                await _controller.StartAsync(known, lifetime, _controller.WindowsService);
                 return;
             }
 
@@ -407,29 +423,29 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
                 Console.Error.WriteLine($"kcap app: looking up the built-in search model failed: {ex.Message}");
                 offered = null;
             }
-            if (token.IsCancellationRequested) return;
+            if (token.IsCancellationRequested || !ReferenceEquals(_prepareCts, cts)) return;
             Search.OfferBuiltin(offered);
             var offer = await service;
             // The fetch may have found the bundle missing while the model was looked up.
-            if (token.IsCancellationRequested || SettleUnpublished()) return;
+            if (token.IsCancellationRequested || !ReferenceEquals(_prepareCts, cts) || SettleUnpublished()) return;
             WindowsServiceOffered = offer != WindowsServiceOffer.Hidden;
             RunAsWindowsService   = offer == WindowsServiceOffer.On;
             ChoiceVisible = true;
         } finally {
-            Preparing = false;
             if (ReferenceEquals(_prepareCts, cts)) {
+                Preparing = false;
                 _prepareCts = null;
-                cts.Dispose();
             }
+            cts.Dispose();
         }
     }
 
     void CancelPrepare() {
         var existing = _prepareCts;
         _prepareCts = null;
-        if (existing is null) return;
-        existing.Cancel();
-        existing.Dispose();
+        Preparing = false;
+        Repairing = false;
+        existing?.Cancel();
     }
 
     /// Never throws: an offer that cannot be decided is not shown, and the install goes ahead as before.
@@ -454,8 +470,9 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             return false;
         } finally {
-            Repairing = false;
+            if (!ct.IsCancellationRequested) Repairing = false;
         }
+        if (ct.IsCancellationRequested) return false;
         if (repair is ClientRepairOutcome.Failed failed)
             Console.Error.WriteLine($"kcap app: could not update the older copy at {failed.Path}: {SecretRedactor.RedactLine(failed.Reason)}");
         if (!repair.Ready) ClientProblem = ProblemText(repair, LocalClientFloor.CurrentOs);
