@@ -651,6 +651,49 @@ public class CursorImportSourceTests {
         await Assert.That((long)endNode["duration_ms"]!).IsEqualTo(3_600_000L); // 1h
     }
 
+    /// <summary>Grok Build's desktop app creates the transcript only when the first turn ends, so the start it recorded is earlier.</summary>
+    [Test]
+    public async Task import_session_starts_at_the_start_discovery_found() {
+        using var fx    = new ProjectsDirFixture();
+        var       jsonl = fx.AddSession("Users-me-proj", "11111111-1111-1111-1111-111111111111", "{}\n");
+
+        var recorded = new DateTimeOffset(2026, 3, 14, 9, 0, 0, TimeSpan.Zero);
+        var modified = new DateTime(2026, 3, 14, 10, 0, 0, DateTimeKind.Utc);
+        File.SetCreationTimeUtc(jsonl, new DateTime(2026, 3, 14, 9, 30, 0, DateTimeKind.Utc));
+        File.SetLastWriteTimeUtc(jsonl, modified);
+
+        var src = new CursorImportSource(Config.Root, fx.ProjectsDir, fx.WorkspaceStorageDir, router: new GitProviderRouter(), time: TimeProvider.System);
+
+        var posted = new List<(string Path, string Body)>();
+
+        using var handler = new StubHandler(
+            postCapture: (req, body) => {
+                posted.Add((req.RequestUri!.AbsolutePath, body));
+
+                return new HttpResponseMessage(HttpStatusCode.OK);
+            }
+        );
+        using var client = new HttpClient(handler);
+
+        var classification = new ImportCommand.SessionClassification {
+            SessionId  = "11111111111111111111111111111111",
+            FilePath   = "",
+            EncodedCwd = "",
+            Meta       = new SessionMetadata { FirstTimestamp = recorded },
+            Status     = ImportCommand.ClassificationStatus.New,
+            Vendor     = HarnessId.Cursor,
+            SourceMeta = new Dictionary<string, object?> { ["TranscriptPath"] = jsonl },
+        };
+
+        await src.ImportSessionAsync(classification, new ImportContext(client, "http://localhost", ForcePrivate: false), CancellationToken.None);
+
+        var startNode = JsonNode.Parse(posted.First(p => p.Path == "/hooks/session-start/cursor").Body)!;
+        var endNode   = JsonNode.Parse(posted.First(p => p.Path == "/hooks/session-end/cursor").Body)!;
+
+        await Assert.That(DateTimeOffset.Parse(startNode["started_at"]!.GetValue<string>(), CultureInfo.InvariantCulture)).IsEqualTo(recorded);
+        await Assert.That((long)endNode["duration_ms"]!).IsEqualTo(3_600_000L);
+    }
+
     [Test]
     public async Task import_session_returns_failed_when_session_start_post_fails() {
         // Reviewer P2a: lifecycle POST failure must hard-fail the import so

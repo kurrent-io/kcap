@@ -551,7 +551,8 @@ internal sealed class CursorImportSource : IImportSource {
             ? wfObj as string
             : null;
 
-        var (createdUtc, modifiedUtc) = TryGetTranscriptTimes(transcriptPath);
+        var (fileCreatedUtc, modifiedUtc) = TryGetTranscriptTimes(transcriptPath);
+        var createdUtc = classification.Meta.FirstTimestamp ?? fileCreatedUtc;
 
         // detect the repo from the workspace folder so the synthetic
         // sessionStart carries a `repository` node → server emits RepositoryDetected
