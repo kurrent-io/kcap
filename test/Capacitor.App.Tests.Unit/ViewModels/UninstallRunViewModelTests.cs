@@ -107,6 +107,7 @@ public class UninstallRunViewModelTests {
     public async Task Cli_failure_never_touches_the_bundle() {
         var (vm, cli, _, calls) = Build();
         cli.UninstallBehavior = onLine => {
+            onLine(new StreamedLine(ProcessStreamKind.Stdout, "This will remove kcap from your machine:"));
             onLine(new StreamedLine(ProcessStreamKind.Stderr, "could not stop the daemon"));
             return Task.FromResult(Exit(1));
         };
@@ -116,7 +117,8 @@ public class UninstallRunViewModelTests {
         await Assert.That(vm.State).IsEqualTo(UninstallRunState.Failed);
         await Assert.That(calls).IsEmpty();
         await Assert.That(vm.Description).Contains("The app is still installed");
-        await Assert.That(vm.Lines).DoesNotContain("could not stop the daemon");
+        await Assert.That(vm.Lines).Contains("could not stop the daemon");
+        await Assert.That(vm.Lines).DoesNotContain("This will remove kcap from your machine:");
         await Assert.That(await vm.RetryCommand.CanExecute.FirstAsync()).IsTrue();
         await Assert.That(await vm.CloseCommand.CanExecute.FirstAsync()).IsTrue();
     }
@@ -130,6 +132,17 @@ public class UninstallRunViewModelTests {
         await vm.RunAsync();
 
         await Assert.That(vm.Description).Contains("Reinstall kcap");
+        await Assert.That(vm.Lines).Contains("kcap’s command-line tool is missing.");
+    }
+
+    [Test]
+    public async Task A_silent_cli_failure_says_the_uninstall_reported_nothing() {
+        var (vm, cli, _, _) = Build();
+        cli.UninstallBehavior = _ => Task.FromResult(Exit(1));
+
+        await vm.RunAsync();
+
+        await Assert.That(vm.Lines).Contains("The uninstall stopped without reporting what failed.");
     }
 
     [Test]
