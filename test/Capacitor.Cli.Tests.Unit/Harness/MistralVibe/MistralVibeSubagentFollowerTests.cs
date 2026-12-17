@@ -151,6 +151,24 @@ public sealed class MistralVibeSubagentFollowerTests : IDisposable {
         await Assert.That(LinesSent().Count(l => l.Contains("done"))).IsEqualTo(1);
     }
 
+    /// <summary>Another recorder writing the copy keeps the last entries out of it, so they are not stored yet.</summary>
+    [Test]
+    public async Task A_subagent_whose_copy_was_held_by_another_writer_is_finished_later() {
+        Parented(Spawn("explore"));
+        Child("running", Message("c1", "looking"));
+        var follower = Follower();
+        await RunAsync(follower, seconds: 5);
+
+        Child("idle", Message("c1", "looking"), Message("c2", "last words"));
+        await using (new FileStream(_spawned.Single().TranscriptPath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
+            await RunAsync(follower, seconds: 60);
+        await Assert.That(LinesSent().Any(l => l.Contains("last words"))).IsFalse();
+
+        await RunAsync(follower, seconds: 60);
+
+        await Assert.That(LinesSent().Any(l => l.Contains("last words"))).IsTrue();
+    }
+
     [Test]
     public async Task A_subagent_that_takes_up_work_again_is_followed_again_without_a_second_start() {
         Parented(Spawn("explore"));
