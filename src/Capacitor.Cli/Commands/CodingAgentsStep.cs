@@ -394,9 +394,9 @@ internal static class CodingAgentsStep {
     static string AlreadyInstalledLine(string what) => $"  [dim]· {what} already installed — no change needed[/]";
 
     /// <summary>Names only what the skip flags leave to install, so the line never promises a skipped part.</summary>
-    internal static string KiroCliMissingLine(bool skipMcp, bool skipSkills, bool crewStored) =>
-        crewStored
-            ? "kiro-cli is not on PATH, so only Kiro Crew's sessions are stored. If you install kiro-cli later, run: kcap plugin install --kiro"
+    internal static string KiroCliMissingLine(bool skipMcp, bool skipSkills, bool hasCrew) =>
+        hasCrew
+            ? "kiro-cli is not on PATH, so Kiro CLI sessions are not stored. If you install it later, run: kcap plugin install --kiro."
             : "kiro-cli is not on PATH, so kcap cannot make its agent your default: Kiro CLI sessions are not stored."
       + (skipMcp, skipSkills) switch {
             (false, false) => " MCP servers and skills are still installed.",
@@ -457,7 +457,7 @@ internal static class CodingAgentsStep {
 
         // An agent already cloned needs no kiro-cli to refresh.
         if (!detected.KiroCli && !File.Exists(paths.KiroHooksPath)) {
-            writeLine($"  [dim]· {Markup.Escape(KiroCliMissingLine(options.SkipKiroMcp, options.SkipKiroSkills, crewStored: installers.InstallKiroCrewHook is not null))}[/]");
+            writeLine($"  [dim]· {Markup.Escape(KiroCliMissingLine(options.SkipKiroMcp, options.SkipKiroSkills, hasCrew: installers.InstallKiroCrewHook is not null))}[/]");
 
             return false;
         }

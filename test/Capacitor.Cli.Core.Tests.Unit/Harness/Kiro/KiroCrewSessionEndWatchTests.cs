@@ -110,12 +110,25 @@ public class KiroCrewSessionEndWatchTests {
         await Assert.That(watch.IsFinished()).IsFalse();
     }
 
+    /// <summary>Crew stamps the close, then stops the turn still running, whose last lines come after it.</summary>
+    [Test]
+    public async Task A_chat_closed_while_its_turn_ran_is_finished() {
+        Map($"sess_{Sid}");
+        Log();
+        ChatFile(LastLine.AddSeconds(-5));
+        var watch = Watch(Sid);
+
+        watch.IsFinished();
+        watch.IsFinished();
+        await Assert.That(watch.IsFinished()).IsTrue();
+    }
+
     /// <summary>A chat also reached from Slack goes on after its tab is closed.</summary>
     [Test]
     public async Task A_closed_chat_still_being_written_is_not_finished() {
         Map($"sess_{Sid}");
         Log();
-        ChatFile(LastLine.AddSeconds(-5));
+        ChatFile(LastLine.AddMinutes(-5));
         var watch = Watch(Sid);
 
         for (var i = 0; i < 5; i++) await Assert.That(watch.IsFinished()).IsFalse();

@@ -36,6 +36,9 @@ public sealed class KiroCrewSessionEndWatch(KiroCrewPaths crew, string sessionsD
     /// checks running.</summary>
     const int ClosedChatChecks = 3;
 
+    /// <summary>Crew stamps a close, then stops the turn still running, so its last lines come after the stamp.</summary>
+    static readonly TimeSpan TurnStopsWithin = TimeSpan.FromSeconds(30);
+
     readonly Guid? _session = KiroSessionId.Parse(sessionId);
 
     string? _subagentDir;
@@ -91,7 +94,7 @@ public sealed class KiroCrewSessionEndWatch(KiroCrewPaths crew, string sessionsD
         return null;
     }
 
-    /// <summary>Whether the user closed the chat and nothing was written to its session since: a chat also
+    /// <summary>Whether the user closed the chat and its session went quiet with it: a chat also
     /// reached from Slack goes on after its tab is closed.</summary>
     bool ChatClosed(string chatKey, Guid session) {
         if (KiroCrewRecords.ReadFirstLine(crew.ChatTranscript(chatKey)) is not { } chat
@@ -102,7 +105,7 @@ public sealed class KiroCrewSessionEndWatch(KiroCrewPaths crew, string sessionsD
             ? KiroKasSessions.MessagesPath(kas)
             : Path.Combine(sessionsDir, $"{session:D}.jsonl");
 
-        return File.Exists(log) && File.GetLastWriteTimeUtc(log) <= closedAt.UtcDateTime;
+        return File.Exists(log) && File.GetLastWriteTimeUtc(log) <= (closedAt + TurnStopsWithin).UtcDateTime;
     }
 
     bool ChatMovedOn(Guid session) {

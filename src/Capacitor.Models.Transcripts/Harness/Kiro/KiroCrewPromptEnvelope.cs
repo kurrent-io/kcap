@@ -5,10 +5,12 @@ namespace Capacitor.Models.Transcripts.Harness.Kiro;
 public static class KiroCrewPromptEnvelope {
     const string RequestMarker = "[CURRENT USER REQUEST -- respond to this]\n";
 
+    const string SystemPromptOpener = "[AGENT SYSTEM PROMPT]";
+
     /// The blocks a prompt can open with. Which one depends on Kiro's backend, the turn, and whether the chat was
     /// resumed, compacted or asked to answer again.
     static readonly string[] EnvelopeOpeners = [
-        "[AGENT SYSTEM PROMPT]", "[RUNTIME]", "[SESSION CONTEXT", HookOpener, "[SESSION RESUMED", "[REINJECTED AFTER COMPACTION", "[System: ",
+        SystemPromptOpener, "[RUNTIME]", "[SESSION CONTEXT", HookOpener, "[SESSION RESUMED", "[REINJECTED AFTER COMPACTION", "[System: ",
     ];
 
     /// On KAS, what session-start hooks printed goes ahead of the envelope.
@@ -23,21 +25,21 @@ public static class KiroCrewPromptEnvelope {
     const string CrewRuntimeLine = "[RUNTIME] KiroCrew ";
 
     /// Whether a title is only an envelope's opening line, which Kiro takes for a Crew session's title.
-    public static bool IsEnvelopeTitle(string title) {
-        var trimmed = title.TrimStart();
-        foreach (var opener in EnvelopeOpeners) if (trimmed.StartsWith(opener, StringComparison.Ordinal)) return true;
-
-        return false;
-    }
+    public static bool IsEnvelopeTitle(string title) => Opens(title.AsSpan().TrimStart());
 
     /// Where Kiro cuts a prompt it records. A longer envelope loses its request.
     public const int RecordedLimit = 32_767;
 
     /// The prompt is an envelope Kiro cut off before the request: the person asked something that was not recorded.
-    public static bool IsCutOff(string prompt) =>
-        prompt.Length >= RecordedLimit
-     && (prompt.StartsWith("[AGENT SYSTEM PROMPT]", StringComparison.Ordinal) || prompt.StartsWith(CrewRuntimeLine, StringComparison.Ordinal))
-     && !prompt.Contains(RequestMarker, StringComparison.Ordinal);
+    public static bool IsCutOff(string prompt) {
+        if (prompt.Length < RecordedLimit || EnvelopeStart(prompt) is not { } start) return false;
+
+        var envelope = prompt.AsSpan(start);
+
+        return Opens(envelope)
+            && !envelope.Contains(RequestMarker, StringComparison.Ordinal)
+            && (envelope.StartsWith(SystemPromptOpener, StringComparison.Ordinal) || HasRuntimeLine(envelope));
+    }
 
     /// The request inside an envelope, or the prompt unchanged when it is not one. The first marker is
     /// Crew's, so a marker the user typed stays part of their message.
@@ -48,33 +50,36 @@ public static class KiroCrewPromptEnvelope {
 
     /// Where the request inside an envelope starts; it runs to the end. Null when the prompt is not one.
     public static int? RequestStart(ReadOnlySpan<char> prompt) {
-        // Hook output is arbitrary text, so a marker quoted in it must not be taken for Crew's.
-        if (prompt.StartsWith(HookOpener, StringComparison.Ordinal)) {
-            var close = prompt.IndexOf(HookCloser, StringComparison.Ordinal);
-            if (close < 0) return null;
+        if (EnvelopeStart(prompt) is not { } envelopeStart || !Opens(prompt[envelopeStart..])) return null;
 
-            var rest = prompt[(close + HookCloser.Length)..];
-            var skip = prompt.Length - rest.TrimStart('\n').Length;
-
-            return RequestStart(prompt[skip..]) is { } inner ? skip + inner : null;
-        }
-
-        var opens = false;
-        foreach (var opener in EnvelopeOpeners) opens |= prompt.StartsWith(opener, StringComparison.Ordinal);
-        if (!opens) return null;
-
-        var at = prompt.IndexOf(RequestMarker, StringComparison.Ordinal);
-        if (at < 0) return null;
-
-        var envelope = prompt[..at];
-        if (!envelope.StartsWith(CrewRuntimeLine, StringComparison.Ordinal)
-         && !envelope.Contains("\n" + CrewRuntimeLine, StringComparison.Ordinal)) return null;
+        var at = prompt[envelopeStart..].IndexOf(RequestMarker, StringComparison.Ordinal);
+        if (at < 0 || !HasRuntimeLine(prompt.Slice(envelopeStart, at))) return null;
 
         // Kept exactly as sent: a request can open with indented code.
-        var start = at + RequestMarker.Length;
+        var start = envelopeStart + at + RequestMarker.Length;
         if (prompt[start..].StartsWith(AwsNote, StringComparison.Ordinal)
          && prompt[start..].IndexOf("\n\n", StringComparison.Ordinal) is >= 0 and var noteEnd) start += noteEnd + 2;
 
         return prompt[start..].IsWhiteSpace() ? null : start;
     }
+
+    /// Past any hook output, which is arbitrary text: a marker quoted in it must not be taken for Crew's. Null
+    /// when that output never ends.
+    static int? EnvelopeStart(ReadOnlySpan<char> prompt) {
+        if (!prompt.StartsWith(HookOpener, StringComparison.Ordinal)) return 0;
+
+        var close = prompt.IndexOf(HookCloser, StringComparison.Ordinal);
+
+        return close < 0 ? null : prompt.Length - prompt[(close + HookCloser.Length)..].TrimStart('\n').Length;
+    }
+
+    static bool Opens(ReadOnlySpan<char> text) {
+        foreach (var opener in EnvelopeOpeners) if (text.StartsWith(opener, StringComparison.Ordinal)) return true;
+
+        return false;
+    }
+
+    static bool HasRuntimeLine(ReadOnlySpan<char> envelope) =>
+        envelope.StartsWith(CrewRuntimeLine, StringComparison.Ordinal)
+     || envelope.Contains("\n" + CrewRuntimeLine, StringComparison.Ordinal);
 }
