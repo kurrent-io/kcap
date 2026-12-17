@@ -30,11 +30,16 @@ internal sealed class TranscriptRedactionStage {
     readonly TaskCompletionSource            _stopHolding   = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly TaskCompletionSource            _forwarderGone = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly Lock                            _journalGate   = new();
+    readonly Queue<(long After, AcpEventEnvelope Envelope)> _local = new();
     readonly bool                            _lossless;
     int                                      _notedUpstream;
     int                                      _unrecorded;
+    long                                     _read;
+    long                                     _handled;
     bool                                     _abandoned;
+    bool                                     _closed;
     bool                                     _warnedDrop;
+    volatile bool                            _unforwarded;
 
     /// <param name="lossless">The runtime blocks rather than drops when its channel is full, so this stage
     /// does the same toward the forwarder; otherwise the oldest undelivered envelope gives way.</param>
@@ -74,6 +79,22 @@ internal sealed class TranscriptRedactionStage {
     /// runtime has completed its channel, before the forwarder's final drain, so a hold does not outlast it.</summary>
     public void StopHolding() => _stopHolding.TrySetResult();
 
+    /// <summary>Nothing will ever read <see cref="Envelopes"/>: the stage goes on redacting and recording, and hands
+    /// nothing on, so a lossless stage does not stop recording once its output is full.</summary>
+    public void NoForwarder() {
+        _unforwarded = true;
+        _forwarderGone.TrySetResult();
+    }
+
+    /// <summary>Records an envelope the runtime never sees, already safe to keep as it is, behind every envelope the
+    /// runtime wrote before the call. It is not forwarded.</summary>
+    public void RecordLocal(AcpEventEnvelope envelope) {
+        lock (_journalGate) {
+            _local.Enqueue((_read + _source.Count, envelope));
+            RecordLocalUpTo(_closed ? long.MaxValue : _handled);
+        }
+    }
+
     /// <summary>
     /// Stops holding, stops waiting for the forwarder, and waits up to <paramref name="grace"/> for the stage to hand
     /// on what the runtime's channel still holds. Call it after the forwarder has stopped and before the journal is
@@ -90,8 +111,10 @@ internal sealed class TranscriptRedactionStage {
         // ephemerals it holds, so the note can overstate the gap but never hide one.
         lock (_journalGate) {
             _abandoned = true;
+            _closed    = true;
             NoteDroppedUpstream();
             _journal?.NoteUnrecorded(_unrecorded + _source.Count);
+            RecordLocalUpTo(long.MaxValue);
         }
 
         _logger.LogWarning("Transcript redaction did not finish within {Grace}; what it still held is a gap in the journal", grace);
@@ -104,27 +127,41 @@ internal sealed class TranscriptRedactionStage {
 
             while (await _source.WaitToReadAsync().ConfigureAwait(false)) {
                 available.Clear();
+                long first;
 
-                // Under the gate, so an abandonment counts each envelope either in the source or in the batch.
+                // Under the gate, so an abandonment counts each envelope either in the source or in the batch, and a
+                // local envelope's place counts each one either as read or as still in the source.
                 lock (_journalGate) {
                     if (_abandoned) return;
                     while (_source.TryRead(out var raw)) available.Add(raw);
+                    first  = _read;
+                    _read += available.Count;
                     NoteDroppedUpstream();
                     _unrecorded = available.Count(e => !e.Ephemeral);
                 }
 
                 // The forwarder would drop these unsent and the journal keeps no ephemeral, so none is worth redacting.
-                foreach (var raw in AcpTranscriptForwarder.DropSupersededEphemerals(available)) {
-                    if (raw.Ephemeral && AcpTranscriptForwarder.EstimateBytes(raw) > AcpTranscriptForwarder.DefaultMaxBatchBytes) continue;
-                    if (await RedactAsync(raw).ConfigureAwait(false) is not { } redacted) continue;
+                var superseded = AcpTranscriptForwarder.SupersededEphemerals(available);
+
+                for (var i = 0; i < available.Count; i++) {
+                    var raw      = available[i];
+                    var redacted = superseded[i] || (raw.Ephemeral && AcpTranscriptForwarder.EstimateBytes(raw) > AcpTranscriptForwarder.DefaultMaxBatchBytes)
+                        ? null
+                        : await RedactAsync(raw).ConfigureAwait(false);
 
                     lock (_journalGate) {
                         if (_abandoned) return;
-                        _journal?.Record(redacted);
-                        if (!redacted.Ephemeral) _unrecorded--;
+
+                        if (redacted is { } recorded) {
+                            _journal?.Record(recorded);
+                            if (!recorded.Ephemeral) _unrecorded--;
+                        }
+
+                        _handled = first + i + 1;
+                        RecordLocalUpTo(_handled);
                     }
 
-                    await DeliverAsync(redacted).ConfigureAwait(false);
+                    if (redacted is { } envelope) await DeliverAsync(envelope).ConfigureAwait(false);
                 }
             }
 
@@ -134,6 +171,11 @@ internal sealed class TranscriptRedactionStage {
         } catch (Exception ex) {
             _logger.LogWarning(ex, "Transcript redaction stopped; envelopes after this point are neither recorded nor forwarded");
         } finally {
+            lock (_journalGate) {
+                _closed = true;
+                RecordLocalUpTo(long.MaxValue);
+            }
+
             _output.Writer.TryComplete();
         }
     }
@@ -172,6 +214,8 @@ internal sealed class TranscriptRedactionStage {
     }
 
     async ValueTask DeliverAsync(AcpEventEnvelope envelope) {
+        if (_unforwarded) return;
+
         if (!_lossless || envelope.Ephemeral) {
             _output.Writer.TryWrite(envelope);
             return;
@@ -181,6 +225,14 @@ internal sealed class TranscriptRedactionStage {
         while (!_output.Writer.TryWrite(envelope)) {
             var room = _output.Writer.WaitToWriteAsync().AsTask();
             if (await Task.WhenAny(room, _forwarderGone.Task).ConfigureAwait(false) != room || !await room.ConfigureAwait(false)) return;
+        }
+    }
+
+    // Under the gate.
+    void RecordLocalUpTo(long handled) {
+        while (_local.TryPeek(out var next) && next.After <= handled) {
+            _local.Dequeue();
+            _journal?.Record(next.Envelope);
         }
     }
 

@@ -35,6 +35,8 @@ public class TranscriptRedactionStageTests {
         return JournalFiles.ReadLines(journal.Path).Skip(1).Select(l => { EnvelopeJournalFormat.TryRead(l, out var e); return e.Text; }).ToList();
     }
 
+    static AcpEventEnvelope Quit() => new(Kind: AcpEventKind.UserMessage, Text: "/quit");
+
     static TranscriptJournal OpenJournal(TempDir tmp) {
         var journal = TranscriptJournal.ForAgent(tmp.Path, "agent-1", NullLogger.Instance, TimeProvider.System);
         journal.Open("/w", null);
@@ -200,5 +202,67 @@ public class TranscriptRedactionStageTests {
 
         source.Writer.Complete();
         await Assert.That(await stage.DrainAsync(BoundedWait.Deadline)).IsTrue();
+    }
+
+    /// <summary>Lossless with room for one: a stage waiting for a reader would stop at <c>b</c> and record nothing
+    /// after it.</summary>
+    [Test]
+    public async Task A_stage_with_no_forwarder_records_everything_and_hands_nothing_on() {
+        using var tmp = new TempDir();
+        var journal = OpenJournal(tmp);
+        var source  = Channel.CreateUnbounded<AcpEventEnvelope>();
+        var stage   = new TranscriptRedactionStage(source.Reader, lossless: true, journal, NullLogger.Instance, TimeProvider.System, capacity: 1);
+
+        stage.NoForwarder();
+        foreach (var text in new[] { "a", "b", "c" }) source.Writer.TryWrite(Text(text));
+        source.Writer.Complete();
+
+        await stage.Completion.WithinDeadlineAsync("the stage to finish");
+        await Assert.That(stage.Envelopes.TryPeek(out _)).IsFalse();
+        await Assert.That(await Journaled(journal)).IsEquivalentTo(new string?[] { "a", "b", "c" }, CollectionOrdering.Matching);
+    }
+
+    /// <summary>The quit comes while <c>held</c> is held and before the runtime writes <c>after</c>, so it is recorded
+    /// between the two.</summary>
+    [Test]
+    public async Task A_local_envelope_is_recorded_behind_what_the_runtime_wrote_before_it() {
+        using var tmp = new TempDir();
+        var journal  = OpenJournal(tmp);
+        var source   = Channel.CreateUnbounded<AcpEventEnvelope>();
+        var firstTry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var attempts = 0;
+        var stage = new TranscriptRedactionStage(source.Reader, lossless: false, journal, NullLogger.Instance, new FakeTimeProvider(),
+            redact: (e, _) => {
+                if (e.Text != "held" || Interlocked.Increment(ref attempts) > 1) return e;
+                firstTry.TrySetResult();
+                return null;
+            });
+
+        source.Writer.TryWrite(Text("held"));
+        await firstTry.Task.WithinDeadlineAsync("the first redaction attempt");
+        stage.RecordLocal(Quit());
+        source.Writer.TryWrite(Text("after"));
+        source.Writer.Complete();
+        stage.StopHolding();
+
+        await stage.Completion.WithinDeadlineAsync("the stage to finish");
+        await Assert.That(await Journaled(journal)).IsEquivalentTo(new string?[] { "held", "/quit", "after" }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_local_envelope_with_nothing_ahead_of_it_is_recorded_while_the_runtime_runs_on() {
+        using var tmp = new TempDir();
+        var journal = OpenJournal(tmp);
+        var source  = Channel.CreateUnbounded<AcpEventEnvelope>();
+        var stage   = new TranscriptRedactionStage(source.Reader, lossless: false, journal, NullLogger.Instance, TimeProvider.System);
+
+        source.Writer.TryWrite(Text("a"));
+        await BoundedWait.UntilAsync(() => stage.Envelopes.Count == 1, "a to be handed on");
+        stage.RecordLocal(Quit());
+
+        await BoundedWait.UntilAsync(() => JournalFiles.ReadText(journal.Path).Contains("/quit", StringComparison.Ordinal), "the quit to reach the journal");
+        source.Writer.Complete();
+        await stage.Completion.WithinDeadlineAsync("the stage to finish");
+        await Assert.That(await Journaled(journal)).IsEquivalentTo(new string?[] { "a", "/quit" }, CollectionOrdering.Matching);
     }
 }

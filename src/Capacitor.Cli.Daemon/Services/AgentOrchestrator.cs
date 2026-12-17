@@ -5425,10 +5425,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // A quit command typed into chat: a runtime with no TUI has nothing that interprets it, so
         // forwarding would hand the text to the model as an ordinary prompt — at best role-played
         // ("Quitting"), never a stop. PTY runtimes keep receiving the text verbatim: their TUI owns
-        // the command's meaning. The runtime is what journals a delivered prompt, so the one text it
-        // never sees is recorded here: the chat renders the journal alone.
+        // the command's meaning. The runtime's channel is what reaches the journal, so the one text it
+        // never sees is recorded here, behind what the runtime already wrote: the chat renders the journal alone.
         if (!agent.Runtime.EmitsTerminalOutput && IsQuitCommand(text)) {
-            agent.Journal?.Record(AcpEventTranslator.BuildUserMessage(seq: 0, _time.GetUtcNow().ToString("O"), text) with { DispatchId = dispatchId });
+            agent.TranscriptStage?.RecordLocal(AcpEventTranslator.BuildUserMessage(seq: 0, _time.GetUtcNow().ToString("O"), text) with { DispatchId = dispatchId });
 
             return InputDeliveryOutcome.QuitRequested;
         }
@@ -6262,8 +6262,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
     }
 
+    /// <summary>For an agent whose transcript no forwarder will ever read: it is recorded locally and nothing more.</summary>
     static void SettleUnboundTranscript(AgentInstance agent, IAcpTranscriptSource transcript) {
         agent.TranscriptBound = false;
+        agent.TranscriptStage?.NoForwarder();
         transcript.ServerBindSettled(bound: false);
     }
 
