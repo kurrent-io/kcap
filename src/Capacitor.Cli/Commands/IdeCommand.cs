@@ -97,7 +97,7 @@ public sealed class IdeCommand(
             new RepoPathStore(config, time).GetSortedPathsAsync, GitRepository.ResolveMainRepoRoot, repoIdentity, machineId,
             profiles.Resolution.ServerUrl, ops.ProbeResumeAsync, ServerSessionsService.HttpSession(http, profiles), new NextWorkApi(http, profiles), time,
             ops.ProbeHandoffAsync, probes,
-            id => accounts.TryLoad()?.Accounts?.FirstOrDefault(account => account.Id == id) is { } account ? new(account.Directory, account.Id, account.Label) : null);
+            (vendor, id) => AccountResolution.Resolve(accounts.TryLoad(), vendor, id, defaultDirectory: ""));
         var control = new AgentControlHost(host, ops, lane, remoteAgents, daemon.Status,
             (agentId, key, ct) => LocalTerminalKeys.PressAsync(daemons.SocketPath(daemon.DaemonName), agentId, key, time, ct),
             heldApi, messages.Decided, probes);

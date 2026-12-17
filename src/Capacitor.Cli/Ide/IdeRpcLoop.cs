@@ -4,7 +4,7 @@ namespace Capacitor.Cli.Ide;
 
 /// <summary>
 /// Newline-delimited JSON-RPC 2.0 over a reader and a writer. Requests are answered one at a time in arrival
-/// order; notifications from the peer are ignored. Every write goes through one gate, so a notification sent
+/// order, except those <see cref="HandleAside"/> registers; notifications from the peer are ignored. Every write goes through one gate, so a notification sent
 /// from any thread never lands inside a response line.
 /// </summary>
 internal sealed class IdeRpcLoop(TextReader reader, TextWriter writer) : IDisposable {
@@ -12,6 +12,7 @@ internal sealed class IdeRpcLoop(TextReader reader, TextWriter writer) : IDispos
     const int MaxAnswers = 3;
 
     readonly Dictionary<string, Func<JsonObject?, CancellationToken, Task<IdeReply>>> _handlers = new(StringComparer.Ordinal);
+    readonly HashSet<string> _aside = new(StringComparer.Ordinal);
     readonly SemaphoreSlim _writeGate = new(1, 1);
     volatile bool _closed;
 
@@ -32,6 +33,13 @@ internal sealed class IdeRpcLoop(TextReader reader, TextWriter writer) : IDispos
     /// <summary>Register before <see cref="RunAsync"/>; the table is not guarded against concurrent change.</summary>
     public void Handle(string method, Func<JsonObject?, CancellationToken, Task<JsonNode?>> handler) =>
         HandleThen(method, async (parameters, ct) => new IdeReply(await handler(parameters, ct)));
+
+    /// <summary>For a slow read: the requests after it are answered while it runs, so its answer can come after theirs.</summary>
+    /// <inheritdoc cref="Handle"/>
+    public void HandleAside(string method, Func<JsonObject?, CancellationToken, Task<JsonNode?>> handler) {
+        Handle(method, handler);
+        _aside.Add(method);
+    }
 
     /// <inheritdoc cref="Handle"/>
     public void HandleThen(string method, Func<JsonObject?, CancellationToken, Task<IdeReply>> handler) {
@@ -61,19 +69,24 @@ internal sealed class IdeRpcLoop(TextReader reader, TextWriter writer) : IDispos
                 continue;
             }
 
-            for (var attempt = 1; ; attempt++) {
-                var (answer, then, current) = await AnswerAsync(id, method, message["params"], ct);
-                if (await WriteAsync(answer, current)) {
-                    if (then is not null && !_closed) await FollowUpAsync(method, then);
-                    break;
-                }
+            if (_aside.Contains(method)) _ = Task.Run(() => RespondAsync(id, method, message["params"], ct), ct);
+            else await RespondAsync(id, method, message["params"], ct);
+        }
+    }
 
-                if (attempt < MaxAnswers) continue;
-
-                await LogAsync($"kcap ide: every answer to {method} went out of date before it was written");
-                await WriteAsync(Error(id, IdeErrorCodes.InternalError, "internal_error", null));
-                break;
+    async Task RespondAsync(JsonNode id, string method, JsonNode? parameters, CancellationToken ct) {
+        for (var attempt = 1; ; attempt++) {
+            var (answer, then, current) = await AnswerAsync(id, method, parameters, ct);
+            if (await WriteAsync(answer, current)) {
+                if (then is not null && !_closed) await FollowUpAsync(method, then);
+                return;
             }
+
+            if (attempt < MaxAnswers) continue;
+
+            await LogAsync($"kcap ide: every answer to {method} went out of date before it was written");
+            await WriteAsync(Error(id, IdeErrorCodes.InternalError, "internal_error", null));
+            return;
         }
     }
 

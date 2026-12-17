@@ -64,7 +64,7 @@ internal sealed class AgentControlHost {
         loop.Handle("agents/dismiss", DismissAsync);
         loop.Handle("agents/rename", RenameAsync);
         loop.Handle("agents/send", SendAsync);
-        loop.Handle("agents/commands", CommandsAsync);
+        loop.HandleAside("agents/commands", CommandsAsync);
         loop.Handle("agents/cancel_turn", CancelTurnAsync);
         loop.Handle("agents/compact", CompactAsync);
         loop.Handle("agents/discard_queued", DiscardQueuedAsync);
@@ -151,7 +151,8 @@ internal sealed class AgentControlHost {
 
     /// <summary>What the daemon running the agent last listed: this machine's is asked, and another's reported it to the
     /// server. An agent here that its daemon lists none for is asked through its coding tool.</summary>
-    /// <param name="expected">Names the list should hold, which have an older one read again.</param>
+    /// <param name="expected">Names the list should hold. The daemon lists an agent's as it starts, so one added since is
+    /// looked for through the tool.</param>
     async Task<IReadOnlyList<HostedAgentCommand>> CommandsOfAsync(AgentRow row, CancellationToken ct, IEnumerable<string>? expected = null) {
         if (row.Origin == AgentOrigin.Remote) {
             var reported = _remoteAgents.Agents.Lookup(row.Id);
@@ -162,7 +163,8 @@ internal sealed class AgentControlHost {
 
         var status = await _daemon.FirstAsync();
         if (status is { State: AttachState.Connected, Capabilities: { } capabilities } && capabilities.Contains(AgentCommandsIpc.Capability)
-         && await _ops.ListCommandsAsync(row.Id, ct) is { Count: > 0 } listed)
+         && await _ops.ListCommandsAsync(row.Id, ct) is { Count: > 0 } listed
+         && (expected is null || expected.All(name => listed.Any(command => command.Name == name))))
             return listed;
         if ((row.WorktreePath ?? row.RepoPath) is not { Length: > 0 } directory) return [];
 

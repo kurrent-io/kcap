@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
+using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Ide;
 using Capacitor.Client;
@@ -226,7 +227,7 @@ public partial class IdeHostTests {
     [Test]
     public async Task Commands_are_listed_before_a_start_on_this_machine_under_the_account_it_would_use() {
         using var host = new Host();
-        host.Accounts["acct-1"] = new ResolvedAccount("/acct", "acct-1", "Work");
+        host.Accounts[(HarnessId.Claude, "acct-1")] = new ResolvedAccount("/acct", "acct-1", "Work");
         host.ProbeCommands = (directory, account) => [Skill($"{directory} as {account?.Directory}")];
         await host.InitializeAsync();
 
@@ -235,6 +236,33 @@ public partial class IdeHostTests {
         }))["result"]!;
 
         await Assert.That(result["commands"]![0]!["name"]!.GetValue<string>()).IsEqualTo($"{App} as /acct");
+    }
+
+    /// <summary>A launch refuses an account its vendor does not hold, so a listing opens no other vendor's directory.</summary>
+    [Test]
+    public async Task Commands_are_not_listed_under_another_vendors_account() {
+        using var host = new Host();
+        host.Accounts[(HarnessId.Claude, "acct-1")] = new ResolvedAccount("/acct", "acct-1", "Work");
+        await host.InitializeAsync();
+
+        var reply = await host.CallAsync("agents/prepare_commands", new JsonObject {
+            ["runner"] = host.Daemon.DaemonName, ["local"] = true, ["repository"] = App, ["vendor"] = "codex", ["account_id"] = "acct-1",
+        });
+
+        await Assert.That(reply["error"]!["data"]!["code"]!.GetValue<string>()).IsEqualTo(AccountResolution.Unavailable);
+    }
+
+    /// <summary>The daemon reads a Codex agent's skills as it starts, so a later one is only in the tool's own answer.</summary>
+    [Test]
+    public async Task A_skill_added_after_the_agent_started_is_still_written_as_one() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Vendor = "codex" });
+        DaemonIs(host, "input/1", AgentCommandsIpc.Capability);
+        host.Ops.ListCommands = _ => [Skill("board")];
+        host.ProbeCommands = (_, _) => [Skill("board"), Skill("review")];
+        await host.InitializeAsync();
+
+        await Assert.That(await SentAsync(host, SendPieces("a1", Command("review")))).IsEqualTo("$review");
     }
 
     [Test]
@@ -260,6 +288,20 @@ public partial class IdeHostTests {
         await host.CallAsync("agents/start", start);
 
         await Assert.That(host.Launch.Requests.Single().Prompt).IsEqualTo("$review the last commit");
+    }
+
+    /// <summary>A resume runs under the account that recorded the session, so its skills are that account's.</summary>
+    [Test]
+    public async Task A_resumes_first_message_is_written_from_its_recorded_accounts_commands() {
+        using var host = Resumable(Ended() with { Vendor = "codex" });
+        host.ProbeCommands = (_, account) => account?.Directory == "/home/me/.claude" ? [Skill("review")] : [];
+        await host.InitializeAsync();
+
+        await host.CallAsync("agents/start", new JsonObject {
+            ["resume"] = new JsonObject { ["session_id"] = EndedId }, ["message"] = new JsonArray(Command("review")),
+        });
+
+        await Assert.That(host.Launch.Requests.Single().Prompt).IsEqualTo("$review");
     }
 
     [Test]

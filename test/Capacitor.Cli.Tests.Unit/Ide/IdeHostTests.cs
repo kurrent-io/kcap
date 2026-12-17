@@ -81,7 +81,8 @@ public partial class IdeHostTests {
             Launches = new LaunchHost(
                 Ide, Daemon, Lane, Launch, Uploader, Directory, Sessions, () => { OnListRepositories?.Invoke(); return Task.FromResult(KnownRepositories); }, root => root,
                 new RepoIdentityResolver(_ => origin), MachineHere, ServerUrl, (request, _) => ProbeResume(request), (id, _) => ReadSession(id), NextWork, Time,
-                (request, _) => ProbeHandoff(request), Probes, id => Accounts.GetValueOrDefault(id), path => Origins.GetValueOrDefault(path),
+                (request, _) => ProbeHandoff(request), Probes,
+                (vendor, id) => new(Accounts.GetValueOrDefault((vendor, id)), null), path => Origins.GetValueOrDefault(path),
                 new LocalCheckoutFinder(new RepoIdentityResolver(path => Origins.GetValueOrDefault(path)), path => path));
             Launches.Attach(_loop);
             Control = new AgentControlHost(Ide, Ops, Lane, RemoteAgents, Daemon.Status, (id, key, ct) => PressKey(id, key, ct), Held, Messages.Decided, Probes);
@@ -108,7 +109,7 @@ public partial class IdeHostTests {
         public ScriptedLocalControlOps Ops { get; } = new();
         /// <summary>What the coding tools on this machine list, by the directory asked about.</summary>
         public Func<string, ResolvedAccount?, IReadOnlyList<HostedAgentCommand>> ProbeCommands { get; set; } = (_, _) => [];
-        public Dictionary<string, ResolvedAccount> Accounts { get; } = [];
+        public Dictionary<(HarnessId Vendor, string Id), ResolvedAccount> Accounts { get; } = [];
         HarnessCommandProbes Probes => field ??= new(
             new[] { HarnessId.Claude, HarnessId.Codex }.ToDictionary(
                 harness => harness, HarnessCommandProbes.Probe (_) => (directory, account, _) => Task.FromResult(ProbeCommands(directory, account))),
