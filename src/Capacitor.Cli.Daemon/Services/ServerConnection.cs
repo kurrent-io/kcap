@@ -1106,7 +1106,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         var registration = new AgentRegistered(
             agentId, prompt, model, effort, repoPath, sandboxPolicy, approvalPolicy, permissionPreset, runtimeTransport,
             title?.Text, title?.Derived ?? false, activeCount?.Count, activeCount?.Version, vendor, continuesAgentId, accountDirectory, accountId, accountLabel,
-            resumedSessionId, resumeFirstAnnounce, KcapSessionId: kcapSessionId);
+            resumedSessionId is null ? null : SessionIds.ForServer(resumedSessionId), resumeFirstAnnounce, KcapSessionId: kcapSessionId);
         var connection = CurrentConnectionId ?? "";
 
         if (!string.Equals(Volatile.Read(ref _registrationAckMissingOn), connection, StringComparison.Ordinal)) {

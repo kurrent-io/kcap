@@ -67,6 +67,14 @@ public class AcpServerConnectionTests {
             return Task.FromResult(RejectSessionStarted.Contains(agentId) ? AcpBindOutcome.Rejected : AcpBindOutcome.Bound);
         }
 
+        public List<AgentRegistered> Registrations { get; } = [];
+
+        internal override Task<AgentRegisteredResponse?> InvokeAgentRegisteredAckedRawAsync(AgentRegistered registration) {
+            Registrations.Add(registration);
+
+            return Task.FromResult<AgentRegisteredResponse?>(AgentRegisteredResponse.Accepted);
+        }
+
         internal override Task<AcpBatchAck> InvokeAcpSessionEventsRawAsync(
                 string agentId, string acpSessionId, AcpEventEnvelope[] envelopes, CancellationToken ct
             ) {
@@ -120,6 +128,16 @@ public class AcpServerConnectionTests {
 
         await Assert.That(conn.SessionStartedCalls[0].AcpSessionId).IsEqualTo(uuid);
         await Assert.That(conn.EventsCalls[0].AcpSessionId).IsEqualTo(uuid);
+    }
+
+    [Test]
+    public async Task A_resumed_kas_session_is_announced_by_its_uuid() {
+        var conn = new TestServerConnection { Ready = true };
+
+        await conn.AgentRegisteredAsync("agent1", null, null, null, "/wt", vendor: "kiro",
+            resumedSessionId: "sess_a599cc13-d574-4b18-95c5-dc9fe9843ff7", resumeFirstAnnounce: true).WaitAsync(HangGuard);
+
+        await Assert.That(conn.Registrations[0].ResumedSessionId).IsEqualTo("a599cc13d5744b1895c5dc9fe9843ff7");
     }
 
     [Test]

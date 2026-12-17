@@ -30,9 +30,19 @@ public static class SessionIds {
 
     /// Whether the session id a server reported names the session sent as <paramref name="sent"/>. A server
     /// with ACP id encoding on files a hyphenated opaque id under a token of it, and reports that token.
-    /// The server encodes the id as sent, so a KAS id's token is of its <c>sess_</c> form, not its UUID.
     public static bool SameSession(string? reported, string? sent) =>
-        Canonical(reported) is { } id && Canonical(sent) is { } own && (id == own || id == ServerToken(sent!.Trim()) || id == ServerToken(own));
+        Canonical(reported) is { } id && Listings(sent).Contains(id);
+
+    /// Every id a server may list the session sent as <paramref name="sent"/> under: its canonical form, or a token
+    /// of it where the server encodes ACP ids. The server encodes the id as sent, so a KAS id's token is of its
+    /// <c>sess_</c> form, not its UUID.
+    public static IEnumerable<string> Listings(string? sent) {
+        if (Canonical(sent) is not { } own) yield break;
+        yield return own;
+        var raw = sent!.Trim();
+        if (raw != own) yield return ServerToken(raw);
+        yield return ServerToken(own);
+    }
 
     /// Must match the server's encoding byte for byte: `senc1` and the first 27 lowercase base32 characters
     /// of the id's SHA-256.
