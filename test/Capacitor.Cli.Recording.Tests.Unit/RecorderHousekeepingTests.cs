@@ -43,10 +43,10 @@ public class RecorderHousekeepingTests {
 
     RecorderHousekeeping MuseHousekeeping(
         string transcript, string serverUrl = "http://127.0.0.1:1", string vendor = "muse", Action<string>? log = null, Action? beat = null,
-        Func<Func<Task>, Task>? carry = null, string? agentId = null) => new(
+        Func<Func<Task>, Task>? carry = null, string? agentId = null, TimeProvider? time = null) => new(
         new RecordingSource(Session, agentId, transcript, vendor, null), skipTitle: false, parentPid: null, _host,
         Config.Root, Resolutions.At(serverUrl, Config.Root), TestHarnesses.Under(Home), new FixedCapacitorHttpClient(),
-        new GitProviderRouter(), TimeProvider.System, new AccountStore(Config.PathTo("accounts")), Home, log ?? (_ => { }), beat ?? (() => { })) {
+        new GitProviderRouter(), time ?? TimeProvider.System, new AccountStore(Config.PathTo("accounts")), Home, log ?? (_ => { }), beat ?? (() => { })) {
         Carry = carry,
     };
 
@@ -109,7 +109,8 @@ public class RecorderHousekeepingTests {
         var       transcript = Tmp.PathTo("live/s.jsonl");
         var       journal    = Tmp.CreateFile("store/journal/1.jsonl", new[] { TurnDelta("turn-1", "in_progress") });
         MistralVibeLiveTranscript.Follow(Tmp.PathTo("store"), transcript, model: null);
-        var housekeeping = MuseHousekeeping(transcript, server.Url!, vendor: "mistral-vibe");
+        // The stop has one attempt with a real deadline, which a slow runner can outlast.
+        var housekeeping = MuseHousekeeping(transcript, server.Url!, vendor: "mistral-vibe", time: new FakeTimeProvider());
 
         await TickAsync(housekeeping, transcript);
         await Assert.That(server.LogEntries).IsEmpty();
