@@ -59,26 +59,29 @@
                 <views:BackdropBlur Kind="Card" CornerRadius="14" TintOpacity="0.76" />
                 <Border Classes="searchModalCard">
                 <StackPanel>
-                    <Grid Height="52" ColumnDefinitions="Auto,*,Auto" Margin="14,0">
-                        <views:AppIcon Kind="Search" Size="16" Foreground="{StaticResource KcapMutedBrush}" />
-                        <TextBox x:Name="SearchQueryBox" Grid.Column="1" Classes="kcapEmbedded" Margin="8,0"
-                                 VerticalAlignment="Center" PlaceholderText="Search…"
-                                 Text="{Binding Search.Query, FallbackValue=''}"
-                                 IsReadOnly="{Binding SearchSignedOut}"
-                                 AutomationProperties.Name="Search sessions" />
-                        <Button x:Name="SearchEscapeChip" Grid.Column="2" Classes="kcapChip" Content="esc"
-                                Padding="6,2" FontSize="{StaticResource KcapFontSizeCaption}" CornerRadius="5" Focusable="False" VerticalAlignment="Center"
-                                Command="{Binding DismissSearchCommand}" AutomationProperties.Name="Close search" />
-                    </Grid>
-                    <ProgressBar x:Name="SearchProgress" Height="2" MinHeight="2" views:BusyIndicator.IsBusy="True"
-                                 Foreground="{StaticResource KcapMutedBrush}" Background="Transparent">
-                        <ProgressBar.IsVisible>
-                            <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                <Binding Path="Search.IsLoading" FallbackValue="False" />
-                                <Binding Path="!SearchSignedOut" />
-                            </MultiBinding>
-                        </ProgressBar.IsVisible>
-                    </ProgressBar>
+                    <Panel Height="52">
+                        <Grid ColumnDefinitions="Auto,*,Auto" Margin="14,0">
+                            <views:AppIcon Kind="Search" Size="16" Foreground="{StaticResource KcapMutedBrush}" />
+                            <TextBox x:Name="SearchQueryBox" Grid.Column="1" Classes="kcapEmbedded" Margin="8,0"
+                                     VerticalAlignment="Center" PlaceholderText="Search…"
+                                     Text="{Binding Search.Query, FallbackValue=''}"
+                                     IsReadOnly="{Binding SearchSignedOut}"
+                                     AutomationProperties.Name="Search sessions" />
+                            <Button x:Name="SearchEscapeChip" Grid.Column="2" Classes="kcapChip" Content="esc"
+                                    Padding="6,2" FontSize="{StaticResource KcapFontSizeCaption}" CornerRadius="5" Focusable="False" VerticalAlignment="Center"
+                                    Command="{Binding DismissSearchCommand}" AutomationProperties.Name="Close search" />
+                        </Grid>
+                        <ProgressBar x:Name="SearchProgress" Height="2" MinHeight="2" VerticalAlignment="Bottom"
+                                     IsHitTestVisible="False" views:BusyIndicator.IsBusy="True"
+                                     Foreground="{StaticResource KcapMutedBrush}" Background="Transparent">
+                            <ProgressBar.IsVisible>
+                                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                    <Binding Path="Search.IsLoading" FallbackValue="False" />
+                                    <Binding Path="!SearchSignedOut" />
+                                </MultiBinding>
+                            </ProgressBar.IsVisible>
+                        </ProgressBar>
+                    </Panel>
                     <Border Height="1" Background="{StaticResource KcapBorderBrush}" />
                     <StackPanel Orientation="Horizontal" Spacing="4" Margin="10,8" IsVisible="{Binding !SearchSignedOut}">
                         <Button x:Name="SearchSidebarTab" Classes="kcapChip searchTab" Content="Sidebar"
