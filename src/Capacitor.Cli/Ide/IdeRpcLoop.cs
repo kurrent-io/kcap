@@ -34,7 +34,8 @@ internal sealed class IdeRpcLoop(TextReader reader, TextWriter writer) : IDispos
     public void Handle(string method, Func<JsonObject?, CancellationToken, Task<JsonNode?>> handler) =>
         HandleThen(method, async (parameters, ct) => new IdeReply(await handler(parameters, ct)));
 
-    /// <summary>For a slow read: the requests after it are answered while it runs, so its answer can come after theirs.</summary>
+    /// <summary>For a slow read: the requests after it are answered while it runs, so its answer can come after theirs.
+    /// A peer that closes its end has stopped waiting, so one still running then is dropped rather than holding the exit.</summary>
     /// <inheritdoc cref="Handle"/>
     public void HandleAside(string method, Func<JsonObject?, CancellationToken, Task<JsonNode?>> handler) {
         Handle(method, handler);
