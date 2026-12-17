@@ -265,6 +265,10 @@ internal static class AgentOrchestratorHarness {
             Kind = kind,
             IsPrivate = isPrivate,
             Journal = journal,
+            // As a launch builds it: an agent with a journal records through its own stage.
+            TranscriptStage = journal is not null && runtime is IAcpTranscriptSource source
+                ? new TranscriptRedactionStage(source.Envelopes, source.EnvelopesAreLossless, journal, NullLogger.Instance, TimeProvider.System)
+                : null,
             Placement = placement
         };
 

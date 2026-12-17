@@ -165,7 +165,7 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
             bool emitEnvelopeTranscript = false, bool deferFirstTurn = false,
             string? agentId = null,
             Func<AcpInteractionRequest, CancellationToken, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null,
-            TimeSpan? approvalTimeout = null, TranscriptJournal? journal = null, CodexHostedPolicySeam? policy = null,
+            TimeSpan? approvalTimeout = null, CodexHostedPolicySeam? policy = null,
             ResolvedAccount? account = null, Action<ResolvedAccount?, ReadingObservation>? postReading = null) {
         _policy      = policy;
         _account     = account;
@@ -196,7 +196,7 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
         _forwardBuffer = new CodexForwardBuffer(
             ForwardBufferCapacity,
             forwardStallTimeout ?? TimeSpan.FromSeconds(DefaultForwardStallSeconds),
-            timeProvider, _cts.Token, OnForwardStall, journal, logger);
+            timeProvider, _cts.Token, OnForwardStall, logger);
     }
 
     // ── IHostedAgentRuntime: identity / lifecycle observables ──────────────────────────────────
@@ -243,6 +243,8 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
 
     /// <inheritdoc cref="IAcpTranscriptSource.Envelopes"/>
     public ChannelReader<AcpEventEnvelope> Envelopes => _forwardBuffer.Reader;
+
+    bool IAcpTranscriptSource.EnvelopesAreLossless => true;
 
     // ── Startup (called by the factory, not part of the interface) ─────────────────────────────
 

@@ -234,7 +234,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     /// <c>DropOldest</c> forecloses that class of bug entirely: a stalled forwarder degrades to
     /// "lost some trailing transcript", never a blocked connection or unbounded memory growth.
     /// </summary>
-    readonly Channel<AcpEventEnvelope> _transcript;
+    readonly TranscriptChannel _transcript;
 
     /// <summary>
     /// FIFO queue of pending prompt-turn texts. Public entry points (<see cref="StartAsync"/>'s
@@ -309,9 +309,6 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     /// successful review's home would otherwise sit on disk until a later daemon epoch swept it.</summary>
     readonly Action? _onDisposed;
 
-    /// <summary>Recorded from <see cref="EmitEnvelope"/>, opened by the factory before construction. Null
-    /// for every launch/test that carries no journal.</summary>
-    readonly TranscriptJournal? _journal;
     readonly Func<bool, JsonObject>? _sessionNewMeta;
     readonly Func<AcpNotification, IReadOnlyList<AcpEventEnvelope>>? _turnUsageReader;
     readonly Func<AcpNotification, AcpSubagentSignal?>? _subagentReader;
@@ -399,12 +396,6 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     /// early cancellation phase faulted (parked read/finalizer waiters must not be stranded). Never
     /// touched by production code.</summary>
     internal Task RuntimeTerminalForTest => _runtimeTerminal.Task;
-
-    /// <summary>Text buffered in the open chunk run, so a test can see a chunk the journal has not
-    /// flushed yet.</summary>
-    internal string? OpenRunTextForTest {
-        get { lock (_aggregationLock) return _openRunText?.ToString(); }
-    }
 
     /// <summary>Test-only: the turn-worker task, so a test can assert DisposeAsync always SIGNALS the
     /// worker to exit (channels completed / token cancelled) even when the early cancellation phase
@@ -523,7 +514,6 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             PolicySnapshot?                                                                 policySnapshot = null,
             Action<PolicyDecisionEventV1>?                                                  notifyPolicyDecision = null,
             string?                                                                         policyCwd = null,
-            TranscriptJournal?                                                              journal = null,
             PolicyJudgeGateway?                                                             policyJudge = null,
             Func<bool, JsonObject>?                                                         sessionNewMeta = null,
             Func<JsonElement, IReadOnlySet<string>, bool>?                                  admissionMatcher = null,
@@ -541,7 +531,6 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         _failedCommandReader = failedCommandReader;
         _requiredSessionMode = requiredSessionMode;
         _announcedToolCalls = completesPermissionToolCall ? new AcpAnnouncedToolCalls() : null;
-        _journal = journal;
         _policySnapshot = policySnapshot;
         _firstOutputDeadline = firstOutputDeadline;
         _isReviewFlow        = isReviewFlow;
@@ -567,8 +556,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         _transcriptCapacity  = transcriptCapacity ?? DefaultTranscriptCapacity;
         _pendingTurnsCapacity = pendingTurnsCapacity ?? DefaultPendingTurnsCapacity;
 
-        _transcript = Channel.CreateBounded<AcpEventEnvelope>(
-            new BoundedChannelOptions(_transcriptCapacity) { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
+        _transcript = new TranscriptChannel(_transcriptCapacity);
 
         _pendingTurns = Channel.CreateBounded<PendingTurn>(
             new BoundedChannelOptions(_pendingTurnsCapacity) { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropWrite });
@@ -835,6 +823,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     /// <inheritdoc cref="IAcpTranscriptSource.Envelopes"/>
     public ChannelReader<AcpEventEnvelope> Envelopes => _transcript.Reader;
+    public int DroppedCanonicalEnvelopes => _transcript.DroppedCanonical;
 
     /// <summary>
     /// Performs the ACP handshake: starts the connection's read loop, then
@@ -2107,14 +2096,12 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             if (_transcript.Reader.Count >= _transcriptCapacity) {
                 var dropped = Interlocked.Increment(ref _droppedTranscriptEnvelopes);
                 _logger.LogWarning(
-                    "ACP: transcript channel full (capacity={Capacity}) — dropping the oldest buffered envelope to make room for Kind={Kind}; {DroppedCount} dropped this session so far (the forwarder is likely stalled).",
+                    "ACP: transcript channel full (capacity={Capacity}) — dropping the oldest buffered envelope to make room for Kind={Kind}; {DroppedCount} dropped this session so far (redaction is likely holding an envelope).",
                     _transcriptCapacity, envelope.Kind, dropped);
             }
 
             if (!_transcript.Writer.TryWrite(envelope))
                 _logger.LogDebug("ACP: dropped an ACP transcript envelope (Kind={Kind}) — transcript channel already completed.", envelope.Kind);
-            else
-                _journal?.Record(envelope);
         }
     }
 

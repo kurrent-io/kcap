@@ -26,7 +26,7 @@ public class AntigravityEngineRuntimeTests {
             TimeProvider?           time   = null
         ) =>
         new(proc, client, "cascade-1", "MODEL_ID", "gemini-pro", "/work", policy ?? Hosted,
-            NullLogger.Instance, time ?? new FakeTimeProvider(), onDisposed: null, journal: null);
+            NullLogger.Instance, time ?? new FakeTimeProvider(), onDisposed: null);
 
     static async Task<AcpEventEnvelope> Next(AntigravityEngineRuntime rt) {
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -111,7 +111,7 @@ public class AntigravityEngineRuntimeTests {
         };
         await using var rt = new AntigravityEngineRuntime(
             new FakeEngineProcess(), client, "cascade-1", "MODEL_ID", "gemini-pro", "/work", Hosted,
-            NullLogger.Instance, new FakeTimeProvider(), onDisposed: null, journal: null,
+            NullLogger.Instance, new FakeTimeProvider(), onDisposed: null,
             history: EngineFrames.Json("""{"numTotalSteps":1,"trajectory":{"trajectoryId":"t1"}}"""));
         var stream = await client.NextSubscription();
 
@@ -150,7 +150,7 @@ public class AntigravityEngineRuntimeTests {
         var history = EngineFrames.Json("""{"trajectory":{"trajectoryId":"t1","steps":[{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_RUNNING"}]}}""");
         await using var rt = new AntigravityEngineRuntime(
             new FakeEngineProcess(), new FakeEngineClient(), "cascade-1", "MODEL_ID", "gemini-pro", "/work", Hosted,
-            NullLogger.Instance, new FakeTimeProvider(), onDisposed: null, journal: null, history: resumed ? history : null);
+            NullLogger.Instance, new FakeTimeProvider(), onDisposed: null, history: resumed ? history : null);
 
         await Assert.That(rt.LostWorkAtResume).IsEqualTo(lost);
     }

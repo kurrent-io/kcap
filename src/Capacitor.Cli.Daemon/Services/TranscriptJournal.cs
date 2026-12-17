@@ -125,6 +125,11 @@ internal sealed class TranscriptJournal : IDisposable {
         if (!_queue.Writer.TryWrite(new JournalItem(envelope, gap))) Interlocked.Add(ref _pendingGap, gap + 1);
     }
 
+    /// <summary>Counts envelopes that will never reach <see cref="Record"/>, for the next gap note.</summary>
+    public void NoteUnrecorded(int count) {
+        if (count > 0) Interlocked.Add(ref _pendingGap, count);
+    }
+
     public async Task<bool> CompleteAsync() {
         if (Interlocked.Exchange(ref _completed, 1) != 0) return Drained;
         try {
@@ -169,12 +174,12 @@ internal sealed class TranscriptJournal : IDisposable {
                 // so an abandoned writer would keep appending past the grace it was given.
                 ct.ThrowIfCancellationRequested();
                 _inFlightKind = item.Envelope.Kind;
-                await WriteItemAsync(item).ConfigureAwait(false);
+                await WriteItemAsync(item, ct).ConfigureAwait(false);
                 _inFlightKind = null;
             }
 
             var gap = Interlocked.Exchange(ref _pendingGap, 0);
-            if (gap > 0) await WriteBytesAsync(Encode(GapNote(gap))).ConfigureAwait(false);
+            if (gap > 0) await WriteBytesAsync(Encode(GapNote(gap)), ct).ConfigureAwait(false);
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
         } catch (Exception ex) {
             // One warning for the whole session: a failing disk fails every subsequent append too.
@@ -188,16 +193,19 @@ internal sealed class TranscriptJournal : IDisposable {
     }
 
     /// One buffer per item, so a note and the envelope it precedes reach the file in one append.
-    Task WriteItemAsync(JournalItem item) {
+    Task WriteItemAsync(JournalItem item, CancellationToken ct) {
         byte[] bytes = item.GapBefore > 0
             ? [.. Encode(GapNote(item.GapBefore)), .. Encode(item.Envelope)]
             : Encode(item.Envelope);
-        return WriteBytesAsync(bytes);
+        return WriteBytesAsync(bytes, ct);
     }
 
-    async Task WriteBytesAsync(byte[] bytes) {
-        using var lease = await _locks.AcquireAsync(Path, _lockBound, CancellationToken.None).ConfigureAwait(false)
+    // The token is checked after the lock: an abandoned writer that reaches the lock once its successor
+    // holds it must not append a previous run's event behind the successor's header.
+    async Task WriteBytesAsync(byte[] bytes, CancellationToken ct) {
+        using var lease = await _locks.AcquireAsync(Path, _lockBound, ct).ConfigureAwait(false)
                        ?? throw new IOException("could not take the journal path lock");
+        ct.ThrowIfCancellationRequested();
         _append(Path, bytes);
     }
 
