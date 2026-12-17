@@ -36,8 +36,9 @@ public sealed class KiroCrewSessionEndWatch(KiroCrewPaths crew, string sessionsD
     /// checks running.</summary>
     const int ClosedChatChecks = 3;
 
-    /// <summary>Crew stamps a close, then stops the turn still running, so its last lines come after the stamp.</summary>
-    static readonly TimeSpan TurnStopsWithin = TimeSpan.FromSeconds(30);
+    /// <summary>Crew stamps a close, then waits up to 2 s for the turn still running to stop, so its last lines
+    /// come after the stamp.</summary>
+    static readonly TimeSpan TurnStopsWithin = TimeSpan.FromSeconds(10);
 
     readonly Guid? _session = KiroSessionId.Parse(sessionId);
 
