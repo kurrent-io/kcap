@@ -8,5 +8,7 @@ out="${2:?usage: build-dmg.sh <bundle.app> <out.dmg>}"
 here="$(cd "$(dirname "$0")" && pwd)/dmg"
 command -v dmgbuild >/dev/null || { echo "dmgbuild not found (pip install --require-hashes -r scripts/dmg/requirements.txt)" >&2; exit 1; }
 rm -f "$out"
-dmgbuild -s "$here/settings.py" -D app="$bundle" -D here="$here" "kcap" "$out"
+# "Install kcap", not the app's name: the volume wears the app icon, so a volume named
+# kcap is the same name and icon as the app on the desktop, in the sidebar, and in the title.
+dmgbuild -s "$here/settings.py" -D app="$bundle" -D here="$here" "Install kcap" "$out"
 echo "built $out"
