@@ -40,6 +40,7 @@ sealed record SessionStartAudience(bool IsHosted, bool IsFlowParticipant) {
 
     public bool GetsOnboarding => !IsHosted;
 
-    /// <summary>Only a hosted agent can be woken, and a one-shot run exits before a wake-up could reach it.</summary>
-    public bool GetsWakeUps => IsHosted && !IsHeadless;
+    /// <summary>Only a hosted agent can be woken: the server refuses a flow participant, and a one-shot run exits
+    /// before a wake-up could reach it.</summary>
+    public bool GetsWakeUps => IsHosted && !IsFlowParticipant && !IsHeadless;
 }

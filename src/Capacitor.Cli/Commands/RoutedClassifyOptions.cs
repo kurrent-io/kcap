@@ -19,6 +19,12 @@ internal sealed record RoutedClassifyOptions(
     /// </summary>
     public Func<DiscoveredSession, int, int, WatermarkResolution>? ResolveWatermark { get; init; }
 
+    /// <summary>
+    /// The id a daemon-hosted copy of the session is stored under, where it differs from the discovered id. A
+    /// session the server holds there is AlreadyLoaded under that id.
+    /// </summary>
+    public Func<DiscoveredSession, string?>? HostedSessionId { get; init; }
+
     /// <summary>When false, a cancelled watermark probe classifies the session ProbeError like any other probe failure.</summary>
     public bool RethrowProbeCancellation { get; init; }
 }

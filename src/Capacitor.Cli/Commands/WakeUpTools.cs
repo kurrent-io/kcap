@@ -24,17 +24,20 @@ static partial class WakeUpTools {
         new(Schedule,
             "The only way a hosted agent comes back to its work later: after the delay, kcap delivers the prompt to you as your next input, waking you if you are idle. " +
             "Use it whenever your next step depends on something that finishes later, such as CI and the reviewers' findings after a push, a deploy or a long build, " +
-            "instead of sleeping, polling, or ending your turn with a promise to check back, which nothing will keep. " +
+            "instead of sleeping, polling, relying on a background job's completion notice, or ending your turn with a promise to check back, which nothing will keep. " +
             "After scheduling, END YOUR TURN. When it fires and the thing is still not done, schedule another, unless it is plainly stuck: then report it as the blocker. " +
             "Give exactly one of delay_minutes and at; a wake-up fires between 1 minute and 7 days from now. " +
             "The prompt is delivered exactly as written, so name what to check; the task itself is already in your context. " +
             "Only a running hosted agent can be woken: a terminal session or a flow participant is refused, and should say what is pending and stop. " +
-            "A wake-up is not re-sent: if it ends unconfirmed or dropped, list_wakeups shows it, and you decide whether to schedule again.",
+            "A wake-up is not re-sent: if it ends unconfirmed or dropped, list_wakeups shows it, and you decide whether to schedule again. " +
+            "A schedule_limit_reached refusal is your user's to answer, never yours: ask them whether so many wake-ups are expected or an agent may be running away.",
             new("object", new() {
-                ["delay_minutes"] = new("integer", "Minutes from now until the wake-up fires."),
-                ["at"]            = new("string", "When it fires, as a date and time with an offset, such as 2026-10-24T15:00:00Z."),
-                ["prompt"]        = new("string", "What you will receive, at most 4 KB of UTF-8."),
-                ["session_id"]    = new("string", "Optional. The calling session. Defaults to the session this server runs in.")
+                ["delay_minutes"]   = new("integer", "Minutes from now until the wake-up fires."),
+                ["at"]              = new("string", "When it fires, as a date and time with an offset, such as 2026-10-24T15:00:00Z."),
+                ["prompt"]          = new("string", "What you will receive, at most 4 KB of UTF-8."),
+                ["reset_allowance"] = new("boolean",
+                    "true resets your user's wake-up allowance and schedules this one. Only after a schedule_limit_reached refusal, and only once your user has said, in answer to it, that so many are expected. Ask again at each such refusal."),
+                ["session_id"]      = new("string", "Optional. The calling session. Defaults to the session this server runs in.")
             }, ["prompt"]),
             McpToolAnnotations.Additive),
         new(List,
@@ -77,6 +80,8 @@ static partial class WakeUpTools {
 
         if (hasDelay) body["delay_seconds"] = minutes * 60L;
         else body["fire_at"] = ParseAt(at!).ToString("O", CultureInfo.InvariantCulture);
+
+        if (McpToolArguments.OptionalBool(arguments, "reset_allowance") == true) body["reset_allowance"] = true;
 
         return body;
     }

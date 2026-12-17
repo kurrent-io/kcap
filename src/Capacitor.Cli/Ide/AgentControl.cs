@@ -43,7 +43,8 @@ internal sealed record CompactAgentParams(string? AgentId);
 /// or <c>discarded</c> where the agent had stopped or its sender could no longer reach it. A word the server answers that is
 /// none of these is passed on as it came.</param>
 /// <param name="Title">The title the session now shows, after a rename.</param>
-/// <param name="DispatchId">A held message's id.</param>
+/// <param name="DispatchId">The sent message's id: what the agent's <c>queue</c> will name it by where it was accepted, or
+/// its <c>held</c> where it was held. Absent where the server named none.</param>
 internal sealed record AgentControlResult(string Outcome, string? Title = null, Guid? DispatchId = null);
 
 /// <param name="Code">Why: <c>agent_not_found</c>, <c>not_listed</c> while a launch has no lane listing it yet,

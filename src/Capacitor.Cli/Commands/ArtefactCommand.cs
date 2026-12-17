@@ -26,7 +26,7 @@ class ArtefactCommand(IArtefactsApi artefacts) {
         --kind is prd, adr, design, report or other.
         --work-item links the page to a work item, by issue key or work item id, and may be repeated.
         --session cites a session and may be repeated; it defaults to KCAP_SESSION_ID when set.
-        --update publishes a new version of an existing page, which keeps its URL; it may change --kind.
+        --update publishes a new version of an existing page, which keeps its URL and title; it may change --description and --kind.
         get prints the page's text, or its HTML with --html; --version reads an older version.
         search finds pages you can open by their title, description or text; --limit defaults to 20, and words after -- are searched as they are.
         """;
@@ -68,17 +68,15 @@ class ArtefactCommand(IArtefactsApi artefacts) {
         var sources = flags.Values("--session").Select(SessionIds.Canonical).OfType<string>().ToList();
         if (sources.Count == 0 && SessionIds.Canonical(ArgParsing.ResolveSessionIdFromEnv()) is { } ambient) sources.Add(ambient);
 
-        // --update is a new version of something that already exists, and the server owns everything
-        // else about it: a title passed here would be silently dropped, so say so rather than appear
-        // to have applied it.
+        // The server takes no title or work items with a new version, so one passed here is refused rather than silently dropped.
         if (flags.Value("--update") is { Length: > 0 } updateId) {
-            if (flags.Has("--title") || flags.Has("--description"))
-                return Fail("--update cannot change a title or description; it publishes new content, and may change --kind and --session.");
+            if (flags.Has("--title"))
+                return Fail("--update cannot change a title; it publishes new content, and may change --description, --kind and --session.");
 
             if (flags.Has("--work-item"))
                 return Fail("--update cannot link work items; link them from the page's side panel.");
 
-            return Report(await artefacts.PublishVersionAsync(updateId, html, sources, flags.Value("--kind")), "published");
+            return Report(await artefacts.PublishVersionAsync(updateId, html, sources, flags.Value("--kind"), flags.Value("--description")), "published");
         }
 
         // A title the caller did not give is the file's own name: better than "Untitled", and it is

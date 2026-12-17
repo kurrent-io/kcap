@@ -39,7 +39,7 @@ sealed class GrokHookCommand(
         try {
             await DispatchAsync(node);
         } catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException) {
-            await Console.Error.WriteLineAsync($"[kcap] grok hook failed: {ex.Message}");
+            await Console.Error.WriteLineAsync($"[kcap] Grok Build hook failed: {ex.Message}");
         }
 
         return 0;

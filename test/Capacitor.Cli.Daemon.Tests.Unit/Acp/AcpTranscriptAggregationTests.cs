@@ -366,6 +366,39 @@ public class AcpTranscriptAggregationTests {
         await Assert.That(message.Text).IsEqualTo("Hello world");
     }
 
+    /// <summary>Kiro bills in credits: each turn's completion is sent once, with the context fill it reported before,
+    /// and its running session total is not.</summary>
+    [Test]
+    public async Task A_kiro_turns_credits_are_sent_with_its_context_fill_and_do_not_split_the_message() {
+        await using var h = new Harness();
+
+        JsonElement Info(string kiro) => FakeAcpAgent.BuildSessionUpdateNotification(
+            FakeAcpAgent.FixedSessionId, JsonElement.Parse($$$"""{"sessionUpdate":"session_info_update","_meta":{"kiro":{{{kiro}}}}}"""));
+        JsonElement Chunk(string text) =>
+            FakeAcpAgent.BuildSessionUpdateNotification(FakeAcpAgent.FixedSessionId, FakeAcpAgent.BuildAgentMessageChunkUpdate(text));
+
+        h.Fake.EnqueuePromptScript([
+            Chunk("Hello "),
+            Info("""{"kind":"context_usage","contextUsage":{"usagePercentage":1.5}}"""),
+            Info("""{"kind":"turn_completion","turnId":"t1","promptTurnSummaries":[{"unit":"credit","usage":0.25},{"unit":"credit","usage":0.5},{"unit":"token","usage":9}]}"""),
+            Info("""{"kind":"session_usage","credits":[{"unit":"credit","usage":7.5}]}"""),
+            Chunk("world"),
+        ], EndTurnResult);
+
+        h.StartFakeAgentLoop();
+        await h.Runtime.StartAsync("/abs/worktree", "hi", h.Cts.Token).WaitAsync(HangGuard);
+        await ReadEnvelopeAsync(h.Runtime); // UserMessage
+
+        var credits = await ReadEnvelopeAsync(h.Runtime);
+        await Assert.That(credits.Kind).IsEqualTo(AcpEventKind.CreditUsage);
+        await Assert.That(credits.Credits).IsEqualTo(0.75);
+        await Assert.That(credits.ContextUsedPercent).IsEqualTo(1.5);
+
+        var message = await ReadEnvelopeAsync(h.Runtime);
+        await Assert.That(message.Kind).IsEqualTo(AcpEventKind.AssistantText);
+        await Assert.That(message.Text).IsEqualTo("Hello world");
+    }
+
     [Test]
     public async Task UserMessage_envelope_is_emitted_once_per_turn_before_that_turns_assistant_envelopes() {
         await using var h = new Harness();

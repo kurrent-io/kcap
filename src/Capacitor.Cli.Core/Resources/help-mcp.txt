@@ -99,7 +99,9 @@ mcp flows:
       schedule_wakeup        Have a prompt delivered to this agent later, by
                              `delay_minutes` or `at` (1 minute to 7 days), waking
                              it if idle. A terminal session or flow participant is
-                             refused.
+                             refused. When your 7-day allowance runs out, the
+                             agent asks you whether that is expected; after your
+                             yes, `reset_allowance` starts the allowance again.
       list_wakeups           This session's pending wake-ups, and those settled in
                              the last 24 hours with how they ended.
       cancel_wakeup          Cancel a pending wake-up by `wakeup_id`.
@@ -124,6 +126,10 @@ mcp flows:
   catalogue flows an operator marked `offer: proactive`, so the agent can offer
   them at the right moment. Nothing is listed against a server that predates
   flow guidance.
+  On Claude Code, Codex and Muse the hook sends the team memory index, these
+  flows and, for a hosted agent, how to wait with `schedule_wakeup` again after
+  each compaction. `kcap-flows` also gives a hosted agent its waiting rule in
+  the server instructions.
 
 mcp memory:
   Exposes ten tools — search_memories, get_memory, save_memory, update_memory,
@@ -296,7 +302,8 @@ mcp pages:
 
     publish_page               Publish a page and get its URL. `update_id`
                                revises an existing page without changing
-                               that URL; `response_schema` makes it answerable.
+                               that URL, and changes its `description` when
+                               given one; `response_schema` makes it answerable.
                                `kind` classifies it, and `work_items` links a
                                new page to work items by issue key or id
     get_page_guide             How a page people answer sends its answers:

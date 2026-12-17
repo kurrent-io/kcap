@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Recording.PrDetection;
+using Capacitor.Cli.SessionStartMemory;
 using WireMock.Logging;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
@@ -19,6 +20,27 @@ public class McpFlowsServerWakeUpTests {
     McpFlowsServer Server() =>
         new(Config.Root, Resolutions.None(Config.Root), AuthFixtures.NewTokenStore(Config.Root),
             new FixedCapacitorHttpClient(), NoTelemetry.Startup, router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), time: TimeProvider.System);
+
+    /// <summary>Only an agent kcap can wake, on a server that takes wake-ups, is told to schedule one.</summary>
+    [Test]
+    [Arguments(HostedSessionKind.HostedAgent, false, true, true)]
+    [Arguments(HostedSessionKind.HostedAgent, false, false, false)]
+    [Arguments(HostedSessionKind.HostedAgent, true, true, false)]
+    [Arguments(HostedSessionKind.FlowParticipant, false, true, false)]
+    [Arguments(HostedSessionKind.None, false, true, false)]
+    public async Task The_server_instructions_say_how_to_wait(HostedSessionKind kind, bool headless, bool takesWakeUps, bool told) {
+        var audience = SessionStartAudience.From(HostedAgent.Terminal with { Kind = kind }) with { IsHeadless = headless };
+
+        await Assert.That(McpFlowsServer.InstructionsFor(audience, takesWakeUps)).IsEqualTo(told ? SessionStartFlowsLane.WakeUpNudge : null);
+    }
+
+    /// <summary>Claude Code keeps only the first 2,048 characters of a server's instructions.</summary>
+    [Test]
+    public async Task The_wake_up_steering_fits_in_server_instructions_and_names_what_does_not_replace_it() {
+        await Assert.That(SessionStartFlowsLane.WakeUpNudge.Length).IsLessThanOrEqualTo(2048);
+        foreach (var substitute in new[] { "`sleep`", "Monitor", "polling loop", "background job's completion notice" })
+            await Assert.That(SessionStartFlowsLane.WakeUpNudge).Contains(substitute);
+    }
 
     sealed record Call(string Text, bool IsError, ILogEntry? Request);
 
@@ -70,11 +92,23 @@ public class McpFlowsServerWakeUpTests {
     }
 
     [Test]
+    [Arguments("true", true)]
+    [Arguments("false", false)]
+    public async Task Schedule_sends_the_allowance_reset_only_when_asked(string value, bool sent) {
+        var call = await CallAsync("schedule_wakeup", $$"""{"delay_minutes":5,"prompt":"p","reset_allowance":{{value}}}""",
+            body: $$"""{"wakeup_id":"{{WakeUpId}}","fire_at":"2026-10-24T15:20:00+00:00"}""");
+
+        await Assert.That(call.IsError).IsFalse();
+        await Assert.That(SentBody(call)["reset_allowance"]?.GetValue<bool>() ?? false).IsEqualTo(sent);
+    }
+
+    [Test]
     [Arguments("""{"prompt":"p"}""", "Give exactly one of delay_minutes and at.")]
     [Arguments("""{"prompt":"p","delay_minutes":5,"at":"2026-10-25T09:00:00Z"}""", "Give exactly one of delay_minutes and at.")]
     [Arguments("""{"prompt":"p","at":"tomorrow"}""", "'at' must be a date and time with an offset, such as 2026-10-24T15:00:00Z.")]
     [Arguments("""{"prompt":"p","at":"2026-10-25T09:00:00"}""", "'at' must be a date and time with an offset, such as 2026-10-24T15:00:00Z.")]
     [Arguments("""{"prompt":"p","delay_minutes":"5"}""", "'delay_minutes' must be an integer within int range.")]
+    [Arguments("""{"prompt":"p","delay_minutes":5,"reset_allowance":"yes"}""", "'reset_allowance' must be a boolean.")]
     [Arguments("""{"delay_minutes":5}""", "'prompt' is required.")]
     [Arguments("""{"wakeup_id":"not-a-guid"}""", "'wakeup_id' must be a wake-up id as schedule_wakeup or list_wakeups returned it.")]
     public async Task A_malformed_call_is_refused_and_sends_nothing(string arguments, string error) {

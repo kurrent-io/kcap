@@ -92,6 +92,29 @@ public class CodexHookCommandTests : IDisposable {
         await Assert.That(JsonElement.Parse(Stdout).GetProperty("continue").GetBoolean()).IsTrue();
     }
 
+    /// <summary>Codex keeps what it was handed until it compacts, so a resume gets nothing again and each compaction
+    /// gets the bundle back.</summary>
+    [Test]
+    public async Task SessionStart_sends_the_memory_index_again_only_after_a_compaction() {
+        StubNoAuthRequired();
+        _server.Given(Request.Create().WithPath("/hooks/session-start/codex").UsingPost())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody("{}"));
+        _server.Given(Request.Create().WithPath("/api/memories/index").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json")
+                .WithBody("""[{"memory_id":"m1","slug":"s","audience":"org","description":"d","kind":"preference"}]"""));
+
+        var indexed = new List<string>();
+        foreach (var source in new[] { "startup", "resume", "clear", "compact", "compact" }) {
+            _stdout.GetStringBuilder().Clear();
+            await RunAsync($$"""
+                {"hook_event_name":"SessionStart","session_id":"019e0322-05fc-7570-be65-75719c3ea861","cwd":"/tmp","source":"{{source}}"}
+                """, spawner: new FakeWatcherSpawner());
+            if (Stdout.Contains("Team memory")) indexed.Add(source);
+        }
+
+        await Assert.That(string.Join(",", indexed)).IsEqualTo("startup,compact,compact");
+    }
+
     /// <summary>The hook answers and spools without waiting for the server. Timed against the server's delay, not the
     /// hook's 5 s ceiling: a loaded runner overruns the ceiling by the spool write without the hook having waited.</summary>
     [Test]

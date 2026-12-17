@@ -38,7 +38,7 @@ Install and sign in to at least one supported coding agent before setting up kca
 - **Pi**
 - **Google Antigravity**
 - **Mistral Vibe**
-- **Grok**
+- **Grok Build**
 - **Muse Code**
 
 `kcap setup` detects installed agents and configures their hooks, extensions, and MCP servers automatically.

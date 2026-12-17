@@ -132,7 +132,7 @@ internal sealed class GrokImportSource(GrokPaths paths, Func<string, Task<Reposi
         // Grok's session-start carries no repository, so it rides a transcript batch of its own. Best
         // effort: a session the server cannot attribute is still worth importing.
         if (classification.Meta.Cwd is { Length: > 0 } repoCwd && await detectRepository(repoCwd) is { } repo)
-            await Client(ctx.HttpClient, ctx.BaseUrl).PostSyntheticHookAsync("transcript", RepositoryBatch(sid, repo), ct);
+            await Client(ctx.HttpClient, ctx.BaseUrl).PostRepositoryAsync(sid, Vendor, repo, ct);
 
         var alreadyLoaded = classification.Status == ImportCommand.ClassificationStatus.AlreadyLoaded;
         var startLine     = classification.Status == ImportCommand.ClassificationStatus.Partial ? classification.ResumeFromLine : 0;
@@ -269,23 +269,6 @@ internal sealed class GrokImportSource(GrokPaths paths, Func<string, Task<Reposi
     // The server drops a model whose every token bucket is zero.
     static bool HasUsage(JsonProperty model) =>
         model.Name.Length > 0 && model.Value.IsObject && TokenBuckets.Any(k => model.Value.Num(k) > 0);
-
-    static JsonObject RepositoryBatch(string sessionId, RepositoryPayload repo) {
-        var node = new JsonObject();
-        if (repo.Owner is not null)     node["owner"]      = repo.Owner;
-        if (repo.RepoName is not null)  node["repo_name"]  = repo.RepoName;
-        if (repo.Branch is not null)    node["branch"]     = repo.Branch;
-        if (repo.RemoteUrl is not null) node["remote_url"] = repo.RemoteUrl;
-        if (repo.UserName is not null)  node["user_name"]  = repo.UserName;
-        if (repo.UserEmail is not null) node["user_email"] = repo.UserEmail;
-
-        return new JsonObject {
-            ["session_id"] = sessionId,
-            ["lines"]      = new JsonArray(),
-            ["vendor"]     = HarnessId.Grok.VendorId,
-            ["repository"] = node,
-        };
-    }
 
     RoutedImportClient Client(HttpClient http, string baseUrl) => new(http, time, baseUrl);
 

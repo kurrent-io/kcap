@@ -20,6 +20,7 @@ using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Harness.Claude;
 using Capacitor.Cli.Plans;
 using Capacitor.Cli.Recording.PrDetection;
+using Capacitor.Cli.SessionStartMemory;
 
 namespace Capacitor.Cli.Tests.Unit.Commands.Harness;
 
@@ -919,6 +920,32 @@ public class ClaudeHookCommandTests {
         await Assert.That(exit2).IsEqualTo(0);
         await Assert.That(stdout2).IsEqualTo("");
         await Assert.That(fx.MemoryIndexRequestCount).IsEqualTo(1); // NOT re-fetched
+    }
+
+    /// <summary>A compaction drops what SessionStart gave the agent, so each one is a delivery of its own: the
+    /// startup start has already spent the session's lease, which is what a second compaction would also meet.</summary>
+    [Test, NotInParallel]
+    public async Task every_compaction_gives_a_hosted_agent_its_memory_flows_and_wake_up_steering_again() {
+        using var fx = new Fixture(Config.Root) {
+            RespondJson         = "{}",
+            MemoryIndexBody     = """[{"memory_id":"m1","slug":"s","audience":"org","description":"d","kind":"preference"}]""",
+            FlowDefinitionsBody = ProactiveCatalog,
+            Hosted              = HostedNonParticipant,
+            TakesWakeUps        = true
+        };
+        fx.RegisterClaudeMcpServer("kcap-flows");
+        var sid = Guid.NewGuid().ToString("N");
+
+        foreach (var source in new[] { "startup", "compact", "compact" }) {
+            var (exit, stdout) = await RunCapturingStdoutAsync(() =>
+                fx.HandleAsync($$"""{"hook_event_name":"SessionStart","session_id":"{{sid}}","cwd":"{{AbsentCwd(Tmp)}}","source":"{{source}}"}"""));
+
+            await Assert.That(exit).IsEqualTo(0);
+            var ctx = JsonNode.Parse(stdout)!["hookSpecificOutput"]!["additionalContext"]!.GetValue<string>();
+            await Assert.That(ctx).Contains("Team memory");
+            await Assert.That(ctx).Contains("- code-review: After a change is complete.");
+            await Assert.That(ctx).Contains(SessionStartFlowsLane.WakeUpNudge);
+        }
     }
 
     /// <summary>A failed SessionStart POST answers without waiting for the memory lane, and the lane failing
@@ -2774,6 +2801,9 @@ public class ClaudeHookCommandTests {
 
         public string FlowDefinitionsBody { get; init; } = """{"definitions":[]}""";
 
+        /// <summary>Whether the server answers the wake-up probe as one with the feature on; otherwise the route is unknown.</summary>
+        public bool TakesWakeUps { get; init; }
+
         /// <summary>What the daemon exported into the session, as the hook reads it.</summary>
         public HostedAgent Hosted { get; init; } = HostedAgent.Terminal;
 
@@ -2909,6 +2939,9 @@ public class ClaudeHookCommandTests {
             _memoryServer.Given(Request.Create().WithPath("/api/flows/definitions").UsingGet())
                 .RespondWith(Response.Create().WithStatusCode(200)
                     .WithHeader("Content-Type", "application/json").WithBody(FlowDefinitionsBody));
+
+            if (TakesWakeUps)
+                _memoryServer.Given(Request.Create().WithPath("/api/wakeups").UsingGet()).RespondWith(Response.Create().WithStatusCode(400));
         }
 
         /// <summary>Installs the kcap plugin under the fixture's home with a bundled .mcp.json naming

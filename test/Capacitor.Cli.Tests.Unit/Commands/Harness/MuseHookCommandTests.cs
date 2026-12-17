@@ -650,6 +650,61 @@ public class MuseHookCommandTests : IDisposable {
         return stdout.ToString();
     }
 
+    /// <summary>The compaction restarts nothing, so the session keeps its one start on the server.</summary>
+    [Test]
+    public async Task Every_compaction_sends_the_context_again_without_a_second_start() {
+        await StartWithEveryFragmentAvailableAsync(sessionKind: null, hosted: false);
+
+        foreach (var _ in Enumerable.Range(0, 2)) {
+            var stdout = new StringWriter();
+            await Command().Handle(new StringReader(SessionStartPayload("compact")), stdout, _ => null, Today);
+
+            await Assert.That(stdout.ToString()).Contains("## Team memory");
+            await Assert.That(stdout.ToString()).Contains("Flows you may offer");
+            await Assert.That(stdout.ToString()).Contains("## Work items");
+        }
+
+        await Assert.That(HookPosts("/hooks/session-start").Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_resume_after_the_start_is_given_nothing_again() {
+        await StartWithEveryFragmentAvailableAsync(sessionKind: null, hosted: false);
+        var stdout = new StringWriter();
+
+        await Command().Handle(new StringReader(SessionStartPayload("resume")), stdout, _ => null, Today);
+
+        await Assert.That(stdout.ToString()).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_compaction_in_a_disabled_session_is_given_nothing() {
+        await StartWithEveryFragmentAvailableAsync(sessionKind: null, hosted: false);
+        DisabledSessions.Exclude(ParentDashless, Config.Root);
+        var stdout = new StringWriter();
+
+        await Command().Handle(new StringReader(SessionStartPayload("compact")), stdout, _ => null, Today);
+
+        await Assert.That(stdout.ToString()).IsEmpty();
+    }
+
+    /// <summary>A watcher already captures the session, so a repository list that now leaves it out withholds the
+    /// context and nothing else: an exclusion would also keep the session's end from being handed over.</summary>
+    [Test]
+    public async Task A_compaction_outside_the_allowed_repositories_gets_nothing_and_leaves_the_capture_alone() {
+        await StartWithEveryFragmentAvailableAsync(sessionKind: null, hosted: false);
+        var watchers = WatcherPaths.FromEnvironment(Config.Root);
+        Directory.CreateDirectory(watchers.Directory);
+        await File.WriteAllTextAsync(watchers.PidFile(ParentDashless), $"{Environment.ProcessId}\n{PidIdentity.Capture(Environment.ProcessId)}");
+        var stdout = new StringWriter();
+
+        await Command(profiles: Resolutions.Of(new Profile { ServerUrl = _server.Url, AllowedRepos = ["someone/else"] }))
+            .Handle(new StringReader(SessionStartPayload("compact")), stdout, _ => null, Today);
+
+        await Assert.That(stdout.ToString()).IsEmpty();
+        await Assert.That(DisabledSessions.IsDisabled(ParentDashless, Config.Root)).IsFalse();
+    }
+
     /// <summary>The control the two tests below are measured against.</summary>
     [Test]
     public async Task An_interactive_session_gets_every_fragment() {

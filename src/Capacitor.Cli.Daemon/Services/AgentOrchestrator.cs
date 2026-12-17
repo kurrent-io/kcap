@@ -950,8 +950,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // Null outside DaemonRunner: hosted sessions stay on their watchers.
             DaemonRecorder?                                   recorder = null,
             // Null outside DaemonRunner: no session is steered through the mod.
-            ModAttachments?                                   attachments = null
+            ModAttachments?                                   attachments = null,
+            // Null outside DaemonRunner: the subagents a vendor leaves out of its stream are not stored.
+            IHostedSubagents?                                 subagents = null
         ) {
+        _subagents       = subagents;
         _recorder        = recorder;
         _attachments     = attachments;
         if (attachments is not null) attachments.Hosts = Hosts;
@@ -1968,6 +1971,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     readonly AccountReadingSink? _readings;
     readonly DaemonRecorder? _recorder;
+
+    readonly IHostedSubagents? _subagents;
 
     /// <summary>Terminal sessions steered through the kcap-steering mod. Never in <see cref="_agents"/>: the daemon
     /// started none of them, so nothing that launches, resumes, counts, reaps or tears down hosted agents applies.</summary>
@@ -4472,6 +4477,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
             // Before the end: a transcript line landing behind it would reactivate the session.
             if (_recorder is { } recorder) await recorder.FinishAgentAsync(agent.Id, RecordingDrainBudget);
+            if (_subagents is { } subagents) await subagents.FinishAgentAsync(agent.Id, RecordingDrainBudget);
 
             // Tell the server to end the AgentSession. Claude doesn't reliably fire
             // its own session-end hook on SIGTERM/exit, so without this call the
@@ -6227,6 +6233,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         var runTask = ForwardAcpTranscriptAsync(agent, forwarder, acpCts.Token);
         agent.AcpForwarder = new AcpForwarderHandle(forwarder, runTask);
 
+        if (_subagents is { } subagents) {
+            subagents.Start(agent.Id, vendor, transcript.AcpSessionId, transcript.ResolvedModel);
+
+            // Teardown may have finished them between the check above and the start.
+            if (acpCts.IsCancellationRequested || agent.IsCleanupStarted) _ = subagents.FinishAgentAsync(agent.Id, RecordingDrainBudget);
+        }
+
         agent.TranscriptBound = true;
         transcript.ServerBindSettled(bound: true);
     }
@@ -7102,6 +7115,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
         // Before the project link goes. Finalization has done this already on every path but a failed launch's.
         if (_recorder is { } recorder) await recorder.FinishAgentAsync(agentId, RecordingDrainBudget);
+        if (_subagents is { } subagents) await subagents.FinishAgentAsync(agentId, RecordingDrainBudget);
 
         // One decision for every step below, read under the ledger lock: a shutdown's mark that took the lock before the
         // latch has set its flag by now, and one that takes it after sees the latch and keeps nothing.

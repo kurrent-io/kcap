@@ -36,8 +36,8 @@ internal sealed class SessionStartMemoryOrchestrator(
             var decision = SessionStartMemoryLifecyclePolicy.Decide(lifecycle);
             if (decision is SessionMemoryLifecycleDecision.IneligibleNoCommit or SessionMemoryLifecycleDecision.RetryLaterNoCommit)
                 return null;
-            // No lease: the host keeps nothing it was handed, so each start is its own delivery and a
-            // failed fetch simply leaves the next start to try again.
+            // No lease: the agent no longer has what an earlier start handed it, so each start is its own
+            // delivery and a failed fetch simply leaves the next one to try again.
             if (decision == SessionMemoryLifecycleDecision.EligibleEveryStart) {
                 var fresh = await provider.GetAsync(request with { Budget = Remaining() });
                 if (fresh.Fragment is null) return null;

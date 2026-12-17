@@ -24,6 +24,7 @@ public static class ToolSummary {
         ["Skill"] = ToolCategory.Skill,
         ["Task"] = ToolCategory.Agent, ["Agent"] = ToolCategory.Agent, ["TaskOutput"] = ToolCategory.Agent, ["TaskStop"] = ToolCategory.Agent,
         ["spawn_agent"] = ToolCategory.Agent, ["wait_agent"] = ToolCategory.Agent, ["send_input"] = ToolCategory.Agent, ["send_message"] = ToolCategory.Agent,
+        ["followup_task"] = ToolCategory.Agent,
         ["resume_agent"] = ToolCategory.Agent, ["interrupt_agent"] = ToolCategory.Agent, ["close_agent"] = ToolCategory.Agent, ["list_agents"] = ToolCategory.Agent,
         ["AskUserQuestion"] = ToolCategory.Question, ["request_user_input"] = ToolCategory.Question,
     };
@@ -120,7 +121,7 @@ public static class ToolSummary {
             case "ls":                                          return "Listed files";
             case "bashoutput":                                  return "Read shell output";
             case "killshell":                                   return "Stopped shell";
-            case "write_stdin" or "send_input" or "send_message": return "Sent input";
+            case "write_stdin" or "send_input" or "send_message" or "followup_task": return "Sent input";
             case "taskoutput":                                  return "Read agent output";
             case "taskstop" or "interrupt_agent" or "close_agent": return "Stopped agent";
             case "wait_agent":                                  return "Waited on agent";

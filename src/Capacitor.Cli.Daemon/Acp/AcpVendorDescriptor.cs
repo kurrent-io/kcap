@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Daemon.Harness.Grok;
 using Capacitor.Cli.Daemon.Harness.Kiro;
+using Capacitor.Cli.Daemon.Harness.MistralVibe;
 using Capacitor.Cli.Daemon.Harness.OpenCode;
 
 namespace Capacitor.Cli.Daemon.Acp;
@@ -111,7 +112,7 @@ internal sealed record AcpVendorDescriptor {
     /// required by that policy and unused by every other.</summary>
     public UnattendedToolAdmitter?      ToolAdmitter { get; }
 
-    /// <summary>Reads a turn's token usage from a notification other than <c>session/update</c>, for a
+    /// <summary>Reads a turn's usage from a notification other than <c>session/update</c>, for a
     /// vendor that reports it on its own extension method. Null for every vendor that does not.</summary>
     public Func<Core.Acp.AcpNotification, IReadOnlyList<Core.AcpEventEnvelope>>? TurnUsageReader { get; }
 
@@ -128,6 +129,10 @@ internal sealed record AcpVendorDescriptor {
     /// so the runtime fills in the title, kind and input the call announced. See <see cref="AcpAnnouncedToolCalls"/>.
     /// </summary>
     public bool                         CompletesPermissionToolCall { get; }
+
+    /// <summary>Builds the check for a command the vendor reports as completed whatever it exited with. Null for a
+    /// vendor whose own report says the command failed.</summary>
+    public Func<Core.UserHome, AcpFailedCommandReader>? FailedCommandReader { get; }
 
     public AcpVendorDescriptor(
             HarnessId                   Harness,
@@ -152,7 +157,9 @@ internal sealed record AcpVendorDescriptor {
                                         SubagentReader = null,
             AcpQuestionProtocol?        QuestionProtocol = null,
             bool                        CompletesPermissionToolCall = false,
-            bool                        InjectsKcapMcpServers = false
+            bool                        InjectsKcapMcpServers = false,
+            Func<Core.UserHome, AcpFailedCommandReader>?
+                                        FailedCommandReader = null
         ) {
         // Set first: every check below names {Vendor}, which derives from this.
         this.Harness = Harness;
@@ -212,6 +219,7 @@ internal sealed record AcpVendorDescriptor {
         this.SubagentReader  = SubagentReader;
         this.QuestionProtocol = QuestionProtocol;
         this.CompletesPermissionToolCall = CompletesPermissionToolCall;
+        this.FailedCommandReader = FailedCommandReader;
 
         if (UnattendedInteractionPolicy == AcpUnattendedInteractionPolicy.AllowlistedAutoApprove && ToolAdmitter is null)
             throw new ArgumentException(
@@ -311,7 +319,8 @@ internal static class AcpVendorDescriptors {
         ReviewFlowMcpTransport: AcpReviewFlowMcpTransport.SessionNew,
         // Ineligible: after a SIGKILLed owner, session/load fails on a durable stale-owner lock ("Session is
         // active in another process") that no retry clears.
-        SupportsReconnectResume: false
+        SupportsReconnectResume: false,
+        TurnUsageReader:     KiroAcpUsage.ReadMetadata
     );
 
     /// <summary>SST OpenCode as an ACP hosted agent (<c>opencode acp</c>), interactive and as an
@@ -421,6 +430,7 @@ internal static class AcpVendorDescriptors {
         SupportsMcpServers:  true,
         // vibe-acp 3.0.1 sends a permission request's toolCall as {toolCallId} alone.
         CompletesPermissionToolCall: true,
+        FailedCommandReader: MistralVibeCommandOutcome.For,
         // Both resume probes pass on vibe-acp 3.0.1: session/load replays before its response after a
         // tree kill mid-turn and after a graceful stop, and the reloaded session recalls its history.
         SupportsReconnectResume: true,

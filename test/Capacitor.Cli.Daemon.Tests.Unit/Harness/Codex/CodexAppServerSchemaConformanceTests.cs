@@ -45,6 +45,8 @@ public partial class CodexAppServerSchemaConformanceTests {
         await AssertProperties(combined, "TurnStartedNotification", "threadId", "turn");
         await AssertProperties(combined, "ThreadTokenUsageUpdatedNotification",
             "threadId", "turnId", "tokenUsage");
+        await AssertProperties(combined, "ThreadTokenUsage",
+            "total", "last", "modelContextWindow");
         await AssertProperties(combined, "TokenUsageBreakdown",
             "inputTokens", "cachedInputTokens", "outputTokens", "reasoningOutputTokens", "totalTokens");
 
