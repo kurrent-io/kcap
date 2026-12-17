@@ -504,7 +504,7 @@ sealed class UninstallCommand(
 
     static bool StackOccupied(LocalRoot root) => StackDirectories.Any(name => Occupied(root, name));
 
-    // logs/install.log is a bundle fetch that never installed a server. Anything else in that directory is the server's.
+    // The fetch log is the file logs/install.log. A directory of that name, or any other entry, is the server's.
     static bool Occupied(LocalRoot root, string name) {
         var path = Path.Combine(root.Directory, name);
         if (!Directory.Exists(path)) return false;
@@ -512,11 +512,14 @@ sealed class UninstallCommand(
 
         var installLog = LocalLogFiles.Install(root);
         try {
-            return Directory.EnumerateFileSystemEntries(path).Any(entry => !SamePath(entry, installLog));
+            return Directory.EnumerateFileSystemEntries(path).Any(entry => !FetchLogFile(entry, installLog));
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             return true;
         }
     }
+
+    static bool FetchLogFile(string entry, string installLog) =>
+        SamePath(entry, installLog) && !Directory.Exists(entry);
 
     static bool SamePath(string left, string right) =>
         string.Equals(Path.GetFullPath(left), Path.GetFullPath(right),

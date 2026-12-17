@@ -1034,6 +1034,21 @@ public class UninstallCommandTests {
     }
 
     [Test]
+    public async Task A_directory_named_install_log_stops_uninstall() {
+        await using var fixture = await Fixture.CreateAsync();
+        var nested = fixture.Temp.CreateDir(".config", "kcap", "local", "logs", "install.log")
+            .CreateFile("server.out.log", "listening\n");
+        var profiles = fixture.Temp.CreateFile([".config", "kcap", "profiles.json"], "{}");
+
+        var exit = await NewCommand(fixture).HandleAsync(["uninstall", "--yes"]);
+
+        await Assert.That(exit).IsEqualTo(1);
+        await Assert.That(fixture.Err.ToString()).Contains("without an active registry");
+        await Assert.That(File.Exists(profiles)).IsTrue();
+        await Assert.That(File.Exists(nested)).IsTrue();
+    }
+
+    [Test]
     public async Task A_bundle_fetch_log_is_not_a_server_another_build_must_keep() {
         await using var fixture = await Fixture.CreateAsync();
         var root = LocalRoot.Resolve(null, fixture.UserHome);
@@ -1044,6 +1059,20 @@ public class UninstallCommandTests {
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(Directory.Exists(fixture.ConfigDir)).IsFalse();
         await Assert.That(fixture.Out.ToString()).DoesNotContain("Keep the local server");
+    }
+
+    [Test]
+    public async Task A_directory_named_install_log_is_a_server_another_build_must_keep() {
+        await using var fixture = await Fixture.CreateAsync();
+        var root = LocalRoot.Resolve(null, fixture.UserHome);
+        var nested = fixture.Temp.CreateDir(".config", "kcap", "local", "logs", "install.log")
+            .CreateFile("server.out.log", "listening\n");
+
+        var exit = await NewCommand(fixture, stacks: new UnsupportedStackFactory(root)).HandleAsync(["uninstall", "--yes"]);
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(File.Exists(nested)).IsTrue();
+        await Assert.That(fixture.Out.ToString()).Contains($"Keep the local server in {root.Directory}");
     }
 
     const string LocalUrl = "http://localhost:9473";
