@@ -28,6 +28,7 @@ using Capacitor.Cli.Daemon.Harness.Muse;
 using Capacitor.Models.Transcripts.Harness.Claude;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Recording;
+using Capacitor.Cli.Recording.Capture;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -3556,7 +3557,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
             if (start.Transcript is { } source)
                 transcriptStage = new TranscriptRedactionStage(source.Envelopes, source.EnvelopesAreLossless, journal, _logger, _time,
-                    droppedUpstream: () => source.DroppedCanonicalEnvelopes);
+                    droppedUpstream: () => source.DroppedCanonicalEnvelopes, redact: TranscriptRedaction);
 
             var agent = new AgentInstance(agentId, prompt, registeredModel, effort, repoPath, cmd.Vendor, runtime, worktree, cts, account) {
                 CreatedAt = startedAtUtc, LastOutputAt = startedAtUtc, KcapSessionId = kcapSessionId,
@@ -6441,6 +6442,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// Settable so tests don't wait for the real value.
     /// </summary>
     internal TimeSpan AcpFinalDrainBudget { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>Test-only: replaces the redaction each transcript stage runs, so a test can hold an envelope.</summary>
+    internal Func<AcpEventEnvelope, RedactionBudget, AcpEventEnvelope?>? TranscriptRedaction { get; set; }
 
     /// <summary>Paced retry cadence for the background <c>ConfirmSessionLaunch</c> loop
     /// (transient failures only; it runs for the agent's lifetime and never tears it down). Settable so

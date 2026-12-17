@@ -1,6 +1,8 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
+using Capacitor.Cli.Recording;
+using TUnit.Assertions.Enums;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
@@ -300,6 +302,48 @@ public class AgentOrchestratorAcpForwardingTests {
         } finally {
             neverRecovers.Cancel(); // release the still-blocked background send so nothing leaks past the test
         }
+    }
+
+    /// <summary>The redaction below never succeeds, so only the stop ending the hold before the forwarder's final
+    /// drain lets the held envelope, withheld, and the one behind it reach the server inside the budget.</summary>
+    [Test]
+    public async Task An_envelope_held_for_redaction_at_stop_is_withheld_in_time_for_the_final_drain() {
+        const string token = "ghp_0123456789abcdefghij";
+        using var repoPath = GitRepo.CreateWithCommit();
+
+        var unregistered  = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held          = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var server        = new CaptureServerConnection { OnAgentUnregistered = () => unregistered.TrySetResult() };
+        var cursorFactory = new SpyAcpHostedAgentRuntimeFactory();
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [cursorFactory]
+        );
+        // Without the stop the hold never ends, whatever the budget, so a generous one costs a passing run nothing.
+        orch.AcpFinalDrainBudget = BoundedWait.Deadline;
+        orch.TranscriptRedaction = (e, _) => {
+            if (e.ToolResult?.Contains(token, StringComparison.Ordinal) != true) return e;
+            held.TrySetResult();
+            return null;
+        };
+
+        var cmd = AgentOrchestratorHarness.NewCursorLaunch("agent-acp-held", repoPath);
+        await orch.HandleLaunchAgentForTest(cmd);
+        await server.AcpEventsCallSignal.Reader.ReadAsync().AsTask().WaitAsync(WaitHarness.AcpHangGuard); // SessionStarted@0
+
+        var runtime = cursorFactory.LastRuntime!;
+        runtime.EnvelopesWriter.TryWrite(new AcpEventEnvelope(Kind: AcpEventKind.ToolResult, ToolResult: $"cat .env: {token}"));
+        runtime.EnvelopesWriter.TryWrite(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "after the hold"));
+        await held.Task.WaitAsync(WaitHarness.AcpHangGuard);
+
+        await orch.HandleStopAgentForTest(cmd.AgentId).WaitAsync(WaitHarness.AcpHangGuard);
+        await unregistered.Task.WaitAsync(WaitHarness.AcpHangGuard);
+
+        var sent = server.AcpEventsCalls.SelectMany(c => c.Envelopes).Where(e => e.Kind != AcpEventKind.SessionStarted).ToList();
+
+        await Assert.That(sent.Select(e => e.ToolResult ?? e.Text).ToList()).IsEquivalentTo(
+            new string?[] { SecretRedactor.RedactedMarker, "after the hold" }, CollectionOrdering.Matching);
     }
 
     // ── Per-agent CTS ───────────────────────────────────────────────────────────────────
