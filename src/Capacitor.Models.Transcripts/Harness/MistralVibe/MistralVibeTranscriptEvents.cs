@@ -128,7 +128,7 @@ public sealed partial class MistralVibeTranscriptEvents : ITranscriptProjection 
 
         if (effect.Obj("state") is { } state && EffectResultText(state) is { } resultText) {
             var result = new ToolResultReceived { CallId = callId, Result = resultText, Timestamp = ts };
-            if (Failed(state)) result.Extensions[AcpExtension.Slug] = AcpExtension.ToolResultError();
+            if (Failed(toolName, state)) result.Extensions[AcpExtension.Slug] = AcpExtension.ToolResultError();
             events.Add(new CanonicalEvent(CanonicalEventTypes.Of(result), result, TranscriptIds.Sibling(recordId, "result"), at, recordTs));
         }
 
@@ -136,17 +136,23 @@ public sealed partial class MistralVibeTranscriptEvents : ITranscriptProjection 
     }
 
     /// Whether a settled effect failed, a denied one included. A cancelled or skipped call was called off, not failed.
-    static bool Failed(JsonElement state) =>
+    static bool Failed(string toolName, JsonElement state) =>
         state.Str("status") switch {
             "failed"    => true,
-            "completed" => ShellFailed(state.Obj("output")),
+            "completed" => ShellFailed(toolName, state.Obj("output")),
             _           => false,
         };
 
     /// Vibe completes a shell command that ran whatever it exited with, so its exit code is what tells a failure.
-    static bool ShellFailed(JsonElement? output) =>
+    static bool ShellFailed(string toolName, JsonElement? output) =>
         output?.Obj("structured_content") is { } shell
-     && (shell.Num("returncode") is not (null or 0) || shell.Bool("timed_out") == true);
+            ? shell.Num("returncode") is not (null or 0) || shell.Bool("timed_out") == true
+            : toolName == "bash" && output?.Arr("content") is { } blocks && LongShellFailure().IsMatch(JoinTextBlocks(blocks, "text"));
+
+    // A long result keeps its shell record only as indented JSON text, cut in the middle of its long fields. The command's
+    // own output cannot hold such a line, because JSON escapes its newlines.
+    [GeneratedRegex(@"^  ""(?:returncode"": (?!0,?\r?$)-?\d+|timed_out"": true),?\r?$", RegexOptions.Multiline)]
+    private static partial Regex LongShellFailure();
 
     /// The settled text of an effect's <c>state</c>, or null while it is still pending or running.
     static string? EffectResultText(JsonElement state) {
