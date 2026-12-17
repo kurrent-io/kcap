@@ -123,6 +123,40 @@ public class KiroCrewSessionEndWatchTests {
         await Assert.That(watch.IsFinished()).IsTrue();
     }
 
+    [Test]
+    public async Task A_closed_chat_is_finished_only_once_its_log_stops_changing() {
+        Map($"sess_{Sid}");
+        Log();
+        ChatFile(LastLine.AddSeconds(-1));
+        var watch = Watch(Sid);
+
+        for (var i = 1; i <= 4; i++) {
+            await Assert.That(watch.IsFinished()).IsFalse();
+            File.SetLastWriteTimeUtc(Tmp.PathTo("sessions", "7cc896b9", $"sess_{Sid}", "messages.jsonl"), LastLine.UtcDateTime.AddSeconds(i));
+        }
+
+        await Assert.That(watch.IsFinished()).IsFalse();
+        await Assert.That(watch.IsFinished()).IsFalse();
+        await Assert.That(watch.IsFinished()).IsTrue();
+    }
+
+    /// <summary>Crew rewrites the map in place, so a check can find it unreadable.</summary>
+    [Test]
+    public async Task A_check_that_cannot_read_the_map_starts_the_count_again() {
+        Map($"sess_{Sid}");
+        Log();
+        ChatFile(LastLine.AddSeconds(60));
+        var watch = Watch(Sid);
+        watch.IsFinished();
+        watch.IsFinished();
+
+        Tmp.CreateFile(["crew", "session_map.json"], "{");
+        await Assert.That(watch.IsFinished()).IsFalse();
+
+        Map($"sess_{Sid}");
+        await Assert.That(watch.IsFinished()).IsFalse();
+    }
+
     /// <summary>A chat also reached from Slack goes on after its tab is closed.</summary>
     [Test]
     public async Task A_closed_chat_still_being_written_is_not_finished() {

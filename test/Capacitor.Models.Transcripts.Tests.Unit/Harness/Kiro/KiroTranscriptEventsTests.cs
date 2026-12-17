@@ -115,6 +115,13 @@ public class KiroTranscriptEventsTests {
     }
 
     [Test]
+    public async Task A_dashboard_request_opening_like_crews_aws_note_is_kept_whole() {
+        const string request = "[AWS ACCESS] Production fails with the staging profile.\n\nExplain the failure.";
+
+        await Assert.That(ContentOf("[RUNTIME] KiroCrew dashboard\n(inline.)[CURRENT USER REQUEST -- respond to this]\n" + request)).IsEqualTo(request);
+    }
+
+    [Test]
     public async Task Hook_output_ahead_of_a_prompt_crew_did_not_wrap_is_kept_whole() {
         const string text = "[Hook context]\nmine\n[End hook context]\n\nwhy?";
 

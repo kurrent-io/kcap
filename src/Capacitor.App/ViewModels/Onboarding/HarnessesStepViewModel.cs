@@ -475,8 +475,7 @@ public sealed class HarnessesStepViewModel : ReactiveObject, IWizardStep {
     public static Func<CancellationToken, Task<IReadOnlyDictionary<HarnessId, DetectedAgent>>> BuildDetectionFeed(
             ILoginShellProbe probe, HarnessRegistry harnesses) =>
         async ct => {
-            var terminalPath = await probe.TerminalPathAsync(ct).ConfigureAwait(false);
-            var searched = terminalPath is null ? harnesses : harnesses.Searching(BinaryProbe.Searching(terminalPath));
+            var searched = await SearchingTerminalPathAsync(probe, harnesses, ct).ConfigureAwait(false);
 
             // A snapshot rather than the live registry: rows are built once and must not move under
             // the user while they are choosing.
@@ -484,4 +483,15 @@ public sealed class HarnessesStepViewModel : ReactiveObject, IWizardStep {
                 .Where(x => x.Detected.Detected)
                 .ToDictionary(x => x.Id, x => x.Detected);
         };
+
+    /// Whether kcap is wired into an agent, over the same search path as the detection feed: an app's own wiring
+    /// counts only while the agent's CLI is absent. Blocks on the shell probe, so never call it on the UI thread.
+    public static Func<HarnessId, bool> BuildWiringCheck(ILoginShellProbe probe, HarnessRegistry harnesses) =>
+        id => SearchingTerminalPathAsync(probe, harnesses, CancellationToken.None).GetAwaiter().GetResult().IsWired(id);
+
+    static async Task<HarnessRegistry> SearchingTerminalPathAsync(
+            ILoginShellProbe probe, HarnessRegistry harnesses, CancellationToken ct) =>
+        await probe.TerminalPathAsync(ct).ConfigureAwait(false) is { } path
+            ? harnesses.Searching(BinaryProbe.Searching(path))
+            : harnesses;
 }

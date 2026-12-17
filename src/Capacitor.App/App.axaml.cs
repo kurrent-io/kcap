@@ -2051,7 +2051,7 @@ public partial class App : Application {
         var shimTarget = ShimTargetFor(cli.CliPath, Program.Host.CliOutlivesApp);
         return new HarnessesSettingsViewModel(settings, cli,
             HarnessesStepViewModel.BuildDetectionFeed(probe, harnesses), _shutdown.Token,
-            harnesses.IsWired,
+            HarnessesStepViewModel.BuildWiringCheck(probe, harnesses),
             toolsMemory: _appState,
             // The daemon's stored answer, unless a change made here just rewrote the hooks it describes.
             isUntrusted: (id, askTool) => id == HarnessId.Codex && CodexHooksUntrusted(harnesses, askTool),

@@ -19,6 +19,7 @@ public static class KiroCrewPromptEnvelope {
 
     /// Crew's own note ahead of a sub-agent's request, closed by a blank line.
     const string AwsNote = "[AWS ACCESS] ";
+    const string SubagentRuntimeLine = "\n[RUNTIME] KiroCrew subagent";
 
     /// Every envelope names the Crew interface on its runtime line; the opener alone is too common a shape
     /// to discard a prompt's text on.
@@ -53,11 +54,15 @@ public static class KiroCrewPromptEnvelope {
         if (EnvelopeStart(prompt) is not { } envelopeStart || !Opens(prompt[envelopeStart..])) return null;
 
         var at = prompt[envelopeStart..].IndexOf(RequestMarker, StringComparison.Ordinal);
-        if (at < 0 || !HasRuntimeLine(prompt.Slice(envelopeStart, at))) return null;
+        if (at < 0) return null;
+
+        var envelope = prompt.Slice(envelopeStart, at);
+        if (!HasRuntimeLine(envelope)) return null;
 
         // Kept exactly as sent: a request can open with indented code.
         var start = envelopeStart + at + RequestMarker.Length;
-        if (prompt[start..].StartsWith(AwsNote, StringComparison.Ordinal)
+        if (envelope.Contains(SubagentRuntimeLine, StringComparison.Ordinal)
+         && prompt[start..].StartsWith(AwsNote, StringComparison.Ordinal)
          && prompt[start..].IndexOf("\n\n", StringComparison.Ordinal) is >= 0 and var noteEnd) start += noteEnd + 2;
 
         return prompt[start..].IsWhiteSpace() ? null : start;

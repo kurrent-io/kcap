@@ -47,6 +47,7 @@ public sealed class KiroCrewSessionEndWatch(KiroCrewPaths crew, string sessionsD
     string? _chatKey;
     int     _absentChat;
     int     _closedChat;
+    DateTime? _closedLogWrite;
 
     /// <summary>Whether Crew has finished with the session. False whenever Crew's files say nothing
     /// about it, so a plain Kiro session is never ended here.</summary>
@@ -106,12 +107,19 @@ public sealed class KiroCrewSessionEndWatch(KiroCrewPaths crew, string sessionsD
             ? KiroKasSessions.MessagesPath(kas)
             : Path.Combine(sessionsDir, $"{session:D}.jsonl");
 
-        return File.Exists(log) && File.GetLastWriteTimeUtc(log) <= (closedAt + TurnStopsWithin).UtcDateTime;
+        if (!File.Exists(log)) return false;
+
+        var written = File.GetLastWriteTimeUtc(log);
+        if (written != _closedLogWrite) _closedChat = 0;
+        _closedLogWrite = written;
+
+        return written <= (closedAt + TurnStopsWithin).UtcDateTime;
     }
 
     bool ChatMovedOn(Guid session) {
         if (KiroCrewRecords.Read(crew.SessionMapJson) is not { } map) {
             _absentChat = 0;
+            _closedChat = 0;
 
             return false;
         }
@@ -132,6 +140,8 @@ public sealed class KiroCrewSessionEndWatch(KiroCrewPaths crew, string sessionsD
 
             discarded |= KiroCrewRecords.GuidOf(entry, "discarded_sid") == session;
         }
+
+        _closedChat = 0;
 
         // Never seen as current: replaced before this watcher first looked.
         if (_chatKey is null) return discarded;
