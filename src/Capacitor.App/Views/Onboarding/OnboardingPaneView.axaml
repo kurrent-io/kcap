@@ -142,7 +142,7 @@
     </UserControl.DataTemplates>
 
     <Panel>
-        <app:ModernBackdrop Classes="onboardingBackdrop" />
+        <app:ModernBackdrop />
         <Grid RowDefinitions="Auto,*">
             <Border Grid.Row="0" Classes="onboardingDragStrip" Background="Transparent"
                     PointerPressed="OnChromePointerPressed">

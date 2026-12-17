@@ -380,13 +380,6 @@ public sealed class HistoryStepViewModel : ReactiveObject, IWizardStep {
 
     HistoryWindowOption SelectedWindow => _windows.FirstOrDefault(w => w.IsSelected) ?? _windows[1];
 
-    /// Starts discovery ahead of entering the page when the edition is settled and no run is already in flight.
-    internal void WarmDiscovery(CancellationToken ct) {
-        if (_discovered && _discoveredLocal == _onLocalPath() && State != HistoryState.Unreadable) return;
-        if (_cli.CliPath is null) return;
-        _ = OnEnterAsync(ct);
-    }
-
     public Task OnEnterAsync(CancellationToken ct) {
         // The list the user may already have adjusted stands. A discovery that could not read the disk
         // is asked again.

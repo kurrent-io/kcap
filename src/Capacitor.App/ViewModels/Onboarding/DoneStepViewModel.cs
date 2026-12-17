@@ -30,6 +30,7 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
     bool               _preparing;
     string?            _readyFor;
     bool               _entered;
+    bool               _detached;
     bool               _detailsVisible;
 
     /// <param name="prepare">Brings the daemon up and reports the install, answering whether the
@@ -57,7 +58,8 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
     }
 
     internal void Detach() {
-        _entered = false;
+        _detached = true;
+        _entered  = false;
         _restateSub?.Dispose();
         if (_current.Import is INotifyPropertyChanged import) import.PropertyChanged -= OnImportChanged;
     }
@@ -300,6 +302,7 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
 
     /// Re-read on every entry: Back-then-forward can change what the earlier pages did.
     public Task OnEnterAsync(CancellationToken ct) {
+        if (_detached) return Task.CompletedTask;
         _entered = true;
         Refresh();
         // Back to sign-in can switch to a server that has not had this install's report.
@@ -316,6 +319,7 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
     }
 
     void Refresh() {
+        if (_detached) return;
         if (_current.Import is INotifyPropertyChanged before) before.PropertyChanged -= OnImportChanged;
         _current = _facts();
         if (_current.Import is INotifyPropertyChanged after) after.PropertyChanged += OnImportChanged;
@@ -325,7 +329,7 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
     /// Ready holds for the server that took the report: a later failure cannot make it ask again,
     /// but a different server has to be prepared afresh.
     async Task PrepareAsync(bool retry) {
-        if (_prepare is null || _preparing || Readiness == WorkspaceReadiness.Ready) return;
+        if (_detached || _prepare is null || _preparing || Readiness == WorkspaceReadiness.Ready) return;
 
         _preparing      = true;
         _detailsVisible = false;
@@ -340,6 +344,8 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
         } finally {
             _preparing = false;
         }
+
+        if (_detached) return;
 
         // The service card reads the run that just settled.
         Refresh();
