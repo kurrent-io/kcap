@@ -3,7 +3,6 @@ using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Harness.MistralVibe;
 using Microsoft.Extensions.Time.Testing;
-using TUnit.Core.Enums;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
@@ -62,6 +61,9 @@ public sealed class MistralVibeSubagentFollowerTests : IDisposable {
         Tmp.CreateFile($"child-{AgentId}/listing-summary.json",
             $$"""{"entry":{"session":{"status":{"type":"{{status}}"} },"identity":{"kind":"subagent","root_session_id":"{{Parent}}","parent_session_id":"{{Parent}}"} } }""");
     }
+
+    static void NeedsFileModes() =>
+        Skip.Unless(!OperatingSystem.IsWindows() && !Environment.IsPrivilegedProcess, "needs POSIX permissions and an unprivileged user");
 
     async Task RunAsync(MistralVibeSubagentFollower follower, int seconds) {
         for (var i = 0; i < seconds; i++) {
@@ -191,8 +193,9 @@ public sealed class MistralVibeSubagentFollowerTests : IDisposable {
     /// <summary>A store that becomes readable again looks no different from outside, so a finish that missed part of it
     /// would never be looked at again.</summary>
     [Test]
-    [ExcludeOn(OS.Windows), UnsupportedOSPlatform("windows")]
+    [UnsupportedOSPlatform("windows")]
     public async Task A_subagent_whose_store_could_not_be_read_is_finished_later() {
+        NeedsFileModes();
         Parented(Spawn("explore"));
         Child("running", Message("c1", "looking"));
         var follower = Follower();
@@ -210,8 +213,9 @@ public sealed class MistralVibeSubagentFollowerTests : IDisposable {
     }
 
     [Test]
-    [ExcludeOn(OS.Windows), UnsupportedOSPlatform("windows")]
+    [UnsupportedOSPlatform("windows")]
     public async Task A_session_that_cannot_be_read_for_a_while_does_not_end_the_follower() {
+        NeedsFileModes();
         Parented(Spawn("explore"));
         Child("running", Message("c1", "looking"));
         var follower = Follower();
@@ -279,6 +283,23 @@ public sealed class MistralVibeSubagentFollowerTests : IDisposable {
         await RunAsync(Follower(serverHolds: 0), seconds: 10);
         await Assert.That(_spawned).IsNotEmpty();
         await Assert.That(Posted("subagent-start")).IsEmpty();
+    }
+
+    /// <summary>Disabling deletes what the server holds, so a post that follows it would put part of the session back.</summary>
+    [Test]
+    public async Task A_session_disabled_while_a_subagent_is_being_stored_gets_no_further_post() {
+        Parented(Spawn("explore"));
+        Child("running", Message("c1", "looking"));
+        var follower = Follower();
+        _server.Given(Request.Create().WithPath("/api/sessions/*/last-line").UsingGet()).AtPriority(-1).RespondWith(Response.Create().WithCallback(_ => {
+            DisabledSessions.Mark(Session, Config.Root);
+
+            return new WireMock.ResponseMessage { StatusCode = 404 };
+        }));
+
+        await follower.FinishAllAsync();
+
+        await Assert.That(_server.LogEntries.Count(e => e.RequestMessage.Method == "POST")).IsEqualTo(0);
     }
 
     [Test]

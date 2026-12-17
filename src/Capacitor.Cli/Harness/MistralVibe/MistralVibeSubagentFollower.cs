@@ -145,7 +145,10 @@ sealed class MistralVibeSubagentFollower(
         var       server = new RoutedImportClient(client, time, profiles.Resolution.ServerUrl!);
 
         // The server forgets across a restart that it recorded a start, and would record a second run of the subagent.
-        if (await server.FetchServerWatermarkAsync(_sessionId, ct, child.AgentId) is null
+        var known = await server.FetchServerWatermarkAsync(_sessionId, ct, child.AgentId) is not null;
+        ThrowIfDisabled();
+
+        if (!known
          && !await server.PostSyntheticHookAsync("subagent-start", SubagentHookPayloads.Start(_sessionId, child.AgentId, child.AgentType, child.Copy), ct))
             throw new HttpRequestException("the server did not accept its start");
 
@@ -165,6 +168,7 @@ sealed class MistralVibeSubagentFollower(
         var copied  = MistralVibeLiveTranscript.Sync(child.Dir, child.Copy, model) is { Partial: false };
         var drained = await watchers.InlineDrainAsync(_sessionId, child.Copy, child.AgentId, vendor: "mistral-vibe");
 
+        ThrowIfDisabled();
         var status = await SubagentLifecycleHooks.PostStopAsync(profiles, http, time, _sessionId, child.AgentId, child.AgentType, child.Copy);
         if (status is < 200 or >= 300 && HookSpool.IsRetryable(status)) throw new HttpRequestException($"the server answered its end with {status}");
 
@@ -173,6 +177,12 @@ sealed class MistralVibeSubagentFollower(
 
         File.WriteAllText(child.FinishedFile, Text(signature));
         log($"Mistral Vibe subagent {child.AgentId} is finished");
+    }
+
+    /// <summary>Asked again before each post, since disabling also deletes what the server holds and a later post would put
+    /// part of it back.</summary>
+    void ThrowIfDisabled() {
+        if (DisabledSessions.IsDisabledByPerson(_sessionId, config)) throw new IOException("storing this session was turned off");
     }
 
     /// <summary>One subagent's trouble must not keep the others from being stored, and is said once while it lasts.</summary>

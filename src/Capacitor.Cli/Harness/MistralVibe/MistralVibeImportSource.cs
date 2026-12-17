@@ -254,8 +254,9 @@ internal sealed class MistralVibeImportSource(
 
     /// <summary>A unified session's whole token total rides its last assistant message, the same
     /// stamp a live recording spreads across turns.</summary>
-    IReadOnlyList<string> StampedLines(MistralVibeSession session) =>
-        MistralVibeUsageStamp.Apply(session.Lines, MistralVibeTokenUsage.Zero, session.Usage,
+    IReadOnlyList<string> StampedLines(MistralVibeSession session) => session.Partial
+        ? throw new IOException("part of the session could not be read, and what is left would pass for all of it")
+        : MistralVibeUsageStamp.Apply(session.Lines, MistralVibeTokenUsage.Zero, session.Usage,
             MistralVibeConfigToml.ConfiguredModel(paths.ConfigToml));
 
     static (string Path, bool IsTemp) ResolveTranscriptFile(IReadOnlyDictionary<string, object?> sourceMeta, IReadOnlyList<string> lines) {

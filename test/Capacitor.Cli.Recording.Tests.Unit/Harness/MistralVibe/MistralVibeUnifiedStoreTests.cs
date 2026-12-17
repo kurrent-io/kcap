@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using Capacitor.Cli.Recording.Harness.MistralVibe;
 
 namespace Capacitor.Cli.Recording.Tests.Unit.Harness.MistralVibe;
@@ -37,6 +38,23 @@ public class MistralVibeUnifiedStoreTests {
         Publish(session, """{"path":"projection-state.json","sha256":"x"}""");
         Tmp.CreateFile($"{session}/generations/{Generation}/projection-state.json",
             "{\"snapshot\":{\"history\":{\"entries\":[" + string.Join(",", entries) + "]}}}");
+    }
+
+    [Test]
+    [Arguments("generations/{0}/projection-state.json")]
+    [Arguments("generations/{0}/manifest.json")]
+    [Arguments("CURRENT")]
+    [Arguments("journal/0000000000000002.jsonl")]
+    [UnsupportedOSPlatform("windows")]
+    public async Task A_file_that_cannot_be_read_makes_the_session_partial(string file) {
+        Skip.Unless(!OperatingSystem.IsWindows() && !Environment.IsPrivilegedProcess, "needs POSIX permissions and an unprivileged user");
+        PublishInline("s", Message("m1", "user", "list files"));
+        Tmp.CreateFile("s/journal/0000000000000002.jsonl", "");
+        await Assert.That(MistralVibeUnifiedStore.Read(Tmp.PathTo("s")).Partial).IsFalse();
+
+        File.SetUnixFileMode(Tmp.PathTo($"s/{string.Format(file, Generation)}"), UnixFileMode.None);
+
+        await Assert.That(MistralVibeUnifiedStore.Read(Tmp.PathTo("s")).Partial).IsTrue();
     }
 
     [Test]

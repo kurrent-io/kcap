@@ -14,7 +14,11 @@ namespace Capacitor.Cli.Daemon.Harness.MistralVibe;
 sealed partial class HostedVibeSubagents(DaemonConfig config, TimeProvider time, ILogger<HostedVibeSubagents> logger) : IHostedSubagents {
     static readonly TimeSpan RestartDelay = TimeSpan.FromSeconds(10);
 
-    /// <summary>A helper that lived this long was working, so its exit does not count towards giving up.</summary>
+    /// <summary>The wait once <see cref="MaxQuickExits"/> is reached. It never stops trying, since nothing else would
+    /// start the helper again for as long as the agent runs.</summary>
+    static readonly TimeSpan SlowRestartDelay = TimeSpan.FromMinutes(5);
+
+    /// <summary>A helper that lived this long was working, so its exit is not a quick one.</summary>
     static readonly TimeSpan Settled = TimeSpan.FromMinutes(1);
 
     const int MaxQuickExits = 3;
@@ -31,8 +35,7 @@ sealed partial class HostedVibeSubagents(DaemonConfig config, TimeProvider time,
         if (vendor != HarnessId.MistralVibe.VendorId) return;
 
         lock (_gate) {
-            // One that gave up gets another chance.
-            if (_runs.TryGetValue((agentId, sessionId), out var known) && !known.Done.IsCompleted) return;
+            if (_runs.ContainsKey((agentId, sessionId))) return;
 
             var run = _runs[(agentId, sessionId)] = new();
             run.Done = Task.Run(() => SuperviseAsync(run, agentId, sessionId, model));
@@ -71,12 +74,9 @@ sealed partial class HostedVibeSubagents(DaemonConfig config, TimeProvider time,
             }
 
             quickExits = time.GetElapsedTime(started) < Settled ? quickExits + 1 : 0;
-            if (quickExits == MaxQuickExits) {
-                LogGaveUp(agentId);
-                return;
-            }
+            if (quickExits == MaxQuickExits) LogKeepsExiting(agentId);
 
-            try { await run.Ending.Task.WaitAsync(RestartDelay, time); } catch (TimeoutException) { /* time for another try */ }
+            try { await run.Ending.Task.WaitAsync(quickExits < MaxQuickExits ? RestartDelay : SlowRestartDelay, time); } catch (TimeoutException) { /* time for another try */ }
         }
     }
 
@@ -136,8 +136,8 @@ sealed partial class HostedVibeSubagents(DaemonConfig config, TimeProvider time,
     [LoggerMessage(Level = LogLevel.Warning, Message = "Agent {AgentId}: the process storing its subagents could not start")]
     partial void LogStartFailed(Exception ex, string agentId);
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "Agent {AgentId}: gave up storing its subagents after repeated exits")]
-    partial void LogGaveUp(string agentId);
+    [LoggerMessage(Level = LogLevel.Error, Message = "Agent {AgentId}: the process storing its subagents keeps exiting; it is now tried every few minutes")]
+    partial void LogKeepsExiting(string agentId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Agent {AgentId}: its subagents were still being stored when the session ended")]
     partial void LogSlowFinish(string agentId);

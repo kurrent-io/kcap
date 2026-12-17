@@ -124,18 +124,20 @@ public static class MistralVibeUnifiedStore {
     }
 
     static FoldState Fold(string sessionDir) {
-        var (state, segments) = Snapshot(sessionDir);
+        var unread = false;
+        var (state, segments) = Snapshot(sessionDir, ref unread);
+        state.Partial = unread;
         foreach (var (path, firstSequence) in segments) Replay(path, firstSequence, state);
         return state;
     }
 
     /// <summary>The published generation's history and the journal segment that continues it. A
     /// session with no readable generation yet replays every segment from an empty history.</summary>
-    static (FoldState State, IReadOnlyList<(string Path, long FirstSequence)> Segments) Snapshot(string sessionDir) {
-        if (ReadJson(Path.Combine(sessionDir, "CURRENT")) is { } current) {
+    static (FoldState State, IReadOnlyList<(string Path, long FirstSequence)> Segments) Snapshot(string sessionDir, ref bool unread) {
+        if (ReadJson(Path.Combine(sessionDir, "CURRENT"), ref unread) is { } current) {
             using (current) {
                 if (current.RootElement.Str("generation") is { Length: > 0 } generation && generation.All(char.IsAsciiDigit)
-                 && Generation(sessionDir, Path.Combine(sessionDir, "generations", generation)) is { } published)
+                 && Generation(sessionDir, Path.Combine(sessionDir, "generations", generation), ref unread) is { } published)
                     return published;
             }
         }
@@ -147,8 +149,8 @@ public static class MistralVibeUnifiedStore {
         return (new FoldState(), segments);
     }
 
-    static (FoldState, IReadOnlyList<(string, long)>)? Generation(string sessionDir, string generationDir) {
-        using var manifest = ReadJson(Path.Combine(generationDir, "manifest.json"));
+    static (FoldState, IReadOnlyList<(string, long)>)? Generation(string sessionDir, string generationDir, ref bool unread) {
+        using var manifest = ReadJson(Path.Combine(generationDir, "manifest.json"), ref unread);
         if (manifest?.RootElement.Obj("projection_state") is not { } projection) return null;
         if (FileName(projection.Str("path")) is not { } projectionFile) return null;
 
@@ -156,14 +158,14 @@ public static class MistralVibeUnifiedStore {
         var entries = state.Entries;
 
         // The envelope rides the projection document whether its history is inline or pooled.
-        using var document = ReadJson(Path.Combine(generationDir, projectionFile));
+        using var document = ReadJson(Path.Combine(generationDir, projectionFile), ref unread);
         var snapshot = document?.RootElement.Obj("snapshot");
         state.TakeEnvelope(snapshot);
 
         if (projection.Arr("chunks") is { } chunks) {
             foreach (var digest in chunks.EnumerateArray()) {
                 if (!digest.IsString || FileName(digest.GetString()) is not { } name) return null;
-                using var chunk = ReadJson(Path.Combine(sessionDir, "chunks", name + ".json"));
+                using var chunk = ReadJson(Path.Combine(sessionDir, "chunks", name + ".json"), ref unread);
                 if (chunk?.RootElement is not { IsArray: true } items) return null;
                 entries.AddRange(items.EnumerateArray().Where(i => i.IsObject).Select(Capture));
             }
@@ -236,15 +238,23 @@ public static class MistralVibeUnifiedStore {
     /// under <c>environment.working_directory</c>, with <c>origin_directory</c> as the fallback. Null
     /// when the file is missing/unreadable or names none.</summary>
     public static string? ReadCwd(string sessionDir) {
-        using var meta = ReadJson(Path.Combine(sessionDir, "meta.json"));
+        var unread = false;
+        using var meta = ReadJson(Path.Combine(sessionDir, "meta.json"), ref unread);
         return meta?.RootElement is { IsObject: true } root
             ? root.Obj("environment")?.Str("working_directory") ?? root.Str("origin_directory")
             : null;
     }
 
-    static JsonDocument? ReadJson(string path) {
-        try { return File.Exists(path) ? JsonDocument.Parse(File.ReadAllTextShared(path)) : null; }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    /// <param name="unread">Set when the file is there and cannot be read, which may pass, unlike one that is absent or malformed.</param>
+    static JsonDocument? ReadJson(string path, ref bool unread) {
+        try {
+            return File.Exists(path) ? JsonDocument.Parse(File.ReadAllTextShared(path)) : null;
+        } catch (JsonException) {
+            return null;
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            unread = true;
+            return null;
+        }
     }
 
     /// <summary>A store-relative name is trusted only as a single path segment.</summary>

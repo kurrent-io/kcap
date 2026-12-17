@@ -48,53 +48,50 @@ public class HostedVibeSubagentsTests {
         await Assert.That(Calls).IsEquivalentTo([$"vibe-subagents {Session} devstral"]);
     }
 
+    /// <summary>Nothing else starts a helper again, so one that stopped trying would cost a long session every later subagent.</summary>
     [Test]
-    public async Task A_helper_that_dies_is_started_again_a_few_times() {
+    public async Task A_helper_that_keeps_dying_is_started_again_less_often() {
         var time    = new FakeTimeProvider();
         var helpers = Helpers("exit 1", time);
 
         helpers.Start("a1", "mistral-vibe", Session, null);
-        await WaitHarness.PollUntilAsync(() => {
+        await ReachAsync(3);
+        var third = time.GetUtcNow();
+        await ReachAsync(5);
+
+        await Assert.That(time.GetUtcNow() - third).IsGreaterThanOrEqualTo(TimeSpan.FromMinutes(5));
+        await helpers.FinishAgentAsync("a1", Budget);
+
+        Task ReachAsync(int calls) => WaitHarness.PollUntilAsync(() => {
             time.Advance(TimeSpan.FromSeconds(5));
 
-            return Calls.Length == 3;
+            return Calls.Length >= calls;
         });
-
-        await helpers.FinishAgentAsync("a1", Budget);
-        await Assert.That(Calls.Length).IsEqualTo(3);
-    }
-
-    /// <summary>A reconnected agent binds again, which is a new chance for a helper that was given up on.</summary>
-    [Test]
-    public async Task A_later_bind_starts_a_helper_that_was_given_up_on() {
-        var time    = new FakeTimeProvider();
-        var helpers = Helpers("exit 1", time);
-
-        helpers.Start("a1", "mistral-vibe", Session, null);
-        await WaitHarness.PollUntilAsync(() => {
-            time.Advance(TimeSpan.FromSeconds(5));
-
-            return Calls.Length == 3;
-        });
-
-        // The clock stands still from here, so only a bind can start a fourth.
-        await WaitHarness.PollUntilAsync(() => {
-            helpers.Start("a1", "mistral-vibe", Session, null);
-
-            return Calls.Length == 4;
-        });
-
-        await helpers.FinishAgentAsync("a1", Budget);
     }
 
     /// <summary>Finishing runs inside the agent's teardown, whose later steps an exception would skip.</summary>
     [Test]
     public async Task Finishing_an_agent_whose_helper_cannot_be_started_never_throws() {
-        var helpers = new HostedVibeSubagents(null!, TimeProvider.System, NullLogger<HostedVibeSubagents>.Instance);
+        var clock   = new StartClock();
+        var helpers = new HostedVibeSubagents(null!, clock, NullLogger<HostedVibeSubagents>.Instance);
 
         helpers.Start("a1", "mistral-vibe", Session, null);
+        await clock.StartFailed.Task.WaitAsync(Budget);
 
         await Assert.That(async () => await helpers.FinishAgentAsync("a1", Budget)).ThrowsNothing();
+    }
+
+    /// <summary>Says when a start has failed, which is when the supervisor reads the time again.</summary>
+    sealed class StartClock : TimeProvider {
+        int _reads;
+
+        public TaskCompletionSource StartFailed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override long GetTimestamp() {
+            if (Interlocked.Increment(ref _reads) == 2) StartFailed.TrySetResult();
+
+            return base.GetTimestamp();
+        }
     }
 
     [Test]

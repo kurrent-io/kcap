@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
@@ -235,6 +236,20 @@ public class MistralVibeImportSourceTests : IDisposable {
             Tmp.CreateFile($"logs/session/unified/child-{AgentId}/listing-summary.json",
                 $$"""{"entry":{"identity":{"kind":"subagent","root_session_id":"{{ParentId}}","parent_session_id":"{{ParentId}}"} } }""");
         }
+    }
+
+    /// <summary>Ending a subagent read only in part would leave it looking complete.</summary>
+    [Test]
+    [UnsupportedOSPlatform("windows")]
+    public async Task A_subagent_whose_store_cannot_be_read_is_not_ended() {
+        Skip.Unless(!OperatingSystem.IsWindows() && !Environment.IsPrivilegedProcess, "needs POSIX permissions and an unprivileged user");
+        LayOutParent(Spawn($"child-{AgentId}"));
+        LayOutChild();
+        File.SetUnixFileMode(Tmp.PathTo($"logs/session/unified/child-{AgentId}/journal/1.jsonl"), UnixFileMode.None);
+
+        await ImportAsync();
+
+        await Assert.That(Posted("/hooks/subagent-stop")).IsEmpty();
     }
 
     /// <summary>A session imported before kcap read subagents is already loaded, and importing it again is
