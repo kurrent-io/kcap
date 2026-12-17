@@ -51,4 +51,12 @@ public class KiroSessionTitleTests {
 
         await Assert.That(new KiroSessionTitle(path).Read()).IsNull();
     }
+
+    /// <summary>KAS writes this before the first prompt; read as a title, it would name every Crew chat.</summary>
+    [Test]
+    public async Task The_engines_placeholder_title_reads_null() {
+        var path = Tmp.CreateFile("session.json", """{"title":"New Session"}""");
+
+        await Assert.That(new KiroSessionTitle(path).Read()).IsNull();
+    }
 }
