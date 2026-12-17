@@ -245,11 +245,12 @@ public static class MistralVibeUnifiedStore {
             : null;
     }
 
-    /// <param name="unread">Set when the file is there and cannot be read, which may pass, unlike one that is absent or malformed.</param>
+    /// <param name="unread">Set when the file cannot be read, which may pass, unlike one that is absent or malformed.
+    /// <c>File.Exists</c> cannot tell these apart: it is false under a folder that cannot be entered.</param>
     static JsonDocument? ReadJson(string path, ref bool unread) {
         try {
-            return File.Exists(path) ? JsonDocument.Parse(File.ReadAllTextShared(path)) : null;
-        } catch (JsonException) {
+            return JsonDocument.Parse(File.ReadAllTextShared(path));
+        } catch (Exception ex) when (ex is JsonException or FileNotFoundException or DirectoryNotFoundException) {
             return null;
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             unread = true;

@@ -44,6 +44,8 @@ public class MistralVibeUnifiedStoreTests {
     [Arguments("generations/{0}/projection-state.json")]
     [Arguments("generations/{0}/manifest.json")]
     [Arguments("CURRENT")]
+    [Arguments("generations/{0}")]
+    [Arguments("journal")]
     [Arguments("journal/0000000000000002.jsonl")]
     [UnsupportedOSPlatform("windows")]
     public async Task A_file_that_cannot_be_read_makes_the_session_partial(string file) {
