@@ -355,7 +355,8 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 turnUsageReader: descriptor.TurnUsageReader,
                 subagentReader: descriptor.SubagentReader,
                 completesPermissionToolCall: descriptor.CompletesPermissionToolCall,
-                questionProtocol: descriptor.QuestionProtocol
+                questionProtocol: descriptor.QuestionProtocol,
+                failedCommandReader: descriptor.FailedCommandReader?.Invoke(config.Home)
             );
 
             // MUST precede StartAsync below: the handshake's SetLaunchStage stamps are no-ops against

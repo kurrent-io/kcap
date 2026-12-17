@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
@@ -215,6 +216,40 @@ public class MistralVibeImportSourceTests : IDisposable {
         var child = Posted("/hooks/transcript").Last();
         await Assert.That((string?)child["agent_id"]).IsEqualTo(AgentId);
         await Assert.That(child["lines"]!.AsArray().Count).IsEqualTo(2);
+    }
+
+    /// <summary>A child store names its own parent, so a spawn the parent's history does not show still brings its subagent.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_import_sends_a_subagent_the_parent_never_names(bool startedAfterClassify) {
+        LayOutParent();
+        if (!startedAfterClassify) LayOutNamedChild();
+
+        var result = await ImportAsync(afterClassify: startedAfterClassify ? LayOutNamedChild : null);
+
+        await Assert.That(result.SentChildContent).IsTrue();
+        await Assert.That((string?)Posted("/hooks/subagent-start").Single()["agent_id"]).IsEqualTo(AgentId);
+
+        void LayOutNamedChild() {
+            LayOutChild();
+            Tmp.CreateFile($"logs/session/unified/child-{AgentId}/listing-summary.json",
+                $$"""{"entry":{"identity":{"kind":"subagent","root_session_id":"{{ParentId}}","parent_session_id":"{{ParentId}}"} } }""");
+        }
+    }
+
+    /// <summary>Ending a subagent read only in part would leave it looking complete.</summary>
+    [Test]
+    [UnsupportedOSPlatform("windows")]
+    public async Task A_subagent_whose_store_cannot_be_read_is_not_ended() {
+        Skip.Unless(!OperatingSystem.IsWindows() && !Environment.IsPrivilegedProcess, "needs POSIX permissions and an unprivileged user");
+        LayOutParent(Spawn($"child-{AgentId}"));
+        LayOutChild();
+        File.SetUnixFileMode(Tmp.PathTo($"logs/session/unified/child-{AgentId}/journal/1.jsonl"), UnixFileMode.None);
+
+        await ImportAsync();
+
+        await Assert.That(Posted("/hooks/subagent-stop")).IsEmpty();
     }
 
     /// <summary>A session imported before kcap read subagents is already loaded, and importing it again is

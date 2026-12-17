@@ -18,7 +18,7 @@ namespace Capacitor.Cli.Harness.MistralVibe;
 /// canonical events — the client-side projection
 /// (<see cref="Capacitor.Models.Transcripts.Harness.MistralVibe.MistralVibeTranscriptEvents"/>) is for
 /// local display, not ingestion. A subagent is its own <c>child-&lt;hex&gt;</c> directory beside its
-/// parent's, imported through the parent whose spawning call names it.
+/// parent's, imported through the session its spawning call or its own store ties it to.
 ///
 /// <para><b>Certification note:</b> session-id/cwd field names in <c>meta.json</c> and the unified
 /// line shape are reconstructed from documentation; confirm against a real <c>vibe</c> install.
@@ -29,6 +29,8 @@ namespace Capacitor.Cli.Harness.MistralVibe;
 internal sealed class MistralVibeImportSource(
         MistralVibePaths paths, Func<string, Task<RepositoryPayload?>> detectRepository, TimeProvider time) : IImportSource {
     readonly string _sessionLogsDir = paths.SessionLogsDir;
+
+    readonly Lazy<ILookup<string, MistralVibeSubagent>> _childrenBySession = new(() => MistralVibeSubagentFinder.BySession(paths.UnifiedDir));
 
     const string FormatKey = "Format";
     const string DirKey    = "Dir";
@@ -141,7 +143,13 @@ internal sealed class MistralVibeImportSource(
             ImportCommand.SessionClassification classification, ImportContext ctx, CancellationToken ct) {
         IReadOnlyList<string>              lines;
         IReadOnlyList<MistralVibeSubagent> subagents;
-        try { (lines, subagents) = Materialize(classification.SourceMeta!); }
+        try {
+            (lines, var named) = Materialize(classification.SourceMeta!);
+
+            // The session's own word first, because only it names a subagent's type. The stores are searched here and not at
+            // the classification, which would miss a subagent started since.
+            subagents = [.. named.Concat(_childrenBySession.Value[Path.GetFileName(SessionDir(classification))]).DistinctBy(s => s.ChildSessionId, StringComparer.Ordinal)];
+        }
         catch { return ImportOutcome.Failed; }
         if (lines.Count == 0) return ImportOutcome.Failed;
 
@@ -240,13 +248,15 @@ internal sealed class MistralVibeImportSource(
         if (format != "unified") return (File.ReadLinesShared(Path.Combine(dir, "messages.jsonl")).ToList(), []);
 
         var session = MistralVibeUnifiedStore.Read(dir);
+
         return (StampedLines(session), session.Subagents);
     }
 
     /// <summary>A unified session's whole token total rides its last assistant message, the same
     /// stamp a live recording spreads across turns.</summary>
-    IReadOnlyList<string> StampedLines(MistralVibeSession session) =>
-        MistralVibeUsageStamp.Apply(session.Lines, MistralVibeTokenUsage.Zero, session.Usage,
+    IReadOnlyList<string> StampedLines(MistralVibeSession session) => session.Partial
+        ? throw new IOException("part of the session could not be read, and what is left would pass for all of it")
+        : MistralVibeUsageStamp.Apply(session.Lines, MistralVibeTokenUsage.Zero, session.Usage,
             MistralVibeConfigToml.ConfiguredModel(paths.ConfigToml));
 
     static (string Path, bool IsTemp) ResolveTranscriptFile(IReadOnlyDictionary<string, object?> sourceMeta, IReadOnlyList<string> lines) {

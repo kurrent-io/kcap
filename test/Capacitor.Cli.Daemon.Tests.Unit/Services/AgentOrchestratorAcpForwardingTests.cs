@@ -108,6 +108,90 @@ public class AgentOrchestratorAcpForwardingTests {
         await orch.HandleStopAgentForTest("agent-acp-displaced");
     }
 
+    // ── Subagents ───────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A subagent's last lines landing behind the session's end would reactivate it.</summary>
+    [Test]
+    public async Task Subagents_are_followed_from_the_bind_and_finished_before_the_session_ends() {
+        using var repoPath = GitRepo.CreateWithCommit();
+
+        var server        = new CaptureServerConnection();
+        var cursorFactory = new SpyAcpHostedAgentRuntimeFactory();
+        var subagents     = new SpySubagents(server);
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [cursorFactory], subagents: subagents
+        );
+        orch.AcpFinalDrainBudget = TimeSpan.FromMilliseconds(200);
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-acp-subs", repoPath));
+        await WaitHarness.PollUntilAsync(() => cursorFactory.LastRuntime?.ServerBindSettledCalls == 1);
+
+        await Assert.That(subagents.Started).IsEquivalentTo([("agent-acp-subs", "cursor", cursorFactory.LastRuntime!.AcpSessionId)]);
+
+        await orch.HandleStopAgentForTest("agent-acp-subs");
+        await WaitHarness.PollUntilAsync(() => { lock (server.AcpCallOrder) return server.AcpCallOrder.Any(e => e.StartsWith("endSession:", StringComparison.Ordinal)); });
+
+        List<string> order;
+        lock (server.AcpCallOrder) order = [.. server.AcpCallOrder];
+        await Assert.That(order.IndexOf("subagents-finished")).IsGreaterThanOrEqualTo(0);
+        await Assert.That(order.IndexOf("subagents-finished")).IsLessThan(order.FindIndex(e => e.StartsWith("endSession:", StringComparison.Ordinal)));
+    }
+
+    /// <summary>A start landing behind the teardown's last finish would leave a helper running for an agent that is gone.</summary>
+    [Test]
+    public async Task Subagents_whose_following_starts_after_the_agent_is_gone_are_finished_again() {
+        using var repoPath = GitRepo.CreateWithCommit();
+
+        var server        = new CaptureServerConnection();
+        var cursorFactory = new SpyAcpHostedAgentRuntimeFactory();
+        var subagents     = new SpySubagents(server);
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [cursorFactory], subagents: subagents
+        );
+        orch.AcpFinalDrainBudget = TimeSpan.FromMilliseconds(200);
+
+        // Held, so the bind resumes off the launch lane and the teardown can overtake it, as it can in production.
+        var bind = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        server.PendingAcpBindGate = bind;
+
+        var overtaken = false;
+        var finishesBeforeStart = 0;
+        subagents.Starting = () => {
+            _ = orch.HandleStopAgentForTest("agent-acp-late");
+            overtaken           = SpinWait.SpinUntil(() => orch.GetAgentForTest("agent-acp-late") is null, TimeSpan.FromSeconds(20));
+            finishesBeforeStart = Finishes();
+        };
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-acp-late", repoPath));
+        bind.SetResult();
+        await WaitHarness.PollUntilAsync(() => subagents.Started.Count == 1);
+        await Assert.That(overtaken).IsTrue();
+
+        await WaitHarness.PollUntilAsync(() => Finishes() > finishesBeforeStart);
+
+        int Finishes() { lock (server.AcpCallOrder) return server.AcpCallOrder.Count(e => e == "subagents-finished"); }
+    }
+
+    sealed class SpySubagents(CaptureServerConnection server) : IHostedSubagents {
+        public List<(string, string, string)> Started  { get; } = [];
+        public Action?                        Starting { get; set; }
+
+        public void Start(string agentId, string vendor, string sessionId, string? model) {
+            Starting?.Invoke();
+            Started.Add((agentId, vendor, sessionId));
+        }
+
+        public Task FinishAgentAsync(string agentId, TimeSpan budget) {
+            lock (server.AcpCallOrder) server.AcpCallOrder.Add("subagents-finished");
+
+            return Task.CompletedTask;
+        }
+    }
+
     // ── Forwarding ──────────────────────────────────────────────────────────────────────────────
 
     /// <summary>The server attributes a hosted session to a repository only from what session_started

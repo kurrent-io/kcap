@@ -135,6 +135,18 @@ public sealed partial class MistralVibeTranscriptEvents : ITranscriptProjection 
         return ProjectionResult.Of(events);
     }
 
+    /// <summary>Whether one history entry is a tool call that ended in failure.</summary>
+    public static bool EffectFailed(string entryJson) {
+        try {
+            using var entry = JsonDocument.Parse(entryJson);
+
+            return entry.RootElement.IsObject && entry.RootElement.Obj("detail") is { } detail && entry.RootElement.Obj("state") is { } state
+                && Failed(ToolName(detail.Str("toolName") ?? ""), state);
+        } catch (JsonException) {
+            return false;
+        }
+    }
+
     /// Whether a settled effect failed, a denied one included. A cancelled or skipped call was called off, not failed.
     static bool Failed(string toolName, JsonElement state) =>
         state.Str("status") switch {

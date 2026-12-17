@@ -166,7 +166,8 @@ public class ImportExclusionSourcesTests {
             case "mistral-vibe":
                 Tmp.CreateFile($"vibe/logs/session/unified/{Id}/meta.json", $$"""{"origin_directory":{{cwdJson}}}""");
                 Tmp.CreateFile($"vibe/logs/session/unified/{Id}/CURRENT", "{\"generation\":\"1\"}");
-                Tmp.CreateFile($"vibe/logs/session/unified/{Id}/generations/1/manifest.json", "{\"projection_state\":{\"path\":\"projection.json\"}}");
+                Tmp.CreateFile($"vibe/logs/session/unified/{Id}/generations/1/manifest.json", "{\"projection_state\":{\"path\":\"projection.json\"},\"recovery_journal_segment\":{\"path\":\"journal/1.jsonl\"}}");
+                Tmp.CreateFile($"vibe/logs/session/unified/{Id}/journal/1.jsonl", "");
                 Tmp.CreateFile($"vibe/logs/session/unified/{Id}/generations/1/projection.json",
                     $$$$"""{"snapshot":{"history":{"entries":[{"id":"m1","type":"message","role":"user","content":"hello","createdAt":"{{{{Timestamp}}}}"}]}}}""");
                 return new MistralVibeImportSource(new MistralVibePaths(Home, Tmp.PathTo("vibe")), _ => Task.FromResult<RepositoryPayload?>(null), time);

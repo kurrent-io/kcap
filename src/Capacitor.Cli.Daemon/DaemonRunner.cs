@@ -15,6 +15,7 @@ using Capacitor.Cli.Core.Harness.Headless;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.Policy;
+using Capacitor.Cli.Daemon.Harness.MistralVibe;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Harness.Claude;
 using Capacitor.Cli.Daemon.Harness.Codex;
@@ -610,6 +611,7 @@ public static partial class DaemonRunner {
         builder.Services.AddSingleton(sp => DaemonRecorder.Compose(
             config, sp.GetRequiredService<CapacitorServer>(), sp.GetRequiredService<ServerConnection>(), sp.GetRequiredService<ICapacitorHttpClient>(),
             harnesses, sp.GetRequiredService<ILoggerFactory>(), time));
+        builder.Services.AddSingleton<IHostedSubagents, HostedVibeSubagents>();
         builder.Services.AddSingleton<AgentOrchestrator>();
         builder.Services.AddSingleton<EvalContextCache>();
         builder.Services.AddSingleton<EvalRunner>();

@@ -16,10 +16,10 @@ sealed class AcpRuntimeHarness : IAsyncDisposable {
 
     Task _fakeRunTask = Task.CompletedTask;
 
-    public AcpRuntimeHarness(Func<AcpNotification, IReadOnlyList<AcpEventEnvelope>>? turnUsageReader = null) {
+    public AcpRuntimeHarness(Func<AcpNotification, IReadOnlyList<AcpEventEnvelope>>? turnUsageReader = null, AcpFailedCommandReader? failedCommandReader = null) {
         var conn = new AcpConnection(Fake.ClientWriteStream, Fake.ClientReadStream, NullLogger.Instance);
         Runtime = new AcpHostedAgentRuntime(conn, new FakeAcpProcess(), NullLogger.Instance, TimeProvider.System,
-            turnUsageReader: turnUsageReader);
+            turnUsageReader: turnUsageReader, failedCommandReader: failedCommandReader);
     }
 
     public async Task StartAsync() {

@@ -45,7 +45,7 @@ public static class MistralVibeLiveTranscript {
     }
 
     /// <summary>Brings the copy up to date when its store has changed since the last sync, and
-    /// returns what that store now holds; null when nothing changed.</summary>
+    /// returns what that store now holds; null when nothing changed or the store could not be read whole.</summary>
     /// <param name="lastSynced">What the caller last synced, by transcript. It belongs to one recorder.</param>
     public static MistralVibeSession? Refresh(string transcriptPath, Dictionary<string, (long Size, long Ticks)> lastSynced) {
         if (SourceOf(transcriptPath) is not { } source || !Directory.Exists(source.SessionDir)) return null;
@@ -54,7 +54,7 @@ public static class MistralVibeLiveTranscript {
         if (lastSynced.TryGetValue(transcriptPath, out var seen) && seen == signature) return null;
 
         var session = Sync(source.SessionDir, transcriptPath, source.Model);
-        if (session is null) return null;
+        if (session is null or { Partial: true }) return null;
 
         lastSynced[transcriptPath] = signature;
         return session;
@@ -62,7 +62,7 @@ public static class MistralVibeLiveTranscript {
 
     /// <summary>A publish rewrites <c>CURRENT</c> and every change between publishes appends to the
     /// journal, so their sizes and write times move whenever the history does.</summary>
-    static (long Size, long Ticks) StoreSignature(string sessionDir) {
+    public static (long Size, long Ticks) StoreSignature(string sessionDir) {
         var journal = Path.Combine(sessionDir, "journal");
         var files   = Directory.Exists(journal) ? Directory.EnumerateFiles(journal, "*.jsonl") : [];
         long size = 0, ticks = 0;
@@ -76,10 +76,11 @@ public static class MistralVibeLiveTranscript {
     }
 
     /// <summary>Appends the entries finished since the last sync, stamping the tokens counted since
-    /// the last stamp. Null when another writer holds the copy, so nothing was appended.</summary>
+    /// the last stamp. Null when another writer holds the copy, so nothing was appended. A partial read appends nothing
+    /// either: the copy only grows, so an entry would stay ahead of the history that was missing.</summary>
     public static MistralVibeSession? Sync(string sessionDir, string transcriptPath, string? model) {
         var session = MistralVibeUnifiedStore.Read(sessionDir);
-        if (session.Lines.Count == 0 && File.Exists(transcriptPath)) return session;
+        if ((session.Partial || session.Lines.Count == 0) && File.Exists(transcriptPath)) return session;
 
         Directory.CreateDirectory(Path.GetDirectoryName(transcriptPath)!);
 
@@ -97,7 +98,7 @@ public static class MistralVibeLiveTranscript {
             }
 
             var written = existing.Select(EntryKey).OfType<string>().ToHashSet(StringComparer.Ordinal);
-            var fresh   = session.Lines.Where(line => EntryKey(line) is { } key && written.Add(key)).ToList();
+            var fresh   = session.Partial ? [] : session.Lines.Where(line => EntryKey(line) is { } key && written.Add(key)).ToList();
             var stamped = MistralVibeUsageStamp.Apply(fresh, MistralVibeUsageStamp.LastStamped(existing), session.Usage, model);
 
             stream.Seek(0, SeekOrigin.End);
