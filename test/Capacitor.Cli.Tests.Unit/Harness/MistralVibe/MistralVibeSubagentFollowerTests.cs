@@ -85,7 +85,7 @@ public sealed class MistralVibeSubagentFollowerTests : IDisposable {
         await Assert.That((string?)start["agent_id"]).IsEqualTo(AgentId);
         await Assert.That((string?)start["agent_type"]).IsEqualTo("explore");
 
-        var watcher = _spawned.Single();
+        var watcher = _spawned[0];
         await Assert.That((watcher.Key, watcher.AgentId, watcher.SessionIdOverride, watcher.Vendor)).IsEqualTo(($"{Session}-{AgentId}", AgentId, Session, "mistral-vibe"));
         await Assert.That(File.ReadAllText(watcher.TranscriptPath)).Contains("looking");
         await Assert.That(watcher.ParentPid).IsEqualTo(Environment.ProcessId);
@@ -116,7 +116,21 @@ public sealed class MistralVibeSubagentFollowerTests : IDisposable {
 
         Serve();
         await RunAsync(follower, seconds: 10);
-        await Assert.That(_spawned.Count).IsEqualTo(1);
+        await Assert.That(_spawned).IsNotEmpty();
+    }
+
+    /// <summary>Starting a watcher can fail without an error, and one can die, with nothing new in the store to say so.</summary>
+    [Test]
+    public async Task A_subagent_left_without_a_watcher_gets_another() {
+        Parented(Spawn("explore"));
+        Child("running", Message("c1", "looking"));
+        var follower = Follower();
+
+        await RunAsync(follower, seconds: 1);
+        _spawned.Clear();
+        await RunAsync(follower, seconds: 30);
+
+        await Assert.That(_spawned).IsNotEmpty();
     }
 
     /// <summary>A hosted session can stay open for days, and a finished subagent must not look busy all that time.</summary>
@@ -161,7 +175,7 @@ public sealed class MistralVibeSubagentFollowerTests : IDisposable {
         await RunAsync(follower, seconds: 5);
 
         Child("idle", Message("c1", "looking"), Message("c2", "last words"));
-        await using var held = new FileStream(_spawned.Single().TranscriptPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        await using var held = new FileStream(_spawned[0].TranscriptPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         _server.Given(Request.Create().WithPath("/api/sessions/*/last-line").UsingGet()).AtPriority(-1).RespondWith(Response.Create().WithCallback(_ => {
             held.Dispose();
 
@@ -178,11 +192,14 @@ public sealed class MistralVibeSubagentFollowerTests : IDisposable {
         Child("idle", Message("c1", "done"));
         var follower = Follower();
         await RunAsync(follower, seconds: 60);
+        _spawned.Clear();
+        await RunAsync(follower, seconds: 60);
+        await Assert.That(_spawned).IsEmpty();
 
         Child("running", Message("c1", "done"), Message("c2", "more"));
         await RunAsync(follower, seconds: 5);
 
-        await Assert.That(_spawned.Count).IsEqualTo(2);
+        await Assert.That(_spawned).IsNotEmpty();
         await Assert.That(Posted("subagent-start").Length).IsEqualTo(1);
     }
 
@@ -217,7 +234,7 @@ public sealed class MistralVibeSubagentFollowerTests : IDisposable {
 
         Child("running", Message("c1", "done"), Message("c2", "resumed"));
         await RunAsync(Follower(serverHolds: 0), seconds: 10);
-        await Assert.That(_spawned.Count).IsEqualTo(1);
+        await Assert.That(_spawned).IsNotEmpty();
         await Assert.That(Posted("subagent-start")).IsEmpty();
     }
 

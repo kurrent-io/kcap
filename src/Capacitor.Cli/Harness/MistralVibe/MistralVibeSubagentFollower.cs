@@ -18,6 +18,9 @@ sealed class MistralVibeSubagentFollower(
         string sessionDir, string? model, Action<string> log) {
     static readonly TimeSpan NamesGap = TimeSpan.FromSeconds(2);
 
+    /// <summary>How often a subagent at work is checked for a live watcher, since starting one can fail silently.</summary>
+    static readonly TimeSpan WatcherCheckGap = TimeSpan.FromSeconds(5);
+
     /// <summary>How long an idle subagent's store stays unchanged before it counts as finished.</summary>
     static readonly TimeSpan IdleFor = TimeSpan.FromSeconds(30);
 
@@ -42,6 +45,7 @@ sealed class MistralVibeSubagentFollower(
         public bool                     Registered { get; set; }
         public (long Size, long Ticks)? Seen       { get; set; }
         public DateTimeOffset           QuietSince { get; set; }
+        public DateTimeOffset           NextWatcherCheck { get; set; }
         public string?                  Problem    { get; set; }
 
         /// <summary>The store as it was when its subagent finished, kept so a later run knows it is stored already.</summary>
@@ -106,15 +110,21 @@ sealed class MistralVibeSubagentFollower(
         if (!child.Registered) await RegisterAsync(child, ct);
 
         if (child.Seen != signature) {
-            // No agent process is above this one, and the one found past the daemon outlives both.
-            await watchers.EnsureWatcherRunning(child.Key, child.Copy, child.AgentId, sessionIdOverride: _sessionId, vendor: "mistral-vibe", parentPid: Environment.ProcessId);
             child.Seen       = signature;
             child.QuietSince = time.GetUtcNow();
         } else if (time.GetUtcNow() - child.QuietSince >= IdleFor && IsIdle(child)) {
             // A finish that fails waits as long again before the next.
             child.QuietSince = time.GetUtcNow();
             await FinishAsync(child, ct);
+
+            return;
         }
+
+        if (time.GetUtcNow() < child.NextWatcherCheck) return;
+        child.NextWatcherCheck = time.GetUtcNow() + WatcherCheckGap;
+
+        // No agent process is above this one, and the one found past the daemon outlives both.
+        await watchers.EnsureWatcherRunning(child.Key, child.Copy, child.AgentId, sessionIdOverride: _sessionId, vendor: "mistral-vibe", parentPid: Environment.ProcessId);
     }
 
     async Task RegisterAsync(Child child, CancellationToken ct) {
