@@ -170,6 +170,22 @@ public class MistralVibeTranscriptEventsTests {
         await Assert.That(SchemaExtensions.Slug(result, AcpExtension.Slug)?.Fields["is_error"].BoolValue ?? false).IsEqualTo(failed);
     }
 
+    /// <summary>A legacy result is text: Vibe tags a failed call, and a shell's exit code is its last <c>returncode</c> line,
+    /// since the command's own output can hold one too.</summary>
+    [Test]
+    [Arguments("bash", "<tool_error>bash failed: no such file</tool_error>", true)]
+    [Arguments("write_file", "<tool_error>write_file failed: read-only</tool_error>", true)]
+    [Arguments("bash", @"command: make\nstdout: \nstderr: no rule\nreturncode: 2", true)]
+    [Arguments("file_system.bash", @"command: make\nstdout: \nstderr: no rule\nreturncode: 2", true)]
+    [Arguments("bash", @"command: cat log\nstdout: building\nreturncode: 2\nstderr: \nreturncode: 0\nwas_truncated: false", false)]
+    [Arguments("read_file", @"content: \nreturncode: 2", false)]
+    [Arguments("bash", "<user_cancellation>Tool execution interrupted by user.</user_cancellation>", false)]
+    public async Task A_legacy_result_that_failed_is_marked_as_an_error(string tool, string content, bool failed) {
+        var result = (ToolResultReceived)E($$"""{"role":"tool","tool_call_id":"call_1","name":"{{tool}}","content":"{{content}}"}""")[0].Payload;
+
+        await Assert.That(SchemaExtensions.Slug(result, AcpExtension.Slug)?.Fields["is_error"].BoolValue ?? false).IsEqualTo(failed);
+    }
+
     [Test]
     public async Task A_running_effect_has_no_result_yet() {
         const string line = """{"type":"effect","id":"effect-r","createdAt":1,"generationStatus":"in_progress","detail":{"kind":"shell","toolName":"file_system.bash","input":{"command":"sleep 5"}},"state":{"status":"running","outputText":""}}""";
