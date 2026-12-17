@@ -90,6 +90,9 @@ The only update after any load response was `available_commands_update`, joined 
   where the probe's group kill is `taskkill /T /F` and `--kill sigterm` does not apply; the mid-turn run left
   its `sleep 20` shell alive after `vibe-acp` exited, which the daemon's tree kill reaps
 - **Kiro** (probed 2026-12-17) exits on stdin EOF in under 0.5 s, mid-turn included, and passes on both engines.
+  On 3.12.0's v3 engine `session/load` of an unknown id, or of a `sess_` session's bare UUID, answers ok
+  with an empty session, so an ok load alone does not prove the session was found. A 2.37.1 session loads
+  with its conversation on 3.12.0's v2 and v3 engines; 2.37.1 refuses a `sess_` session as not found
   The v2 engine leaves the turn's `sleep 20` shell behind, which the daemon's tree kill reaps
 
 ## Conclusions
