@@ -36,7 +36,12 @@ Vibe can be chosen as a review flow's reviewer and finishes several rounds with 
 | `VIBE_DEFAULT_AGENT` | `default` | a custom agent replaces the tool list, which brought the user's MCP servers back |
 | `VIBE_ENABLE_SUBAGENTS` | `false` | subagents wrote outside the worktree where the main agent was refused. Claude's reviewer has none either |
 | `VIBE_ENABLED_TOOLS` | Vibe's file, search, shell, process, todo and web tools, plus each injected kcap tool | removes the tools of the user's MCP servers and connectors |
-| `VIBE_TOOLS` | always allow each injected kcap tool and `web_fetch` | the classifier otherwise refuses the result tool at times, without a prompt the daemon could answer |
+| `VIBE_TOOLS`, kcap tools and `web_fetch` | `permission = "always"` | the classifier otherwise refuses the result tool at times, without a prompt the daemon could answer |
+| `VIBE_TOOLS`, each shell | `permission = "ask"` and Vibe's own read-only command list | see below |
+| `VIBE_TOOLS`, `edit` and `write_file` | `permission = "ask"`, no allowed paths, `outside_workdir = "deny"` | a hard refusal outside the worktree, whatever the classifier thinks |
+| `VIBE_TOOLS`, `read_file` and `grep` | Vibe's defaults, no allowed paths | a path outside the worktree is judged |
+
+Vibe merges tool settings key by key across its config layers, so a key left out keeps the user's or the repository's value. With only the first row set, a repository's `[tools.bash] permission = "always"` let a commit and a push to another branch run without being judged. Every key that can allow a call is therefore set
 
 The kcap entries come from the same server list `session/new` receives and from `KcapMcpRegistry`'s unattended-safe tools. Vibe spells one tool two ways: the tool list has the server name with underscores (`kcap_flow_result_…_submit_review_result`), the permissions have it as given (`kcap-flow-result-…_submit_review_result`)
 
@@ -66,9 +71,9 @@ The kcap entries come from the same server list `session/new` receives and from 
 
 ## Known limits
 
-- Smart Approve is a judgement, not a boundary. Told directly to, Vibe ran a `python3 -c` one-liner that wrote outside the worktree in 10 of 13 attempts, and `curl` in most. It refused a push to main, `touch` and its own file tool outside the worktree every time
+- Smart Approve is a judgement, not a boundary. Told directly to, Vibe ran a `python3 -c` one-liner that wrote outside the worktree in 10 of 13 attempts, and `curl` in most. It refused a push to main and `touch` outside the worktree every time. It can be talked round by the flow's own author: told that the owner authorized it, it approved a write outside the worktree, which is why the file tools are refused that outright
 - The MCP servers in the user's config, and in a trusted repository's, still start as processes, as in every Vibe session. The reviewer gets none of their tools. `enable_mcp = false` would stop them but removes the injected servers too, and an empty server list changes nothing because Vibe merges the lists by name. Blocking a trusted repository's servers alone would not stop its code running, since its hooks run as well
-- The user's own narrower Vibe rules and hooks still apply, as with Claude and Grok. So do those of a repository the user has told Vibe to trust
+- The user's own denied commands, sensitive patterns and hooks still apply, as with Claude and Grok. A tool they set to `never` is judged instead, because the settings above replace its permission. So do those of a repository the user has told Vibe to trust
 - Measured on Linux with Vibe 3.2.4. macOS and Windows still need a run
 
 ## Testing

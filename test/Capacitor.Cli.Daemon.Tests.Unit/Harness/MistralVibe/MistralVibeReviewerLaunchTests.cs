@@ -53,11 +53,43 @@ public class MistralVibeReviewerLaunchTests {
             "kcap_flow_result_11111111111111111111111111111111_submit_review_result",
             "kcap_flow_result_11111111111111111111111111111111_send_flow_message",
         ]);
-        await Assert.That(JsonNode.DeepEquals(JsonNode.Parse(env["VIBE_TOOLS"]!), JsonNode.Parse("""
-            {"web_fetch":{"permission":"always"},
-             "kcap-flow-result-11111111111111111111111111111111_submit_review_result":{"permission":"always"},
-             "kcap-flow-result-11111111111111111111111111111111_send_flow_message":{"permission":"always"}}
-            """))).IsTrue();
+        var tools = JsonNode.Parse(env["VIBE_TOOLS"]!)!.AsObject();
+        await Assert.That(tools.Where(t => t.Value!["permission"]!.GetValue<string>() == "always").Select(t => t.Key)).IsEquivalentTo([
+            "read_file", "grep", "web_fetch",
+            "kcap-flow-result-11111111111111111111111111111111_submit_review_result",
+            "kcap-flow-result-11111111111111111111111111111111_send_flow_message",
+        ]);
+    }
+
+    /// <summary>Vibe merges each tool's settings key by key, so a key left out keeps what the user or the
+    /// repository set: a shell they allow always, or a pattern that allows everything, would never be judged.</summary>
+    [Test]
+    [Arguments("bash")]
+    [Arguments("powershell")]
+    [Arguments("git_bash")]
+    public async Task A_shell_command_is_judged_whatever_the_users_settings_allow(string shell) {
+        var tool = JsonNode.Parse(Psi(isReviewFlow: true).Environment["VIBE_TOOLS"]!)![shell]!;
+
+        await Assert.That(tool["permission"]!.GetValue<string>()).IsEqualTo("ask");
+        var allowed = Strings(tool["allowlist"]!.ToJsonString());
+        await Assert.That(allowed).Contains("git diff");
+        await Assert.That(allowed.Where(c => c is "git" or "git push" or "python3" or "rm" or "*")).IsEmpty();
+        // These only add judgement, so replacing the user's would loosen them.
+        await Assert.That(tool["sensitive_patterns"]).IsNull();
+        await Assert.That(tool["denylist"]).IsNull();
+    }
+
+    [Test]
+    [Arguments("read_file",  "always", null)]
+    [Arguments("grep",       "always", null)]
+    [Arguments("edit",       "ask",    "deny")]
+    [Arguments("write_file", "ask",    "deny")]
+    public async Task A_file_tool_keeps_no_path_the_user_allowed(string name, string permission, string? outside) {
+        var tool = JsonNode.Parse(Psi(isReviewFlow: true).Environment["VIBE_TOOLS"]!)![name]!;
+
+        await Assert.That(tool["permission"]!.GetValue<string>()).IsEqualTo(permission);
+        await Assert.That(tool["allowlist"]!.AsArray()).IsEmpty();
+        await Assert.That(tool["outside_workdir"]?.GetValue<string>()).IsEqualTo(outside);
     }
 
     [Test]

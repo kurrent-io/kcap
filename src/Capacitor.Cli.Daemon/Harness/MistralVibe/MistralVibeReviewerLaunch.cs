@@ -15,24 +15,33 @@ internal static class MistralVibeReviewerLaunch {
 
     const string WebFetch = "web_fetch";
 
+    static readonly string[] Shells = ["bash", "powershell", "git_bash"];
+
     static readonly string[] BuiltInTools = [
-        "read_file", "grep", "edit", "write_file", "bash", "powershell", "git_bash", "process*", "todo", "web_search", WebFetch
+        "read_file", "grep", "edit", "write_file", .. Shells, "process*", "todo", "web_search", WebFetch
+    ];
+
+    // Vibe's own default list of commands that only read.
+    static readonly string[] ReadOnlyCommands = [
+        "cd", "echo", "git diff", "git log", "git status", "tree", "whoami", "basename", "cat", "comm", "cut", "date", "diff",
+        "dirname", "du", "file", "find", "fmt", "fold", "grep", "head", "join", "jq", "less", "ls", "md5sum", "more", "nl", "od",
+        "paste", "pwd", "readlink", "sha1sum", "sha256sum", "shasum", "sort", "stat", "sum", "tac", "tail", "tr", "uname", "uniq",
+        "wc", "which"
     ];
 
     internal static readonly UnattendedToolAdmitter Admitter = new(AdmittedFor, IsAdmitted: null);
 
     internal static IReadOnlyDictionary<string, string> Environment(IReadOnlyList<AcpMcpServerSpec> injected, LaunchIdentity identity) {
         var enabled = new JsonArray();
-        // Smart Approve can refuse a kcap tool without a prompt the daemon could answer, and web_fetch
-        // otherwise always prompts.
-        var permissions = new JsonObject { [WebFetch] = AlwaysAllowed() };
+        var tools   = BuiltInToolSettings();
 
         foreach (var tool in BuiltInTools) enabled.Add((JsonNode)tool);
 
         // One tool, two spellings: the tool list has the server's name normalized, the permissions have it raw.
         foreach (var (server, tool) in Tools(injected, identity)) {
             enabled.Add((JsonNode)$"{Normalized(server)}_{tool}");
-            permissions[$"{server}_{tool}"] = AlwaysAllowed();
+            // Smart Approve can refuse a kcap tool without a prompt the daemon could answer.
+            tools[$"{server}_{tool}"] = new JsonObject { ["permission"] = "always" };
         }
 
         return new Dictionary<string, string>(StringComparer.Ordinal) {
@@ -43,7 +52,7 @@ internal static class MistralVibeReviewerLaunch {
             // A subagent wrote outside the worktree where the main agent was refused.
             ["VIBE_ENABLE_SUBAGENTS"]        = "false",
             ["VIBE_ENABLED_TOOLS"]           = enabled.ToJsonString(),
-            ["VIBE_TOOLS"]                   = permissions.ToJsonString()
+            ["VIBE_TOOLS"]                   = tools.ToJsonString()
         };
     }
 
@@ -62,7 +71,32 @@ internal static class MistralVibeReviewerLaunch {
         }
     }
 
-    static JsonObject AlwaysAllowed() => new() { ["permission"] = "always" };
+    /// <summary>Vibe merges a tool's settings key by key across its config layers, so every key that can let a
+    /// call past Smart Approve is set here: one left out keeps what the user or the repository gave it. <c>denylist</c> and <c>sensitive_patterns</c>
+    /// are left out for that reason: they can only refuse a call or have it judged.</summary>
+    static JsonObject BuiltInToolSettings() {
+        var tools = new JsonObject {
+            // Always prompts otherwise.
+            [WebFetch]       = new JsonObject { ["permission"] = "always" },
+            ["read_file"]    = new JsonObject { ["permission"] = "always", ["allowlist"] = new JsonArray() },
+            ["grep"]         = new JsonObject { ["permission"] = "always", ["allowlist"] = new JsonArray() },
+            ["edit"]         = WorktreeOnly(),
+            ["write_file"]   = WorktreeOnly()
+        };
+
+        foreach (var shell in Shells) {
+            tools[shell] = new JsonObject {
+                ["permission"] = "ask",
+                ["allowlist"]  = new JsonArray([.. ReadOnlyCommands.Select(c => (JsonNode)c)])
+            };
+        }
+
+        return tools;
+    }
+
+    static JsonObject WorktreeOnly() => new() {
+        ["permission"] = "ask", ["allowlist"] = new JsonArray(), ["outside_workdir"] = "deny"
+    };
 
     static string Normalized(string server) => server.Replace('-', '_');
 }
