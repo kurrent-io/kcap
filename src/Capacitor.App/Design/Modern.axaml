@@ -626,7 +626,7 @@
     <Style Selector=":is(TopLevel).modernGlass Button.kcapPrimary:not(:disabled):not(.sendIdle):pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernPrimaryGlow}" />
     </Style>
-    <Style Selector=":is(TopLevel).modern Button:not(.toggle):not(.kcapPrimary):not(.kcapDangerFill):not(.onboardingPrimary):focus-visible /template/ ContentPresenter#PART_ContentPresenter,
+    <Style Selector=":is(TopLevel).modern Button:not(.toggle):not(.kcapPrimary):not(.kcapDangerFill):not(.onboardingPrimary):not(.onboardingEditionCard):focus-visible /template/ ContentPresenter#PART_ContentPresenter,
                      :is(TopLevel).modern ToggleButton:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />

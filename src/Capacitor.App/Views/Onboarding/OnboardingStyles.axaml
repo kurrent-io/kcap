@@ -449,7 +449,7 @@
     <Style Selector="Button.onboardingEditionCard:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
                      Button.onboardingEditionCard:not(:disabled):pointerover:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
-        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFlyoutFocusRing}" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector="Button.onboardingEditionCard:disabled /template/ ContentPresenter#PART_ContentPresenter">
@@ -457,27 +457,10 @@
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
-    <!-- The edition the page leads with keeps the clickable card surface (never a selected radio fill),
-         and leads through its accent Recommended pill so clicking it is unambiguous. -->
+    <!-- The edition the page leads with keeps the same card surface as its peer and leads through its
+         accent Recommended pill so clicking it is unambiguous. -->
     <Style Selector="Button#LocalEditionButton" x:DataType="vm:EditionStepViewModel">
         <Setter Property="onboarding:EditionPreselect.IsPreselected" Value="{Binding LocalPreselected}" />
-    </Style>
-    <Style Selector="Button.onboardingEditionCard.preselected /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{StaticResource KcapCardBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
-    </Style>
-    <Style Selector="Button.onboardingEditionCard.preselected:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapChipHoverRimBrush}" />
-    </Style>
-    <Style Selector="Button.onboardingEditionCard.preselected:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{StaticResource KcapControlPressedBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapChipRimBrush}" />
-    </Style>
-    <Style Selector="Button.onboardingEditionCard.preselected:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{StaticResource KcapCardBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
-        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
     </Style>
     <Style Selector="Border.onboardingRecommended">
         <Setter Property="CornerRadius" Value="999" />
@@ -736,7 +719,7 @@
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
     </Style>
     <Style Selector="RadioButton.onboardingOption:focus-visible /template/ Border#OptionChrome">
-        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFlyoutFocusRing}" />
     </Style>
     <Style Selector="RadioButton.onboardingOption:disabled">
         <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />
@@ -782,7 +765,7 @@
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
     </Style>
     <Style Selector="RadioButton.onboardingSegment:focus-visible /template/ Border#SegmentChrome">
-        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFlyoutFocusRing}" />
     </Style>
     <Style Selector="RadioButton.onboardingSegment:disabled">
         <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />
@@ -820,7 +803,7 @@
     </Style>
     <Style Selector="ListBox.onboardingList ListBoxItem:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
-        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFlyoutFocusRing}" />
     </Style>
     <Style Selector="views|AppIcon.onboardingChoiceMark">
         <Setter Property="IsVisible" Value="False" />
