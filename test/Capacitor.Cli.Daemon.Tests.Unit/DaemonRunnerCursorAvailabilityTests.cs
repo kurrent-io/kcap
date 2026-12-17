@@ -191,7 +191,7 @@ public class DaemonRunnerCursorAvailabilityTests {
     [Arguments("antigravity",  false, "antigravity-unattended-v1")]
     [Arguments("grok",         false, "grok-unattended-v1")]
     [Arguments("muse",         false, "muse-unattended-v1")]
-    [Arguments("mistral-vibe", false, null)]
+    [Arguments("mistral-vibe", false, "mistral-vibe-unattended-v1")]
     [Arguments("newvendor",    false, null)]
     public async Task LauncherPolicyVersion_is_the_vendors_own_arm(string vendor, bool codexAppServer, string? expected) =>
         await Assert.That(DaemonRunner.LauncherPolicyVersion(vendor, codexAppServer)).IsEqualTo(expected);

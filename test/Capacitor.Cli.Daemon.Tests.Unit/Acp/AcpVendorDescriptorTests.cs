@@ -238,6 +238,26 @@ public class AcpVendorDescriptorTests {
         )).Throws<ArgumentException>();
     }
 
+    /// <summary>Rejecting without either would refuse every call: nothing would name the kcap tools, or
+    /// nothing would say what a request is for.</summary>
+    [Test]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    public async Task RejectAndContinue_needs_an_admitter_and_announced_calls(bool admitter, bool announced) {
+        await Assert.That(() => new AcpVendorDescriptor(
+            Harness:                HarnessId.Pi,
+            Argv:                   ["acp"],
+            UnattendedTrustArgv:    [],
+            SupportsUnattended:     true,
+            ModelSelector:          NoOpModelSelector.Instance,
+            SupportsMcpServers:     true,
+            ReviewFlowMcpTransport: AcpReviewFlowMcpTransport.SessionNew,
+            UnattendedInteractionPolicy: AcpUnattendedInteractionPolicy.RejectAndContinue,
+            ToolAdmitter:           admitter ? AcpVendorDescriptors.MistralVibe.ToolAdmitter : null,
+            CompletesPermissionToolCall: announced
+        )).Throws<ArgumentException>().WithMessageContaining(nameof(AcpUnattendedInteractionPolicy.RejectAndContinue));
+    }
+
     /// <summary>The zero-configuration case, for the same reason Kiro needs one: an override test passes
     /// identically whichever name the default holds, which is how Kiro's wrong default survived. Gemini's
     /// default is already correct — the binary really is <c>gemini</c> — and this is the test that would

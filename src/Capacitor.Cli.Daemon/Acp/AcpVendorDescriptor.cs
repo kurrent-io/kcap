@@ -31,7 +31,12 @@ internal enum AcpUnattendedInteractionPolicy {
     /// <summary>Approve a frame that names only tools this launch injected; fail every other frame.
     /// For a vendor that prompts for a trusted tool anyway, as Kiro intermittently does. See
     /// <see cref="UnattendedToolAdmission"/>.</summary>
-    AllowlistedAutoApprove
+    AllowlistedAutoApprove,
+
+    /// <summary>Approve a call announced as a tool this launch injected and refuse every other request
+    /// without ending the reviewer. For a vendor whose own approval mode turns some refusals into prompts,
+    /// as Mistral Vibe's does.</summary>
+    RejectAndContinue
 }
 
 /// <summary>The security boundary used to serve borrowed-checkout context without exposing the
@@ -134,6 +139,10 @@ internal sealed record AcpVendorDescriptor {
     /// vendor whose own report says the command failed.</summary>
     public Func<Core.UserHome, AcpFailedCommandReader>? FailedCommandReader { get; }
 
+    /// <summary>The mode <c>session/new</c> must report before an unattended launch is prompted; null when
+    /// the launch doesn't depend on one.</summary>
+    public string? UnattendedSessionMode { get; }
+
     public AcpVendorDescriptor(
             HarnessId                   Harness,
             ImmutableArray<string>      Argv,
@@ -159,7 +168,8 @@ internal sealed record AcpVendorDescriptor {
             bool                        CompletesPermissionToolCall = false,
             bool                        InjectsKcapMcpServers = false,
             Func<Core.UserHome, AcpFailedCommandReader>?
-                                        FailedCommandReader = null
+                                        FailedCommandReader = null,
+            string?                     UnattendedSessionMode = null
         ) {
         // Set first: every check below names {Vendor}, which derives from this.
         this.Harness = Harness;
@@ -220,11 +230,18 @@ internal sealed record AcpVendorDescriptor {
         this.QuestionProtocol = QuestionProtocol;
         this.CompletesPermissionToolCall = CompletesPermissionToolCall;
         this.FailedCommandReader = FailedCommandReader;
+        this.UnattendedSessionMode = UnattendedSessionMode;
 
         if (UnattendedInteractionPolicy == AcpUnattendedInteractionPolicy.AllowlistedAutoApprove && ToolAdmitter is null)
             throw new ArgumentException(
                 $"{nameof(AcpUnattendedInteractionPolicy.AllowlistedAutoApprove)} requires a {nameof(ToolAdmitter)} (vendor: {Vendor}).",
                 nameof(ToolAdmitter));
+
+        if (UnattendedInteractionPolicy == AcpUnattendedInteractionPolicy.RejectAndContinue && (ToolAdmitter is null || !CompletesPermissionToolCall))
+            throw new ArgumentException(
+                $"{nameof(AcpUnattendedInteractionPolicy.RejectAndContinue)} requires a {nameof(ToolAdmitter)} and {nameof(CompletesPermissionToolCall)} (vendor: {Vendor}).",
+                nameof(UnattendedInteractionPolicy));
+
         this.ReviewFlowMcpTransport = ReviewFlowMcpTransport switch {
             AcpReviewFlowMcpTransport.Default when SupportsMcpServers => AcpReviewFlowMcpTransport.SessionNew,
             AcpReviewFlowMcpTransport.Default                         => AcpReviewFlowMcpTransport.Unsupported,
@@ -418,14 +435,17 @@ internal static class AcpVendorDescriptors {
         SupportsReconnectResume: true
     );
 
-    /// <summary>Mistral Vibe through <c>vibe-acp</c>, which takes no arguments. Interactive hosting only:
-    /// no unattended reviewer has been measured, so none is offered. Its model is a standard
-    /// <c>category: "model"</c> config option.</summary>
+    /// <summary>Mistral Vibe through <c>vibe-acp</c>, which takes no arguments. A review launch is shaped by its
+    /// environment (<see cref="MistralVibeReviewerLaunch"/>) and runs in a daemon-owned worktree only. Its
+    /// model is a standard <c>category: "model"</c> config option.</summary>
     public static readonly AcpVendorDescriptor MistralVibe = new(
         Harness:             HarnessId.MistralVibe,
         Argv:                [],
         UnattendedTrustArgv: [],
-        SupportsUnattended:  false,
+        SupportsUnattended:  true,
+        UnattendedInteractionPolicy: AcpUnattendedInteractionPolicy.RejectAndContinue,
+        ToolAdmitter:          MistralVibeReviewerLaunch.Admitter,
+        UnattendedSessionMode: MistralVibeReviewerLaunch.Mode,
         ModelSelector:       ConfigOptionModelSelector.Instance,
         SupportsMcpServers:  true,
         // vibe-acp 3.0.1 sends a permission request's toolCall as {toolCallId} alone.

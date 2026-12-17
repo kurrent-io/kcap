@@ -319,6 +319,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     readonly AcpFailedCommandReader? _failedCommandReader;
     readonly AcpAnnouncedToolCalls? _announcedToolCalls;
+    readonly string? _requiredSessionMode;
 
     // A subagent's ACP sessionId → the agent id its events carry. Entries stay after it finishes, so a
     // straggling update is still not mistaken for the hosted agent's own.
@@ -530,13 +531,15 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             Func<AcpNotification, AcpSubagentSignal?>?                                      subagentReader = null,
             bool                                                                            completesPermissionToolCall = false,
             AcpQuestionProtocol?                                                            questionProtocol = null,
-            AcpFailedCommandReader?                                                         failedCommandReader = null
+            AcpFailedCommandReader?                                                         failedCommandReader = null,
+            string?                                                                         requiredSessionMode = null
         ) {
         _sessionNewMeta = sessionNewMeta;
         _turnUsageReader = turnUsageReader;
         _subagentReader  = subagentReader;
         _questionProtocol = questionProtocol;
         _failedCommandReader = failedCommandReader;
+        _requiredSessionMode = requiredSessionMode;
         _announcedToolCalls = completesPermissionToolCall ? new AcpAnnouncedToolCalls() : null;
         _journal = journal;
         _policySnapshot = policySnapshot;
@@ -589,7 +592,8 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 policyCwd,
                 policyJudge,
                 admissionMatcher: admissionMatcher,
-                questionProtocol: questionProtocol);
+                questionProtocol: questionProtocol,
+                announcedToolName: _announcedToolCalls is { } announced ? announced.ToolNameOf : null);
         }
 
         // The original launch's incarnation. Every later candidate goes through the same wiring
@@ -992,6 +996,16 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             throw new AcpHandshakeFailedException(
                 resumeSessionId is null ? "initialize/session-new" : "initialize/session-load",
                 SanitizeForForward(ex.Message), DiagnosticAuthHint, ex);
+        }
+
+        // Outside the handshake's catch, whose sign-in hint would be wrong for this.
+        if (_requiredSessionMode is { } requiredMode
+         && sessionNewResult.Obj("modes")?.Str("currentModeId") is var mode
+         && mode != requiredMode) {
+            AcpMetrics.RecordFailure("handshake");
+            throw new InvalidOperationException(
+                $"acp_session_mode_mismatch: this launch needs {DiagnosticBinary} to start in '{requiredMode}', but it "
+              + $"reported '{SanitizeForForward(mode ?? "none")}'. An organization's policy or an older build can do that.");
         }
 
         // Select the requested model (if any) BEFORE the first prompt fires. Awaited, but never
