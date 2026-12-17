@@ -2019,6 +2019,18 @@ public class CodingAgentsStepTests {
         await Assert.That(result.KiroMcpRegistered).IsTrue();
     }
 
+    [Test]
+    public async Task Kiro_without_kiro_cli_but_with_crew_says_crews_sessions_are_stored() {
+        var sink       = new Sink();
+        var options    = new Options(SkipClaude: true, SkipCodex: true, SkipCursor: true, SkipCopilot: true, NoPrompt: true);
+        var detected   = new DetectedAgents(Claude: false, Codex: false, Cursor: false, Copilot: false, Kiro: true, KiroCli: false);
+        var installers = new InstallerCalls().AsInstallers() with { InstallKiroCrewHook = () => KiroCrewHookInstaller.Outcome.Written };
+
+        await RunAsync(options, detected, WithCrew(TestPaths()), installers, prompt: _ => true, writeLine: sink.Write);
+
+        await Assert.That(sink.Lines.Single(l => l.Contains("kiro-cli is not on PATH"))).Contains("only Kiro Crew's sessions are stored");
+    }
+
     /// <summary>The missing-kiro-cli line names only what setup will still install, never a part a flag skips.</summary>
     [Test]
     public async Task Kiro_without_kiro_cli_under_skip_kiro_mcp_does_not_promise_mcp() {

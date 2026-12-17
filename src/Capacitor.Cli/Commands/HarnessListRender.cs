@@ -12,7 +12,7 @@ internal static class HarnessListRender {
 
         foreach (var harness in harnesses) {
             var agent = harnesses.Detect(harness.Id);
-            var wired = harness.Signals.IsWired;
+            var wired = harnesses.IsWired(harness.Id);
             entries.Add(new HarnessListEntryJson(
                 harness.VendorId,
                 harness.Label,

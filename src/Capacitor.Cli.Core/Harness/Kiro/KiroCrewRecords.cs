@@ -23,6 +23,18 @@ static class KiroCrewRecords {
         }
     }
 
+    /// <summary>The first line of a JSONL file Crew may be rewriting, under the same rules as <see cref="Read"/>.</summary>
+    public static JsonObject? ReadFirstLine(string path) {
+        try {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+
+            return reader.ReadLine() is { Length: <= (int)MaxRecordBytes } line ? JsonNode.Parse(line) as JsonObject : null;
+        } catch {
+            return null;
+        }
+    }
+
     /// <summary>When a Kiro session was created: from its Kiro CLI <c>{sid}.json</c>, else from its KAS
     /// <c>session.json</c>.</summary>
     /// <param name="sessionsDir">Kiro CLI's <c>sessions/cli</c>; KAS keeps its sessions beside it.</param>

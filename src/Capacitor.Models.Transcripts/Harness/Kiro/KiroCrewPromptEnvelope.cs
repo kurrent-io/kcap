@@ -5,9 +5,18 @@ namespace Capacitor.Models.Transcripts.Harness.Kiro;
 public static class KiroCrewPromptEnvelope {
     const string RequestMarker = "[CURRENT USER REQUEST -- respond to this]\n";
 
-    /// On Kiro CLI a first prompt opens with the agent system prompt and a later one with the runtime block; on
-    /// KAS every prompt opens with the session context block.
-    static readonly string[] EnvelopeOpeners = ["[AGENT SYSTEM PROMPT]", "[RUNTIME]", "[SESSION CONTEXT"];
+    /// The blocks a prompt can open with. Which one depends on Kiro's backend, the turn, and whether the chat was
+    /// resumed, compacted or asked to answer again.
+    static readonly string[] EnvelopeOpeners = [
+        "[AGENT SYSTEM PROMPT]", "[RUNTIME]", "[SESSION CONTEXT", HookOpener, "[SESSION RESUMED", "[REINJECTED AFTER COMPACTION", "[System: ",
+    ];
+
+    /// On KAS, what session-start hooks printed goes ahead of the envelope.
+    const string HookOpener = "[Hook context]";
+    const string HookCloser = "\n[End hook context]\n";
+
+    /// Crew's own note ahead of a sub-agent's request, closed by a blank line.
+    const string AwsNote = "[AWS ACCESS] ";
 
     /// Every envelope names the Crew interface on its runtime line; the opener alone is too common a shape
     /// to discard a prompt's text on.
@@ -39,6 +48,17 @@ public static class KiroCrewPromptEnvelope {
 
     /// Where the request inside an envelope starts; it runs to the end. Null when the prompt is not one.
     public static int? RequestStart(ReadOnlySpan<char> prompt) {
+        // Hook output is arbitrary text, so a marker quoted in it must not be taken for Crew's.
+        if (prompt.StartsWith(HookOpener, StringComparison.Ordinal)) {
+            var close = prompt.IndexOf(HookCloser, StringComparison.Ordinal);
+            if (close < 0) return null;
+
+            var rest = prompt[(close + HookCloser.Length)..];
+            var skip = prompt.Length - rest.TrimStart('\n').Length;
+
+            return RequestStart(prompt[skip..]) is { } inner ? skip + inner : null;
+        }
+
         var opens = false;
         foreach (var opener in EnvelopeOpeners) opens |= prompt.StartsWith(opener, StringComparison.Ordinal);
         if (!opens) return null;
@@ -52,6 +72,8 @@ public static class KiroCrewPromptEnvelope {
 
         // Kept exactly as sent: a request can open with indented code.
         var start = at + RequestMarker.Length;
+        if (prompt[start..].StartsWith(AwsNote, StringComparison.Ordinal)
+         && prompt[start..].IndexOf("\n\n", StringComparison.Ordinal) is >= 0 and var noteEnd) start += noteEnd + 2;
 
         return prompt[start..].IsWhiteSpace() ? null : start;
     }

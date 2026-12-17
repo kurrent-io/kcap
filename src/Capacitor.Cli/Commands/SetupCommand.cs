@@ -1031,6 +1031,7 @@ sealed class SetupCommand(
         var pi       = harnesses.Of<PiHarness>().Paths;
         var kiro     = harnesses.Of<KiroHarness>().Paths;
         var kiroCrew = harnesses.Of<KiroHarness>().Crew;
+        var hasCrew  = harnesses.Of<KiroHarness>().HasCrew(harnesses.Apps);
         var codex    = harnesses.Of<CodexHarness>().Paths;
         var opencode = harnesses.Of<OpenCodeHarness>().Paths;
         var cursor   = harnesses.Of<CursorHarness>().Paths;
@@ -1068,7 +1069,7 @@ sealed class SetupCommand(
             KiroMcpPath:          kiro.SettingsMcpJson,
             KiroSkillsDir:        kiro.SkillsDir,
             KiroCrewHookScript:   kiroCrew.SpawnHookScript,
-            KiroCrewSkillsDir:    kiroCrew.IsPresent() ? kiroCrew.SkillsDir : "",
+            KiroCrewSkillsDir:    hasCrew ? kiroCrew.SkillsDir : "",
             PiMcpExtensionPath:   pi.KcapMcpExtension,
             PiAgentsMdPath:       pi.AgentsMd,
             VibeHooksPath:        vibe.HooksToml,
@@ -1314,7 +1315,7 @@ sealed class SetupCommand(
             InstallOpenCodeInstructions: () => AgentInstructionsWriter.Write(
                 opencode.AgentsMd, KcapAgentInstructions.Body),
             RegisterKiroMcp:          () => HarnessMcpProjections.Kiro.Register(kiro.SettingsMcpJson, home),
-            InstallKiroCrewHook:      kiroCrew.IsPresent()
+            InstallKiroCrewHook:      hasCrew && !OperatingSystem.IsWindows()
                 ? () => KiroCrewHookInstaller.Install(
                     kiroCrew.SpawnHookScript, binaries.Resolve("kcap") is { } kcap ? Path.GetDirectoryName(kcap) : null)
                 : null,

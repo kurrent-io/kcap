@@ -11,8 +11,9 @@ namespace Capacitor.Cli.Core.Harness.Kiro;
 /// <remarks>
 /// A sub-agent is finished once Crew writes its <c>tombstone.json</c>; its <c>state.json</c> status is
 /// not updated at the end and cannot be used. A chat's session is finished once the session map no
-/// longer names it as that chat's current session. One instance watches one session and remembers
-/// what it has seen between checks.
+/// longer names it as that chat's current session, or once the user closes the chat: Crew keeps a closed
+/// chat in the map so it can be reopened, and reopening it runs the spawn hook again. One instance watches
+/// one session and remembers what it has seen between checks.
 /// </remarks>
 public sealed class KiroCrewSessionEndWatch(KiroCrewPaths crew, string sessionsDir, string sessionId, TimeProvider time) {
     /// <summary>Crew creates a sub-agent's directory as it spawns the sub-agent, just before its session
@@ -31,12 +32,17 @@ public sealed class KiroCrewSessionEndWatch(KiroCrewPaths crew, string sessionsD
     /// in place.</summary>
     const int AbsentChatChecks = 3;
 
+    /// <summary>A reopened chat can read as closed until Crew saves it, so it has to stay closed this many
+    /// checks running.</summary>
+    const int ClosedChatChecks = 3;
+
     readonly Guid? _session = KiroSessionId.Parse(sessionId);
 
     string? _subagentDir;
     int     _subagentSearches;
     string? _chatKey;
     int     _absentChat;
+    int     _closedChat;
 
     /// <summary>Whether Crew has finished with the session. False whenever Crew's files say nothing
     /// about it, so a plain Kiro session is never ended here.</summary>
@@ -85,6 +91,20 @@ public sealed class KiroCrewSessionEndWatch(KiroCrewPaths crew, string sessionsD
         return null;
     }
 
+    /// <summary>Whether the user closed the chat and nothing was written to its session since: a chat also
+    /// reached from Slack goes on after its tab is closed.</summary>
+    bool ChatClosed(string chatKey, Guid session) {
+        if (KiroCrewRecords.ReadFirstLine(crew.ChatTranscript(chatKey)) is not { } chat
+         || chat["closed"] is not JsonValue flag || !flag.TryGetValue<bool>(out var closed) || !closed
+         || KiroCrewRecords.EpochOf(chat, "closed_at") is not { } closedAt) return false;
+
+        var log = Path.GetDirectoryName(sessionsDir) is { } root && KiroKasSessions.Find(root, session) is { } kas
+            ? KiroKasSessions.MessagesPath(kas)
+            : Path.Combine(sessionsDir, $"{session:D}.jsonl");
+
+        return File.Exists(log) && File.GetLastWriteTimeUtc(log) <= closedAt.UtcDateTime;
+    }
+
     bool ChatMovedOn(Guid session) {
         if (KiroCrewRecords.Read(crew.SessionMapJson) is not { } map) {
             _absentChat = 0;
@@ -101,8 +121,9 @@ public sealed class KiroCrewSessionEndWatch(KiroCrewPaths crew, string sessionsD
             if (KiroCrewRecords.GuidOf(entry, "sid") == session) {
                 _chatKey    = key;
                 _absentChat = 0;
+                _closedChat = ChatClosed(key, session) ? _closedChat + 1 : 0;
 
-                return false;
+                return _closedChat >= ClosedChatChecks;
             }
 
             discarded |= KiroCrewRecords.GuidOf(entry, "discarded_sid") == session;
