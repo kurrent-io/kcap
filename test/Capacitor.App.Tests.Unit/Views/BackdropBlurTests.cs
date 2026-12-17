@@ -33,7 +33,11 @@ public class BackdropBlurTests {
         canvas.Scale(scale);
         canvas.Translate(originX / scale, 20f / scale);
         BackdropBlur.RenderCard(canvas, cardRect, new CornerRadius(14), tint, dark, gpu: true);
-        using (var borderPaint = new SKPaint { Color = border, Style = SKPaintStyle.Stroke, StrokeWidth = 1f, IsAntialias = true }) {
+        using (var borderPaint = new SKPaint()) {
+            borderPaint.Color = border;
+            borderPaint.Style = SKPaintStyle.Stroke;
+            borderPaint.StrokeWidth = 1f;
+            borderPaint.IsAntialias = true;
             canvas.DrawRoundRect(new SKRect(0.5f, 0.5f, cardRect.Width - 0.5f, cardRect.Height - 0.5f), 14f, 14f, borderPaint);
         }
         canvas.Restore();
@@ -48,8 +52,10 @@ public class BackdropBlurTests {
         canvas.Scale(scale);
         canvas.Translate(originX / scale, 20f / scale);
         canvas.ClipRect(dirty);
-        using (var scrimPaint = new SKPaint { Color = scrim })
+        using (var scrimPaint = new SKPaint()) {
+            scrimPaint.Color = scrim;
             canvas.DrawRect(dirty, scrimPaint);
+        }
         BackdropBlur.RenderCard(canvas, cardRect, new CornerRadius(14), tint, dark, gpu: true);
         canvas.Restore();
 
@@ -81,8 +87,10 @@ public class BackdropBlurTests {
         canvas.Scale(scale);
         canvas.Translate(40f, 20f);
         BackdropBlur.RenderCard(canvas, cardRect, new CornerRadius(14), tint, dark: false, gpu: true);
-        using (var textPaint = new SKPaint { Color = textColor })
+        using (var textPaint = new SKPaint()) {
+            textPaint.Color = textColor;
             canvas.DrawRect(new SKRect(50f, 16f, 80f, 36f), textPaint);
+        }
         canvas.Restore();
 
         var caretX = (int)MathF.Round((40f + 81f) * scale);
@@ -95,8 +103,10 @@ public class BackdropBlurTests {
         canvas.Scale(scale);
         canvas.Translate(40f, 20f);
         canvas.ClipRect(caretDirty);
-        using (var scrimPaint = new SKPaint { Color = scrim })
+        using (var scrimPaint = new SKPaint()) {
+            scrimPaint.Color = scrim;
             canvas.DrawRect(caretDirty, scrimPaint);
+        }
         BackdropBlur.RenderCard(canvas, cardRect, new CornerRadius(14), tint, dark: false, gpu: true);
         canvas.Restore();
 
@@ -113,8 +123,10 @@ public class BackdropBlurTests {
 
         // High-contrast vertical split behind the card: black left half, white right half.
         canvas.Clear(SKColors.White);
-        using (var darkPaint = new SKPaint { Color = SKColors.Black })
+        using (var darkPaint = new SKPaint()) {
+            darkPaint.Color = SKColors.Black;
             canvas.DrawRect(new SKRect(0, 0, 140, 160), darkPaint);
+        }
 
         canvas.Save();
         canvas.Translate(40f, 30f);
