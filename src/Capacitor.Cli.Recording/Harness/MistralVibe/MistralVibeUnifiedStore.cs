@@ -181,15 +181,13 @@ public static class MistralVibeUnifiedStore {
             return null;
         }
 
-        var segment = manifest.RootElement.Obj("recovery_journal_segment");
-        var segments = new List<(string, long)>();
-        if (segment?.Str("path") is { } relative && relative.StartsWith("journal/", StringComparison.Ordinal)
-         && FileName(relative["journal/".Length..]) is { } journalFile) {
-            var first = segment.Value.TryGetProperty("first_sequence", out var f) && f.TryGetInt64(out var n) ? n : 0;
-            segments.Add((Path.Combine(sessionDir, "journal", journalFile), first));
-        }
+        if (manifest.RootElement.Obj("recovery_journal_segment") is not { } segment
+         || segment.Str("path") is not { } relative || !relative.StartsWith("journal/", StringComparison.Ordinal)
+         || FileName(relative["journal/".Length..]) is not { } journalFile) return null;
 
-        return (state, segments);
+        var first = segment.TryGetProperty("first_sequence", out var f) && f.TryGetInt64(out var n) ? n : 0;
+
+        return (state, [(Path.Combine(sessionDir, "journal", journalFile), first)]);
     }
 
     /// <summary>Applies one segment's <c>projection_delta</c> ops. A torn final line (Vibe still

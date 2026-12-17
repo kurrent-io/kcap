@@ -68,8 +68,10 @@ public class MistralVibeUnifiedStoreTests {
     [Arguments("projection-state.json", "{}")]
     [Arguments("projection-state.json", """{"snapshot":{}}""")]
     [Arguments("manifest.json", "{}")]
-    [Arguments("manifest.json", """{"projection_state":{"path":"projection-state.json","chunks":["odd"]}}""")]
-    [Arguments("manifest.json", """{"projection_state":{"path":"projection-state.json","chunks":["gone"]}}""")]
+    [Arguments("manifest.json", """{"projection_state":{"path":"projection-state.json"}}""")]
+    [Arguments("manifest.json", """{"projection_state":{"path":"projection-state.json"},"recovery_journal_segment":{}}""")]
+    [Arguments("manifest.json", """{"projection_state":{"path":"projection-state.json","chunks":["odd"]},"recovery_journal_segment":{"path":"journal/0000000000000002.jsonl"}}""")]
+    [Arguments("manifest.json", """{"projection_state":{"path":"projection-state.json","chunks":["gone"]},"recovery_journal_segment":{"path":"journal/0000000000000002.jsonl"}}""")]
     public async Task A_published_snapshot_without_its_history_makes_the_session_partial(string file, string? content) {
         PublishInline("s", Message("m1", "user", "list files"));
         Tmp.CreateFile("s/journal/0000000000000002.jsonl", "");
