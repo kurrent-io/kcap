@@ -56,9 +56,7 @@ def now_iso():
 
 
 class GroupedClient(AcpClient):
-    """Spawns the vendor in its own process group so the stop can reach a self-re-exec'd child.
-
-    The trailer phase starts on the reader the moment the load response is recorded: switching it
+    """The trailer phase starts on the reader the moment the load response is recorded: switching it
     where the request resumes would tag updates the reader dispatched in between as replay."""
 
     load_id = None
@@ -70,17 +68,6 @@ class GroupedClient(AcpClient):
                 and ("result" in obj or "error" in obj)):
             self.phase_ref[0] = f"{self.load_label}_trailer"
             self.load_id = None
-
-    async def start(self):
-        env = dict(os.environ)
-        env.update(self.extra_env)
-        stderr_f = open(self.stderr_path, "ab")
-        self.proc = await asyncio.create_subprocess_exec(
-            *self.argv, cwd=self.cwd, env=env,
-            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=stderr_f, start_new_session=True)
-        self.reader_task = asyncio.create_task(self._read_loop())
-        self.record("mark", {"event": "spawned", "pid": self.proc.pid, "argv": self.argv})
 
 
 def windows_processes():

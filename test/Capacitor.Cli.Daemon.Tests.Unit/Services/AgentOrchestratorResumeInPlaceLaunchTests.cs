@@ -1,6 +1,7 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
 using Capacitor.Cli.Daemon.Harness.Codex;
@@ -119,6 +120,24 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         var ledgered = f.Orch.ResumeLedger!.TryRead(AgentId)!;
         await Assert.That((ledgered.Launch.Work, ledgered.State, ledgered.VendorSession)).IsEqualTo((WorkLocation.InPlace, ResumeState.Running, Dashed));
         await Assert.That(agent.Checkout.BorrowedFrom).IsEqualTo(f.Checkout);
+    }
+
+    [Test]
+    public async Task A_hosted_kiro_session_is_reopened_under_the_id_kiro_gave_it() {
+        const string kas = $"sess_{Dashed}";
+        await using var f = new Fixture(Tmp, new LoadableFactory("kiro") { Reopens = true });
+        var paths = f.Orch.HarnessesForTest.Of<KiroHarness>().Paths;
+        Directory.CreateDirectory(Path.Combine(paths.SessionsRoot, "3cf6183eec465fec", kas));
+
+        await f.Orch.HandleLaunchAgentForTest(f.Launch(session: SessionIds.ServerToken(kas), store: AccountDirectory.Normalize(paths.ConfigRoot)));
+
+        await Assert.That(f.Failures()).IsEmpty();
+        await Assert.That(f.Factory.Context!.ResumeSessionId).IsEqualTo(kas);
+
+        await f.Orch.ReRegisterAgentsAsync();
+
+        await Assert.That(f.Server.AgentRegisteredResumes.Where(r => r.AgentId == AgentId).Select(r => (r.ResumedSessionId, r.FirstAnnounce)))
+            .IsEquivalentTo(new (string?, bool)[] { (kas, true), (kas, false) }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     /// <summary>An in-place resume reopens the session it resumes: its launch registration names that session as the

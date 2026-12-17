@@ -71,8 +71,8 @@ internal sealed record AcpPidRecordCallbacks(Action<int> Record, Action Clear) {
 
 /// <summary>
 /// Thrown inside the reconnect owner when a condition is terminal for the whole INCIDENT (not just
-/// the current attempt): a `session/load` JSON-RPC refusal (both measured refusal classes are
-/// durable), a protocol downgrade, `loadSession` withdrawn, unconfirmed corpse retirement, or a
+/// the current attempt): a `session/load` JSON-RPC refusal (retries do
+/// not clear one), a protocol downgrade, `loadSession` withdrawn, unconfirmed corpse retirement, or a
 /// settlement-wait timeout. The owner stops attempting and finalizes.
 /// </summary>
 internal sealed class AcpReconnectTerminalException(string reason, string message) : Exception(message) {
