@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
@@ -67,7 +66,7 @@ sealed partial class HostedVibeSubagents(DaemonConfig config, TimeProvider time,
                 var exitCode = await RunHelperAsync(run, agentId, sessionId, model);
                 if (run.Ending.Task.IsCompleted) return;
                 LogExited(agentId, exitCode);
-            } catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException) {
+            } catch (Exception ex) {
                 LogStartFailed(ex, agentId);
             }
 

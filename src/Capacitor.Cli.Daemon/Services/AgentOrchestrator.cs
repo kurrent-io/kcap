@@ -6217,7 +6217,12 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         var runTask = ForwardAcpTranscriptAsync(agent, forwarder, acpCts.Token);
         agent.AcpForwarder = new AcpForwarderHandle(forwarder, runTask);
 
-        _subagents?.Start(agent.Id, vendor, transcript.AcpSessionId, transcript.ResolvedModel);
+        if (_subagents is { } subagents) {
+            subagents.Start(agent.Id, vendor, transcript.AcpSessionId, transcript.ResolvedModel);
+
+            // Teardown may have finished them between the check above and the start.
+            if (acpCts.IsCancellationRequested || agent.IsCleanupStarted) _ = subagents.FinishAgentAsync(agent.Id, RecordingDrainBudget);
+        }
 
         agent.TranscriptBound = true;
         transcript.ServerBindSettled(bound: true);

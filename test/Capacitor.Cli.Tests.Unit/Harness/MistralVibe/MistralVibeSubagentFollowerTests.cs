@@ -1,7 +1,9 @@
+using System.Runtime.Versioning;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Harness.MistralVibe;
 using Microsoft.Extensions.Time.Testing;
+using TUnit.Core.Enums;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
@@ -184,6 +186,47 @@ public sealed class MistralVibeSubagentFollowerTests : IDisposable {
         await RunAsync(follower, seconds: 90);
 
         await Assert.That(LinesSent().Any(l => l.Contains("last words"))).IsTrue();
+    }
+
+    /// <summary>A store that becomes readable again looks no different from outside, so a finish that missed part of it
+    /// would never be looked at again.</summary>
+    [Test]
+    [ExcludeOn(OS.Windows), UnsupportedOSPlatform("windows")]
+    public async Task A_subagent_whose_store_could_not_be_read_is_finished_later() {
+        Parented(Spawn("explore"));
+        Child("running", Message("c1", "looking"));
+        var follower = Follower();
+        await RunAsync(follower, seconds: 5);
+
+        Child("idle", Message("c1", "looking"), Message("c2", "last words"));
+        var journal = Tmp.PathTo($"child-{AgentId}/journal/1.jsonl");
+        File.SetUnixFileMode(journal, UnixFileMode.None);
+        await RunAsync(follower, seconds: 60);
+
+        File.SetUnixFileMode(journal, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        await RunAsync(follower, seconds: 60);
+
+        await Assert.That(LinesSent().Any(l => l.Contains("last words"))).IsTrue();
+    }
+
+    [Test]
+    [ExcludeOn(OS.Windows), UnsupportedOSPlatform("windows")]
+    public async Task A_session_that_cannot_be_read_for_a_while_does_not_end_the_follower() {
+        Parented(Spawn("explore"));
+        Child("running", Message("c1", "looking"));
+        var follower = Follower();
+        var journal  = Tmp.PathTo($"{Parent}/journal");
+
+        File.SetUnixFileMode(journal, UnixFileMode.None);
+        try {
+            await RunAsync(follower, seconds: 5);
+            await follower.FinishAllAsync();
+        } finally {
+            File.SetUnixFileMode(journal, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        await Assert.That(LinesSent().Any(l => l.Contains("looking"))).IsTrue();
+        await Assert.That(_log.Count(l => l.Contains("cannot be read"))).IsEqualTo(1);
     }
 
     [Test]

@@ -87,6 +87,16 @@ public class HostedVibeSubagentsTests {
         await helpers.FinishAgentAsync("a1", Budget);
     }
 
+    /// <summary>Finishing runs inside the agent's teardown, whose later steps an exception would skip.</summary>
+    [Test]
+    public async Task Finishing_an_agent_whose_helper_cannot_be_started_never_throws() {
+        var helpers = new HostedVibeSubagents(null!, TimeProvider.System, NullLogger<HostedVibeSubagents>.Instance);
+
+        helpers.Start("a1", "mistral-vibe", Session, null);
+
+        await Assert.That(async () => await helpers.FinishAgentAsync("a1", Budget)).ThrowsNothing();
+    }
+
     [Test]
     public async Task Another_vendor_gets_no_helper() {
         var helpers = Helpers("cat > /dev/null");

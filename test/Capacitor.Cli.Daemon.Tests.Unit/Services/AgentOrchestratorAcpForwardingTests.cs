@@ -139,10 +139,51 @@ public class AgentOrchestratorAcpForwardingTests {
         await Assert.That(order.IndexOf("subagents-finished")).IsLessThan(order.FindIndex(e => e.StartsWith("endSession:", StringComparison.Ordinal)));
     }
 
-    sealed class SpySubagents(CaptureServerConnection server) : IHostedSubagents {
-        public List<(string, string, string)> Started { get; } = [];
+    /// <summary>A start landing behind the teardown's last finish would leave a helper running for an agent that is gone.</summary>
+    [Test]
+    public async Task Subagents_whose_following_starts_after_the_agent_is_gone_are_finished_again() {
+        using var repoPath = GitRepo.CreateWithCommit();
 
-        public void Start(string agentId, string vendor, string sessionId, string? model) => Started.Add((agentId, vendor, sessionId));
+        var server        = new CaptureServerConnection();
+        var cursorFactory = new SpyAcpHostedAgentRuntimeFactory();
+        var subagents     = new SpySubagents(server);
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [cursorFactory], subagents: subagents
+        );
+        orch.AcpFinalDrainBudget = TimeSpan.FromMilliseconds(200);
+
+        // Held, so the bind resumes off the launch lane and the teardown can overtake it, as it can in production.
+        var bind = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        server.PendingAcpBindGate = bind;
+
+        var overtaken = false;
+        var finishesBeforeStart = 0;
+        subagents.Starting = () => {
+            _ = orch.HandleStopAgentForTest("agent-acp-late");
+            overtaken           = SpinWait.SpinUntil(() => orch.GetAgentForTest("agent-acp-late") is null, TimeSpan.FromSeconds(20));
+            finishesBeforeStart = Finishes();
+        };
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-acp-late", repoPath));
+        bind.SetResult();
+        await WaitHarness.PollUntilAsync(() => subagents.Started.Count == 1);
+        await Assert.That(overtaken).IsTrue();
+
+        await WaitHarness.PollUntilAsync(() => Finishes() > finishesBeforeStart);
+
+        int Finishes() { lock (server.AcpCallOrder) return server.AcpCallOrder.Count(e => e == "subagents-finished"); }
+    }
+
+    sealed class SpySubagents(CaptureServerConnection server) : IHostedSubagents {
+        public List<(string, string, string)> Started  { get; } = [];
+        public Action?                        Starting { get; set; }
+
+        public void Start(string agentId, string vendor, string sessionId, string? model) {
+            Starting?.Invoke();
+            Started.Add((agentId, vendor, sessionId));
+        }
 
         public Task FinishAgentAsync(string agentId, TimeSpan budget) {
             lock (server.AcpCallOrder) server.AcpCallOrder.Add("subagents-finished");

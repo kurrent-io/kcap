@@ -42,7 +42,8 @@ public static class MistralVibeUnifiedStore {
             [.. fold.Entries.Where(e => e is { IsTranscript: true, Completed: true }).Select(e => e.Raw)],
             fold.Usage,
             [.. fold.Entries.Select(e => e.Subagent).OfType<MistralVibeSubagent>().DistinctBy(s => s.ChildSessionId)],
-            fold.FinishedTurn);
+            fold.FinishedTurn,
+            fold.Partial);
     }
 
     /// <summary>How much of a journal's end <see cref="LatestEntry"/> reads: several times the longest entry, since Vibe
@@ -94,6 +95,7 @@ public static class MistralVibeUnifiedStore {
         public List<HistoryEntry>     Entries { get; } = [];
         public MistralVibeTokenUsage? Usage   { get; private set; }
         public string?                FinishedTurn { get; private set; }
+        public bool                   Partial { get; set; }
 
         public void TakeEnvelope(JsonElement? state) {
             if (MistralVibeTokenUsage.From(state?.Obj("session")?.Obj("tokenUsage")) is { } usage) Usage = usage;
@@ -184,7 +186,12 @@ public static class MistralVibeUnifiedStore {
     /// appending) or an op naming an absent entry is skipped rather than failing the read.</summary>
     static void Replay(string segmentPath, long firstSequence, FoldState state) {
         IEnumerable<string> lines;
-        try { lines = File.ReadLinesShared(segmentPath).ToList(); } catch (IOException) { return; } catch (UnauthorizedAccessException) { return; }
+        try {
+            lines = File.ReadLinesShared(segmentPath).ToList();
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            state.Partial = true;
+            return;
+        }
 
         foreach (var line in lines) {
             if (string.IsNullOrWhiteSpace(line)) continue;

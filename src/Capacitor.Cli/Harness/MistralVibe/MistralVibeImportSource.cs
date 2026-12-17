@@ -143,7 +143,13 @@ internal sealed class MistralVibeImportSource(
             ImportCommand.SessionClassification classification, ImportContext ctx, CancellationToken ct) {
         IReadOnlyList<string>              lines;
         IReadOnlyList<MistralVibeSubagent> subagents;
-        try { (lines, subagents) = Materialize(classification.SourceMeta!); }
+        try {
+            (lines, var named) = Materialize(classification.SourceMeta!);
+
+            // The session's own word first, because only it names a subagent's type. The stores are searched here and not at
+            // the classification, which would miss a subagent started since.
+            subagents = [.. named.Concat(_childrenBySession.Value[Path.GetFileName(SessionDir(classification))]).DistinctBy(s => s.ChildSessionId, StringComparer.Ordinal)];
+        }
         catch { return ImportOutcome.Failed; }
         if (lines.Count == 0) return ImportOutcome.Failed;
 
@@ -242,8 +248,8 @@ internal sealed class MistralVibeImportSource(
         if (format != "unified") return (File.ReadLinesShared(Path.Combine(dir, "messages.jsonl")).ToList(), []);
 
         var session = MistralVibeUnifiedStore.Read(dir);
-        // The session's own word first, because only it names a subagent's type.
-        return (StampedLines(session), [.. session.Subagents.Concat(_childrenBySession.Value[Path.GetFileName(dir)]).DistinctBy(s => s.ChildSessionId, StringComparer.Ordinal)]);
+
+        return (StampedLines(session), session.Subagents);
     }
 
     /// <summary>A unified session's whole token total rides its last assistant message, the same

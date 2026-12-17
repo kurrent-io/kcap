@@ -219,16 +219,22 @@ public class MistralVibeImportSourceTests : IDisposable {
 
     /// <summary>A child store names its own parent, so a spawn the parent's history does not show still brings its subagent.</summary>
     [Test]
-    public async Task An_import_sends_a_subagent_the_parent_never_names() {
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_import_sends_a_subagent_the_parent_never_names(bool startedAfterClassify) {
         LayOutParent();
-        LayOutChild();
-        Tmp.CreateFile($"logs/session/unified/child-{AgentId}/listing-summary.json",
-            $$"""{"entry":{"identity":{"kind":"subagent","root_session_id":"{{ParentId}}","parent_session_id":"{{ParentId}}"} } }""");
+        if (!startedAfterClassify) LayOutNamedChild();
 
-        var result = await ImportAsync();
+        var result = await ImportAsync(afterClassify: startedAfterClassify ? LayOutNamedChild : null);
 
         await Assert.That(result.SentChildContent).IsTrue();
         await Assert.That((string?)Posted("/hooks/subagent-start").Single()["agent_id"]).IsEqualTo(AgentId);
+
+        void LayOutNamedChild() {
+            LayOutChild();
+            Tmp.CreateFile($"logs/session/unified/child-{AgentId}/listing-summary.json",
+                $$"""{"entry":{"identity":{"kind":"subagent","root_session_id":"{{ParentId}}","parent_session_id":"{{ParentId}}"} } }""");
+        }
     }
 
     /// <summary>A session imported before kcap read subagents is already loaded, and importing it again is

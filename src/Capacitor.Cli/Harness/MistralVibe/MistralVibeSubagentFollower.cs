@@ -34,6 +34,7 @@ sealed class MistralVibeSubagentFollower(
 
     (long Size, long Ticks) _namesReadAt;
     DateTimeOffset          _nextNames = DateTimeOffset.MinValue;
+    string?                 _readProblem;
 
     sealed class Child(MistralVibeSubagent subagent, string agentId, string dir, string copy, string key) {
         public MistralVibeSubagent      Subagent   { get; set; } = subagent;
@@ -56,9 +57,7 @@ sealed class MistralVibeSubagentFollower(
     public async Task TickAsync(CancellationToken ct) {
         if (DisabledSessions.IsDisabledByPerson(_sessionId, config)) return;
 
-        if (time.GetUtcNow() >= _nextNames) ReadNames();
-
-        foreach (var child in _finder.Ready(sessionDir).Select(Track).OfType<Child>()) {
+        foreach (var child in Found(readNames: time.GetUtcNow() >= _nextNames)) {
             ct.ThrowIfCancellationRequested();
             await GuardedAsync(child, () => FollowAsync(child, ct));
         }
@@ -68,15 +67,27 @@ sealed class MistralVibeSubagentFollower(
     public async Task FinishAllAsync() {
         if (DisabledSessions.IsDisabledByPerson(_sessionId, config)) return;
 
-        ReadNames();
-        var found = _finder.Ready(sessionDir).Concat(MistralVibeSubagentFinder.BySession(_storeRoot)[Path.GetFileName(sessionDir)]);
-
-        // Enumerated first, since Track adds to what the finishes run over.
-        Child[] children = [.. found.Select(Track).OfType<Child>().Distinct()];
+        Child[] children = [.. Found(readNames: true)
+            .Concat(MistralVibeSubagentFinder.BySession(_storeRoot)[Path.GetFileName(sessionDir)].Select(Track).OfType<Child>()).Distinct()];
         await Task.WhenAll(children.Where(c => !IsFinished(c, Signature(c))).Select(c => GuardedAsync(c, async () => {
             if (!await TimeBudget.RunCappedAsync(() => FinishAsync(c, CancellationToken.None), FinishCap, time))
                 throw new TimeoutException("the server took too long");
         })));
+    }
+
+    Child[] Found(bool readNames) {
+        try {
+            if (readNames) {
+                ReadNames();
+                _readProblem = null;
+            }
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            // The subagents' own stores still say whose they are.
+            if (_readProblem != ex.Message) log($"Mistral Vibe session {_sessionId} cannot be read yet: {ex.Message}");
+            _readProblem = ex.Message;
+        }
+
+        return [.. _finder.Ready(sessionDir).Select(Track).OfType<Child>()];
     }
 
     void ReadNames() {
@@ -151,7 +162,7 @@ sealed class MistralVibeSubagentFollower(
         if (!child.Registered) await RegisterAsync(child, ct);
 
         await watchers.KillWatcher(child.Key);
-        var copied  = MistralVibeLiveTranscript.Sync(child.Dir, child.Copy, model) is not null;
+        var copied  = MistralVibeLiveTranscript.Sync(child.Dir, child.Copy, model) is { Partial: false };
         var drained = await watchers.InlineDrainAsync(_sessionId, child.Copy, child.AgentId, vendor: "mistral-vibe");
 
         var status = await SubagentLifecycleHooks.PostStopAsync(profiles, http, time, _sessionId, child.AgentId, child.AgentType, child.Copy);
