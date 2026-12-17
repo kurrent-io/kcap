@@ -38,13 +38,27 @@ Vibe can be chosen as a review flow's reviewer and finishes several rounds with 
 | `VIBE_ENABLED_TOOLS` | Vibe's file, search, shell, process, todo and web tools, plus each injected kcap tool | removes the user's MCP servers and connectors |
 | `VIBE_TOOLS` | always allow each injected kcap tool and `web_fetch` | the classifier otherwise refuses the result tool at times, without a prompt the daemon could answer |
 
-The kcap entries come from the same server list `session/new` receives and from `KcapMcpRegistry`'s unattended-safe tools. Vibe spells one tool two ways: `kcap_flow_result_submit_review_result` in the tool list, `kcap-flow-result_submit_review_result` in the permissions
+The kcap entries come from the same server list `session/new` receives and from `KcapMcpRegistry`'s unattended-safe tools. Vibe spells one tool two ways: the tool list has the server name with underscores (`kcap_flow_result_…_submit_review_result`), the permissions have it as given (`kcap-flow-result-…_submit_review_result`)
+
+**Server names.** Vibe joins the vendors whose injected servers get a random name per launch (`AliasesResultChannel`), because the settings above admit tools by name. With the fixed name, a trusted repository that declared its own `kcap-flow-result` made the result tool disappear. With a random name the look-alike never ran and the result went through
 
 **Mode check.** After `session/new` the daemon reads the mode Vibe reports and fails the launch unless it is `smart-approve`. An organization's policy or an older Vibe could start it in another
 
-**Prompts.** Vibe turns some refusals into permission requests, such as a push to main. A new unattended policy, `RejectAndContinue`, answers each with "reject once", so the review goes on. An injected kcap tool is approved instead. Every other kind of request (a question, for one) is declined the same way. The policies of other vendors don't change
+**Prompts.** Vibe turns some refusals into permission requests, such as a push to main. A new unattended policy, `RejectAndContinue`, answers every request itself. Nothing reaches a person and no answer ends the reviewer. The policies of other vendors don't change
 
-**Switch and version floor.** Vibe joins `GatedReviewers` with `KCAP_VIBE_UNATTENDED_REVIEWER`, on by default, and the recorded minimum version the other gated reviewers have. The settings above are behaviour of the installed build
+| Request | Answer |
+|---|---|
+| Permission for an injected kcap tool, with one clear allow option | that option, `allow_once` first |
+| Permission for anything else, or for a call Vibe never announced | `reject_once`, or a sole `reject_always` |
+| Permission with no usable reject option, no session id or malformed params | `cancelled`, the protocol's only other refusal. Vibe may end the turn on it, and the flow then treats the round as it does any turn that ended without a result |
+| `elicitation/create` | `cancel` |
+| Any other method | the JSON-RPC "method not found" error it gets today from an interactive agent |
+
+**Which calls are kcap's.** Vibe's permission request often carries only the call's id. The `tool_call` update before it names the tool in `_meta.tool_name`, such as `mcp_kcap_flow_result_….submit_review_result`. `AcpAnnouncedToolCalls` keeps that field too, and a Vibe matcher compares it exactly against the names built from the injected server list. Title, kind and input are never consulted, since a shell command can contain any text. No name means not admitted
+
+**Switch and version floor.** Vibe joins `GatedReviewers` with `KCAP_VIBE_UNATTENDED_REVIEWER`, on by default, and the recorded minimum version the other gated reviewers have. The settings above are behaviour of the installed build. The binary probed everywhere is `vibe-acp`, the one the daemon launches and the one `KCAP_MISTRAL_VIBE_PATH` names, so the registry row takes the ACP binary rather than the harness's `vibe`
+
+**Advertisement.** `DaemonRunner.LauncherPolicyVersion` returns null for Vibe today, which withholds it. It gets `mistral-vibe-unattended-v1`
 
 **User-facing text.** The reviewer lists in the `review-flows` and `agent-flows` skills and in the CLI's vendor preference
 
@@ -58,8 +72,11 @@ The kcap entries come from the same server list `session/new` receives and from 
 
 ## Testing
 
-- Unit: the exact environment of a review launch, and none of it on an interactive one; both tool spellings; the mode check passing and failing; prompts rejected without ending the reviewer; kcap tools approved; borrowed checkouts refused; the switch and version floor
-- Lab: a real review flow of several rounds through the daemon, the hostile repository again, and an interactive Vibe agent to show nothing changed
+- Unit: the exact environment of a review launch, and none of it on an interactive one; both tool spellings; the mode check passing and failing; borrowed checkouts refused; the switch and version floor
+- Unit, prompts: every row of the request table, with no person asked and no reap; a kcap tool known only from its announcement approved; a shell call whose title and input spell a kcap tool rejected; a call with no announcement rejected
+- Unit, names: the server list, tool list and permissions of one launch agree on the random names, and two launches differ
+- Unit, registry: the daemon's advertised capabilities include Vibe with its policy version; the affirm command, the launch gate and the spawned process use the same binary
+- Lab: a real review flow of several rounds through the daemon, the hostile repository again (now also declaring look-alike kcap servers), and an interactive Vibe agent to show nothing changed
 
 ## Left to the builder
 
