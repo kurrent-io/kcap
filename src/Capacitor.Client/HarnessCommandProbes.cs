@@ -36,15 +36,27 @@ public sealed class HarnessCommandProbes {
         }.ToFrozenDictionary();
 
     /// <summary>Empty for a harness that cannot be asked.</summary>
-    public Task<IReadOnlyList<HostedAgentCommand>> ListAsync(string directory, HarnessId? harness, ResolvedAccount? account) {
-        if (harness is not { } known || !_probes.TryGetValue(known, out var probe)) return Task.FromResult<IReadOnlyList<HostedAgentCommand>>([]);
+    /// <param name="expected">Names the list should hold. One read earlier without them is read once more, since a skill
+    /// can be added at any time.</param>
+    public async Task<IReadOnlyList<HostedAgentCommand>> ListAsync(
+            string directory, HarnessId? harness, ResolvedAccount? account, IEnumerable<string>? expected = null) {
+        var (probed, earlier) = Probed(directory, harness, account, replacing: null);
+        var listed = await probed;
+        if (!earlier || expected is null || expected.All(name => listed.Any(command => command.Name == name))) return listed;
+
+        return await Probed(directory, harness, account, replacing: probed).Listing;
+    }
+
+    (Task<IReadOnlyList<HostedAgentCommand>> Listing, bool Earlier) Probed(
+            string directory, HarnessId? harness, ResolvedAccount? account, Task? replacing) {
+        if (harness is not { } known || !_probes.TryGetValue(known, out var probe)) return (Task.FromResult<IReadOnlyList<HostedAgentCommand>>([]), false);
 
         var key = (directory, known, account?.Directory);
         lock (_lock) {
-            if (!_probed.TryGetValue(key, out var probed) || probed is { IsCompletedSuccessfully: true, Result.Count: 0 } or { IsFaulted: true } or { IsCanceled: true })
-                _probed[key] = probed = Task.Run(() => probe(directory, account, _shutdown));
+            if (_probed.TryGetValue(key, out var probed) && probed != replacing && !(probed is { IsCompletedSuccessfully: true, Result.Count: 0 } or { IsFaulted: true } or { IsCanceled: true }))
+                return (probed, true);
 
-            return probed;
+            return (_probed[key] = Task.Run(() => probe(directory, account, _shutdown)), false);
         }
     }
 

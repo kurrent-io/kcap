@@ -137,7 +137,9 @@ internal sealed class AgentControlHost {
     }
 
     async Task<string> WriteAsync(MessagePiece[] message, AgentRow row, CancellationToken ct) =>
-        MessageSpelling.Write(message, row.Vendor, MessageSpelling.NeedsCommands(message, row.Vendor) ? await CommandsOfAsync(row, ct) : []);
+        MessageSpelling.Write(message, row.Vendor, MessageSpelling.NeedsCommands(message, row.Vendor)
+            ? await CommandsOfAsync(row, ct, MessageSpelling.CommandsIn(message))
+            : []);
 
     async Task<JsonNode?> CommandsAsync(JsonObject? parameters, CancellationToken ct) {
         RequireInitialized();
@@ -149,7 +151,8 @@ internal sealed class AgentControlHost {
 
     /// <summary>What the daemon running the agent last listed: this machine's is asked, and another's reported it to the
     /// server. An agent here that its daemon lists none for is asked through its coding tool.</summary>
-    async Task<IReadOnlyList<HostedAgentCommand>> CommandsOfAsync(AgentRow row, CancellationToken ct) {
+    /// <param name="expected">Names the list should hold, which have an older one read again.</param>
+    async Task<IReadOnlyList<HostedAgentCommand>> CommandsOfAsync(AgentRow row, CancellationToken ct, IEnumerable<string>? expected = null) {
         if (row.Origin == AgentOrigin.Remote) {
             var reported = _remoteAgents.Agents.Lookup(row.Id);
             return reported is { HasValue: true, Value.Commands: { } commands }
@@ -166,7 +169,7 @@ internal sealed class AgentControlHost {
         var account = row.AccountDirectory is { Length: > 0 } accountDirectory
             ? new ResolvedAccount(accountDirectory, row.AccountId, row.AccountLabel ?? "")
             : null;
-        return await _probes.ListAsync(directory, HarnessId.From(row.Vendor), account).WaitAsync(ct);
+        return await _probes.ListAsync(directory, HarnessId.From(row.Vendor), account, expected).WaitAsync(ct);
     }
 
     async Task<JsonNode?> CompactAsync(JsonObject? parameters, CancellationToken ct) {

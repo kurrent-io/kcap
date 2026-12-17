@@ -78,15 +78,42 @@ public partial class IdeHostTests {
         await Assert.That(await SentAsync(host, SendPieces("a1", FilePiece("my notes.md")))).IsEqualTo("@\"my notes.md\"");
     }
 
-    /// <summary>Claude and Codex run a message that opens with <c>!</c> in a shell, which text never asked for.</summary>
+    /// <summary>Claude and Codex run a message that opens with <c>!</c> in a shell, and refuse a <c>/</c> command they do
+    /// not know.</summary>
     [Test]
-    public async Task Text_that_opens_with_an_exclamation_mark_is_not_run() {
+    [Arguments("!important, read this")]
+    [Arguments("/tmp is full")]
+    public async Task Text_that_opens_with_a_tools_symbol_is_kept_text(string text) {
         using var host = new Host();
         host.Directory.Rows.AddOrUpdate(Row("a1", App));
         DaemonTakesInput(host);
         await host.InitializeAsync();
 
-        await Assert.That(await SentAsync(host, SendPieces("a1", Text("!important, read this")))).IsEqualTo(" !important, read this");
+        await Assert.That(await SentAsync(host, SendPieces("a1", Text(text)))).IsEqualTo($" {text}");
+    }
+
+    [Test]
+    public async Task A_command_that_opens_a_message_has_nothing_before_it() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App));
+        DaemonTakesInput(host);
+        await host.InitializeAsync();
+
+        await Assert.That(await SentAsync(host, SendPieces("a1", Text(""), Command("compact")))).IsEqualTo("/compact");
+    }
+
+    /// <summary>A list read before a skill was added would have it written as a <c>/name</c> Codex refuses.</summary>
+    [Test]
+    public async Task A_skill_added_after_its_list_was_read_is_still_written_as_one() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Vendor = "codex" });
+        DaemonTakesInput(host);
+        host.ProbeCommands = (_, _) => [Skill("board")];
+        await host.InitializeAsync();
+        await host.CallAsync("agents/commands", Agent("a1"));
+        host.ProbeCommands = (_, _) => [Skill("board"), Skill("review")];
+
+        await Assert.That(await SentAsync(host, SendPieces("a1", Command("review")))).IsEqualTo("$review");
     }
 
     [Test]
@@ -94,7 +121,7 @@ public partial class IdeHostTests {
     [Arguments("codex")]
     public async Task A_shell_command_is_typed_for_the_agents_tool_to_run(string vendor) {
         using var host = new Host();
-        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Vendor = vendor });
+        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Vendor = vendor, HasTerminal = true });
         DaemonTakesInput(host);
         await host.InitializeAsync();
 
@@ -104,6 +131,7 @@ public partial class IdeHostTests {
     [Test]
     [Arguments("gemini", null, "agent", "coding_tool")]
     [Arguments("codex", false, "agent", "coding_tool")]
+    [Arguments("codex", null, "agent", "not_reported")]
     [Arguments("claude", null, AgentKinds.Attached, "attached")]
     [Arguments("claude", null, "review", "participant")]
     public async Task A_shell_command_is_refused_rather_than_sent_as_text(string vendor, bool? terminal, string kind, string reason) {
@@ -259,6 +287,7 @@ public partial class IdeHostTests {
     public static IEnumerable<Func<(AgentRow Row, AttachStatus? Daemon, DaemonInfo[] Remote, string? Reason)>> Uploading() => [
         () => (InWorktree, Attaches, [], null),
         () => (InWorktree with { WorkLocation = WorkLocationText.Borrowed }, Attaches, [], "in_place"),
+        () => (InWorktree with { Vendor = "codex", WorkLocation = WorkLocationText.Borrowed }, Attaches, [], null),
         () => (InWorktree, new(AttachState.Connected, null, ["input/1"]), [], "daemon_outdated"),
         () => (InWorktree, null, [], "daemon_unreachable"),
         () => (InWorktree with { Kind = AgentKinds.Attached }, Attaches, [], "attached"),

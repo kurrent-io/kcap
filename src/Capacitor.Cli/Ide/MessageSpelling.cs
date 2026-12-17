@@ -14,6 +14,8 @@ internal static class MessageSpelling {
     public static bool NeedsCommands(IReadOnlyList<MessagePiece> message, string vendor) =>
         CommandSpelling.SigilOf(HarnessId.From(vendor)) != CommandSpelling.Slash && message.Any(piece => piece.Command is not null);
 
+    public static IEnumerable<string> CommandsIn(IReadOnlyList<MessagePiece> message) => message.Select(piece => piece.Command).OfType<string>();
+
     /// <param name="commands">The agent's commands; empty where they are not known.</param>
     public static string Write(IReadOnlyList<MessagePiece> message, string vendor, IReadOnlyList<HostedAgentCommand> commands) {
         var written = new StringBuilder();
@@ -28,8 +30,10 @@ internal static class MessageSpelling {
             }
         }
 
-        // A tool runs a message that opens with the symbol as a shell command; a space before it keeps it text.
-        if (written is [Shell, ..]) written.Insert(0, ' ');
+        // A tool reads a message that opens with either symbol as a shell command or a command, and refuses one it does not
+        // know. A space before it keeps it text, except that Claude still runs a command it has.
+        var opensWithText = message.FirstOrDefault(piece => piece.Text is not "") is { Text: not null };
+        if (opensWithText && written[0] is Shell or CommandSpelling.Slash) written.Insert(0, ' ');
 
         return written.ToString();
     }

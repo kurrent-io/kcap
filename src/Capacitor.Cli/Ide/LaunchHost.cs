@@ -288,13 +288,15 @@ internal sealed class LaunchHost : IDisposable {
         if (request.Message is not { } message) return request.Prompt;
 
         var commands = directory is not null && MessageSpelling.NeedsCommands(message, vendor)
-            ? await LocalCommandsAsync(directory, vendor, request.AccountId, ct)
+            ? await LocalCommandsAsync(directory, vendor, request.AccountId, ct, MessageSpelling.CommandsIn(message))
             : [];
         return MessageSpelling.Write(message, vendor, commands);
     }
 
-    Task<IReadOnlyList<HostedAgentCommand>> LocalCommandsAsync(string directory, string vendor, string? accountId, CancellationToken ct) =>
-        _probes.ListAsync(directory, HarnessId.From(vendor), accountId is { Length: > 0 } id ? _localAccount(id) : null).WaitAsync(ct);
+    /// <param name="expected">Names the list should hold, which have an older one read again.</param>
+    Task<IReadOnlyList<HostedAgentCommand>> LocalCommandsAsync(
+            string directory, string vendor, string? accountId, CancellationToken ct, IEnumerable<string>? expected = null) =>
+        _probes.ListAsync(directory, HarnessId.From(vendor), accountId is { Length: > 0 } id ? _localAccount(id) : null, expected).WaitAsync(ct);
 
     async Task<JsonNode?> PrepareCommandsAsync(JsonObject? parameters, CancellationToken ct) {
         RequireInitialized();
