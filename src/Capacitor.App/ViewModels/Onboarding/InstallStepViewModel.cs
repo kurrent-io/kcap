@@ -374,12 +374,12 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
         var prior = _prepareTask;
         CancelPrepare();
         var cts = _prepareCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var run = RunPrepareAsync(cts, ct, prior);
+        var run = RunPrepareAsync(cts, prior, ct);
         _prepareTask = run;
         return run;
     }
 
-    async Task RunPrepareAsync(CancellationTokenSource cts, CancellationToken lifetime, Task? prior) {
+    async Task RunPrepareAsync(CancellationTokenSource cts, Task? prior, CancellationToken lifetime) {
         var token = cts.Token;
         try {
             if (prior is not null) {
