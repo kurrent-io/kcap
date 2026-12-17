@@ -221,7 +221,7 @@ sealed class UninstallCommand(
                 if (state is LocalStackState.NotInstalled) {
                     var owner = local.Service.Owner(LocalServerUnit.ForInstallation(local.Root, 0));
                     if (owner.Loaded is not OwnerReading.Absent || owner.OnDisk is not OwnerReading.Absent
-                        || StackDirectories.Any(name => Directory.Exists(Path.Combine(local.Root.Directory, name))))
+                        || StackOccupied(local.Root))
                         throw new LocalLifecycleException($"Local files or a service exist without an active registry in {local.Root.Directory}. Restore the registry or use the original KCAP_LOCAL_ROOT before uninstalling.");
                 }
                 var removalFailed = false;
@@ -500,7 +500,27 @@ sealed class UninstallCommand(
     }
 
     static bool HoldsLocalServer(LocalRoot root) =>
-        File.Exists(root.RegistryPath) || StackDirectories.Any(name => Directory.Exists(Path.Combine(root.Directory, name)));
+        File.Exists(root.RegistryPath) || StackOccupied(root);
+
+    static bool StackOccupied(LocalRoot root) => StackDirectories.Any(name => Occupied(root, name));
+
+    // logs/install.log is a bundle fetch that never installed a server. Anything else in that directory is the server's.
+    static bool Occupied(LocalRoot root, string name) {
+        var path = Path.Combine(root.Directory, name);
+        if (!Directory.Exists(path)) return false;
+        if (name != "logs") return true;
+
+        var installLog = LocalLogFiles.Install(root);
+        try {
+            return Directory.EnumerateFileSystemEntries(path).Any(entry => !SamePath(entry, installLog));
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            return true;
+        }
+    }
+
+    static bool SamePath(string left, string right) =>
+        string.Equals(Path.GetFullPath(left), Path.GetFullPath(right),
+            OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     /// <summary>The user-wide retired-ports record when it lies inside <paramref name="configDir"/>, whose delete keeps it.</summary>
     string? RetiredPortsIn(string configDir) => Inside(configDir, RetiredPorts.PathFor(home));
