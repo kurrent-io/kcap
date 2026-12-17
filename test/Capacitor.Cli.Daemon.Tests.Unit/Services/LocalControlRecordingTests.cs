@@ -399,6 +399,22 @@ public class LocalControlRecordingTests {
         await Assert.That(f.Listed.Single()).IsEqualTo(new RecordedSource(null, Session, null, CanonicalPath.Resolve(transcript), "cursor", "/repo", false, Process: Claude));
     }
 
+    /// <summary>The desktop app keeps its transcripts under its own directory, and writes one only when the first turn ends,
+    /// so a hook hands over a file that is not there yet.</summary>
+    [Test]
+    public async Task A_desktop_transcript_is_recorded_once_it_is_written() {
+        await using var f = new Fixture();
+        var relative   = Path.Combine(".grok", "agent-host-daemon", "projects", "Users-me-repo", "agent-transcripts", Dashed, $"{Dashed}.jsonl");
+        var transcript = Path.Combine(f.Config.Home.Path, relative);
+
+        await Assert.That(await f.HandOverAsync(f.CursorSource(transcript))).IsEqualTo(RecordingIpc.Recording);
+        await Assert.That(f.Transport.Batches).IsEmpty();
+
+        f.CursorTranscript(relative);
+
+        await WaitHarness.PollUntilAsync(() => f.Transport.Batches.Count > 0);
+    }
+
     /// <summary>Only a session's own file under this daemon's Cursor projects is that session's transcript.</summary>
     [Test]
     [Arguments("flat")]

@@ -2491,6 +2491,8 @@ sealed class SetupCommand(
         IReadOnlyList<IImportSource> all = [
             .. claudeRoots.Select(r => (IImportSource)new ClaudeImportSource(config, r, router, time)),
             .. codexRoots.Select(r => (IImportSource)new CodexImportSource(config, r, router, time)),
+            // Ahead of Cursor's own: of a session under both, the first source's copy is kept.
+            new CursorImportSource(config, cursor.DesktopProjectsDir, cursor.WorkspaceStorageDir, router, time, titlePaths: cursor, desktop: cursor),
             new CursorImportSource(config, cursor.ProjectsDir, cursor.WorkspaceStorageDir, router, time, titlePaths: cursor),
             new CopilotImportSource(config, harnesses.Of<CopilotHarness>().Paths, harnesses.Of<CopilotHarness>().Paths.VsCodeWorkspaceStorageDirs, router, time),
             new GeminiImportSource(harnesses.Of<GeminiHarness>().Paths.TmpDir, time),

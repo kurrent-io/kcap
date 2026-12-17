@@ -16,7 +16,8 @@ namespace Capacitor.Cli.Harness.Cursor;
 
 /// <summary>
 /// Discover + classify + import historical Cursor agent sessions from
-/// <c>~/.cursor/projects/&lt;sanitized&gt;/agent-transcripts/&lt;sid&gt;/&lt;sid&gt;.jsonl</c>.
+/// <c>~/.cursor/projects/&lt;sanitized&gt;/agent-transcripts/&lt;sid&gt;/&lt;sid&gt;.jsonl</c>, or from
+/// the same layout under the directory Grok Build's desktop app keeps.
 /// Each JSONL file is one session in Anthropic content-block format — the same
 /// shape the live hook path ships per line via
 /// <see cref="CursorTranscriptBackfill"/>, so historical and live import
@@ -56,8 +57,11 @@ internal sealed class CursorImportSource : IImportSource {
 
     readonly TimeProvider _time;
     readonly CursorPaths? _titlePaths;
+    readonly CursorPaths? _desktop;
 
     /// <param name="titlePaths">Where the session's own title is read from; null reads none.</param>
+    /// <param name="desktop">Set when <paramref name="projectsDir"/> is the desktop app's, whose own record of a session
+    /// gives its workspace and start.</param>
     public CursorImportSource(
         ConfigRoot                               config,
         string                                   projectsDir,
@@ -65,10 +69,12 @@ internal sealed class CursorImportSource : IImportSource {
         GitProviderRouter                        router,
         TimeProvider                             time,
         Func<string, Task<RepositoryPayload?>>?  repoDetector                = null,
-        CursorPaths?                             titlePaths                  = null
+        CursorPaths?                             titlePaths                  = null,
+        CursorPaths?                             desktop                     = null
     ) {
         _time                = time;
         _titlePaths          = titlePaths;
+        _desktop             = desktop;
         _config              = config;
         _markers             = new CursorMarkers(config, time);
         _projectsDir         = projectsDir;
@@ -157,12 +163,6 @@ internal sealed class CursorImportSource : IImportSource {
                 // unknown rather than misattributing to one of them.
                 sanitizedMap.TryGetValue(sanitized, out var workspaceFolder);
 
-                if (normalizedCwd is not null
-                 && (workspaceFolder is null
-                  || !workspaceFolder.Equals(normalizedCwd, ImportPaths.PathComparison))) {
-                    continue;
-                }
-
                 foreach (var sessionDir in Directory.EnumerateDirectories(transcriptsDir)) {
                     try {
                         var sessionDirName = Path.GetFileName(sessionDir);
@@ -174,6 +174,16 @@ internal sealed class CursorImportSource : IImportSource {
 
                         if (sessionFilter is not null && !string.Equals(dashless, sessionFilter, StringComparison.Ordinal))
                             continue;
+
+                        if (_desktop is not null && HasFullerCursorCopy(jsonl)) continue;
+
+                        var recorded = _desktop is null ? null : CursorDesktopSession.Read(_desktop, sessionDirName);
+                        var folder   = recorded?.Workspace is { } named ? NormalizeForComparison(named) : workspaceFolder;
+
+                        if (normalizedCwd is not null
+                         && (folder is null || !folder.Equals(normalizedCwd, ImportPaths.PathComparison))) {
+                            continue;
+                        }
 
                         // Use the JSONL file's creation time as the session-start
                         // proxy. Cursor's transcript JSONL lines carry no timestamp
@@ -194,7 +204,7 @@ internal sealed class CursorImportSource : IImportSource {
                         // still strictly better than not having `--since` at all.
                         DateTimeOffset? firstTimestamp = null;
                         try {
-                            firstTimestamp = File.GetCreationTimeUtc(jsonl);
+                            firstTimestamp = recorded?.StartedAt ?? File.GetCreationTimeUtc(jsonl);
                         } catch {
                             // Best effort.
                         }
@@ -206,11 +216,11 @@ internal sealed class CursorImportSource : IImportSource {
                         result.Add(new DiscoveredSession(
                             SessionId:      dashless,
                             Vendor:         Vendor,
-                            Cwd:            workspaceFolder,
+                            Cwd:            folder,
                             FirstTimestamp: firstTimestamp,
                             SourceMeta:     new Dictionary<string, object?> {
                                 ["TranscriptPath"]  = jsonl,
-                                ["WorkspaceFolder"] = workspaceFolder,
+                                ["WorkspaceFolder"] = folder,
                                 ["SanitizedDir"]    = sanitized,
                             }));
                     } catch {
@@ -226,6 +236,14 @@ internal sealed class CursorImportSource : IImportSource {
         }
 
         return Task.FromResult<IReadOnlyList<DiscoveredSession>>(result);
+    }
+
+    // The app copies Cursor's older sessions into its own directory, and either copy can be carried on from. Import keeps the
+    // first source's copy, so the desktop source leaves a session out unless its copy is the longer one.
+    bool HasFullerCursorCopy(string desktopTranscript) {
+        var cursor = new FileInfo(Path.Combine(_desktop!.ProjectsDir, Path.GetRelativePath(_projectsDir, desktopTranscript)));
+
+        return cursor.Exists && cursor.Length >= new FileInfo(desktopTranscript).Length;
     }
 
     public async Task<IReadOnlyList<ImportCommand.SessionClassification>> ClassifyAsync(
