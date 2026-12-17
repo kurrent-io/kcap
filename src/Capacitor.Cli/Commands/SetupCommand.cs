@@ -1349,12 +1349,7 @@ sealed class SetupCommand(
             stepOptions, detected, stepPaths, stepInstallers, PromptYesNo, WriteLine);
 
         // Counted as soon as the step returns, so a run that exits early still reports it; a count, never names.
-        _agentsConfigured = new[] {
-            installResult.ClaudeInstalled, installResult.CodexHooksInstalled, installResult.CursorHooksInstalled,
-            installResult.CopilotHooksInstalled, installResult.GeminiHooksInstalled, installResult.KiroHooksInstalled,
-            installResult.PiExtensionInstalled, installResult.OpenCodeExtensionInstalled, installResult.AntigravityHooksInstalled,
-            installResult.VibeHooksInstalled, installResult.GrokHooksInstalled, installResult.MuseHooksInstalled,
-        }.Count(installed => installed);
+        _agentsConfigured = InstalledHarnesses(installResult).Count;
 
         new AccountSetupStep(accounts, pluginEnv, time).Run(
             stepOptions, AnsiConsole.Profile.Capabilities.Interactive, PromptYesNo, WriteLine);
@@ -2688,7 +2683,7 @@ sealed class SetupCommand(
         (bool Installed, HarnessId Id)[] all = [
             (result.ClaudeInstalled, HarnessId.Claude), (result.CodexHooksInstalled, HarnessId.Codex),
             (result.CursorHooksInstalled, HarnessId.Cursor), (result.CopilotHooksInstalled, HarnessId.Copilot),
-            (result.GeminiHooksInstalled, HarnessId.Gemini), (result.KiroHooksInstalled, HarnessId.Kiro),
+            (result.GeminiHooksInstalled, HarnessId.Gemini), (result.KiroHooksInstalled || result.KiroCrewHookInstalled, HarnessId.Kiro),
             (result.PiExtensionInstalled, HarnessId.Pi), (result.OpenCodeExtensionInstalled, HarnessId.OpenCode),
             (result.AntigravityHooksInstalled, HarnessId.Antigravity), (result.VibeHooksInstalled, HarnessId.MistralVibe),
             (result.GrokHooksInstalled, HarnessId.Grok), (result.MuseHooksInstalled, HarnessId.Muse),
