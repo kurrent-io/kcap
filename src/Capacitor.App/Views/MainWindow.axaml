@@ -161,14 +161,14 @@
                              out of the icon's strokes. -->
                         <Panel x:Name="RailAttentionMark" IsVisible="False" IsHitTestVisible="False"
                                HorizontalAlignment="Left" VerticalAlignment="Top">
-                            <Ellipse Classes="railAttentionCutout" Width="10" Height="10" Margin="1,1,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                            <Ellipse Classes="railAttentionCutout" Width="10" Height="10" Margin="1,4,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
                                      Fill="{Binding RailAttentionBrush}" StrokeThickness="2"
                                      IsVisible="{Binding !RailAttention.HasSessionCount}" />
-                            <Border Classes="railAttentionCutout" CornerRadius="7" Padding="1.5" Margin="3,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                            <Border Classes="railAttentionCutout" CornerRadius="10" Padding="2" Margin="2,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
                                     IsVisible="{Binding RailAttention.HasSessionCount}">
-                                <Border MinWidth="11" Height="11" CornerRadius="5.5" Padding="2.5,0"
+                                <Border x:Name="RailAttentionPill" MinWidth="16" Height="16" CornerRadius="8" Padding="4.5,0"
                                         Background="{Binding RailAttentionBrush}">
-                                    <TextBlock Text="{Binding RailAttention.CountText}" FontSize="{StaticResource KcapFontSizeCaption}" FontWeight="Bold" LineHeight="11"
+                                    <TextBlock Text="{Binding RailAttention.CountText}" FontSize="{StaticResource KcapFontSizeCaption}" FontWeight="Bold"
                                                Foreground="{StaticResource KcapOnPrimaryBrush}"
                                                VerticalAlignment="Center" HorizontalAlignment="Center" />
                                 </Border>
