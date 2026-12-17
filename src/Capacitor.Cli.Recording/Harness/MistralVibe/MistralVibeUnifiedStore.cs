@@ -136,9 +136,13 @@ public static class MistralVibeUnifiedStore {
     static (FoldState State, IReadOnlyList<(string Path, long FirstSequence)> Segments) Snapshot(string sessionDir, ref bool unread) {
         if (ReadJson(Path.Combine(sessionDir, "CURRENT"), ref unread) is { } current) {
             using (current) {
-                if (current.RootElement.Str("generation") is { Length: > 0 } generation && generation.All(char.IsAsciiDigit)
-                 && Generation(sessionDir, Path.Combine(sessionDir, "generations", generation), ref unread) is { } published)
-                    return published;
+                if (current.RootElement.Str("generation") is { Length: > 0 } generation && generation.All(char.IsAsciiDigit)) {
+                    if (Generation(sessionDir, Path.Combine(sessionDir, "generations", generation)) is { } published) return published;
+
+                    // Vibe may have replaced the generation meanwhile, or changed its shape. The journal does not repeat
+                    // the history it held, so what follows is not the whole session.
+                    unread = true;
+                }
             }
         }
 
@@ -149,8 +153,10 @@ public static class MistralVibeUnifiedStore {
         return (new FoldState(), segments);
     }
 
-    static (FoldState, IReadOnlyList<(string, long)>)? Generation(string sessionDir, string generationDir, ref bool unread) {
-        using var manifest = ReadPart(Path.Combine(generationDir, "manifest.json"), ref unread);
+    /// <returns>Null unless every part the generation names is there in a shape this reader knows.</returns>
+    static (FoldState, IReadOnlyList<(string, long)>)? Generation(string sessionDir, string generationDir) {
+        var unread = false;
+        using var manifest = ReadJson(Path.Combine(generationDir, "manifest.json"), ref unread);
         if (manifest?.RootElement.Obj("projection_state") is not { } projection) return null;
         if (FileName(projection.Str("path")) is not { } projectionFile) return null;
 
@@ -158,19 +164,21 @@ public static class MistralVibeUnifiedStore {
         var entries = state.Entries;
 
         // The envelope rides the projection document whether its history is inline or pooled.
-        using var document = ReadPart(Path.Combine(generationDir, projectionFile), ref unread);
-        var snapshot = document?.RootElement.Obj("snapshot");
+        using var document = ReadJson(Path.Combine(generationDir, projectionFile), ref unread);
+        if (document?.RootElement.Obj("snapshot") is not { } snapshot) return null;
         state.TakeEnvelope(snapshot);
 
         if (projection.Arr("chunks") is { } chunks) {
             foreach (var digest in chunks.EnumerateArray()) {
                 if (!digest.IsString || FileName(digest.GetString()) is not { } name) return null;
-                using var chunk = ReadPart(Path.Combine(sessionDir, "chunks", name + ".json"), ref unread);
+                using var chunk = ReadJson(Path.Combine(sessionDir, "chunks", name + ".json"), ref unread);
                 if (chunk?.RootElement is not { IsArray: true } items) return null;
                 entries.AddRange(items.EnumerateArray().Where(i => i.IsObject).Select(Capture));
             }
-        } else if (snapshot?.Obj("history")?.Arr("entries") is { } inline) {
+        } else if (snapshot.Obj("history")?.Arr("entries") is { } inline) {
             entries.AddRange(inline.EnumerateArray().Where(i => i.IsObject).Select(Capture));
+        } else {
+            return null;
         }
 
         var segment = manifest.RootElement.Obj("recovery_journal_segment");
@@ -243,14 +251,6 @@ public static class MistralVibeUnifiedStore {
         return meta?.RootElement is { IsObject: true } root
             ? root.Obj("environment")?.Str("working_directory") ?? root.Str("origin_directory")
             : null;
-    }
-
-    /// <summary>A file the published generation names. One that is gone or malformed counts as unread too: Vibe may have
-    /// replaced the generation meanwhile, and the journal does not repeat the history it held.</summary>
-    static JsonDocument? ReadPart(string path, ref bool unread) {
-        var part = ReadJson(path, ref unread);
-        unread |= part is null;
-        return part;
     }
 
     /// <param name="unread">Set when the file cannot be read, which may pass, unlike one that is absent or malformed.

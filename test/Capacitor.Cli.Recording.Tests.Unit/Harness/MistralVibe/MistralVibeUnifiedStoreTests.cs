@@ -59,15 +59,21 @@ public class MistralVibeUnifiedStoreTests {
         await Assert.That(MistralVibeUnifiedStore.Read(Tmp.PathTo("s")).Partial).IsTrue();
     }
 
-    /// <summary>Vibe publishes a new generation while the old one is being read, and the journal holds only what follows it.</summary>
+    /// <summary>Vibe publishes a new generation while the old one is being read, and the journal holds only what follows
+    /// it. A part in a shape kcap does not know has to show as a failure too, not as a shorter session.</summary>
     [Test]
     [Arguments("manifest.json", null)]
     [Arguments("projection-state.json", null)]
     [Arguments("projection-state.json", "{")]
+    [Arguments("projection-state.json", "{}")]
+    [Arguments("projection-state.json", """{"snapshot":{}}""")]
+    [Arguments("manifest.json", "{}")]
+    [Arguments("manifest.json", """{"projection_state":{"path":"projection-state.json","chunks":["odd"]}}""")]
     [Arguments("manifest.json", """{"projection_state":{"path":"projection-state.json","chunks":["gone"]}}""")]
-    public async Task A_published_snapshot_with_a_part_missing_makes_the_session_partial(string file, string? content) {
+    public async Task A_published_snapshot_without_its_history_makes_the_session_partial(string file, string? content) {
         PublishInline("s", Message("m1", "user", "list files"));
         Tmp.CreateFile("s/journal/0000000000000002.jsonl", "");
+        Tmp.CreateFile("s/chunks/odd.json", "{}");
         var path = Tmp.PathTo($"s/generations/{Generation}/{file}");
         File.Delete(path);
         if (content is not null) File.WriteAllText(path, content);
