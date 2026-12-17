@@ -1027,7 +1027,7 @@ class ImportCommand(
 
         // --- No-source exit policy ---
         var available = sources.Where(s => s.IsAvailable).ToList();
-        var missing   = sources.Where(s => !s.IsAvailable).Select(s => s.Vendor).ToList();
+        var missing   = sources.Select(s => s.Vendor).Except(available.Select(s => s.Vendor)).ToList();
 
         if (available.Count == 0) {
             if (explicitVendorSelection && !discoverOnly) {
