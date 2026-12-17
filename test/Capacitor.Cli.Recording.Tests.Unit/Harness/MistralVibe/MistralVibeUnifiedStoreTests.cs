@@ -1,3 +1,5 @@
+using System.Text;
+using System.IO.Compression;
 using System.Runtime.Versioning;
 using Capacitor.Cli.Recording.Harness.MistralVibe;
 
@@ -111,6 +113,23 @@ public class MistralVibeUnifiedStoreTests {
 
         await Assert.That(lines.Count).IsEqualTo(1);
         await Assert.That(lines[0]).Contains("\"m1\"");
+    }
+
+    /// <summary>Vibe may store a chunk under either name, and its manifest does not say which.</summary>
+    [Test]
+    public async Task A_compressed_chunk_reads_like_a_plain_one() {
+        Publish("s", """{"path":"projection-state.json","chunks":["c1","c2"]}""");
+        Tmp.CreateFile($"s/generations/{Generation}/projection-state.json", """{"snapshot":{"history":{"entries":[]}}}""");
+        Tmp.CreateFile("s/journal/0000000000000002.jsonl", "");
+        Tmp.CreateFile("s/chunks/c1.json", "[" + Message("m1", "user", "plain") + "]");
+        using (var gzip = new GZipStream(File.Create(Tmp.PathTo("s/chunks/c2.json.gz")), CompressionLevel.Optimal))
+            gzip.Write(Encoding.UTF8.GetBytes("[" + Message("m2", "user", "compressed") + "]"));
+
+        var session = MistralVibeUnifiedStore.Read(Tmp.PathTo("s"));
+
+        await Assert.That(session.Partial).IsFalse();
+        await Assert.That(session.Lines.Count).IsEqualTo(2);
+        await Assert.That(session.Lines[1]).Contains("compressed");
     }
 
     [Test]

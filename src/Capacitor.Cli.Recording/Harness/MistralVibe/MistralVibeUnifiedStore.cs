@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using Capacitor.Cli.Core;
@@ -169,7 +170,9 @@ public static class MistralVibeUnifiedStore {
         if (projection.Arr("chunks") is { } chunks) {
             foreach (var digest in chunks.EnumerateArray()) {
                 if (!digest.IsString || FileName(digest.GetString()) is not { } name) return null;
-                using var chunk = ReadJson(Path.Combine(sessionDir, "chunks", name + ".json"), ref unread);
+                // Vibe stores a chunk plain or compressed, and the manifest does not say which.
+                var chunkFile = Path.Combine(sessionDir, "chunks", name + ".json");
+                using var chunk = ReadJson(chunkFile, ref unread) ?? ReadJson(chunkFile + ".gz", ref unread);
                 if (chunk?.RootElement is not { IsArray: true } items) return null;
                 entries.AddRange(items.EnumerateArray().Where(i => i.IsObject).Select(Capture));
             }
@@ -253,10 +256,13 @@ public static class MistralVibeUnifiedStore {
     /// <c>File.Exists</c> cannot tell: it is false under a folder that cannot be entered.</param>
     static JsonDocument? ReadJson(string path, ref bool unread) {
         try {
-            return JsonDocument.Parse(File.ReadAllTextShared(path));
+            if (!path.EndsWith(".gz", StringComparison.Ordinal)) return JsonDocument.Parse(File.ReadAllTextShared(path));
+
+            using var gzip = new GZipStream(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete), CompressionMode.Decompress);
+            return JsonDocument.Parse(gzip);
         } catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) {
             return null;
-        } catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) {
+        } catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException or UnauthorizedAccessException) {
             unread = true;
             return null;
         }
