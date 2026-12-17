@@ -76,17 +76,23 @@ internal static partial class MacTitleBar {
         var ns = NsWindow(window);
         if (ns == 0) return;
         AppKitInterop.SendVoid(ns, AppKitInterop.Selector("setTitlebarAppearsTransparent:"), 1);
-        Measure(ns);
+        if (window is Views.MainWindow) Measure(ns);
     }
 
+    /// Only the 52pt floating-island shells (Modern main/Settings windows and onboarding) take the
+    /// unified bar; Classic shells and the 40pt modal dialogs take the compact bar so their traffic
+    /// lights stay centred with their 40pt title band.
+    internal static bool UsesUnifiedBar(Window window) => window switch {
+        Views.MainWindow { Onboarding: not null } => true,
+        Views.MainWindow or Views.SettingsWindow => window.Classes.Contains(global::Capacitor.App.DesktopModernChrome.ModernClass),
+        _ => false,
+    };
+
     static void Adopt(Window window, nint ns) {
-        // Modern's islands and onboarding leave a band tall enough for the unified bar. Classic's
-        // main surface fills that space with its header, so its lights stay in the compact bar.
-        var modern = window.Classes.Contains(global::Capacitor.App.DesktopModernChrome.ModernClass)
-            || window is Views.MainWindow { Onboarding: not null };
+        var unified = UsesUnifiedBar(window);
         if (Responds(ns, "setToolbarStyle:"))
-            AppKitInterop.SendVoid(ns, AppKitInterop.Selector("setToolbarStyle:"), (nint)(modern ? Unified : UnifiedCompact));
-        Seed(modern ? 26 : 20, modern ? 79 : 72);
+            AppKitInterop.SendVoid(ns, AppKitInterop.Selector("setToolbarStyle:"), (nint)(unified ? Unified : UnifiedCompact));
+        if (window is Views.MainWindow) Seed(unified ? 26 : 20, unified ? 79 : 72);
         if (Responds(ns, "setTitlebarSeparatorStyle:"))
             AppKitInterop.SendVoid(ns, AppKitInterop.Selector("setTitlebarSeparatorStyle:"), (nint)SeparatorNone);
         AppKitInterop.SendVoid(ns, AppKitInterop.Selector("setTitleVisibility:"), (nint)TitleHidden);

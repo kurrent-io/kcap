@@ -1094,6 +1094,43 @@ public class MainWindowSmokeTests {
         });
     }
 
+    /// Only 52pt floating-island shells take macOS's unified toolbar; 40pt modal dialogs stay on the
+    /// compact bar even in Modern so their traffic lights centre on the 40pt title band.
+    [Test]
+    public async Task Mac_title_bar_uses_compact_toolbar_for_modal_dialogs() {
+        await AvaloniaSession.RunOnUiAsync(async () => {
+            var main = new MainWindow();
+            var settings = new SettingsWindow();
+            var install = new InstallLocationWindow();
+            var about = new AboutWindow();
+            var feedback = new FeedbackWindow();
+            var update = new UpdateCheckWindow();
+            try {
+                foreach (var w in new Window[] { main, settings, install, about, feedback, update })
+                    w.Classes.Set(DesktopModernChrome.ModernClass, true);
+
+                await Assert.That(Capacitor.App.Platform.Mac.MacTitleBar.UsesUnifiedBar(main)).IsTrue();
+                await Assert.That(Capacitor.App.Platform.Mac.MacTitleBar.UsesUnifiedBar(settings)).IsTrue();
+                await Assert.That(Capacitor.App.Platform.Mac.MacTitleBar.UsesUnifiedBar(install)).IsFalse();
+                await Assert.That(Capacitor.App.Platform.Mac.MacTitleBar.UsesUnifiedBar(about)).IsFalse();
+                await Assert.That(Capacitor.App.Platform.Mac.MacTitleBar.UsesUnifiedBar(feedback)).IsFalse();
+                await Assert.That(Capacitor.App.Platform.Mac.MacTitleBar.UsesUnifiedBar(update)).IsFalse();
+
+                main.Classes.Set(DesktopModernChrome.ModernClass, false);
+                settings.Classes.Set(DesktopModernChrome.ModernClass, false);
+                await Assert.That(Capacitor.App.Platform.Mac.MacTitleBar.UsesUnifiedBar(main)).IsFalse();
+                await Assert.That(Capacitor.App.Platform.Mac.MacTitleBar.UsesUnifiedBar(settings)).IsFalse();
+            } finally {
+                main.Close();
+                settings.Close();
+                install.Close();
+                about.Close();
+                feedback.Close();
+                update.Close();
+            }
+        });
+    }
+
     /// A session on the repository names the repository; a worktree and a borrowed review add the checkout.
     [Test]
     [Arguments("kcap", null, "kcap")]
