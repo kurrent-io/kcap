@@ -107,6 +107,21 @@ public class AcpServerConnectionTests {
         await Assert.That(call.Model).IsEqualTo("model-x");
     }
 
+    /// <summary>The server refuses a hyphenated id that is not a GUID, so a KAS <c>sess_</c> id must reach it as its UUID.</summary>
+    [Test]
+    public async Task A_kas_session_reaches_the_server_by_its_uuid() {
+        var conn      = new TestServerConnection { Ready = true };
+        var envelopes = new[] { new AcpEventEnvelope(Seq: 1, Kind: AcpEventKind.AssistantText, Text: "hi") };
+        const string kas = "sess_a599cc13-d574-4b18-95c5-dc9fe9843ff7";
+        const string uuid = "a599cc13d5744b1895c5dc9fe9843ff7";
+
+        await conn.AcpSessionStartedAsync("agent1", "kiro", kas, "/wt", null, null).WaitAsync(HangGuard);
+        await conn.SendAcpEventsAsync("agent1", kas, envelopes).WaitAsync(HangGuard);
+
+        await Assert.That(conn.SessionStartedCalls[0].AcpSessionId).IsEqualTo(uuid);
+        await Assert.That(conn.EventsCalls[0].AcpSessionId).IsEqualTo(uuid);
+    }
+
     [Test]
     public async Task AcpSessionStartedAsync_unblocks_and_fires_once_readiness_flips_true() {
         var conn = new TestServerConnection { Ready = false };
