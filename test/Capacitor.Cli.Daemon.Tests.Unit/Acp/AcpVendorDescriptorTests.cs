@@ -414,13 +414,13 @@ public class AcpVendorDescriptorTests {
 
     /// <summary>Reconnect eligibility is a probe-verified per-vendor fact
     /// (docs/probes/2026-08-04-acp-reconnect-c0/), never inferred from the advertised loadSession
-    /// capability: Kiro advertises it and cannot honour it across a crashed owner. Flipping a vendor
+    /// capability, which a vendor can make and still fail across a crashed owner. Flipping a vendor
     /// requires a passing probe run.</summary>
     [Test]
     public async Task Reconnect_resume_is_probe_verified_per_vendor() {
         await Assert.That(AcpVendorDescriptors.Cursor.SupportsReconnectResume).IsTrue();
         await Assert.That(AcpVendorDescriptors.Copilot.SupportsReconnectResume).IsTrue();
-        await Assert.That(AcpVendorDescriptors.Kiro.SupportsReconnectResume).IsFalse();
+        await Assert.That(AcpVendorDescriptors.Kiro.SupportsReconnectResume).IsTrue();
         await Assert.That(AcpVendorDescriptors.Gemini.SupportsReconnectResume).IsTrue();
         await Assert.That(AcpVendorDescriptors.Grok.SupportsReconnectResume).IsFalse();
         await Assert.That(AcpVendorDescriptors.MistralVibe.SupportsReconnectResume).IsTrue();
@@ -434,7 +434,7 @@ public class AcpVendorDescriptorTests {
         await Assert.That(AcpVendorDescriptors.Cursor.SupportsRestartResume).IsTrue();
         await Assert.That(AcpVendorDescriptors.Copilot.SupportsRestartResume).IsTrue();
         await Assert.That(AcpVendorDescriptors.OpenCode.SupportsRestartResume).IsTrue();
-        await Assert.That(AcpVendorDescriptors.Kiro.SupportsRestartResume).IsFalse();
+        await Assert.That(AcpVendorDescriptors.Kiro.SupportsRestartResume).IsTrue();
         await Assert.That(AcpVendorDescriptors.Gemini.SupportsRestartResume).IsFalse();
         await Assert.That(AcpVendorDescriptors.Grok.SupportsRestartResume).IsFalse();
         await Assert.That(AcpVendorDescriptors.MistralVibe.SupportsRestartResume).IsTrue();

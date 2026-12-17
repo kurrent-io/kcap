@@ -334,9 +334,10 @@ internal static class AcpVendorDescriptors {
         ModelSelector:       SetModelSelector.Instance,
         SupportsMcpServers:  true,
         ReviewFlowMcpTransport: AcpReviewFlowMcpTransport.SessionNew,
-        // Ineligible: after a SIGKILLed owner, session/load fails on a durable stale-owner lock ("Session is
-        // active in another process") that no retry clears.
-        SupportsReconnectResume: false,
+        // `kiro-cli acp` runs the agent in a child process. Before 3.12.0 that child outlives it holding the
+        // session lock, and session/load is refused until a tree kill ends it.
+        SupportsReconnectResume: true,
+        SupportsRestartResume:   true,
         TurnUsageReader:     KiroAcpUsage.ReadMetadata
     );
 

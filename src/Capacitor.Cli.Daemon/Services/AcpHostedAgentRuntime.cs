@@ -2743,9 +2743,8 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         try {
             _lastLoadResult = await candidate.Connection.RequestAsync("session/load", loadParams, ct).ConfigureAwait(false);
         } catch (AcpRpcException ex) {
-            // A JSON-RPC refusal is terminal for the incident: both measured refusal classes
-            // (Kiro's durable stale-owner lock, Gemini's unpersisted session) do not clear with
-            // retries — a session the vendor refuses to load will not become loadable seconds later.
+            // A JSON-RPC refusal is terminal for the incident: the previous owner's tree is confirmed dead
+            // by now, so a session the vendor still refuses to load will not become loadable seconds later.
             throw new AcpReconnectTerminalException("load_refused",
                 SanitizeForForward($"session/load refused: {ex.Message}"));
         }
