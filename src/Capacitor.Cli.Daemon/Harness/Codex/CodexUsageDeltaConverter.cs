@@ -43,6 +43,10 @@ internal sealed class CodexUsageDeltaConverter {
         _baselineOnNext = false;
     }
 
+    /// <summary>Takes everything before a thread's last call as already counted, for a thread whose first reading can
+    /// report what an earlier process used on it.</summary>
+    public void SetBaselineBefore(CodexTokenUsage last, CodexTokenUsage total) => SetExactBaseline(Delta(last, total));
+
     /// <summary>Fallback when no exact baseline is available: the next snapshot becomes the baseline and
     /// emits nothing.</summary>
     public void BaselineOnNextNotification() => _baselineOnNext = true;

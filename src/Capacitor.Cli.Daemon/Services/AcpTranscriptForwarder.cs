@@ -118,7 +118,7 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
     }
 
     void RecordUserMessage(AcpEventEnvelope envelope) {
-        if (envelope is not { Kind: AcpEventKind.UserMessage, Ephemeral: false, ItemId: { Length: > 0 } itemId }) return;
+        if (envelope is not { Kind: AcpEventKind.UserMessage, Ephemeral: false, AgentId: null, ItemId: { Length: > 0 } itemId }) return;
 
         lock (_persistence) {
             if (_userMessageSeqs.TryAdd(itemId, envelope.Seq)) _userMessageOrder.Enqueue(itemId);

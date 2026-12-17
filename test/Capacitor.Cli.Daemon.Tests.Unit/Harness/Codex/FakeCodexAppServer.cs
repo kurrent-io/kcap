@@ -48,6 +48,8 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
     // When set, turn/start responds inProgress and does NOT auto-emit turn/completed — the turn stays
     // active so a follow-up input is steered onto it. Complete it with CompleteHeldTurnAsync.
     public bool        HoldTurnOpen;
+    // Accepts thread/compact/start and holds its turn until ReleaseCompaction.
+    public bool        HoldCompaction;
     // Records each turn's input as a completed userMessage item, as the real server does.
     public bool        EchoUserMessages;
     // Holds those items until ReleaseUserMessagesAsync, so they can arrive after later inputs were sent.
@@ -238,6 +240,8 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
                 LastCompactThreadId = Str(@params, "threadId");
                 var turnId = "compact-" + ++_compactCount;
                 await RespondAsync(id, new JsonObject(), ct);
+                _compactionRequested.TrySetResult();
+                if (HoldCompaction) await _compactionReleased.Task.WaitAsync(ct);
                 await NotifyAsync("turn/started", new JsonObject {
                     ["threadId"] = ThreadId,
                     ["turn"]     = new JsonObject { ["id"] = turnId, ["status"] = "inProgress", ["items"] = new JsonArray() },
@@ -277,6 +281,13 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
 
     /// <summary>Pushes a notification no request asked for, as the app-server does for account state.</summary>
     public Task SendNotificationAsync(string method, JsonNode @params) => NotifyAsync(method, @params, _cts.Token);
+
+    readonly TaskCompletionSource _compactionRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly TaskCompletionSource _compactionReleased  = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public Task CompactionRequested => _compactionRequested.Task;
+
+    public void ReleaseCompaction() => _compactionReleased.TrySetResult();
 
     int _userItems;
     readonly List<JsonObject> _heldUserMessages = [];

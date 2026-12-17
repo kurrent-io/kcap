@@ -401,8 +401,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
 
         presence.Select(p => p.Dto).Subscribe(dto => {
             _latestDto = dto;
-            // Only Claude Code files a subagent's transcript beside its parent's, so only its rows open here.
-            runs.OpensSubagents = dto is not null && FilesSubagentsBesideItself(dto);
+            runs.OpensSubagents = dto is not null && (JournalsSubagents(dto) || FilesSubagentsBesideItself(dto));
         }).DisposeWith(_disposables);
 
         // Replays through presence, which the cards pipeline relies on: its filter admits nothing
@@ -619,12 +618,8 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
         _drafts.Return(origin, AgentId, sends, inComposer);
     }
 
-    /// A subagent's transcript sits beside its parent's on this machine, written as it runs.
     void OpenSubagent(RunRow row) {
-        // Only Claude Code files a subagent's transcript beside its parent's.
-        if (row.AgentId is not { } subagentId || _latestDto is not { TranscriptPath: { } parentPath } dto || !FilesSubagentsBesideItself(dto)
-            || TranscriptChat.ForSubagent(dto.Vendor) is not { } projection) return;
-        var path   = ClaudeSubagentFiles.TranscriptPath(parentPath, subagentId);
+        if (row.AgentId is not { } subagentId || _latestDto is not { } dto || SubagentTranscript(dto, subagentId) is not var (path, projection)) return;
         var logged = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
         ReplaceSubagent(new SubagentPaneViewModel(
             _runs, row, Title, AgentOrigin.Local, AgentId, dto.Vendor, path,
@@ -633,6 +628,16 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             _opener, _time, _permissions, CloseSubagent, _usage, Chat?.ReadingPositions));
         ActiveTab = WorkspaceTab.Chat;
     }
+
+    /// The daemon's journal holds a session's subagents in the session's own file; Claude Code files each beside its
+    /// parent's. Null where neither holds, so the row does not open.
+    static (string Path, IChatTranscriptProjection Projection)? SubagentTranscript(AgentStatusDto dto, string subagentId) =>
+        JournalsSubagents(dto) ? (dto.TranscriptPath!, TranscriptChat.SubagentJournal(subagentId))
+        : FilesSubagentsBesideItself(dto) && TranscriptChat.ForSubagent(dto.Vendor) is { } projection
+            ? (ClaudeSubagentFiles.TranscriptPath(dto.TranscriptPath!, subagentId), projection)
+            : null;
+
+    static bool JournalsSubagents(AgentStatusDto dto) => dto is { TranscriptFormat: TranscriptFormats.Envelopes, TranscriptPath: not null };
 
     /// Claude Code's own transcript, known and not a journal the daemon writes for it.
     static bool FilesSubagentsBesideItself(AgentStatusDto dto) =>

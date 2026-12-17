@@ -65,6 +65,9 @@ public sealed class TranscriptChatProjection(ITranscriptProjection projection, I
 public static class TranscriptChat {
     public static readonly IChatTranscriptProjection Journal = new EnvelopeJournalProjection();
 
+    /// One subagent's part of the journal its session's agents share.
+    public static IChatTranscriptProjection SubagentJournal(string agentId) => new EnvelopeJournalProjection(agentId);
+
     public static TranscriptChatProjection? For(string vendor) =>
         TranscriptProjection.For(vendor) is { } projection && RulesFor(vendor) is { } rules
             ? new TranscriptChatProjection(projection, rules)

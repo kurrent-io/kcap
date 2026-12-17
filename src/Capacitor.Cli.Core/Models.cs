@@ -1604,7 +1604,7 @@ public readonly record struct AcpEventEnvelope(
         string? RawSessionId      = null,
         string? SessionMode       = null, // ACP session/new mode (agent|plan|ask)
 
-        // session_ended
+        // session_ended; subagent_completed, as one of SubagentEndReason's tokens
         string? EndReason         = null,
 
         // usage — context occupancy from the ACP Session Usage RFD. Additive and nullable, so

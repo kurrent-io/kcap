@@ -176,7 +176,8 @@ public class StatusLineWrapperTests : IDisposable {
 
         await Assert.That(r.ExitCode).IsEqualTo(0).Because(r.Stderr);
         await Assert.That(r.Stdout.Trim()).IsEqualTo("line");
-        await Assert.That(watch.Elapsed).IsLessThan(TimeSpan.FromSeconds(2));
+        // The default wait for a held lock is 10 s, so a wrapper that waited takes longer; starting two processes does not.
+        await Assert.That(watch.Elapsed).IsLessThan(TimeSpan.FromSeconds(10));
         await Assert.That(Accounts.Readings.LoadAll().ContainsKey(AccountId)).IsFalse();
     }
 
