@@ -80,9 +80,10 @@ internal static partial class MacTitleBar {
     }
 
     static void Adopt(Window window, nint ns) {
-        // Modern's islands leave a band tall enough for the unified bar. Classic fills that space
-        // with its header, so the lights stay in the compact bar.
-        var modern = window.Classes.Contains(DesktopModernChrome.ModernClass);
+        // Modern's islands and onboarding leave a band tall enough for the unified bar. Classic's
+        // main surface fills that space with its header, so its lights stay in the compact bar.
+        var modern = window.Classes.Contains(DesktopModernChrome.ModernClass)
+            || window is Views.MainWindow { Onboarding: not null };
         if (Responds(ns, "setToolbarStyle:"))
             AppKitInterop.SendVoid(ns, AppKitInterop.Selector("setToolbarStyle:"), (nint)(modern ? Unified : UnifiedCompact));
         Seed(modern ? 26 : 20, modern ? 79 : 72);

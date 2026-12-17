@@ -48,6 +48,7 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
             UpdateCommandPaletteAvailability();
             UpdateFocusModeAvailability();
             ApplyMinimumSize();
+            if (OperatingSystem.IsMacOS()) MacTitleBar.Note(this);
         }
     }
 
