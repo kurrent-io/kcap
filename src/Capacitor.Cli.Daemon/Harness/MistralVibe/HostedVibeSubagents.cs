@@ -32,7 +32,8 @@ sealed partial class HostedVibeSubagents(DaemonConfig config, TimeProvider time,
         if (vendor != HarnessId.MistralVibe.VendorId) return;
 
         lock (_gate) {
-            if (_runs.ContainsKey((agentId, sessionId))) return;
+            // One that gave up gets another chance.
+            if (_runs.TryGetValue((agentId, sessionId), out var known) && !known.Done.IsCompleted) return;
 
             var run = _runs[(agentId, sessionId)] = new();
             run.Done = Task.Run(() => SuperviseAsync(run, agentId, sessionId, model));

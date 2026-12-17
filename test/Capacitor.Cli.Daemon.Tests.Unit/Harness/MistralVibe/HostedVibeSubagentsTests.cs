@@ -64,6 +64,29 @@ public class HostedVibeSubagentsTests {
         await Assert.That(Calls.Length).IsEqualTo(3);
     }
 
+    /// <summary>A reconnected agent binds again, which is a new chance for a helper that was given up on.</summary>
+    [Test]
+    public async Task A_later_bind_starts_a_helper_that_was_given_up_on() {
+        var time    = new FakeTimeProvider();
+        var helpers = Helpers("exit 1", time);
+
+        helpers.Start("a1", "mistral-vibe", Session, null);
+        await WaitHarness.PollUntilAsync(() => {
+            time.Advance(TimeSpan.FromSeconds(5));
+
+            return Calls.Length == 3;
+        });
+
+        // The clock stands still from here, so only a bind can start a fourth.
+        await WaitHarness.PollUntilAsync(() => {
+            helpers.Start("a1", "mistral-vibe", Session, null);
+
+            return Calls.Length == 4;
+        });
+
+        await helpers.FinishAgentAsync("a1", Budget);
+    }
+
     [Test]
     public async Task Another_vendor_gets_no_helper() {
         var helpers = Helpers("cat > /dev/null");

@@ -24,12 +24,13 @@ public sealed class MistralVibeSubagentFollowerTests : IDisposable {
 
     public void Dispose() => _server.Stop();
 
-    void Serve(int startStatus = 200, int? serverHolds = null) {
+    void Serve(int startStatus = 200, int? serverHolds = null, int transcriptStatus = 200) {
         _server.ResetMappings();
         _server.Given(Request.Create().WithPath("/api/sessions/*/last-line").UsingGet()).RespondWith(serverHolds is { } line
             ? Response.Create().WithStatusCode(200).WithBody($$"""{"last_line_number":{{line}}}""")
             : Response.Create().WithStatusCode(404));
         _server.Given(Request.Create().WithPath("/hooks/subagent-start").UsingPost()).AtPriority(1).RespondWith(Response.Create().WithStatusCode(startStatus));
+        _server.Given(Request.Create().WithPath("/hooks/transcript").UsingPost()).AtPriority(1).RespondWith(Response.Create().WithStatusCode(transcriptStatus));
         _server.Given(Request.Create().WithPath("/hooks/*").UsingPost()).AtPriority(2).RespondWith(Response.Create().WithStatusCode(200));
     }
 
@@ -130,6 +131,23 @@ public sealed class MistralVibeSubagentFollowerTests : IDisposable {
 
         await RunAsync(follower, seconds: 60);
         await Assert.That(Posted("subagent-stop").Length).IsEqualTo(1);
+        await Assert.That(LinesSent().Count(l => l.Contains("done"))).IsEqualTo(1);
+    }
+
+    /// <summary>A finished subagent is never looked at again, so one whose last lines were not taken must not count as one.</summary>
+    [Test]
+    public async Task A_subagent_whose_lines_were_not_taken_has_them_sent_again() {
+        Parented(Spawn("explore"));
+        Child("idle", Message("c1", "done"));
+        var follower = Follower();
+        Serve(transcriptStatus: 400);
+        await RunAsync(follower, seconds: 60);
+        await Assert.That(LinesSent()).IsNotEmpty();
+
+        Serve();
+        _server.ResetLogEntries();
+        await RunAsync(follower, seconds: 60);
+
         await Assert.That(LinesSent().Count(l => l.Contains("done"))).IsEqualTo(1);
     }
 
