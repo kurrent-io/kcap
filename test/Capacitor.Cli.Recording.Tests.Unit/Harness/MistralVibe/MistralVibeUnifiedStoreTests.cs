@@ -62,6 +62,8 @@ public class MistralVibeUnifiedStoreTests {
     /// <summary>Vibe publishes a new generation while the old one is being read, and the journal holds only what follows
     /// it. A part in a shape kcap does not know has to show as a failure too, not as a shorter session.</summary>
     [Test]
+    [Arguments("../../CURRENT", "{")]
+    [Arguments("../../CURRENT", "{}")]
     [Arguments("manifest.json", null)]
     [Arguments("projection-state.json", null)]
     [Arguments("projection-state.json", "{")]

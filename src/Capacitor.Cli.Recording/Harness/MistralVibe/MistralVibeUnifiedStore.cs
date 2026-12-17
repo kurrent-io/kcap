@@ -134,16 +134,14 @@ public static class MistralVibeUnifiedStore {
     /// <summary>The published generation's history and the journal segment that continues it. A
     /// session with no readable generation yet replays every segment from an empty history.</summary>
     static (FoldState State, IReadOnlyList<(string Path, long FirstSequence)> Segments) Snapshot(string sessionDir, ref bool unread) {
-        if (ReadJson(Path.Combine(sessionDir, "CURRENT"), ref unread) is { } current) {
-            using (current) {
-                if (current.RootElement.Str("generation") is { Length: > 0 } generation && generation.All(char.IsAsciiDigit)) {
-                    if (Generation(sessionDir, Path.Combine(sessionDir, "generations", generation)) is { } published) return published;
+        using (var current = ReadJson(Path.Combine(sessionDir, "CURRENT"), ref unread)) {
+            if (current?.RootElement.Str("generation") is { Length: > 0 } generation && generation.All(char.IsAsciiDigit)
+             && Generation(sessionDir, Path.Combine(sessionDir, "generations", generation)) is { } published)
+                return published;
 
-                    // Vibe may have replaced the generation meanwhile, or changed its shape. The journal does not repeat
-                    // the history it held, so what follows is not the whole session.
-                    unread = true;
-                }
-            }
+            // Vibe may have replaced the generation meanwhile, or changed its shape. The journal does not repeat the
+            // history it held, so what follows is not the whole session.
+            unread |= current is not null;
         }
 
         var journalDir = Path.Combine(sessionDir, "journal");
@@ -251,14 +249,14 @@ public static class MistralVibeUnifiedStore {
             : null;
     }
 
-    /// <param name="unread">Set when the file cannot be read, which may pass, unlike one that is absent or malformed.
-    /// <c>File.Exists</c> cannot tell these apart: it is false under a folder that cannot be entered.</param>
+    /// <param name="unread">Set when the file is there and cannot be read.
+    /// <c>File.Exists</c> cannot tell: it is false under a folder that cannot be entered.</param>
     static JsonDocument? ReadJson(string path, ref bool unread) {
         try {
             return JsonDocument.Parse(File.ReadAllTextShared(path));
-        } catch (Exception ex) when (ex is JsonException or FileNotFoundException or DirectoryNotFoundException) {
+        } catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) {
             return null;
-        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+        } catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) {
             unread = true;
             return null;
         }
