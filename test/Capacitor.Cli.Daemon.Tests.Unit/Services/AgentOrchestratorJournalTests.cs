@@ -3,6 +3,7 @@ using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Harness.Codex;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
+using Capacitor.Cli.Recording;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
@@ -110,20 +111,45 @@ public class AgentOrchestratorJournalTests {
         await orch.HandleLocalStopV2Async(force: true, "agent-refused", Stream.Null, CancellationToken.None);
     }
 
+    /// <summary>A refusal after the server took the agent stops its forwarder while the agent runs on, so the stage is
+    /// told nothing will read it either.</summary>
+    [Test]
+    public async Task A_transcript_whose_reregistration_is_refused_is_journaled_and_handed_to_no_forwarder() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var server  = new CaptureServerConnection();
+        var factory = new OpeningAcpFactory();
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+        orch.GracefulExitWait = TimeSpan.FromMilliseconds(50);
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-refused-later", repoPath));
+        var journal = factory.LastContext!.Journal!;
+        var agent   = orch.GetAgentForTest("agent-refused-later")!;
+        await WaitUntil(() => agent.AcpForwarder is not null);
+
+        server.RegistrationResponse = _ => new AgentRegisteredResponse(false, "superseded");
+        await server.ReRegisterAgentsHook!();
+        await WaitUntil(() => agent.AcpForwarder!.RunTask.IsCompleted);
+
+        factory.LastRuntime!.EnvelopesWriter.TryWrite(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "kept locally"));
+        await WaitUntil(() => JournalFiles.ReadText(journal.Path).Contains("kept locally", StringComparison.Ordinal));
+
+        await Assert.That(agent.TranscriptStage!.Envelopes.Count).IsEqualTo(0);
+        await orch.HandleLocalStopV2Async(force: true, "agent-refused-later", Stream.Null, CancellationToken.None);
+    }
+
     /// <summary>The quit never passes through the runtime, yet it lands behind the envelope the runtime wrote before
-    /// it, though that one is still held for redaction when the quit comes.</summary>
+    /// it, though that one is still held for redaction when the quit comes. It never redacts, so the stop withholds it.</summary>
     [Test]
     public async Task A_quit_is_journaled_behind_an_envelope_held_ahead_of_it() {
         using var repoPath = GitRepo.CreateWithCommit();
-        var server   = new CaptureServerConnection();
-        var factory  = new OpeningAcpFactory();
-        var held     = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var released = false;
+        var server  = new CaptureServerConnection();
+        var factory = new OpeningAcpFactory();
+        var held    = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var orch = AgentOrchestratorHarness.BuildOrchestrator(server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
             allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
         orch.GracefulExitWait = TimeSpan.FromMilliseconds(50);
         orch.TranscriptRedaction = (e, _) => {
-            if (e.Text != "held" || Volatile.Read(ref released)) return e;
+            if (e.Text != "held") return e;
             held.TrySetResult();
             return null;
         };
@@ -133,14 +159,13 @@ public class AgentOrchestratorJournalTests {
         factory.LastRuntime!.EnvelopesWriter.TryWrite(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "held"));
         await held.Task.WaitAsync(WaitHarness.AcpHangGuard);
         await orch.DeliverInputAsync(orch.GetAgentForTest("agent-quit-order")!, "/quit", null);
-        Volatile.Write(ref released, true);
         await orch.HandleLocalStopV2Async(force: true, "agent-quit-order", Stream.Null, CancellationToken.None);
         await WaitUntil(() => journal.Drained);
 
         var texts = JournalFiles.ReadLines(journal.Path).Skip(1)
             .Select(l => EnvelopeJournalFormat.TryRead(l, out var e) ? e.Text : null)
-            .Where(t => t is "held" or "/quit").ToList();
-        await Assert.That(texts).IsEquivalentTo(new string?[] { "held", "/quit" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            .Where(t => t is SecretRedactor.RedactedMarker or "/quit").ToList();
+        await Assert.That(texts).IsEquivalentTo(new string?[] { SecretRedactor.RedactedMarker, "/quit" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     [Test]

@@ -223,17 +223,16 @@ public class TranscriptRedactionStageTests {
     }
 
     /// <summary>The quit comes while <c>held</c> is held and before the runtime writes <c>after</c>, so it is recorded
-    /// between the two.</summary>
+    /// between the two. <c>held</c> never redacts, so it is withheld once the stage stops holding.</summary>
     [Test]
     public async Task A_local_envelope_is_recorded_behind_what_the_runtime_wrote_before_it() {
         using var tmp = new TempDir();
         var journal  = OpenJournal(tmp);
         var source   = Channel.CreateUnbounded<AcpEventEnvelope>();
         var firstTry = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var attempts = 0;
         var stage = new TranscriptRedactionStage(source.Reader, lossless: false, journal, NullLogger.Instance, new FakeTimeProvider(),
             redact: (e, _) => {
-                if (e.Text != "held" || Interlocked.Increment(ref attempts) > 1) return e;
+                if (e.Text != "held") return e;
                 firstTry.TrySetResult();
                 return null;
             });
@@ -246,7 +245,7 @@ public class TranscriptRedactionStageTests {
         stage.StopHolding();
 
         await stage.Completion.WithinDeadlineAsync("the stage to finish");
-        await Assert.That(await Journaled(journal)).IsEquivalentTo(new string?[] { "held", "/quit", "after" }, CollectionOrdering.Matching);
+        await Assert.That(await Journaled(journal)).IsEquivalentTo(new string?[] { SecretRedactor.RedactedMarker, "/quit", "after" }, CollectionOrdering.Matching);
     }
 
     [Test]

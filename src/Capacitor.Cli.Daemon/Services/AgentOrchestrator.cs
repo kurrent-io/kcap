@@ -6598,6 +6598,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                             try { await acpCts.CancelAsync(); } catch { /* best-effort */ }
                         }
 
+                        agent.TranscriptStage?.NoForwarder();
+
                         // Nothing will accept a refused agent's events, and it keeps running.
                         if (agent.Runtime is IAcpTranscriptSource { Reopened: true } held && !agent.Runtime.RequiresSourceClaimBeforeFirstTurn)
                             held.ReleaseFirstTurn();
