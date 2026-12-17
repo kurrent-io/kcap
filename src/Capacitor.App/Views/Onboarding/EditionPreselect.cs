@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 
@@ -33,10 +34,11 @@ public static class EditionPreselect {
         card.AttachedToVisualTree += OnAttached;
     }
 
-    // Posted, so the step's template has finished laying out before focus moves.
+    // Posted, so the step's template has finished laying out before focus moves. Pointer modality
+    // keeps Enter active on arrival without drawing a keyboard ring before the user presses a key.
     static void FocusSoon(Button card) =>
         Dispatcher.UIThread.Post(() => {
             if (GetIsPreselected(card) && card.IsAttachedToVisualTree() && card.IsEffectivelyEnabled)
-                card.Focus(InputModality.Method());
+                card.Focus(NavigationMethod.Pointer);
         }, DispatcherPriority.Loaded);
 }
