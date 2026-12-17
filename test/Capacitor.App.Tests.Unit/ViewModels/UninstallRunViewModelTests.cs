@@ -136,6 +136,40 @@ public class UninstallRunViewModelTests {
     }
 
     [Test]
+    public async Task Technical_output_stays_out_of_the_details() {
+        var (vm, cli, _, _) = Build();
+        cli.UninstallBehavior = onLine => {
+            onLine(new StreamedLine(ProcessStreamKind.Stderr, "System.IO.IOException: Access to the path is denied."));
+            onLine(new StreamedLine(ProcessStreamKind.Stderr, "   at Capacitor.Cli.Commands.UninstallCommand.HandleAsync()"));
+            onLine(new StreamedLine(ProcessStreamKind.Stderr, "{\"error\":\"bundle_not_published\"}"));
+            onLine(new StreamedLine(ProcessStreamKind.Stderr, "bundle_not_published"));
+            return Task.FromResult(Exit(1));
+        };
+
+        await vm.RunAsync();
+
+        await Assert.That(vm.Lines).Contains("The uninstall stopped without reporting what failed.");
+        await Assert.That(vm.Lines).DoesNotContain("System.IO.IOException: Access to the path is denied.");
+        await Assert.That(vm.Lines).DoesNotContain("bundle_not_published");
+        await Assert.That(vm.Lines).DoesNotContain("{\"error\":\"bundle_not_published\"}");
+    }
+
+    [Test]
+    public async Task An_exception_type_is_left_off_the_sentence() {
+        var (vm, cli, _, _) = Build();
+        cli.UninstallBehavior = onLine => {
+            onLine(new StreamedLine(ProcessStreamKind.Stderr,
+                "Could not remove the local server: System.IO.IOException: Access to the path is denied."));
+            return Task.FromResult(Exit(1));
+        };
+
+        await vm.RunAsync();
+
+        await Assert.That(vm.Lines).Contains("Could not remove the local server");
+        await Assert.That(vm.Lines).DoesNotContain("Could not remove the local server: System.IO.IOException: Access to the path is denied.");
+    }
+
+    [Test]
     public async Task A_silent_cli_failure_says_the_uninstall_reported_nothing() {
         var (vm, cli, _, _) = Build();
         cli.UninstallBehavior = _ => Task.FromResult(Exit(1));

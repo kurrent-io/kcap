@@ -249,26 +249,35 @@ public sealed class UninstallRunViewModel : ReactiveObject {
         List<string> lines;
         lock (reported) lines = [.. reported];
         if (lines.Count == 0) {
-            foreach (var line in result.Tail) {
-                var text = line.Text.Trim();
-                if (IsProblem(line, text)) lines.Add(text);
-            }
+            foreach (var line in result.Tail)
+                if (Reportable(line) is { } text) lines.Add(text);
         }
         if (lines.Count == 0) lines.Add(UnreportedProblem(result));
         foreach (var line in lines) Lines.Add(line);
     }
 
     static void NoteProblem(List<string> reported, StreamedLine line) {
-        var text = line.Text.Trim();
-        if (!IsProblem(line, text)) return;
+        if (Reportable(line) is not { } text) return;
         lock (reported) reported.Add(text);
     }
 
-    /// Stdout is the plan of what uninstall intends to do. "kcap CLI not found" is a marker, not a sentence to show.
-    static bool IsProblem(StreamedLine line, string text) {
-        if (text.Length == 0 || text == "kcap CLI not found") return false;
-        if (text.StartsWith("at ", StringComparison.Ordinal) || text.StartsWith("--- ", StringComparison.Ordinal)) return false;
-        return line.Kind == ProcessStreamKind.Stderr || text.StartsWith("Could not ", StringComparison.Ordinal);
+    // Stdout is the plan. A shown line is a sentence the command wrote for the user. An exception, a stack
+    // frame, a response body, or a bare code stays in the log, which already received the raw line.
+    static string? Reportable(StreamedLine line) {
+        var text = line.Text.Trim();
+        if (text.Length == 0 || text == "kcap CLI not found") return null;
+        if (text.StartsWith("at ", StringComparison.Ordinal) || text.StartsWith("--- ", StringComparison.Ordinal)) return null;
+        if (text[0] is '{' or '[' or '<' || text.StartsWith("HTTP/", StringComparison.Ordinal)) return null;
+
+        var exception = text.IndexOf("Exception", StringComparison.Ordinal);
+        if (exception >= 0) {
+            var type = text.LastIndexOfAny([' ', ':'], exception);
+            text = (type > 0 ? text[..type] : "").Trim().TrimEnd(':', ' ');
+        }
+
+        if (!text.Contains(' ')) return null;
+        if (line.Kind != ProcessStreamKind.Stderr && !text.StartsWith("Could not ", StringComparison.Ordinal)) return null;
+        return text;
     }
 
     static string UnreportedProblem(StreamingResult result) => result switch {
