@@ -151,7 +151,8 @@ public sealed class MistralVibeSubagentFollowerTests : IDisposable {
         await Assert.That(LinesSent().Count(l => l.Contains("done"))).IsEqualTo(1);
     }
 
-    /// <summary>Another recorder writing the copy keeps the last entries out of it, so they are not stored yet.</summary>
+    /// <summary>The copy gains nothing while another recorder holds it. One that lets go just before the drain leaves the
+    /// drain nothing to fail on, and the newest entries unsent.</summary>
     [Test]
     public async Task A_subagent_whose_copy_was_held_by_another_writer_is_finished_later() {
         Parented(Spawn("explore"));
@@ -160,11 +161,13 @@ public sealed class MistralVibeSubagentFollowerTests : IDisposable {
         await RunAsync(follower, seconds: 5);
 
         Child("idle", Message("c1", "looking"), Message("c2", "last words"));
-        await using (new FileStream(_spawned.Single().TranscriptPath, FileMode.Open, FileAccess.ReadWrite, FileShare.Read))
-            await RunAsync(follower, seconds: 60);
-        await Assert.That(LinesSent().Any(l => l.Contains("last words"))).IsFalse();
+        await using var held = new FileStream(_spawned.Single().TranscriptPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        _server.Given(Request.Create().WithPath("/api/sessions/*/last-line").UsingGet()).AtPriority(-1).RespondWith(Response.Create().WithCallback(_ => {
+            held.Dispose();
 
-        await RunAsync(follower, seconds: 60);
+            return new WireMock.ResponseMessage { StatusCode = 404 };
+        }));
+        await RunAsync(follower, seconds: 90);
 
         await Assert.That(LinesSent().Any(l => l.Contains("last words"))).IsTrue();
     }
