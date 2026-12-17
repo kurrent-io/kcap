@@ -15,6 +15,7 @@ using Capacitor.Cli.Daemon.Harness.Cursor;
 using Capacitor.Cli.Daemon.Harness.Gemini;
 using Capacitor.Cli.Daemon.Harness.Grok;
 using Capacitor.Cli.Daemon.Harness.Kiro;
+using Capacitor.Cli.Daemon.Harness.MistralVibe;
 using Capacitor.Cli.Daemon.Harness.OpenCode;
 using Microsoft.Extensions.Logging;
 
@@ -323,11 +324,12 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 // above: only some vendors carry one, so a reviewer without it would otherwise be
                 // told, in a transcript that is consumed as review output, to keep waiting.
                 isReviewFlow: ctx.IsReviewFlow,
-                // The set AllowlistedAutoApprove admits, built from the SAME injected specs and identity
+                // The set the launch's policy admits, built from the SAME injected specs and identity
                 // the trust argv is built from. Two derivations would let the reviewer be TRUSTED to call
                 // a tool the policy then refuses to approve — a round that dies on its own result call.
                 admittedToolIds: descriptor.UnattendedInteractionPolicy
-                                     == AcpUnattendedInteractionPolicy.AllowlistedAutoApprove
+                                     is AcpUnattendedInteractionPolicy.AllowlistedAutoApprove
+                                     or AcpUnattendedInteractionPolicy.RejectAndContinue
                               && ctx.IsReviewFlow && reviewMcp is { Count: > 0 } && ctx.LaunchIdentity is { } id
                     ? descriptor.ToolAdmitter!.AdmittedFor(reviewMcp, id)
                     : null,
@@ -356,7 +358,8 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 subagentReader: descriptor.SubagentReader,
                 completesPermissionToolCall: descriptor.CompletesPermissionToolCall,
                 questionProtocol: descriptor.QuestionProtocol,
-                failedCommandReader: descriptor.FailedCommandReader?.Invoke(config.Home)
+                failedCommandReader: descriptor.FailedCommandReader?.Invoke(config.Home),
+                requiredSessionMode: ctx.IsReviewFlow ? descriptor.UnattendedSessionMode : null
             );
 
             // MUST precede StartAsync below: the handshake's SetLaunchStage stamps are no-ops against
@@ -798,14 +801,6 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         return argv;
     }
 
-    /// <summary>
-    /// Whether this vendor's result channel must be injected under a per-launch unguessable name.
-    ///
-    /// <para>True only for Gemini: its MCP gate is an exact-name allowlist that has to admit our own
-    /// channel, so the channel's name is itself allowlisted — and a fixed one is matchable by the repository
-    /// under review. Every other vendor keeps the canonical id on the wire, so their behaviour is
-    /// byte-identical to before the alias existed.</para>
-    /// </summary>
     /// <summary>Vendors whose injected MCP servers carry PER-LAUNCH wire names.
     ///
     /// <para>Two different reasons, deliberately served by one mechanism. Gemini needs unguessable
@@ -813,9 +808,9 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
     /// server under. Kiro needs them because its MCP surface tripwire compares reported server names
     /// against the injected set, and a canonical public id is a string any other source could also
     /// produce — aliasing is what makes that comparison close to an identity check rather than a
-    /// string match.</para></summary>
+    /// string match. Mistral Vibe admits tools by name in its environment, as Gemini does in its argv.</para></summary>
     internal static bool AliasesResultChannel(AcpVendorDescriptor descriptor) =>
-        descriptor.Harness is HarnessId.Gemini or HarnessId.Kiro;
+        descriptor.Harness is HarnessId.Gemini or HarnessId.Kiro or HarnessId.MistralVibe;
 
     /// <summary>Vendors whose ARGV carries an exact-name MCP allowlist a review launch must widen to
     /// exactly its injected set — Gemini alone.
@@ -1079,6 +1074,11 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 foreach (var (key, value) in GrokReviewerLaunch.ReviewerEnvironment) psi.Environment[key] = value;
         }
 
+        if (ctx.IsReviewFlow && descriptor.Harness is HarnessId.MistralVibe)
+            foreach (var (key, value) in MistralVibeReviewerLaunch.Environment(
+                         ValidateAndBuildReviewFlowMcp(ctx, descriptor, resolved)!, identity))
+                psi.Environment[key] = value;
+
         // OpenCode's launch controls are env-shaped rather than argv-shaped (`opencode acp` accepts
         // none of the global flags), so its whole posture lives here. Unlike Kiro's branch above this
         // is NOT review-only: the plugin suppression it applies is what keeps an INTERACTIVE hosted
@@ -1296,6 +1296,16 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
             return grok == GrokReviewerDecision.Allowed
                 ? null
                 : GrokReviewerCapability.DenialReason(grok, g.Installed, g.Affirmed);
+        }
+
+        if (descriptor.Harness is HarnessId.MistralVibe) {
+            var g    = GateInputsFor(descriptor, config, config.MistralVibeUnattendedReviewerEnabled, resolveVersion);
+            probeFailed = g.Enabled && string.IsNullOrEmpty(g.Installed);
+            var vibe = MistralVibeReviewerCapability.Decide(g.Enabled, g.Installed, g.Affirmed);
+
+            return vibe == MistralVibeReviewerDecision.Allowed
+                ? null
+                : MistralVibeReviewerCapability.DenialReason(vibe, g.Installed, g.Affirmed);
         }
 
         if (!UsesMcpNameAllowlistArgv(descriptor)) return null;

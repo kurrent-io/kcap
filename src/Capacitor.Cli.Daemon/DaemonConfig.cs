@@ -403,6 +403,10 @@ public class DaemonConfig {
     /// via <c>KCAP_MISTRAL_VIBE_PATH</c>.</summary>
     public string MistralVibePath { get; set; } = Core.Harness.MistralVibe.MistralVibeHarness.AcpBinary;
 
+    /// <summary>Whether this daemon may run Mistral Vibe as an unattended reviewer; default true,
+    /// <c>KCAP_VIBE_UNATTENDED_REVIEWER=0</c> disables. See <c>MistralVibeReviewerCapability</c>.</summary>
+    public bool MistralVibeUnattendedReviewerEnabled { get; set; } = true;
+
     /// <summary>Path or bare command for Grok Build. Overridable via <c>KCAP_GROK_PATH</c>.</summary>
     public string GrokPath { get; set; } = Core.Harness.Grok.GrokHarness.CliBinary;
 
