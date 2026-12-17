@@ -887,6 +887,20 @@ public class SetupCommandTests {
         await Assert.That(listed.Count).IsEqualTo(4);
     }
 
+    /// <summary>Setup's JSON and its count of configured agents both come from this list.</summary>
+    [Test]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    public async Task InstalledHarnesses_names_kiro_once_for_its_cli_or_crew(bool cli, bool crew) {
+        var result = new CodingAgentsStep.Result(
+            ClaudeInstalled: false, CodexHooksInstalled: false, AgentSkillsInstalled: false,
+            CursorHooksInstalled: false, CopilotHooksInstalled: false,
+            KiroHooksInstalled: cli, KiroCrewHookInstalled: crew);
+
+        await Assert.That(SetupCommand.InstalledHarnesses(result)).IsEquivalentTo([HarnessId.Kiro.VendorId]);
+    }
+
     [Test]
     public async Task PathShimNotice_never_mentions_a_password() {
         await Assert.That(SpectreFirstRunFlowProgress.PathShimNotice("export PATH=\"$PATH:/Users/a/.local/bin\" (in ~/.zprofile)")).DoesNotContain("password");

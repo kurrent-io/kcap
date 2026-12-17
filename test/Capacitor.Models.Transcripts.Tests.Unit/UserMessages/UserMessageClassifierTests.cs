@@ -129,8 +129,11 @@ public class UserMessageClassifierTests {
     /// <summary>Kiro cuts a recorded prompt at 32,767 characters, so a long Crew envelope loses the
     /// request it carried: still the person's ask, but nothing of it to show.</summary>
     [Test]
-    public async Task A_kiro_crew_prompt_cut_off_before_its_request_is_an_ask_with_no_words() {
-        var cut = ("[AGENT SYSTEM PROMPT]\nYou are Kiro -- powered by the Kiro Crew layer.\n" + new string('x', 40_000))[..32_767];
+    [Arguments("[AGENT SYSTEM PROMPT]\nYou are Kiro -- powered by the Kiro Crew layer.\n")]
+    [Arguments("[SESSION RESUMED -- the agent system prompt sits in the restored conversation.]\n[RUNTIME] KiroCrew dashboard\n")]
+    [Arguments("[Hook context]\nquoting [CURRENT USER REQUEST -- respond to this]\n[End hook context]\n\n[AGENT SYSTEM PROMPT]\n")]
+    public async Task A_kiro_crew_prompt_cut_off_before_its_request_is_an_ask_with_no_words(string opening) {
+        var cut = (opening + new string('x', 40_000))[..32_767];
 
         await Assert.That(UserMessageClassifier.Classify(cut)).IsEqualTo(new UserMessageClass(UserMessageKind.Person, UserMessageClassifier.CrewRequestCutOff));
         await Assert.That(UserPromptDisplay.DisplayLabel(cut)).IsEqualTo(UserMessageClassifier.CrewRequestCutOff);

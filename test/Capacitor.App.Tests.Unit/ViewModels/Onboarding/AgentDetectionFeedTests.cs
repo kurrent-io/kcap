@@ -2,6 +2,7 @@ using System.Runtime.Versioning;
 using Capacitor.App.ViewModels.Onboarding;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Claude;
+using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.Setup;
 
 namespace Capacitor.App.Tests.Unit.ViewModels.Onboarding;
@@ -67,5 +68,25 @@ public class AgentDetectionFeedTests {
         var actual = await HarnessesStepViewModel.BuildDetectionFeed(probe, registry)(CancellationToken.None);
 
         await Assert.That(actual[HarnessId.Claude]).IsEqualTo(new DetectedAgent(BinaryFound: false, InstallSignalFound: false, DesktopAppFound: true));
+    }
+
+    /// Kiro Crew's hook is the whole wiring only without kiro-cli, which a GUI launch sees only on the terminal PATH.
+    [Test]
+    [UnsupportedOSPlatform("windows")]
+    public async Task Wiring_looks_for_the_cli_on_the_probed_terminal_PATH() {
+        Skip.When(OperatingSystem.IsWindows(), "A shell-script stub only launches on POSIX.");
+
+        var harnesses = TestHarnesses.Under(Home);
+        var bin       = Tmp.CreateDir("bin");
+        bin.CreateExecutable("kiro-cli", "#!/bin/sh\n");
+        KiroCrewHookInstaller.Install(harnesses.Of<KiroHarness>().Crew.SpawnHookScript, "/opt/kcap");
+        var probe = new FakeLoginShellProbe { TerminalPathBehavior = _ => Task.FromResult<string?>(Tmp.CreateDir("empty")) };
+        var wired = HarnessesStepViewModel.BuildWiringCheck(probe, harnesses);
+
+        await Assert.That(wired(HarnessId.Kiro)).IsTrue();
+
+        probe.TerminalPathBehavior = _ => Task.FromResult<string?>(bin);
+
+        await Assert.That(wired(HarnessId.Kiro)).IsFalse();
     }
 }

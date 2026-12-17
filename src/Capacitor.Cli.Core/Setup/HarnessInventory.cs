@@ -27,7 +27,7 @@ public sealed record HarnessInventory(
 
             vendors[vendorId] = new HarnessInventoryEntry(
                 Detected: harnesses.Detected(harness.Id),
-                Wired: harness.Signals.IsWired);
+                Wired: harnesses.IsWired(harness.Id));
 
             if (ledger.Entry(harness.Id) is { Declined: true }) declined.Add(vendorId);
         }

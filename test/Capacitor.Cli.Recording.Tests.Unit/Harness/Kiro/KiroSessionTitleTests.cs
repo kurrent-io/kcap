@@ -45,6 +45,7 @@ public class KiroSessionTitleTests {
     [Test]
     [Arguments("[SESSION CONTEXT -- background reference only, NOT a task to act on")]
     [Arguments("[AGENT SYSTEM PROMPT]")]
+    [Arguments("[Hook context]")]
     public async Task A_crew_envelope_title_reads_null(string title) {
         var path = Tmp.CreateFile("session.json", $$"""{"title":"{{title}}"}""");
 

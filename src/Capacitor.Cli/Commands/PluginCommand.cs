@@ -2115,6 +2115,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
     async Task<int> InstallKiro(string[] args) {
         var kiro = env.Harnesses.Of<KiroHarness>().Paths;
+        var crew = env.Harnesses.Of<KiroHarness>().Crew;
 
         var agentPath = GetArg(args, "--kiro-agent-path") ?? kiro.KcapAgentJson;
         var mcpPath   = GetArg(args, "--kiro-mcp-path")   ?? kiro.SettingsMcpJson;
@@ -2125,9 +2126,10 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         // The MCP file and ~/.kiro/skills are independent of the agent clone, so `--skip-kiro-hooks`,
         // --tools-only, or a clone that failed for want of kiro-cli leaves them installed without it.
         var kiroAlreadyInstalled = KiroHooksInstaller.IsInstalled(agentPath);
-        var toolsOnly            = ToolsOnly(args, refreshOnly, kiroAlreadyInstalled);
+        var crewAlreadyInstalled = KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript);
+        var toolsOnly            = ToolsOnly(args, refreshOnly, kiroAlreadyInstalled || crewAlreadyInstalled);
 
-        if (refreshOnly && !kiroAlreadyInstalled
+        if (refreshOnly && !kiroAlreadyInstalled && !crewAlreadyInstalled
          && !HarnessMcpProjections.Kiro.OwnsAnything(mcpPath, env.Home)
          && !AgentsSkillsInstaller.IsInstalled(kiro.SkillsDir))
             return 0;
@@ -2165,12 +2167,13 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
         // Clone/refresh the agent unless a refresh finds it on disk AND current (File.Exists so a
         // deleted kcap.json is recreated). MCP is registered below regardless of the clone outcome.
+        // A refresh that finds only Crew's hook leaves the agent alone: it becomes the user's default Kiro agent.
         var hooksFailed = false;
-        var hooksCurrent = refreshOnly && File.Exists(agentPath) && KiroHooksInstaller.ReadMarker(agentPath) == CapacitorVersion.Current();
+        var cliMissing = false;
+        var hooksCurrent = refreshOnly
+                        && (!kiroAlreadyInstalled || File.Exists(agentPath) && KiroHooksInstaller.ReadMarker(agentPath) == CapacitorVersion.Current());
         if (!hooksCurrent && !File.Exists(agentPath) && env.Harnesses.ResolveExecutable(HarnessId.Kiro) is null) {
-            hooksFailed = true;
-            await env.Stderr.WriteLineAsync(
-                $"Warning: {CodingAgentsStep.KiroCliMissingLine(args.Contains("--skip-kiro-mcp"), skipSkills)}");
+            cliMissing = true;
         } else if (!hooksCurrent) {
             if (InstallKiroHooks(agentPath, env.Harnesses, env.Stderr)) {
                 var clonedFrom = KiroHooksInstaller.ReadPreviousDefault(agentPath) ?? "your default agent";
@@ -2205,6 +2208,16 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
         await InstallKiroCrewAsync(refreshOnly, installSkills: !skipSkills, installHook: true);
 
+        // Without kiro-cli, Crew's sessions are all there is to store, so its hook is a whole install.
+        if (cliMissing) {
+            var crewStored = KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript);
+            var line       = CodingAgentsStep.KiroCliMissingLine(args.Contains("--skip-kiro-mcp"), skipSkills, crewStored);
+            hooksFailed = !crewStored;
+
+            if (!crewStored) await env.Stderr.WriteLineAsync($"Warning: {line}");
+            else if (!refreshOnly) await env.Stdout.WriteLineAsync(line);
+        }
+
         await ReportStaleAgentsAsync(kiroRunningBefore, installed: !hooksFailed);
 
         // A fresh agent-clone failure is still an error exit (capture won't work without it), but the
@@ -2232,7 +2245,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
     async Task InstallKiroCrewAsync(bool refreshOnly, bool installSkills, bool installHook) {
         var kiro = env.Harnesses.Of<KiroHarness>();
         var crew = kiro.Crew;
-        if (!crew.IsPresent()) return;
+        if (!kiro.HasCrew(env.Harnesses.Apps)) return;
 
         if (!installHook) {
             await OwnSkillsAsync(crew.SkillsDir, "Kiro Crew", skip: !installSkills, refreshOnly);
