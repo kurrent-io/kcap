@@ -40,11 +40,11 @@ public static class KiroCrewHookInstaller {
              + "exec kcap hook --kiro --event agentSpawn\n";
     }
 
-    /// <summary>Whether kcap installed the script here and the user has since deleted it.</summary>
     /// <summary>The Windows hook file. <c>cmd</c> resolves the extensionless path to <c>kcap.exe</c> or
-    /// npm's <c>kcap.cmd</c>; <paramref name="kcapDir"/> is quoted because a profile path can hold a space.</summary>
+    /// npm's <c>kcap.cmd</c>; <paramref name="kcapDir"/> is quoted because a profile path can hold a space.
+    /// <c>cmd</c> expands <c>%NAME%</c> even inside quotes, so a directory holding <c>%</c> is left to PATH.</summary>
     public static string RenderHookFile(string? kcapDir) {
-        var kcap = string.IsNullOrEmpty(kcapDir) ? "kcap" : $"\"{kcapDir.TrimEnd('\\', '/')}\\kcap\"";
+        var kcap = string.IsNullOrEmpty(kcapDir) || kcapDir.Contains('%') ? "kcap" : $"\"{kcapDir.TrimEnd('\\', '/')}\\kcap\"";
 
         var file = new JsonObject {
             ["hooks"] = new JsonArray(new JsonObject {
@@ -60,6 +60,7 @@ public static class KiroCrewHookInstaller {
 
     static bool IsHookFile(string path) => path.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>Whether kcap installed the script here and the user has since deleted it.</summary>
     public static bool WasRemoved(string scriptPath) =>
         File.Exists(MarkerFor(scriptPath)) && !File.Exists(scriptPath);
 

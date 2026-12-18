@@ -15,9 +15,11 @@ public class KiroCrewHookInstallerTests {
     string HookFile => Tmp.PathTo("hooks", "kcap-spawn.json");
 
     /// <summary>Crew on Windows runs no <c>.sh</c> script. It runs a hook file's command documents through
-    /// <c>cmd /c</c>, which finds <c>kcap.exe</c> or npm's <c>kcap.cmd</c> from an extensionless path.</summary>
+    /// <c>cmd /c</c>, which finds <c>kcap.exe</c> or npm's <c>kcap.cmd</c> from an extensionless path. <c>cmd</c> expands
+    /// <c>%NAME%</c> even inside quotes, so a directory holding <c>%</c> is left to PATH rather than run as another.</summary>
     [Test]
     [Arguments(null, "kcap hook --kiro --event agentSpawn")]
+    [Arguments(@"C:\Users\%USERNAME%\bin", "kcap hook --kiro --event agentSpawn")]
     [Arguments(@"C:\Users\A B\kcap\", "\"C:\\Users\\A B\\kcap\\kcap\" hook --kiro --event agentSpawn")]
     public async Task Hook_file_runs_kcap_when_a_crew_session_starts(string? kcapDir, string command) {
         var hook = JsonNode.Parse(KiroCrewHookInstaller.RenderHookFile(kcapDir))!["hooks"]!.AsArray().Single()!;
