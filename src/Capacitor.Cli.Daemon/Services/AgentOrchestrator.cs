@@ -2722,15 +2722,26 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
+        if (await RunCancellableLaunchAsync(cmd.AgentId, launch, hold => HandleAdmittedLaunchAsync(cmd, hold, launch.Token, agent => launch.Published = agent))
+            is { } outcome) return outcome;
+
+        await _server.LaunchFailedAsync(cmd.AgentId, LaunchCancelledReason);
+
+        return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
+    }
+
+    /// <summary>Runs an admitted launch that a local stop can cancel. Null when it was cancelled before its body could
+    /// report it.</summary>
+    async Task<CommandOutcome?> RunCancellableLaunchAsync(string agentId, CancellableLaunch launch, Func<LaunchHold, Task<CommandOutcome>> run) {
         using var hold = BeginLaunchHold();
 
         try {
             if (launch.TryStart()) {
-                var outcome = await HandleAdmittedLaunchAsync(cmd, hold, launch.Token, agent => launch.Published = agent);
+                var outcome = await run(hold);
                 // Cancelled past its last cancellation point, with no stopper left waiting to stop what it
                 // published: that instance only, never another the id has come to hold since.
                 if (launch.SettleAbandoned() && launch.Published is { } published
-                    && ReferenceEquals(_agents.GetValueOrDefault(cmd.AgentId), published)) {
+                    && ReferenceEquals(_agents.GetValueOrDefault(agentId), published)) {
                     published.StopDetail ??= "launch_abandoned";
                     _ = StopAgentCoreAsync(published);
                 }
@@ -2741,9 +2752,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // Cancelled before the launch body reached its own cleanup (the consent prompt).
         }
 
-        await _server.LaunchFailedAsync(cmd.AgentId, LaunchCancelledReason);
-
-        return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
+        return null;
     }
 
     /// <summary>The account a launch runs under. A vendor without a default directory has no accounts:
@@ -2880,13 +2889,15 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     /// <summary>The admitted launch after its consent decision. A <paramref name="resume"/> relaunches a
     /// ledgered agent into its existing worktree; a failure before the agent publishes leaves both the
-    /// worktree and the ledger entry in place for the fallback.</summary>
+    /// worktree and the ledger entry in place for the fallback. A <paramref name="local"/> launch takes no consent
+    /// decision and keeps its failure for the terminal that asked.</summary>
     async Task<CommandOutcome> LaunchAdmittedAsync(
-            LaunchAgentCommand cmd, LaunchConsentOutcome consent, LaunchHold hold, ResumeLaunch? resume = null,
-            CancellationToken cancel = default, Action<AgentInstance>? onPublished = null) {
+            LaunchAgentCommand cmd, LaunchConsentOutcome? consent, LaunchHold hold, ResumeLaunch? resume = null,
+            CancellationToken cancel = default, Action<AgentInstance>? onPublished = null, LocalLaunch? local = null) {
         if (cmd.ResumeSessionId is "") cmd = cmd with { ResumeSessionId = null };
         var agentId       = cmd.AgentId;
         var isPrivate     = resume?.IsPrivate ?? false;
+        var origin        = local is null ? "server" : "local";
         var prompt        = cmd.Prompt;
         var startTitle    = StartTitleOf(cmd);
         var model         = cmd.Model;
@@ -2909,18 +2920,26 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         var isReview      = cmd.Kind == LaunchKind.Review;
         var isReviewFlow  = cmd.Kind == LaunchKind.ReviewFlow;
 
+        Task FailLaunchAsync(string reason, string? details = null) {
+            if (local is null) return LaunchFailedUnlessPrivateAsync(isPrivate, agentId, reason, details);
+
+            local.Failure = reason;
+
+            return Task.CompletedTask;
+        }
+
         // Guard for a null/blank vendor before the dictionary lookup: LaunchAgentCommand crosses
         // the SignalR boundary where the non-null annotation isn't enforced, and Dictionary
         // .TryGetValue(null) throws ArgumentNullException — which SafeInvoke would swallow, dropping
         // the launch with no LaunchFailed reaching the server.
         if (string.IsNullOrWhiteSpace(cmd.Vendor) || !_runtimeFactories.TryGetValue(cmd.Vendor, out var runtimeFactory)) {
-            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, $"Unknown vendor: {cmd.Vendor}");
+            await FailLaunchAsync($"Unknown vendor: {cmd.Vendor}");
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
         if (HandoffLaunchRefusal(cmd, resume is not null) is { } handoffRefusal) {
-            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, handoffRefusal);
+            await FailLaunchAsync(handoffRefusal);
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
@@ -2929,7 +2948,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // runtime can't run unattended — before creating a worktree, so there's nothing to
         // clean up. This guards every newly registered runtime through the same capability seam.
         if (UnattendedLaunchPolicy.RejectionReason(cmd.Vendor, runtimeFactory.SupportsUnattended, isReviewFlow) is { } unattendedRejection) {
-            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, unattendedRejection);
+            await FailLaunchAsync(unattendedRejection);
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
@@ -2950,8 +2969,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             var unhonorableModel = effectiveModel!;
 
             if (modelDisposition == ModelSelectionDisposition.Reject) {
-                await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId,
-                    ModelSelectionLaunchPolicy.RejectionReason(cmd.Vendor, unhonorableModel));
+                await FailLaunchAsync(ModelSelectionLaunchPolicy.RejectionReason(cmd.Vendor, unhonorableModel));
 
                 return new CommandOutcome(
                     CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
@@ -2963,22 +2981,20 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
 
         if (isReviewFlow && cmd.Borrowed && !runtimeFactory.SupportsBorrowedReviewFlow) {
-            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId,
-                $"Borrowed review flows are not certified for '{cmd.Vendor}'; retry with an owned review worktree.");
+            await FailLaunchAsync($"Borrowed review flows are not certified for '{cmd.Vendor}'; retry with an owned review worktree.");
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
         // A PR review's posture assumes its own worktree; in the user's checkout it could approve writes there.
         if (isReview && cmd.Borrowed) {
-            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId,
-                "Borrowed PR reviews are not supported; retry with an owned review worktree.");
+            await FailLaunchAsync("Borrowed PR reviews are not supported; retry with an owned review worktree.");
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
         if (ScratchLaunchRejection(cmd) is { } scratchRejection) {
-            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, scratchRejection);
+            await FailLaunchAsync(scratchRejection);
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
@@ -2989,13 +3005,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // PR-review launch would defeat a containment invariant, so it fails the launch outright
         // rather than being silently dropped or silently honoured.
         if (CodexPosturePolicy.RejectionReason(cmd) is { } postureRejection) {
-            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, postureRejection);
+            await FailLaunchAsync(postureRejection);
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
         if (CodexTransportDecision.ExpectedTransportRejection(cmd.Vendor, cmd.ExpectedRuntimeTransport) is { } transportRejection) {
-            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, transportRejection);
+            await FailLaunchAsync(transportRejection);
 
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
@@ -3009,8 +3025,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             if (!certificationCheck.Ok) {
                 // Tell the caller first: the refresh below re-runs the registration probe (three 10s
                 // attempts plus backoff), which would otherwise hold the rejection back for ~30s.
-                await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId,
-                    $"{(certificationCheck.Transient ? "reviewer_certification_transient" : "reviewer_certification_changed")}: {certificationCheck.Reason}.");
+                await FailLaunchAsync($"{(certificationCheck.Transient ? "reviewer_certification_transient" : "reviewer_certification_changed")}: {certificationCheck.Reason}.");
 
                 // The self-heal: a certification mismatch usually means the advertisement is stale.
                 // Nothing waits on it — the caller already has its answer. Republished even when the
@@ -3032,7 +3047,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // cleanup must consult it to decide whether the worktree is ours to remove. A borrowed cwd
         // is the user's real checkout — never removed on any path.
         var snapshotBorrow = cmd.Borrowed && runtimeFactory.BorrowedReviewRequiresIndependentSnapshot;
-        var work = resume?.Work
+        var work = resume?.Work ?? local?.Work
             ?? (cmd.Borrowed && !snapshotBorrow ? WorkLocation.BorrowedCwd : WorkLocation.OwnedWorktree);
         string? borrowedSnapshotSource = null;
 
@@ -3070,7 +3085,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         try {
             capacity = TryReserveCapacity();
             if (capacity is null) {
-                await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, $"At max capacity ({_config.MaxConcurrentAgents} agents)");
+                await FailLaunchAsync($"At max capacity ({_config.MaxConcurrentAgents} agents)");
 
                 return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.DaemonCapacity);
             }
@@ -3085,16 +3100,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 ? resolved
                 : null;
 
-            if (!cmd.ScratchWorkspace && resume is not { Origin: "local" }
+            if (!cmd.ScratchWorkspace && local is null && resume is not { Origin: "local" }
              && !await RepoAllowedAsync(resume is { Work: WorkLocation.InPlace } ? repoPath : resolvedRepo ?? repoPath, resume)) {
-                await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, $"Repo path not allowed: {repoPath}");
+                await FailLaunchAsync($"Repo path not allowed: {repoPath}");
 
                 return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
             }
 
             if (!cmd.ScratchWorkspace) {
                 if (resolvedRepo is null || !Directory.Exists(resolvedRepo)) {
-                    await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, $"Repo path does not exist: {repoPath}");
+                    await FailLaunchAsync($"Repo path does not exist: {repoPath}");
 
                     return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
                 }
@@ -3113,7 +3128,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
             if (isReview) {
                 if (cmd.Review is not { } review) {
-                    await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, "Review launch missing PR info");
+                    await FailLaunchAsync("Review launch missing PR info");
 
                     return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
                 }
@@ -3124,7 +3139,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 var actual = await GetOriginRemoteAsync(sourceRepo, _time);
 
                 if (actual is null) {
-                    await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, $"No origin remote at {repoPath}");
+                    await FailLaunchAsync($"No origin remote at {repoPath}");
 
                     return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
                 }
@@ -3132,7 +3147,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 var expected = $"github.com/{review.Owner}/{review.Repo}";
 
                 if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase)) {
-                    await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, $"Repo at {repoPath} no longer matches {review.Owner}/{review.Repo} (origin: {actual})");
+                    await FailLaunchAsync($"Repo at {repoPath} no longer matches {review.Owner}/{review.Repo} (origin: {actual})");
 
                     return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
                 }
@@ -3151,7 +3166,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
             // Validate effort level before expensive worktree setup
             if (!string.IsNullOrEmpty(effort) && !ValidEffortLevels.Contains(effort)) {
-                await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, $"Invalid effort level: {effort}");
+                await FailLaunchAsync($"Invalid effort level: {effort}");
 
                 return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
             }
@@ -3164,7 +3179,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // A failure, not a rejection: the refusal reaches the caller by name, never as a generic rejection.
             if (resolution.Refusal is { } refusal) {
                 if (resume is not null) resume.AccountRefusal = refusal;
-                await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, refusal);
+                await FailLaunchAsync(refusal);
 
                 return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
             }
@@ -3182,18 +3197,20 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // A directory under the allowed tree can be swapped for a link after the check above. Re-walked
             // with no await before worktree creation, which pins the source as it resolves on entry.
             if (resume is null && cmd is { Borrowed: false, ScratchWorkspace: false } && !StillResolvesToItself(sourceRepo)) {
-                await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, $"Repo path changed after it was allowed: {repoPath}");
+                await FailLaunchAsync($"Repo path changed after it was allowed: {repoPath}");
 
                 return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
             }
 
             if (resume is not null) {
                 worktree = resume.Worktree;
+            } else if (local is { Work: WorkLocation.BorrowedCwd }) {
+                worktree = WorktreeInfo.Borrowed(sourceRepo);
             } else if (cmd.Handoff is not null) {
                 using var handoffCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token, cancel);
                 var handoff = await PrepareHandoffAsync(cmd, sourceRepo, handoffCts.Token);
                 if (handoff.Refusal is { } handoffRefused) {
-                    await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, handoffRefused);
+                    await FailLaunchAsync(handoffRefused);
 
                     return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
                 }
@@ -3347,8 +3364,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 if (codexReviewer &&
                     !KcapMcpRegistry.TryResolveReviewFlowAllowlist(
                         cmd.McpAllowlist, out reviewerServers, out var rejected)) {
-                    await LaunchFailedUnlessPrivateAsync(isPrivate, agentId,
-                        $"Review-flow reviewer MCP allowlist contains a server that is not auto-approvable: '{rejected}'.");
+                    await FailLaunchAsync($"Review-flow reviewer MCP allowlist contains a server that is not auto-approvable: '{rejected}'.");
 
                     if (work == WorkLocation.OwnedWorktree) {
                         try { await RemoveOwnedWorktreeAsync(worktree, agentId); } catch { /* best-effort */ }
@@ -3459,7 +3475,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // written by THIS agent's process, not the user's earlier sessions.
             var spawnedAtUtc = _time.GetUtcNow().UtcDateTime;
 
-            if (resume is null) WritePreStartLedger(cmd, prompt, effectiveModel, effort, worktree, work, consent, pinnedSessionId, kcapSessionId, account);
+            if (resume is null) WritePreStartLedger(cmd, prompt, effectiveModel, effort, worktree, work, origin, consent, pinnedSessionId, kcapSessionId, account);
 
             // The process's first hook can run before anything after the start has, so the claim comes first.
             var knownSession = pinnedSessionId ?? cmd.ResumeSessionId ?? resume?.Entry.VendorSession;
@@ -3492,7 +3508,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 // DescribeLaunchFailure covers a null/whitespace ex.Message with the typed
                 // fallback; these three exception types always carry a real message, but every
                 // LaunchFailed send site routes through the same fallback rather than assuming so.
-                await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex));
+                await FailLaunchAsync(AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex));
 
                 // No AgentInstance was created, so CleanupAgentAsync won't run — revoke the reviewer
                 // token here (if we minted one) so it doesn't leak into the live-token set.
@@ -3634,7 +3650,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             onPublished?.Invoke(agent);
             _ = WatchLaunchPromptAsync(agent);
             storeLease?.Keep();
-            if (resume is null) WriteLedger(agent, cmd, "server", consent);
+            if (resume is null) WriteLedger(agent, cmd, origin, consent);
             hold.Dispose();
 
             // Capture the start-identity + write the durable PID record
@@ -3822,7 +3838,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             if (published) {
                 await CleanupAgentAsync(agentId);
                 // Never forward a null/whitespace ex.Message raw.
-                await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex));
+                await FailLaunchAsync(AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex));
                 return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
             }
 
@@ -3877,8 +3893,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // the only cover a blank message gets. A resume whose attempt was cancelled ended by a stop or
             // a shutdown, not by failing.
             if (resume is null || ex is not OperationCanceledException)
-                await LaunchFailedUnlessPrivateAsync(isPrivate, agentId,
-                    cancel.IsCancellationRequested ? LaunchCancelledReason : AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex),
+                await FailLaunchAsync(cancel.IsCancellationRequested ? LaunchCancelledReason : AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex),
                     LaunchFailureDetails.From(ex));
 
             // A pre-insert failure: the worktree, if any, was torn down and no agent was registered;

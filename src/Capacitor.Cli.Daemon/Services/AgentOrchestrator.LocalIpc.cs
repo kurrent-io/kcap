@@ -686,7 +686,7 @@ internal partial class AgentOrchestrator {
         var (vendor, work, isPrivate, cwd, args, cols, rows, startTitle, accountId) = FrameCodec.Spawn(spawn);
 
         if (!_launchers.TryGetValue(vendor, out var launcher)) {
-            await FrameCodec.WriteAsync(stream, LocalFrame.Error($"Unknown vendor: {vendor}"), ct);
+            await StartHostedLocallyAsync(spawn, stream, ct);
             return;
         }
 

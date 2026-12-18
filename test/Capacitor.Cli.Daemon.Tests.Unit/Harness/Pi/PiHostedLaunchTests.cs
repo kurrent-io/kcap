@@ -259,6 +259,7 @@ public class PiHostedLaunchTests {
             () => factory.StartAsync(Ctx(work: WorkLocation.BorrowedCwd), CancellationToken.None));
 
         await Assert.That(ex!.Message).Contains("pi_requires_owned_worktree");
+        await Assert.That(factory.RequiresOwnedWorktree).IsTrue();
     }
 
     // ── StartAsync: the happy path against a fake process ──

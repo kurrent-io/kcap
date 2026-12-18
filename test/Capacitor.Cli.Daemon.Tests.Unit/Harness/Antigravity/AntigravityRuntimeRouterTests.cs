@@ -80,6 +80,7 @@ public class AntigravityRuntimeRouterTests {
         await Launch(router, Ctx());
 
         await Assert.That(rig.Launched).IsEqualTo("agy");
+        await Assert.That(router.RequiresOwnedWorktree).IsTrue();
         await Assert.That(router.CliPath).IsEqualTo(config.AntigravityPath);
         await Assert.That(((IHostedAgentRuntimeFactory)router).SupportsRestartResume(null)).IsTrue();
     }
@@ -93,6 +94,7 @@ public class AntigravityRuntimeRouterTests {
 
         await Assert.That(router.IsAvailable()).IsTrue();
         await Assert.That(rig.Launched).IsEqualTo("engine");
+        await Assert.That(router.RequiresOwnedWorktree).IsTrue();
         await Assert.That(router.CliPath).IsEqualTo(Installed.BinaryPath);
     }
 

@@ -144,6 +144,8 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
         }
     }
 
+    public bool RequiresOwnedWorktree => true;
+
     public async Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
         if (ctx.IsReviewFlow && DescribeUnattendedSupport().WithheldReason is { } withheld)
             throw new InvalidOperationException(withheld);
