@@ -1336,9 +1336,10 @@ public class WizardStartupTests {
         return (graph, graph.Steps.OfType<SignInStepViewModel>().Single());
     }
 
-    /// A committed sign-in stays put. The forward button is what leaves the page.
+    /// A committed sign-in advances straight to Harnesses without stranding the user on a
+    /// confirmation screen; pressing Back from Harnesses still lets them revisit the connected page.
     [Test]
-    public async Task A_committed_sign_in_stays_until_the_user_continues() {
+    public async Task A_committed_sign_in_advances_to_harnesses() {
         await AvaloniaSession.DispatchAsync(async () => {
             var time = new FakeTimeProvider();
             using var harness = new WizardFixtures.GraphHarness(Config.Root) { Time = time };
@@ -1346,14 +1347,15 @@ public class WizardStartupTests {
 
             var (graph, signIn) = await OnTheSignInStepAsync(harness);
             await signIn.SignInAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            await graph.ViewModel.PendingAdvanceForTesting.WaitAsync(TimeSpan.FromSeconds(5));
 
-            time.Advance(TimeSpan.FromSeconds(5));
-            Dispatcher.UIThread.RunJobs();
+            await Assert.That(graph.ViewModel.Current.Id).IsEqualTo(WizardStepId.Harnesses);
 
+            await graph.ViewModel.BackCommand.Execute().ToTask();
             await Assert.That(graph.ViewModel.Current.Id).IsEqualTo(WizardStepId.SignIn);
+            await Assert.That(signIn.Satisfied).IsTrue();
 
             await graph.ViewModel.NextCommand.Execute().ToTask();
-
             await Assert.That(graph.ViewModel.Current.Id).IsEqualTo(WizardStepId.Harnesses);
 
             return true;
