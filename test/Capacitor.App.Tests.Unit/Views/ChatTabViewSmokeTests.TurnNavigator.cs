@@ -594,6 +594,9 @@ public partial class ChatTabViewSmokeTests {
             host.Window.KeyTextInput("Prompt 3");
             host.Settle();
             await Assert.That(filter.IsFocused).IsTrue();
+            var clearFilter = navigator.FindControl<Button>("ClearFilterButton")!;
+            await Assert.That(clearFilter.IsEffectivelyVisible).IsTrue();
+            await Assert.That(navigator.FindControl<TextBlock>("HistoryStatus")!.Text).IsEqualTo("11 of 40");
             var shown = list.Items.OfType<ChatTurnOutlineEntry>().Select(entry => entry.Summary).ToArray();
             await Assert.That(shown).IsEquivalentTo(["Prompt 3", "Prompt 30", "Prompt 31", "Prompt 32", "Prompt 33",
                 "Prompt 34", "Prompt 35", "Prompt 36", "Prompt 37", "Prompt 38", "Prompt 39"], CollectionOrdering.Matching);
@@ -611,7 +614,19 @@ public partial class ChatTabViewSmokeTests {
 
             host.Press(PhysicalKey.Escape);
             await Assert.That(filter.Text).IsEqualTo("");
+            await Assert.That(clearFilter.IsEffectivelyVisible).IsFalse();
             await Assert.That(list.IsEffectivelyVisible).IsTrue();
+            await Assert.That(list.ItemCount).IsEqualTo(41);
+
+            host.Window.KeyTextInput("no-such-turn");
+            host.Settle();
+            var emptyText = navigator.FindControl<TextBlock>("EmptyOutlineText")!;
+            await Assert.That(emptyText.IsEffectivelyVisible).IsTrue();
+            await Assert.That(emptyText.Text).IsEqualTo("No matching turns");
+            await Assert.That(navigator.FindControl<TextBlock>("HistoryStatus")!.Text).IsEqualTo("0 matches");
+            Click(host, clearFilter);
+            await Assert.That(filter.Text).IsEqualTo("");
+            await Assert.That(emptyText.IsEffectivelyVisible).IsFalse();
             await Assert.That(list.ItemCount).IsEqualTo(41);
 
             host.Window.KeyTextInput("Prompt 12");
@@ -761,15 +776,24 @@ public partial class ChatTabViewSmokeTests {
             Dispatcher.UIThread.RunJobs();
             var list = TurnOutline(navigator);
             await Assert.That(server.RequestCount).IsEqualTo(baseline);
-            await Assert.That(list.Items.OfType<ChatTurnOutlineEntry>().First(entry => entry.Destination is not null).Title).IsEqualTo("Continued turn");
-            await Assert.That(navigator.FindControl<TextBlock>("HistoryStatus")!.Text).IsEqualTo("Latest 10 turns · Earlier turns not loaded");
+            var loadEarlier = navigator.FindControl<Button>("LoadEarlierButton")!;
+            await Assert.That(list.Items.OfType<ChatTurnOutlineEntry>().First().Summary).IsEqualTo("Prompt 60");
+            await Assert.That(list.Items.OfType<ChatTurnOutlineEntry>().All(entry => !entry.Destination.Partial)).IsTrue();
+            await Assert.That(navigator.FindControl<TextBlock>("HistoryStatus")!.Text).IsEqualTo("Latest 10 turns");
+            await Assert.That(loadEarlier.IsEffectivelyVisible).IsTrue();
             window.KeyPressQwerty(PhysicalKey.Home, RawInputModifiers.None);
             window.KeyPressQwerty(PhysicalKey.ArrowUp, RawInputModifiers.None);
-            await Assert.That(((ChatTurnOutlineEntry)list.SelectedItem!).LoadsEarlier).IsTrue();
+            await Assert.That(loadEarlier.IsFocused).IsTrue();
+            window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
+            await Assert.That(list.IsKeyboardFocusWithin).IsTrue();
+            await Assert.That(list.SelectedIndex).IsEqualTo(0);
+            window.KeyPressQwerty(PhysicalKey.ArrowUp, RawInputModifiers.None);
+            await Assert.That(loadEarlier.IsFocused).IsTrue();
             window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
-            await WaitUntilAsync(() => chat.Items.Count == 350 && list.Items.OfType<ChatTurnOutlineEntry>().All(
-                entry => !entry.LoadsEarlier), what: "the manually requested page and the outline update");
+            await WaitUntilAsync(() => chat.Items.Count == 350 && !loadEarlier.IsEffectivelyVisible,
+                what: "the manually requested page and the outline update");
             await Assert.That(server.RequestCount).IsEqualTo(baseline + 1);
+            await Assert.That(list.IsEffectivelyVisible).IsTrue();
 
             access.OnNext(SessionAccessState.Denied);
             await WaitUntilAsync(() => !navigator.IsVisible, what: "the inaccessible outline to disappear");
