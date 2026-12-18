@@ -3,19 +3,19 @@ using Capacitor.Cli.Core.Accounts;
 
 namespace Capacitor.Cli.Core.Harness.Pi;
 
-/// <summary>Never sends a prompt, so no model call is made.</summary>
+/// <summary>Never sends a prompt, so no model call is made. Null when Pi could not be asked.</summary>
 public static class PiCommandProbe {
-    public static async Task<IReadOnlyList<HostedAgentCommand>> ProbeAsync(
+    public static async Task<IReadOnlyList<HostedAgentCommand>?> ProbeAsync(
             HarnessRegistry   harnesses,
             string            workingDir,
             TimeProvider      time,
             TimeSpan          timeout,
             Action<string>    log,
             CancellationToken ct) {
-        if (harnesses.ResolveLaunchable(HarnessId.Pi) is not { } exe) return [];
+        if (harnesses.ResolveLaunchable(HarnessId.Pi) is not { } exe) return null;
 
         using var process = CliProcess.TryStart(PiRpcProbe.StartInfo(exe, workingDir), log);
-        if (process is null) return [];
+        if (process is null) return null;
         process.BeginErrorReadLine();
 
         using var deadline = new CancellationTokenSource(timeout, time);
@@ -30,10 +30,10 @@ public static class PiCommandProbe {
                 if (Answer(line) is { } commands) return commands;
             }
 
-            return [];
+            return null;
         } catch (Exception ex) {
             log($"pi command probe failed: {ex.Message}");
-            return [];
+            return null;
         } finally {
             await VendorProcess.ShutDownAsync(process, time).ConfigureAwait(false);
         }

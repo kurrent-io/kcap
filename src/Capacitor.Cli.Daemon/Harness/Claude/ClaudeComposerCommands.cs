@@ -9,10 +9,12 @@ namespace Capacitor.Cli.Daemon.Harness.Claude;
 /// transcript row that answers it, so a command that writes no row, or opens a panel that swallows the next message,
 /// leaves an entry the person's next message can answer, and that message takes a stamp that is not its own. A
 /// built-in is pasted only once it is seen to write its row and open nothing; a skill, plugin or custom command is
-/// pasted; a name Claude does not list, which covers the built-ins a headless Claude leaves out, is refused.
+/// pasted; a name Claude does not list, which covers the built-ins a headless Claude leaves out, is refused, and so is
+/// every command while Claude has not answered a listing.
 /// </summary>
 internal sealed partial class ClaudeComposerCommands(ClaudeComposerCommands.Lister list, TimeProvider time) : ITerminalOnlyCommands {
-    internal delegate Task<IReadOnlyList<ClaudeCommand>> Lister(CancellationToken ct);
+    /// <summary>Null when Claude could not be asked.</summary>
+    internal delegate Task<IReadOnlyList<ClaudeCommand>?> Lister(CancellationToken ct);
 
     /// <summary>Server input runs on the daemon's one sequential dispatch, so one judgement, listing again included, must
     /// not hold it longer.</summary>
@@ -20,43 +22,52 @@ internal sealed partial class ClaudeComposerCommands(ClaudeComposerCommands.List
 
     readonly Lock                               _lock     = new();
     readonly HashSet<string>                    _relisted = new(StringComparer.Ordinal);
-    Task<IReadOnlyList<ClaudeCommand>>          _listing  = Task.FromResult<IReadOnlyList<ClaudeCommand>>([]);
+    Task<IReadOnlyList<ClaudeCommand>?>         _listing  = Task.FromResult<IReadOnlyList<ClaudeCommand>?>(null);
 
-    /// <summary>Lists the commands again. A listing that comes back empty keeps the one before it.</summary>
-    public Task<IReadOnlyList<ClaudeCommand>> Refresh(CancellationToken ct) {
+    /// <summary>Lists the commands again. A listing that fails or comes back empty keeps the one before it.</summary>
+    public Task<IReadOnlyList<ClaudeCommand>?> Refresh(CancellationToken ct) {
         var later = ListAsync(ct);
         lock (_lock) return _listing = KeepAsync(_listing, later);
     }
 
-    public async Task<bool> IsTerminalOnlyAsync(string text, CancellationToken ct) {
-        if (CommandName(text) is not { } name || AgentOrchestrator.IsQuitCommand(text)) return false;
+    public async Task<string?> RefusalAsync(string text, CancellationToken ct) {
+        if (CommandName(text) is not { } name || AgentOrchestrator.IsQuitCommand(text)) return null;
 
-        var                                started = time.GetTimestamp();
-        Task<IReadOnlyList<ClaudeCommand>> listing;
+        var                                 started = time.GetTimestamp();
+        Task<IReadOnlyList<ClaudeCommand>?> listing;
         lock (_lock) listing = _listing;
 
         var verdict = await JudgeAsync(listing, name, ListWait, ct).ConfigureAwait(false);
-        if (verdict != Verdict.Unlisted) return verdict == Verdict.TerminalOnly;
+        if (verdict is Verdict.Pasted or Verdict.TerminalOnly) return Refused(verdict);
 
-        // One more listing per name, for a skill added since the last; a name that is still unlisted is refused at once.
+        // One more listing per name, for a skill added since the last or a listing that failed; a name still unlisted
+        // is refused at once.
         lock (_lock) {
-            if (!_relisted.Add(name)) return true;
+            if (!_relisted.Add(name)) return Refused(verdict);
         }
 
         var left = ListWait - time.GetElapsedTime(started);
 
-        return await JudgeAsync(Refresh(ct), name, left > TimeSpan.Zero ? left : TimeSpan.Zero, ct).ConfigureAwait(false) != Verdict.Pasted;
+        return Refused(await JudgeAsync(Refresh(ct), name, left > TimeSpan.Zero ? left : TimeSpan.Zero, ct).ConfigureAwait(false));
     }
+
+    static string? Refused(Verdict verdict) => verdict switch {
+        Verdict.Pasted => null,
+        Verdict.Failed => ITerminalOnlyCommands.Unlisted,
+        _              => ITerminalOnlyCommands.Refusal,
+    };
 
     internal static string? CommandName(string text) => Command().Match(text) is { Success: true } match ? match.Groups[1].Value : null;
 
-    async Task<Verdict> JudgeAsync(Task<IReadOnlyList<ClaudeCommand>> listing, string name, TimeSpan wait, CancellationToken ct) {
-        IReadOnlyList<ClaudeCommand> listed;
+    async Task<Verdict> JudgeAsync(Task<IReadOnlyList<ClaudeCommand>?> listing, string name, TimeSpan wait, CancellationToken ct) {
+        IReadOnlyList<ClaudeCommand>? listed;
         try {
             listed = await listing.WaitAsync(wait, time, ct).ConfigureAwait(false);
         } catch (TimeoutException) {
             return Verdict.TerminalOnly;
         }
+
+        if (listed is null) return Verdict.Failed;
 
         // Nothing listed, or a Claude that marks nothing as built in: there is no list to tell the commands apart by.
         if (!listed.Any(c => c.BuiltIn)) return Verdict.Pasted;
@@ -67,21 +78,23 @@ internal sealed partial class ClaudeComposerCommands(ClaudeComposerCommands.List
         return matches.Any(c => c.TerminalOnly) ? Verdict.TerminalOnly : Verdict.Pasted;
     }
 
-    async Task<IReadOnlyList<ClaudeCommand>> ListAsync(CancellationToken ct) {
+    async Task<IReadOnlyList<ClaudeCommand>?> ListAsync(CancellationToken ct) {
         try {
             return await list(ct).ConfigureAwait(false);
         } catch (Exception) {
-            return [];
+            return null;
         }
     }
 
-    static async Task<IReadOnlyList<ClaudeCommand>> KeepAsync(Task<IReadOnlyList<ClaudeCommand>> earlier, Task<IReadOnlyList<ClaudeCommand>> later) {
+    static async Task<IReadOnlyList<ClaudeCommand>?> KeepAsync(Task<IReadOnlyList<ClaudeCommand>?> earlier, Task<IReadOnlyList<ClaudeCommand>?> later) {
         var listed = await later.ConfigureAwait(false);
+        if (listed is { Count: > 0 }) return listed;
 
-        return listed.Count > 0 ? listed : await earlier.ConfigureAwait(false);
+        var before = await earlier.ConfigureAwait(false);
+        return before is { Count: > 0 } ? before : listed ?? before;
     }
 
-    enum Verdict { Pasted, TerminalOnly, Unlisted }
+    enum Verdict { Pasted, TerminalOnly, Unlisted, Failed }
 
     // The first word decides whatever follows it: refusing what Claude would read as prose costs a resend, pasting a
     // command it runs can cost a stamp. A leading absolute path is not a command.

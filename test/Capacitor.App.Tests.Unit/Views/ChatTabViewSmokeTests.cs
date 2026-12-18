@@ -2148,7 +2148,7 @@ public partial class ChatTabViewSmokeTests {
         await RunOnUiAsync(async () => {
             var picker = new ComposerPicker(
                 Observable.Return<ComposerContext?>(new("/repo", HarnessId.Claude)),
-                new CommandCompletion(_ => Task.FromResult<IReadOnlyList<HostedAgentCommand>>([new("simplify", null, null), new("insights", null, null)]), _ => '/'),
+                new CommandCompletion(_ => Task.FromResult<IReadOnlyList<HostedAgentCommand>?>([new("simplify", null, null), new("insights", null, null)]), _ => '/'),
                 new MentionCompletion(_ => Task.FromResult<IReadOnlyList<string>>([]), (_, _) => Task.FromResult<IReadOnlyList<string>>([])));
             var host = new Host(picker: picker);
             var client = await host.AttachAsync(Tmp.CreateFile("pick.jsonl", UserLine));

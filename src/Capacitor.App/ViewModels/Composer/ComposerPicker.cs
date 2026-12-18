@@ -3,7 +3,7 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels.Composer;
 
-/// Rows are <see cref="CommandRow"/>s or <see cref="FileMention"/>s. Contexts must arrive on the UI thread.
+/// Rows are <see cref="CommandRow"/>s, <see cref="FileMention"/>s or a lone <see cref="CommandsUnlisted"/>. Contexts must arrive on the UI thread.
 public sealed class ComposerPicker : ReactiveObject, IDisposable {
     readonly CommandCompletion _commands;
     readonly MentionCompletion _mention;
@@ -50,6 +50,7 @@ public sealed class ComposerPicker : ReactiveObject, IDisposable {
 
     public static (string Text, int Caret) Insert(object row, string text, int caret) => row switch {
         CommandRow command => CommandCompletion.Insert(command),
+        CommandsUnlisted => (text, caret),
         FileMention file => MentionCompletion.Insert(file, text, Math.Clamp(caret, 0, text.Length)),
         _ => throw new ArgumentException($"not a picker row: {row.GetType().Name}", nameof(row)),
     };

@@ -31,6 +31,10 @@
                         </Grid>
                     </Button>
                 </DataTemplate>
+                <DataTemplate DataType="vm:CommandsUnlisted">
+                    <TextBlock Text="Couldn't list commands" Margin="8,5" FontSize="{StaticResource KcapFontSizeBody}"
+                               Foreground="{StaticResource KcapMutedBrush}" />
+                </DataTemplate>
                 <DataTemplate DataType="vm:FileMention">
                     <Button Classes="kcapGhost pickerRow" Focusable="False" Click="OnRowClick">
                         <Grid ColumnDefinitions="220,*">

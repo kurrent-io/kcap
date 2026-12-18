@@ -27,6 +27,8 @@ internal partial class AgentOrchestrator {
                 return new([.. listed]);
 
             var probed = await CommandProbes.ListAsync(agent.Checkout.Worktree, HarnessId.From(agent.Vendor), agent.Account, query.Expected).WaitAsync(ct);
+            if (probed is null) return new([.. listed], AgentLookupIpc.ProbeFailed);
+
             HostedAgentCommand[] all = [.. listed, .. probed.Where(p => listed.All(c => c.Name != p.Name))];
             return all.Length > 0 ? new(all) : new([], AgentLookupIpc.NotReported);
         }
@@ -39,7 +41,11 @@ internal partial class AgentOrchestrator {
         if (account.Refusal is not null) return new([], AccountResolution.Unavailable);
 
         var commands = await CommandProbes.ListAsync(directory, HarnessId.From(vendor), account.Account, query.Expected).WaitAsync(ct);
-        return commands.Count > 0 ? new([.. commands]) : new([], AgentLookupIpc.NotReported);
+        return commands switch {
+            null           => new([], AgentLookupIpc.ProbeFailed),
+            { Count: > 0 } => new([.. commands]),
+            _              => new([], AgentLookupIpc.NotReported),
+        };
     }
 
     /// <param name="local">Asked on this computer, by its owner, who can search any folder.</param>

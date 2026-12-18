@@ -83,6 +83,9 @@ public partial class ComposerPickerPopup : UserControl {
                 Rows.ScrollIntoView(_active);
                 Rows.ContainerFromIndex(_active)?.Classes.Set("active", true);
                 return true;
+            // A notice is not a pick: Enter sends the message as typed, and Tab does nothing.
+            case Key.Enter or Key.Tab when _rows[_active] is CommandsUnlisted:
+                return e.Key == Key.Tab;
             case Key.Enter or Key.Tab:
                 Pick(_rows[_active]);
                 return true;
