@@ -80,6 +80,17 @@ public class AgentOrchestratorLocalHostedStartTests : IAsyncDisposable {
 
         await Assert.That(frames[0].Type).IsEqualTo(FrameType.Attached);
         await Assert.That(factory.LastContext!.Prompt).IsNull();
+        await Assert.That(orch.GetAgentForTest(FrameCodec.Attached(frames[0]).agentId)!.ActivityClock.NothingInFlight).IsTrue();
+    }
+
+    /// <summary>A prompt is on its way to the agent, so it is not waiting for one.</summary>
+    [Test]
+    public async Task A_start_with_a_prompt_is_not_waiting() {
+        await using var orch = Daemon(new SpyHostedAgentRuntimeFactory("kiro"));
+
+        var frames = await StartAsync(orch, Tmp.CreateDir("project"), ["go"]);
+
+        await Assert.That(orch.GetAgentForTest(FrameCodec.Attached(frames[0]).agentId)!.ActivityClock.AwaitingInput).IsFalse();
     }
 
     [Test]

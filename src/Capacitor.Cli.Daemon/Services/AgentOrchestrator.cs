@@ -3635,6 +3635,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 // Keeps the worktree and the entry through any failure until the resume is judged.
                 ResumePending       = resume is { KeepsNothing: false }
             };
+            // Its first turn would be what ends in a wait, and it has none until somebody writes. A terminal shows its own state.
+            if (resume is null && !runtime.EmitsTerminalOutput && IsInteractive(agent) && string.IsNullOrWhiteSpace(prompt))
+                agent.ActivityClock.SetAwaitingInput(true);
+
             // Before the agent can be reached, so no composer command passes ungated.
             if (!agent.IsPrivate && IsClaude(cmd.Vendor) && AcceptsTypedInput(cmd.Kind)) ListClaudeCommands(agent, worktree.Path);
 

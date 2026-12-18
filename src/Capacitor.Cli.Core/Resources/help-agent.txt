@@ -111,4 +111,4 @@ Notes:
   UI immediately (owner-only until you share it) and you can drive it from the
   browser. `--private` opts out entirely.
 
-  `start` auto-starts a daemon if none is running. Unix only for now.
+  `start` auto-starts a daemon if none is running
