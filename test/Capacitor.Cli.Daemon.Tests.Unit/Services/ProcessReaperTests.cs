@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -18,19 +19,27 @@ public class ProcessReaperTests {
         };
         using var agent = Process.Start(psi)!;
 
+        var childPid      = int.Parse((await agent.StandardOutput.ReadLineAsync())!, CultureInfo.InvariantCulture);
+        var childIdentity = ProcessIdentity.Capture(childPid)!;
+
         try {
-            var childPid      = int.Parse((await agent.StandardOutput.ReadLineAsync())!, CultureInfo.InvariantCulture);
             var agentIdentity = ProcessIdentity.Capture(agent.Id)!;
-            var childIdentity = ProcessIdentity.Capture(childPid)!;
-            await Assert.That(ProcessIdentity.Matches(childPid, childIdentity)).IsTrue();
+            await Assert.That(Runs(childPid, childIdentity)).IsTrue();
 
             var gone = await ProcessReaper.ReapByIdentityAsync(
                 agent.Id, agentIdentity, "agent", NullLogger.Instance, TimeProvider.System, CancellationToken.None);
 
             await Assert.That(gone).IsTrue();
-            await Assert.That(ProcessIdentity.Matches(childPid, childIdentity)).IsFalse();
+
+            // A killed child stays listed as a zombie until its new parent collects it.
+            for (var waited = 0; waited < 5000 && Runs(childPid, childIdentity); waited += 50) await Task.Delay(50);
+            await Assert.That(Runs(childPid, childIdentity)).IsFalse();
         } finally {
-            try { agent.Kill(entireProcessTree: true); } catch { /* already gone */ }
+            // A reap that missed the child has already orphaned it, out of reach of a tree kill of the shell.
+            ProcessTree.Kill(childPid, childIdentity);
+            ProcessTree.Kill(agent);
         }
     }
+
+    static bool Runs(int pid, string identity) => ProcessIdentity.IsAlive(pid) && ProcessIdentity.Matches(pid, identity);
 }
