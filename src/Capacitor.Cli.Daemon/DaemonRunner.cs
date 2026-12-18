@@ -11,6 +11,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.Harness.Headless;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalEdition;
@@ -83,6 +84,9 @@ public static partial class DaemonRunner {
          && Path.GetDirectoryName(Core.Mcp.KcapBinaryCommand.ResolveCliSibling()) is { } cliDirectory
          && CliDirectoryOnPath.Appended(Environment.GetEnvironmentVariable("PATH"), cliDirectory) is { } withCli)
             Environment.SetEnvironmentVariable("PATH", withCli);
+        if (OperatingSystem.IsLinux()
+         && CliDirectoryOnPath.Appended(Environment.GetEnvironmentVariable("PATH"), Path.Combine(userHome.Path, ".local", "bin"), ':') is { } withVendors)
+            Environment.SetEnvironmentVariable("PATH", withVendors);
 
         // launchd may carry a restricted PATH captured during setup. A live probe shares the
         // refreshed environment with child processes; other platforms keep their startup snapshot.
@@ -556,7 +560,10 @@ public static partial class DaemonRunner {
                         () => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(descriptor.Vendor, "a Mistral Vibe model probe")),
                     // Resolved per call: the orchestrator is built from the runtime factories.
                     requestCatalogRefresh: vendor => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(vendor, $"a skipped {vendor} model list probe"),
-                    policyJudge: sp.GetRequiredService<PolicyJudgeGateway>()
+                    policyJudge: sp.GetRequiredService<PolicyJudgeGateway>(),
+                    findCrewEngine: descriptor.Harness is HarnessId.Kiro
+                        ? () => KiroCrewEngine.Find(harnesses.Of<KiroHarness>().Crew, DesktopAppProbe.FromEnvironment(daemonConfig.Home))
+                        : null
                 );
             });
         }
