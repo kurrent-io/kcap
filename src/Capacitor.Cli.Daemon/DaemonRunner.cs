@@ -563,6 +563,9 @@ public static partial class DaemonRunner {
                     policyJudge: sp.GetRequiredService<PolicyJudgeGateway>(),
                     findCrewEngine: descriptor.Harness is HarnessId.Kiro
                         ? () => KiroCrewEngine.Find(harnesses.Of<KiroHarness>().Crew, DesktopAppProbe.FromEnvironment(daemonConfig.Home))
+                        : null,
+                    crewEngineCopies: descriptor.Harness is HarnessId.Kiro && OperatingSystem.IsWindows()
+                        ? new KiroCrewEngineCopies(daemonConfig.ConfigRoot.Path("cache", "kiro-crew-engine"))
                         : null
                 );
             });

@@ -68,7 +68,9 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         // The server's policy judge for a call the launch's policy leaves undecided; null never consults.
         PolicyJudgeGateway? policyJudge = null,
         // Kiro only: the engine Kiro Crew bundles, asked per launch because Crew's updates move it.
-        Func<KiroCrewEngine?>? findCrewEngine = null
+        Func<KiroCrewEngine?>? findCrewEngine = null,
+        // Kiro only: where the engine runs from in place of Crew's own folder; null runs it there.
+        KiroCrewEngineCopies? crewEngineCopies = null
     ) : IHostedAgentRuntimeFactory {
     readonly Func<string, string?>? _resolveVendorVersion = resolveVendorVersion;
     readonly TimeProvider _timeProvider = timeProvider;
@@ -86,7 +88,8 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
             : connection.RequestAcpInteractionAsync;
 
     readonly Func<RuntimeStartContext, (Stream Input, Stream Output, IAcpProcess Process)> _connectionSource =
-        connectionSource ?? (ctx => StartRealProcess(descriptor, config, ctx, loggerFactory, timeProvider, CrewEngine(config, findCrewEngine)));
+        connectionSource ?? (ctx => StartRealProcess(descriptor, config, ctx, loggerFactory, timeProvider,
+            OwnCopy(CrewEngine(config, findCrewEngine), crewEngineCopies, loggerFactory)));
 
     readonly ILogger _logger = loggerFactory.CreateLogger<AcpHostedAgentRuntimeFactory>();
 
@@ -204,6 +207,18 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
     /// no other path is configured.</summary>
     static KiroCrewEngine? CrewEngine(DaemonConfig config, Func<KiroCrewEngine?>? find) =>
         find is not null && config.KiroPath == KiroHarness.CliBinary && !config.Binaries.Finds(KiroHarness.CliBinary) ? find() : null;
+
+    /// <summary>The engine as a launch runs it: kcap's copy, or Crew's own when no copy can be made.</summary>
+    static KiroCrewEngine? OwnCopy(KiroCrewEngine? engine, KiroCrewEngineCopies? copies, ILoggerFactory loggerFactory) {
+        if (engine is null || copies is null) return engine;
+
+        try {
+            return copies.GetOrCreate(engine);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            LogCrewEngineNotCopied(loggerFactory.CreateLogger<AcpHostedAgentRuntimeFactory>(), ex, engine.Folder);
+            return engine;
+        }
+    }
 
     static string? ResolveCli(AcpVendorDescriptor descriptor, DaemonConfig config) {
         var command = config.PathSlot(descriptor.Harness).Read();
@@ -1436,6 +1451,9 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "ACP {Vendor} reported models could not be kept for the model catalog")]
     partial void LogReportedModelsNotKept(Exception ex, string vendor);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Kiro Crew's engine could not be copied, so the agent runs from {Folder} and Crew cannot update while it does")]
+    static partial void LogCrewEngineNotCopied(ILogger logger, Exception ex, string folder);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "ACP reviewer MCP surface: agentId={AgentId} vendor={Vendor} transport={Transport} servers=[{ServerNames}]")]
     partial void LogReviewerMcpSurface(string agentId, string vendor, string transport, string serverNames);

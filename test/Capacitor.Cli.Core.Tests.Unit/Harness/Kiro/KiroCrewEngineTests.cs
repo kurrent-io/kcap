@@ -22,7 +22,7 @@ public class KiroCrewEngineTests {
         var folder = KiroCrewEngineTree.Create(Tmp, root, "0.66.127-node22.23.4");
 
         await Assert.That(Find()).IsEqualTo(
-            new KiroCrewEngine("0.66.127-node22.23.4", KiroCrewEngineTree.NodePath(folder), KiroCrewEngineTree.ServerPath(folder)));
+            new KiroCrewEngine("0.66.127-node22.23.4", folder, KiroCrewEngineTree.NodePath(folder), KiroCrewEngineTree.ServerPath(folder)));
     }
 
     /// <summary>Crew leaves older engines behind when it updates, and orders versions by number, not by text.</summary>

@@ -14,7 +14,7 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Kiro;
 public class KiroCrewEngineLaunchTests {
     static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(30);
 
-    static readonly KiroCrewEngine Engine = new("0.66.127-node22.23.4", "/crew/node", "/crew/acp-server.js");
+    static readonly KiroCrewEngine Engine = new("0.66.127-node22.23.4", "/crew", "/crew/node", "/crew/acp-server.js");
 
     [TempDir]         public required TempDir         Tmp     { get; init; }
     [TempDaemonPaths] public required TempDaemonStore Daemons { get; init; }
@@ -32,9 +32,9 @@ public class KiroCrewEngineLaunchTests {
     static AcpHostedAgentRuntimeFactory Factory(
             DaemonConfig config, Func<KiroCrewEngine?>? findCrewEngine,
             Func<RuntimeStartContext, (Stream, Stream, IAcpProcess)>? connectionSource = null,
-            Func<string, string?>? resolveVendorVersion = null) => new(
+            Func<string, string?>? resolveVendorVersion = null, KiroCrewEngineCopies? crewEngineCopies = null) => new(
         AcpVendorDescriptors.Kiro, config, NullLoggerFactory.Instance, new StubServerConnection(), TimeProvider.System,
-        connectionSource, resolveVendorVersion, findCrewEngine: findCrewEngine);
+        connectionSource, resolveVendorVersion, findCrewEngine: findCrewEngine, crewEngineCopies: crewEngineCopies);
 
     RuntimeStartContext Ctx(string prompt = "", string? model = null, bool isReviewFlow = false) =>
         new(AgentId: "agent-1", Vendor: "kiro", SourceRepoPath: "/repo",
@@ -55,7 +55,7 @@ public class KiroCrewEngineLaunchTests {
     public async Task Each_launch_runs_the_engine_crew_has_at_that_moment() {
         Skip.Unless(!OperatingSystem.IsWindows(), "The stand-in for Node is a shell script.");
 
-        KiroCrewEngine EngineOf(string version) => new(version,
+        KiroCrewEngine EngineOf(string version) => new(version, Tmp.PathTo(version),
             Tmp.CreateExecutable(Path.Combine(version, "node"), $"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{Tmp.PathTo(version, "argv")}'\n"),
             Tmp.PathTo(version, "acp-server.js"));
 
@@ -69,6 +69,25 @@ public class KiroCrewEngineLaunchTests {
         foreach (var version in (string[])["1.0.0", "2.0.0"])
             await Assert.That(await File.ReadAllLinesAsync(Tmp.PathTo(version, "argv")))
                 .IsEquivalentTo(["--experimental-wasm-modules", Tmp.PathTo(version, "acp-server.js"), "--transport=stdio"]);
+    }
+
+    /// <summary>A full disk must not stop an agent that Crew's own folder can still run.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task An_agent_runs_from_kcaps_copy_unless_it_cannot_be_made(bool copyable) {
+        Skip.Unless(!OperatingSystem.IsWindows(), "The stand-in for Node is a shell script.");
+
+        const string version = "1.0.0";
+        var folder = KiroCrewEngineTree.Create(Tmp, "crew", version);
+        Tmp.CreateExecutable(KiroCrewEngineTree.NodePath(folder), $"#!/bin/sh\necho \"$0\" > '{Tmp.PathTo("ran")}'\n");
+        var copies = copyable ? Tmp.PathTo("copies") : Tmp.CreateFile("copies");
+
+        var factory = Factory(Config(), () => KiroCrewEngine.Read(folder), crewEngineCopies: new(copies));
+        await Assert.That(async () => await factory.StartAsync(Ctx(), CancellationToken.None).WaitAsync(HangGuard)).Throws<AcpHostedAgentRuntime.AcpHandshakeFailedException>();
+
+        await Assert.That((await File.ReadAllTextAsync(Tmp.PathTo("ran"))).Trim())
+            .IsEqualTo(KiroCrewEngineTree.NodePath(copyable ? Path.Combine(copies, version) : folder));
     }
 
     /// <summary>The engine cannot pre-trust a reviewer's tools, so an affirmed <c>kiro-cli</c> version must not
