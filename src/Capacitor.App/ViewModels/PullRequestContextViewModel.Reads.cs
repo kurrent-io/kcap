@@ -433,7 +433,7 @@ public sealed partial class PullRequestContextViewModel {
         var utcNow = _time.GetUtcNow().UtcDateTime;
         // Only links this account's own list read admitted are probed, not ones restored or left from before a reset.
         if (_disposed || _legacy || _stopped || _probing || _session is not { } session || _listedEpoch != _lifecycleEpoch
-            || ReadRetryAt > utcNow || _probeHeldUntil > utcNow) return;
+            || ProbesHeld(utcNow)) return;
         var due = _choices
             .Where(choice => choice.IsAvailable && choice.Subject != _selected?.Subject && LifecycleOf(choice) != "merged"
                 && !(_probedAt.TryGetValue(choice.Subject, out var at) && _time.GetElapsedTime(at) < ProbeEvery)
@@ -449,7 +449,8 @@ public sealed partial class PullRequestContextViewModel {
                 // land between the check and the start.
                 Task<PullRequestRead<PullRequestOverviewDto>>? reading = null;
                 await OnUiAsync(() => {
-                    if (ct.IsCancellationRequested || _lifecycleEpoch != epoch || _pacingEpoch != pacing || HostCoolingDown(subject)) return;
+                    if (ct.IsCancellationRequested || _lifecycleEpoch != epoch || _pacingEpoch != pacing
+                        || ProbesHeld(_time.GetUtcNow().UtcDateTime) || HostCoolingDown(subject)) return;
                     _probedAt[subject] = _time.GetTimestamp();
                     reading = _source.OverviewAsync(session, subject, ct);
                 }).ConfigureAwait(false);
@@ -462,7 +463,8 @@ public sealed partial class PullRequestContextViewModel {
                         if (!(_probeHeldUntil > overview.RetryAt)) _probeHeldUntil = overview.RetryAt;
                         RememberHostRateLimit(overview);
                     }
-                    if (_lifecycleEpoch == epoch && overview.Kind is PullRequestReadKind.Ready or PullRequestReadKind.Stale
+                    // The selected PR's own reader owns its state, including a denial or restart since this read began.
+                    if (_lifecycleEpoch == epoch && subject != _selected?.Subject && overview.Kind is PullRequestReadKind.Ready or PullRequestReadKind.Stale
                         && overview.Data is { } data && Learn(subject, data.Lifecycle)) {
                         if (data.Lifecycle == "merged") RememberPick();
                         RefreshChoiceLifecycles();
@@ -474,12 +476,14 @@ public sealed partial class PullRequestContextViewModel {
         }, () => _probing = false);
 
         // Outcomes apply as they land rather than with the batch, so a selection change that cancels the rest cannot
-        // make a finished read repeat. A lifecycle reset drops what was read; only an account change drops the pacing.
+        // make a finished read repeat. A lifecycle reset drops what was read; the pacing goes only with a session or
+        // account change, and a host's rate limit outlives both.
         Task OnUiAsync(Action apply) => Dispatcher.UIThread.InvokeAsync(() => { if (!_disposed) apply(); }).GetTask();
     }
+    bool ProbesHeld(DateTime utcNow) => ReadRetryAt > utcNow || _listRetryAt > utcNow || _probeHeldUntil > utcNow;
     bool HostCoolingDown(PullRequestSubjectDto subject) =>
         _rateLimits.TryGetValue(RateLimitKey(subject), out var until) && until > _time.GetUtcNow().UtcDateTime;
-    /// keepPacing is for the same account losing its list: what it read is retired, but its read budget still binds.
+    /// keepPacing is for a session losing its list: what it read is retired, but its read budget still binds.
     void ForgetLifecycles(bool keepPacing = false) {
         _lifecycles.Clear();
         _lifecycleEpoch++;

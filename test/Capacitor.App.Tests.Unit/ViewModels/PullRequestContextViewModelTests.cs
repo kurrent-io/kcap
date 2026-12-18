@@ -2326,9 +2326,9 @@ public class PullRequestContextViewModelTests {
         await h.Dispose();
     });
 
-    /// A host rate-limited while a probe batch is running is not read by the rest of that batch.
+    /// A rate limit the selected PR's read hits while a probe batch is running holds the rest of that batch.
     [Test]
-    public Task A_host_rate_limited_mid_batch_is_skipped_by_the_rest_of_it() => RunOnUiAsync(async () => {
+    public Task A_rate_limit_hit_mid_batch_holds_the_rest_of_it() => RunOnUiAsync(async () => {
         var h = new Harness();
         h.Source.Links = [Link(1, "draft"), Link(2, "draft") with { Host = "ghe.example" }, Link(3, "draft"), Link(4, "draft") with { Host = "ghe.example" }];
         h.Source.Lifecycles[4] = "draft";
@@ -2345,9 +2345,9 @@ public class PullRequestContextViewModelTests {
         h.Time.Advance(TimeSpan.FromSeconds(30));
         await WaitUntilAsync(() => h.Source.OverviewNumbers.Skip(before).Contains(4) && h.Vm is { IsReading: false }, what: "selected poll rate-limited");
         release.SetResult();
-        await WaitUntilAsync(() => h.Source.OverviewNumbers.Skip(before).Contains(3), what: "batch reached 3");
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "batch settled");
 
-        await Assert.That(h.Source.OverviewNumbers.Skip(before)).DoesNotContain(2);
+        await Assert.That(h.Source.OverviewNumbers.Skip(before).Where(n => n is 2 or 3)).IsEmpty();
         await h.Dispose();
     });
 
@@ -2515,6 +2515,27 @@ public class PullRequestContextViewModelTests {
         h.Time.Advance(TimeSpan.FromMinutes(2));
         h.Vm.Refresh();
         await WaitUntilAsync(() => h.Vm.HasPullRequest && h.Vm is { IsReading: false }, what: "list back");
+        var before = h.Source.OverviewNumbers.Count;
+
+        h.Vm.ProbeChoices();
+        await Assert.That(h.Vm.IsProbing).IsFalse();
+        await Assert.That(h.Source.OverviewNumbers.Count).IsEqualTo(before);
+        await h.Dispose();
+    });
+
+    /// A list read the server asked to retry later holds probes until then, though the pane keeps its choices.
+    [Test]
+    public Task A_list_retry_time_holds_probes() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        h.Source.ListResponses.Enqueue(new(PullRequestReadKind.Unavailable, Reason: "server_unavailable", AccessFailure: "transient",
+            RetryAt: h.Time.GetUtcNow().UtcDateTime.AddMinutes(5)));
+        h.Time.Advance(TimeSpan.FromSeconds(4));
+        h.Vm.Refresh();
+        await WaitUntilAsync(() => h.Source.Lists >= 2 && h.Vm is { IsReading: false }, what: "list deferred");
+        await Assert.That(h.Vm.HasPullRequest).IsTrue();
         var before = h.Source.OverviewNumbers.Count;
 
         h.Vm.ProbeChoices();
