@@ -2278,7 +2278,7 @@ public class PullRequestContextViewModelTests {
     public Task A_probe_read_finished_before_a_cancel_is_kept() => RunOnUiAsync(async () => {
         var h = new Harness();
         h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft")];
-        h.Source.Lifecycles[1] = "merged";
+        h.Source.Lifecycles[1] = "open";
         h.Source.Lifecycles[3] = "draft";
         h.Push(); await h.Show();
         var before = h.Source.OverviewNumbers.Count;
@@ -2290,11 +2290,42 @@ public class PullRequestContextViewModelTests {
         h.Vm.SelectSubject(PullRequestWire.Subject(FakePullRequestSource.Link(2)));
         await WaitUntilAsync(() => !h.Vm.IsProbing && h.Vm is { IsReading: false }, what: "batch cancelled and selection read");
 
-        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text).IsEqualTo("Merged");
+        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text).IsEqualTo("Open");
         var afterCancel = h.Source.OverviewNumbers.Count;
         h.Vm.ProbeChoices();
         await WaitUntilAsync(() => !h.Vm.IsProbing, what: "reopened probe");
         await Assert.That(h.Source.OverviewNumbers.Skip(afterCancel).Contains(1)).IsFalse();
+        await h.Dispose();
+    });
+
+    /// A probe read that lands after sign-in has reset the lifecycles belongs to the previous account and is dropped.
+    [Test]
+    public Task A_probe_read_landing_after_sign_in_is_dropped() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft"), Link(4, "draft")];
+        h.Source.Lifecycles[2] = "merged";
+        h.Source.Lifecycles[4] = "draft";
+        h.Push(); await h.Show();
+        var before = h.Source.OverviewNumbers.Count;
+        var release = new TaskCompletionSource();
+        for (var i = 0; i < 3; i++)
+            h.Source.OverviewResponses.Enqueue(async (subject, _) => {
+                if (subject.Number == 2) await release.Task;
+                return h.Source.Overview(subject);
+            });
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Skip(before).Contains(2), what: "probe of 2 started");
+
+        h.SignIn.OnNext(System.Reactive.Unit.Default);
+        Dispatcher.UIThread.RunJobs();
+        await WaitUntilAsync(() => h.Vm is { IsReading: false }, what: "sign-in reread settled");
+        var released = h.Source.OverviewNumbers.Count;
+        release.SetResult();
+        // The batch reads 3 only once the outcome for 2 has been applied or dropped.
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Skip(released).Contains(3), what: "batch moved past 2");
+        Dispatcher.UIThread.RunJobs();
+
+        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 2).Status?.Text).IsEqualTo("Draft");
         await h.Dispose();
     });
 

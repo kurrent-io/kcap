@@ -10,6 +10,7 @@ public sealed partial class PullRequestContextViewModel {
     readonly Dictionary<PullRequestSubjectDto, long> _probedAt = [];
     bool _probing;
     DateTime? _probeHeldUntil;
+    long _lifecycleEpoch;
     bool _refreshDiscovery;
     bool _refreshPage;
     PullRequestSubjectDto? _restoredPick;
@@ -433,6 +434,7 @@ public sealed partial class PullRequestContextViewModel {
             .Select(choice => choice.Subject).ToList();
         if (due.Count == 0) return;
         _probing = true;
+        var epoch = _lifecycleEpoch;
         Start(async ct => {
             foreach (var subject in due) {
                 await OnSessionAsync(() => _probedAt[subject] = _time.GetTimestamp()).ConfigureAwait(false);
@@ -449,10 +451,14 @@ public sealed partial class PullRequestContextViewModel {
             return () => { };
         }, () => _probing = false);
 
-        // Each read's outcome holds for the session whatever happens to the batch, so a selection change that
-        // cancels the rest cannot make a finished read repeat.
+        // Each read's outcome holds until the lifecycles are next forgotten, whatever happens to the batch, so a
+        // selection change that cancels the rest cannot make a finished read repeat.
         Task OnSessionAsync(Action apply) =>
-            Dispatcher.UIThread.InvokeAsync(() => { if (!_disposed && _session == session) apply(); }).GetTask();
+            Dispatcher.UIThread.InvokeAsync(() => { if (!_disposed && _lifecycleEpoch == epoch) apply(); }).GetTask();
+    }
+    void ForgetLifecycles() {
+        _lifecycles.Clear(); _probedAt.Clear(); _probeHeldUntil = null;
+        _lifecycleEpoch++;
     }
     /// True when the subject's lifecycle is new or has changed.
     bool Learn(PullRequestSubjectDto subject, string? lifecycle) {
