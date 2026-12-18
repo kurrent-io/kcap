@@ -43,12 +43,23 @@ public class DesktopAppProbeTests {
 
     /// Linux Electron data shares ~/.config with CLI config kcap writes, so nothing there counts.
     [Test]
-    public async Task Linux_has_no_root() {
+    public async Task Linux_app_data_does_not_count() {
         Skip.Unless(OperatingSystem.IsLinux(), "Linux roots");
 
         Home.CreateDir(".config", "Cursor");
 
         await Assert.That(DesktopAppProbe.FromEnvironment(Home).Finds("Cursor")).IsFalse();
+    }
+
+    /// A packaged Linux app installs under /opt (Kiro Crew's deb: /opt/KiroCrew). Only root can write there,
+    /// so the entry is one the host already has.
+    [Test]
+    public async Task Finds_a_Linux_app_installed_under_opt() {
+        Skip.Unless(OperatingSystem.IsLinux(), "Linux roots");
+        var installed = Directory.Exists("/opt") ? Directory.EnumerateDirectories("/opt").FirstOrDefault() : null;
+        Skip.When(installed is null, "nothing is installed under /opt");
+
+        await Assert.That(DesktopAppProbe.FromEnvironment(Home).Finds(Path.GetFileName(installed!))).IsTrue();
     }
 
     [Test]

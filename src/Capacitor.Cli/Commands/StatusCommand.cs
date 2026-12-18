@@ -77,6 +77,11 @@ public sealed class StatusCommand(
         foreach (var h in harnesses.Where(h => HooksRun(h.Id, harnesses.IsWired(h.Id), codexRefused, codexTrust)))
             await Line($"           {RecordingLine(h.Label, activity.LastEvent(h.VendorId), time.GetUtcNow())}");
 
+        if (harnesses.FirstOrDefault(h => h.Id == HarnessId.Kiro) is { } kiro
+            && KiroPathsLine(harnesses.ResolveExecutable(HarnessId.Kiro) is not null, kiro.Signals.HasAppOfItsOwn(harnesses.Apps),
+                   kiro.Signals.IsWired, kiro.Signals.IsAppWired) is { } kiroPaths)
+            await Line($"           {StatusGlyphs.ForConsole(kiroPaths)}");
+
         if (harnesses.FirstOrDefault(h => h.Id == HarnessId.Muse) is { } muse
             && MuseHooksDetailLine(harnesses.Of<MuseHarness>().Paths.SettingsJson,
                    detected: harnesses.Detected(HarnessId.Muse), wired: muse.Signals.IsWired) is { } museGap)
@@ -640,6 +645,12 @@ public sealed class StatusCommand(
     /// claim every event is missing, and re-running the install cannot fix it. It is reported for an
     /// installed but unwired Muse too, since an unparseable file is what keeps it from reading as wired;
     /// missing hooks are reported only once wired, where the not-configured line does not already.</summary>
+    /// <summary>Each Kiro path's wiring, when both kiro-cli and Kiro Crew are here; one path alone is the hooks line.</summary>
+    internal static string? KiroPathsLine(bool cliInstalled, bool crewInstalled, bool cliWired, bool crewWired) =>
+        cliInstalled && crewInstalled
+            ? $"Kiro:    kiro-cli {(cliWired ? "✓" : "✗")} · Kiro Crew {(crewWired ? "✓" : "✗")}"
+            : null;
+
     internal static string? MuseHooksDetailLine(string settingsPath, bool detected, bool wired) {
         if (!detected && !wired) return null;
 

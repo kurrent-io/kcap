@@ -546,8 +546,6 @@ internal static class CodingAgentsStep {
                 writeLine($"  [yellow]⚠[/] {script} exists and was not written by kcap — left alone, so Kiro Crew sessions are not recorded.");
 
                 return false;
-            case KiroCrewHookInstaller.Outcome.Unsupported:
-                return false;
             default:
                 writeLine($"  [yellow]⚠[/] Could not write the Kiro Crew hook to {script}.");
 

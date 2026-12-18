@@ -367,8 +367,6 @@ public class StatusCommandHooksTests {
     /// <summary>Kiro Crew runs without kiro-cli, so with Crew here the install command is the whole answer.</summary>
     [Test]
     public async Task A_kiro_with_crew_needs_no_cli_to_wire() {
-        if (OperatingSystem.IsWindows()) return;
-
         using var home = new TempHome();
         var       kiro = TestHarnesses.Under(home).Of<KiroHarness>();
         home.CreateDir("Applications", "KiroCrew.app");
@@ -376,4 +374,19 @@ public class StatusCommandHooksTests {
         await Assert.That(StatusCommand.UnconfiguredLine(kiro, "kcap plugin install --kiro", cliOnPath: false, DesktopAppProbe.Searching(home.PathTo("Applications"))))
             .IsEqualTo("Kiro installed but kcap not configured — run `kcap plugin install --kiro`");
     }
+
+    /// <summary>With both kiro-cli and Kiro Crew here, each is wired on its own, so status names which one is not.</summary>
+    [Test]
+    [Arguments(true, false, "Kiro:    kiro-cli ✓ · Kiro Crew ✗")]
+    [Arguments(false, true, "Kiro:    kiro-cli ✗ · Kiro Crew ✓")]
+    [Arguments(true, true, "Kiro:    kiro-cli ✓ · Kiro Crew ✓")]
+    public async Task Both_kiro_paths_are_reported_on_their_own(bool cliWired, bool crewWired, string expected) =>
+        await Assert.That(StatusCommand.KiroPathsLine(cliInstalled: true, crewInstalled: true, cliWired, crewWired)).IsEqualTo(expected);
+
+    /// <summary>One path alone is the whole of Kiro, which the hooks line already reports.</summary>
+    [Test]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task One_kiro_path_alone_needs_no_line(bool cliInstalled, bool crewInstalled) =>
+        await Assert.That(StatusCommand.KiroPathsLine(cliInstalled, crewInstalled, cliWired: false, crewWired: false)).IsNull();
 }

@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
@@ -53,10 +54,14 @@ public class PluginCommandKiroCrewTests {
     static Task<int> Run(PluginEnvironment env, params string[] args) =>
         new PluginCommand(env, workdir: new WorkingDirectory(AppContext.BaseDirectory)).HandleAsync(args);
 
+    // Windows takes a JSON hook file, whose text escapes the path; elsewhere the hook is a script.
+    static string HookCommand(string hook) =>
+        Path.GetExtension(hook) == ".json"
+            ? JsonNode.Parse(File.ReadAllText(hook))!["hooks"]![0]!["action"]!["command"]!.GetValue<string>()
+            : File.ReadAllText(hook);
+
     [Test]
     public async Task Install_with_crew_present_writes_the_hook_and_the_crew_skills() {
-        if (OperatingSystem.IsWindows()) return;
-
         var env  = Env();
         var crew = env.Harnesses.Of<KiroHarness>().Crew;
         SeedAgent(env);
@@ -64,8 +69,8 @@ public class PluginCommandKiroCrewTests {
 
         await Assert.That(await Run(env, "plugin", "install", "--kiro")).IsEqualTo(0);
 
-        await Assert.That(KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript)).IsTrue();
-        await Assert.That(await File.ReadAllTextAsync(crew.SpawnHookScript)).Contains(BinDir.Path);
+        await Assert.That(KiroCrewHookInstaller.IsInstalled(crew.SpawnHook)).IsTrue();
+        await Assert.That(HookCommand(crew.SpawnHook)).Contains(BinDir.Path);
         foreach (var name in AgentsSkillsInstaller.SourceNames)
             await Assert.That(AgentsSkillsInstaller.HasSkill(crew.SkillsDir, name)).IsTrue().Because($"kcap-{name} should reach Crew");
     }
@@ -85,8 +90,6 @@ public class PluginCommandKiroCrewTests {
     /// <summary>Crew is often installed after kcap; the npm-upgrade refresh is what reaches it.</summary>
     [Test]
     public async Task Refresh_wires_a_crew_installed_after_kiro() {
-        if (OperatingSystem.IsWindows()) return;
-
         var env  = Env();
         var crew = env.Harnesses.Of<KiroHarness>().Crew;
         SeedAgent(env);
@@ -95,14 +98,12 @@ public class PluginCommandKiroCrewTests {
 
         await Assert.That(await Run(env, "plugin", "install", "--kiro", "--if-installed")).IsEqualTo(0);
 
-        await Assert.That(KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript)).IsTrue();
+        await Assert.That(KiroCrewHookInstaller.IsInstalled(crew.SpawnHook)).IsTrue();
         await Assert.That(AgentsSkillsInstaller.IsInstalled(crew.SkillsDir)).IsTrue();
     }
 
     [Test]
     public async Task Refresh_does_not_give_crew_skills_the_user_removed_from_kiro() {
-        if (OperatingSystem.IsWindows()) return;
-
         var env  = Env();
         var kiro = env.Harnesses.Of<KiroHarness>();
         SeedAgent(env);
@@ -116,8 +117,6 @@ public class PluginCommandKiroCrewTests {
 
     [Test]
     public async Task Remove_deletes_the_hook_and_the_crew_skills() {
-        if (OperatingSystem.IsWindows()) return;
-
         var env  = Env();
         var crew = env.Harnesses.Of<KiroHarness>().Crew;
         SeedAgent(env);
@@ -126,7 +125,7 @@ public class PluginCommandKiroCrewTests {
 
         await Assert.That(await Run(env, "plugin", "remove", "--kiro")).IsEqualTo(0);
 
-        await Assert.That(File.Exists(crew.SpawnHookScript)).IsFalse();
+        await Assert.That(File.Exists(crew.SpawnHook)).IsFalse();
         foreach (var name in AgentsSkillsInstaller.SourceNames)
             await Assert.That(AgentsSkillsInstaller.HasSkill(crew.SkillsDir, name)).IsFalse();
     }
@@ -134,50 +133,44 @@ public class PluginCommandKiroCrewTests {
     /// <summary>The npm upgrade runs this refresh; it must not bring back what the user deleted.</summary>
     [Test]
     public async Task Refresh_keeps_a_deleted_hook_and_deleted_skills_deleted() {
-        if (OperatingSystem.IsWindows()) return;
-
         var env  = Env();
         var crew = env.Harnesses.Of<KiroHarness>().Crew;
         SeedAgent(env);
         Home.CreateDir(".kiro", "crew");
         await Run(env, "plugin", "install", "--kiro");
 
-        File.Delete(crew.SpawnHookScript);
+        File.Delete(crew.SpawnHook);
         AgentsSkillsInstaller.Remove(crew.SkillsDir);
 
         await Assert.That(await Run(env, "plugin", "install", "--kiro", "--if-installed")).IsEqualTo(0);
 
-        await Assert.That(File.Exists(crew.SpawnHookScript)).IsFalse();
+        await Assert.That(File.Exists(crew.SpawnHook)).IsFalse();
         await Assert.That(AgentsSkillsInstaller.IsInstalled(crew.SkillsDir)).IsFalse();
     }
 
     [Test]
     public async Task Install_leaves_a_users_own_hook_of_the_same_name() {
-        if (OperatingSystem.IsWindows()) return;
-
         var env  = Env();
         var crew = env.Harnesses.Of<KiroHarness>().Crew;
         SeedAgent(env);
         Home.CreateDir(".kiro", "crew");
-        Home.CreateFile([".kiro", "hooks", "kcap-spawn.sh"], "#!/bin/sh\necho mine\n");
+        Home.CreateFile([".kiro", "hooks", Path.GetFileName(crew.SpawnHook)], "#!/bin/sh\necho mine\n");
 
         await Assert.That(await Run(env, "plugin", "install", "--kiro")).IsEqualTo(0);
         await Assert.That(await Run(env, "plugin", "remove", "--kiro")).IsEqualTo(0);
 
-        await Assert.That(await File.ReadAllTextAsync(crew.SpawnHookScript)).IsEqualTo("#!/bin/sh\necho mine\n");
+        await Assert.That(await File.ReadAllTextAsync(crew.SpawnHook)).IsEqualTo("#!/bin/sh\necho mine\n");
     }
 
     [Test]
     public async Task Install_before_crews_first_launch_wires_it_and_succeeds_without_kiro_cli() {
-        if (OperatingSystem.IsWindows()) return;
-
         var stderr = new StringWriter();
         var env    = CrewOnlyEnv(appInstalled: true, stderr);
         var crew   = env.Harnesses.Of<KiroHarness>().Crew;
 
         await Assert.That(await Run(env, "plugin", "install", "--kiro")).IsEqualTo(0);
 
-        await Assert.That(KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript)).IsTrue();
+        await Assert.That(KiroCrewHookInstaller.IsInstalled(crew.SpawnHook)).IsTrue();
         await Assert.That(AgentsSkillsInstaller.IsInstalled(crew.SkillsDir)).IsTrue();
         await Assert.That(env.Harnesses.IsWired(HarnessId.Kiro)).IsTrue();
         await Assert.That(stderr.ToString()).DoesNotContain("Warning");
@@ -194,26 +187,22 @@ public class PluginCommandKiroCrewTests {
     /// <summary>The hook names the directory kcap was installed in, so an upgrade that moves kcap must rewrite it.</summary>
     [Test]
     public async Task Refresh_updates_the_crew_hook_on_a_machine_without_kiro_cli() {
-        if (OperatingSystem.IsWindows()) return;
-
         var env  = CrewOnlyEnv(appInstalled: true);
         var crew = env.Harnesses.Of<KiroHarness>().Crew;
-        KiroCrewHookInstaller.Install(crew.SpawnHookScript, "/old/kcap");
+        KiroCrewHookInstaller.Install(crew.SpawnHook, "/old/kcap");
 
         await Assert.That(await Run(env, "plugin", "install", "--kiro", "--if-installed", "--strict-refresh")).IsEqualTo(0);
 
-        await Assert.That(await File.ReadAllTextAsync(crew.SpawnHookScript)).Contains(BinDir.Path);
+        await Assert.That(HookCommand(crew.SpawnHook)).Contains(BinDir.Path);
     }
 
     /// <summary>kcap's agent becomes the user's default Kiro agent, which only an install they ran may do.</summary>
     [Test]
     public async Task Refresh_of_a_crew_only_install_does_not_set_up_a_kiro_cli_added_since() {
-        if (OperatingSystem.IsWindows()) return;
-
         var stderr = new StringWriter();
         var env    = CrewOnlyEnv(appInstalled: true, stderr, "kiro-cli");
         var kiro   = env.Harnesses.Of<KiroHarness>();
-        KiroCrewHookInstaller.Install(kiro.Crew.SpawnHookScript, "/old/kcap");
+        KiroCrewHookInstaller.Install(kiro.Crew.SpawnHook, "/old/kcap");
 
         await Assert.That(await Run(env, "plugin", "install", "--kiro", "--if-installed", "--strict-refresh")).IsEqualTo(0);
 
