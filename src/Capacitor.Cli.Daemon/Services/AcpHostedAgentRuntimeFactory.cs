@@ -730,8 +730,10 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
 
     internal static AcpUnattendedInteractionPolicy ResolveUnattendedInteractionPolicy(
             RuntimeStartContext ctx, AcpVendorDescriptor descriptor) =>
-        !ctx.IsReviewFlow                 ? AcpUnattendedInteractionPolicy.Disabled
-        : ctx.IsBorrowedSnapshot          ? AcpUnattendedInteractionPolicy.Fail
+        !ctx.IsReviewFlow ? AcpUnattendedInteractionPolicy.Disabled
+        // AutoApprove never looks at what is asked for, so it would approve a read outside the snapshot.
+        : ctx.IsBorrowedSnapshot && descriptor.UnattendedInteractionPolicy is AcpUnattendedInteractionPolicy.AutoApprove
+            ? AcpUnattendedInteractionPolicy.Fail
         : descriptor.UnattendedInteractionPolicy;
 
     static IReadOnlyList<AcpMcpServerSpec> InteractiveMcpServers(AcpVendorDescriptor descriptor, RuntimeStartContext ctx) =>

@@ -253,13 +253,13 @@ public class KiroReviewerLaunchTests {
     }
 
     /// <summary>
-    /// The end-to-end wiring of AllowlistedAutoApprove, through the REAL factory and the REAL runtime.
+    /// The end-to-end wiring of the reviewer's tool admission, through the REAL factory and the REAL runtime.
     ///
     /// <para>This exists because the unit tests either side of it cannot catch the production failure:
     /// the admission predicate's own tests compare two helpers over a local fixture, and would pass
     /// unchanged if the factory stopped supplying <c>admittedToolIds</c> altogether. The mutation that
     /// survives them — <c>admittedToolIds: null</c> — is exactly the one this test kills, because a
-    /// null set admits nothing and the frame below would reap instead of being approved.</para>
+    /// null set admits nothing and the frame below would be refused.</para>
     ///
     /// <para>The alias is read from what the launch ACTUALLY injected (the fake records
     /// <c>session/new</c>), never reconstructed here: reconstructing it would be the second derivation
@@ -310,15 +310,12 @@ public class KiroReviewerLaunchTests {
         await started.Runtime.DisposeAsync();
     }
 
-    /// <summary>
-    /// The NEGATIVE half, and what the positive test alone cannot prove. Round 8's point: a mutation
-    /// that WIDENED the production admitted set — or wired Kiro to blanket AutoApprove — would satisfy
-    /// "the injected tool is approved" while silently approving everything. This asserts the other
-    /// direction through the same real factory and runtime: a frame naming a tool this launch did not
-    /// inject is refused and the reviewer is reaped.
-    /// </summary>
+    /// <summary>A request for anything this launch does not trust is refused, and the review goes on: Kiro answers a
+    /// refused shell command by reading the file with its own tool, but ends the turn on <c>cancelled</c>.</summary>
     [Test]
-    public async Task AReviewLaunch_ReapsAPermissionFrameNamingAToolItDidNotInject() {
+    [Arguments("Running: @kcap-flows/start_flow")]
+    [Arguments("Running: cat calc.py")]
+    public async Task AReviewLaunch_RefusesAToolItDoesNotTrust_AndGoesOn(string title) {
         var config = EnabledConfig(Daemons.Store);
         var agent  = new FakeAcpAgent();
         var conn   = new CaptureServerConnection();
@@ -338,18 +335,19 @@ public class KiroReviewerLaunchTests {
         var started = await factory.StartAsync(Ctx(isReviewFlow: true), cts.Token)
                                    .WaitAsync(TimeSpan.FromSeconds(30));
 
-        // kcap-flows is the tool the whole containment design exists to keep away from a reviewer.
         agent.EnqueuePermissionRequestDuringNextPrompt(
-            toolCallJson: """{"toolCallId":"call-1","title":"Running: @kcap-flows/start_flow"}""",
-            optionsJson:  """[{"optionId":"allow-once","name":"Yes","kind":"allow_once"}]""");
+            toolCallJson: $$"""{"toolCallId":"call-1","title":"{{title}}"}""",
+            optionsJson:  """[{"optionId":"yes","name":"Yes","kind":"allow_once"},{"optionId":"no","name":"No","kind":"reject_once"}]""");
 
         await started.Runtime.SendUserInputAsync("review").WaitAsync(TimeSpan.FromSeconds(30));
 
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(20);
-        while (!child.Terminated && DateTime.UtcNow < deadline)
+        while (agent.LastServerRequestResponse is null && DateTime.UtcNow < deadline)
             await Task.Delay(25, cts.Token);
 
-        await Assert.That(child.Terminated).IsTrue();
+        await Assert.That(agent.LastServerRequestResponse!.Value.GetProperty("outcome").GetRawText())
+            .Contains("\"no\"");
+        await Assert.That(child.Terminated).IsFalse();
         await Assert.That(conn.RequestAcpInteractionAsyncCalled).IsFalse();
 
         await started.Runtime.DisposeAsync();
