@@ -945,7 +945,7 @@ internal partial class AgentOrchestrator {
     string? TerminalTranscript(RecordTerminalSourceDto source, string vendor, string session) =>
         vendor == "claude"
             ? HandedTranscript.Locate(source.TranscriptPath, session, source.SubagentId, new ClaudePaths(_config.Home, source.ClaudeHome).Projects)?.Path
-            : CursorHandedTranscript.Locate(source.TranscriptPath, session, _harnesses.Of<CursorHarness>().Paths.ProjectsDir);
+            : CursorHandedTranscript.Locate(source.TranscriptPath, session, _harnesses.Of<CursorHarness>().Paths);
 
     string? TerminalRefusal(RecordTerminalSourceDto source) {
         if (source.Profile != _config.ProfileNameOrNull) return $"the hook runs under profile {source.Profile}, and this daemon serves {_config.ProfileNameOrNull}";

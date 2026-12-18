@@ -118,7 +118,7 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
     }
 
     void RecordUserMessage(AcpEventEnvelope envelope) {
-        if (envelope is not { Kind: AcpEventKind.UserMessage, Ephemeral: false, ItemId: { Length: > 0 } itemId }) return;
+        if (envelope is not { Kind: AcpEventKind.UserMessage, Ephemeral: false, AgentId: null, ItemId: { Length: > 0 } itemId }) return;
 
         lock (_persistence) {
             if (_userMessageSeqs.TryAdd(itemId, envelope.Seq)) _userMessageOrder.Enqueue(itemId);
@@ -360,30 +360,35 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
     /// once per delta, each copy as large as everything before it.
     /// </summary>
     internal static AcpEventEnvelope[] DropSupersededEphemerals(List<AcpEventEnvelope> drained) {
-        var kept         = new List<AcpEventEnvelope>(drained.Count);
-        var laterAny     = new HashSet<string>(StringComparer.Ordinal);
-        var laterOfKind  = new HashSet<(string, string)>();
+        var superseded = SupersededEphemerals(drained);
+        var kept       = new List<AcpEventEnvelope>(drained.Count);
+
+        for (var i = 0; i < drained.Count; i++) {
+            if (!superseded[i]) kept.Add(drained[i]);
+        }
+
+        return [.. kept];
+    }
+
+    /// <summary>Which of <paramref name="drained"/> <see cref="DropSupersededEphemerals"/> leaves out, by position.</summary>
+    internal static bool[] SupersededEphemerals(List<AcpEventEnvelope> drained) {
+        var superseded  = new bool[drained.Count];
+        var laterAny    = new HashSet<string>(StringComparer.Ordinal);
+        var laterOfKind = new HashSet<(string, string)>();
 
         for (var i = drained.Count - 1; i >= 0; i--) {
             var e = drained[i];
 
-            if (e.ItemId is not { } item) {
-                kept.Add(e);
-                continue;
-            }
+            if (e.ItemId is not { } item) continue;
 
             if (e.Ephemeral) {
-                if (laterAny.Contains(item) || !laterOfKind.Add((item, e.Kind))) continue;
+                superseded[i] = laterAny.Contains(item) || !laterOfKind.Add((item, e.Kind));
             } else {
                 laterAny.Add(item);
             }
-
-            kept.Add(e);
         }
 
-        kept.Reverse();
-
-        return [.. kept];
+        return superseded;
     }
 
     /// <summary>
@@ -421,6 +426,7 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
       + EscapedBytes(e.Cwd) + EscapedBytes(e.Model) + EscapedBytes(e.RawSessionId) + EscapedBytes(e.SessionMode)
       + EscapedBytes(e.EndReason) + EscapedBytes(e.TimestampIso) + EscapedBytes(e.Kind)
       + EscapedBytes(e.RepoOwner) + EscapedBytes(e.RepoName) + EscapedBytes(e.RepoRemoteUrl) + EscapedBytes(e.RepoBranch)
+      + EscapedBytes(e.RecordingMachineId) + EscapedBytes(e.RecordingDaemonName) + EscapedBytes(e.RecordingAccountId) + EscapedBytes(e.RecordingConfigDir)
       + EscapedBytes(e.AgentId) + EscapedBytes(e.AgentType) + EscapedBytes(e.TurnId);
 
     // The hub's serializer uses the default encoder, which writes every non-ASCII and HTML-sensitive

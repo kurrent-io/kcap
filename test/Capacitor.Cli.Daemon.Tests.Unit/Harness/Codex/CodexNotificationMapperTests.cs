@@ -15,7 +15,7 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Codex;
 /// </summary>
 public class CodexNotificationMapperTests {
     static CodexNotificationMapper NewMapper(string? model = "gpt-5-codex", string? ownThread = "t") =>
-        new(() => model, () => ownThread, NullLogger.Instance);
+        new(() => model, () => ownThread, NullLogger.Instance, TimeProvider.System);
 
     static IReadOnlyList<AcpEventEnvelope> Run(CodexNotificationMapper m, string method, string paramsJson) {
         using var doc = JsonDocument.Parse(paramsJson);
@@ -108,7 +108,7 @@ public class CodexNotificationMapperTests {
             """{"item":{"type":"fileChange","id":"f1","status":"completed","changes":[{"path":"a.txt","kind":"update","diff":"@@"}]}}""")[0];
         await Assert.That(patch.ToolKind).IsEqualTo(AcpToolKind.Edit);
 
-        var unknown = Single(Run(NewMapper(), "item/completed", """{"item":{"type":"someFutureThing","id":"z1"}}"""));
+        var unknown = Run(NewMapper(), "item/completed", """{"item":{"type":"someFutureThing","id":"z1"}}""")[0];
         await Assert.That(unknown.ToolKind).IsEqualTo(AcpToolKind.Other);
     }
 
@@ -374,14 +374,14 @@ public class CodexNotificationMapperTests {
             new long?[] { 1_000, null, 200, null }, CollectionOrdering.Matching);
     }
 
+    /// Nothing more arrives for an unknown item, so its call closes with it or reads as running for good.
     [Test]
-    public async Task Unknown_item_type_becomes_a_generic_tool_call_and_counts_drift() {
+    public async Task Unknown_item_type_becomes_a_closed_generic_tool_call_and_counts_drift() {
         var m = NewMapper();
-        var e = Single(Run(m, "item/completed",
-            """{"item":{"type":"quantumThing","id":"q1","payload":42}}"""));
-        await Assert.That(e.Kind).IsEqualTo(AcpEventKind.ToolCall);
-        await Assert.That(e.ToolName).IsEqualTo("quantumThing");
-        await Assert.That(e.ToolCallId).IsEqualTo("q1");
+        var r = Run(m, "item/completed", """{"item":{"type":"quantumThing","id":"q1","payload":42}}""");
+        await Assert.That(r.Select(e => e.Kind)).IsEquivalentTo([AcpEventKind.ToolCall, AcpEventKind.ToolResult], CollectionOrdering.Matching);
+        await Assert.That(r[0].ToolName).IsEqualTo("quantumThing");
+        await Assert.That(r.All(e => e.ToolCallId == "q1")).IsTrue();
         await Assert.That(m.UnmappedKindCount).IsEqualTo(1);
     }
 

@@ -35,12 +35,13 @@ internal partial class AgentOrchestrator {
     /// <summary>Why the session cannot be resumed natively in <paramref name="directory"/> under the store it was
     /// recorded with, or null when it can. The probe and the launch run this same check.</summary>
     internal async Task<string?> InPlaceResumeRefusalAsync(string vendor, string sessionId, string directory, string? accountId, string? configDir) {
-        if (NativeResumeId.For(vendor, sessionId) is null
+        if (NativeResumeId.For(vendor, sessionId, _harnesses) is not { } native
          || !_runtimeFactories.TryGetValue(vendor.ToLowerInvariant(), out var factory)
          || !factory.SupportsRestartResume(null) || !factory.IsAvailable())
             return ResumeInPlaceRefusals.UnsupportedVendor;
 
-        if (SessionId.Parse(SessionIds.Canonical(sessionId)) is { } session && HostsSession(session)) return ResumeInPlaceRefusals.SourceActive;
+        // By the native id: an ACP agent here holds the id its vendor reported, which the server may list encoded.
+        if (SessionId.Parse(SessionIds.Canonical(native)) is { } session && HostsSession(session)) return ResumeInPlaceRefusals.SourceActive;
 
         if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) return ResumeInPlaceRefusals.DirectoryMissing;
 
@@ -116,6 +117,13 @@ internal partial class AgentOrchestrator {
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
+        // Looked up again too: Kiro's id comes from its store, which may have dropped the session meanwhile.
+        if (NativeResumeId.For(cmd.Vendor, inPlace.SourceSessionId, _harnesses) is not { } native) {
+            await _server.LaunchFailedAsync(cmd.AgentId, ResumeInPlaceRefusals.UnsupportedVendor);
+
+            return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
+        }
+
         // Until the resumed agent registers on the source, only the lease keeps a hand-off from taking it over. Renewed
         // here rather than trusted: the token may have lapsed while the command queued, before any renewal was due.
         if (!await lease.ConfirmAsync()) {
@@ -125,7 +133,6 @@ internal partial class AgentOrchestrator {
         }
 
         var factory = _runtimeFactories[cmd.Vendor];
-        var native  = NativeResumeId.For(cmd.Vendor, inPlace.SourceSessionId)!;
         var entry   = InPlaceEntry(cmd, inPlace, directory, native, consent);
         var resume  = new ResumeLaunch(entry, WorktreeInfo.Borrowed(directory)) {
             Token         = cancel,
@@ -261,8 +268,10 @@ internal partial class AgentOrchestrator {
             AccountId:          inPlace.AccountId,
             ApprovalsReviewer:  cmd.CodexPosture?.ApprovalsReviewer);
 
+        // The native id, as a restart's entry has: the runtime reports it, and the session is announced as resumed only
+        // while the two match. The server encodes it to the id it listed.
         return NewRunningEntry(cmd.AgentId, cmd.Vendor, cmd.ExpectedRuntimeTransport ?? PreStartTransport,
-            SessionIds.Canonical(inPlace.SourceSessionId), native, launch, prior: null) with {
+            SessionIds.Canonical(native), native, launch, prior: null) with {
             State = ResumeState.Resuming, ResumingAt = now,
         };
     }

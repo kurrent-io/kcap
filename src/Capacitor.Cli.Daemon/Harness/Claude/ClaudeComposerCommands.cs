@@ -1,4 +1,3 @@
-using System.Collections.Frozen;
 using System.Text.RegularExpressions;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Daemon.Services;
@@ -14,8 +13,6 @@ namespace Capacitor.Cli.Daemon.Harness.Claude;
 /// </summary>
 internal sealed partial class ClaudeComposerCommands(ClaudeComposerCommands.Lister list, TimeProvider time) : ITerminalOnlyCommands {
     internal delegate Task<IReadOnlyList<ClaudeCommand>> Lister(CancellationToken ct);
-
-    static readonly FrozenSet<string> PastedBuiltIns = FrozenSet.Create(StringComparer.Ordinal, "compact", "context");
 
     /// <summary>Server input runs on the daemon's one sequential dispatch, so one judgement, listing again included, must
     /// not hold it longer.</summary>
@@ -67,7 +64,7 @@ internal sealed partial class ClaudeComposerCommands(ClaudeComposerCommands.List
         var matches = listed.Where(c => c.Answers(name)).ToList();
         if (matches.Count == 0) return Verdict.Unlisted;
 
-        return matches.Any(c => c.BuiltIn && !PastedBuiltIns.Contains(c.Listed.Name)) ? Verdict.TerminalOnly : Verdict.Pasted;
+        return matches.Any(c => c.TerminalOnly) ? Verdict.TerminalOnly : Verdict.Pasted;
     }
 
     async Task<IReadOnlyList<ClaudeCommand>> ListAsync(CancellationToken ct) {

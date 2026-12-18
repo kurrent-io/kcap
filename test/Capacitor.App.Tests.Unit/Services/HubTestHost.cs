@@ -65,6 +65,8 @@ public sealed class HubTestHost : IAsyncDisposable {
     public static int UnauthorizedNegotiations { set => Volatile.Write(ref _unauthorizedNegotiations, value); }
     public static int RefusedNegotiations => Volatile.Read(ref _refusedNegotiations);
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, HubCallerContext> Live = new();
+    /// How many connections <see cref="BroadcastAsync"/> reaches now.
+    public static int AdmittedCount => Live.Count;
 
     /// <param name="admissionDelay">Holds back the server's registration of each connection, to widen
     /// the gap <see cref="BroadcastAsync"/> waits out into one a test can rely on.</param>

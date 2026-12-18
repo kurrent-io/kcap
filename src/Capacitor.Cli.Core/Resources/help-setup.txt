@@ -241,8 +241,8 @@ Options:
                               is detected (~/.vibe/ or vibe on PATH).
   --skip-mistral-vibe-mcp     Skip registering the kcap MCP servers for Mistral
                               Vibe (its config.toml).
-  --skip-grok-hooks           Don't install the Grok hooks even if Grok is
-                              detected (~/.grok/ or grok on PATH).
+  --skip-grok-hooks           Don't install the Grok Build hooks even if Grok
+                              Build is detected (~/.grok/ or grok on PATH).
   --skip-muse-hooks           Don't install the Muse Code hooks even if Muse is
                               detected (~/.config/muse/ or muse on PATH).
   --skip-muse-mcp             Skip registering the kcap MCP servers for Muse Code

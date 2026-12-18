@@ -11,6 +11,7 @@ using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness.Cursor;
 using Capacitor.Cli.Harness.Cursor;
 using Microsoft.Extensions.Time.Testing;
+using TUnit.Assertions.Enums;
 
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalIpc;
@@ -1269,6 +1270,113 @@ public class CursorHookCommandTests {
         await Assert.That(sent).IsEquivalentTo([path]);
     }
 
+    sealed class TakingDaemon : IDaemonRecordingClient {
+        public List<string> Recorded { get; } = [];
+
+        public Task<RecordingHandOver> TryRecordAsync(RecordingSource source, bool skipTitle, int? follows, CancellationToken ct) {
+            Recorded.Add(source.TranscriptPath);
+
+            return Task.FromResult(RecordingHandOver.Taken);
+        }
+
+        public Task<RecordingFinish> FinishSourceAsync(string key, string? holder, ProcessIncarnation? from, CancellationToken ct) =>
+            Task.FromResult(RecordingFinish.Finished);
+
+        public IReadOnlyList<string> Daemons() => [];
+
+        public Task<RecordingDisableAnswer> DisableSessionAsync(string daemonName, string sessionId, CancellationToken ct) =>
+            Task.FromResult(new RecordingDisableAnswer(RecordingDisable.NoSocket));
+    }
+
+    /// <summary>Grok Build's desktop app sends no transcript path, and writes the file only when a turn ends, so the
+    /// recorder is started on where the file will be.</summary>
+    [Test]
+    public async Task A_desktop_session_is_recorded_from_its_start() {
+        var       daemon  = new TakingDaemon();
+        using var fx      = new Fixture(Config.Root) { Daemon = daemon };
+        var       session = Guid.NewGuid();
+        fx.StartDesktopSession(session);
+
+        await fx.HandleAsync($$"""{"hook_event_name":"sessionStart","session_id":"{{session:D}}","workspace_roots":["/Users/me/my.repo"],"transcript_path":null}""");
+
+        await Assert.That(daemon.Recorded).IsEquivalentTo([fx.DesktopTranscriptPath(session, "Users-me-my-repo")]);
+        await Assert.That(fx.RouteOrder).Contains("session-start/cursor");
+    }
+
+    [Test]
+    public async Task A_resumed_desktop_session_is_recorded_from_the_transcript_it_has() {
+        var       daemon  = new TakingDaemon();
+        using var fx      = new Fixture(Config.Root) { Daemon = daemon };
+        var       session = Guid.NewGuid();
+        fx.StartDesktopSession(session);
+        var path = fx.FileDesktopTranscript(session);
+
+        await fx.HandleAsync($$"""{"hook_event_name":"sessionStart","session_id":"{{session:D}}","workspace_roots":["/Users/me/moved"],"transcript_path":null}""");
+
+        await Assert.That(daemon.Recorded).IsEquivalentTo([path]);
+    }
+
+    /// <summary>Cursor's CLI sends no path at its start either, and names its transcript on a later hook.</summary>
+    [Test]
+    public async Task A_start_the_desktop_app_does_not_hold_starts_no_recorder() {
+        var       daemon = new TakingDaemon();
+        using var fx     = new Fixture(Config.Root) { Daemon = daemon };
+
+        await fx.HandleAsync($$"""{"hook_event_name":"sessionStart","session_id":"{{Guid.NewGuid():D}}","workspace_roots":["/Users/me/repo"],"transcript_path":null}""");
+
+        await Assert.That(daemon.Recorded).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_later_desktop_hook_without_a_transcript_path_is_sent_and_recorded_with_the_one_found() {
+        var       daemon  = new TakingDaemon();
+        using var fx      = new Fixture(Config.Root) { Daemon = daemon };
+        var       session = Guid.NewGuid();
+        var       path    = fx.FileDesktopTranscript(session);
+
+        await fx.HandleAsync($$"""{"hook_event_name":"preToolUse","session_id":"{{session:D}}","tool_name":"Read","transcript_path":null}""");
+
+        await Assert.That(daemon.Recorded).IsEquivalentTo([path]);
+        await Assert.That(JsonNode.Parse(fx.Sent.First(s => s.StartsWith("/hooks/", StringComparison.Ordinal)).Split('|', 2)[1])!["transcript_path"]!.GetValue<string>()).IsEqualTo(path);
+    }
+
+    /// <summary>The app may hold a subagent as a session of its own, and only a session's start says it is not one. A recorder
+    /// on a guessed path would keep the subagent's real transcript from ever being read.</summary>
+    [Test]
+    public async Task A_later_desktop_hook_with_no_transcript_written_starts_no_recorder() {
+        var       daemon  = new TakingDaemon();
+        using var fx      = new Fixture(Config.Root) { Daemon = daemon };
+        var       session = Guid.NewGuid();
+        fx.StartDesktopSession(session);
+
+        await fx.HandleAsync($$"""{"hook_event_name":"preToolUse","session_id":"{{session:D}}","tool_name":"Read","workspace_roots":["/Users/me/repo"],"transcript_path":null}""");
+
+        await Assert.That(daemon.Recorded).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_desktop_subagent_is_recorded_from_under_its_parent() {
+        var       daemon = new TakingDaemon();
+        using var fx     = new Fixture(Config.Root) { Daemon = daemon };
+        var       child  = Guid.NewGuid();
+        var       path   = fx.FileDesktopSubagentTranscript(Guid.NewGuid(), child);
+
+        await fx.HandleAsync($$"""{"hook_event_name":"preToolUse","session_id":"{{child:D}}","tool_name":"Read","transcript_path":null}""");
+
+        await Assert.That(daemon.Recorded).IsEquivalentTo([path]);
+    }
+
+    [Test]
+    public async Task A_desktop_session_end_sends_the_transcript_ahead_of_the_end() {
+        using var fx      = new Fixture(Config.Root);
+        var       session = Guid.NewGuid();
+        fx.FileDesktopTranscript(session, """{"role":"user","message":{"content":[{"type":"text","text":"only prompt"}]}}""" + "\n");
+
+        await fx.HandleAsync($$"""{"hook_event_name":"sessionEnd","session_id":"{{session:D}}","transcript_path":null}""");
+
+        await Assert.That(fx.RouteOrder).IsEquivalentTo(["transcript", "session-end/cursor"], CollectionOrdering.Matching);
+    }
+
     sealed class Fixture : IDisposable {
         readonly TempHome _home = new("cursor-hook");
 
@@ -1406,6 +1514,18 @@ public class CursorHookCommandTests {
             File.WriteAllText(path, "");
             return path;
         }
+
+        /// <summary>What Grok Build's desktop app has written by the time a session's first hook fires.</summary>
+        public void StartDesktopSession(Guid session) => _home.CreateDir(".grok", "agent-host-daemon", "sessions", session.ToString("D"));
+
+        public string DesktopTranscriptPath(Guid session, string project) =>
+            _home.PathTo(".grok", "agent-host-daemon", "projects", project, "agent-transcripts", session.ToString("D"), $"{session:D}.jsonl");
+
+        public string FileDesktopSubagentTranscript(Guid parent, Guid child) =>
+            _home.CreateFile([".grok", "agent-host-daemon", "projects", "ws", "agent-transcripts", parent.ToString("D"), "subagents", $"{child:D}.jsonl"]);
+
+        public string FileDesktopTranscript(Guid session, string content = "") =>
+            _home.CreateFile([".grok", "agent-host-daemon", "projects", "ws", "agent-transcripts", session.ToString("D"), $"{session:D}.jsonl"], content);
 
         public string SentToHook(string segment) =>
             Sent.First(s => s.StartsWith($"/hooks/{segment}", StringComparison.Ordinal)).Split('|', 2)[1];

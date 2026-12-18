@@ -50,7 +50,7 @@ public sealed class HarnessCommand(
         Console.WriteLine($"  {"Harness",-14}{"Installed",-11}{"kcap wired",-13}Dismissed");
         foreach (var h in harnesses) {
             var isDismissed = ledger.Entry(h.Id) is { Declined: true };
-            var wired       = StatusCommand.HooksRun(h.Id, h.Signals.IsWired, codexRefused);
+            var wired       = StatusCommand.HooksRun(h.Id, harnesses.IsWired(h.Id), codexRefused);
             Console.WriteLine(
                 $"  {h.Label,-14}{YesNo(harnesses.Detected(h.Id)),-11}{HarnessListRender.WiredCell(h.Id, wired, codexTrust),-13}{YesNo(isDismissed)}");
         }
@@ -81,7 +81,7 @@ public sealed class HarnessCommand(
             // installed after this dismiss is a new event and nudges once. The "never ask about any
             // harness" switch is the `disable_harness_nudge` profile setting, not `--all`.
             targets = harnesses
-                .Where(h => harnesses.Detected(h.Id) && !h.Signals.IsWired)
+                .Where(h => harnesses.Detected(h.Id) && !harnesses.IsWired(h.Id))
                 .ToList();
             if (targets.Count == 0) {
                 Console.WriteLine("No detected-but-unconfigured harnesses to dismiss.");

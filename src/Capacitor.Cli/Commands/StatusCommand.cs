@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.LocalEdition;
@@ -50,7 +51,7 @@ public sealed class StatusCommand(
 
         var codexRefused = CodexRefusedHooks(harnesses);
         var codexTrust   = await CodexTrustAsync(codexRefused);
-        var line         = BuildHooksStatusLine(harnesses.Select(h => (h.Id, HooksRun(h.Id, h.Signals.IsWired, codexRefused, codexTrust))));
+        var line         = BuildHooksStatusLine(harnesses.Select(h => (h.Id, HooksRun(h.Id, harnesses.IsWired(h.Id), codexRefused, codexTrust))));
 
         await Line(WrapHooksLine(StatusGlyphs.ForConsole(line), TerminalWidth()));
 
@@ -67,13 +68,13 @@ public sealed class StatusCommand(
         // dismissals. Shares the wired-check with the Hooks line above, so the two never disagree.
         foreach (var h in harnesses) {
             if (!harnesses.Detected(h.Id)) continue;
-            if (h.Signals.IsWired) continue;
-            await Line($"           {UnconfiguredLine(h, baseUrl is null ? "kcap setup" : InstallCommandFor(h.Id), harnesses.ResolveExecutable(h.Id) is not null)}");
+            if (harnesses.IsWired(h.Id)) continue;
+            await Line($"           {UnconfiguredLine(h, baseUrl is null ? "kcap setup" : InstallCommandFor(h.Id), harnesses.ResolveExecutable(h.Id) is not null, harnesses.Apps)}");
         }
 
         var activity = new HookActivity(config, time);
 
-        foreach (var h in harnesses.Where(h => HooksRun(h.Id, h.Signals.IsWired, codexRefused, codexTrust)))
+        foreach (var h in harnesses.Where(h => HooksRun(h.Id, harnesses.IsWired(h.Id), codexRefused, codexTrust)))
             await Line($"           {RecordingLine(h.Label, activity.LastEvent(h.VendorId), time.GetUtcNow())}");
 
         if (harnesses.FirstOrDefault(h => h.Id == HarnessId.Muse) is { } muse
@@ -116,7 +117,7 @@ public sealed class StatusCommand(
             profiles.Name, server, auth, current, advisory, bundled,
             [.. harnesses.Select(h => {
                 var installed = harnesses.Detected(h.Id);
-                var wired     = HooksRun(h.Id, h.Signals.IsWired, codexRefused, codexTrust);
+                var wired     = HooksRun(h.Id, harnesses.IsWired(h.Id), codexRefused, codexTrust);
                 var trust     = h.Id == HarnessId.Codex ? HooksTrustToken(codexTrust) : null;
 
                 // Reinstalling cannot trust a hook, so an untrusted one names no install command.
@@ -126,7 +127,7 @@ public sealed class StatusCommand(
                     h.VendorId, installed, wired, install,
                     wired ? activity.LastEvent(h.VendorId) : null,
                     trust,
-                    install is null ? null : MissingCli(h, harnesses.ResolveExecutable(h.Id) is not null));
+                    install is null ? null : MissingCli(h, harnesses.ResolveExecutable(h.Id) is not null, harnesses.Apps));
             })],
             await WithStartingAsync(store, ReadDaemonEntries(store), time));
 
@@ -313,11 +314,11 @@ public sealed class StatusCommand(
 
     /// <summary>The CLI a vendor's wiring runs, when it is not on PATH. Such a vendor is found by its app or data too,
     /// so its install command alone would fail.</summary>
-    internal static string? MissingCli(IHarness h, bool cliOnPath) =>
-        !cliOnPath && h.Signals.NeedsCliToWire ? h.CliBinary : null;
+    internal static string? MissingCli(IHarness h, bool cliOnPath, DesktopAppProbe apps) =>
+        !cliOnPath && h.Signals.NeedsCliToWire(apps) ? h.CliBinary : null;
 
-    internal static string UnconfiguredLine(IHarness h, string command, bool cliOnPath) =>
-        MissingCli(h, cliOnPath) is { } cli
+    internal static string UnconfiguredLine(IHarness h, string command, bool cliOnPath, DesktopAppProbe apps) =>
+        MissingCli(h, cliOnPath, apps) is { } cli
             ? $"{h.Label} found, but {cli} is not on PATH; install it, then run `{command}`"
             : $"{h.Label} installed but kcap not configured — run `{command}`";
 

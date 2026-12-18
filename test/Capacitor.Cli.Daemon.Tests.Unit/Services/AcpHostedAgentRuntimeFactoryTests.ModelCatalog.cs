@@ -203,7 +203,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests {
         using var tmp = new TempDir();
         var reported  = new ReportedModelCatalog(tmp.PathTo("reported"));
         var fake      = new FakeAcpAgent();
-        var factory   = CatalogFactory(reported, fake, descriptor: AcpVendorDescriptors.MistralVibe,
+        var factory   = CatalogFactory(reported, fake, config: new DaemonConfig { Home = new UserHome("/home/kcap-test") }, descriptor: AcpVendorDescriptors.MistralVibe,
             modelProbe: new StubModelProbe(null));
 
         await LaunchAsync(factory, fake, MakeContext("agent-1") with { Vendor = "mistral-vibe" });

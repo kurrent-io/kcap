@@ -334,4 +334,61 @@ public class TranscriptJournalTests {
         await Task.Delay(300); // no CompleteAsync: the process "dies"
         foreach (var line in JournalFiles.ReadLines(journal.Path)) await Assert.That(EnvelopeJournalFormat.TryRead(line, out _)).IsTrue();
     }
+
+    /// A session's journal name leads only to a journal file in the transcripts folder, whatever the name file holds.
+    [Test]
+    [Arguments("../../agents/x.json")]
+    [Arguments("../0000000000000000000000000000000000000000000000000000000000000000.jsonl")]
+    [Arguments("/etc/passwd")]
+    [Arguments("0000000000000000000000000000000000000000000000000000000000000000.json")]
+    [Arguments("")]
+    public async Task A_session_journal_name_that_is_not_a_journal_leads_nowhere(string written) {
+        using var tmp = new TempDir();
+        tmp.CreateFile(["transcripts", "sessions", AgentFileNames.For("sess_1")], written);
+
+        await Assert.That(TranscriptJournal.OfSession(tmp.Path, "sess_1")).IsNull();
+    }
+
+    /// A journal that takes over a session's earlier chat is as new as the launch that copied it, so the sweep does not take
+    /// it for the expired journal it was copied from before the launch opens it.
+    [Test]
+    public async Task A_continued_journal_is_dated_by_its_launch() {
+        using var tmp = new TempDir();
+        var now   = new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
+        var prior = tmp.CreateFile(["transcripts", AgentFileNames.For("agent-before") + ".jsonl"], "{}\n");
+        File.SetLastWriteTimeUtc(prior, now.UtcDateTime.AddDays(-40));
+        TranscriptJournal.NameForSession(tmp.Path, "sess_1", prior);
+        var next = TranscriptJournal.ForAgent(tmp.Path, "agent-after", NullLogger.Instance, new FakeTimeProvider(now));
+
+        next.ContinueSession(tmp.Path, "sess_1");
+
+        await Assert.That(File.GetLastWriteTimeUtc(next.Path)).IsEqualTo(now.UtcDateTime);
+    }
+
+    /// A journal that could not take over the session's earlier chat is not named for the session, so the next resume
+    /// still finds the journal holding that chat.
+    [Test]
+    public async Task A_journal_that_failed_to_continue_its_session_is_not_named_for_it() {
+        using var tmp = new TempDir();
+        var prior = tmp.CreateFile(["transcripts", AgentFileNames.For("agent-before") + ".jsonl"], "{}\n");
+        TranscriptJournal.NameForSession(tmp.Path, "sess_1", prior);
+        var next = TranscriptJournal.ForAgent(tmp.Path, "agent-after", NullLogger.Instance, TimeProvider.System);
+        Directory.CreateDirectory(next.Path);
+
+        await Assert.That(() => next.ContinueSession(tmp.Path, "sess_1")).ThrowsException();
+        next.NameForSession(tmp.Path, "sess_1");
+
+        await Assert.That(TranscriptJournal.OfSession(tmp.Path, "sess_1")).IsEqualTo(prior);
+        await Assert.That(Directory.GetFiles(Path.Combine(tmp.Path, "transcripts"))).IsEquivalentTo(new[] { prior });
+    }
+
+    [Test]
+    public async Task A_session_journal_name_leads_to_the_journal_it_names() {
+        using var tmp = new TempDir();
+        var journal = Path.Combine(tmp.Path, "transcripts", AgentFileNames.For("agent-1") + ".jsonl");
+
+        TranscriptJournal.NameForSession(tmp.Path, "sess_1", journal);
+
+        await Assert.That(TranscriptJournal.OfSession(tmp.Path, "sess_1")).IsEqualTo(journal);
+    }
 }

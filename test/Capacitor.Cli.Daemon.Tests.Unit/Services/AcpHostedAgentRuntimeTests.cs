@@ -70,12 +70,12 @@ public class AcpHostedAgentRuntimeTests {
         public AcpHostedAgentRuntime Runtime { get; }
         public CancellationTokenSource Cts   { get; } = new();
 
-        public Harness(TranscriptJournal? journal = null, int? transcriptCapacity = null, int? pendingTurnsCapacity = null) {
+        public Harness(int? transcriptCapacity = null, int? pendingTurnsCapacity = null) {
             Fake    = new FakeAcpAgent();
             Conn    = new AcpConnection(Fake.ClientWriteStream, Fake.ClientReadStream, NullLogger.Instance);
             Process = new FakeAcpProcess();
             Runtime = new AcpHostedAgentRuntime(
-                Conn, Process, NullLogger.Instance, TimeProvider.System, transcriptCapacity: transcriptCapacity, journal: journal,
+                Conn, Process, NullLogger.Instance, TimeProvider.System, transcriptCapacity: transcriptCapacity,
                 pendingTurnsCapacity: pendingTurnsCapacity);
         }
 
@@ -922,79 +922,6 @@ public class AcpHostedAgentRuntimeTests {
         var result = AcpHostedAgentRuntime.SanitizeForForward("anything at all", maxLength: 0);
 
         await Assert.That(result).IsEqualTo("…");
-    }
-
-    static string JournalText(string path) {
-        try { return JournalFiles.ReadText(path); }
-        catch (IOException) { return ""; }
-    }
-
-    static bool ChunksLanded(Harness h, string path) {
-        var seen = (h.Runtime.OpenRunTextForTest ?? "") + JournalText(path);
-        return seen.Contains("marker-a", StringComparison.Ordinal)
-            && seen.Contains("marker-b", StringComparison.Ordinal);
-    }
-
-    static List<AcpEventEnvelope> JournalEnvelopes(string path) {
-        var list = new List<AcpEventEnvelope>();
-        foreach (var line in JournalFiles.ReadLines(path)) if (EnvelopeJournalFormat.TryRead(line, out var e)) list.Add(e);
-        return list;
-    }
-
-    [Test]
-    public async Task Journal_receives_every_accepted_envelope_in_channel_order_including_the_initial_user_message() {
-        using var tmp = new TempDir();
-        var journal = TranscriptJournal.ForAgent(tmp.Path, "agent-1", NullLogger.Instance, TimeProvider.System, TimeSpan.FromSeconds(15));
-        journal.Open("/abs/worktree", null);
-        await using var h = new Harness(journal);
-        h.StartFakeAgentLoop();
-        await h.Runtime.StartAsync("/abs/worktree", "do the thing", h.Cts.Token).WaitAsync(HangGuard);
-        h.Fake.EmitAgentText("hello");
-        var fromChannel = new List<AcpEventEnvelope>();
-        while (fromChannel.Count < 2) fromChannel.Add(await h.Runtime.Envelopes.ReadAsync(h.Cts.Token).AsTask().WaitAsync(HangGuard));
-
-        // The runtime records an envelope just after the channel write a reader can already see, so
-        // the journal completes only once the runtime is gone, as teardown orders it.
-        await h.Runtime.DisposeAsync();
-        using var drainGuard = new CancellationTokenSource(HangGuard);
-        await foreach (var e in h.Runtime.Envelopes.ReadAllAsync(drainGuard.Token)) fromChannel.Add(e);
-        await journal.CompleteAsync();
-        var fromJournal = JournalEnvelopes(journal.Path).Skip(1).ToList(); // header first
-
-        await Assert.That(fromJournal.Select(e => (e.Kind, e.Text))).IsEquivalentTo(fromChannel.Select(e => (e.Kind, e.Text)), CollectionOrdering.Matching);
-        await Assert.That(fromJournal[0].Kind).IsEqualTo(AcpEventKind.UserMessage);
-    }
-
-    /// <summary>
-    /// Consecutive agent_message_chunk updates aggregate into one buffered run until a turn boundary
-    /// flushes it, so two chunks emitted close together can land in the SAME envelope rather than
-    /// two — asserting against the joined text of every journaled envelope (not a single envelope's
-    /// own <c>Text</c>) is what makes this test correct regardless of which way that aggregation falls.
-    /// </summary>
-    [Test]
-    public async Task Envelope_evicted_by_drop_oldest_is_still_in_the_journal_and_one_after_completion_is_not() {
-        using var tmp = new TempDir();
-        var journal = TranscriptJournal.ForAgent(tmp.Path, "agent-1", NullLogger.Instance, TimeProvider.System, TimeSpan.FromSeconds(15));
-        journal.Open("/abs/worktree", null);
-        await using var h = new Harness(journal, transcriptCapacity: 1);
-        h.StartFakeAgentLoop();
-        await h.Runtime.StartAsync("/abs/worktree", "p", h.Cts.Token).WaitAsync(HangGuard);
-        h.Fake.EmitAgentText("marker-a"); h.Fake.EmitAgentText("marker-b"); // capacity 1: earlier envelopes are evicted from the live channel
-        // A prompt that ends flushes the open run, so the chunks may already be in the journal
-        // rather than still buffered. Either place means the read loop has them. Assert the
-        // observation, not a second read: mid-flush they are briefly in neither.
-        var deadline = DateTime.UtcNow + HangGuard;
-        var landed = false;
-        while (DateTime.UtcNow < deadline && !(landed = ChunksLanded(h, journal.Path))) await Task.Delay(10);
-        await Assert.That(landed).IsTrue();
-        await h.Runtime.DisposeAsync();  // flushes whatever is still open, then completes the channel
-        h.Fake.EmitAgentText("marker-late");
-        await journal.CompleteAsync();
-
-        var joined = string.Join("\n", JournalEnvelopes(journal.Path).Select(e => e.Text));
-        await Assert.That(joined).Contains("marker-a");
-        await Assert.That(joined).Contains("marker-b");
-        await Assert.That(joined).DoesNotContain("marker-late");
     }
 
     [Test]

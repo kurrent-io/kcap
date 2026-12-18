@@ -443,7 +443,9 @@ class WatchCommand(
 
                             // No fallback: this watcher has been reparented, so the heuristic here
                             // resolves systemd/init rather than the agent.
-                            var reResolved        = ProcessHelpers.GetCodingAgentPid(vendor, allowFallback: false);
+                            var reResolved        = vendor == "kiro"
+                                ? ProcessHelpers.GetKiroHostPid(allowFallback: false)
+                                : ProcessHelpers.GetCodingAgentPid(vendor, allowFallback: false);
                             var noProgressElapsed = time.GetUtcNow() - state.LastActivityAt;
 
                             switch (DecideParentDeadRecovery(reResolved, ProcessHelpers.IsProcessAlive, noProgressElapsed, ceiling)) {
@@ -643,7 +645,7 @@ class WatchCommand(
                     break;
                 default:
                     if (copilotSession) await PostCopilotEndAsync(sessionId, transcriptPath, cwd, state.Repository, endReason, run);
-                    else await PostSessionEndOnParentExitAsync(sessionId, transcriptPath, cwd, vendor, state.Repository, endReason);
+                    else await PostSessionEndOnParentExitAsync(sessionId, transcriptPath, cwd, vendor, state.Repository, endReason, run);
                     break;
             }
         }
@@ -751,9 +753,9 @@ class WatchCommand(
                     () => new GrokSubagentTeardown(profiles, http, watchers, time).DrainAsync(sessionId, transcriptPath),
                     GrokSubagentTeardown.DrainCap, time);
 
-                if (!finalized) Log(time, "Parent-exit Grok subagent teardown cap elapsed; unfinalized subagents recover via: kcap import --grok");
+                if (!finalized) Log(time, "Parent-exit Grok Build subagent teardown cap elapsed; unfinalized subagents recover via: kcap import --grok");
             } catch (Exception ex) {
-                Log(time, $"Parent-exit Grok subagent teardown failed: {ex.Message}");
+                Log(time, $"Parent-exit Grok Build subagent teardown failed: {ex.Message}");
             }
         }
 

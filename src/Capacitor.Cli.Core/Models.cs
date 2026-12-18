@@ -1175,6 +1175,10 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(LaunchKind))]
 [JsonSerializable(typeof(FindRepoForRemoteRequest))]
 [JsonSerializable(typeof(BorrowProbeResult))]
+[JsonSerializable(typeof(LocalIpc.CommandsQueryDto))]
+[JsonSerializable(typeof(LocalIpc.CommandsQueryReplyDto))]
+[JsonSerializable(typeof(LocalIpc.FilesQueryDto))]
+[JsonSerializable(typeof(Files.FileSearchResult))]
 [JsonSerializable(typeof(SendInputCommand))]
 [JsonSerializable(typeof(SendInputAcked))]
 [JsonSerializable(typeof(SendRawInputCommand))]
@@ -1604,7 +1608,7 @@ public readonly record struct AcpEventEnvelope(
         string? RawSessionId      = null,
         string? SessionMode       = null, // ACP session/new mode (agent|plan|ask)
 
-        // session_ended
+        // session_ended; subagent_completed, as one of SubagentEndReason's tokens
         string? EndReason         = null,
 
         // usage — context occupancy from the ACP Session Usage RFD. Additive and nullable, so
@@ -1677,7 +1681,18 @@ public readonly record struct AcpEventEnvelope(
 
         // user_message — the images it carried. Local to the desktop chat, never serialized.
         [property: JsonIgnore]
-        IReadOnlyList<PromptImage>? Images = null
+        IReadOnlyList<PromptImage>? Images = null,
+
+        // session_started — the machine, daemon, account and store the hosted agent ran in, which its owner's app
+        // needs to resume it there. Sent only when set, so a server that predates them sees the shape it always has.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? RecordingMachineId = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? RecordingDaemonName = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? RecordingAccountId = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? RecordingConfigDir = null
     );
 
 /// An image a prompt carried: its bytes when read from a local transcript, or the server stream that
@@ -2020,6 +2035,7 @@ public readonly record struct LiveAgentInfo(
         ulong?         IdleForMs    = null,
         bool?          TurnInFlight = null,
         string?        LaunchStage  = null,
+        bool?          TurnEndedQuietly = null,
         string?        AccountDirectory = null,
         string?        AccountId        = null,
         string?        AccountLabel     = null
@@ -2548,7 +2564,14 @@ public readonly record struct AgentStatusChanged(
 /// <summary>One slash command a hosted agent's harness offers, for the composer's `/` picker. JSON
 /// mirror of the server's <c>Capacitor.Api.Public.Abstractions.Agents.AgentSlashCommand</c> — the
 /// property names must keep matching that record.</summary>
-public record HostedAgentCommand(string Name, string? Description, string? ArgumentHint);
+/// <param name="BuiltIn">Whether it is the harness's own command, which runs only as the start of a message, rather than a
+/// skill or a custom one; null where the harness does not say.</param>
+public record HostedAgentCommand(
+        string  Name,
+        string? Description,
+        string? ArgumentHint,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? BuiltIn = null
+    );
 
 /// <summary>The daemon's post-launch report of a hosted agent's slash commands (an ACP
 /// available_commands_update, a Codex skills/list, a Claude probe). Single-record payload so the wire

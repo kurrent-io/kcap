@@ -214,7 +214,6 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
                 proc, client, cascadeId, modelId, model, ctx.Worktree.Path, policy,
                 loggers.CreateLogger<AntigravityEngineRuntime>(), time,
                 onDisposed: AntigravityHostedAgentRuntimeFactory.HomeDisposal(ctx, home, stateDir, _logger),
-                journal: ctx.Journal,
                 history: history) {
                 // Before the first turn: a clock assigned later stamps nothing for it.
                 ActivityClock = ctx.ActivityClock

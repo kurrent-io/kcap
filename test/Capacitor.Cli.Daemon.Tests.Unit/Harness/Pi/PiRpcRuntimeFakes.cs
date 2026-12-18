@@ -4,7 +4,6 @@ using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Harness.Pi;
-using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Pi;
@@ -221,7 +220,6 @@ internal static class PiRpcRuntimeFakes {
             TimeSpan?  readyDeadline  = null,
             TimeSpan?  stopGrace      = null,
             Action?    onDisposed     = null,
-            TranscriptJournal? journal = null,
             PiReviewerGuards?  reviewerGuards = null,
             TimeProvider?      time    = null,
             Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null,
@@ -240,7 +238,6 @@ internal static class PiRpcRuntimeFakes {
             readyDeadline:  readyDeadline,
             stopGrace:      stopGrace,
             onDisposed:     onDisposed,
-            journal:        journal,
             reviewerGuards: reviewerGuards,
             requestInteraction: requestInteraction,
             reopened:       reopened);

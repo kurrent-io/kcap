@@ -405,7 +405,8 @@ public class AgentOrchestratorCapabilityRefreshTests {
 
         await new ExperimentalSettingsStore(config.ConfigRoot)
             .SetAsync(config.Profiles.Name, ExperimentalFeatures.CodexAppServer.Id, true, CancellationToken.None);
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        // As long as the start above: on a loaded host the event and the refresh wait for the pool alike.
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(30);
         while (!config.CodexResolution.SwitchOn && DateTime.UtcNow < deadline) await Task.Delay(20);
         await orch.CapabilityRefreshForTest;
         await watcher.StopAsync(CancellationToken.None);

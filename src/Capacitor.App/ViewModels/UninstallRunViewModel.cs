@@ -135,15 +135,18 @@ public sealed class UninstallRunViewModel : ReactiveObject {
             _hadSettings ??= settings;
             _hadCommand  ??= command;
         }
+        var reported = new List<string>();
         try {
             result = await _cli.UninstallAsync(_purgeLocal, _keepConfig, line => {
                 // The CLI's own outcome line: a purge that was asked for may have found no server to purge.
                 if (line.Text.StartsWith("Purged the local server", StringComparison.Ordinal)) Interlocked.Exchange(ref purged, 1);
                 Console.Error.WriteLine($"kcap uninstall: {line.Text}");
+                NoteProblem(reported, line);
             }, CancellationToken.None);
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: could not run uninstall: {ex.Message}");
             ConfirmPurge(Volatile.Read(ref purged) == 1);
+            AddReportedProblems(reported, new StreamingResult(-1, false, []));
             Fail("Could not finish running uninstall. Try again.");
             return;
         }
@@ -151,6 +154,7 @@ public sealed class UninstallRunViewModel : ReactiveObject {
         ConfirmPurge(Volatile.Read(ref purged) == 1);
         if (result is not { ExitCode: 0, TimedOut: false }) {
             foreach (var line in result.Tail) Console.Error.WriteLine($"kcap uninstall: {line.Text}");
+            AddReportedProblems(reported, result);
             Fail(result switch {
                 { TimedOut: true } => "Uninstall took too long. The app is still installed. Try again.",
                 { ExitCode: -1 } when result.Tail.Any(line => line.Text == "kcap CLI not found") =>
@@ -240,4 +244,46 @@ public sealed class UninstallRunViewModel : ReactiveObject {
         _failureMessage = message;
         State = UninstallRunState.Failed;
     }
+
+    void AddReportedProblems(List<string> reported, StreamingResult result) {
+        List<string> lines;
+        lock (reported) lines = [.. reported];
+        if (lines.Count == 0) {
+            foreach (var line in result.Tail)
+                if (Reportable(line) is { } text) lines.Add(text);
+        }
+        if (lines.Count == 0) lines.Add(UnreportedProblem(result));
+        foreach (var line in lines) Lines.Add(line);
+    }
+
+    static void NoteProblem(List<string> reported, StreamedLine line) {
+        if (Reportable(line) is not { } text) return;
+        lock (reported) reported.Add(text);
+    }
+
+    // Stdout is the plan. A shown line is a sentence the command wrote for the user. An exception, a stack
+    // frame, a response body, or a bare code stays in the log, which already received the raw line.
+    static string? Reportable(StreamedLine line) {
+        var text = line.Text.Trim();
+        if (text.Length == 0 || text == "kcap CLI not found") return null;
+        if (text.StartsWith("at ", StringComparison.Ordinal) || text.StartsWith("--- ", StringComparison.Ordinal)) return null;
+        if (text[0] is '{' or '[' or '<' || text.StartsWith("HTTP/", StringComparison.Ordinal)) return null;
+
+        var exception = text.IndexOf("Exception", StringComparison.Ordinal);
+        if (exception >= 0) {
+            var type = text.LastIndexOfAny([' ', ':'], exception);
+            text = (type > 0 ? text[..type] : "").Trim().TrimEnd(':', ' ');
+        }
+
+        if (!text.Contains(' ')) return null;
+        if (line.Kind != ProcessStreamKind.Stderr && !text.StartsWith("Could not ", StringComparison.Ordinal)) return null;
+        return text;
+    }
+
+    static string UnreportedProblem(StreamingResult result) => result switch {
+        { TimedOut: true } => "Uninstall took too long and was stopped.",
+        { ExitCode: -1 } when result.Tail.Any(line => line.Text == "kcap CLI not found") =>
+            "kcap’s command-line tool is missing.",
+        _ => "The uninstall stopped without reporting what failed.",
+    };
 }

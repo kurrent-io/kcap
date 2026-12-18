@@ -8,6 +8,8 @@ namespace Capacitor.Cli.Ide;
 /// <param name="Model">Absent or empty starts the vendor's default.</param>
 /// <param name="PermissionMode">For <c>claude</c>; absent or blank starts in <c>manual</c>, as the desktop does.</param>
 /// <param name="CodexSandbox">For <c>codex</c>, with <c>CodexApproval</c>; both absent take the daemon's default.</param>
+/// <param name="Prompt">The first message, typed in as it is. <c>Message</c> takes its place.</param>
+/// <param name="Message">The first message as its pieces, which kcap writes the way the coding tool reads them.</param>
 /// <param name="Attachments">Paths of files on this machine, uploaded before the launch.</param>
 /// <param name="Visibility"><c>none</c> or <c>org</c>; absent leaves the agent to its owner.</param>
 /// <param name="Resume">Starts an ended session again where it ran, in place of a runner, repository and vendor, which it
@@ -34,7 +36,8 @@ internal sealed record StartAgentParams(
     string? Visibility,
     StartResume? Resume = null,
     StartNextWork? NextWork = null,
-    StartHandoff? Handoff = null);
+    StartHandoff? Handoff = null,
+    MessagePiece[]? Message = null);
 
 internal sealed record StartHandoff(string? SessionId);
 

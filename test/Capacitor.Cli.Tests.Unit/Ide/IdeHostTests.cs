@@ -73,14 +73,15 @@ public partial class IdeHostTests {
             Messages = new AgentMessages(
                 Lane.PendingInputSubject, Lane.HeldMessagesSubject, Lane.Status, Directory.SessionAgents, Ide.WatchedAccess, Established, Held);
             Ide.Messages = Messages.Changes;
+            Ide.RemoteDaemons = RemoteAgents.Daemons;
             Ide.Attach(_loop);
             Launches = new LaunchHost(
                 Ide, Daemon, Lane, Launch, Uploader, Directory, Sessions, () => { OnListRepositories?.Invoke(); return Task.FromResult(KnownRepositories); }, root => root,
                 new RepoIdentityResolver(_ => origin), MachineHere, ServerUrl, (request, _) => ProbeResume(request), (id, _) => ReadSession(id), NextWork, Time,
-                (request, _) => ProbeHandoff(request), path => Origins.GetValueOrDefault(path),
+                (request, _) => ProbeHandoff(request), Lookup, path => Origins.GetValueOrDefault(path),
                 new LocalCheckoutFinder(new RepoIdentityResolver(path => Origins.GetValueOrDefault(path)), path => path));
             Launches.Attach(_loop);
-            Control = new AgentControlHost(Ide, Ops, Lane, RemoteAgents, Daemon.Status, (id, key, ct) => PressKey(id, key, ct), Held, Messages.Decided);
+            Control = new AgentControlHost(Ide, Ops, Lane, RemoteAgents, Daemon.Status, (id, key, ct) => PressKey(id, key, ct), Held, Messages.Decided, Lookup);
             Control.Attach(_loop);
             _run = _loop.RunAsync(CancellationToken.None);
         }
@@ -102,6 +103,7 @@ public partial class IdeHostTests {
         public LaunchHost Launches { get; }
         public AgentControlHost Control { get; }
         public ScriptedLocalControlOps Ops { get; } = new();
+        AgentLookup Lookup => field ??= new(Ops, Daemon.Status, Lane);
         public FakeRemoteAgents RemoteAgents { get; } = new();
         public ScriptedLaunchClient Launch { get; } = new();
         public ScriptedUploader Uploader { get; } = new();

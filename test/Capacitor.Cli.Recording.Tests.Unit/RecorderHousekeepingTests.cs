@@ -9,6 +9,7 @@ using Capacitor.Cli.Core.Harness.Titles;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.RepoInstructions;
 using Capacitor.Cli.Core.Workspace;
+using Capacitor.Cli.Recording.Harness.MistralVibe;
 using Capacitor.Cli.Recording.PrDetection;
 using Microsoft.Extensions.Time.Testing;
 using WireMock.RequestBuilders;
@@ -42,10 +43,10 @@ public class RecorderHousekeepingTests {
 
     RecorderHousekeeping MuseHousekeeping(
         string transcript, string serverUrl = "http://127.0.0.1:1", string vendor = "muse", Action<string>? log = null, Action? beat = null,
-        Func<Func<Task>, Task>? carry = null) => new(
-        new RecordingSource(Session, null, transcript, vendor, null), skipTitle: false, parentPid: null, _host,
+        Func<Func<Task>, Task>? carry = null, string? agentId = null, TimeProvider? time = null) => new(
+        new RecordingSource(Session, agentId, transcript, vendor, null), skipTitle: false, parentPid: null, _host,
         Config.Root, Resolutions.At(serverUrl, Config.Root), TestHarnesses.Under(Home), new FixedCapacitorHttpClient(),
-        new GitProviderRouter(), TimeProvider.System, new AccountStore(Config.PathTo("accounts")), Home, log ?? (_ => { }), beat ?? (() => { })) {
+        new GitProviderRouter(), time ?? TimeProvider.System, new AccountStore(Config.PathTo("accounts")), Home, log ?? (_ => { }), beat ?? (() => { })) {
         Carry = carry,
     };
 
@@ -86,6 +87,90 @@ public class RecorderHousekeepingTests {
 
         await Assert.That(await housekeeping.PostLinkedPullRequestAsync(Session, Pr, createdInSession: true, CancellationToken.None)).IsTrue();
         await Assert.That(sentInside).IsEqualTo(1);
+    }
+
+    /// <summary>One journal record, as Vibe writes it: the turn's newest message beside the state the turn is in.</summary>
+    static string TurnDelta(string turn, string status) =>
+        """{"type":"projection_delta","payload":{"delta":[{"op":"append_entry","entry":{"id":"TURN-STATUS","type":"message","role":"assistant","content":"x"}},{"op":"set_envelope","state":{"latestTurn":{"id":"TURN","status":"STATUS"}}}]}}"""
+            .Replace("TURN", turn).Replace("STATUS", status);
+
+    static async Task TickAsync(RecorderHousekeeping housekeeping, string transcript) {
+        housekeeping.RefreshTranscript(transcript);
+        await housekeeping.AfterDrainAsync(Delivered(transcript), transcript, [], CancellationToken.None);
+    }
+
+    static WatchState Delivered(string transcript) => new() { LinesProcessed = File.ReadAllLines(transcript).Length };
+
+    /// <summary>The store names a turn finished in the same write as its last message, so the stop goes out once
+    /// that message is drained, and once for each turn.</summary>
+    [Test]
+    public async Task Each_finished_vibe_turn_posts_one_stop() {
+        using var server     = Answering("/hooks/stop", 200);
+        var       transcript = Tmp.PathTo("live/s.jsonl");
+        var       journal    = Tmp.CreateFile("store/journal/1.jsonl", new[] { TurnDelta("turn-1", "in_progress") });
+        MistralVibeLiveTranscript.Follow(Tmp.PathTo("store"), transcript, model: null);
+        // The stop has one attempt with a real deadline, which a slow runner can outlast.
+        var housekeeping = MuseHousekeeping(transcript, server.Url!, vendor: "mistral-vibe", time: new FakeTimeProvider());
+
+        await TickAsync(housekeeping, transcript);
+        await Assert.That(server.LogEntries).IsEmpty();
+
+        File.AppendAllLines(journal, [TurnDelta("turn-1", "completed")]);
+        var beforeTheLastMessage = Delivered(transcript);
+        housekeeping.RefreshTranscript(transcript);
+        await housekeeping.AfterDrainAsync(beforeTheLastMessage, transcript, [], CancellationToken.None);
+        await Assert.That(server.LogEntries).IsEmpty().Because("the server has not taken the turn's last message yet");
+
+        await TickAsync(housekeeping, transcript);
+        await TickAsync(housekeeping, transcript);
+
+        var stop = JsonNode.Parse(server.LogEntries.Single().RequestMessage.Body!)!;
+        await Assert.That((string?)stop["session_id"]).IsEqualTo(Session);
+        await Assert.That((string?)stop["hook_event_name"]).IsEqualTo("Stop");
+
+        File.AppendAllLines(journal, [TurnDelta("turn-2", "in_progress")]);
+        await TickAsync(housekeeping, transcript);
+        await Assert.That(server.LogEntries.Count).IsEqualTo(1);
+
+        File.AppendAllLines(journal, [TurnDelta("turn-2", "completed")]);
+        await TickAsync(housekeeping, transcript);
+        await Assert.That(server.LogEntries.Count).IsEqualTo(2);
+    }
+
+    /// <summary>A subagent's turn ending says nothing about whether its parent is waiting.</summary>
+    [Test]
+    public async Task A_vibe_subagents_finished_turn_posts_no_stop() {
+        using var server     = Answering("/hooks/stop", 200);
+        var       transcript = Tmp.PathTo("live/child.jsonl");
+        Tmp.CreateFile("child-1/journal/1.jsonl", new[] { TurnDelta("turn-1", "completed") });
+        MistralVibeLiveTranscript.Follow(Tmp.PathTo("child-1"), transcript, model: null);
+
+        await TickAsync(MuseHousekeeping(transcript, server.Url!, vendor: "mistral-vibe", agentId: "child-1"), transcript);
+
+        await Assert.That(server.LogEntries).IsEmpty();
+    }
+
+    /// <summary>A child store names its own parent, so a subagent is recorded even when the parent's history stops naming it.</summary>
+    [Test]
+    public async Task A_vibe_subagent_its_parent_never_names_is_recorded_once() {
+        using var server     = SubagentStartAnswers(200);
+        var       transcript = Tmp.PathTo("live/s.jsonl");
+        var       time       = new FakeTimeProvider();
+        Tmp.CreateFile("store/parent-1/journal/1.jsonl", new[] { TurnDelta("turn-1", "in_progress") });
+        Tmp.CreateFile("store/child-abc1/journal/1.jsonl", new[] { TurnDelta("turn-1", "in_progress") });
+        Tmp.CreateFile("store/child-abc1/listing-summary.json",
+            """{"entry":{"identity":{"kind":"subagent","root_session_id":"parent-1","parent_session_id":"parent-1"}}}""");
+        MistralVibeLiveTranscript.Follow(Tmp.PathTo("store/parent-1"), transcript, model: null);
+        var housekeeping = MuseHousekeeping(transcript, server.Url!, vendor: "mistral-vibe", time: time);
+
+        for (var i = 0; i < 4; i++) {
+            await TickAsync(housekeeping, transcript);
+            time.Advance(TimeSpan.FromSeconds(4));
+        }
+
+        var start = JsonNode.Parse(server.LogEntries.Single().RequestMessage.Body!)!;
+        await Assert.That((string?)start["agent_id"]).IsEqualTo("abc1");
+        await Assert.That(_host.Started.Single().AgentId).IsEqualTo("abc1");
     }
 
     static readonly string[] LinkFields = ["owner", "repo_name", "pr_number", "pr_title", "pr_url", "pr_head_ref", "branch"];

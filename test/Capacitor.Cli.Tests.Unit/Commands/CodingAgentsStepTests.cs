@@ -2019,6 +2019,20 @@ public class CodingAgentsStepTests {
         await Assert.That(result.KiroMcpRegistered).IsTrue();
     }
 
+    [Test]
+    public async Task Kiro_without_kiro_cli_but_with_crew_leaves_crews_outcome_to_its_own_line() {
+        var sink       = new Sink();
+        var options    = new Options(SkipClaude: true, SkipCodex: true, SkipCursor: true, SkipCopilot: true, NoPrompt: true);
+        var detected   = new DetectedAgents(Claude: false, Codex: false, Cursor: false, Copilot: false, Kiro: true, KiroCli: false);
+        var installers = new InstallerCalls().AsInstallers() with { InstallKiroCrewHook = () => KiroCrewHookInstaller.Outcome.Failed };
+
+        await RunAsync(options, detected, WithCrew(TestPaths()), installers, prompt: _ => true, writeLine: sink.Write);
+
+        var line = sink.Lines.Single(l => l.Contains("kiro-cli is not on PATH"));
+        await Assert.That(line).Contains("If you install it later, run: kcap plugin install --kiro");
+        await Assert.That(line).DoesNotContain("Crew");
+    }
+
     /// <summary>The missing-kiro-cli line names only what setup will still install, never a part a flag skips.</summary>
     [Test]
     public async Task Kiro_without_kiro_cli_under_skip_kiro_mcp_does_not_promise_mcp() {
@@ -2186,6 +2200,21 @@ public class CodingAgentsStepTests {
         await Assert.That(result.AnyHooksInstalled).IsTrue();
         await Assert.That(calls.AgentSkillsInstalls.Select(x => x.Dst)).Contains("/fake/.kiro/crew/skills");
         await Assert.That(result.KiroCrewSkillsInstalled).IsTrue();
+    }
+
+    [Test]
+    [Arguments(KiroCrewHookInstaller.Outcome.Written, true)]
+    [Arguments(KiroCrewHookInstaller.Outcome.Unchanged, false)]
+    public async Task Kiro_crew_hook_already_current_still_counts_as_installed(KiroCrewHookInstaller.Outcome outcome, bool listed) {
+        var options    = new Options(SkipClaude: true, SkipCodex: true, SkipCursor: true, SkipCopilot: true, NoPrompt: true, SkipKiro: false);
+        var detected   = new DetectedAgents(Claude: false, Codex: false, Cursor: false, Copilot: false, Kiro: true, KiroCli: false);
+        var paths      = WithCrew(TestPaths());
+        var installers = new InstallerCalls().AsInstallers() with { InstallKiroCrewHook = () => outcome };
+
+        var result = await RunAsync(options, detected, paths, installers, prompt: _ => true, writeLine: new Sink().Write);
+
+        await Assert.That(SetupCommand.InstalledHarnesses(result)).Contains(HarnessId.Kiro.VendorId);
+        await Assert.That(CodingAgentsStep.InstalledPaths(result, paths).Contains(paths.KiroCrewHookScript)).IsEqualTo(listed);
     }
 
     [Test]

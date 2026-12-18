@@ -36,6 +36,11 @@ public sealed class KiroCrewPaths {
     /// <summary>Crew's chat-to-Kiro-session map: <c>{chat key: {sid, discarded_sid}}</c>.</summary>
     public string SessionMapJson => Path.Combine(Root, "session_map.json");
 
+    /// <summary>A chat's transcript, its first line the chat's metadata. Crew names it by the chat's key with
+    /// every character outside letters, digits, <c>_</c>, <c>-</c> and <c>.</c> replaced.</summary>
+    public string ChatTranscript(string chatKey) =>
+        Path.Combine(Root, "sessions", string.Concat(chatKey.Select(c => char.IsLetterOrDigit(c) || c is '_' or '-' or '.' ? c : '_')) + ".jsonl");
+
     /// <summary>Whether Crew has run here — it creates its root on first launch.</summary>
     public bool IsPresent() => Directory.Exists(Root);
 }

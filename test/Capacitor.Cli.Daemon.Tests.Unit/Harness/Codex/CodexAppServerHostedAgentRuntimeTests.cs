@@ -511,6 +511,114 @@ public class CodexAppServerHostedAgentRuntimeTests {
         await runtime.DisposeAsync();
     }
 
+    static JsonObject TurnOf(string thread, string turnId, string status) => new() {
+        ["threadId"] = thread, ["turn"] = new JsonObject { ["id"] = turnId, ["status"] = status, ["items"] = new JsonArray() },
+    };
+
+    static async Task<List<AcpEventEnvelope>> DrainUntilAsync(CodexAppServerHostedAgentRuntime runtime, Func<AcpEventEnvelope, bool> last) {
+        var seen     = new List<AcpEventEnvelope>();
+        var deadline = DateTime.UtcNow + HangGuard;
+        while (!seen.Any(last)) {
+            if (DateTime.UtcNow > deadline) throw new TimeoutException("the awaited envelope never arrived");
+            seen.AddRange(DrainAvailable(runtime));
+            await Task.Delay(10);
+        }
+        return seen;
+    }
+
+    static JsonObject MessageOn(string thread, string type, string id, string text) => new() {
+        ["threadId"] = thread, ["turnId"] = "turn-1",
+        ["item"] = type == "userMessage"
+            ? new JsonObject { ["type"] = type, ["id"] = id, ["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = text }) }
+            : new JsonObject { ["type"] = type, ["id"] = id, ["text"] = text },
+    };
+
+    /// <summary>A completed turn that names no turn ends whichever is active, so another thread's must not reach it.</summary>
+    [Test]
+    [Arguments("sub-turn")]
+    [Arguments(null)]
+    public async Task Another_threads_turn_does_not_end_the_agents(string? turnId) {
+        var fake = new FakeCodexAppServer { HoldTurnOpen = true };
+        var (runtime, _, _) = Build(_ => fake, Launch(), emitEnvelopes: true);
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+        await runtime.SendUserInputAsync("first").WaitAsync(HangGuard);
+
+        await fake.SendNotificationAsync("turn/started", TurnOf("sub-thread", "sub-turn", "inProgress"));
+        var completed = TurnOf("sub-thread", "sub-turn", "completed");
+        if (turnId is null) completed["turn"]!.AsObject().Remove("id");
+        await fake.SendNotificationAsync("turn/completed", completed);
+        await fake.SendNotificationAsync("item/completed", MessageOn(fake.ThreadId, "agentMessage", "m1", "still working"));
+        await DrainUntilAsync(runtime, e => e.ItemId == "m1");
+
+        await runtime.SendUserInputAsync("second").WaitAsync(HangGuard);
+        await Assert.That(fake.LastSteerExpectedTurnId).IsEqualTo("turn-1");
+
+        await runtime.DisposeAsync();
+    }
+
+    /// <summary>A compaction's turn is the next the agent's own thread starts. A subagent works on beside it and can start
+    /// or end a turn first.</summary>
+    [Test]
+    public async Task Another_threads_turn_is_not_taken_for_a_compactions() {
+        var fake = new FakeCodexAppServer { HoldCompaction = true };
+        var (runtime, _, _) = Build(_ => fake, Launch(), emitEnvelopes: true);
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+        var dispatch = Guid.NewGuid();
+
+        var start = runtime.StartCompaction(dispatch);
+        await fake.CompactionRequested.WaitAsync(HangGuard);
+        await fake.SendNotificationAsync("turn/started", TurnOf("sub-thread", "sub-turn", "inProgress"));
+        await fake.SendNotificationAsync("turn/completed", TurnOf("sub-thread", "sub-turn", "completed"));
+        await fake.SendNotificationAsync("item/completed", MessageOn(fake.ThreadId, "agentMessage", "m1", "marker"));
+        var before = await DrainUntilAsync(runtime, e => e.ItemId == "m1");
+
+        await Assert.That(before.Any(e => e.DispatchId == dispatch)).IsFalse();
+        await Assert.That(start.Finished!.IsCompleted).IsFalse();
+
+        fake.ReleaseCompaction();
+        await start.Finished!.WaitAsync(HangGuard);
+        await DrainUntilAsync(runtime, e => e.DispatchId == dispatch);
+
+        await runtime.DisposeAsync();
+    }
+
+    /// <summary>A subagent's prompt can repeat the user's words, and its usage and reroutes describe another thread.</summary>
+    [Test]
+    public async Task A_subagents_prompt_usage_and_reroute_are_not_the_agents() {
+        const string sub = "22222222-2222-7222-8222-222222222222";
+        var fake = new FakeCodexAppServer { HoldTurnOpen = true };
+        var (runtime, _, _) = Build(_ => fake, Launch(), emitEnvelopes: true);
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+        var dispatch = Guid.NewGuid();
+        await runtime.SendDispatchedInputAsync("read a", dispatch).WaitAsync(HangGuard);
+        var model = runtime.ResolvedModel;
+
+        await fake.SendNotificationAsync("item/started", new JsonObject {
+            ["threadId"] = fake.ThreadId, ["turnId"] = "turn-1",
+            ["item"] = new JsonObject {
+                ["type"] = "subAgentActivity", ["id"] = "call-1", ["kind"] = "started", ["agentThreadId"] = sub, ["agentPath"] = "/root/reader",
+            },
+        });
+        await fake.SendNotificationAsync("item/completed", MessageOn(sub, "userMessage", "sub-prompt", "read a"));
+        await fake.SendNotificationAsync("model/rerouted", new JsonObject { ["threadId"] = sub, ["turnId"] = "t", ["toModel"] = "gpt-elsewhere" });
+        await fake.SendNotificationAsync("thread/tokenUsage/updated", new JsonObject {
+            ["threadId"] = sub, ["turnId"] = "t",
+            ["tokenUsage"] = new JsonObject {
+                ["total"] = new JsonObject { ["inputTokens"] = 5, ["outputTokens"] = 1, ["totalTokens"] = 6 },
+                ["last"]  = new JsonObject { ["inputTokens"] = 5, ["outputTokens"] = 1, ["totalTokens"] = 6 },
+            },
+        });
+        await fake.SendNotificationAsync("item/completed", MessageOn(fake.ThreadId, "userMessage", "own-prompt", "read a"));
+        var seen = await DrainUntilAsync(runtime, e => e.ItemId == "own-prompt");
+
+        await Assert.That(seen.Single(e => e.ItemId == "sub-prompt").DispatchId).IsNull();
+        await Assert.That(seen.Single(e => e.ItemId == "own-prompt").DispatchId).IsEqualTo(dispatch);
+        await Assert.That(runtime.ResolvedModel).IsEqualTo(model);
+        await Assert.That(runtime.Usage).IsNull();
+
+        await runtime.DisposeAsync();
+    }
+
     [Test]
     public async Task Input_on_an_active_turn_is_steered_not_restarted() {
         var fake = new FakeCodexAppServer { HoldTurnOpen = true };

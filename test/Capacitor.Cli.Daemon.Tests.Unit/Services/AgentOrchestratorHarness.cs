@@ -52,7 +52,8 @@ internal static class AgentOrchestratorHarness {
             // Given that config too; the caller disposes what it returns.
             Func<DaemonConfig, ModAttachments>?                 attachments            = null,
             // Where the orchestrator's harness registry finds vendor CLIs; nothing by default.
-            BinaryProbe?                                        harnessBinaries        = null
+            BinaryProbe?                                        harnessBinaries        = null,
+            IHostedSubagents?                                   subagents              = null
         ) {
         var daemonStore    = new TempDaemonStore();
         var configRoot   = new TempConfigRoot();
@@ -128,7 +129,8 @@ internal static class AgentOrchestratorHarness {
             readings,
             recorder?.Invoke(config),
             attachments?.Invoke(config),
-            harnessBinaries ?? TestBinaries.None
+            harnessBinaries ?? TestBinaries.None,
+            subagents
         );
     }
 
@@ -164,7 +166,8 @@ internal static class AgentOrchestratorHarness {
                 AccountReadingSink?                                     readings,
                 DaemonRecorder?                                         recorder,
                 ModAttachments?                                         attachments,
-                BinaryProbe                                             harnessBinaries
+                BinaryProbe                                             harnessBinaries,
+                IHostedSubagents?                                       subagents
             ) : base(
             config,
             configRoot.Root,
@@ -190,7 +193,8 @@ internal static class AgentOrchestratorHarness {
             policySnapshots: new PolicySnapshotProvider(configRoot.Root),
             readings: readings,
             recorder: recorder,
-            attachments: attachments
+            attachments: attachments,
+            subagents: subagents
         ) {
             _tmp    = tmp;
             _config = configRoot;
@@ -261,6 +265,10 @@ internal static class AgentOrchestratorHarness {
             Kind = kind,
             IsPrivate = isPrivate,
             Journal = journal,
+            // As a launch builds it: an agent with a journal records through its own stage.
+            TranscriptStage = journal is not null && runtime is IAcpTranscriptSource source
+                ? new TranscriptRedactionStage(source.Envelopes, source.EnvelopesAreLossless, journal, NullLogger.Instance, TimeProvider.System)
+                : null,
             Placement = placement
         };
 

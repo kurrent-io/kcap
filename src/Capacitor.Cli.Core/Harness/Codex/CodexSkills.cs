@@ -39,6 +39,7 @@ public static class CodexSkills {
         list.Add(new HostedAgentCommand(
             name,
             string.IsNullOrWhiteSpace(description) ? null : description,
-            ArgumentHint: null));
+            ArgumentHint: null,
+            BuiltIn: false));
     }
 }

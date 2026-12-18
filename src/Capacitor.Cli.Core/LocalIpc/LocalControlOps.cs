@@ -42,6 +42,12 @@ public interface ILocalControlOps {
     Task<ResumeProbeReplyDto?> ProbeResumeAsync(ResumeProbeRequestDto request, CancellationToken ct);
     /// Empty when the agent reported none or the exchange failed.
     Task<IReadOnlyList<HostedAgentCommand>> ListCommandsAsync(string agentId, CancellationToken ct);
+
+    /// <summary>Goes only to a daemon advertising <see cref="AgentLookupIpc.Capability"/>.</summary>
+    Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct);
+
+    /// <summary>Goes only to a daemon advertising <see cref="AgentLookupIpc.Capability"/>.</summary>
+    Task<Files.FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct);
 }
 
 /// One-shot Core IPC operations behind a fresh socket per call — no Hello negotiation (callers
@@ -343,6 +349,40 @@ public sealed class LocalControlOps(DaemonStore store, string daemonName, TimePr
             return JsonSerializer.Deserialize(reply.Text, AgentCommandsIpcJsonContext.Default.HostedAgentCommandArray) ?? [];
         } catch (JsonException) {
             return [];
+        }
+    }
+
+    public async Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) {
+        var json = JsonSerializer.Serialize(query, AgentLookupIpcJsonContext.Default.CommandsQueryDto);
+        var reply = await LookupAsync(LocalFrame.CommandsQuery(json), FrameType.CommandsQueryReply, ct);
+        try {
+            return reply is null ? new([], AgentLookupIpc.DaemonUnreachable)
+                : JsonSerializer.Deserialize(reply, AgentLookupIpcJsonContext.Default.CommandsQueryReplyDto) ?? new([], AgentLookupIpc.DaemonUnreachable);
+        } catch (JsonException) {
+            return new([], AgentLookupIpc.DaemonUnreachable);
+        }
+    }
+
+    public async Task<Files.FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) {
+        var json = JsonSerializer.Serialize(query, AgentLookupIpcJsonContext.Default.FilesQueryDto);
+        var reply = await LookupAsync(LocalFrame.FilesQuery(json), FrameType.FilesQueryReply, ct);
+        try {
+            return reply is null ? new([], AgentLookupIpc.DaemonUnreachable)
+                : JsonSerializer.Deserialize(reply, AgentLookupIpcJsonContext.Default.FileSearchResult) ?? new([], AgentLookupIpc.DaemonUnreachable);
+        } catch (JsonException) {
+            return new([], AgentLookupIpc.DaemonUnreachable);
+        }
+    }
+
+    // A probe starts the coding tool, which can take most of HarnessCommandProbes' own 30 seconds.
+    internal TimeSpan LookupReplyTimeout = TimeSpan.FromSeconds(40);
+
+    async Task<string?> LookupAsync(LocalFrame request, FrameType replyType, CancellationToken ct) {
+        try {
+            var reply = await ExchangeAsync(request, LookupReplyTimeout, ct);
+            return reply.Type == replyType ? reply.Text : null;
+        } catch (LocalControlOpsException) {
+            return null;
         }
     }
 

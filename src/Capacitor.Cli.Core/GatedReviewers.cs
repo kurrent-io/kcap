@@ -3,6 +3,7 @@ using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Core.Harness.Gemini;
 using Capacitor.Cli.Core.Harness.Grok;
 using Capacitor.Cli.Core.Harness.Kiro;
+using Capacitor.Cli.Core.Harness.MistralVibe;
 using Capacitor.Cli.Core.Harness.Muse;
 using Capacitor.Cli.Core.Harness.OpenCode;
 using Capacitor.Cli.Core.Harness.Pi;
@@ -48,15 +49,17 @@ public static class GatedReviewers {
         For<OpenCodeHarness>   ("KCAP_OPENCODE_UNATTENDED_REVIEWER"),
         For<PiHarness>         ("KCAP_PI_UNATTENDED_REVIEWER"),
         For<GrokHarness>       ("KCAP_GROK_UNATTENDED_REVIEWER"),
-        For<MuseHarness>       ("KCAP_MUSE_UNATTENDED_REVIEWER")
+        For<MuseHarness>       ("KCAP_MUSE_UNATTENDED_REVIEWER"),
+        // The daemon launches the ACP server, and the path override names it, not the vibe command.
+        For<MistralVibeHarness>("KCAP_VIBE_UNATTENDED_REVIEWER", MistralVibeHarness.AcpBinary)
     ];
 
     /// <summary>The opt-out switch is the only thing a row states for itself. The vendor token and its
-    /// binary are the harness's; the path override is <see cref="HarnessOverrides"/>'s.</summary>
-    static GatedReviewer For<TSelf>(string enableEnvVar) where TSelf : IHarness<TSelf> =>
-        new(TSelf.Id.VendorId, TSelf.CliBinary, TSelf.Id.PathEnvVar, enableEnvVar);
+    /// binary are the harness's unless the daemon launches another of its binaries; the path override is <see cref="HarnessOverrides"/>'s.</summary>
+    static GatedReviewer For<TSelf>(string enableEnvVar, string? binary = null) where TSelf : IHarness<TSelf> =>
+        new(TSelf.Id.VendorId, binary ?? TSelf.CliBinary, TSelf.Id.PathEnvVar, enableEnvVar);
 
-    /// <summary>For usage text: <c>kiro | gemini | antigravity | opencode | pi | grok | muse</c>.</summary>
+    /// <summary>For usage text: <c>kiro | gemini | antigravity | opencode | pi | grok | muse | mistral-vibe</c>.</summary>
     public static string VendorList => string.Join(" | ", All.Select(r => r.Vendor));
 
     /// <summary>Case-insensitive lookup, null when the vendor is not gated (or not a vendor).</summary>

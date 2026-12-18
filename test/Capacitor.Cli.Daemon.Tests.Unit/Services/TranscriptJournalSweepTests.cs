@@ -56,6 +56,44 @@ public class TranscriptJournalSweepTests {
     /// Antigravity spawns one child per turn, so its PID record can be absent BETWEEN turns while
     /// the runtime + journal are still live — the id-live check must save the journal even with no
     /// PID record on disk, not just alongside one.
+    /// A session's journal name is dropped once it is as old as a journal the sweep removes and the journal it names is
+    /// gone; it stays while younger, or while that journal is still kept.
+    [Test]
+    public async Task Deletes_only_old_session_journal_names_whose_journal_is_gone() {
+        using var tmp  = new TempDir();
+        var time       = new FakeTimeProvider(Now);
+        var kept       = Journal(tmp, "agent-kept", TimeSpan.FromDays(1));
+        var old        = tmp.CreateFile(["transcripts", "sessions", AgentFileNames.For("sess_old")], AgentFileNames.For("agent-gone") + ".jsonl");
+        var young      = tmp.CreateFile(["transcripts", "sessions", AgentFileNames.For("sess_young")], AgentFileNames.For("agent-gone") + ".jsonl");
+        var live       = tmp.CreateFile(["transcripts", "sessions", AgentFileNames.For("sess_live")], Path.GetFileName(kept));
+        foreach (var marker in new[] { old, live }) File.SetLastWriteTimeUtc(marker, (Now - TranscriptJournalSweep.Retention - TimeSpan.FromDays(1)).UtcDateTime);
+        File.SetLastWriteTimeUtc(young, (Now - TimeSpan.FromDays(1)).UtcDateTime);
+
+        await Sweep(tmp, time).RunOnceAsync(CancellationToken.None);
+
+        await Assert.That((File.Exists(old), File.Exists(young), File.Exists(live))).IsEqualTo((false, true, true));
+    }
+
+    /// A copy of a session's chat a daemon left part-way is removed, however recent. One still being made, which holds its
+    /// journal's lock, is kept even when it carries the old time of the journal it copies, and so is a file the daemon
+    /// never makes.
+    [Test]
+    public async Task Deletes_only_abandoned_journal_copies() {
+        using var tmp = new TempDir();
+        var time      = new FakeTimeProvider(Now);
+        var locks     = new JournalPathLocks();
+        var expired   = (Now - TranscriptJournalSweep.Retention - TimeSpan.FromDays(1)).UtcDateTime;
+        var abandoned = tmp.CreateFile(["transcripts", AgentFileNames.For("agent-died") + ".jsonl.0000000000000000000000000000000a.tmp"], "{}\n");
+        var copying   = tmp.CreateFile(["transcripts", AgentFileNames.For("agent-copying") + ".jsonl.0000000000000000000000000000000b.tmp"], "{}\n");
+        var foreign   = tmp.CreateFile(["transcripts", "notes.jsonl.backup.tmp"], "{}\n");
+        foreach (var file in new[] { copying, foreign }) File.SetLastWriteTimeUtc(file, expired);
+        using var held = await locks.AcquireAsync(Path.Combine(tmp.Path, "transcripts", AgentFileNames.For("agent-copying") + ".jsonl"), TimeSpan.FromSeconds(1), CancellationToken.None);
+
+        await Sweep(tmp, time, locks).RunOnceAsync(CancellationToken.None);
+
+        await Assert.That((File.Exists(abandoned), File.Exists(copying), File.Exists(foreign))).IsEqualTo((false, true, true));
+    }
+
     [Test]
     public async Task Skips_a_journal_whose_id_is_a_live_agent_even_without_a_pid_record() {
         using var tmp = new TempDir();

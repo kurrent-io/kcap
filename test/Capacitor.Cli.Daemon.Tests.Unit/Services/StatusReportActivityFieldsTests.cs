@@ -3,6 +3,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
@@ -65,7 +66,7 @@ public class StatusReportActivityFieldsTests {
     public async Task Serialized_property_names_are_exactly_the_pinned_snake_case_wire_tokens() {
         var info = new LiveAgentInfo(
             "a1", "ReviewFlow", DateTimeOffset.UtcNow, "flow-1", "reviewer",
-            ActivitySeq: 5, IdleForMs: 10, TurnInFlight: true, LaunchStage: "spawned");
+            ActivitySeq: 5, IdleForMs: 10, TurnInFlight: true, LaunchStage: "spawned", TurnEndedQuietly: true);
 
         var json = JsonSerializer.Serialize(info, CapacitorJsonContext.Default.LiveAgentInfo);
 
@@ -73,6 +74,7 @@ public class StatusReportActivityFieldsTests {
         await Assert.That(json).Contains("\"idle_for_ms\":10");
         await Assert.That(json).Contains("\"turn_in_flight\":true");
         await Assert.That(json).Contains("\"launch_stage\":\"spawned\"");
+        await Assert.That(json).Contains("\"turn_ended_quietly\":true");
     }
 
     [Test]
@@ -93,6 +95,22 @@ public class StatusReportActivityFieldsTests {
         agent.ActivityClock.SetLaunchStage("initialized"); // genuine transition #2
         await WaitHarness.PollUntilAsync(() => server.SendCount >= 2);
         await Assert.That(server.SendCount).IsEqualTo(2);
+    }
+
+    /// <summary>A turn the terminal ends by falling quiet, as Claude's does when interrupted before it answers, reaches
+    /// the server at once rather than on the next periodic report.</summary>
+    [Test]
+    public async Task A_turn_that_ends_quietly_is_reported_at_once() {
+        var time   = new FakeTimeProvider();
+        var server = new StatusReportCountingServerConnection();
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(server, new SpyPtyProcessFactory(),
+            new Dictionary<string, IHostedAgentLauncher>(), timeProvider: time);
+        orch.SeedAgentForTest("quiet-1");
+
+        time.Advance(AgentActivityClock.QuietTurn);
+
+        await WaitHarness.PollUntilAsync(() => server.Last is not null);
+        await Assert.That(server.Last!.Value.LiveAgents.Single().TurnEndedQuietly).IsTrue();
     }
 
     [Test]
@@ -186,8 +204,11 @@ public class StatusReportActivityFieldsTests {
         int _sendCount;
         public int SendCount => Volatile.Read(ref _sendCount);
 
+        public DaemonStatusReport? Last { get; private set; }
+
         public override Task DaemonStatusReportAsync(DaemonStatusReport report) {
             Interlocked.Increment(ref _sendCount);
+            Last = report;
             if (throwOnSend) throw new InvalidOperationException("simulated status-report send failure");
             return Task.CompletedTask;
         }

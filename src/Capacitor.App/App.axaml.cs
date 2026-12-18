@@ -1443,9 +1443,11 @@ public partial class App : Application {
         var readingSubject = appSubject.Replay(1).RefCount();
         var remoteTranscripts = new RemoteTranscriptCache(readingSubject, sessionAccess.Transitions);
         _remoteTranscripts = remoteTranscripts;
-        // Sessions the rail hides are not read: nothing would show their PRs.
+        // Sessions the rail hides, or every session while the main window is hidden, are not read: nothing would show their PRs.
         var railShown = new ReplaySubject<Func<AgentRow, bool>>(1);
-        var pullRequestTones = new PullRequestToneCache(directory, readers, TimeProvider.System, railShown);
+        var mainWindowShown = new BehaviorSubject<bool>(false);
+        var pullRequestTones = new PullRequestToneCache(directory, readers, TimeProvider.System,
+            PullRequestToneCache.RowsShownWhile(mainWindowShown, railShown));
         _pullRequestTones = pullRequestTones;
         var pendingWakeUps = new PendingWakeUps(directory, wakeUpSource, _time, serverClients.SignInCompleted);
         _pendingWakeUps = pendingWakeUps;
@@ -1595,7 +1597,7 @@ public partial class App : Application {
         var handoffOutcomes = new HandoffOutcomeReader(service, ops, _time, new HandoffOutcomeDismissals(_appState));
         var pickers = new ComposerPickers(
             new FileCatalog(new ProcessRunner(_time), _userHome, _shutdown.Token),
-            new CommandCatalog(ops, shownService.Status, _userHome, _time, _shutdown.Token));
+            new CommandCatalog(ops, shownService.Status, new HarnessCommandProbes(_userHome, _time, _shutdown.Token), _shutdown.Token));
         // The shown status: a planned restart must read as one in the workspace too, not as a dead daemon.
         WorkspaceViewModel BuildWorkspace(string agentId) => new(
             agentId, shownService, actions, attachFactory, () => XtermTerminalSurface.ForLocalPane(PtyDumpPath), _time, workspaceOpener, permissions,
@@ -1722,11 +1724,18 @@ public partial class App : Application {
                 desktopSwitchMayChange: _experimentalSaved.Merge(
                     Window.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault()).Select(_ => Unit.Default)),
                 usage: _usage)))),
-            releaseWorkspace: window => (window.DataContext as MainWindowViewModel)?.CloseWorkspace(),
+            releaseWorkspace: window => {
+                if (ReferenceEquals(_coordinator?.Window, window)) mainWindowShown.OnNext(false);
+                (window.DataContext as MainWindowViewModel)?.CloseWorkspace();
+            },
             parkWorkspace: window => (window.DataContext as MainWindowViewModel)?.ParkWorkspace(),
             restoreWorkspace: window => (window.DataContext as MainWindowViewModel)?.RestoreParkedWorkspace(),
-            onHidden: () => _ = _closeToTrayHint?.OnHiddenAsync(),
+            onHidden: () => {
+                mainWindowShown.OnNext(false);
+                _ = _closeToTrayHint?.OnHiddenAsync();
+            },
             onShown: () => {
+                mainWindowShown.OnNext(true);
                 _closeToTrayHint?.OnShown();
                 if (!_holdingMainWindow && _coordinator?.Window is { } shown) chatWarmup.Shown(shown);
             },
@@ -2040,7 +2049,7 @@ public partial class App : Application {
         var shimTarget = ShimTargetFor(cli.CliPath, Program.Host.CliOutlivesApp);
         return new HarnessesSettingsViewModel(settings, cli,
             HarnessesStepViewModel.BuildDetectionFeed(probe, harnesses), _shutdown.Token,
-            id => harnesses[id].Signals.IsWired,
+            HarnessesStepViewModel.BuildWiringCheck(probe, harnesses),
             toolsMemory: _appState,
             // The daemon's stored answer, unless a change made here just rewrote the hooks it describes.
             isUntrusted: (id, askTool) => id == HarnessId.Codex && CodexHooksUntrusted(harnesses, askTool),
@@ -2159,9 +2168,6 @@ public partial class App : Application {
                 Intelligence = _localUpgrade is { } upgrade && _localSearch is { } search
                     ? NewIntelligenceSettings(settings, service.DaemonName, upgrade, search)
                     : null,
-                Experimental = new ExperimentalSettingsViewModel(new ExperimentalSettingsStore(_config), settings.ProfileName, service,
-                    ExperimentalFeatures.All.Where(f => !ExperimentalSettingsStore.IsAppWide(f.Id)).ToList(),
-                    saved: () => _experimentalSaved.OnNext(Unit.Default), usage: _usage),
                 AppExperimental = new ExperimentalSettingsViewModel(new ExperimentalSettingsStore(_config), settings.ProfileName, service,
                     ExperimentalFeatures.All.Where(f => ExperimentalSettingsStore.IsAppWide(f.Id)).ToList(),
                     saved: () => _experimentalSaved.OnNext(Unit.Default), usage: _usage),

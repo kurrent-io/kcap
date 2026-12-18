@@ -137,6 +137,29 @@ public class CanonicalEventJsonTests {
         }
     }
 
+    /// <summary>Tool-use fields a newer writer adds survive this client's read and write, so the
+    /// client neither drops them nor refuses the event.</summary>
+    [Test]
+    public async Task Tool_use_fields_from_a_newer_writer_read_back_without_loss() {
+        var calls = (AssistantToolCallsGenerated)CanonicalEventJson.TryParse(CanonicalEventTypes.AssistantToolCallsGenerated, """
+            {"tool_calls":[{"call_id":"t1","tool_name":"Bash","tool_kind":"read",
+              "invocation":{"via":"shell","language":"bash"},
+              "operations":[{"tool_kind":"read","file_read":{"path":"a.cs","limit":40}}]}]}
+            """)!;
+        var result = (ToolResultReceived)CanonicalEventJson.TryParse(CanonicalEventTypes.ToolResultReceived,
+            """{"call_id":"t1","result":"ok","outcome":"failed","origin":"reported","details":{"exit_code":1,"lines":40}}""")!;
+
+        var call = calls.ToolCalls[0];
+        await Assert.That(call.Invocation.Via).IsEqualTo("shell");
+        await Assert.That(call.Operations[0].FileRead.Path).IsEqualTo("a.cs");
+        await Assert.That(result.Outcome).IsEqualTo("failed");
+        await Assert.That(result.Details.ExitCode).IsEqualTo(1);
+        foreach (var payload in new object[] { calls, result }) {
+            var back = CanonicalEventJson.TryParse(CanonicalEventTypes.Of(payload), CanonicalEventJson.Write(payload));
+            await Assert.That(back).IsEqualTo(payload);
+        }
+    }
+
     [Test]
     public async Task Protobuf_payloads_are_written_under_their_snake_case_names() {
         var json = CanonicalEventJson.Write(new ToolResultReceived { CallId = "t1", Result = "ok" });

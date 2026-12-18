@@ -151,6 +151,50 @@ public class IdeProtocolFixtureTests {
         RoundTripsAsync("agents.send.request.json", Kind.Request, "agents/send", Params, IdeJsonContext.Default.SendAgentParams);
 
     [Test]
+    public Task Agents_send_message_request() =>
+        RoundTripsAsync("agents.send.message.request.json", Kind.Request, "agents/send", Params, IdeJsonContext.Default.SendAgentParams);
+
+    [Test]
+    public Task Agents_send_shell_request() =>
+        RoundTripsAsync("agents.send.shell.request.json", Kind.Request, "agents/send", Params, IdeJsonContext.Default.SendAgentParams);
+
+    [Test]
+    public Task Agents_start_message_request() =>
+        RoundTripsAsync("agents.start.message.request.json", Kind.Request, "agents/start", Params, IdeJsonContext.Default.StartAgentParams);
+
+    [Test]
+    public Task Agents_commands_request() =>
+        RoundTripsAsync("agents.commands.request.json", Kind.Request, "agents/commands", Params, IdeJsonContext.Default.AgentCommandsParams);
+
+    [Test]
+    public Task Agents_commands_result() =>
+        RoundTripsAsync("agents.commands.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentCommandsResult);
+
+    [Test]
+    public Task Agents_prepare_commands_request() =>
+        RoundTripsAsync("agents.prepare_commands.request.json", Kind.Request, "agents/prepare_commands", Params, IdeJsonContext.Default.PrepareCommandsParams);
+
+    [Test]
+    public Task Agents_prepare_commands_daemon_unreachable_result() =>
+        RoundTripsAsync("agents.prepare_commands.daemon_unreachable.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentCommandsResult);
+
+    [Test]
+    public Task Agents_files_request() =>
+        RoundTripsAsync("agents.files.request.json", Kind.Request, "agents/files", Params, IdeJsonContext.Default.AgentFilesParams);
+
+    [Test]
+    public Task Agents_files_result() =>
+        RoundTripsAsync("agents.files.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentFilesResult);
+
+    [Test]
+    public Task Agents_prepare_files_request() =>
+        RoundTripsAsync("agents.prepare_files.request.json", Kind.Request, "agents/prepare_files", Params, IdeJsonContext.Default.PrepareFilesParams);
+
+    [Test]
+    public Task Agents_prepare_files_folder_refused_result() =>
+        RoundTripsAsync("agents.prepare_files.folder_refused.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentFilesResult);
+
+    [Test]
     public Task Agents_send_result() =>
         RoundTripsAsync("agents.send.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentControlResult);
 

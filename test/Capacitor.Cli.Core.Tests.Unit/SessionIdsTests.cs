@@ -9,7 +9,21 @@ public class SessionIdsTests {
     public async Task Opaque_id_is_returned_trimmed_and_unchanged() =>
         await Assert.That(SessionIds.Canonical("  sess-1 ")).IsEqualTo("sess-1");
 
+    /// <summary>Kiro's KAS engine names a session <c>sess_</c> and a UUID; kcap stores it by the UUID, as the hook does.</summary>
     [Test]
+    public async Task A_kas_session_id_becomes_its_uuid() =>
+        await Assert.That(SessionIds.Canonical("sess_8BC7255F-2453-4EFD-A733-0AF4B6AE9F20")).IsEqualTo("8bc7255f24534efda7330af4b6ae9f20");
+
+    [Test]
+    [Arguments("sess_8bc7255f-2453-4efd-a733-0af4b6ae9f20", "8bc7255f24534efda7330af4b6ae9f20")]
+    [Arguments("sess-1", "sess-1")]
+    [Arguments("sess_not-a-guid", "sess_not-a-guid")]
+    [Arguments("8BC7255F-2453-4EFD-A733-0AF4B6AE9F20", "8BC7255F-2453-4EFD-A733-0AF4B6AE9F20")]
+    public async Task Only_a_kas_session_id_is_rewritten_for_the_server(string id, string sent) =>
+        await Assert.That(SessionIds.ForServer(id)).IsEqualTo(sent);
+
+    [Test]
+    [Arguments("8bc7255f24534efda7330af4b6ae9f20", "sess_8bc7255f-2453-4efd-a733-0af4b6ae9f20", true)]
     [Arguments("sess-1", "sess-1", true)]
     [Arguments("8bc7255f24534efda7330af4b6ae9f20", "8BC7255F-2453-4EFD-A733-0AF4B6AE9F20", true)]
     [Arguments("senc1vptdh45epitvqf2ovpurmdnpg3c", "sess-1", true)]

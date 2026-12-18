@@ -19,6 +19,7 @@ namespace Capacitor.Cli.Ide;
 /// message's sender; absent when there are none, none this viewer may see, or while they are read again after the
 /// viewer's access changed.</param>
 /// <param name="LaunchFailure">Why a launch failed, on the entry that stands for it, whose status is then <c>failed</c>.</param>
+/// <param name="Takes">What a client may offer to send it besides a message.</param>
 internal sealed record AgentEntry(
     string Id,
     string? Session,
@@ -55,4 +56,5 @@ internal sealed record AgentEntry(
     AgentInterrupt[]? Interrupts,
     AgentQueuedMessage[]? Queue = null,
     AgentHeldMessage[]? Held = null,
-    AgentLaunchFailure? LaunchFailure = null);
+    AgentLaunchFailure? LaunchFailure = null,
+    AgentTakes? Takes = null);

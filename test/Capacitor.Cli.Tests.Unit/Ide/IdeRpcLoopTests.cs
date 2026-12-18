@@ -200,6 +200,19 @@ public class IdeRpcLoopTests {
     }
 
     [Test]
+    public async Task A_request_handled_aside_does_not_hold_up_the_next() {
+        var held   = new TaskCompletionSource<JsonNode?>();
+        var output = new Lines();
+        var loop   = new IdeRpcLoop(new StringReader(string.Join('\n', Request("1", "slow"), Request("2", "quick"))), output);
+        loop.HandleAside("slow", (_, _) => held.Task);
+        loop.Handle("quick", (_, _) => Task.FromResult<JsonNode?>(null));
+
+        await loop.RunAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(output.All.Single()["id"]!.GetValue<int>()).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task Run_returns_at_end_of_input() {
         var loop = new IdeRpcLoop(new StringReader(""), new Lines());
 

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 72 72">
+  <!-- The install window's icon: the app mark, and the folder chip it adds when kcap is not
+       installed yet. The chip's ring is a hole, so the desktop shows through it the way the
+       window's own background does. The mark is drawn here so the picture stands alone. -->
+  <defs>
+    <mask id="hole">
+      <rect width="72" height="72" fill="white"/>
+      <circle cx="57" cy="57" r="15" fill="black"/>
+    </mask>
+  </defs>
+  <g mask="url(#hole)" transform="scale(2)">
+    <rect width="32" height="32" rx="6" fill="#631b3a"/>
+    <g fill="none" stroke="#ded9ff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M5 16H12M13 7V25M20 7Q15 16 20 25M17.5 16H27"/>
+    </g>
+    <path d="M7.5 6.5v4M5.5 8.5h4" fill="none" stroke="#ff4a80" stroke-width="1.6" stroke-linecap="round"/>
+    <rect x="0.25" y="0.25" width="31.5" height="31.5" rx="5.75" fill="none" stroke="#E3DFE8" stroke-width="0.5"/>
+  </g>
+  <circle cx="57" cy="57" r="12" fill="#FFFFFF"/>
+  <g transform="translate(49 49) scale(0.666667)" fill="none" stroke="#4F495C" stroke-width="2"
+     stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>
+  </g>
+</svg>

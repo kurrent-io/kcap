@@ -15,6 +15,7 @@ public class CommandEventsTests {
     [Arguments("muse-assistant")]
     [Arguments("grok-bot")]
     [Arguments("ide")]
+    [Arguments("vibe-subagents")]
     public async Task Machine_driven_verbs_are_not_reportable(string command) {
         await Assert.That(CommandEvents.IsReportable(command)).IsFalse();
     }

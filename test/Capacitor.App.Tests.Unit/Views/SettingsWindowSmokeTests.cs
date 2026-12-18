@@ -834,7 +834,7 @@ public class SettingsWindowSmokeTests {
                 .ToList();
 
             await Assert.That(order).IsEquivalentTo([
-                "Privacy", "Daemon", "Experimental", "Search", "Background intelligence",
+                "Privacy", "Daemon", "Search", "Background intelligence",
                 "[All profiles]", "Harnesses", "Accounts", "Usage data",
                 "[App]", "Appearance", "Notifications", "Experimental app features", "About kcap"
             ], CollectionOrdering.Matching);

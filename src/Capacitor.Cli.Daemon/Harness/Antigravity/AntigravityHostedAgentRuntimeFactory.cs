@@ -259,7 +259,6 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
             launchDeadline: TimeSpan.FromSeconds(Math.Max(1, config.AntigravityReviewerLaunchTimeoutSeconds)),
             turnDeadline: TimeSpan.FromSeconds(Math.Max(1, config.AntigravityReviewerTurnTimeoutSeconds)),
             onDisposed: HomeDisposal(ctx, home, stateDir, _logger),
-            journal: ctx.Journal,
             conversationStore: new AgyConversationStore(home, time),
             resumeConversationId: ctx.ResumeSessionId);
 

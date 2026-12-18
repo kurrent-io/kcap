@@ -724,6 +724,10 @@
     <Style Selector="RadioButton.onboardingOption:disabled">
         <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />
     </Style>
+    <!-- An unavailable search mode explains itself in the row. Fading that row hides the explanation. -->
+    <Style Selector="views|SearchChoiceView.setupChoice RadioButton.onboardingOption:disabled">
+        <Setter Property="Opacity" Value="1" />
+    </Style>
 
     <!-- A segment of a picker row (the history window): choice border at rest, selection fill when chosen. -->
     <Style Selector="RadioButton.onboardingSegment">
