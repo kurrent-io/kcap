@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <IsPackable>false</IsPackable>
+    </PropertyGroup>
+    <!-- The design publishes the examples the rows are read from. -->
+    <ItemGroup>
+        <TestSelectionDirectory Include="../../docs/superpowers/specs" />
+    </ItemGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\Capacitor.Tests.Helpers\Capacitor.Tests.Helpers.csproj" />
+        <ProjectReference Include="..\..\src\Capacitor.Models.ToolViews\Capacitor.Models.ToolViews.csproj" />
+    </ItemGroup>
+    <ItemGroup>
+        <PackageReference Include="TUnit" />
+    </ItemGroup>
+    <ItemGroup>
+        <Using Include="Capacitor.Tests.Helpers" />
+        <Using Include="Capacitor.Models.Transcripts" />
+    </ItemGroup>
+</Project>
