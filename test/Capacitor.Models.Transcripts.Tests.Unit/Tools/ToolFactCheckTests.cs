@@ -1,0 +1,90 @@
+using Capacitor.Models.Transcripts.Tools;
+using Kurrent.Agent.Schema.Events;
+using static Capacitor.Tests.Helpers.RecordedEvents;
+
+namespace Capacitor.Models.Transcripts.Tests.Unit.Tools;
+
+public class ToolFactCheckTests {
+    const string Arguments = """ "arguments":{"command":"cat a.cs","edits":[{"old":"x","n":1}],"argv":["cat","a.cs"]} """;
+    const string ReadA     = """ {"tool_kind":"read","file_read":{"path":"a.cs"}} """;
+    const string EditA     = """ {"tool_kind":"edit","file_change":{"op":"edit","path":"a.cs"}} """;
+
+    static string? Fault(CanonicalEvent evt) => ToolFactCheck.Fault(evt.Payload, evt.EventId);
+
+    static string? OfCall(string fields) => Fault(Call("call", [$$"""{"call_id":"c1","tool_name":"t",{{Arguments}},{{fields}}}"""]));
+
+    static string? OfResult(string fields) => Fault(Event("result", CanonicalEventTypes.ToolResultReceived, $$"""{"call_id":"c1",{{fields}}}"""));
+
+    [Test]
+    [Arguments($""" "tool_kind":"read","operations":[{ReadA}] """)]
+    [Arguments($""" "tool_kind":"execute","operations":[{ReadA},{EditA}] """)]
+    [Arguments($$""" "tool_kind":"execute","invocation":{"via":"shell","partial":true},"operations":[{{ReadA}}] """)]
+    [Arguments(""" "tool_kind":"edit","operations":[{"tool_kind":"edit","file_change":{"op":"edit","path":"a"}},{"tool_kind":"move","file_change":{"op":"move","path":"b","to":"c"}}] """)]
+    [Arguments(""" "invocation":{"via":"carrier pigeon","inputs":[{"role":"command","argument_pointer":"/command"},{"role":"command","argument_pointer":"/argv"},{"role":"before","argument_pointer":"/edits/0/old"}]} """)]
+    [Arguments(""" "tool_kind":"other","invocation":{"via":"mcp","mcp":{"server":"s","tool":"t","provenance":"harness_reported","read_only_hint":true}} """)]
+    [Arguments(""" "tool_kind":"other","invocation":{"via":"mcp","mcp":{"server":"s","method":"resources/read","resource_uri":"docs://x"}} """)]
+    [Arguments(""" "tool_kind":"something new" """)]
+    public async Task A_consistent_call_passes(string fields) => await Assert.That(OfCall(fields)).IsNull();
+
+    [Test]
+    // A call that may write must never pass for a read.
+    [Arguments($""" "tool_kind":"read","operations":[{ReadA},{EditA}] """, "tool_kind")]
+    [Arguments($$""" "tool_kind":"read","invocation":{"via":"shell","partial":true},"operations":[{{ReadA}}] """, "tool_kind")]
+    [Arguments($""" "operations":[{ReadA}] """, "tool_kind")]
+    [Arguments(""" "tool_kind":"read","operations":[{"tool_kind":"read","file_change":{"op":"write","path":"a.cs"}}] """, "operation_kind")]
+    [Arguments(""" "tool_kind":"read","operations":[{"tool_kind":"read","file_read":{"path":""}}] """, "file_read")]
+    [Arguments(""" "tool_kind":"read","operations":[{"tool_kind":"read","file_read":{"path":"a","first_line":0}}] """, "file_read")]
+    [Arguments(""" "tool_kind":"edit","operations":[{"tool_kind":"edit","file_change":{"op":"edit","path":"a","to":"b"}}] """, "file_change")]
+    [Arguments(""" "tool_kind":"move","operations":[{"tool_kind":"move","file_change":{"op":"move","path":"a"}}] """, "file_change")]
+    [Arguments(""" "invocation":{"inputs":[{"role":"command","argument_pointer":"/cmd"}]} """, "argument_pointer")]
+    [Arguments(""" "invocation":{"inputs":[{"role":"command","argument_pointer":"command"}]} """, "argument_pointer")]
+    [Arguments(""" "invocation":{"inputs":[{"role":"before","argument_pointer":"/edits/0/n"}]} """, "argument_pointer")]
+    [Arguments(""" "invocation":{"inputs":[{"role":"content","argument_pointer":"/argv"}]} """, "argument_pointer")]
+    [Arguments(""" "invocation":{"inputs":[{"role":"command","argument_pointer":"/command","operation_index":0}]} """, "operation_index")]
+    [Arguments(""" "invocation":{"mcp":{"server":"s"}} """, "mcp")]
+    [Arguments(""" "invocation":{"mcp":{"server":"s","method":"resources/read","resource_uri":"x","tool":"t"}} """, "mcp")]
+    [Arguments(""" "invocation":{"mcp":{"server":"s","tool":"t","server_key":"kcap-plans"}} """, "server_key")]
+    [Arguments(""" "invocation":{"parent_call":{"call_index":0}} """, "parent_call")]
+    public async Task A_call_that_contradicts_itself_is_named(string fields, string fault) => await Assert.That(OfCall(fields)).IsEqualTo(fault);
+
+    [Test]
+    public async Task A_call_is_inside_an_earlier_one_never_itself() {
+        static CanonicalEvent Pair(int parent) => Call("call", [
+            """{"call_id":"a","tool_name":"t"}""", $$$"""{"call_id":"b","tool_name":"t","invocation":{"parent_call":{"call_event_id":"call","call_index":{{{parent}}}}} }"""]);
+
+        await Assert.That(Fault(Pair(0))).IsNull();
+        await Assert.That(Fault(Pair(1))).IsEqualTo("parent_call");
+    }
+
+    [Test]
+    [Arguments(""" "outcome":"failed","details":{"exit_code":0,"applied_changes":{"items":[{"op":"edit","path":"a"}]}} """, null)]
+    [Arguments(""" "outcome":"failed","details":{"mcp_result":{"is_error":true,"error_kind":"tool"}} """, null)]
+    [Arguments(""" "outcome":"succeeded","details":{"mcp_result":{"is_error":true}} """, "is_error")]
+    [Arguments(""" "outcome":"failed","details":{"mcp_result":{"is_error":false,"error_kind":"transport"}} """, "is_error")]
+    [Arguments(""" "result":"plain","details":{"mcp_result":{"body_format":"call_tool_result"}} """, "body_format")]
+    [Arguments(""" "details":{"applied_changes":{"items":[{"op":"rename","path":"a"}]}} """, "applied_changes")]
+    [Arguments(""" "details":{"mcp":{"server":"s","tool":"t","server_key":"k"}} """, "server_key")]
+    public async Task A_result_agrees_with_its_details(string fields, string? fault) => await Assert.That(OfResult(fields)).IsEqualTo(fault);
+
+    [Test]
+    public async Task A_correction_and_a_charge_name_what_they_are_about() {
+        await Assert.That(Fault(Amend("late", "result", """ "outcome":"failed" """))).IsNull();
+        await Assert.That(Fault(Amend("late", "result", """ "details":{} """))).IsEqualTo("empty_amendment");
+        await Assert.That(Fault(Amend("late", "late", """ "outcome":"failed" """))).IsEqualTo("target_event_id");
+
+        await Assert.That(Fault(Usage("charge", 5, "text", "thinking"))).IsNull();
+        await Assert.That(Fault(Usage("charge", 5, "text", "text"))).IsEqualTo("usage_target");
+        await Assert.That(Fault(Usage("charge", -5, "text"))).IsEqualTo("usage");
+        var elsewhere = Usage("charge", 5, "text");
+        ((Kurrent.Agent.Schema.Events.UsageApplied)elsewhere.Payload).AnchorEventId = Id("other").ToString();
+        await Assert.That(Fault(elsewhere)).IsEqualTo("usage_anchor");
+    }
+
+    /// A payload written before the typed fields has none, and must stay admissible.
+    [Test]
+    public async Task A_payload_without_typed_fields_always_passes() {
+        await Assert.That(Fault(Call("call", "c1"))).IsNull();
+        await Assert.That(OfResult(""" "result":"text" """)).IsNull();
+        await Assert.That(ToolFactCheck.Fault(new UserMessageReceived(), Id("user"))).IsNull();
+    }
+}

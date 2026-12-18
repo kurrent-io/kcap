@@ -1,0 +1,259 @@
+using Capacitor.Models.Transcripts.Replay;
+using Capacitor.Models.Transcripts.Tools;
+using TUnit.Assertions.Enums;
+using Google.Protobuf.Reflection;
+using Kurrent.Agent.Schema.Events;
+using static Capacitor.Tests.Helpers.RecordedEvents;
+
+namespace Capacitor.Models.Transcripts.Tests.Unit.Replay;
+
+public class ToolReplayTests {
+    [Test]
+    public async Task A_result_that_arrives_before_its_call_still_answers_it() {
+        var use = Read(Result("result", "c1"), Call("call", "c1")).Uses.Single();
+
+        await Assert.That(use.Key).IsEqualTo(new ToolUseKey(Root, Id("call"), 0));
+        await Assert.That(use.State).IsEqualTo(ToolUseState.Answered);
+        await Assert.That(use.Result!.Body).IsEqualTo("result");
+    }
+
+    [Test]
+    public async Task A_result_in_order_wins_over_an_earlier_one_with_no_call() {
+        var history = Read(Result("stray", "c1", "failed"), Call("call", "c1"), Result("own", "c1"));
+
+        await Assert.That(history.Uses.Single(u => u.Call is not null).Result!.Body).IsEqualTo("own");
+        var stray = history.Uses.Single(u => u.Call is null);
+        await Assert.That(stray.Gap).IsEqualTo(ToolUseGap.NoCall);
+        await Assert.That(stray.Result!.Outcome).IsEqualTo(ToolTerms.Outcome.Failed);
+    }
+
+    [Test]
+    public async Task An_id_used_again_after_it_was_answered_is_another_call() {
+        var history = Read(Call("first", "c1"), Result("one", "c1"), Call("second", "c1"), Result("two", "c1", "failed"));
+
+        await Assert.That(history.Uses.Select(u => (u.Key.EventId, u.Result!.Body))).IsEquivalentTo([(Id("first"), "one"), (Id("second"), "two")]);
+    }
+
+    [Test]
+    public async Task A_result_for_one_of_two_open_calls_with_the_same_id_is_given_to_neither() {
+        var history = Read(Call("first", "c1"), Call("second", "c1"), Result("result", "c1"));
+
+        await Assert.That(history.Uses.Count).IsEqualTo(3);
+        await Assert.That(history.Uses.All(u => u.Gap == ToolUseGap.SharedCallId)).IsTrue();
+        await Assert.That(history.Uses.Count(u => u.State == ToolUseState.Pending)).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task A_failure_that_answers_nothing_stays_on_its_own() {
+        var history = Read(Call("call", "c1"), Result("ok", "c1"), Result("extra", "c1", "failed"), Result("unknown", "c9", "failed"));
+
+        await Assert.That(history.Uses.Single(u => u.Call is not null).Result!.Outcome).IsEqualTo(ToolTerms.Outcome.Succeeded);
+        await Assert.That(history.Uses.Where(u => u.Call is null).Select(u => u.Result!.Body)).IsEquivalentTo(["extra", "unknown"]);
+    }
+
+    [Test]
+    public async Task Records_with_no_call_id_are_never_paired() {
+        var history = Read(Call("call", ""), Result("result", ""));
+
+        await Assert.That(history.Uses.Select(u => u.Gap)).IsEquivalentTo([ToolUseGap.NoCallId, ToolUseGap.NoCallId]);
+    }
+
+    [Test]
+    public async Task Progress_never_replaces_a_final_result() {
+        var use = Read(Call("call", "c1"), Progress("25%", "c1"), Progress("80%", "c1"), Result("done", "c1"), Progress("90%", "c1")).Uses.Single();
+
+        await Assert.That(use.State).IsEqualTo(ToolUseState.Answered);
+        await Assert.That(use.Progress!.Content).IsEqualTo("80%");
+    }
+
+    [Test]
+    [Arguments(SourceEnd.Open, ToolUseState.Pending)]
+    [Arguments(SourceEnd.Ended, ToolUseState.Missing)]
+    [Arguments(SourceEnd.Cut, ToolUseState.Unavailable)]
+    public async Task What_follows_the_last_event_decides_what_an_unanswered_call_is(SourceEnd end, ToolUseState expected) =>
+        await Assert.That(Read(end, Call("call", "c1"), Progress("half", "c1")).Uses.Single().State).IsEqualTo(expected);
+
+    [Test]
+    public async Task Events_delivered_twice_change_nothing() {
+        CanonicalEvent[] events = [
+            Call("call", "c1"), Result("result", "c1"), Amend("late", "result", """ "details":{"exit_code":1} """), Usage("charge", 100, "call"),
+        ];
+        var history = Read([.. events, .. events]);
+
+        await Assert.That(history.Uses.Single().Result!.Amendments.Count).IsEqualTo(1);
+        await Assert.That(history.Charges.Sum(c => c.Usage.TotalTokens)).IsEqualTo(100);
+    }
+
+    [Test]
+    public async Task Corrections_apply_in_order_and_keep_what_they_do_not_mention() {
+        var result = Read(
+            Call("call", "c1"),
+            Event("result", CanonicalEventTypes.ToolResultReceived, """
+                {"call_id":"c1","outcome":"unknown","origin":"reported","result":"body","extensions":{"codex":{"a":1},"other":{"b":2}},
+                 "details":{"duration_ms":0,"applied_changes":{"items":[{"op":"edit","path":"a.cs"},{"op":"edit","path":"b.cs"}]}}}
+                """),
+            Amend("first", "result", """ "outcome":"failed","details":{"exit_code":1} """),
+            Amend("second", "result", """ "details":{"exit_code":0,"applied_changes":{"items":[{"op":"delete","path":"c.cs"}]}},"extensions":{"codex":{"c":3}} """)
+        ).Uses.Single().Result!;
+
+        await Assert.That(result.Outcome).IsEqualTo(ToolTerms.Outcome.Failed);
+        await Assert.That(result.Body).IsEqualTo("body");
+        await Assert.That(result.Details!.HasDurationMs && result.Details.DurationMs == 0).IsTrue();
+        await Assert.That(result.Details.ExitCode).IsEqualTo(0);
+        await Assert.That(result.Details.AppliedChanges.Items.Single().Path).IsEqualTo("c.cs");
+        await Assert.That(result.Extensions["codex"].Fields.Keys).IsEquivalentTo(["c"]);
+        await Assert.That(result.Extensions["other"].Fields.Keys).IsEquivalentTo(["b"]);
+        await Assert.That(result.Amendments).IsEquivalentTo([Id("first"), Id("second")], CollectionOrdering.Matching);
+    }
+
+    /// A detail the merge does not know would be lost from every correction that carries it.
+    [Test]
+    public async Task A_correction_can_carry_every_detail_the_schema_has() {
+        const string every = """
+            {"exit_code":1,"duration_ms":2,"lines":3,"matches":4,"output_truncated":true,"applied_changes":{"items":[]},
+             "mcp":{"server":"s","tool":"t"},"partial":true,"mcp_result":{"error_kind":"protocol"}}
+            """;
+        var details = Read(
+            Call("call", "c1"),
+            Event("result", CanonicalEventTypes.ToolResultReceived, """{"call_id":"c1","outcome":"failed","details":{"lines":9}}"""),
+            Amend("late", "result", $""" "details":{every} """)
+        ).Uses.Single().Result!.Details!;
+
+        await Assert.That(ToolResultDetails.Descriptor.Fields.InDeclarationOrder().Where(f => !IsSet(f, details)).Select(f => f.Name)).IsEmpty();
+        await Assert.That(details.Lines).IsEqualTo(3u);
+    }
+
+    static bool IsSet(FieldDescriptor field, ToolResultDetails details) => field.Accessor.HasValue(details);
+
+    [Test]
+    public async Task A_correction_waits_for_its_result_and_is_refused_by_anything_else() {
+        var waiting = Read(Call("call", "c1"), Amend("late", "result", """ "outcome":"failed" """));
+        await Assert.That(waiting.Uses.Single().State).IsEqualTo(ToolUseState.Pending);
+        await Assert.That(waiting.Unresolved.Single().Target).IsEqualTo(Id("result"));
+
+        var arrived = Read(Call("call", "c1"), Amend("late", "result", """ "outcome":"failed" """), Result("result", "c1"));
+        await Assert.That(arrived.Uses.Single().Result!.Outcome).IsEqualTo(ToolTerms.Outcome.Failed);
+        await Assert.That(arrived.Unresolved).IsEmpty();
+
+        var wrong = Read(Call("call", "c1"), Result("result", "c1"), Amend("late", "call", """ "outcome":"failed" """));
+        await Assert.That(wrong.Uses.Single().Result!.Outcome).IsEqualTo(ToolTerms.Outcome.Succeeded);
+        await Assert.That(wrong.Rejected.Single().EventId).IsEqualTo(Id("late"));
+    }
+
+    [Test]
+    public async Task A_correction_never_reaches_into_another_source() {
+        var replay = new ToolReplay();
+        replay.Add(Root, [Call("call", "c1"), Result("result", "c1")]);
+        replay.Add(Child("child"), Amend("late", "result", """ "outcome":"failed" """));
+        var history = replay.Read();
+
+        await Assert.That(history.Uses.Single().Result!.Outcome).IsEqualTo(ToolTerms.Outcome.Succeeded);
+        await Assert.That(history.Rejected.Single().Source).IsEqualTo(Child("child"));
+    }
+
+    [Test]
+    public async Task A_parent_must_be_a_call_that_is_there_and_not_inside_its_own_child() {
+        static string Inside(string callId, string parent, int slot) =>
+            $$$"""{"call_id":"{{{callId}}}","tool_name":"t","invocation":{"parent_call":{"call_event_id":"{{{parent}}}","call_index":{{{slot}}} } } }""";
+
+        var history = Read(
+            Call("outer", "o"), Call("inner", [Inside("i", "outer", 0)]), Call("beyond", [Inside("b", "outer", 1)]), Call("early", [Inside("e", "nowhere", 0)]),
+            Call("x", [Inside("x", "y", 0)]), Call("y", [Inside("y", "x", 0)]), Call("under", [Inside("u", "x", 0)]));
+        var calls = history.Uses.ToDictionary(u => u.Call!.CallId);
+
+        await Assert.That(calls["i"].Parent).IsEqualTo(calls["o"].Key);
+        await Assert.That(calls["u"].Parent).IsEqualTo(calls["x"].Key);
+        await Assert.That(((string[])["b", "e", "x", "y"]).Where(c => calls[c].Parent is not null)).IsEmpty();
+        await Assert.That(history.Unresolved.Select(r => r.EventId)).IsEquivalentTo([Id("early")]);
+        await Assert.That(history.Rejected.Select(r => r.EventId)).IsEquivalentTo([Id("beyond"), Id("x"), Id("y")]);
+    }
+
+    [Test]
+    public async Task A_charge_counts_once_wherever_its_echoes_are() {
+        var history = Read(
+            Usage("charge", 1710, "text", "thinking", "calls"), Text("thinking"), Text("text"), Call("calls", "c1"),
+            Usage("charge", 1710, "text", "thinking", "calls"), Text("next"), Usage("equal", 1710, "next"));
+
+        await Assert.That(history.Charges.Select(c => (c.Charged, c.Usage.TotalTokens))).IsEquivalentTo([((Guid?)Id("text"), 1710L), (Id("next"), 1710L)]);
+        await Assert.That(history.Unresolved).IsEmpty();
+    }
+
+    [Test]
+    public async Task Usage_also_stored_on_an_event_of_the_response_is_not_counted_again() {
+        var history = Read(
+            Text("text") with { Usage = new() { TotalTokens = 10 } }, Usage("charge", 10, "text"),
+            Text("older") with { Usage = new() { TotalTokens = 5 } }, Text("echo") with { Usage = new() { TotalTokens = 5 }, UsageIsEcho = true });
+
+        await Assert.That(history.Charges.Select(c => (c.Id, c.Usage.TotalTokens))).IsEquivalentTo([(Id("charge"), 10L), (Id("older"), 5L)]);
+    }
+
+    [Test]
+    public async Task A_charge_must_have_one_owner_among_assistant_events() {
+        var two = Event("two", CanonicalEventTypes.UsageApplied, """
+            {"anchor_event_id":"text","usage":{"total_tokens":1},"targets":[{"event_id":"text","is_echo":false},{"event_id":"call","is_echo":false}]}
+            """);
+        var history = Read(Text("text"), Call("call", "c1"), Result("result", "c1"), two, Usage("charge", 5, "text", "result"), Usage("early", 7, "nowhere"));
+
+        await Assert.That(history.Charges.Select(c => c.Usage.TotalTokens)).IsEquivalentTo([5L, 7L]);
+        await Assert.That(history.Rejected.Select(r => (r.EventId, r.Target))).IsEquivalentTo([(Id("two"), (Guid?)null), (Id("charge"), Id("result"))]);
+        await Assert.That(history.Unresolved.Single().Target).IsEqualTo(Id("nowhere"));
+    }
+
+    [Test]
+    public async Task A_child_request_recorded_in_the_root_too_is_one_interrupt_on_the_child_call() {
+        const string ask    = """{"request_id":"r1","kind":"permission","call_id":"call_1","agent_id":"child"}""";
+        const string answer = """{"request_id":"r1","outcome":"deny","agent_id":"child"}""";
+        var replay = new ToolReplay();
+        replay.Add(Root, [Call("root call", "call_1"), Event("ask copy", CanonicalEventTypes.InterruptIssued, ask), Event("answer copy", CanonicalEventTypes.InterruptResolved, answer)]);
+        replay.Add(Child("child"), [Event("ask", CanonicalEventTypes.InterruptIssued, ask), Call("child call", "call_1"), Event("answer", CanonicalEventTypes.InterruptResolved, answer)]);
+        var history = replay.Read();
+
+        await Assert.That(history.Interrupts.Single().Call).IsEqualTo(new ToolUseKey(Child("child"), Id("child call"), 0));
+        await Assert.That(history.Uses.Single(u => u.Key.Source == Root).Interrupts).IsEmpty();
+        await Assert.That(history.Uses.Single(u => u.Key.Source == Child("child")).Interrupts.Single().Resolved!.Outcome).IsEqualTo("deny");
+        await Assert.That(history.Rejected).IsEmpty();
+    }
+
+    [Test]
+    public async Task An_approval_neither_answers_the_call_nor_is_guessed_for_a_reused_id() {
+        var ask = Event("ask", CanonicalEventTypes.InterruptIssued, """{"request_id":"r1","kind":"permission","call_id":"c1"}""");
+        var yes = Event("yes", CanonicalEventTypes.InterruptResolved, """{"request_id":"r1","outcome":"allow"}""");
+
+        var one = Read(ask, yes, Call("call", "c1"));
+        await Assert.That(one.Uses.Single().State).IsEqualTo(ToolUseState.Pending);
+        await Assert.That(one.Uses.Single().Interrupts.Count).IsEqualTo(1);
+
+        var reused = Read(ask, yes, Call("first", "c1"), Result("result", "c1"), Call("second", "c1"));
+        await Assert.That(reused.Interrupts.Single().Call).IsNull();
+        await Assert.That(reused.Uses.SelectMany(u => u.Interrupts)).IsEmpty();
+    }
+
+    [Test]
+    public async Task Two_names_for_an_endpoint_are_shown_and_grouped_under_neither() {
+        static CanonicalEvent Mcp(string server) =>
+            Call("call", [$$$"""{"call_id":"c1","tool_name":"mcp__{{{server}}}__get","tool_kind":"other","invocation":{"via":"mcp","mcp":{"server":"{{{server}}}","tool":"get","server_key":"key","provenance":"name_parsed"} } }"""]);
+        var reported = Event("result", CanonicalEventTypes.ToolResultReceived, """{"call_id":"c1","details":{"mcp":{"server":"my.plans","tool":"get","provenance":"harness_reported"}}}""");
+
+        var same = Read(Mcp("my_plans"), reported).Uses.Single().Endpoint!;
+        await Assert.That(same.Disputed).IsNull();
+        await Assert.That(same.GroupKey).IsEqualTo("key");
+
+        var other = Read(Mcp("issues"), reported).Uses.Single().Endpoint!;
+        await Assert.That(other.Endpoint.Server).IsEqualTo("issues");
+        await Assert.That(other.Disputed!.Server).IsEqualTo("my.plans");
+        await Assert.That(other.GroupKey).IsNull();
+    }
+
+    [Test]
+    public async Task A_call_that_contradicts_itself_keeps_its_name_and_command() {
+        var call = Read(Call("call", ["""
+            {"call_id":"c1","tool_name":"Bash","arguments":{"command":"rm a.cs"},"tool_kind":"read",
+             "invocation":{"via":"shell","inputs":[{"role":"command","argument_pointer":"/cmd"}]},"operations":[{"tool_kind":"read","file_read":{"path":"a.cs"}}]}
+            """])).Uses.Single().Call!;
+
+        await Assert.That(call.ToolKind).IsEqualTo(AcpToolKind.Execute);
+        await Assert.That(call.Operations.Count).IsEqualTo(0);
+        await Assert.That(call.Arguments.Fields["command"].StringValue).IsEqualTo("rm a.cs");
+        await Assert.That(call.Invocation.Partial).IsTrue();
+    }
+}
