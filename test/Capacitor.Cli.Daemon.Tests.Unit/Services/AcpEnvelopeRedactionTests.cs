@@ -69,7 +69,7 @@ public class AcpEnvelopeRedactionTests {
             // The session's place on disk and in git; the remote URL is stripped of credentials where it is read.
             nameof(AcpEventEnvelope.Cwd), nameof(AcpEventEnvelope.RepoOwner), nameof(AcpEventEnvelope.RepoName),
             nameof(AcpEventEnvelope.RepoRemoteUrl), nameof(AcpEventEnvelope.RepoBranch),
-            // Where the session ran: ids the daemon assigns and the vendor's config folder.
+            // Where the session ran: the machine id, the daemon's registered name the server already holds, the account id and the vendor's config folder.
             nameof(AcpEventEnvelope.RecordingMachineId), nameof(AcpEventEnvelope.RecordingDaemonName),
             nameof(AcpEventEnvelope.RecordingAccountId), nameof(AcpEventEnvelope.RecordingConfigDir),
         ];
