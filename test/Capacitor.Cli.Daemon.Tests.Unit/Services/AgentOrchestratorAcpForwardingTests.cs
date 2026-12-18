@@ -1,4 +1,6 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Core.Recording;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 using Capacitor.Cli.Recording;
@@ -21,6 +23,35 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 [ParallelLimiter<SubprocessLimit>]
 public class AgentOrchestratorAcpForwardingTests {
     // ── Bind ordering ───────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The start names where the session ran, which is what lets its owner's app resume it here once it ends.</summary>
+    [Test]
+    public async Task A_hosted_start_names_the_machine_daemon_and_store_it_ran_in() {
+        using var repoPath = GitRepo.CreateWithCommit();
+
+        var server        = new CaptureServerConnection();
+        var cursorFactory = new SpyAcpHostedAgentRuntimeFactory();
+        var config        = new DaemonConfig { Binaries = TestBinaries.None };
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [cursorFactory], sharedConfig: config
+        );
+        orch.AcpFinalDrainBudget = TimeSpan.FromMilliseconds(200);
+
+        var machine = new MachineId(config.ConfigRoot).Get();
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-acp-recording", repoPath));
+        await server.AcpEventsCallSignal.Reader.ReadAsync().AsTask().WaitAsync(WaitHarness.AcpHangGuard);
+
+        AcpEventEnvelope start;
+        lock (server.AcpCallOrder) start = server.AcpEventsCalls[0].Envelopes[0];
+
+        await Assert.That(start.Kind).IsEqualTo(AcpEventKind.SessionStarted);
+        await Assert.That(start.RecordingMachineId).IsEqualTo(machine);
+        await Assert.That(start.RecordingDaemonName).IsEqualTo(config.Name);
+        await Assert.That(start.RecordingConfigDir).IsNotNull().And.IsEqualTo(RecordingStore.Of(HarnessId.Cursor, null, orch.HarnessesForTest));
+    }
 
     [Test]
     public async Task Cursor_launch_binds_after_register_and_before_events_and_registers_the_binding() {

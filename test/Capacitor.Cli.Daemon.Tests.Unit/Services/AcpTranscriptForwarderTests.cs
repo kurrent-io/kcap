@@ -681,7 +681,8 @@ public class AcpTranscriptForwarderTests {
         var envelope = new AcpEventEnvelope {
             Seq = 7, Kind = AcpEventKind.ToolResult, Text = s, ToolCallId = s, ToolName = s, ToolInputJson = s, ToolKind = s,
             ToolResult = s, Model = s, Cwd = s, RawSessionId = s, SessionMode = s, EndReason = s, TimestampIso = s, ItemId = s,
-            RepoOwner = s, RepoName = s, RepoRemoteUrl = s, RepoBranch = s, AgentId = s, AgentType = s, TurnId = s,
+            RepoOwner = s, RepoName = s, RepoRemoteUrl = s, RepoBranch = s, RecordingMachineId = s,
+            RecordingDaemonName = s, RecordingAccountId = s, RecordingConfigDir = s, AgentId = s, AgentType = s, TurnId = s,
         };
 
         var serialized = JsonSerializer.SerializeToUtf8Bytes(envelope, CapacitorJsonContext.Default.AcpEventEnvelope);

@@ -1677,7 +1677,18 @@ public readonly record struct AcpEventEnvelope(
 
         // user_message — the images it carried. Local to the desktop chat, never serialized.
         [property: JsonIgnore]
-        IReadOnlyList<PromptImage>? Images = null
+        IReadOnlyList<PromptImage>? Images = null,
+
+        // session_started — the machine, daemon, account and store the hosted agent ran in, which its owner's app
+        // needs to resume it there. Sent only when set, so a server that predates them sees the shape it always has.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? RecordingMachineId = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? RecordingDaemonName = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? RecordingAccountId = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? RecordingConfigDir = null
     );
 
 /// An image a prompt carried: its bytes when read from a local transcript, or the server stream that

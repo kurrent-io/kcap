@@ -15,6 +15,7 @@ using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Core.Recording;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Harness.Muse;
@@ -6166,6 +6167,14 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
     }
 
+    /// <summary>Where a hosted agent's session runs: its account's store, or the vendor's own root, the store an in-place
+    /// resume checks it against.</summary>
+    RecordingIdentity HostedRecording(AgentInstance agent, string vendor) {
+        var store = agent.Account?.Directory ?? (HarnessId.From(vendor) is { } harness ? RecordingStore.Of(harness, null, _harnesses) : null);
+
+        return new RecordingIdentity(RecordingIdentity.PersistedMachineId(_config.ConfigRoot), _config.Name, agent.Account?.AccountId, store);
+    }
+
     /// <summary>
     /// The post-bind half of ACP forwarding (everything AFTER the canonical session is bound): the
     /// liveness / TOCTOU guards, the local reconnect-binding registration, and the transcript
@@ -6217,7 +6226,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             cwd: transcript.Cwd,
             model: transcript.ResolvedModel,
             rawSessionId: transcript.AcpSessionId,
-            repository: HostedSessionRepository.Read(transcript.Cwd, dir => LocalRepositorySupport.IdentityFor(_config.ConfigRoot, _config.ServerUrl, dir))
+            repository: HostedSessionRepository.Read(transcript.Cwd, dir => LocalRepositorySupport.IdentityFor(_config.ConfigRoot, _config.ServerUrl, dir)),
+            recording: HostedRecording(agent, vendor)
         );
 
         var forwarder = new AcpTranscriptForwarder(
