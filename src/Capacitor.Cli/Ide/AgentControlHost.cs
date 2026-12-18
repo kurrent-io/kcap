@@ -157,15 +157,12 @@ internal sealed class AgentControlHost {
     /// looked for again.</param>
     async Task<CommandsQueryReplyDto> CommandsOfAsync(AgentRow row, CancellationToken ct, string[]? expected = null) {
         var local = IsHere(row);
-        HostedAgentCommand[] reported = [];
         if (!local && _remoteAgents.Agents.Lookup(row.Id) is { HasValue: true, Value.Commands: { } commands }) {
-            reported = [.. commands.Items.Select(c => new HostedAgentCommand(c.Name, c.Description, c.ArgumentHint, c.BuiltIn))];
+            HostedAgentCommand[] reported = [.. commands.Items.Select(c => new HostedAgentCommand(c.Name, c.Description, c.ArgumentHint, c.BuiltIn))];
             if (reported.Length > 0 && (expected is null || expected.All(name => reported.Any(c => c.Name == name)))) return new(reported);
         }
 
         var reply = await _lookup.CommandsAsync(new CommandsQueryDto(row.Id, Expected: expected), local, ct);
-        // What the agent reported still holds when its daemon cannot be asked for more.
-        if (reported.Length > 0 && AgentLookup.Unwritable(reply) is not null) return new(reported);
         if (!local || reply.Reason != AgentLookupIpc.UnknownAgent || (row.WorktreePath ?? row.RepoPath) is not { Length: > 0 } directory) return reply;
 
         var byFolder = new CommandsQueryDto(

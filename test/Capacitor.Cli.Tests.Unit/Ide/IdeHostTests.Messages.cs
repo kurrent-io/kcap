@@ -69,6 +69,18 @@ public partial class IdeHostTests {
         await Assert.That(host.Ops.SendTextPayloads).IsEmpty();
     }
 
+    /// <summary>What a remote agent reported settles only the names it holds.</summary>
+    [Test]
+    public async Task A_send_naming_a_command_a_remote_agent_did_not_report_is_refused_when_its_daemon_cannot_be_asked() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(RemoteAgent("r1") with { Vendor = "codex" });
+        host.RemoteAgents.Cache.AddOrUpdate(Reported("r1", "compact"));
+        await host.InitializeAsync();
+
+        await ControlRefusedAsync(await host.CallAsync("agents/send", SendPieces("r1", Command("review"))), AgentLookupIpc.DaemonUnreachable);
+        await Assert.That(host.Lane.UserInputs).IsEmpty();
+    }
+
     [Test]
     public async Task A_start_naming_a_command_is_refused_when_the_daemon_cannot_list_them() {
         using var host = new Host();
