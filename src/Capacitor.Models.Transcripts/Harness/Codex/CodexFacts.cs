@@ -87,10 +87,10 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
     static void Settle(ToolResultReceived result, CanonicalEvent evt, JsonElement? payload, CodexFactContext context) {
         context.OpenCalls.Remove(result.CallId, out var tool);
 
-        if (payload?.Str("type") == "web_search_call") {
+        if (payload is { } search && search.Str("type") == "web_search_call") {
             // Codex writes no output for a search; its status says it ran and nothing of what it found.
             result.Origin  = ToolTerms.Origin.Synthetic;
-            result.Outcome = payload?.Str("status") switch {
+            result.Outcome = search.Str("status") switch {
                 "completed" => ToolTerms.Outcome.Succeeded,
                 "failed"    => ToolTerms.Outcome.Failed,
                 _           => ToolTerms.Outcome.Unknown,
