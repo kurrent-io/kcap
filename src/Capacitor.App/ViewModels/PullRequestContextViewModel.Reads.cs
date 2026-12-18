@@ -79,8 +79,9 @@ public sealed partial class PullRequestContextViewModel {
                     _listRetryAt = links.RetryAt;
                     if (links.Kind is PullRequestReadKind.SubjectUnavailable or PullRequestReadKind.SignedOut || links.AccessFailure is "invalid" or "denied") {
                         if (links.Kind == PullRequestReadKind.SignedOut) _snapshots?.Clear();
-                        // States read while the list was readable must not come back with it unread.
-                        ForgetChoices(); ForgetLifecycles(); ClearProtected();
+                        // States read while the list was readable must not come back with it unread; the read budget
+                        // still binds the same account.
+                        ForgetChoices(); ForgetLifecycles(keepProbeHold: links.Kind != PullRequestReadKind.SignedOut); ClearProtected();
                         _stopped = links.Reason == "retries_stopped";
                         if (_stopped) _queuedRefresh = false;
                         _notice = _stopped ? "This session's pull requests are unavailable. Use Retry to check again."
@@ -468,8 +469,9 @@ public sealed partial class PullRequestContextViewModel {
     }
     bool HostCoolingDown(PullRequestSubjectDto subject) =>
         _rateLimits.TryGetValue(RateLimitKey(subject), out var until) && until > _time.GetUtcNow().UtcDateTime;
-    void ForgetLifecycles() {
-        _lifecycles.Clear(); _probedAt.Clear(); _probeHeldUntil = null;
+    void ForgetLifecycles(bool keepProbeHold = false) {
+        _lifecycles.Clear(); _probedAt.Clear();
+        if (!keepProbeHold) _probeHeldUntil = null;
         _lifecycleEpoch++;
     }
     /// True when the subject's lifecycle is new or has changed.
