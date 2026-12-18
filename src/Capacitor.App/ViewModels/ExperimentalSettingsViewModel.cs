@@ -10,9 +10,8 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
 
-/// A Settings Experimental page: one switch per experimental feature, saved in the store the CLI shares
-/// (per profile, or once for the app for a desktop-only feature), with the daemon's own report of whether
-/// each took effect.
+/// One switch per experimental feature, saved in the store the CLI shares, with the daemon's own report of
+/// whether each took effect.
 public sealed class ExperimentalSettingsViewModel : ReactiveObject, IDisposable {
     readonly ExperimentalSettingsStore _store;
     readonly Action? _saved;
