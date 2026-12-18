@@ -2167,6 +2167,45 @@ public class PullRequestContextViewModelTests {
         await h.Dispose();
     });
 
+    /// A PR reopened since the list row was read shows the read's open state, not the row's closed one.
+    [Test]
+    public Task A_read_open_state_outranks_a_listed_closed_one() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "closed"), Link(2, "open")];
+        h.Source.Lifecycles[2] = "open";
+        h.Vm.SetForeground(true); h.Push();
+        await WaitUntilAsync(() => h.Vm is { CanReveal: true, IsReading: false }, what: "PR overview admitted and settled");
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Source.OverviewNumbers.Contains(1), what: "closed choice probed");
+        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text).IsEqualTo("Open");
+        await h.Dispose();
+    });
+
+    /// A probe refused with a retry time holds every later probe until that time passes.
+    [Test]
+    public Task A_refused_probe_holds_later_probes_until_its_retry_time() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft")];
+        h.Source.Lifecycles[3] = "draft";
+        h.Push(); await h.Show();
+        var retryAt = h.Time.GetUtcNow().UtcDateTime.AddMinutes(5);
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(new PullRequestRead<PullRequestOverviewDto>(
+            PullRequestReadKind.Unavailable, Subject: subject, Reason: "budget_exhausted", RetryAt: retryAt)));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing, what: "refused probe settled");
+        var afterRefusal = h.Source.OverviewNumbers.Count;
+
+        h.Time.Advance(TimeSpan.FromMinutes(2));
+        h.Vm.ProbeChoices();
+        await Assert.That(h.Vm.IsProbing).IsFalse();
+        await Assert.That(h.Source.OverviewNumbers.Skip(afterRefusal).Where(n => n != 3)).IsEmpty();
+
+        h.Time.Advance(TimeSpan.FromMinutes(4));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Source.OverviewNumbers.Skip(afterRefusal).Any(n => n != 3), what: "probe after the hold");
+        await h.Dispose();
+    });
+
     static PullRequestLinkDto Link(int number, string? lifecycle = null) => FakePullRequestSource.Link(number) with { Lifecycle = lifecycle };
 
     sealed class Harness {
