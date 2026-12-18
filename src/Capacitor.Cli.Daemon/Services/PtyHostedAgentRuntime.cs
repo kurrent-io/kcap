@@ -101,6 +101,8 @@ internal sealed partial class PtyHostedAgentRuntime(
     /// <summary>The PTY offers no exit event and the TUI can turn bracketed paste off again, so the
     /// launch prompt's waits are sliced and both re-read between slices.</summary>
     static readonly TimeSpan LaunchPromptPoll = TimeSpan.FromMilliseconds(250);
+    static readonly TimeSpan ClearRedrawWait  = TimeSpan.FromMilliseconds(500);
+    static readonly TimeSpan ClearRedrawPoll  = TimeSpan.FromMilliseconds(25);
 
     readonly TerminalModeTracker _modes = new();
     readonly ILogger _logger = logger ?? NullLogger.Instance;
@@ -131,6 +133,10 @@ internal sealed partial class PtyHostedAgentRuntime(
     Task<bool>?                      _inputReadiness;
     int                              _deliveries;
     int                              _keystrokes;
+    // Under the lane. Claude puts a message it had not started answering back in its composer when Escape
+    // interrupts it, where the next paste would join it, unless someone typed at the terminal since.
+    string?                          _lastPasted;
+    bool                             _interruptMayRestore;
 
     /// <summary>The pending launch-prompt delivery, or null when the launch carried no prompt to paste.</summary>
     public Task<LaunchPromptOutcome>? LaunchPromptDelivery { get; private set; }
@@ -287,7 +293,7 @@ internal sealed partial class PtyHostedAgentRuntime(
                 }
 
                 pasted = true;
-                await pty.WriteAsync(BracketedPaste.Frame(prompt));
+                await PasteAsync(prompt);
                 if (!await SubmitAsync(WaitOutDialogsAsync)) return LaunchPromptOutcome.StopRequested;
 
                 submitted = true;
@@ -670,7 +676,7 @@ internal sealed partial class PtyHostedAgentRuntime(
             }
 
             pasted = true;
-            await pty.WriteAsync(BracketedPaste.Frame(text));
+            await PasteAsync(text);
             // Unlike the launch prompt, a stop alone does not withhold the Enter: the stop's "/exit"
             // would land in the composer behind the unsent paste. A stop asked for while a dialog this
             // waited on was open does, even once that dialog has closed: the stop wrote meanwhile.
@@ -711,6 +717,31 @@ internal sealed partial class PtyHostedAgentRuntime(
 
     static IOException AgentEnding() => new("The agent is stopping or has exited, so the message was not sent.");
 
+    async Task PasteAsync(string text) {
+        if (_interruptMayRestore && _lastPasted is { } restored) await ClearComposerAsync(restored);
+        _interruptMayRestore = false;
+        _lastPasted          = text;
+        await pty.WriteAsync(BracketedPaste.Frame(text));
+    }
+
+    // Claude takes keys read together with a paste as pasted text and strips them, so the paste waits for the
+    // redraw the clear causes; an empty composer redraws nothing, hence the bound.
+    async Task ClearComposerAsync(string restored) {
+        var before = Volatile.Read(ref _lastOutputAt);
+        await pty.WriteAsync(ComposerClearKeys(restored));
+
+        var started = time.GetTimestamp();
+        while (Volatile.Read(ref _lastOutputAt) == before && !pty.HasExited && time.GetElapsedTime(started) < ClearRedrawWait)
+            await Task.Delay(ClearRedrawPoll, time, _disposal.Token);
+    }
+
+    /// <summary>Ctrl+U deletes one wrapped row or one line break back from the cursor, and does nothing to an empty
+    /// composer, so this sends enough for <paramref name="text"/> wrapped at 20 columns.</summary>
+    internal static byte[] ComposerClearKeys(string text) {
+        var breaks = text.AsSpan().Count('\n');
+        return [.. Enumerable.Repeat((byte)0x15, 2 * (breaks + 1) + text.Length / 20)];
+    }
+
     public async Task SendSpecialKeyAsync(string key) {
         var isWheel = TerminalScrollKey.TryDecode(key, out var bytes);
         if (!isWheel) bytes = SpecialKeyMap.ToBytes(key);
@@ -725,7 +756,9 @@ internal sealed partial class PtyHostedAgentRuntime(
             }
             if (!isWheel) {
                 Interlocked.Increment(ref _keystrokes);
-                if (!OnlyAnswersDialog(typed: false)) SuspendIfSubmits(bytes, "a special key that can submit reached the terminal");
+                var answersDialog = OnlyAnswersDialog(typed: false);
+                if (!answersDialog) SuspendIfSubmits(bytes, "a special key that can submit reached the terminal");
+                _interruptMayRestore = vendor == "claude" && !answersDialog && bytes is [0x1b];
             }
             await pty.WriteAsync(bytes);
         } finally {
@@ -739,6 +772,7 @@ internal sealed partial class PtyHostedAgentRuntime(
         try {
             if (data.Length > 0 && !TerminalReply.IsOnlyReplies(data)) {
                 Interlocked.Increment(ref _keystrokes);
+                _interruptMayRestore = false;
                 if (!OnlyAnswersDialog(TerminalInput.CarriesText(data))) SuspendIfSubmits(data, "raw input that can submit reached the terminal");
             }
             await pty.WriteAsync(data);
