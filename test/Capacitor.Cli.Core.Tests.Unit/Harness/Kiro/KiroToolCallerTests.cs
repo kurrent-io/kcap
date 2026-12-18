@@ -12,7 +12,7 @@ public class KiroToolCallerTests {
     static readonly Guid Other  = Guid.Parse("009b9568-71c9-49dc-b4c3-3dc4e0c084af");
 
     const string Tool = "declare_work_item";
-    static JsonObject Args => new() { ["issue"] = "AI-1" };
+    static JsonObject Args => new() { ["issue"] = "first" };
 
     /// <summary>A model calls a loaded tool through KAS's <c>tool_call</c>, or calls it by name.</summary>
     static string Pending(string callId, string tool, JsonNode args, bool direct, string server = "kcap-workitems") => new JsonObject {
@@ -69,7 +69,7 @@ public class KiroToolCallerTests {
 
     [Test]
     public async Task A_pending_call_with_other_arguments_names_no_session() {
-        Session(Caller, Pending("t1", Tool, new JsonObject { ["issue"] = "AI-2" }, direct: false));
+        Session(Caller, Pending("t1", Tool, new JsonObject { ["issue"] = "second" }, direct: false));
 
         await Assert.That(Find(Args)).IsNull();
     }
