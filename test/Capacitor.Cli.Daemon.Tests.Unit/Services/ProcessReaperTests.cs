@@ -19,10 +19,13 @@ public class ProcessReaperTests {
         };
         using var agent = Process.Start(psi)!;
 
-        var childPid      = int.Parse((await agent.StandardOutput.ReadLineAsync())!, CultureInfo.InvariantCulture);
-        var childIdentity = ProcessIdentity.Capture(childPid)!;
+        var     childPid      = 0;
+        string? childIdentity = null;
 
         try {
+            childPid      = int.Parse((await agent.StandardOutput.ReadLineAsync())!, CultureInfo.InvariantCulture);
+            childIdentity = ProcessIdentity.Capture(childPid)!;
+
             var agentIdentity = ProcessIdentity.Capture(agent.Id)!;
             await Assert.That(Runs(childPid, childIdentity)).IsTrue();
 
@@ -36,7 +39,7 @@ public class ProcessReaperTests {
             await Assert.That(Runs(childPid, childIdentity)).IsFalse();
         } finally {
             // A reap that missed the child has already orphaned it, out of reach of a tree kill of the shell.
-            ProcessTree.Kill(childPid, childIdentity);
+            if (childIdentity is not null) ProcessTree.Kill(childPid, childIdentity);
             ProcessTree.Kill(agent);
         }
     }
