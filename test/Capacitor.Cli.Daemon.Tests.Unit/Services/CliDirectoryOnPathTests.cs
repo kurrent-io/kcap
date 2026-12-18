@@ -33,4 +33,11 @@ public class CliDirectoryOnPathTests {
     public async Task A_separator_the_path_ends_with_is_not_doubled() {
         await Assert.That(CliDirectoryOnPath.Appended(@"C:\tools;", Cli)).IsEqualTo($@"C:\tools;{Cli}");
     }
+
+    [Test]
+    [Arguments("/usr/bin:/bin", "/usr/bin:/bin:/home/someone/.local/bin")]
+    [Arguments("/home/someone/.local/bin:/usr/bin", null)]
+    public async Task A_linux_path_is_read_and_written_with_its_own_separator(string path, string? appended) {
+        await Assert.That(CliDirectoryOnPath.Appended(path, "/home/someone/.local/bin", ':')).IsEqualTo(appended);
+    }
 }

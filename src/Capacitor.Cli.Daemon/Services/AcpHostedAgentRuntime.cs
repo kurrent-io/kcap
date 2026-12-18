@@ -188,6 +188,9 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     readonly string        _agentId;
     readonly bool          _debugFrames;
     readonly IAcpModelSelector _modelSelector;
+
+    /// <summary>This Kiro runs on Kiro Crew's engine, not <c>kiro-cli</c>.</summary>
+    readonly bool _onCrewEngine;
     readonly AcpInteractionBridge? _interactionBridge;
     readonly CancellationTokenSource _cts = new();
     // Raw reduced-update surface, used only for test/live-inspection — the production transcript
@@ -522,8 +525,10 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             bool                                                                            completesPermissionToolCall = false,
             AcpQuestionProtocol?                                                            questionProtocol = null,
             AcpFailedCommandReader?                                                         failedCommandReader = null,
-            string?                                                                         requiredSessionMode = null
+            string?                                                                         requiredSessionMode = null,
+            bool                                                                            onCrewEngine = false
         ) {
+        _onCrewEngine = onCrewEngine;
         _sessionNewMeta = sessionNewMeta;
         _turnUsageReader = turnUsageReader;
         _subagentReader  = subagentReader;
@@ -688,6 +693,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     // launch-failure path this diagnostic exists to serve.
     string DiagnosticBinary =>
         Vendor == AcpVendorDescriptors.Cursor.Vendor ? "cursor-agent"
+            : _onCrewEngine ? "Kiro Crew's engine"
             : Vendor == AcpVendorDescriptors.Kiro.Vendor ? "kiro-cli"
             : Vendor == AcpVendorDescriptors.MistralVibe.Vendor ? "vibe-acp"
             : Vendor;
@@ -703,6 +709,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             ? "run `cursor-agent login` and verify a Team-tier subscription"
             : Vendor == AcpVendorDescriptors.Copilot.Vendor
                 ? "run `copilot login` and verify GitHub Copilot access for your enterprise"
+                : _onCrewEngine ? KiroCrewEngineLaunch.SignInHint
                 : Vendor == AcpVendorDescriptors.Kiro.Vendor
                     ? "verify Kiro CLI is signed in and your subscription/entitlement is active"
                     : Vendor == AcpVendorDescriptors.Gemini.Vendor
@@ -1387,7 +1394,8 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 turn.Written?.TrySetException(ex);
                 _logger.LogDebug(ex, "ACP: session/prompt turn faulted; flushing this turn's partial buffer.");
 
-                if (ex is AcpRpcException rpc) promptError = rpc.Message;
+                if (ex is AcpRpcException rpc)
+                    promptError = (_onCrewEngine ? KiroCrewEngineLaunch.SignInMessage(rpc) : null) ?? rpc.Message;
             } finally {
                 // The flush is KEPT on the crash path — under
                 // skip-whole-replay nothing is ever re-emitted from replay, so the flushed partial

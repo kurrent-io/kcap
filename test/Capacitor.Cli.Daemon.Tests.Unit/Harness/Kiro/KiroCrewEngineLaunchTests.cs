@@ -1,0 +1,167 @@
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Kiro;
+using Capacitor.Cli.Core.Setup;
+using Capacitor.Cli.Daemon.Acp;
+using Capacitor.Cli.Daemon.Services;
+using Capacitor.Cli.Daemon.Tests.Unit.Acp;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Kiro;
+
+/// <summary>Hosting Kiro on a machine that has Kiro Crew's engine and no <c>kiro-cli</c>.</summary>
+[ParallelLimiter<SubprocessLimit>]
+public class KiroCrewEngineLaunchTests {
+    static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(30);
+
+    static readonly KiroCrewEngine Engine = new("0.66.127-node22.23.4", "/crew/node", "/crew/acp-server.js");
+
+    [TempDir]         public required TempDir         Tmp     { get; init; }
+    [TempDaemonPaths] public required TempDaemonStore Daemons { get; init; }
+
+    DaemonConfig Config(string? kiroPath = null) {
+        var config = new DaemonConfig {
+            Binaries = BinaryProbe.Searching(Tmp.PathTo("bin")), Store = Daemons.Store, Name = "test-daemon", DaemonEpoch = "epoch-1",
+            KiroUnattendedReviewerEnabled = true,
+        };
+        if (kiroPath is not null) config.KiroPath = kiroPath;
+
+        return config;
+    }
+
+    static AcpHostedAgentRuntimeFactory Factory(
+            DaemonConfig config, Func<KiroCrewEngine?>? findCrewEngine,
+            Func<RuntimeStartContext, (Stream, Stream, IAcpProcess)>? connectionSource = null,
+            Func<string, string?>? resolveVendorVersion = null) => new(
+        AcpVendorDescriptors.Kiro, config, NullLoggerFactory.Instance, new StubServerConnection(), TimeProvider.System,
+        connectionSource, resolveVendorVersion, findCrewEngine: findCrewEngine);
+
+    RuntimeStartContext Ctx(string prompt = "", string? model = null, bool isReviewFlow = false) =>
+        new(AgentId: "agent-1", Vendor: "kiro", SourceRepoPath: "/repo",
+            Worktree: new WorktreeInfo(Path: Tmp.Path, Branch: "b", SourceRepo: "/repo"), Prompt: prompt,
+            Model: model, Effort: null, Tools: null,
+            IsReview: false, IsReviewFlow: isReviewFlow, Review: null,
+            Cols: 80, Rows: 24, ServerUrl: isReviewFlow ? "http://kcap.test" : null, DaemonBridgeUrl: null, CapacitorPath: "/usr/local/bin/kcap");
+
+    [Test]
+    public async Task Kiro_is_hosted_on_crews_engine_only_when_the_default_cli_is_missing() {
+        await Assert.That(Factory(Config(), () => Engine).IsAvailable()).IsTrue();
+        await Assert.That(Factory(Config(), () => null).IsAvailable()).IsFalse();
+        await Assert.That(Factory(Config(Tmp.PathTo("gone", "kiro-cli")), () => Engine).IsAvailable()).IsFalse();
+    }
+
+    /// <summary>Crew's update replaces the engine's folder under a running daemon.</summary>
+    [Test]
+    public async Task Each_launch_runs_the_engine_crew_has_at_that_moment() {
+        Skip.Unless(!OperatingSystem.IsWindows(), "The stand-in for Node is a shell script.");
+
+        KiroCrewEngine EngineOf(string version) => new(version,
+            Tmp.CreateExecutable(Path.Combine(version, "node"), $"#!/bin/sh\nprintf '%s\\n' \"$@\" > '{Tmp.PathTo(version, "argv")}'\n"),
+            Tmp.PathTo(version, "acp-server.js"));
+
+        var current = EngineOf("1.0.0");
+        var factory = Factory(Config(), () => current);
+        await Assert.That(async () => await factory.StartAsync(Ctx(), CancellationToken.None).WaitAsync(HangGuard)).Throws<AcpHostedAgentRuntime.AcpHandshakeFailedException>();
+
+        current = EngineOf("2.0.0");
+        await Assert.That(async () => await factory.StartAsync(Ctx(), CancellationToken.None).WaitAsync(HangGuard)).Throws<AcpHostedAgentRuntime.AcpHandshakeFailedException>();
+
+        foreach (var version in (string[])["1.0.0", "2.0.0"])
+            await Assert.That(await File.ReadAllLinesAsync(Tmp.PathTo(version, "argv")))
+                .IsEquivalentTo(["--experimental-wasm-modules", Tmp.PathTo(version, "acp-server.js"), "--transport=stdio"]);
+    }
+
+    /// <summary>The engine cannot pre-trust a reviewer's tools, so an affirmed <c>kiro-cli</c> version must not
+    /// let a review through on it.</summary>
+    [Test]
+    public async Task An_unattended_reviewer_is_refused_on_crews_engine() {
+        var config = Config();
+        AcpHostedAgentRuntimeFactory.VersionStoreFor(config, "kiro").Affirm("2.16.0");
+        var factory = Factory(config, () => Engine,
+            _ => throw new InvalidOperationException("A refused reviewer must not spawn a process."), _ => "2.16.0");
+
+        var support = factory.DescribeUnattendedSupport();
+        await Assert.That(support.Supported).IsFalse();
+        await Assert.That(support.ProbeFailed).IsFalse();
+        await Assert.That(support.WithheldReason!).StartsWith("kiro_reviewer_needs_kiro_cli:");
+
+        var refused = await Assert.That(async () => await factory.StartAsync(Ctx(isReviewFlow: true), CancellationToken.None)).Throws<InvalidOperationException>();
+        await Assert.That(refused!.Message).IsEqualTo(support.WithheldReason);
+    }
+
+    async Task<(FakeAcpAgent Fake, string Note)> RunTurnAsync(Func<KiroCrewEngine?>? findCrewEngine, string? model, Action<FakeAcpAgent> arrange) {
+        await using var fake = new FakeAcpAgent();
+        arrange(fake);
+        using var cts = new CancellationTokenSource();
+        var run = fake.RunAsync(cts.Token);
+
+        var factory = Factory(Config(), findCrewEngine, _ => (fake.ClientWriteStream, fake.ClientReadStream, new FakeAcpProcess()));
+        var start   = await factory.StartAsync(Ctx("hi", model), cts.Token).WaitAsync(HangGuard);
+
+        AcpEventEnvelope note;
+        do note = await ((AcpHostedAgentRuntime)start.Runtime).Envelopes.ReadAsync().AsTask().WaitAsync(HangGuard);
+        while (note.Kind != AcpEventKind.SystemNote);
+
+        await start.Runtime.DisposeAsync();
+        await cts.CancelAsync();
+        try { await run.WaitAsync(HangGuard); } catch (OperationCanceledException) { }
+
+        return (fake, note.Text!);
+    }
+
+    static void SignedOut(FakeAcpAgent fake) =>
+        fake.FailNextPrompt(-32000, "Sign in to Kiro to send a prompt.", """{"errorType":"SignInRequiredError","retryErrorType":"CLIENT_ERROR"}""");
+
+    [Test]
+    public async Task A_signed_out_crew_engine_tells_the_user_every_way_to_sign_in() {
+        var (_, note) = await RunTurnAsync(() => Engine, null, SignedOut);
+
+        await Assert.That(note).Contains("Kiro IDE");
+        await Assert.That(note).Contains("KIRO_API_KEY");
+        await Assert.That(note).Contains("kiro-cli login");
+        await Assert.That(note).DoesNotContain("…");
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Another_error_or_another_engine_keeps_the_agents_own_words(bool crewEngine) {
+        var (_, note) = await RunTurnAsync(crewEngine ? () => Engine : null, null,
+            crewEngine ? fake => fake.FailNextPrompt(-32000, "Out of credits.") : SignedOut);
+
+        await Assert.That(note).EndsWith(crewEngine ? "Out of credits." : "Sign in to Kiro to send a prompt.");
+    }
+
+    /// <summary>An installed <c>kiro-cli</c> is run whatever Crew has. The two take a model differently: the engine
+    /// has no <c>session/set_model</c>, which <c>kiro-cli</c> translates for it.</summary>
+    [Test]
+    [Arguments(false, "session/set_config_option", "value")]
+    [Arguments(true, "session/set_model", "modelId")]
+    public async Task A_model_pick_is_sent_the_way_the_agent_that_runs_takes_it(bool kiroCliInstalled, string method, string property) {
+        if (kiroCliInstalled) Tmp.CreateExecutable(Path.Combine("bin", OperatingSystem.IsWindows() ? "kiro-cli.exe" : "kiro-cli"), "");
+
+        var (fake, _) = await RunTurnAsync(() => Engine, "claude-x", fake => {
+            fake.SetSessionNewResult(FakeAcpAgent.BuildSessionNewResult(FakeAcpAgent.FixedSessionId, "auto", [("auto", "Auto"), ("claude-x", "Claude X")]));
+            SignedOut(fake);
+        });
+
+        var pick = fake.ReceivedCalls.Single(c => c.Method is "session/set_config_option" or "session/set_model");
+        await Assert.That(pick.Method).IsEqualTo(method);
+        await Assert.That(pick.Params!.Value.GetProperty(property).GetString()).IsEqualTo("claude-x");
+    }
+
+    sealed class FakeAcpProcess : IAcpProcess {
+        readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int  Pid       => 4242;
+        public bool HasExited { get; private set; }
+        public int? ExitCode  { get; private set; }
+        public Task WaitForExitAsync(TimeSpan? timeout = null) => _exited.Task;
+        public Task TerminateAsync(TimeSpan? timeout = null) { HasExited = true; ExitCode = 0; _exited.TrySetResult(); return Task.CompletedTask; }
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    sealed class StubServerConnection() : ServerConnection(
+        new() { Name = "test", ServerUrl = "http://127.0.0.1:1" },
+        new FixedCredentialSource(),
+        NullLoggerFactory.Instance,
+        NullLogger<ServerConnection>.Instance, TimeProvider.System);
+}

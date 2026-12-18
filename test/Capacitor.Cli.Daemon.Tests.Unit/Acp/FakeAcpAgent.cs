@@ -52,7 +52,7 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
 
     JsonElement _sessionNewResult = ProbeConfirmedSessionNewResult;
     bool        _failNextSetConfigOption;
-    (int Code, string Message)? _failNextPrompt;
+    (int Code, string Message, string? Data)? _failNextPrompt;
     bool        _failNextSetModel;
 
     JsonElement                  _initializeResult = ProbeConfirmedInitializeResult;
@@ -190,7 +190,7 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
 
     /// <summary>Answers the NEXT <c>session/prompt</c> with a JSON-RPC error after its scripted updates, as an
     /// agent does when its model call fails.</summary>
-    public void FailNextPrompt(int code, string message) => _failNextPrompt = (code, message);
+    public void FailNextPrompt(int code, string message, string? dataJson = null) => _failNextPrompt = (code, message, dataJson);
 
     /// <summary>
     /// Arranges the NEXT <c>session/set_model</c> request to be answered with a JSON-RPC error
@@ -542,7 +542,7 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
 
         if (_failNextPrompt is { } failure) {
             _failNextPrompt = null;
-            await WriteErrorResponseAsync(id, failure.Code, failure.Message, ct).ConfigureAwait(false);
+            await WriteErrorResponseAsync(id, failure.Code, failure.Message, ct, failure.Data).ConfigureAwait(false);
             return;
         }
 
@@ -918,7 +918,7 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
         await WriteLineAsync(Encoding.UTF8.GetString(stream.ToArray()), ct).ConfigureAwait(false);
     }
 
-    async Task WriteErrorResponseAsync(JsonElement id, int code, string message, CancellationToken ct) {
+    async Task WriteErrorResponseAsync(JsonElement id, int code, string message, CancellationToken ct, string? dataJson = null) {
         using var stream = new MemoryStream();
         await using (var writer = new Utf8JsonWriter(stream)) {
             writer.WriteStartObject();
@@ -928,6 +928,10 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
             writer.WriteStartObject("error");
             writer.WriteNumber("code", code);
             writer.WriteString("message", message);
+            if (dataJson is not null) {
+                writer.WritePropertyName("data");
+                writer.WriteRawValue(dataJson);
+            }
             writer.WriteEndObject();
             writer.WriteEndObject();
         }
