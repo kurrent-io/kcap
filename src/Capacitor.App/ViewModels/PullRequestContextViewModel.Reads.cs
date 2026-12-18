@@ -11,6 +11,8 @@ public sealed partial class PullRequestContextViewModel {
     bool _probing;
     DateTime? _probeHeldUntil;
     long _lifecycleEpoch;
+    long _pacingEpoch;
+    long _listedEpoch = -1;
     bool _refreshDiscovery;
     bool _refreshPage;
     PullRequestSubjectDto? _restoredPick;
@@ -81,7 +83,7 @@ public sealed partial class PullRequestContextViewModel {
                         if (links.Kind == PullRequestReadKind.SignedOut) _snapshots?.Clear();
                         // States read while the list was readable must not come back with it unread; the read budget
                         // still binds the same account.
-                        ForgetChoices(); ForgetLifecycles(keepProbeHold: links.Kind != PullRequestReadKind.SignedOut); ClearProtected();
+                        ForgetChoices(); ForgetLifecycles(keepPacing: links.Kind != PullRequestReadKind.SignedOut); ClearProtected();
                         _stopped = links.Reason == "retries_stopped";
                         if (_stopped) _queuedRefresh = false;
                         _notice = _stopped ? "This session's pull requests are unavailable. Use Retry to check again."
@@ -99,6 +101,7 @@ public sealed partial class PullRequestContextViewModel {
                 _sessionItems.Clear();
                 _sessionItems.AddRange(links.Data.Items);
                 _hasListed = true;
+                _listedEpoch = _lifecycleEpoch;
                 ConfirmRestoredPick();
                 _snapshots?.Set(session, SnapshotOf([.. links.Data.Items], _snapshots.Get(session)?.Overview), cacheGeneration);
                 ApplyChoices(listed: true);
@@ -428,7 +431,8 @@ public sealed partial class PullRequestContextViewModel {
     /// and a merged one stays merged.
     public void ProbeChoices() {
         var utcNow = _time.GetUtcNow().UtcDateTime;
-        if (_disposed || _legacy || _stopped || _probing || _session is not { } session
+        // Only links this account's own list read admitted are probed, not ones restored or left from before a reset.
+        if (_disposed || _legacy || _stopped || _probing || _session is not { } session || _listedEpoch != _lifecycleEpoch
             || ReadRetryAt > utcNow || _probeHeldUntil > utcNow) return;
         var due = _choices
             .Where(choice => choice.IsAvailable && choice.Subject != _selected?.Subject && LifecycleOf(choice) != "merged"
@@ -437,11 +441,13 @@ public sealed partial class PullRequestContextViewModel {
             .Select(choice => choice.Subject).ToList();
         if (due.Count == 0) return;
         _probing = true;
-        var epoch = _lifecycleEpoch;
+        var (epoch, pacing) = (_lifecycleEpoch, _pacingEpoch);
         Start(async ct => {
             foreach (var subject in due) {
+                if (ct.IsCancellationRequested) break;
                 var skip = true;
-                await OnSessionAsync(() => {
+                await OnUiAsync(() => {
+                    if (_lifecycleEpoch != epoch || _pacingEpoch != pacing) return;
                     skip = HostCoolingDown(subject);
                     if (!skip) _probedAt[subject] = _time.GetTimestamp();
                 }).ConfigureAwait(false);
@@ -449,30 +455,32 @@ public sealed partial class PullRequestContextViewModel {
                 var overview = await _source.OverviewAsync(session, subject, ct).ConfigureAwait(false);
                 // A retry time, even on a read that carried data, is the read budget: no probe until it passes.
                 var refused = overview.RetryAt > _time.GetUtcNow().UtcDateTime;
-                await OnSessionAsync(() => {
-                    if (overview.Kind is PullRequestReadKind.Ready or PullRequestReadKind.Stale && overview.Data is { } data
-                        && Learn(subject, data.Lifecycle)) {
+                await OnUiAsync(() => {
+                    if (refused && _pacingEpoch == pacing) { _probeHeldUntil = overview.RetryAt; RememberHostRateLimit(overview); }
+                    if (_lifecycleEpoch == epoch && overview.Kind is PullRequestReadKind.Ready or PullRequestReadKind.Stale
+                        && overview.Data is { } data && Learn(subject, data.Lifecycle)) {
                         if (data.Lifecycle == "merged") RememberPick();
                         RefreshChoiceLifecycles();
                     }
-                    if (refused) { _probeHeldUntil = overview.RetryAt; RememberHostRateLimit(overview); }
                 }).ConfigureAwait(false);
                 if (refused) break;
             }
             return () => { };
         }, () => _probing = false);
 
-        // Each read's outcome holds until the lifecycles are next forgotten, whatever happens to the batch, so a
-        // selection change that cancels the rest cannot make a finished read repeat.
-        Task OnSessionAsync(Action apply) =>
-            Dispatcher.UIThread.InvokeAsync(() => { if (!_disposed && _lifecycleEpoch == epoch) apply(); }).GetTask();
+        // Outcomes apply as they land rather than with the batch, so a selection change that cancels the rest cannot
+        // make a finished read repeat. A lifecycle reset drops what was read; only an account change drops the pacing.
+        Task OnUiAsync(Action apply) => Dispatcher.UIThread.InvokeAsync(() => { if (!_disposed) apply(); }).GetTask();
     }
     bool HostCoolingDown(PullRequestSubjectDto subject) =>
         _rateLimits.TryGetValue(RateLimitKey(subject), out var until) && until > _time.GetUtcNow().UtcDateTime;
-    void ForgetLifecycles(bool keepProbeHold = false) {
-        _lifecycles.Clear(); _probedAt.Clear();
-        if (!keepProbeHold) _probeHeldUntil = null;
+    /// keepPacing is for the same account losing its list: what it read is retired, but its read budget still binds.
+    void ForgetLifecycles(bool keepPacing = false) {
+        _lifecycles.Clear();
         _lifecycleEpoch++;
+        if (keepPacing) return;
+        _probedAt.Clear(); _probeHeldUntil = null;
+        _pacingEpoch++;
     }
     /// True when the subject's lifecycle is new or has changed.
     bool Learn(PullRequestSubjectDto subject, string? lifecycle) {

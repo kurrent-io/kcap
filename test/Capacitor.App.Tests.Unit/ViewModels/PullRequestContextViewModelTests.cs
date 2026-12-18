@@ -2342,9 +2342,8 @@ public class PullRequestContextViewModelTests {
         h.Vm.ProbeChoices();
         await WaitUntilAsync(() => h.Source.OverviewNumbers.Skip(before).Contains(1), what: "probe of 1 started");
 
-        h.Time.Advance(TimeSpan.FromSeconds(4));
-        h.Vm.Refresh();
-        await WaitUntilAsync(() => h.Source.OverviewNumbers.Skip(before).Contains(4) && h.Vm is { IsReading: false }, what: "selected read rate-limited");
+        h.Time.Advance(TimeSpan.FromSeconds(30));
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Skip(before).Contains(4) && h.Vm is { IsReading: false }, what: "selected poll rate-limited");
         release.SetResult();
         await WaitUntilAsync(() => h.Source.OverviewNumbers.Skip(before).Contains(3), what: "batch reached 3");
 
@@ -2432,6 +2431,107 @@ public class PullRequestContextViewModelTests {
         await Assert.That(h.Source.OverviewNumbers.Count).IsEqualTo(before);
         await h.Dispose();
     });
+
+    /// A batch cancelled by a selection change reads nothing more, even once its in-flight read returns.
+    [Test]
+    public Task A_cancelled_probe_batch_starts_no_further_read() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft"), Link(4, "draft")];
+        h.Source.Lifecycles[4] = "draft";
+        h.Push(); await h.Show();
+        var release = new TaskCompletionSource();
+        h.Source.OverviewResponses.Enqueue(async (subject, _) => { await release.Task; return h.Source.Overview(subject); });
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Contains(1), what: "probe of 1 started");
+
+        h.Vm.SelectSubject(PullRequestWire.Subject(FakePullRequestSource.Link(2)));
+        release.SetResult();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "reads settled");
+
+        await Assert.That(h.Source.OverviewNumbers).DoesNotContain(3);
+        await h.Dispose();
+    });
+
+    /// After sign-in, the choices left from the previous account are not probed until this account's list is read.
+    [Test]
+    public Task No_probe_runs_after_sign_in_until_the_list_is_read_again() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        h.Source.ListGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.SignIn.OnNext(System.Reactive.Unit.Default);
+        Dispatcher.UIThread.RunJobs();
+        var before = h.Source.OverviewNumbers.Count;
+
+        h.Vm.ProbeChoices();
+        await Assert.That(h.Vm.IsProbing).IsFalse();
+        await Assert.That(h.Source.OverviewNumbers.Count).IsEqualTo(before);
+        h.Source.ListGate.SetResult();
+        await h.Dispose();
+    });
+
+    /// A list refused and back again keeps the account's record of what it probed, so a PR read a moment ago is not
+    /// read again within the minute.
+    [Test]
+    public Task A_list_refusal_keeps_the_probe_attempts() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Source.OverviewNumbers.Contains(1), what: "probe settled");
+
+        await RefuseThenRelist(h);
+        var before = h.Source.OverviewNumbers.Count;
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "reads settled");
+        await Assert.That(h.Source.OverviewNumbers.Skip(before)).DoesNotContain(1);
+        await h.Dispose();
+    });
+
+    /// A rate limit a probe read returns while the list is being refused still holds later probes.
+    [Test]
+    public Task A_rate_limit_landing_during_a_list_refusal_still_holds_probes() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft") with { Host = "ghe.example" }, Link(2, "draft")];
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        var release = new TaskCompletionSource();
+        h.Source.OverviewResponses.Enqueue(async (subject, _) => {
+            await release.Task;
+            return new PullRequestRead<PullRequestOverviewDto>(PullRequestReadKind.Unavailable, Subject: subject, Reason: "budget_exhausted",
+                RetryAt: h.Time.GetUtcNow().UtcDateTime.AddMinutes(5));
+        });
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Contains(1), what: "probe of 1 started");
+
+        h.Source.ListResponses.Enqueue(new(PullRequestReadKind.Unavailable, Reason: "github_access_denied", AccessFailure: "denied"));
+        h.Time.Advance(TimeSpan.FromSeconds(4));
+        h.Vm.Refresh();
+        await WaitUntilAsync(() => !h.Vm.HasPullRequest && h.Vm is { IsReading: false }, what: "list refused");
+        release.SetResult();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "probe read landed");
+        h.Time.Advance(TimeSpan.FromMinutes(2));
+        h.Vm.Refresh();
+        await WaitUntilAsync(() => h.Vm.HasPullRequest && h.Vm is { IsReading: false }, what: "list back");
+        var before = h.Source.OverviewNumbers.Count;
+
+        h.Vm.ProbeChoices();
+        await Assert.That(h.Vm.IsProbing).IsFalse();
+        await Assert.That(h.Source.OverviewNumbers.Count).IsEqualTo(before);
+        await h.Dispose();
+    });
+
+    static async Task RefuseThenRelist(Harness h) {
+        h.Source.ListResponses.Enqueue(new(PullRequestReadKind.Unavailable, Reason: "github_access_denied", AccessFailure: "denied"));
+        h.Time.Advance(TimeSpan.FromSeconds(4));
+        h.Vm.Refresh();
+        await WaitUntilAsync(() => !h.Vm.HasPullRequest && h.Vm is { IsReading: false }, what: "list refused");
+        h.Time.Advance(TimeSpan.FromSeconds(4));
+        h.Vm.Refresh();
+        await WaitUntilAsync(() => h.Vm.HasPullRequest && h.Vm is { IsReading: false }, what: "list back");
+    }
 
     static PullRequestLinkDto Link(int number, string? lifecycle = null) => FakePullRequestSource.Link(number) with { Lifecycle = lifecycle };
 
