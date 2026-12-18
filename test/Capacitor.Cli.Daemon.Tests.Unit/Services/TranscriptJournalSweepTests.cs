@@ -56,6 +56,21 @@ public class TranscriptJournalSweepTests {
     /// Antigravity spawns one child per turn, so its PID record can be absent BETWEEN turns while
     /// the runtime + journal are still live — the id-live check must save the journal even with no
     /// PID record on disk, not just alongside one.
+    /// A session's journal name is dropped once it is as old as a journal the sweep removes, and kept while younger.
+    [Test]
+    public async Task Deletes_only_old_session_journal_names() {
+        using var tmp  = new TempDir();
+        var time       = new FakeTimeProvider(Now);
+        var old        = tmp.CreateFile(["transcripts", "sessions", AgentFileNames.For("sess_old")], "x.jsonl");
+        var young      = tmp.CreateFile(["transcripts", "sessions", AgentFileNames.For("sess_young")], "y.jsonl");
+        File.SetLastWriteTimeUtc(old, (Now - TranscriptJournalSweep.Retention - TimeSpan.FromDays(1)).UtcDateTime);
+        File.SetLastWriteTimeUtc(young, (Now - TimeSpan.FromDays(1)).UtcDateTime);
+
+        await Sweep(tmp, time).RunOnceAsync(CancellationToken.None);
+
+        await Assert.That((File.Exists(old), File.Exists(young))).IsEqualTo((false, true));
+    }
+
     [Test]
     public async Task Skips_a_journal_whose_id_is_a_live_agent_even_without_a_pid_record() {
         using var tmp = new TempDir();

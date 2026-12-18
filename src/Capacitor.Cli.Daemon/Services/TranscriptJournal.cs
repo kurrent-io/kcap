@@ -58,6 +58,36 @@ internal sealed class TranscriptJournal : IDisposable {
     public static TranscriptJournal ForAgent(string stateDir, string agentId, ILogger logger, TimeProvider time, TimeSpan? completeGrace = null) =>
         new(System.IO.Path.Combine(stateDir, "transcripts", AgentFileNames.For(agentId) + ".jsonl"), logger, time, completeGrace: completeGrace);
 
+    /// Records that <paramref name="journalPath"/> holds the hosted session <paramref name="acpSessionId"/>, so an agent
+    /// that reopens the session under another id continues the same journal. Only the file's name is kept.
+    public static void NameForSession(string stateDir, string acpSessionId, string journalPath) {
+        var marker = SessionMarkerPath(stateDir, acpSessionId);
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(marker)!);
+        var staged = marker + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        File.WriteAllText(staged, System.IO.Path.GetFileName(journalPath));
+        File.Move(staged, marker, overwrite: true);
+    }
+
+    /// The journal last named for <paramref name="acpSessionId"/>, which may not be on disk.
+    public static string? OfSession(string stateDir, string acpSessionId) {
+        var marker = SessionMarkerPath(stateDir, acpSessionId);
+        if (!File.Exists(marker)) return null;
+        var name = File.ReadAllText(marker).Trim();
+        // Only a journal's own name: anything else in the marker is not a path this daemon wrote.
+        if (name.Length != 70 || !name.EndsWith(".jsonl", StringComparison.Ordinal) || !name[..64].All(char.IsAsciiHexDigitLower)) return null;
+        return System.IO.Path.Combine(stateDir, "transcripts", name);
+    }
+
+    /// Starts <paramref name="journalPath"/> with a copy of the journal last named for <paramref name="acpSessionId"/>,
+    /// unless it already exists, as a journal reopened under its own agent's id does.
+    public static void ContinueSession(string stateDir, string acpSessionId, string journalPath) {
+        if (File.Exists(journalPath) || OfSession(stateDir, acpSessionId) is not { } prior || !File.Exists(prior)) return;
+        File.Copy(prior, journalPath);
+    }
+
+    internal static string SessionMarkerPath(string stateDir, string acpSessionId) =>
+        System.IO.Path.Combine(stateDir, "transcripts", "sessions", AgentFileNames.For(acpSessionId));
+
     public string Path { get; }
 
     /// True only once the header is on disk: until then Record has nothing to append to.

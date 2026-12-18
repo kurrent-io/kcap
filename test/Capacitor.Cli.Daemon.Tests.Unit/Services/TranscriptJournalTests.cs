@@ -334,4 +334,27 @@ public class TranscriptJournalTests {
         await Task.Delay(300); // no CompleteAsync: the process "dies"
         foreach (var line in JournalFiles.ReadLines(journal.Path)) await Assert.That(EnvelopeJournalFormat.TryRead(line, out _)).IsTrue();
     }
+
+    /// A session's journal name leads only to a journal file in the transcripts folder, whatever the name file holds.
+    [Test]
+    [Arguments("../../agents/x.json")]
+    [Arguments("/etc/passwd")]
+    [Arguments("0000000000000000000000000000000000000000000000000000000000000000.json")]
+    [Arguments("")]
+    public async Task A_session_journal_name_that_is_not_a_journal_leads_nowhere(string written) {
+        using var tmp = new TempDir();
+        tmp.CreateFile(["transcripts", "sessions", AgentFileNames.For("sess_1")], written);
+
+        await Assert.That(TranscriptJournal.OfSession(tmp.Path, "sess_1")).IsNull();
+    }
+
+    [Test]
+    public async Task A_session_journal_name_leads_to_the_journal_it_names() {
+        using var tmp = new TempDir();
+        var journal = Path.Combine(tmp.Path, "transcripts", AgentFileNames.For("agent-1") + ".jsonl");
+
+        TranscriptJournal.NameForSession(tmp.Path, "sess_1", journal);
+
+        await Assert.That(TranscriptJournal.OfSession(tmp.Path, "sess_1")).IsEqualTo(journal);
+    }
 }

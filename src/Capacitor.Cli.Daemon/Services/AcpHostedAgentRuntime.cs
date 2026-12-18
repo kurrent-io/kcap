@@ -1050,7 +1050,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             // The note is the event whose acceptance proves the server records this session. Every turn,
             // the nudge first, queues behind the hold, so a session nothing would record never acts.
             EmitEnvelope(new AcpEventEnvelope(
-                Seq: 0, Kind: AcpEventKind.SystemNote, Text: "Session reopened after a kcap daemon restart.", TimestampIso: NowIso()));
+                Seq: 0, Kind: AcpEventKind.SystemNote, Text: "Session reopened.", TimestampIso: NowIso()));
 
             if (!string.IsNullOrEmpty(initialPrompt)) {
                 try { _ = EnqueueTurn(initialPrompt, acknowledgeWrite: false); }

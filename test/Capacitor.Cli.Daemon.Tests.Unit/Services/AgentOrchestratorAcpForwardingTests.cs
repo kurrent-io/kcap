@@ -53,6 +53,29 @@ public class AgentOrchestratorAcpForwardingTests {
         await Assert.That(start.RecordingConfigDir).IsNotNull().And.IsEqualTo(RecordingStore.Of(HarnessId.Cursor, null, orch.HarnessesForTest));
     }
 
+    /// <summary>A bound session names the journal it is written to, so an agent that reopens the session later continues
+    /// that journal.</summary>
+    [Test]
+    public async Task A_bound_session_names_its_journal() {
+        using var repoPath = GitRepo.CreateWithCommit();
+
+        var server        = new CaptureServerConnection();
+        var cursorFactory = new SpyAcpHostedAgentRuntimeFactory();
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [cursorFactory]
+        );
+        orch.AcpFinalDrainBudget = TimeSpan.FromMilliseconds(200);
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-acp-journal", repoPath));
+        await server.AcpEventsCallSignal.Reader.ReadAsync().AsTask().WaitAsync(WaitHarness.AcpHangGuard);
+
+        var agent = orch.GetAgentForTest("agent-acp-journal")!;
+        await Assert.That(TranscriptJournal.OfSession(orch.PidRecordRootForTest, ((IAcpTranscriptSource)agent.Runtime).AcpSessionId))
+            .IsNotNull().And.IsEqualTo(agent.Journal!.Path);
+    }
+
     [Test]
     public async Task Cursor_launch_binds_after_register_and_before_events_and_registers_the_binding() {
         using var repoPath = GitRepo.CreateWithCommit();

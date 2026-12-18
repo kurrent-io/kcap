@@ -326,7 +326,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             // records the session again.
             _sessionStartedEmitted = true;
             EmitEnvelope(new AcpEventEnvelope(
-                Kind: AcpEventKind.SystemNote, Text: "Session reopened after a kcap daemon restart.",
+                Kind: AcpEventKind.SystemNote, Text: "Session reopened.",
                 TimestampIso: _time.GetUtcNow().ToString("o")));
         }
 

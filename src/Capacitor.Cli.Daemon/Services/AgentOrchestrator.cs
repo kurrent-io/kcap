@@ -3382,6 +3382,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             }
 
             journal = TranscriptJournal.ForAgent(_pidRecordRoot, agentId, _logger, _time);
+            if (cmd.ResumeSessionId is { Length: > 0 } reopening) ContinueJournal(reopening, journal.Path, agentId);
 
             var pinnedSessionId = cmd.ResumeSessionId is null ? MintPinnedSessionId(cmd) : null;
             var kcapSessionId = cmd.KcapSessionId
@@ -6128,6 +6129,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 acpCts.Token
             );
 
+            if (agent.Journal is { } bound) NameJournal(transcript.AcpSessionId, bound.Path, agent.Id);
+
             var acceptedSeq = -1L;
 
             if (reopened) {
@@ -7730,6 +7733,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Kept the worktree of agent {AgentId} at {Path} (branch {Branch}): it holds {Reason}. Remove it with `git worktree remove` once the work is saved")]
     partial void LogWorktreeKept(string agentId, string path, string branch, string reason);
+
+    void ContinueJournal(string sessionId, string journalPath, string agentId) {
+        try { TranscriptJournal.ContinueSession(_pidRecordRoot, sessionId, journalPath); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { LogCleanupStepFailed(e, "continuing the session's transcript journal", agentId); }
+    }
+
+    void NameJournal(string sessionId, string journalPath, string agentId) {
+        try { TranscriptJournal.NameForSession(_pidRecordRoot, sessionId, journalPath); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { LogCleanupStepFailed(e, "naming the session's transcript journal", agentId); }
+    }
 
     /// <summary>True when the worktree is gone, false when it holds work and stays.</summary>
     async Task<bool> RemoveOwnedWorktreeAsync(WorktreeInfo worktree, string agentId) {

@@ -47,12 +47,27 @@ internal sealed class TranscriptJournalSweep(
                 ct.ThrowIfCancellationRequested();
                 await TrySweepAsync(path, cutoff, ct).ConfigureAwait(false);
             }
+
+            var sessions = Path.Combine(dir, "sessions");
+            if (Directory.Exists(sessions))
+                foreach (var path in Directory.EnumerateFiles(sessions)) {
+                    ct.ThrowIfCancellationRequested();
+                    TrySweepSessionName(path, cutoff);
+                }
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
         } catch (Exception ex) {
             logger.LogWarning(ex, "Transcript journal sweep: enumeration failed");
         } finally {
             Interlocked.Exchange(ref _running, 0);
             Interlocked.Increment(ref _finished);
+        }
+    }
+
+    void TrySweepSessionName(string path, DateTimeOffset cutoff) {
+        try {
+            if (File.GetLastWriteTimeUtc(path) < cutoff.UtcDateTime) File.Delete(path);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            logger.LogWarning(ex, "Transcript journal sweep: skipped {Path}", path);
         }
     }
 

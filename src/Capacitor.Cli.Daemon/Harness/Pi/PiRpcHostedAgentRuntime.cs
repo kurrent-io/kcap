@@ -203,7 +203,7 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
             _firstTurnRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
             // The server already holds the session; this note is the event whose acceptance proves it records it again.
-            EmitLocalEnvelope(new AcpEventEnvelope(Kind: AcpEventKind.SystemNote, Text: "Session reopened after a kcap daemon restart."));
+            EmitLocalEnvelope(new AcpEventEnvelope(Kind: AcpEventKind.SystemNote, Text: "Session reopened."));
         }
 
         _gate    = new ReapVerdictGate(() => Volatile.Read(ref _firstRoundSettled) == 0, logger);
