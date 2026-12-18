@@ -426,6 +426,7 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
       + EscapedBytes(e.Cwd) + EscapedBytes(e.Model) + EscapedBytes(e.RawSessionId) + EscapedBytes(e.SessionMode)
       + EscapedBytes(e.EndReason) + EscapedBytes(e.TimestampIso) + EscapedBytes(e.Kind)
       + EscapedBytes(e.RepoOwner) + EscapedBytes(e.RepoName) + EscapedBytes(e.RepoRemoteUrl) + EscapedBytes(e.RepoBranch)
+      + EscapedBytes(e.RecordingMachineId) + EscapedBytes(e.RecordingDaemonName) + EscapedBytes(e.RecordingAccountId) + EscapedBytes(e.RecordingConfigDir)
       + EscapedBytes(e.AgentId) + EscapedBytes(e.AgentType) + EscapedBytes(e.TurnId);
 
     // The hub's serializer uses the default encoder, which writes every non-ASCII and HTML-sensitive

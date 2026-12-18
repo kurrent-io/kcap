@@ -187,13 +187,33 @@ public class AgentOrchestratorJournalTests {
         await Assert.That(JournalFiles.ReadLines(existing.Path).Length).IsEqualTo(2); // its header plus the failed launch's header
     }
 
+    /// <summary>A failed launch that reopened a session removes the copy of the session's journal it started from, whether
+    /// its runtime opened the journal or failed first, and leaves the journal it copied.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_failed_resume_removes_the_journal_it_copied(bool opens) {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var factory = new FailingAfterOpenFactory { Opens = opens };
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+        var prior = TranscriptJournal.ForAgent(orch.PidRecordRootForTest, "agent-before", Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, TimeProvider.System);
+        prior.Open("/w", null); await prior.CompleteAsync();
+        TranscriptJournal.NameForSession(orch.PidRecordRootForTest, "sess_resumed", prior.Path);
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-fail-resume", repoPath) with { ResumeSessionId = "sess_resumed" });
+
+        await Assert.That((File.Exists(factory.LastJournal!.Path), File.Exists(prior.Path))).IsEqualTo((false, true));
+    }
+
     sealed class FailingAfterOpenFactory(string vendor = "cursor") : IHostedAgentRuntimeFactory {
         public string CliPath => "x"; public string Vendor => vendor; public bool SupportsUnattended => false;
         public TranscriptJournal? LastJournal { get; private set; }
+        public bool Opens { get; init; } = true;
         public bool IsAvailable() => true;
         public Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
             LastJournal = ctx.Journal;
-            ctx.Journal?.Open(ctx.Worktree.Path, ctx.Model);
+            if (Opens) ctx.Journal?.Open(ctx.Worktree.Path, ctx.Model);
             throw new InvalidOperationException("boom");
         }
     }
@@ -243,10 +263,11 @@ public class AgentOrchestratorJournalTests {
     sealed class FailingWithCodexPreflightFactory : IHostedAgentRuntimeFactory {
         public string CliPath => "x"; public string Vendor => "cursor"; public bool SupportsUnattended => false;
         public TranscriptJournal? LastJournal { get; private set; }
+        public bool Opens { get; init; } = true;
         public bool IsAvailable() => true;
         public Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
             LastJournal = ctx.Journal;
-            ctx.Journal?.Open(ctx.Worktree.Path, ctx.Model);
+            if (Opens) ctx.Journal?.Open(ctx.Worktree.Path, ctx.Model);
             throw new CodexHooksNotInstalledException("Run plugin install --codex");
         }
     }

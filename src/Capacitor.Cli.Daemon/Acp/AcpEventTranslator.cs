@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Recording;
 using Capacitor.Cli.Core;
 using Microsoft.Extensions.Logging;
 
@@ -152,7 +153,8 @@ internal static partial class AcpEventTranslator {
             string? model        = null,
             string? rawSessionId = null,
             string? sessionMode  = null,
-            HostedSessionRepository? repository = null) =>
+            HostedSessionRepository? repository = null,
+            RecordingIdentity? recording = null) =>
         new(
             Seq: seq,
             Kind: AcpEventKind.SessionStarted,
@@ -164,7 +166,11 @@ internal static partial class AcpEventTranslator {
             RepoOwner: repository?.Owner,
             RepoName: repository?.Name,
             RepoRemoteUrl: repository?.RemoteUrl,
-            RepoBranch: repository?.Branch);
+            RepoBranch: repository?.Branch,
+            RecordingMachineId: recording?.MachineId,
+            RecordingDaemonName: recording?.DaemonName,
+            RecordingAccountId: recording?.AccountId,
+            RecordingConfigDir: recording?.ConfigDir);
 
     /// <summary>
     /// Builds the daemon-synthesized <c>UserMessage</c> envelope — one per

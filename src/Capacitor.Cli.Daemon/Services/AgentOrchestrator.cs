@@ -15,6 +15,7 @@ using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Core.Recording;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Harness.Muse;
@@ -3381,6 +3382,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             }
 
             journal = TranscriptJournal.ForAgent(_pidRecordRoot, agentId, _logger, _time);
+            if (cmd.ResumeSessionId is { Length: > 0 } reopening) ContinueJournal(reopening, journal, agentId);
 
             var pinnedSessionId = cmd.ResumeSessionId is null ? MintPinnedSessionId(cmd) : null;
             var kcapSessionId = cmd.KcapSessionId
@@ -3964,10 +3966,19 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             try { await stage.DrainAsync(TranscriptJournal.CompleteGrace); } catch (Exception ex) { LogCleanupStepFailed(ex, "draining transcript redaction", agentId); }
         }
 
-        if (journal is not { IsOpen: true }) return;
+        if (journal is null) return;
+        if (!journal.IsOpen) {
+            if (journal.Copied) await DeleteFailedLaunchJournalAsync(journal, agentId);
+            return;
+        }
+
         var drained = await journal.CompleteAsync();
         if (!journal.CreatedFile || !drained) return;
 
+        await DeleteFailedLaunchJournalAsync(journal, agentId);
+    }
+
+    async Task DeleteFailedLaunchJournalAsync(TranscriptJournal journal, string agentId) {
         using var lease = await JournalPathLocks.Shared.AcquireAsync(journal.Path, TranscriptJournal.LockBound, CancellationToken.None);
         if (lease is null) return;
         try { File.Delete(journal.Path); } catch (Exception deleteEx) { LogCleanupStepFailed(deleteEx, "deleting transcript journal (failed-launch)", agentId); }
@@ -6166,6 +6177,14 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
     }
 
+    /// <summary>Where a hosted agent's session runs: its account's store, or the vendor's own root, the store an in-place
+    /// resume checks it against.</summary>
+    RecordingIdentity HostedRecording(AgentInstance agent, string vendor) {
+        var store = agent.Account?.Directory ?? (HarnessId.From(vendor) is { } harness ? RecordingStore.Of(harness, null, _harnesses) : null);
+
+        return new RecordingIdentity(RecordingIdentity.PersistedMachineId(_config.ConfigRoot), _config.Name, agent.Account?.AccountId, store);
+    }
+
     /// <summary>
     /// The post-bind half of ACP forwarding (everything AFTER the canonical session is bound): the
     /// liveness / TOCTOU guards, the local reconnect-binding registration, and the transcript
@@ -6188,6 +6207,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
             return;
         }
+
+        if (agent.Journal is { } bound) NameJournal(transcript.AcpSessionId, bound, agent.Id);
 
         _server.RegisterAcpBinding(
             agent.Id,
@@ -6217,7 +6238,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             cwd: transcript.Cwd,
             model: transcript.ResolvedModel,
             rawSessionId: transcript.AcpSessionId,
-            repository: HostedSessionRepository.Read(transcript.Cwd, dir => LocalRepositorySupport.IdentityFor(_config.ConfigRoot, _config.ServerUrl, dir))
+            repository: HostedSessionRepository.Read(transcript.Cwd, dir => LocalRepositorySupport.IdentityFor(_config.ConfigRoot, _config.ServerUrl, dir)),
+            recording: HostedRecording(agent, vendor)
         );
 
         var forwarder = new AcpTranscriptForwarder(
@@ -7720,6 +7742,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Kept the worktree of agent {AgentId} at {Path} (branch {Branch}): it holds {Reason}. Remove it with `git worktree remove` once the work is saved")]
     partial void LogWorktreeKept(string agentId, string path, string branch, string reason);
+
+    void ContinueJournal(string sessionId, TranscriptJournal journal, string agentId) {
+        try { journal.ContinueSession(_pidRecordRoot, sessionId); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { LogCleanupStepFailed(e, "continuing the session's transcript journal", agentId); }
+    }
+
+    void NameJournal(string sessionId, TranscriptJournal journal, string agentId) {
+        try { journal.NameForSession(_pidRecordRoot, sessionId); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { LogCleanupStepFailed(e, "naming the session's transcript journal", agentId); }
+    }
 
     /// <summary>True when the worktree is gone, false when it holds work and stays.</summary>
     async Task<bool> RemoveOwnedWorktreeAsync(WorktreeInfo worktree, string agentId) {
