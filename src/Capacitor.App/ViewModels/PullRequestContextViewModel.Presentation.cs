@@ -16,7 +16,7 @@ public sealed partial class PullRequestContextViewModel {
         _selected is { } choice
         ? (choice.Link.Number,
             CanDisplay ? _overview?.Title ?? choice.Link.Title : choice.IsAvailable ? choice.Link.Title : null,
-            CanDisplay ? LifecycleStatus : choice.IsAvailable ? choice.LinkedLifecycle : null,
+            CanDisplay ? LifecycleStatus : choice.IsAvailable ? choice.Status : null,
             RepositoryLabel, choice.IsAvailable ? null : "Pull request unavailable")
         : null;
 
