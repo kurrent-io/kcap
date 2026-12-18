@@ -499,12 +499,14 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     void RememberRetry<T>(PullRequestRead<T> read) where T : class {
         var retry = read.RetryAt;
         if (_retryAt is null || _retryAt <= _time.GetUtcNow().UtcDateTime || retry > _retryAt) _retryAt = retry;
-        if (retry is { } until && read is { Reason: "rate_limited" or "budget_exhausted", Subject: { } subject }) {
-            foreach (var expired in _rateLimits.Where(pair => pair.Value <= _time.GetUtcNow().UtcDateTime).Select(pair => pair.Key).ToArray()) _rateLimits.Remove(expired);
-            var key = RateLimitKey(subject);
-            if (!_rateLimits.TryGetValue(key, out var previous) || until > previous) _rateLimits[key] = until;
-        }
+        RememberHostRateLimit(read);
         if (_usesUnifiedReader && UnifiedCoolingDown) _unifiedCoolingDown = true;
+    }
+    void RememberHostRateLimit<T>(PullRequestRead<T> read) where T : class {
+        if (read is not { RetryAt: { } until, Reason: "rate_limited" or "budget_exhausted", Subject: { } subject }) return;
+        foreach (var expired in _rateLimits.Where(pair => pair.Value <= _time.GetUtcNow().UtcDateTime).Select(pair => pair.Key).ToArray()) _rateLimits.Remove(expired);
+        var key = RateLimitKey(subject);
+        if (!_rateLimits.TryGetValue(key, out var previous) || until > previous) _rateLimits[key] = until;
     }
     void ClearProtected() {
         _overview = null; _overviewRead = null; _sections.Clear(); _restoredUnchecked = false; _accessSeconds = 0;

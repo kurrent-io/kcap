@@ -430,18 +430,22 @@ public sealed partial class PullRequestContextViewModel {
         if (due.Count == 0) return;
         _probing = true;
         Start(async ct => {
+            var attempted = new List<PullRequestSubjectDto>();
             var read = new List<(PullRequestSubjectDto Subject, string? Lifecycle)>();
-            DateTime? heldUntil = null;
+            PullRequestRead<PullRequestOverviewDto>? refusal = null;
             foreach (var subject in due) {
                 var overview = await _source.OverviewAsync(session, subject, ct).ConfigureAwait(false);
+                attempted.Add(subject);
                 if (overview.Kind is PullRequestReadKind.Ready or PullRequestReadKind.Stale && overview.Data is { } data) read.Add((subject, data.Lifecycle));
-                // A refusal with a retry time is the user's read budget: no probe until it passes.
-                else if (overview.RetryAt is { } retryAt) { heldUntil = retryAt; break; }
+                // A retry time, even on a read that carried data, is the read budget: no probe until it passes.
+                if (overview.RetryAt > _time.GetUtcNow().UtcDateTime) { refusal = overview; break; }
             }
             return () => {
-                _probeHeldUntil = heldUntil;
+                _probeHeldUntil = refusal?.RetryAt;
+                if (refusal is not null) RememberHostRateLimit(refusal);
                 var now = _time.GetTimestamp();
-                foreach (var (subject, lifecycle) in read) { _probedAt[subject] = now; Learn(subject, lifecycle); }
+                foreach (var subject in attempted) _probedAt[subject] = now;
+                foreach (var (subject, lifecycle) in read) Learn(subject, lifecycle);
                 RefreshChoiceLifecycles();
             };
         }, () => _probing = false);

@@ -2181,28 +2181,71 @@ public class PullRequestContextViewModelTests {
         await h.Dispose();
     });
 
-    /// A probe refused with a retry time holds every later probe until that time passes.
+    /// A probe rate-limited by the host holds every later probe, and the selected PR's own reads on that host,
+    /// until its retry time passes.
     [Test]
-    public Task A_refused_probe_holds_later_probes_until_its_retry_time() => RunOnUiAsync(async () => {
+    public Task A_rate_limited_probe_holds_probes_and_the_hosts_reads_until_its_retry_time() => RunOnUiAsync(async () => {
         var h = new Harness();
         h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft")];
         h.Source.Lifecycles[3] = "draft";
         h.Push(); await h.Show();
         var retryAt = h.Time.GetUtcNow().UtcDateTime.AddMinutes(5);
         h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(new PullRequestRead<PullRequestOverviewDto>(
-            PullRequestReadKind.Unavailable, Subject: subject, Reason: "budget_exhausted", RetryAt: retryAt)));
+            PullRequestReadKind.Unavailable, Subject: subject, Reason: "rate_limited", RetryAt: retryAt)));
         h.Vm.ProbeChoices();
         await WaitUntilAsync(() => !h.Vm.IsProbing, what: "refused probe settled");
         var afterRefusal = h.Source.OverviewNumbers.Count;
 
-        h.Time.Advance(TimeSpan.FromMinutes(2));
+        h.Time.Advance(TimeSpan.FromMinutes(2)); Dispatcher.UIThread.RunJobs();
         h.Vm.ProbeChoices();
         await Assert.That(h.Vm.IsProbing).IsFalse();
-        await Assert.That(h.Source.OverviewNumbers.Skip(afterRefusal).Where(n => n != 3)).IsEmpty();
+        await Assert.That(h.Source.OverviewNumbers.Count).IsEqualTo(afterRefusal);
 
         h.Time.Advance(TimeSpan.FromMinutes(4));
         h.Vm.ProbeChoices();
         await WaitUntilAsync(() => !h.Vm.IsProbing && h.Source.OverviewNumbers.Skip(afterRefusal).Any(n => n != 3), what: "probe after the hold");
+        await h.Dispose();
+    });
+
+    /// A read that carries data and a retry time shows its lifecycle and still holds the rest of the batch.
+    [Test]
+    public Task A_stale_probe_with_a_retry_time_shows_its_lifecycle_and_stops_the_batch() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft")];
+        h.Source.Lifecycles[2] = "merged";
+        h.Source.Lifecycles[3] = "draft";
+        h.Push(); await h.Show();
+        var before = h.Source.OverviewNumbers.Count;
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(h.Source.Overview(subject) with {
+            Kind = PullRequestReadKind.Stale, RetryAt = h.Time.GetUtcNow().UtcDateTime.AddMinutes(5) }));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing, what: "stale probe settled");
+
+        var probed = h.Source.OverviewNumbers.Skip(before).Where(n => n != 3).ToList();
+        await Assert.That(probed).Count().IsEqualTo(1);
+        var shown = h.Vm.Choices.Single(c => c.Subject.Number == probed[0]).Status?.Text;
+        await Assert.That(shown).IsEqualTo(probed[0] == 2 ? "Merged" : "Open");
+        await h.Dispose();
+    });
+
+    /// A probe that fails without a retry time still counts as an attempt, so reopening the list within a minute does
+    /// not read that PR again.
+    [Test]
+    public Task A_failed_probe_is_not_retried_within_a_minute() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        var before = h.Source.OverviewNumbers.Count;
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(new PullRequestRead<PullRequestOverviewDto>(
+            PullRequestReadKind.Unavailable, Subject: subject, Reason: "timeout")));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Source.OverviewNumbers.Skip(before).Contains(1), what: "failed probe settled");
+        var afterFailure = h.Source.OverviewNumbers.Count;
+
+        h.Vm.ProbeChoices();
+        await Assert.That(h.Vm.IsProbing).IsFalse();
+        await Assert.That(h.Source.OverviewNumbers.Skip(afterFailure).Contains(1)).IsFalse();
         await h.Dispose();
     });
 
