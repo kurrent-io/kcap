@@ -13,6 +13,7 @@
     <ItemGroup>
         <!-- Both providers and no bundle: the daemon picks one per platform, and the CLI adds the e_sqlite3 bundle
              itself. Neither ships a native engine from here. -->
+        <PackageReference Include="Eventuous.Sqlite" />
         <PackageReference Include="Microsoft.Data.Sqlite.Core" />
         <PackageReference Include="SQLitePCLRaw.core" />
         <PackageReference Include="SQLitePCLRaw.provider.e_sqlite3" />
