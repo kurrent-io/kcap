@@ -226,8 +226,6 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
             }
         }
     }
-    /// The experimental features saved for this profile.
-    public ExperimentalSettingsViewModel? Experimental { get; init; }
     /// The desktop-only experimental features, saved once for the app.
     public ExperimentalSettingsViewModel? AppExperimental { get; init; }
     public AboutSettingsViewModel? About { get; init; }
@@ -610,7 +608,6 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         Appearance?.Dispose();
         Privacy?.Dispose();
         Intelligence?.Dispose();
-        Experimental?.Dispose();
         AppExperimental?.Dispose();
         About?.Dispose();
         _lifetime.Dispose();

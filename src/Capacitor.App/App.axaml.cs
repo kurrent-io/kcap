@@ -2170,9 +2170,6 @@ public partial class App : Application {
                 Intelligence = _localUpgrade is { } upgrade && _localSearch is { } search
                     ? NewIntelligenceSettings(settings, service.DaemonName, upgrade, search)
                     : null,
-                Experimental = new ExperimentalSettingsViewModel(new ExperimentalSettingsStore(_config), settings.ProfileName, service,
-                    ExperimentalFeatures.All.Where(f => !ExperimentalSettingsStore.IsAppWide(f.Id)).ToList(),
-                    saved: () => _experimentalSaved.OnNext(Unit.Default), usage: _usage),
                 AppExperimental = new ExperimentalSettingsViewModel(new ExperimentalSettingsStore(_config), settings.ProfileName, service,
                     ExperimentalFeatures.All.Where(f => ExperimentalSettingsStore.IsAppWide(f.Id)).ToList(),
                     saved: () => _experimentalSaved.OnNext(Unit.Default), usage: _usage),
