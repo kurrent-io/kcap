@@ -126,11 +126,12 @@ public class ClaudeComposerCommandsTests {
         await Assert.That(await commands.RefusalAsync("/model", CancellationToken.None)).IsEqualTo(ITerminalOnlyCommands.Refusal);
     }
 
-    /// <summary>A Claude that could not be asked gives no list to tell a built-in from a skill by.</summary>
+    /// <summary>A Claude that could not be asked gives no list to tell a built-in from a skill by. Waiting on another
+    /// listing would hold the daemon's dispatch, so it is asked again behind the refusal.</summary>
     [Test]
     [Arguments("/kcap:recap")]
     [Arguments("/model opus")]
-    public async Task A_listing_that_failed_refuses_every_command_after_listing_once_more(string text) {
+    public async Task A_listing_that_failed_refuses_every_command_and_lists_again_behind_it(string text) {
         var lists    = new Lists(Failed);
         var commands = await Listing(lists);
 
@@ -139,11 +140,24 @@ public class ClaudeComposerCommandsTests {
     }
 
     [Test]
-    public async Task A_listing_that_failed_and_then_answers_is_judged_by_the_answer() {
+    public async Task A_command_sent_again_once_the_listing_answers_is_judged_by_the_answer() {
         var commands = await Listing(new Lists(Failed, Listed));
 
+        await Assert.That(await commands.RefusalAsync("/kcap:recap", CancellationToken.None)).IsEqualTo(ITerminalOnlyCommands.Unlisted);
         await Assert.That(await commands.RefusalAsync("/kcap:recap", CancellationToken.None)).IsNull();
         await Assert.That(await commands.RefusalAsync("/model", CancellationToken.None)).IsEqualTo(ITerminalOnlyCommands.Refusal);
+    }
+
+    /// <summary>Retrying the command is what the refusal asks for, so each retry lists again until one answers.</summary>
+    [Test]
+    public async Task The_same_command_retried_after_failed_listings_lists_again_each_time() {
+        var lists    = new Lists(Failed, Failed, Failed, Listed);
+        var commands = await Listing(lists);
+
+        for (var refused = 0; refused < 3; refused++)
+            await Assert.That(await commands.RefusalAsync("/kcap:recap", CancellationToken.None)).IsEqualTo(ITerminalOnlyCommands.Unlisted);
+        await Assert.That(await commands.RefusalAsync("/kcap:recap", CancellationToken.None)).IsNull();
+        await Assert.That(lists.Calls).IsEqualTo(4);
     }
 
     [Test]
@@ -158,7 +172,7 @@ public class ClaudeComposerCommandsTests {
     }
 
     [Test]
-    public async Task A_listing_that_does_not_arrive_in_time_refuses() {
+    public async Task A_listing_that_does_not_arrive_in_time_refuses_as_unlisted() {
         var time     = new FakeTimeProvider();
         var never    = new TaskCompletionSource<IReadOnlyList<ClaudeCommand>?>();
         var commands = new ClaudeComposerCommands(_ => never.Task, time);
@@ -168,7 +182,7 @@ public class ClaudeComposerCommandsTests {
         await Assert.That(judged.IsCompleted).IsFalse();
         time.Advance(ClaudeComposerCommands.ListWait);
 
-        await Assert.That(await judged).IsEqualTo(ITerminalOnlyCommands.Refusal);
+        await Assert.That(await judged).IsEqualTo(ITerminalOnlyCommands.Unlisted);
     }
 
     /// <summary>The listing again gets what is left of the one wait, so a judgement never holds the dispatch for two.</summary>
@@ -188,6 +202,6 @@ public class ClaudeComposerCommandsTests {
 
         time.Advance(ClaudeComposerCommands.ListWait - TimeSpan.FromSeconds(6));
 
-        await Assert.That(await judged.WaitAsync(TimeSpan.FromSeconds(5))).IsEqualTo(ITerminalOnlyCommands.Refusal);
+        await Assert.That(await judged.WaitAsync(TimeSpan.FromSeconds(5))).IsEqualTo(ITerminalOnlyCommands.Unlisted);
     }
 }

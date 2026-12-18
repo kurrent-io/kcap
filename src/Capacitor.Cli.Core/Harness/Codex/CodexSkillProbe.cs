@@ -31,7 +31,9 @@ public static class CodexSkillProbe {
                 w.WriteEndArray();
             }).ConfigureAwait(false);
 
-            return CodexSkills.Extract(result);
+            // Skills read beside errors are kept: what was listed is still right. Errors with nothing listed are a failure.
+            var skills = CodexSkills.Extract(result);
+            return skills.Count == 0 && CodexSkills.ReportsErrors(result) ? null : skills;
         } catch (Exception ex) {
             log($"codex skill probe failed: {ex.Message}");
             return null;

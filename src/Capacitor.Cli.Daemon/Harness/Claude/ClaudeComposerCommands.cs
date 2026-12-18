@@ -10,7 +10,7 @@ namespace Capacitor.Cli.Daemon.Harness.Claude;
 /// leaves an entry the person's next message can answer, and that message takes a stamp that is not its own. A
 /// built-in is pasted only once it is seen to write its row and open nothing; a skill, plugin or custom command is
 /// pasted; a name Claude does not list, which covers the built-ins a headless Claude leaves out, is refused, and so is
-/// every command while Claude has not answered a listing.
+/// every command while Claude has not answered a listing, which is then asked for again.
 /// </summary>
 internal sealed partial class ClaudeComposerCommands(ClaudeComposerCommands.Lister list, TimeProvider time) : ITerminalOnlyCommands {
     /// <summary>Null when Claude could not be asked.</summary>
@@ -40,8 +40,14 @@ internal sealed partial class ClaudeComposerCommands(ClaudeComposerCommands.List
         var verdict = await JudgeAsync(listing, name, ListWait, ct).ConfigureAwait(false);
         if (verdict is Verdict.Pasted or Verdict.TerminalOnly) return Refused(verdict);
 
-        // One more listing per name, for a skill added since the last or a listing that failed; a name still unlisted
-        // is refused at once.
+        // Refused at once rather than waiting on a listing that just failed, which would hold the dispatch; the listing
+        // is tried again behind the refusal, which asks for a retry.
+        if (verdict == Verdict.Failed) {
+            if (listing.IsCompleted) _ = Refresh(ct);
+            return Refused(verdict);
+        }
+
+        // A name Claude's list lacks gets one more listing, for a skill added since; after that it is refused at once.
         lock (_lock) {
             if (!_relisted.Add(name)) return Refused(verdict);
         }
@@ -64,7 +70,7 @@ internal sealed partial class ClaudeComposerCommands(ClaudeComposerCommands.List
         try {
             listed = await listing.WaitAsync(wait, time, ct).ConfigureAwait(false);
         } catch (TimeoutException) {
-            return Verdict.TerminalOnly;
+            return Verdict.Failed;
         }
 
         if (listed is null) return Verdict.Failed;

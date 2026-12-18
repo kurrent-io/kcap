@@ -2169,6 +2169,28 @@ public partial class ChatTabViewSmokeTests {
         });
     }
 
+    /// The notice that commands could not be listed is not a pick: Enter sends what was typed.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Enter_on_the_notice_that_commands_could_not_be_listed_sends_the_text_as_typed() {
+        await RunOnUiAsync(async () => {
+            var picker = new ComposerPicker(
+                Observable.Return<ComposerContext?>(new("/repo", HarnessId.Claude)),
+                new CommandCompletion(_ => Task.FromResult<IReadOnlyList<HostedAgentCommand>?>(null), _ => '/'),
+                new MentionCompletion(_ => Task.FromResult<IReadOnlyList<string>>([]), (_, _) => Task.FromResult<IReadOnlyList<string>>([])));
+            var host = new Host(picker: picker);
+            var client = await host.AttachAsync(Tmp.CreateFile("unlisted.jsonl", UserLine));
+            host.Type("/si");
+            host.Settle();
+            await Assert.That(picker.Rows).IsEquivalentTo(new object[] { CommandsUnlisted.Row });
+
+            host.PressEnter(RawInputModifiers.None);
+            await WaitUntilAsync(() => client.SentInput.Count == 1, what: "paste written");
+            await Assert.That(client.SentInput[0]).IsEquivalentTo(TerminalInputEncoder.Paste("/si"));
+            await host.CloseAsync();
+        });
+    }
+
     /// A request drafted from elsewhere, such as a sidebar menu, follows what the user typed and takes
     /// the focus with the caret at its end, so Enter sends it.
     [Test]

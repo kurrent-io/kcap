@@ -27,7 +27,7 @@ public static class PiCommandProbe {
 
             // Stdin stays open until the answer: Pi takes EOF as shutdown without finishing a command in flight.
             while (await process.StandardOutput.ReadLineAsync(linked.Token).ConfigureAwait(false) is { } line) {
-                if (Answer(line) is { } commands) return commands;
+                if (Answer(line) is { } answer) return PiCommands.Extract(answer.RootElement);
             }
 
             return null;
@@ -39,11 +39,14 @@ public static class PiCommandProbe {
         }
     }
 
-    static IReadOnlyList<HostedAgentCommand>? Answer(string line) {
+    /// <summary>The line answering the probe's command, or null for any other.</summary>
+    static JsonDocument? Answer(string line) {
         try {
-            using var doc = JsonDocument.Parse(line);
+            var doc = JsonDocument.Parse(line);
+            if (PiRpcProbe.Answers(doc.RootElement, PiCommands.Command)) return doc;
 
-            return PiRpcProbe.Answers(doc.RootElement, PiCommands.Command) ? PiCommands.Extract(doc.RootElement) : null;
+            doc.Dispose();
+            return null;
         } catch (JsonException) {
             return null;
         }
