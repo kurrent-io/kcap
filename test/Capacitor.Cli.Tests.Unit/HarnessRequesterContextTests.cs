@@ -1,3 +1,6 @@
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Config;
+
 namespace Capacitor.Cli.Tests.Unit;
 
 /// <summary>
@@ -300,6 +303,25 @@ public class HarnessRequesterContextTests {
             new() { ["CLAUDE_CODE_SESSION_ID"] = RunningDriverSession }, null, KasCaller, "11111111111111111111111111111111");
         yield return () => ("Codex's own session, over the KAS caller", "codex",
             new() { ["CODEX_THREAD_ID"] = "thread-1" }, null, KasCaller, "thread-1");
+        yield return () => ("the KAS caller, with Kiro the nearest agent", "kiro", new(), null, KasCaller, KasCaller);
+        yield return () => ("no Kiro session for another agent started inside a Kiro chat", "gemini", new(), null, KasCaller, null);
+    }
+
+    /// <summary>A chat whose hooks kcap keeps quiet is never the session a tool acts on, whichever spelling marked it.</summary>
+    [Test]
+    [Arguments("N")]
+    [Arguments("D")]
+    [Arguments("sess_")]
+    public async Task A_kiro_caller_kcap_keeps_quiet_is_no_session(string spelling) {
+        using var tmp    = new TempDir();
+        var       config = new ConfigRoot(tmp.Path, ManagedSource.None);
+        var       caller = Guid.NewGuid();
+
+        await Assert.That(HarnessRequesterContext.UnlessQuiet(caller, config)).IsEqualTo(caller.ToString("N"));
+
+        DisabledSessions.Exclude(spelling == "sess_" ? $"sess_{caller:D}" : caller.ToString(spelling), config);
+
+        await Assert.That(HarnessRequesterContext.UnlessQuiet(caller, config)).IsNull();
     }
 
     /// <summary>kiro-cli's V2 engine hands its MCP servers <c>KIRO_SESSION_ID</c>, trusted only with Kiro the nearest

@@ -76,8 +76,18 @@ static class HarnessRequesterContext {
 
         var kiro = new KiroPaths(UserHome.FromEnvironment(), getEnv("KIRO_HOME"));
 
-        return KiroToolCaller.Find(kiro.SessionsRoot, $"kcap-{call.Server}", call.Tool, call.Arguments, TimeProvider.System.GetUtcNow().UtcDateTime)?.ToString("N");
+        return UnlessQuiet(
+            KiroToolCaller.Find(kiro.SessionsRoot, $"kcap-{call.Server}", call.Tool, call.Arguments, TimeProvider.System.GetUtcNow().UtcDateTime),
+            ConfigRoot.FromEnvironment());
     }
+
+    /// <summary>The caller's id, unless kcap keeps its hooks quiet: a tool must not act on a session its hooks never
+    /// store. Kiro's hook may have marked the bare uuid or KAS's <c>sess_</c> spelling.</summary>
+    internal static string? UnlessQuiet(Guid? caller, ConfigRoot config) =>
+        caller is { } id && !DisabledSessions.IsDisabled(id.ToString("D"), config) && !DisabledSessions.IsDisabled(id.ToString("N"), config)
+     && !DisabledSessions.IsDisabled($"sess_{id:D}", config)
+            ? id.ToString("N")
+            : null;
 
     /// <param name="nearestAgent">The nearest coding agent above this process, asked only when a Grok
     /// session is in the environment.</param>
@@ -123,7 +133,12 @@ static class HarnessRequesterContext {
                 ? SessionIds.Canonical(hostedAgentSession(agentId))
                 : null;
 
-            var kas = hosted is null && string.IsNullOrWhiteSpace(nestedHarness) ? SessionIds.Canonical(kiroToolCaller()) : null;
+            // Another agent started inside a Kiro chat inherits Kiro's markers, so the match is Kiro's only from Kiro's
+            // servers: under kiro-cli Kiro is the nearest agent, and Crew's pooled server has none above it.
+            var kas = hosted is null && string.IsNullOrWhiteSpace(nestedHarness)
+             && SessionIds.Canonical(kiroToolCaller()) is { } kiroMatch && nearestAgent() is null or { Vendor: "kiro" }
+                ? kiroMatch
+                : null;
 
             return new(hosted ?? kas ?? ArgParsing.ResolveSessionIdFromEnv(getEnv), ProjectDir: null);
         }
