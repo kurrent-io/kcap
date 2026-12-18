@@ -201,18 +201,21 @@ public class PtyHostedAgentRuntimeTests {
         await Assert.That(pty.ByteWrites[0][0]).IsEqualTo((byte)0x0d);
     }
 
-    /// <summary>Claude puts a message it had not started answering back in its composer when Escape interrupts it, so
-    /// the next message clears it first instead of being joined to it, unless someone typed at the terminal since.</summary>
+    /// <summary>Claude puts a message it had not started answering back in its composer when Escape interrupts it, whether
+    /// from a key button or typed at the terminal, so the next message clears it first instead of being joined to it,
+    /// unless someone typed at the terminal since.</summary>
     [Test]
-    [Arguments("claude", false, true)]
-    [Arguments("claude", true, false)]
-    [Arguments("codex", false, false)]
-    public async Task A_message_after_an_interrupt_clears_the_restored_one_first(string vendor, bool typedSince, bool clears) {
+    [Arguments("claude", false, false, true)]
+    [Arguments("claude", true, false, true)]
+    [Arguments("claude", false, true, false)]
+    [Arguments("codex", false, false, false)]
+    public async Task A_message_after_an_interrupt_clears_the_restored_one_first(string vendor, bool typedEscape, bool typedSince, bool clears) {
         var pty     = new RecordingPty();
         var runtime = new PtyHostedAgentRuntime(vendor, pty, TimeProvider.System, approvalsDisabled: true);
 
         await runtime.SendUserInputAsync("Run the tests.");
-        await runtime.SendSpecialKeyAsync("Escape");
+        if (typedEscape) await runtime.SendRawInputAsync([0x1b]);
+        else await runtime.SendSpecialKeyAsync("Escape");
         if (typedSince) await runtime.SendRawInputAsync("x"u8.ToArray());
         pty.ByteWrites.Clear();
         await runtime.SendUserInputAsync("List the files.");

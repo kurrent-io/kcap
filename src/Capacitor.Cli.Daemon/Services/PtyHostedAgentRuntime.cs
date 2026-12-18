@@ -758,7 +758,7 @@ internal sealed partial class PtyHostedAgentRuntime(
                 Interlocked.Increment(ref _keystrokes);
                 var answersDialog = OnlyAnswersDialog(typed: false);
                 if (!answersDialog) SuspendIfSubmits(bytes, "a special key that can submit reached the terminal");
-                _interruptMayRestore = vendor == "claude" && !answersDialog && bytes is [0x1b];
+                _interruptMayRestore = MayRestorePrompt(bytes, answersDialog);
             }
             await pty.WriteAsync(bytes);
         } finally {
@@ -766,14 +766,17 @@ internal sealed partial class PtyHostedAgentRuntime(
         }
     }
 
+    bool MayRestorePrompt(ReadOnlySpan<byte> key, bool answersDialog) => vendor == "claude" && !answersDialog && key is [0x1b];
+
     public async Task SendRawInputAsync(byte[] data) {
         await _lane.WaitAsync();
 
         try {
             if (data.Length > 0 && !TerminalReply.IsOnlyReplies(data)) {
                 Interlocked.Increment(ref _keystrokes);
-                _interruptMayRestore = false;
-                if (!OnlyAnswersDialog(TerminalInput.CarriesText(data))) SuspendIfSubmits(data, "raw input that can submit reached the terminal");
+                var answersDialog = OnlyAnswersDialog(TerminalInput.CarriesText(data));
+                if (!answersDialog) SuspendIfSubmits(data, "raw input that can submit reached the terminal");
+                _interruptMayRestore = MayRestorePrompt(data, answersDialog);
             }
             await pty.WriteAsync(data);
         } finally {
