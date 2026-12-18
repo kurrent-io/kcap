@@ -303,7 +303,7 @@ public class DaemonConfig {
     public string CopilotPath { get; set; } = Core.Harness.Copilot.CopilotHarness.CliBinary;
 
     /// <summary>The Kiro CLI, spawned as <c>{KiroPath} acp</c>. Env <c>KCAP_KIRO_PATH</c>; only this one
-    /// name is probed.</summary>
+    /// name is probed, and without it an interactive Kiro runs on the engine Kiro Crew bundles.</summary>
     public string KiroPath { get; set; } = Core.Harness.Kiro.KiroHarness.CliBinary;
 
     /// <summary>Default Kiro model, resolved against <c>availableModels</c> and applied with
