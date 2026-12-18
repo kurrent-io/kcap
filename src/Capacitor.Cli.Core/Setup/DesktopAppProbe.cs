@@ -16,8 +16,8 @@ public sealed class DesktopAppProbe {
     public static DesktopAppProbe Searching(params string[] roots) => new(roots);
 
     /// <summary>
-    /// Linux has no root: its Electron data shares <c>~/.config</c> with the CLI config kcap itself
-    /// writes into, so a hit there would not mean an app was installed.
+    /// Linux searches only <c>/opt</c>, where packaged apps install: its Electron data shares <c>~/.config</c>
+    /// with the CLI config kcap itself writes into, so a hit there would not mean an app was installed.
     /// </summary>
     public static DesktopAppProbe FromEnvironment(UserHome home) =>
         OperatingSystem.IsMacOS() ? new([
@@ -26,7 +26,7 @@ public sealed class DesktopAppProbe {
             Path.Combine(home.Path, "Library", "Application Support"),
         ])
         : OperatingSystem.IsWindows() ? new(WindowsRoots())
-        : None;
+        : new(["/opt"]);
 
     // Roaming and Local AppData can be redirected apart from the home, so no UserHome derives them.
 #pragma warning disable RS0030

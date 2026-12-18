@@ -1,20 +1,26 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using Capacitor.Cli.Core.Mcp;
+
 namespace Capacitor.Cli.Core.Harness.Kiro;
 
 /// <summary>
-/// Writes and removes kcap's Kiro Crew hook script. Crew accepts a hook only as an absolute path to
-/// an executable <c>.sh</c> file with no arguments, and takes its event from the <c># event:</c>
-/// header, so the script is a thin wrapper over <c>kcap hook --kiro</c>.
+/// Writes and removes kcap's Kiro Crew hook, in the form its path names. A <c>.sh</c> script is what Crew
+/// imports on macOS and Linux: an absolute path to an executable file with no arguments, its event taken
+/// from the <c># event:</c> header. Windows has no <c>/bin/sh</c>, so there it is a <c>.json</c> hook file,
+/// whose command documents Crew runs through <c>cmd /c</c> on every KAS turn.
 /// </summary>
 public static class KiroCrewHookInstaller {
     /// <summary><see cref="Unowned"/>: a script of that name exists and kcap did not write it, so it is left alone.</summary>
-    public enum Outcome { Unchanged, Written, Removed, Unowned, Unsupported, Failed }
+    public enum Outcome { Unchanged, Written, Removed, Unowned, Failed }
 
     /// <summary>Identifies a script as kcap's, so kcap never overwrites or deletes a user's own hook.</summary>
     const string LegacyOwnershipLine = "# kcap: records Kiro Crew sessions in Kurrent Capacitor. Remove with: kcap plugin remove --kiro";
-    const string OwnershipLine = "# kcap: records Kiro Crew sessions in kcap. Remove with: kcap plugin remove --kiro";
+    const string Ownership     = "kcap: records Kiro Crew sessions in kcap. Remove with: kcap plugin remove --kiro";
+    const string OwnershipLine = "# " + Ownership;
 
-    /// <summary>Records that kcap installed the script, so a refresh can tell a Crew installed since from
-    /// a script the user deleted. Crew imports only <c>*.sh</c>, so it ignores this file.</summary>
+    /// <summary>Records that kcap installed the hook, so a refresh can tell a Crew installed since from
+    /// a hook the user deleted. Crew reads only <c>*.sh</c> and <c>*.json</c>, so it ignores this file.</summary>
     const string InstalledMarker = ".kcap-crew-hook";
 
     /// <summary>
@@ -34,6 +40,26 @@ public static class KiroCrewHookInstaller {
              + "exec kcap hook --kiro --event agentSpawn\n";
     }
 
+    /// <summary>The Windows hook file. <c>cmd</c> resolves the extensionless path to <c>kcap.exe</c> or
+    /// npm's <c>kcap.cmd</c>; <paramref name="kcapDir"/> is quoted because a profile path can hold a space.
+    /// <c>cmd</c> expands <c>%NAME%</c> even inside quotes, so a directory holding <c>%</c> is left to PATH.</summary>
+    public static string RenderHookFile(string? kcapDir) {
+        var kcap = string.IsNullOrEmpty(kcapDir) || kcapDir.Contains('%') ? "kcap" : $"\"{kcapDir.TrimEnd('\\', '/')}\\kcap\"";
+
+        var file = new JsonObject {
+            ["hooks"] = new JsonArray(new JsonObject {
+                ["name"]        = "kcap",
+                ["description"] = Ownership,
+                ["trigger"]     = "SessionStart",
+                ["action"]      = new JsonObject { ["type"] = "command", ["command"] = $"{kcap} hook --kiro --event agentSpawn" },
+            }),
+        };
+
+        return Encoding.UTF8.GetString(JsonFileStyle.New.Serialize(file));
+    }
+
+    static bool IsHookFile(string path) => path.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Whether kcap installed the script here and the user has since deleted it.</summary>
     public static bool WasRemoved(string scriptPath) =>
         File.Exists(MarkerFor(scriptPath)) && !File.Exists(scriptPath);
@@ -42,7 +68,7 @@ public static class KiroCrewHookInstaller {
         try {
             if (!File.Exists(scriptPath)) return false;
             var body = File.ReadAllText(scriptPath);
-            return body.Contains(OwnershipLine, StringComparison.Ordinal)
+            return body.Contains(Ownership, StringComparison.Ordinal)
                 || body.Contains(LegacyOwnershipLine, StringComparison.Ordinal);
         } catch {
             return false;
@@ -50,10 +76,7 @@ public static class KiroCrewHookInstaller {
     }
 
     public static Outcome Install(string scriptPath, string? kcapDir) {
-        // Crew runs hooks through /bin/sh and checks the execute bit; neither exists on Windows.
-        if (OperatingSystem.IsWindows()) return Outcome.Unsupported;
-
-        var body = Render(kcapDir);
+        var body = IsHookFile(scriptPath) ? RenderHookFile(kcapDir) : Render(kcapDir);
 
         try {
             if (File.Exists(scriptPath)) {
@@ -97,7 +120,7 @@ public static class KiroCrewHookInstaller {
     static string ShellQuote(string value) => "'" + value.Replace("'", "'\\''") + "'";
 
     static void EnsureExecutable(string scriptPath) {
-        if (OperatingSystem.IsWindows()) return;
+        if (OperatingSystem.IsWindows() || IsHookFile(scriptPath)) return;
 
         const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
                                 | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
