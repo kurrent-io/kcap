@@ -2249,6 +2249,55 @@ public class PullRequestContextViewModelTests {
         await h.Dispose();
     });
 
+    /// A host's rate limit outlives the session that hit it: in the next session a choice on that host is not probed
+    /// until the retry time, while choices on other hosts are.
+    [Test]
+    public Task A_choice_on_a_host_cooling_down_is_not_probed() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft") with { Host = "ghe.example" }, Link(3, "draft")];
+        h.Source.Lifecycles[3] = "draft";
+        h.Push(); await h.Show();
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(h.Source.Overview(subject)));
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(new PullRequestRead<PullRequestOverviewDto>(
+            PullRequestReadKind.Unavailable, Subject: subject, Reason: "rate_limited", RetryAt: h.Time.GetUtcNow().UtcDateTime.AddMinutes(5))));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing, what: "refused probe settled");
+
+        h.Presence.OnNext(Agent("agent", "claude", hasTerminal: false, sessionId: "another-session", branch: "feature"));
+        await WaitUntilAsync(() => h.Vm is { CanReveal: true, IsReading: false } && h.Vm.Selected?.Subject.Number == 3, what: "new session reader");
+        var before = h.Source.OverviewNumbers.Count;
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Source.OverviewNumbers.Skip(before).Contains(1), what: "probe in the new session");
+
+        await Assert.That(h.Source.OverviewNumbers.Skip(before)).DoesNotContain(2);
+        await h.Dispose();
+    });
+
+    /// A read a probe finished before its batch was cancelled keeps its lifecycle and its place in the minute.
+    [Test]
+    public Task A_probe_read_finished_before_a_cancel_is_kept() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft")];
+        h.Source.Lifecycles[1] = "merged";
+        h.Source.Lifecycles[3] = "draft";
+        h.Push(); await h.Show();
+        var before = h.Source.OverviewNumbers.Count;
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(h.Source.Overview(subject)));
+        h.Source.OverviewResponses.Enqueue(async (subject, ct) => { await Task.Delay(Timeout.Infinite, ct); return h.Source.Overview(subject); });
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Count >= before + 2, what: "second probe read started");
+
+        h.Vm.SelectSubject(PullRequestWire.Subject(FakePullRequestSource.Link(2)));
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Vm is { IsReading: false }, what: "batch cancelled and selection read");
+
+        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text).IsEqualTo("Merged");
+        var afterCancel = h.Source.OverviewNumbers.Count;
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing, what: "reopened probe");
+        await Assert.That(h.Source.OverviewNumbers.Skip(afterCancel).Contains(1)).IsFalse();
+        await h.Dispose();
+    });
+
     static PullRequestLinkDto Link(int number, string? lifecycle = null) => FakePullRequestSource.Link(number) with { Lifecycle = lifecycle };
 
     sealed class Harness {

@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using Avalonia.Threading;
 using Capacitor.Cli.Core.PullRequests;
 using ReactiveUI.Reactive;
 
@@ -419,36 +420,39 @@ public sealed partial class PullRequestContextViewModel {
     }
     internal bool IsProbing => _probing;
     /// A list row's lifecycle can lag a merge by minutes, so opening the list reads every other choice's,
-    /// at most once a minute each. The selected one has its own overview poll, and a merged one stays merged.
+    /// at most once a minute each and never on a host cooling down. The selected one has its own overview poll,
+    /// and a merged one stays merged.
     public void ProbeChoices() {
+        var utcNow = _time.GetUtcNow().UtcDateTime;
         if (_disposed || _legacy || _stopped || _probing || _session is not { } session
-            || ReadRetryAt > _time.GetUtcNow().UtcDateTime || _probeHeldUntil > _time.GetUtcNow().UtcDateTime) return;
+            || ReadRetryAt > utcNow || _probeHeldUntil > utcNow) return;
         var due = _choices
             .Where(choice => choice.IsAvailable && choice.Subject != _selected?.Subject && LifecycleOf(choice) != "merged"
-                && !(_probedAt.TryGetValue(choice.Subject, out var at) && _time.GetElapsedTime(at) < ProbeEvery))
+                && !(_probedAt.TryGetValue(choice.Subject, out var at) && _time.GetElapsedTime(at) < ProbeEvery)
+                && !(_rateLimits.TryGetValue(RateLimitKey(choice.Subject), out var until) && until > utcNow))
             .Select(choice => choice.Subject).ToList();
         if (due.Count == 0) return;
         _probing = true;
         Start(async ct => {
-            var attempted = new List<PullRequestSubjectDto>();
-            var read = new List<(PullRequestSubjectDto Subject, string? Lifecycle)>();
-            PullRequestRead<PullRequestOverviewDto>? refusal = null;
             foreach (var subject in due) {
+                await OnSessionAsync(() => _probedAt[subject] = _time.GetTimestamp()).ConfigureAwait(false);
                 var overview = await _source.OverviewAsync(session, subject, ct).ConfigureAwait(false);
-                attempted.Add(subject);
-                if (overview.Kind is PullRequestReadKind.Ready or PullRequestReadKind.Stale && overview.Data is { } data) read.Add((subject, data.Lifecycle));
                 // A retry time, even on a read that carried data, is the read budget: no probe until it passes.
-                if (overview.RetryAt > _time.GetUtcNow().UtcDateTime) { refusal = overview; break; }
+                var refused = overview.RetryAt > _time.GetUtcNow().UtcDateTime;
+                await OnSessionAsync(() => {
+                    if (overview.Kind is PullRequestReadKind.Ready or PullRequestReadKind.Stale && overview.Data is { } data
+                        && Learn(subject, data.Lifecycle)) RefreshChoiceLifecycles();
+                    if (refused) { _probeHeldUntil = overview.RetryAt; RememberHostRateLimit(overview); }
+                }).ConfigureAwait(false);
+                if (refused) break;
             }
-            return () => {
-                _probeHeldUntil = refusal?.RetryAt;
-                if (refusal is not null) RememberHostRateLimit(refusal);
-                var now = _time.GetTimestamp();
-                foreach (var subject in attempted) _probedAt[subject] = now;
-                foreach (var (subject, lifecycle) in read) Learn(subject, lifecycle);
-                RefreshChoiceLifecycles();
-            };
+            return () => { };
         }, () => _probing = false);
+
+        // Each read's outcome holds for the session whatever happens to the batch, so a selection change that
+        // cancels the rest cannot make a finished read repeat.
+        Task OnSessionAsync(Action apply) =>
+            Dispatcher.UIThread.InvokeAsync(() => { if (!_disposed && _session == session) apply(); }).GetTask();
     }
     /// True when the subject's lifecycle is new or has changed.
     bool Learn(PullRequestSubjectDto subject, string? lifecycle) {
