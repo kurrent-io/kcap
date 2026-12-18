@@ -74,6 +74,23 @@ public class TranscriptJournalSweepTests {
         await Assert.That((File.Exists(old), File.Exists(young), File.Exists(live))).IsEqualTo((false, true, true));
     }
 
+    /// A copy of a session's chat left part-way by a daemon that died mid-copy is removed once it is as old as a journal the
+    /// sweep removes, and kept while younger, as a copy still being made is.
+    [Test]
+    public async Task Deletes_only_old_abandoned_journal_copies() {
+        using var tmp = new TempDir();
+        var time      = new FakeTimeProvider(Now);
+        var stem      = AgentFileNames.For("agent-copying") + ".jsonl";
+        var old       = tmp.CreateFile(["transcripts", stem + ".0000000000000000000000000000000a.tmp"], "{}\n");
+        var young     = tmp.CreateFile(["transcripts", stem + ".0000000000000000000000000000000b.tmp"], "{}\n");
+        File.SetLastWriteTimeUtc(old, (Now - TranscriptJournalSweep.Retention - TimeSpan.FromDays(1)).UtcDateTime);
+        File.SetLastWriteTimeUtc(young, (Now - TimeSpan.FromDays(1)).UtcDateTime);
+
+        await Sweep(tmp, time).RunOnceAsync(CancellationToken.None);
+
+        await Assert.That((File.Exists(old), File.Exists(young))).IsEqualTo((false, true));
+    }
+
     [Test]
     public async Task Skips_a_journal_whose_id_is_a_live_agent_even_without_a_pid_record() {
         using var tmp = new TempDir();

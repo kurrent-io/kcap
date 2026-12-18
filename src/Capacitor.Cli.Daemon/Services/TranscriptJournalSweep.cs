@@ -48,6 +48,12 @@ internal sealed class TranscriptJournalSweep(
                 await TrySweepAsync(path, cutoff, ct).ConfigureAwait(false);
             }
 
+            // A copy a daemon died part-way through; one younger than the retention may still be being made.
+            foreach (var path in Directory.EnumerateFiles(dir, "*.jsonl.*.tmp")) {
+                ct.ThrowIfCancellationRequested();
+                TrySweepOld(path, cutoff);
+            }
+
             var sessions = Path.Combine(dir, "sessions");
             if (Directory.Exists(sessions))
                 foreach (var path in Directory.EnumerateFiles(sessions)) {
@@ -60,6 +66,14 @@ internal sealed class TranscriptJournalSweep(
         } finally {
             Interlocked.Exchange(ref _running, 0);
             Interlocked.Increment(ref _finished);
+        }
+    }
+
+    void TrySweepOld(string path, DateTimeOffset cutoff) {
+        try {
+            if (File.GetLastWriteTimeUtc(path) < cutoff.UtcDateTime) File.Delete(path);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            logger.LogWarning(ex, "Transcript journal sweep: skipped {Path}", path);
         }
     }
 
