@@ -153,14 +153,16 @@ public class UnixPtyProcessDisposalTests {
             AppContext.BaseDirectory, time);
         var pid = proc.Pid;
 
+        // A thread of its own: the disposal's terminate owes about a hundred clock steps, and each delay it waits on
+        // completes inside Advance and runs on there, so a starved pool cannot stretch them past the bound.
         using var stopClock = new CancellationTokenSource();
-        var clock = Task.Run(async () => {
-                while (!stopClock.IsCancellationRequested) {
-                    time.Advance(TimeSpan.FromMilliseconds(100));
-                    await Task.Delay(1);
-                }
+        var clock = new Thread(() => {
+            while (!stopClock.IsCancellationRequested) {
+                time.Advance(TimeSpan.FromMilliseconds(100));
+                Thread.Sleep(1);
             }
-        );
+        }) { IsBackground = true, Name = "fake-clock" };
+        clock.Start();
         try {
             await ReadUntilAsync(proc, $"CHILD:{pid}:DONE");
             await proc.WriteAsync("\u0013");
@@ -177,7 +179,7 @@ public class UnixPtyProcessDisposalTests {
         } finally {
             await proc.DisposeAsync();
             await stopClock.CancelAsync();
-            await clock;
+            clock.Join();
         }
     }
 

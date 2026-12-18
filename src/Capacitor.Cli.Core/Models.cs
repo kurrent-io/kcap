@@ -2031,6 +2031,7 @@ public readonly record struct LiveAgentInfo(
         ulong?         IdleForMs    = null,
         bool?          TurnInFlight = null,
         string?        LaunchStage  = null,
+        bool?          TurnEndedQuietly = null,
         string?        AccountDirectory = null,
         string?        AccountId        = null,
         string?        AccountLabel     = null

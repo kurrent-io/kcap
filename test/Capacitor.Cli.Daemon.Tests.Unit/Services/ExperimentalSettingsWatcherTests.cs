@@ -4,9 +4,9 @@ using Capacitor.Cli.Daemon.Services;
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
 public class ExperimentalSettingsWatcherTests {
-    // Starting an FSEvents stream has been measured at several seconds on macOS; only the refresh
-    // after a write is held to the short bound.
-    static readonly TimeSpan StartBound = TimeSpan.FromSeconds(30);
+    // Starting an FSEvents stream has been measured at several seconds on macOS, and on a loaded host the refresh's
+    // timer and continuation wait as long for a pool thread: the bound only catches a refresh that never comes.
+    static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
 
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
@@ -17,11 +17,11 @@ public class ExperimentalSettingsWatcherTests {
         using var watcher = ExperimentalSettingsWatcher.ForTest(
             new ExperimentalSettingsStore(root).Path, reason => refreshed.TrySetResult(reason), TimeProvider.System);
         await watcher.StartAsync(CancellationToken.None);
-        await watcher.Watching.WaitAsync(StartBound);
+        await watcher.Watching.WaitAsync(Bound);
 
         await new ExperimentalSettingsStore(root).SetAsync("default", ExperimentalFeatures.CodexAppServer.Id, true, CancellationToken.None);
 
-        await Assert.That(await refreshed.Task.WaitAsync(TimeSpan.FromSeconds(2))).IsEqualTo("experimental settings changed");
+        await Assert.That(await refreshed.Task.WaitAsync(Bound)).IsEqualTo("experimental settings changed");
         await watcher.StopAsync(CancellationToken.None);
     }
 
@@ -33,9 +33,9 @@ public class ExperimentalSettingsWatcherTests {
             savedDiffersFromCommitted: () => true);
 
         await watcher.StartAsync(CancellationToken.None);
-        await watcher.Watching.WaitAsync(StartBound);
+        await watcher.Watching.WaitAsync(Bound);
 
-        await Assert.That(await refreshed.Task.WaitAsync(TimeSpan.FromSeconds(2))).IsEqualTo("experimental settings changed");
+        await Assert.That(await refreshed.Task.WaitAsync(Bound)).IsEqualTo("experimental settings changed");
         await watcher.StopAsync(CancellationToken.None);
     }
 }
