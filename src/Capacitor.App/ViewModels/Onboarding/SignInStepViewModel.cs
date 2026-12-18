@@ -181,6 +181,8 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
     /// Sign-in committed and a quarantine notice, if any, has been acknowledged.
     public event Action? Completed;
 
+    public event Action? AdvanceRequested;
+
     public ObservableCollection<string>           Log     { get; } = [];
     public ObservableCollection<DiscoveredTenant> Tenants { get; } = [];
 
@@ -441,7 +443,9 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
         // Busy is set before RunAsync's first await, so a re-entrant call never displaces _run.
         if (Busy) return Task.CompletedTask;
 
-        return _run = RunAsync();
+        var run = RunAsync();
+        if (!run.IsCompleted) _run = run;
+        return run;
     }
 
     async Task RunAsync() {
@@ -464,35 +468,47 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
             isError: false,
             "Complete authorization there, then return here. This window updates on its own.");
 
-        AuthAttempt attempt;
-
+        var completed = false;
         try {
-            attempt = _service.Begin(intent);
-        } catch (InvalidOperationException) {
+            AuthAttempt attempt;
+
+            try {
+                attempt = _service.Begin(intent);
+            } catch (InvalidOperationException) {
+                Busy = false;
+                SetStatus("Finishing the previous attempt. Try again in a moment.", isError: false);
+
+                return;
+            }
+
+            _attempt = attempt;
+
+            var result = await attempt.Result.ConfigureAwait(true);
+
+            _attempt = null;
+            Apply(result);
+            if (!Satisfied || !TenantPickerVisible) HidePrompts();
+            ClearTransient();
             Busy = false;
-            SetStatus("Finishing the previous attempt. Try again in a moment.", isError: false);
+            await SurfaceQuarantineAsync().ConfigureAwait(true);
 
-            return;
+            if (Satisfied) StopSignUpClock();
+            if (_expireAfterRun) {
+                _expireAfterRun = false;
+                ExpireSignUp();
+            }
+
+            completed = Satisfied && QuarantineNotice is null;
+        } finally {
+            _run = null;
         }
 
-        _attempt = attempt;
+        if (completed) NotifyCompleted();
+    }
 
-        var result = await attempt.Result.ConfigureAwait(true);
-
-        _attempt = null;
-        Apply(result);
-        if (!Satisfied || !TenantPickerVisible) HidePrompts();
-        ClearTransient();
-        Busy = false;
-        await SurfaceQuarantineAsync().ConfigureAwait(true);
-
-        if (Satisfied) StopSignUpClock();
-        if (_expireAfterRun) {
-            _expireAfterRun = false;
-            ExpireSignUp();
-        }
-
-        if (Satisfied && QuarantineNotice is null) Completed?.Invoke();
+    void NotifyCompleted() {
+        Completed?.Invoke();
+        AdvanceRequested?.Invoke();
     }
 
     void Apply(AuthResult result) {
@@ -597,7 +613,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
             Console.Error.WriteLine($"kcap: consent quarantine ack failed unexpectedly: {ex.Message}");
         }
 
-        if (Satisfied) Completed?.Invoke();
+        if (Satisfied) NotifyCompleted();
     }
 
     Task StartAsync(ConnectChoice choice, bool device) {

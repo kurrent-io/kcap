@@ -152,21 +152,23 @@ public class SignInStepViewModelTests {
         await Assert.That(runs).IsEqualTo(1);
     }
 
-    /// Completed fires only for a committed sign-in. A cancel or a failure still has this page to answer.
+    /// Completed and AdvanceRequested fire only for a committed sign-in. A cancel or a failure still has this page to answer.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Only_a_committed_sign_in_announces_completion() {
         var (committed, cancelled, failed) = await AvaloniaSession.DispatchAsync(async () => {
-            async Task<int> CompletionsFor(AuthResult result) {
+            async Task<(int Completed, int Advances)> CompletionsFor(AuthResult result) {
                 using var h = new Harness();
                 h.Connect.Choice = ConnectChoice.Discover;
                 h.Operation = (_, _) => Task.FromResult(result);
                 var raised = 0;
+                var advances = 0;
                 h.Vm.Completed += () => raised++;
+                h.Vm.AdvanceRequested += () => advances++;
 
                 await h.SignIn();
 
-                return raised;
+                return (raised, advances);
             }
 
             return (
@@ -175,9 +177,9 @@ public class SignInStepViewModelTests {
                 await CompletionsFor(new AuthResult.Failed("nope")));
         });
 
-        await Assert.That(committed).IsEqualTo(1);
-        await Assert.That(cancelled).IsEqualTo(0);
-        await Assert.That(failed).IsEqualTo(0);
+        await Assert.That(committed).IsEqualTo((1, 1));
+        await Assert.That(cancelled).IsEqualTo((0, 0));
+        await Assert.That(failed).IsEqualTo((0, 0));
     }
 
     [Test]
@@ -1073,18 +1075,20 @@ public class SignInStepViewModelTests {
             h.Connect.Choice = ConnectChoice.Discover;
             await File.WriteAllTextAsync(h.ClaimsPath, "{ this is not json");
             var raised = 0;
+            var advances = 0;
             h.Vm.Completed += () => raised++;
+            h.Vm.AdvanceRequested += () => advances++;
 
             await h.SignIn();
-            var held = raised;
+            var held = (raised, advances);
 
             await h.Vm.AcknowledgeQuarantineCommand.Execute().ToTask();
 
-            return (held, raised);
+            return (held, (raised, advances));
         });
 
-        await Assert.That(whileShown).IsEqualTo(0);
-        await Assert.That(afterAck).IsEqualTo(1);
+        await Assert.That(whileShown).IsEqualTo((0, 0));
+        await Assert.That(afterAck).IsEqualTo((1, 1));
     }
 
     [Test]
