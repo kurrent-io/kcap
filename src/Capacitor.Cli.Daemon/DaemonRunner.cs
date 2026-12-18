@@ -84,6 +84,9 @@ public static partial class DaemonRunner {
          && Path.GetDirectoryName(Core.Mcp.KcapBinaryCommand.ResolveCliSibling()) is { } cliDirectory
          && CliDirectoryOnPath.Appended(Environment.GetEnvironmentVariable("PATH"), cliDirectory) is { } withCli)
             Environment.SetEnvironmentVariable("PATH", withCli);
+        if (OperatingSystem.IsLinux()
+         && CliDirectoryOnPath.Appended(Environment.GetEnvironmentVariable("PATH"), Path.Combine(userHome.Path, ".local", "bin"), ':') is { } withVendors)
+            Environment.SetEnvironmentVariable("PATH", withVendors);
 
         // launchd may carry a restricted PATH captured during setup. A live probe shares the
         // refreshed environment with child processes; other platforms keep their startup snapshot.
