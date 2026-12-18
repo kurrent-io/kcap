@@ -329,7 +329,10 @@ sealed class AntigravityHookCommand(
             // Off the caller's thread: the transcript grows with the conversation, and the lifecycle POST starts
             // once this method first yields.
             var scanStarted = clock.Time.GetTimestamp();
-            var compaction  = transcriptPath is null ? null : await Task.Run(() => AntigravityCompaction.LatestIn(transcriptPath));
+            string? compaction = null;
+
+            // An unread transcript must not fall back to the conversation's first lease.
+            if (transcriptPath is not null && !await Task.Run(() => AntigravityCompaction.TryFindLatest(transcriptPath, out compaction))) return null;
 
             // A lease begun on budget the scan already spent could complete after the hook stopped waiting for it.
             budget -= clock.Time.GetElapsedTime(scanStarted);

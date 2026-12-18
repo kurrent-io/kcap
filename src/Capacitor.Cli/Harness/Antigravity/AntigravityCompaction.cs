@@ -9,22 +9,29 @@ namespace Capacitor.Cli.Harness.Antigravity;
 /// before it. No hook event or payload field reports one.
 /// </summary>
 static class AntigravityCompaction {
-    /// <summary>The step index of the transcript's latest compaction; null when it has none or cannot be read.</summary>
-    public static string? LatestIn(string transcriptPath) {
-        try {
-            string? latest = null;
+    /// <summary>
+    /// Finds the step index of the transcript's latest compaction, null when it has none or does not exist yet.
+    /// False when the transcript could not be read, which says nothing about its compactions.
+    /// </summary>
+    public static bool TryFindLatest(string transcriptPath, out string? compaction) {
+        compaction = null;
 
+        try {
             using var stream = new FileStream(transcriptPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(stream);
 
             while (reader.ReadLine() is { } line) {
                 // A step whose text merely quotes a checkpoint carries it escaped, so it rarely gets this far.
-                if (line.Contains("\"CHECKPOINT\"", StringComparison.Ordinal) && CheckpointStepIndex(line) is { } index) latest = index;
+                if (line.Contains("\"CHECKPOINT\"", StringComparison.Ordinal) && CheckpointStepIndex(line) is { } index) compaction = index;
             }
 
-            return latest;
+            return true;
+        } catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) {
+            return true;
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
-            return null;
+            compaction = null;
+
+            return false;
         }
     }
 

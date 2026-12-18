@@ -177,12 +177,34 @@ public class AntigravitySessionStartMemoryTests {
         var transcript = Config.PathTo("transcript_full.jsonl");
         await File.WriteAllLinesAsync(transcript, steps);
 
-        await Assert.That(AntigravityCompaction.LatestIn(transcript)).IsEqualTo(expected);
+        await Assert.That(AntigravityCompaction.TryFindLatest(transcript, out var compaction)).IsTrue();
+        await Assert.That(compaction).IsEqualTo(expected);
     }
 
     [Test]
-    public async Task A_transcript_that_cannot_be_read_names_no_compaction() {
-        await Assert.That(AntigravityCompaction.LatestIn(Config.PathTo("absent.jsonl"))).IsNull();
+    public async Task A_transcript_that_does_not_exist_yet_has_no_compaction() {
+        await Assert.That(AntigravityCompaction.TryFindLatest(Config.PathTo("absent.jsonl"), out var compaction)).IsTrue();
+        await Assert.That(compaction).IsNull();
+    }
+
+    /// <summary>Pins that a transcript that cannot be read sends nothing and spends no lease: the next callback that
+    /// reads it still delivers.</summary>
+    [Test]
+    public async Task An_unreadable_transcript_sends_nothing_and_keeps_the_delivery() {
+        using var server = WireMockServer.Start();
+        server.Given(Request.Create().WithPath("/api/flows/definitions").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json")
+                .WithBody("""{"definitions":[{"id":"code-review","offer":"proactive","when_to_use":"After a change is complete."}]}"""));
+
+        // A directory where the transcript should be: opening it fails with something other than not-found.
+        var transcript = Config.CreateDir("transcript_full.jsonl").Path;
+
+        Task<string?> Callback(string path) => Hook(server.Url!).StartMemoryIndexTask("e80c33bfc10f4d2fb626b0043f488fc0", "/repo",
+            disabled: true, guidelinesDisabled: true, flowsDisabled: false, TimeSpan.FromSeconds(30), path);
+
+        await Assert.That(AntigravityCompaction.TryFindLatest(transcript, out _)).IsFalse();
+        await Assert.That(await Callback(transcript)).IsNull();
+        await Assert.That(await Callback(Config.PathTo("absent.jsonl"))).IsNotNull();
     }
 
     /// <summary>Pins that a compaction earns the conversation one more delivery: a repeat callback before it and a
