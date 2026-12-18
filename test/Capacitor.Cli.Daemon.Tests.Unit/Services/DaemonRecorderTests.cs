@@ -1,10 +1,14 @@
 using System.Collections.Concurrent;
 using System.Runtime.Versioning;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.History;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Recording;
+using Capacitor.Cli.Recording.History;
+using Capacitor.Cli.Sqlite;
+using Capacitor.Cli.Sqlite.History;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using TUnit.Core.Enums;
@@ -50,7 +54,7 @@ public class DaemonRecorderTests {
     /// <param name="endsFirst">How the first session-end posts go, in order; every later one is delivered.</param>
     DaemonRecorder NewRecorder(
             bool on = true, TimeProvider? time = null, Func<Task>? prepare = null, RecordingProbe? probe = null, string name = Name,
-            Func<Func<Task>, Task>? settling = null, IReadOnlyList<SessionEndDelivery>? endsFirst = null) {
+            Func<Func<Task>, Task>? settling = null, IReadOnlyList<SessionEndDelivery>? endsFirst = null, LocalHistory? history = null) {
         if (probe is null) {
             probe = new RecordingProbe();
             probe.Report(true);
@@ -91,7 +95,7 @@ public class DaemonRecorderTests {
 
                     return Task.FromResult(delivery);
                 }
-            }) { Settling = settling };
+            }, history) { Settling = settling };
     }
 
     /// <summary>Every session end the recorder posted, with the time it posted it.</summary>
@@ -1193,6 +1197,29 @@ public class DaemonRecorderTests {
 
         await Assert.That(Claims.Read(source.Key)).IsEqualTo(RecorderClaimState.DaemonFresh);
         await Assert.That(recorder.ActiveKeys).Contains(source.Key);
+    }
+
+    /// <summary>History asks the same log about the same rows, in its own time, and the log forgets a row only once both have
+    /// it.</summary>
+    [Test]
+    public async Task A_launched_agents_history_says_who_sent_each_message() {
+        using var store   = new SqliteSessionHistory(Tmp.PathTo("history", "history.db"), () => SqliteEngine.TryUsePlatformLibrary(TimeProvider.System), TimeProvider.System);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => store);
+        await using var recorder = NewRecorder(history: history);
+        var source   = Source(Transcript());
+        var dispatch = Guid.NewGuid();
+
+        await recorder.ClaimAsync(source, CancellationToken.None);
+        var log = recorder.InputLogForNewProcess(source);
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(dispatch, "agent-1"), "Summarise the README"));
+        recorder.StartForAgent(source);
+        await File.AppendAllTextAsync(source.TranscriptPath, $"{Prompt}\n{Reply}\n");
+
+        await WaitHarness.PollUntilAsync(() => Transport.Batches.Sum(b => b.Lines.Length) == 2);
+        await recorder.FinishAgentAsync("agent-1", TimeSpan.FromSeconds(30)).WithinDeadlineAsync("the finish");
+
+        var events = await store.ReadAsync(Session, 0, CancellationToken.None).ToListAsync();
+        await Assert.That(events.Select(e => (e.Event.Line, e.Event.Stamp?.DispatchId))).IsEquivalentTo([(0, (Guid?)dispatch), (1, null)]);
     }
 
     string InputLogPath(string key = Session) => Path.Combine(Daemons.Store.StateDirectory(Name), "input-logs", $"{key}.json");

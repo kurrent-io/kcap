@@ -1,0 +1,30 @@
+using Capacitor.Cli.Core.History;
+
+namespace Capacitor.Cli.Tests.Unit.History;
+
+/// <summary>A store whose commits fail when a test says so: before they reach it, as with a full disk, or after they
+/// landed, so that the writer does not learn it.</summary>
+sealed class FaultyHistory(ISessionHistory store) : ISessionHistory, IDisposable {
+    public Func<HistoryCommit, HistoryException?> Before { get; set; } = _ => null;
+    public Func<HistoryCommit, HistoryException?> After  { get; set; } = _ => null;
+
+    public async Task<HistoryCommitResult> CommitAsync(HistorySource source, HistoryCommit commit, CancellationToken ct) {
+        if (Before(commit) is { } refused) throw refused;
+
+        var result = await store.CommitAsync(source, commit, ct);
+
+        return After(commit) is { } lost ? throw lost : result;
+    }
+
+    public Task<SourceCheckpoint?> OpenAsync(HistorySource source, CancellationToken ct) => store.OpenAsync(source, ct);
+
+    public Task<SourceCheckpoint?> ReloadAsync(HistorySource source, int generation, CancellationToken ct) => store.ReloadAsync(source, generation, ct);
+
+    public IAsyncEnumerable<RecordedEvent> ReadAsync(string sessionId, int fromPosition, CancellationToken ct) => store.ReadAsync(sessionId, fromPosition, ct);
+
+    public IAsyncEnumerable<InputRange> ReadRangesAsync(string sessionId, CancellationToken ct) => store.ReadRangesAsync(sessionId, ct);
+
+    public Task<bool> DisableAsync(string sessionId, CancellationToken ct) => store.DisableAsync(sessionId, ct);
+
+    public void Dispose() => (store as IDisposable)?.Dispose();
+}

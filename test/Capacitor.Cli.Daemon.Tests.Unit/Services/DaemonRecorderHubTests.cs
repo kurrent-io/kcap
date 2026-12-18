@@ -26,7 +26,7 @@ public class DaemonRecorderHubTests {
 
     DaemonRecorder Recorder(RecordingHubHost hub, ServerConnection main) => DaemonRecorder.Compose(
         DaemonConfigFor(hub), new CapacitorServer(hub.Url, Config.Root, Resolutions.None(Config.Root)), main, new FixedCapacitorHttpClient(),
-        TestHarnesses.Under(Home), NullLoggerFactory.Instance, TimeProvider.System);
+        TestHarnesses.Under(Home), NullLoggerFactory.Instance, TimeProvider.System, AuthFixtures.NewTokenStore(Config.Root));
 
     ServerConnection Main(RecordingHubHost hub, bool on = true) {
         var config = DaemonConfigFor(hub);
@@ -315,7 +315,7 @@ public class DaemonRecorderHubTests {
         await using var main = new ServerConnection(DaemonConfigFor(hub), new FixedCredentialSource(), NullLoggerFactory.Instance, NullLogger<ServerConnection>.Instance, TimeProvider.System);
         await using var recorder = DaemonRecorder.Compose(
             DaemonConfigFor(hub), new CapacitorServer(hub.Url, Config.Root, Resolutions.None(Config.Root)), main, new FixedCapacitorHttpClient(),
-            TestHarnesses.Under(Home), NullLoggerFactory.Instance, time);
+            TestHarnesses.Under(Home), NullLoggerFactory.Instance, time, AuthFixtures.NewTokenStore(Config.Root));
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         hub.BatchHold = _ => release.Task;
         var source = new RecordedSource("agent-1", SessionA, null, Tmp.CreateFile("t.jsonl", $"{Prompt}\n{Reply}\n"), "claude", null, true);
@@ -340,7 +340,7 @@ public class DaemonRecorderHubTests {
         await using var main = new ServerConnection(DaemonConfigFor(hub), new FixedCredentialSource(), NullLoggerFactory.Instance, NullLogger<ServerConnection>.Instance, TimeProvider.System);
         await using var recorder = DaemonRecorder.Compose(
             DaemonConfigFor(hub), new CapacitorServer(hub.Url, Config.Root, Resolutions.None(Config.Root)), main, new FixedCapacitorHttpClient(),
-            TestHarnesses.Under(Home), NullLoggerFactory.Instance, time);
+            TestHarnesses.Under(Home), NullLoggerFactory.Instance, time, AuthFixtures.NewTokenStore(Config.Root));
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         hub.BatchHold = _ => release.Task;
         var source = new RecordedSource("agent-1", SessionA, null, Tmp.CreateFile("t.jsonl", $"{Prompt}\n{Reply}\n"), "claude", null, true);

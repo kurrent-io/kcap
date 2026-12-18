@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Capacitor.Cli.Core.Auth;
+using Capacitor.Cli.Core.Http;
 
 namespace Capacitor.Cli.Core.History;
 
@@ -10,7 +11,7 @@ namespace Capacitor.Cli.Core.History;
 /// <param name="Account">The provider and the account's id there.</param>
 public sealed record HistoryIdentity(string Profile, string Server, string Account) {
     /// <summary>What the store's directory and a source's binding name the identity by; it reveals none of its parts.</summary>
-    public string Key { get; } = Hash(Profile, Server, Account);
+    public string Key => Hash(Profile, Server, Account);
 
     /// <summary>Null when the profile is signed out or names no usable server: nothing says whose history it would be.</summary>
     public static HistoryIdentity? Of(string profile, string? serverUrl, StoredTokens? tokens) {
@@ -24,6 +25,29 @@ public sealed record HistoryIdentity(string Profile, string Server, string Accou
 
         return account.Length == 0 ? null : new(profile, server, $"{tokens.Provider}:{account}");
     }
+
+    /// <summary>Who is signed in to <paramref name="server"/> now, from what this machine holds alone, so it answers offline.</summary>
+    /// <exception cref="HistoryException">What it holds cannot be read.</exception>
+    public static async Task<HistoryIdentity?> CurrentAsync(CapacitorServer server, TokenStore tokens) {
+        var profile = server.Profiles.Name;
+
+        // Such a server asks for no sign-in, whatever login the profile still has for another.
+        if (server.Profiles.Resolution.SendsNoBearer) return WithoutAccount(profile, server.Url);
+
+        try {
+            if (await tokens.LoadForProfileAsync(profile).ConfigureAwait(false) is { } signedIn) return Of(profile, server.Url, signedIn);
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            throw new HistoryException(HistoryBlockReason.StorageUnavailable, $"Who is signed in cannot be read: {e.Message}", e);
+        }
+
+        return server.Profiles.Effective?.AuthProvider is { Provider: AuthProvider.None } stamp
+            && ServerIdentity.Canonicalize(stamp.ServerUrl) is { } known && known == ServerIdentity.Canonicalize(server.Url)
+                ? WithoutAccount(profile, server.Url)
+                : null;
+    }
+
+    static HistoryIdentity? WithoutAccount(string profile, string serverUrl) =>
+        ServerIdentity.Canonicalize(serverUrl) is { } server ? new(profile, server, AuthProvider.None) : null;
 
     static string Hash(params string[] parts) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\n', parts))))[..32];

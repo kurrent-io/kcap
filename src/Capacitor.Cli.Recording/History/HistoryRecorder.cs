@@ -1,0 +1,337 @@
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Claude;
+using Capacitor.Cli.Core.History;
+using Capacitor.Cli.Core.Transcripts;
+using Capacitor.Cli.Recording.Capture;
+
+namespace Capacitor.Cli.Recording.History;
+
+/// <summary>
+/// Keeps one source's history on this machine as its transcript grows, with or without a server. Each step reads a bounded
+/// run of lines past the cursor, redacts and projects them, and commits the events with the continuation after them. What
+/// it knows of the source is what the store last confirmed: after a commit that failed, or whose outcome it did not learn,
+/// it drops what it holds and reads the checkpoint again.
+///
+/// <para>Anything that stops it leaves the cursor at the last commit, is reported with the line it stands at, and is tried
+/// again later. Another writer taking the source, or the session being disabled, ends it.</para>
+/// </summary>
+/// <param name="stampers">Told when nothing more will be kept, so that sending stops waiting for it.</param>
+/// <param name="mayRecord">Whether the source is still this process's to record.</param>
+sealed class HistoryRecorder(
+        RecordingSource recording, LocalHistory local, SharedRowStamper stampers, TimeProvider time, RecorderContext context, Func<bool> mayRecord) {
+    static readonly TimeSpan Poll            = TimeSpan.FromSeconds(1);
+    static readonly TimeSpan FirstRetryGap   = TimeSpan.FromSeconds(1);
+    static readonly TimeSpan LongestRetryGap = TimeSpan.FromMinutes(1);
+
+    // How long the last line may take to be finished, and how often the wait looks.
+    static readonly TimeSpan LastLineWait  = TimeSpan.FromSeconds(1);
+    static readonly TimeSpan LastLineCheck = TimeSpan.FromMilliseconds(100);
+
+    readonly HistorySource _source = HistorySource.Of(recording.Vendor, recording.SessionId, recording.AgentId);
+
+    readonly HeldLineRedaction _held = new(
+        new HeldLineStore(local.HeldLine(HistorySource.Of(recording.Vendor, recording.SessionId, recording.AgentId)), recording.SessionId, recording.AgentId),
+        time, context.RedactionClock, context.Log);
+
+    string             _path = recording.TranscriptPath;
+    HistoryIdentity?   _owner;
+    ISessionHistory?   _history;
+    SourceCheckpoint?  _checkpoint;
+    HistoryProjection? _projection;
+    int?               _generation;
+
+    // The first line history does not hold, as the store last said, for a report made while that is in doubt.
+    int? _line;
+
+    // The transcript ends in a line still being written.
+    bool _partial;
+
+    // A line that could not be projected or stored: the lines ahead of it are committed without it first.
+    int? _stopBefore;
+
+    // Whether the block is on record for whoever asks this machine, beside the log.
+    bool _reported;
+
+    TimeSpan       _retryGap = FirstRetryGap;
+    DateTimeOffset _retryAt;
+
+    /// <summary>How the transcript is read, which a test narrows or counts.</summary>
+    public SourceReader Reader { get; init; } = new();
+
+    /// <summary>Nothing more will be recorded from here.</summary>
+    public bool Ended { get; private set; }
+
+    public HistoryBlock? Blocked { get; private set; }
+
+    public SourceCheckpoint? Checkpoint => _checkpoint;
+
+    public static bool Supports(string vendor) => HistoryProjection.Supports(vendor);
+
+    /// <summary>Records until stopped. Never throws.</summary>
+    public async Task RunAsync(CancellationToken stop) {
+        try {
+            while (!stop.IsCancellationRequested && !Ended) {
+                if (time.GetUtcNow() >= _retryAt) {
+                    while (await StepAsync(final: false, stop).ConfigureAwait(false)) { }
+                }
+
+                await Task.Delay(Poll, time, stop).ConfigureAwait(false);
+            }
+        } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+    }
+
+    /// <summary>Records what the transcript holds now, including a last line without its newline. Never throws.</summary>
+    /// <param name="ct">For a caller that cannot wait: what is left is read by the next recorder of the source.</param>
+    public async Task FinishAsync(CancellationToken ct) {
+        try {
+            var started = time.GetTimestamp();
+
+            do {
+                while (await StepAsync(final: false, ct).ConfigureAwait(false)) { }
+                if (!_partial || Ended || Blocked is not null) break;
+
+                await Task.Delay(LastLineCheck, time, ct).ConfigureAwait(false);
+            } while (time.GetElapsedTime(started) < LastLineWait);
+
+            while (await StepAsync(final: true, ct).ConfigureAwait(false)) { }
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+    }
+
+    /// <summary>Records the next run of lines.</summary>
+    /// <returns>Whether there is more to read at once.</returns>
+    public async Task<bool> StepAsync(bool final, CancellationToken ct) {
+        try {
+            return await RecordAsync(final, ct).ConfigureAwait(false);
+        } catch (HistoryException e) {
+            Block(e.Reason, e.Message);
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+            Forget();
+
+            throw;
+        } catch (Exception e) {
+            // The type alone: what a parser says can quote the line.
+            Block(HistoryBlockReason.ProjectionFailed, e.GetType().Name);
+        }
+
+        return false;
+    }
+
+    async Task<bool> RecordAsync(bool final, CancellationToken ct) {
+        if (Ended) return false;
+
+        if (!mayRecord() || DisabledSessions.IsDisabled(recording.SessionId, context.Server.Config)) return End("the source is no longer this recorder's");
+
+        if (_checkpoint is { } at && !final && Unchanged(at.Cursor)) return false;
+
+        if (await local.IdentityAsync().ConfigureAwait(false) is not { } identity) throw new HistoryException(HistoryBlockReason.SignedOut, "Nobody is signed in to this profile");
+
+        if (_owner is null) {
+            if (!local.Binds(_source, identity)) throw new HistoryException(HistoryBlockReason.OtherIdentity, "The session is recorded for another identity");
+
+            _history = local.Store(identity);
+            _owner   = identity;
+        } else if (_owner.Key != identity.Key) {
+            throw new HistoryException(HistoryBlockReason.OtherIdentity, "Someone else is signed in to this profile now");
+        }
+
+        if (_checkpoint is null) {
+            _checkpoint = _generation is { } mine
+                ? await _history!.ReloadAsync(_source, mine, ct).ConfigureAwait(false)
+                : await _history!.OpenAsync(_source, ct).ConfigureAwait(false);
+
+            if (_checkpoint is null) return End("another recorder took the source, or the session was disabled");
+
+            _generation = _checkpoint.Generation;
+            _line       = _checkpoint.Cursor.NextLine;
+            _projection = null;
+            stampers.Keeping.Acknowledged(_checkpoint.Cursor.NextLine - 1);
+        }
+
+        _projection ??= new(_source, _checkpoint);
+
+        FollowMoved();
+
+        var chunk = await Reader.ReadAsync(_path, _checkpoint.Cursor, final, ct).ConfigureAwait(false);
+        _partial = chunk.Partial;
+
+        if (chunk.IsEmpty) {
+            // The source is readable again, or nothing else was wrong with it.
+            if (Blocked?.Reason is HistoryBlockReason.SourceChanged or HistoryBlockReason.SourceUnreadable) Unblock();
+
+            return false;
+        }
+
+        var lines = chunk.Lines;
+
+        if (_stopBefore is { } bad) {
+            lines = [.. lines.TakeWhile(line => line.Number < bad)];
+
+            // It is the next line, so it gets another try.
+            if (lines.Count == 0) {
+                _stopBefore = null;
+                lines       = chunk.Lines;
+            }
+        }
+
+        var captured = _held.Capture([.. lines.Select(line => line.Text)], [.. lines.Select(line => line.Number)],
+            (reason, count) => context.Log($"Local history lost {count} line(s): {CaptureLossMarker.ReasonName(reason)}"));
+
+        if (captured.Consumed == 0 && lines.Count > 0)
+            return Hold(HistoryBlockReason.RedactionHeld, $"Redacting the line takes longer than allowed so far");
+
+        ct.ThrowIfCancellationRequested();
+
+        if (Project(lines, captured) is not { } events) return true;
+
+        var commit = new HistoryCommit(_checkpoint, chunk.After(captured.Consumed), _projection.StateVersion, _projection.Save(), events);
+
+        if (!await CommitAsync(commit, lines, ct).ConfigureAwait(false)) return !Ended;
+
+        if (captured.Consumed < lines.Count) return Hold(HistoryBlockReason.RedactionHeld, "Redacting the line takes longer than allowed so far");
+
+        // With a bad line still ahead the recorder is as blocked as it was.
+        if (_stopBefore is null) Unblock();
+
+        return chunk.More || captured.Consumed < chunk.Lines.Count;
+    }
+
+    /// <summary>Null when a line could not be projected and the ones ahead of it have to be committed first.</summary>
+    List<CanonicalBatchEvent>? Project(IReadOnlyList<SourceLine> lines, CapturedLines captured) {
+        List<CanonicalBatchEvent> events = [];
+        var receivedAt = time.GetUtcNow();
+
+        for (var i = 0; i < captured.Consumed; i++) {
+            var line = lines[i];
+
+            try {
+                // The stamper compares the line as written with what was sent, which redaction can change.
+                events.AddRange(_projection!.Project(captured.Lines[i], line.Number, receivedAt, () => stampers.Keeping.StampFor(line.Number, line.Text)));
+            } catch (Exception e) when (e is not HistoryException) {
+                Forget();
+                if (i == 0) throw;
+
+                _stopBefore = line.Number;
+
+                return null;
+            }
+        }
+
+        return events;
+    }
+
+    /// <returns>False when nothing was committed.</returns>
+    async Task<bool> CommitAsync(HistoryCommit commit, IReadOnlyList<SourceLine> lines, CancellationToken ct) {
+        while (true) {
+            HistoryCommitResult result;
+
+            try {
+                result = await _history!.CommitAsync(_source, commit, ct).ConfigureAwait(false);
+            } catch {
+                Forget();
+
+                throw;
+            }
+
+            switch (result.Outcome) {
+                case HistoryCommitOutcome.Committed:
+                    _checkpoint = result.Checkpoint!;
+                    _line       = _checkpoint.Cursor.NextLine;
+                    _held.ReleaseBelow(_checkpoint.Cursor.NextLine);
+                    stampers.Keeping.Acknowledged(_checkpoint.Cursor.NextLine - 1);
+
+                    return true;
+
+                case HistoryCommitOutcome.DispatchSpent:
+                    // Another line has the message's credit, so nothing says who sent this one.
+                    commit = commit with {
+                        Events = [.. commit.Events.Select(e => e.Stamp?.DispatchId is { } id && result.Spent!.Contains(id) ? e with { Stamp = Unplaced } : e)],
+                    };
+
+                    continue;
+
+                case HistoryCommitOutcome.Conflict when result.Line > lines[0].Number:
+                    Forget();
+                    _stopBefore = result.Line;
+
+                    return false;
+
+                case HistoryCommitOutcome.Conflict:
+                    Forget();
+
+                    throw new HistoryException(HistoryBlockReason.EventConflict, $"Line {result.Line} repeats a recorded event with other content");
+
+                default:
+                    End(result.Outcome == HistoryCommitOutcome.Disabled ? "the session was disabled" : "another recorder took the source");
+
+                    return false;
+            }
+        }
+    }
+
+    static readonly CanonicalBatchStamp Unplaced = new(null, null, Local: false, Unplaced: true);
+
+    /// <summary>The store is all that is certain now. Opening it again would take the source back from whoever has it, so
+    /// the generation stays.</summary>
+    void Forget() {
+        _checkpoint = null;
+        _projection = null;
+    }
+
+    // Claude files a session's transcript under its working directory, which can change while it runs.
+    void FollowMoved() {
+        if (_source.Vendor != "claude" || File.Exists(_path) || ClaudeTranscriptMove.Find(_path) is not { } found) return;
+
+        context.Log($"Local history follows the transcript to {found}");
+        _path = found;
+    }
+
+    /// <summary>One stat, for a poll of a quiet transcript.</summary>
+    bool Unchanged(SourceCursor cursor) {
+        try {
+            return Blocked is null && new FileInfo(_path) is { Exists: true } file && file.Length == cursor.Offset;
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            return false;
+        }
+    }
+
+    bool End(string why) {
+        Ended = true;
+        Forget();
+        stampers.StopKeeping();
+        Unblock();
+        context.Log($"Local history ends here: {why}");
+
+        return false;
+    }
+
+    void Block(HistoryBlockReason reason, string detail) {
+        Hold(reason, detail);
+        _retryAt  = time.GetUtcNow() + _retryGap;
+        _retryGap = _retryGap * 2 < LongestRetryGap ? _retryGap * 2 : LongestRetryGap;
+    }
+
+    /// <summary>Reports the block and looks again at the next poll.</summary>
+    bool Hold(HistoryBlockReason reason, string detail) {
+        if (Blocked?.Reason == reason && Blocked.Line == _line) {
+            _reported = _reported || local.Report(_source, Blocked);
+
+            return false;
+        }
+
+        Blocked = new(_source.Vendor, _source.SessionId, _source.AgentId, reason, _line, detail, time.GetUtcNow());
+        context.Log($"Local history blocked{(_line is null ? "" : $" at line {_line}")}: {reason}. {detail}");
+        _reported = local.Report(_source, Blocked);
+
+        return false;
+    }
+
+    void Unblock() {
+        _retryGap = FirstRetryGap;
+        _retryAt  = default;
+        if (Blocked is null) return;
+
+        Blocked = null;
+        context.Log("Local history continues");
+        local.Report(_source, null);
+    }
+}

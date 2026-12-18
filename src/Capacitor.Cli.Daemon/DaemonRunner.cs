@@ -610,7 +610,7 @@ public static partial class DaemonRunner {
 
         builder.Services.AddSingleton(sp => DaemonRecorder.Compose(
             config, sp.GetRequiredService<CapacitorServer>(), sp.GetRequiredService<ServerConnection>(), sp.GetRequiredService<ICapacitorHttpClient>(),
-            harnesses, sp.GetRequiredService<ILoggerFactory>(), time));
+            harnesses, sp.GetRequiredService<ILoggerFactory>(), time, sp.GetRequiredService<TokenStore>()));
         builder.Services.AddSingleton<IHostedSubagents, HostedVibeSubagents>();
         builder.Services.AddSingleton<AgentOrchestrator>();
         builder.Services.AddSingleton<EvalContextCache>();
