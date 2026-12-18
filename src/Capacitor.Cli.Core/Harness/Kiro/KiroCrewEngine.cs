@@ -7,7 +7,7 @@ namespace Capacitor.Cli.Core.Harness.Kiro;
 /// The Kiro engine Kiro Crew ships, which speaks ACP on stdio without <c>kiro-cli</c>: a Node and the server
 /// script it runs. Its folder is named by version and replaced when Crew updates, so a path is good for one launch.
 /// </summary>
-public sealed record KiroCrewEngine(string Version, string NodePath, string ServerPath) {
+public sealed record KiroCrewEngine(string Version, string Folder, string NodePath, string ServerPath) {
     static readonly BinaryProbe Launchable = BinaryProbe.Searching(null);
 
     /// <summary>The newest engine on this machine that can run, or null.</summary>
@@ -40,14 +40,15 @@ public sealed record KiroCrewEngine(string Version, string NodePath, string Serv
         }
     }
 
-    static KiroCrewEngine? Read(string folder) {
+    /// <summary>The engine in this folder, or null when it holds none that can run.</summary>
+    public static KiroCrewEngine? Read(string folder) {
         try {
             using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "install.json")));
 
             return doc.RootElement.Str("version") is { Length: > 0 } version
                 && Inside(folder, doc.RootElement.Str("node_bin")) is { } nodeBin && Launchable.Resolve(nodeBin) is { } node
                 && Inside(folder, doc.RootElement.Str("acp_server")) is { } server && File.Exists(server)
-                ? new(version, node, server)
+                ? new(version, folder, node, server)
                 : null;
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException) {
             return null;
