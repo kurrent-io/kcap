@@ -420,6 +420,7 @@ public sealed partial class PullRequestContextViewModel {
         this.RaisePropertyChanged(nameof(Selected));
     }
     internal bool IsProbing => _probing;
+    internal bool HasPendingReads => _tasks.Count != 0;
     /// A list row's lifecycle can lag a merge by minutes, so opening the list reads every other choice's,
     /// at most once a minute each and never on a host cooling down. The selected one has its own overview poll,
     /// and a merged one stays merged.
@@ -430,14 +431,19 @@ public sealed partial class PullRequestContextViewModel {
         var due = _choices
             .Where(choice => choice.IsAvailable && choice.Subject != _selected?.Subject && LifecycleOf(choice) != "merged"
                 && !(_probedAt.TryGetValue(choice.Subject, out var at) && _time.GetElapsedTime(at) < ProbeEvery)
-                && !(_rateLimits.TryGetValue(RateLimitKey(choice.Subject), out var until) && until > utcNow))
+                && !HostCoolingDown(choice.Subject))
             .Select(choice => choice.Subject).ToList();
         if (due.Count == 0) return;
         _probing = true;
         var epoch = _lifecycleEpoch;
         Start(async ct => {
             foreach (var subject in due) {
-                await OnSessionAsync(() => _probedAt[subject] = _time.GetTimestamp()).ConfigureAwait(false);
+                var skip = true;
+                await OnSessionAsync(() => {
+                    skip = HostCoolingDown(subject);
+                    if (!skip) _probedAt[subject] = _time.GetTimestamp();
+                }).ConfigureAwait(false);
+                if (skip) continue;
                 var overview = await _source.OverviewAsync(session, subject, ct).ConfigureAwait(false);
                 // A retry time, even on a read that carried data, is the read budget: no probe until it passes.
                 var refused = overview.RetryAt > _time.GetUtcNow().UtcDateTime;
@@ -456,6 +462,8 @@ public sealed partial class PullRequestContextViewModel {
         Task OnSessionAsync(Action apply) =>
             Dispatcher.UIThread.InvokeAsync(() => { if (!_disposed && _lifecycleEpoch == epoch) apply(); }).GetTask();
     }
+    bool HostCoolingDown(PullRequestSubjectDto subject) =>
+        _rateLimits.TryGetValue(RateLimitKey(subject), out var until) && until > _time.GetUtcNow().UtcDateTime;
     void ForgetLifecycles() {
         _lifecycles.Clear(); _probedAt.Clear(); _probeHeldUntil = null;
         _lifecycleEpoch++;

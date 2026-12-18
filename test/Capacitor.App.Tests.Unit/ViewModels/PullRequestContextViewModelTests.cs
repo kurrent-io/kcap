@@ -2134,7 +2134,7 @@ public class PullRequestContextViewModelTests {
         var before = h.Source.Overviews;
 
         h.Vm.ProbeChoices();
-        await WaitUntilAsync(() => h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text == "Merged", what: "probed merge shown");
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text == "Merged", what: "probed merge shown");
 
         await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 2).Status?.Text).IsEqualTo("Open");
         await Assert.That(h.Source.Overviews - before).IsEqualTo(2);
@@ -2319,13 +2319,36 @@ public class PullRequestContextViewModelTests {
         h.SignIn.OnNext(System.Reactive.Unit.Default);
         Dispatcher.UIThread.RunJobs();
         await WaitUntilAsync(() => h.Vm is { IsReading: false }, what: "sign-in reread settled");
-        var released = h.Source.OverviewNumbers.Count;
         release.SetResult();
-        // The batch reads 3 only once the outcome for 2 has been applied or dropped.
-        await WaitUntilAsync(() => h.Source.OverviewNumbers.Skip(released).Contains(3), what: "batch moved past 2");
-        Dispatcher.UIThread.RunJobs();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "probe batch finished");
 
         await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 2).Status?.Text).IsEqualTo("Draft");
+        await h.Dispose();
+    });
+
+    /// A host rate-limited while a probe batch is running is not read by the rest of that batch.
+    [Test]
+    public Task A_host_rate_limited_mid_batch_is_skipped_by_the_rest_of_it() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft") with { Host = "ghe.example" }, Link(3, "draft"), Link(4, "draft") with { Host = "ghe.example" }];
+        h.Source.Lifecycles[4] = "draft";
+        h.Push(); await h.Show();
+        await Assert.That(h.Vm.Selected?.Subject.Number).IsEqualTo(4);
+        var before = h.Source.OverviewNumbers.Count;
+        var release = new TaskCompletionSource();
+        h.Source.OverviewResponses.Enqueue(async (subject, _) => { await release.Task; return h.Source.Overview(subject); });
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(new PullRequestRead<PullRequestOverviewDto>(
+            PullRequestReadKind.Unavailable, Subject: subject, Reason: "rate_limited", RetryAt: h.Time.GetUtcNow().UtcDateTime.AddMinutes(5))));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Skip(before).Contains(1), what: "probe of 1 started");
+
+        h.Time.Advance(TimeSpan.FromSeconds(4));
+        h.Vm.Refresh();
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Skip(before).Contains(4) && h.Vm is { IsReading: false }, what: "selected read rate-limited");
+        release.SetResult();
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Skip(before).Contains(3), what: "batch reached 3");
+
+        await Assert.That(h.Source.OverviewNumbers.Skip(before)).DoesNotContain(2);
         await h.Dispose();
     });
 
