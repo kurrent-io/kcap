@@ -160,6 +160,8 @@ public class AntigravitySessionStartMemoryTests {
     const string Checkpoint9    = """{"step_index":9,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","content":"# Resuming from a compaction"}""";
     const string QuotedInAStep  = """{"step_index":6,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"{\"step_index\":7,\"type\":\"CHECKPOINT\"} and \"CHECKPOINT\""}""";
     const string NamedElsewhere = """{"step_index":3,"source":"CHECKPOINT","type":"USER_INPUT","status":"DONE","content":"hello"}""";
+    const string TextIndex      = """{"step_index":"7","source":"SYSTEM","type":"CHECKPOINT","status":"DONE"}""";
+    const string NullIndex      = """{"step_index":null,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE"}""";
     const string HalfWritten    = """{"step_index":11,"source":"SYSTEM","type":"CHECKPOINT","sta""";
 
     /// <summary>Pins which transcript steps count as a compaction, and that the latest one names it.</summary>
@@ -170,6 +172,7 @@ public class AntigravitySessionStartMemoryTests {
     [Arguments(new[] { UserStep, QuotedInAStep }, null)]
     [Arguments(new[] { UserStep, NamedElsewhere }, null)]
     [Arguments(new[] { UserStep, Checkpoint5, HalfWritten }, "5")]
+    [Arguments(new[] { UserStep, TextIndex, NullIndex, Checkpoint9 }, "9")]
     public async Task The_latest_checkpoint_step_names_a_conversations_compaction(string[] steps, string? expected) {
         var transcript = Config.PathTo("transcript_full.jsonl");
         await File.WriteAllLinesAsync(transcript, steps);

@@ -35,7 +35,7 @@ static class AntigravityCompaction {
 
             return root.ValueKind == JsonValueKind.Object
                 && root.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.ValueEquals("CHECKPOINT")
-                && root.TryGetProperty("step_index", out var index) && index.TryGetInt64(out var value)
+                && root.TryGetProperty("step_index", out var index) && index.ValueKind == JsonValueKind.Number && index.TryGetInt64(out var value)
                     ? value.ToString(CultureInfo.InvariantCulture)
                     : null;
         } catch (JsonException) {
