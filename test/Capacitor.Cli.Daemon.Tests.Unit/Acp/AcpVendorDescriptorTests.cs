@@ -73,12 +73,10 @@ public class AcpVendorDescriptorTests {
         await Assert.That(descriptor.UnattendedTrustArgv.IsEmpty).IsTrue();
         await Assert.That(descriptor.UnattendedTrustArgvBuilder).IsNotNull();
 
-        // AllowlistedAutoApprove, measured rather than preferred. Fail's premise -- a scoped-trust
-        // reviewer raises no frame -- is false on kiro-cli 2.16.0: a live round raised one for the
-        // result tool that IS in this launch's trust list. AutoApprove is not the alternative, since
-        // it does not inspect the tool at all.
+        // Kiro asks permission for its own trusted tools now and then, and for a shell command whenever
+        // the model prefers one to its read tool. Ending the review on either would lose it.
         await Assert.That(descriptor.UnattendedInteractionPolicy)
-            .IsEqualTo(AcpUnattendedInteractionPolicy.AllowlistedAutoApprove);
+            .IsEqualTo(AcpUnattendedInteractionPolicy.RejectAndContinue);
 
         // A reviewer is handed a copy of the requester's working tree, never the tree itself.
         await Assert.That(descriptor.SupportsBorrowedReviewFlow).IsTrue();

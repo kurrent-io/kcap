@@ -29,13 +29,11 @@ internal enum AcpUnattendedInteractionPolicy {
     Fail,
 
     /// <summary>Approve a frame that names only tools this launch injected; fail every other frame.
-    /// For a vendor that prompts for a trusted tool anyway, as Kiro intermittently does. See
-    /// <see cref="UnattendedToolAdmission"/>.</summary>
+    /// For a vendor that prompts for a trusted tool anyway.</summary>
     AllowlistedAutoApprove,
 
-    /// <summary>Approve a call announced as a tool this launch injected and refuse every other request
-    /// without ending the reviewer. For a vendor whose own approval mode turns some refusals into prompts,
-    /// as Mistral Vibe's does.</summary>
+    /// <summary>Approve a call for a tool this launch trusts and refuse every other request without ending the
+    /// reviewer. For a vendor that carries on after a refusal, as Mistral Vibe and Kiro do.</summary>
     RejectAndContinue
 }
 
@@ -237,9 +235,10 @@ internal sealed record AcpVendorDescriptor {
                 $"{nameof(AcpUnattendedInteractionPolicy.AllowlistedAutoApprove)} requires a {nameof(ToolAdmitter)} (vendor: {Vendor}).",
                 nameof(ToolAdmitter));
 
-        if (UnattendedInteractionPolicy == AcpUnattendedInteractionPolicy.RejectAndContinue && (ToolAdmitter is null || !CompletesPermissionToolCall))
+        if (UnattendedInteractionPolicy == AcpUnattendedInteractionPolicy.RejectAndContinue
+         && (ToolAdmitter is null || (ToolAdmitter.IsAdmitted is null && !CompletesPermissionToolCall)))
             throw new ArgumentException(
-                $"{nameof(AcpUnattendedInteractionPolicy.RejectAndContinue)} requires a {nameof(ToolAdmitter)} and {nameof(CompletesPermissionToolCall)} (vendor: {Vendor}).",
+                $"{nameof(AcpUnattendedInteractionPolicy.RejectAndContinue)} requires a {nameof(ToolAdmitter)} that reads the request, or {nameof(CompletesPermissionToolCall)} with one that does not (vendor: {Vendor}).",
                 nameof(UnattendedInteractionPolicy));
 
         this.ReviewFlowMcpTransport = ReviewFlowMcpTransport switch {
@@ -328,10 +327,9 @@ internal static class AcpVendorDescriptors {
         SupportsUnattended:  true,
         SupportsBorrowedReviewFlow: true,
         BorrowedReviewContainment: AcpBorrowedReviewContainment.IndependentSnapshot,
-        // kiro-cli 2.16.0 intermittently asks permission for a tool in its own --trust-tools, so Fail would
-        // reap the reviewer on the call that delivers its result, and AutoApprove would approve
-        // out-of-surface requests too.
-        UnattendedInteractionPolicy: AcpUnattendedInteractionPolicy.AllowlistedAutoApprove,
+        // kiro-cli asks permission for a tool in its own --trust-tools now and then, and for a shell command
+        // whenever the model prefers one to fs_read. Told no, it reads the file with fs_read instead.
+        UnattendedInteractionPolicy: AcpUnattendedInteractionPolicy.RejectAndContinue,
         ToolAdmitter:        UnattendedToolAdmitter.Kiro,
         ModelSelector:       SetModelSelector.Instance,
         SupportsMcpServers:  true,

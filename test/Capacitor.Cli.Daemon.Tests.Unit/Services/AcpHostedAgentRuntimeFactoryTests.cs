@@ -1727,13 +1727,13 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
     }
 
     /// <summary>Kiro asks permission now and then for a tool it was already told to trust, so failing on any request
-    /// would end a review at the call that delivers it. Its policy approves only the tools this launch injects.</summary>
+    /// would end a review at the call that delivers it. Its policy approves only the tools this launch trusts.</summary>
     [Test]
     public async Task ReviewFlow_Kiro_BorrowedSnapshot_still_admits_its_own_tools() {
         await Assert.That(AcpHostedAgentRuntimeFactory.ResolveUnattendedInteractionPolicy(
                 ReviewContext(["kcap-review"]) with { Work = WorkLocation.OwnedWorktree, IsBorrowedSnapshot = true },
                 AcpVendorDescriptors.Kiro))
-            .IsEqualTo(AcpUnattendedInteractionPolicy.AllowlistedAutoApprove);
+            .IsEqualTo(AcpUnattendedInteractionPolicy.RejectAndContinue);
     }
 
     /// <summary>The production WIRING, not the resolver seam: a borrowed-snapshot launch reaches the

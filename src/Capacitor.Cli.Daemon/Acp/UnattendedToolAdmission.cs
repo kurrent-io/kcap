@@ -28,7 +28,7 @@ namespace Capacitor.Cli.Daemon.Acp;
 /// any kind is a denial. This removes the false-accept class above; what it cannot remove is the
 /// residual that we are trusting Kiro's title to faithfully describe the call it is asking about,
 /// because the protocol gives us nothing else to key on. A vendor title-format change makes nothing
-/// match, which reaps — visibly broken, and the fail-closed direction.</para>
+/// match, so every request is refused: the fail-closed direction.</para>
 /// </summary>
 internal static class UnattendedToolAdmission {
     /// <summary>The one presentation prefix measured on kiro-cli 2.16.0. Stripped, never matched
