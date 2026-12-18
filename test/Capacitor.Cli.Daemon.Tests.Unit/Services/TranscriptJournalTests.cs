@@ -338,6 +338,7 @@ public class TranscriptJournalTests {
     /// A session's journal name leads only to a journal file in the transcripts folder, whatever the name file holds.
     [Test]
     [Arguments("../../agents/x.json")]
+    [Arguments("../0000000000000000000000000000000000000000000000000000000000000000.jsonl")]
     [Arguments("/etc/passwd")]
     [Arguments("0000000000000000000000000000000000000000000000000000000000000000.json")]
     [Arguments("")]
@@ -346,6 +347,22 @@ public class TranscriptJournalTests {
         tmp.CreateFile(["transcripts", "sessions", AgentFileNames.For("sess_1")], written);
 
         await Assert.That(TranscriptJournal.OfSession(tmp.Path, "sess_1")).IsNull();
+    }
+
+    /// A journal that could not take over the session's earlier chat is not named for the session, so the next resume
+    /// still finds the journal holding that chat.
+    [Test]
+    public async Task A_journal_that_failed_to_continue_its_session_is_not_named_for_it() {
+        using var tmp = new TempDir();
+        var prior = tmp.CreateFile(["transcripts", AgentFileNames.For("agent-before") + ".jsonl"], "{}\n");
+        TranscriptJournal.NameForSession(tmp.Path, "sess_1", prior);
+        var next = TranscriptJournal.ForAgent(tmp.Path, "agent-after", NullLogger.Instance, TimeProvider.System);
+        Directory.CreateDirectory(next.Path);
+
+        await Assert.That(() => next.ContinueSession(tmp.Path, "sess_1")).ThrowsException();
+        next.NameForSession(tmp.Path, "sess_1");
+
+        await Assert.That(TranscriptJournal.OfSession(tmp.Path, "sess_1")).IsEqualTo(prior);
     }
 
     [Test]

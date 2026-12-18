@@ -6208,7 +6208,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             return;
         }
 
-        if (agent.Journal is { } bound) NameJournal(transcript.AcpSessionId, bound.Path, agent.Id);
+        if (agent.Journal is { } bound) NameJournal(transcript.AcpSessionId, bound, agent.Id);
 
         _server.RegisterAcpBinding(
             agent.Id,
@@ -7748,8 +7748,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { LogCleanupStepFailed(e, "continuing the session's transcript journal", agentId); }
     }
 
-    void NameJournal(string sessionId, string journalPath, string agentId) {
-        try { TranscriptJournal.NameForSession(_pidRecordRoot, sessionId, journalPath); }
+    void NameJournal(string sessionId, TranscriptJournal journal, string agentId) {
+        try { journal.NameForSession(_pidRecordRoot, sessionId); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { LogCleanupStepFailed(e, "naming the session's transcript journal", agentId); }
     }
 

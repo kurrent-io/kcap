@@ -90,8 +90,22 @@ internal sealed class TranscriptJournal : IDisposable {
         using var lease = _locks.AcquireAsync(Path, _lockBound, CancellationToken.None).GetAwaiter().GetResult();
         if (lease is null || File.Exists(Path)) return;
 
-        File.Copy(prior, Path);
+        try {
+            File.Copy(prior, Path);
+        } catch {
+            _discontinued = true;
+            throw;
+        }
+
         Copied = true;
+    }
+
+    bool _discontinued;
+
+    /// Names this journal for <paramref name="acpSessionId"/>, unless it failed to take over the session's earlier chat,
+    /// which the journal named now still holds.
+    public void NameForSession(string stateDir, string acpSessionId) {
+        if (!_discontinued) NameForSession(stateDir, acpSessionId, Path);
     }
 
     internal static string SessionMarkerPath(string stateDir, string acpSessionId) =>
