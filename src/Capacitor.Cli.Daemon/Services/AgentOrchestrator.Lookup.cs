@@ -29,11 +29,12 @@ internal partial class AgentOrchestrator {
             return probed.Count > 0 ? new([.. probed]) : new([], AgentLookupIpc.NotReported);
         }
 
-        if (query is not { Vendor: { Length: > 0 } vendor, Directory: { Length: > 0 } directory } || !StartsIn(directory, local))
+        if (query is not { Vendor: { Length: > 0 } vendor, Directory: { Length: > 0 } asked } || StartsIn(asked, local) is not { } directory)
             return new([], AgentLookupIpc.FolderRefused);
 
         var account = query.AccountDirectory is { Length: > 0 } store ? RecordedAccount(vendor, query.AccountId, store) : ResolveAccount(vendor, query.AccountId);
-        if (account.Refusal is { } refusal) return new([], refusal);
+        // The refusal's detail names this computer's accounts, which the asker is told only by code.
+        if (account.Refusal is not null) return new([], AccountResolution.Unavailable);
 
         var commands = await CommandProbes.ListAsync(directory, HarnessId.From(vendor), account.Account, query.Expected).WaitAsync(ct);
         return commands.Count > 0 ? new([.. commands]) : new([], AgentLookupIpc.NotReported);
@@ -45,8 +46,8 @@ internal partial class AgentOrchestrator {
         if (query.AgentId is { } agentId) {
             if (!_agents.TryGetValue(agentId, out var agent)) return Task.FromResult(new FileSearchResult([], AgentLookupIpc.UnknownAgent));
             directory = agent.Checkout.Worktree;
-        } else if (query.Directory is { Length: > 0 } where && StartsIn(where, local)) {
-            directory = where;
+        } else if (query.Directory is { Length: > 0 } asked && StartsIn(asked, local) is { } resolved) {
+            directory = resolved;
         } else {
             return Task.FromResult(new FileSearchResult([], AgentLookupIpc.FolderRefused));
         }
@@ -59,10 +60,13 @@ internal partial class AgentOrchestrator {
             ? AccountResolution.ResolveForResume(_config.Accounts?.TryLoad(), harness, accountId, store, defaultDirectory)
             : new AccountResolutionOutcome(null, null);
 
-    /// A folder passed on by the server is one an agent could be started in here.
-    bool StartsIn(string directory, bool local) =>
-        Path.IsPathFullyQualified(directory) && Directory.Exists(directory)
-     && (local || _config.IsRepoAllowed(GitRepository.FindRoot(directory) ?? directory));
+    /// The folder resolved, or null for one an agent could not be started in; one passed on by the server must be allowed
+    /// as a launch's is.
+    string? StartsIn(string directory, bool local) =>
+        Path.IsPathFullyQualified(directory) && CanonicalPath.TryResolve(directory, out var resolved) && Directory.Exists(resolved)
+     && (local || _config.IsRepoAllowed(resolved))
+            ? resolved
+            : null;
 
     public async Task HandleLocalCommandsQueryAsync(string payload, Stream stream, CancellationToken ct) {
         CommandsQueryReplyDto reply;

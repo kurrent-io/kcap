@@ -54,14 +54,8 @@ public sealed class FileSearch(IProcessRunner runner, UserHome home) {
     string PathOf(string directory, string folder) =>
         Path.GetFullPath(folder.StartsWith("~/", StringComparison.Ordinal) ? Path.Combine(home.Path, folder[2..]) : Path.Combine(directory, folder));
 
-    bool Inside(string directory, string folder) {
-        if (folder.StartsWith("~/", StringComparison.Ordinal) || Path.IsPathRooted(folder)) return false;
-
-        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
-        var path = Path.TrimEndingDirectorySeparator(PathOf(directory, folder));
-        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        return path.Equals(root, comparison) || path.StartsWith(root + Path.DirectorySeparatorChar, comparison);
-    }
+    static bool Inside(string directory, string folder) =>
+        !folder.StartsWith("~/", StringComparison.Ordinal) && !Path.IsPathRooted(folder) && CanonicalPath.IsWithin(Path.Join(directory, folder), directory);
 
     /// <summary>A file whose name starts with the query first, then one whose name holds it, then one whose path does;
     /// the shorter path first within each.</summary>

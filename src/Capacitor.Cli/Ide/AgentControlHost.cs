@@ -154,7 +154,7 @@ internal sealed class AgentControlHost {
     /// <param name="expected">Names the list should hold. The daemon lists an agent's as it starts, so one added since is
     /// looked for again.</param>
     async Task<CommandsQueryReplyDto> CommandsOfAsync(AgentRow row, CancellationToken ct, string[]? expected = null) {
-        var local = row.Origin == AgentOrigin.Local;
+        var local = IsHere(row);
         if (!local && _remoteAgents.Agents.Lookup(row.Id) is { HasValue: true, Value.Commands: { } commands }) {
             HostedAgentCommand[] reported = [.. commands.Items.Select(c => new HostedAgentCommand(c.Name, c.Description, c.ArgumentHint, c.BuiltIn))];
             if (reported.Length > 0 && (expected is null || expected.All(name => reported.Any(c => c.Name == name)))) return new(reported);
@@ -163,7 +163,9 @@ internal sealed class AgentControlHost {
         var reply = await _lookup.CommandsAsync(new CommandsQueryDto(row.Id, Expected: expected), local, ct);
         if (!local || reply.Reason != AgentLookupIpc.UnknownAgent || (row.WorktreePath ?? row.RepoPath) is not { Length: > 0 } directory) return reply;
 
-        return await _lookup.CommandsAsync(new CommandsQueryDto(Vendor: row.Vendor, Directory: directory, AccountId: row.AccountId, Expected: expected), local, ct);
+        var byFolder = new CommandsQueryDto(
+            Vendor: row.Vendor, Directory: directory, AccountId: row.AccountId, AccountDirectory: row.AccountDirectory, Expected: expected);
+        return await _lookup.CommandsAsync(byFolder, local, ct);
     }
 
     async Task<JsonNode?> FilesAsync(JsonObject? parameters, CancellationToken ct) {
@@ -173,7 +175,7 @@ internal sealed class AgentControlHost {
         var (row, failedLaunch) = Target(request.AgentId);
         if (failedLaunch) throw Refused("not_running");
 
-        var local = row.Origin == AgentOrigin.Local;
+        var local = IsHere(row);
         var found = await _lookup.FilesAsync(new FilesQueryDto(request.Query, row.Id), local, ct);
         if (local && found.Refusal == AgentLookupIpc.UnknownAgent && (row.WorktreePath ?? row.RepoPath) is { Length: > 0 } directory)
             found = await _lookup.FilesAsync(new FilesQueryDto(request.Query, Directory: directory), local, ct);
@@ -380,6 +382,9 @@ internal sealed class AgentControlHost {
 
         return _host.Shown(agentId) ?? throw Refused("agent_not_found");
     }
+
+    /// <summary>A launch still starting is this computer's: another's is listed as remote from the start.</summary>
+    static bool IsHere(AgentRow row) => row.Origin is AgentOrigin.Local or AgentOrigin.Pending;
 
     static bool IsRunning(string status) => status is "Starting" or "Running" or "Idle" or "Resuming";
 

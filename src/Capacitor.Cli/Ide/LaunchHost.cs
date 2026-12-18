@@ -296,7 +296,7 @@ internal sealed class LaunchHost : IDisposable {
             Daemon: runner, Vendor: vendor, Directory: directory, AccountId: accountId ?? request.AccountId, AccountDirectory: accountDirectory,
             Expected: [.. MessageSpelling.CommandsIn(message)]);
         var reply = await _lookup.CommandsAsync(query, runner is null, ct);
-        if (reply.Reason?.StartsWith(AccountResolution.Unavailable, StringComparison.Ordinal) == true) throw Refused(AccountResolution.Unavailable);
+        if (reply.Reason == AccountResolution.Unavailable) throw Refused(AccountResolution.Unavailable);
 
         return MessageSpelling.Write(message, vendor, reply.Commands);
     }

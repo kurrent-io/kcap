@@ -1,0 +1,1917 @@
+diff --git a/src/Capacitor.App/Services/Composer/FileCatalog.cs b/src/Capacitor.App/Services/Composer/FileCatalog.cs
+index 4fd7ce148..b965e3cf9 100644
+--- a/src/Capacitor.App/Services/Composer/FileCatalog.cs
++++ b/src/Capacitor.App/Services/Composer/FileCatalog.cs
+@@ -1,35 +1,12 @@
+ using Capacitor.Cli.Core;
++using Capacitor.Cli.Core.Files;
+ 
+ namespace Capacitor.App.Services.Composer;
+ 
+ public sealed class FileCatalog(IProcessRunner runner, UserHome home, CancellationToken shutdown) {
+-    static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+-    const int OutputLimit = 32 * 1024 * 1024;
++    readonly FileSearch _search = new(runner, home);
+ 
+-    public Task<IReadOnlyList<string>> InRepoAsync(string directory) => Task.Run(async () => {
+-        ProcessResult result;
+-        try {
+-            result = await runner.RunBoundedAsync("git", ["-C", directory, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+-                new RunOptions(Timeout: Timeout, CancelMode: CancelMode.KillTree), OutputLimit, shutdown).ConfigureAwait(false);
+-        } catch (Exception e) when (e is not OperationCanceledException) {
+-            return [];
+-        }
+-        if (result.TimedOut || result.Oversized || result.ExitCode != 0) return [];
++    public Task<IReadOnlyList<string>> InRepoAsync(string directory) => Task.Run(() => _search.ListRepoAsync(directory, shutdown));
+ 
+-        return (IReadOnlyList<string>)[.. result.Stdout.Split('\0', StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal)];
+-    });
+-
+-    public Task<IReadOnlyList<string>> InFolderAsync(string directory, string folder) => Task.Run(() => {
+-        var path = folder.StartsWith("~/", StringComparison.Ordinal) ? Path.Combine(home.Path, folder[2..]) : Path.Combine(directory, folder);
+-        try {
+-            return (IReadOnlyList<string>)[
+-                .. new DirectoryInfo(path).EnumerateFileSystemInfos()
+-                    .OrderBy(entry => entry is FileInfo)
+-                    .ThenBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase)
+-                    .Select(entry => entry is DirectoryInfo ? $"{entry.Name}/" : entry.Name),
+-            ];
+-        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException) {
+-            return [];
+-        }
+-    });
++    public Task<IReadOnlyList<string>> InFolderAsync(string directory, string folder) => Task.Run(() => _search.ListFolder(directory, folder));
+ }
+diff --git a/src/Capacitor.App/Services/Onboarding/WizardLateBinding.cs b/src/Capacitor.App/Services/Onboarding/WizardLateBinding.cs
+index 57ff1a9b4..c9cee7acb 100644
+--- a/src/Capacitor.App/Services/Onboarding/WizardLateBinding.cs
++++ b/src/Capacitor.App/Services/Onboarding/WizardLateBinding.cs
+@@ -52,6 +52,10 @@ public sealed class LateBoundLocalControlOps(Func<ILocalControlOps> bind) : ILoc
+ 
+     public Task<IReadOnlyList<HostedAgentCommand>> ListCommandsAsync(string agentId, CancellationToken ct) =>
+         bind().ListCommandsAsync(agentId, ct);
++
++    public Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) => bind().QueryCommandsAsync(query, ct);
++
++    public Task<Capacitor.Cli.Core.Files.FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) => bind().QueryFilesAsync(query, ct);
+ }
+ 
+ /// <summary>
+diff --git a/src/Capacitor.App/ViewModels/Composer/MentionCompletion.cs b/src/Capacitor.App/ViewModels/Composer/MentionCompletion.cs
+index 8eeb9cd0e..4c74d1e06 100644
+--- a/src/Capacitor.App/ViewModels/Composer/MentionCompletion.cs
++++ b/src/Capacitor.App/ViewModels/Composer/MentionCompletion.cs
+@@ -1,4 +1,5 @@
+ using System.Text.RegularExpressions;
++using Capacitor.Cli.Core.Files;
+ 
+ namespace Capacitor.App.ViewModels.Composer;
+ 
+@@ -6,8 +7,6 @@ namespace Capacitor.App.ViewModels.Composer;
+ public sealed partial class MentionCompletion(
+         Func<string, Task<IReadOnlyList<string>>> repoFiles,
+         Func<string, string, Task<IReadOnlyList<string>>> folderEntries) {
+-    const int MaxRows = 50;
+-
+     readonly Dictionary<string, Task<IReadOnlyList<string>>> _folders = new(StringComparer.Ordinal);
+     Task<IReadOnlyList<string>>? _repo;
+ 
+@@ -22,15 +21,13 @@ public sealed partial class MentionCompletion(
+         }
+ 
+         var query = match.Groups["q"].Value;
+-        if (query is ['/', ..] or ['.', '/', ..] or ['.', '.', '/', ..] or ['~', '/', ..]) {
+-            var cut = query.LastIndexOf('/') + 1;
+-            var folder = query[..cut];
++        if (FileSearch.FolderOf(query) is { } folder) {
+             if (!_folders.TryGetValue(folder, out var names)) _folders[folder] = names = folderEntries(context.Directory, folder);
+ 
+-            return [.. RankFolder(await names, folder, query[cut..])];
++            return [.. FileSearch.RankFolder(await names, folder, query[folder.Length..]).Select(path => new FileMention(path))];
+         }
+ 
+-        return [.. RankRepo(await (_repo ??= repoFiles(context.Directory)), query)];
++        return [.. FileSearch.RankRepo(await (_repo ??= repoFiles(context.Directory)), query).Select(path => new FileMention(path))];
+     }
+ 
+     public void Reset() {
+@@ -47,27 +44,4 @@ public sealed partial class MentionCompletion(
+ 
+         return (text[..start] + inserted + text[caret..], start + inserted.Length);
+     }
+-
+-    internal static IEnumerable<FileMention> RankFolder(IReadOnlyList<string> names, string folder, string part) =>
+-        names.Where(name => name.Contains(part, StringComparison.OrdinalIgnoreCase) && (part.StartsWith('.') || !name.StartsWith('.')))
+-            .OrderBy(name => !name.StartsWith(part, StringComparison.OrdinalIgnoreCase))
+-            .Take(MaxRows)
+-            .Select(name => new FileMention(folder + name));
+-
+-    internal static IEnumerable<FileMention> RankRepo(IReadOnlyList<string> paths, string query) {
+-        return paths.Select(path => (Path: path, Score: Score(path)))
+-            .Where(m => m.Score >= 0)
+-            .OrderBy(m => m.Score)
+-            .ThenBy(m => m.Path.Length)
+-            .Take(MaxRows)
+-            .Select(m => new FileMention(m.Path));
+-
+-        int Score(string path) {
+-            var name = path[(path.LastIndexOf('/') + 1)..];
+-            if (name.StartsWith(query, StringComparison.OrdinalIgnoreCase)) return 0;
+-            if (name.Contains(query, StringComparison.OrdinalIgnoreCase)) return 1;
+-
+-            return path.Contains(query, StringComparison.OrdinalIgnoreCase) ? 2 : -1;
+-        }
+-    }
+ }
+diff --git a/src/Capacitor.Cli.Core/Files/FileSearch.cs b/src/Capacitor.Cli.Core/Files/FileSearch.cs
+new file mode 100644
+index 000000000..b7380896a
+--- /dev/null
++++ b/src/Capacitor.Cli.Core/Files/FileSearch.cs
+@@ -0,0 +1,92 @@
++namespace Capacitor.Cli.Core.Files;
++
++/// <summary>Finds the files a message can mention, in the folder an agent works in: the repository's files ranked by
++/// the query, or a folder's entries when the query names one.</summary>
++public sealed class FileSearch(IProcessRunner runner, UserHome home) {
++    public const int MaxResults = 50;
++
++    static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
++    const int OutputLimit = 32 * 1024 * 1024;
++
++    /// <param name="outside">Whether a query can name a folder outside <paramref name="directory"/>: one under the home
++    /// folder, an absolute one, or one reached through <c>..</c>.</param>
++    public async Task<FileSearchResult> SearchAsync(string directory, string query, bool outside, CancellationToken ct) {
++        if (FolderOf(query) is not { } folder)
++            return new([.. RankRepo(await ListRepoAsync(directory, ct).ConfigureAwait(false), query)], null);
++        if (!outside && !Inside(directory, folder)) return new([], FileSearchRefusals.Outside);
++
++        var cut = query.LastIndexOf('/') + 1;
++        return new([.. RankFolder(ListFolder(directory, folder), folder, query[cut..])], null);
++    }
++
++    /// <summary>The folder a query lists, or null for a query that searches the repository.</summary>
++    public static string? FolderOf(string query) =>
++        query is ['/', ..] or ['.', '/', ..] or ['.', '.', '/', ..] or ['~', '/', ..] ? query[..(query.LastIndexOf('/') + 1)] : null;
++
++    /// <summary>The repository's tracked and untracked files, without the ignored ones; empty outside a repository.</summary>
++    public async Task<IReadOnlyList<string>> ListRepoAsync(string directory, CancellationToken ct) {
++        ProcessResult result;
++        try {
++            result = await runner.RunBoundedAsync("git", ["-C", directory, "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
++                new RunOptions(Timeout: Timeout, CancelMode: CancelMode.KillTree), OutputLimit, ct).ConfigureAwait(false);
++        } catch (Exception e) when (e is not OperationCanceledException) {
++            return [];
++        }
++        if (result.TimedOut || result.Oversized || result.ExitCode != 0) return [];
++
++        return [.. result.Stdout.Split('\0', StringSplitOptions.RemoveEmptyEntries).Distinct(StringComparer.Ordinal)];
++    }
++
++    /// <summary>A folder's entries, folders first and each ending in <c>/</c>; empty for one that cannot be read.</summary>
++    public IReadOnlyList<string> ListFolder(string directory, string folder) {
++        try {
++            return [
++                .. new DirectoryInfo(PathOf(directory, folder)).EnumerateFileSystemInfos()
++                    .OrderBy(entry => entry is FileInfo)
++                    .ThenBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase)
++                    .Select(entry => entry is DirectoryInfo ? $"{entry.Name}/" : entry.Name),
++            ];
++        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException) {
++            return [];
++        }
++    }
++
++    string PathOf(string directory, string folder) =>
++        Path.GetFullPath(folder.StartsWith("~/", StringComparison.Ordinal) ? Path.Combine(home.Path, folder[2..]) : Path.Combine(directory, folder));
++
++    bool Inside(string directory, string folder) {
++        if (folder.StartsWith("~/", StringComparison.Ordinal) || Path.IsPathRooted(folder)) return false;
++
++        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
++        var path = Path.TrimEndingDirectorySeparator(PathOf(directory, folder));
++        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
++        return path.Equals(root, comparison) || path.StartsWith(root + Path.DirectorySeparatorChar, comparison);
++    }
++
++    /// <summary>A file whose name starts with the query first, then one whose name holds it, then one whose path does;
++    /// the shorter path first within each.</summary>
++    public static IEnumerable<string> RankRepo(IReadOnlyList<string> paths, string query) {
++        return paths.Select(path => (Path: path, Score: Score(path)))
++            .Where(m => m.Score >= 0)
++            .OrderBy(m => m.Score)
++            .ThenBy(m => m.Path.Length)
++            .Take(MaxResults)
++            .Select(m => m.Path);
++
++        int Score(string path) {
++            var name = path[(path.LastIndexOf('/') + 1)..];
++            if (name.StartsWith(query, StringComparison.OrdinalIgnoreCase)) return 0;
++            if (name.Contains(query, StringComparison.OrdinalIgnoreCase)) return 1;
++
++            return path.Contains(query, StringComparison.OrdinalIgnoreCase) ? 2 : -1;
++        }
++    }
++
++    /// <summary>Entries holding <paramref name="part"/>, those starting with it first, each under <paramref name="folder"/>.
++    /// A dotfile is left out until the part starts with a dot.</summary>
++    public static IEnumerable<string> RankFolder(IReadOnlyList<string> names, string folder, string part) =>
++        names.Where(name => name.Contains(part, StringComparison.OrdinalIgnoreCase) && (part.StartsWith('.') || !name.StartsWith('.')))
++            .OrderBy(name => !name.StartsWith(part, StringComparison.OrdinalIgnoreCase))
++            .Take(MaxResults)
++            .Select(name => folder + name);
++}
+diff --git a/src/Capacitor.Cli.Core/Files/FileSearchRefusals.cs b/src/Capacitor.Cli.Core/Files/FileSearchRefusals.cs
+new file mode 100644
+index 000000000..adc554d67
+--- /dev/null
++++ b/src/Capacitor.Cli.Core/Files/FileSearchRefusals.cs
+@@ -0,0 +1,7 @@
++namespace Capacitor.Cli.Core.Files;
++
++public static class FileSearchRefusals {
++    /// <summary>The query names a folder outside the agent's, which only its owner, or someone the owner lets send
++    /// without approval, can search.</summary>
++    public const string Outside = "outside_folder";
++}
+diff --git a/src/Capacitor.Cli.Core/Files/FileSearchResult.cs b/src/Capacitor.Cli.Core/Files/FileSearchResult.cs
+new file mode 100644
+index 000000000..1ab06c3b0
+--- /dev/null
++++ b/src/Capacitor.Cli.Core/Files/FileSearchResult.cs
+@@ -0,0 +1,13 @@
++using System.Text.Json.Serialization;
++
++namespace Capacitor.Cli.Core.Files;
++
++/// <param name="Paths">At most <see cref="FileSearch.MaxResults"/>, best first; a folder's ends in <c>/</c>.</param>
++/// <param name="Refusal">Why nothing was searched, one of <see cref="FileSearchRefusals"/>.</param>
++public sealed record FileSearchResult(
++    [property: JsonPropertyName("paths")]   string[] Paths,
++    [property: JsonPropertyName("refusal"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Refusal) {
++    public bool Equals(FileSearchResult? other) => other is not null && Paths.SequenceEqual(other.Paths) && Refusal == other.Refusal;
++
++    public override int GetHashCode() => HashCode.Combine(Paths.Length, Refusal);
++}
+diff --git a/src/Capacitor.Client/HarnessCommandProbes.cs b/src/Capacitor.Cli.Core/Harness/HarnessCommandProbes.cs
+similarity index 97%
+rename from src/Capacitor.Client/HarnessCommandProbes.cs
+rename to src/Capacitor.Cli.Core/Harness/HarnessCommandProbes.cs
+index 2ce31041d..5feea7c88 100644
+--- a/src/Capacitor.Client/HarnessCommandProbes.cs
++++ b/src/Capacitor.Cli.Core/Harness/HarnessCommandProbes.cs
+@@ -1,12 +1,10 @@
+ using System.Collections.Frozen;
+-using Capacitor.Cli.Core;
+ using Capacitor.Cli.Core.Accounts;
+-using Capacitor.Cli.Core.Harness;
+ using Capacitor.Cli.Core.Harness.Claude;
+ using Capacitor.Cli.Core.Harness.Codex;
+ using Capacitor.Cli.Core.Harness.Pi;
+ 
+-namespace Capacitor.Client;
++namespace Capacitor.Cli.Core.Harness;
+ 
+ /// <summary>Asks a harness on this machine which commands it offers in a directory. Each probe starts the harness, so a
+ /// list is kept per directory and account; an empty or failed one is asked for again.</summary>
+diff --git a/src/Capacitor.Cli.Core/LocalIpc/AgentLookupIpc.cs b/src/Capacitor.Cli.Core/LocalIpc/AgentLookupIpc.cs
+new file mode 100644
+index 000000000..696f44f81
+--- /dev/null
++++ b/src/Capacitor.Cli.Core/LocalIpc/AgentLookupIpc.cs
+@@ -0,0 +1,15 @@
++namespace Capacitor.Cli.Core.LocalIpc;
++
++/// <summary>A daemon's answers to which commands an agent has and which files a message can mention, before or after it
++/// starts.</summary>
++public static class AgentLookupIpc {
++    public const string Capability = "agent-lookup/1";
++
++    public const string NotReported = "not_reported";
++    public const string UnknownAgent = "unknown_agent";
++    public const string FolderRefused = "folder_refused";
++    public const string DaemonUnreachable = "daemon_unreachable";
++    public const string DaemonOutdated = "daemon_outdated";
++    public const string ServerOutdated = "server_outdated";
++    public const string NotPermitted = "not_permitted";
++}
+diff --git a/src/Capacitor.Cli.Core/LocalIpc/AgentLookupIpcJsonContext.cs b/src/Capacitor.Cli.Core/LocalIpc/AgentLookupIpcJsonContext.cs
+new file mode 100644
+index 000000000..5ff78a3cc
+--- /dev/null
++++ b/src/Capacitor.Cli.Core/LocalIpc/AgentLookupIpcJsonContext.cs
+@@ -0,0 +1,11 @@
++using System.Text.Json.Serialization;
++using Capacitor.Cli.Core.Files;
++
++namespace Capacitor.Cli.Core.LocalIpc;
++
++[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
++[JsonSerializable(typeof(CommandsQueryDto))]
++[JsonSerializable(typeof(CommandsQueryReplyDto))]
++[JsonSerializable(typeof(FilesQueryDto))]
++[JsonSerializable(typeof(FileSearchResult))]
++public partial class AgentLookupIpcJsonContext : JsonSerializerContext;
+diff --git a/src/Capacitor.Cli.Core/LocalIpc/CommandsQueryDto.cs b/src/Capacitor.Cli.Core/LocalIpc/CommandsQueryDto.cs
+new file mode 100644
+index 000000000..31466cce4
+--- /dev/null
++++ b/src/Capacitor.Cli.Core/LocalIpc/CommandsQueryDto.cs
+@@ -0,0 +1,10 @@
++namespace Capacitor.Cli.Core.LocalIpc;
++
++/// <summary>Asks for a running agent's commands by <paramref name="AgentId"/>, or for those an agent would have before it
++/// starts, from <paramref name="Vendor"/>, <paramref name="Directory"/> and <paramref name="AccountId"/>.</summary>
++/// <param name="Daemon">Which computer is asked, for a question the server passes on; a daemon ignores it.</param>
++/// <param name="AccountDirectory">The account's store a resumed session recorded, which it resumes under.</param>
++/// <param name="Expected">Names the list should hold: a list made before one was added is made again.</param>
++public sealed record CommandsQueryDto(
++    string? AgentId = null, string? Daemon = null, string? Vendor = null, string? Directory = null, string? AccountId = null,
++    string? AccountDirectory = null, string[]? Expected = null);
+diff --git a/src/Capacitor.Cli.Core/LocalIpc/CommandsQueryReplyDto.cs b/src/Capacitor.Cli.Core/LocalIpc/CommandsQueryReplyDto.cs
+new file mode 100644
+index 000000000..f3bc5a237
+--- /dev/null
++++ b/src/Capacitor.Cli.Core/LocalIpc/CommandsQueryReplyDto.cs
+@@ -0,0 +1,4 @@
++namespace Capacitor.Cli.Core.LocalIpc;
++
++/// <param name="Reason">Why the list is empty, one of <see cref="AgentLookupIpc"/>'s reasons or an account refusal.</param>
++public sealed record CommandsQueryReplyDto(HostedAgentCommand[] Commands, string? Reason = null);
+diff --git a/src/Capacitor.Cli.Core/LocalIpc/FilesQueryDto.cs b/src/Capacitor.Cli.Core/LocalIpc/FilesQueryDto.cs
+new file mode 100644
+index 000000000..35be2e4a8
+--- /dev/null
++++ b/src/Capacitor.Cli.Core/LocalIpc/FilesQueryDto.cs
+@@ -0,0 +1,9 @@
++namespace Capacitor.Cli.Core.LocalIpc;
++
++/// <summary>Searches the folder of a running agent, by <paramref name="AgentId"/>, or <paramref name="Directory"/>, where
++/// one would start.</summary>
++/// <param name="Daemon">Which computer is asked, for a question the server passes on; a daemon ignores it.</param>
++/// <param name="Outside">Whether the query can name a folder outside the agent's. The server sets it for the person
++/// asking, and a question asked on the daemon's own computer always can.</param>
++public sealed record FilesQueryDto(
++    string Query, string? AgentId = null, string? Daemon = null, string? Directory = null, bool Outside = false);
+diff --git a/src/Capacitor.Cli.Core/LocalIpc/FrameCodec.cs b/src/Capacitor.Cli.Core/LocalIpc/FrameCodec.cs
+index 199f7dacb..682809496 100644
+--- a/src/Capacitor.Cli.Core/LocalIpc/FrameCodec.cs
++++ b/src/Capacitor.Cli.Core/LocalIpc/FrameCodec.cs
+@@ -75,7 +75,8 @@ public static class FrameCodec {
+             or FrameType.FinishSource or FrameType.FinishSourceAck
+             or FrameType.DisableSession or FrameType.DisableSessionAck
+             or FrameType.SteeringSet or FrameType.SteeringSetAck
+-            or FrameType.AgentCommands or FrameType.AgentCommandsReply or FrameType.CompactAgent => Encoding.UTF8.GetBytes(f.Text),
++            or FrameType.AgentCommands or FrameType.AgentCommandsReply or FrameType.CompactAgent
++            or FrameType.CommandsQuery or FrameType.CommandsQueryReply or FrameType.FilesQuery or FrameType.FilesQueryReply => Encoding.UTF8.GetBytes(f.Text),
+         FrameType.Attached or FrameType.Spawn
+             or FrameType.StopV2 or FrameType.AttachedReadOnly => f.Bytes, // pre-encoded by the helpers below
+         _ => throw new InvalidDataException($"unencodable frame {f.Type}"),
+@@ -114,7 +115,8 @@ public static class FrameCodec {
+             or FrameType.FinishSource or FrameType.FinishSourceAck
+             or FrameType.DisableSession or FrameType.DisableSessionAck
+             or FrameType.SteeringSet or FrameType.SteeringSetAck
+-            or FrameType.AgentCommands or FrameType.AgentCommandsReply or FrameType.CompactAgent => new(t) { Text = Encoding.UTF8.GetString(p) },
++            or FrameType.AgentCommands or FrameType.AgentCommandsReply or FrameType.CompactAgent
++            or FrameType.CommandsQuery or FrameType.CommandsQueryReply or FrameType.FilesQuery or FrameType.FilesQueryReply => new(t) { Text = Encoding.UTF8.GetString(p) },
+         FrameType.Attached or FrameType.Spawn
+             or FrameType.StopV2 or FrameType.AttachedReadOnly => new(t) { Bytes = p },
+         _ => throw new InvalidDataException($"undecodable frame {t}"),
+diff --git a/src/Capacitor.Cli.Core/LocalIpc/FrameType.cs b/src/Capacitor.Cli.Core/LocalIpc/FrameType.cs
+index f5ed76e50..15b60f9c5 100644
+--- a/src/Capacitor.Cli.Core/LocalIpc/FrameType.cs
++++ b/src/Capacitor.Cli.Core/LocalIpc/FrameType.cs
+@@ -66,6 +66,8 @@ public enum FrameType : byte {
+     SteeringSet = 41, // Text = SteeringIpc.On | SteeringIpc.Off; goes only to a daemon advertising SteeringIpc.SwitchCapability; answered on SteeringSetAck
+     AgentCommands = 42, // Text = agent id; goes only to a daemon advertising AgentCommandsIpc.Capability; answered on AgentCommandsReply
+     CompactAgent = 43, // Text = agent id; goes only to a daemon advertising InputWire.CompactCapability; answered on SendTextAck
++    CommandsQuery = 44, // Text = CommandsQueryDto JSON; goes only to a daemon advertising AgentLookupIpc.Capability; answered on CommandsQueryReply
++    FilesQuery = 45, // Text = FilesQueryDto JSON; goes only to a daemon advertising AgentLookupIpc.Capability; answered on FilesQueryReply
+     // daemon → client
+     Attached  = 64,
+     Stdout    = 65,
+@@ -102,4 +104,6 @@ public enum FrameType : byte {
+     DisableSessionAck = 94, // Text = RecordingIpc.Stopped | RecordingIpc.SendInFlight | RecordingIpc.NotHeld
+     SteeringSetAck = 95, // Text = SteeringSetAckDto JSON
+     AgentCommandsReply = 96, // Text = JSON array of HostedAgentCommand; empty when the agent is unknown or reported none
++    CommandsQueryReply = 97, // Text = CommandsQueryReplyDto JSON
++    FilesQueryReply = 98, // Text = FileSearchResult JSON
+ }
+diff --git a/src/Capacitor.Cli.Core/LocalIpc/LocalControlOps.cs b/src/Capacitor.Cli.Core/LocalIpc/LocalControlOps.cs
+index 18b4b1c31..03c4fe190 100644
+--- a/src/Capacitor.Cli.Core/LocalIpc/LocalControlOps.cs
++++ b/src/Capacitor.Cli.Core/LocalIpc/LocalControlOps.cs
+@@ -42,6 +42,12 @@ public interface ILocalControlOps {
+     Task<ResumeProbeReplyDto?> ProbeResumeAsync(ResumeProbeRequestDto request, CancellationToken ct);
+     /// Empty when the agent reported none or the exchange failed.
+     Task<IReadOnlyList<HostedAgentCommand>> ListCommandsAsync(string agentId, CancellationToken ct);
++
++    /// <summary>Goes only to a daemon advertising <see cref="AgentLookupIpc.Capability"/>.</summary>
++    Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct);
++
++    /// <summary>Goes only to a daemon advertising <see cref="AgentLookupIpc.Capability"/>.</summary>
++    Task<Files.FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct);
+ }
+ 
+ /// One-shot Core IPC operations behind a fresh socket per call — no Hello negotiation (callers
+@@ -346,6 +352,40 @@ public sealed class LocalControlOps(DaemonStore store, string daemonName, TimePr
+         }
+     }
+ 
++    public async Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) {
++        var json = JsonSerializer.Serialize(query, AgentLookupIpcJsonContext.Default.CommandsQueryDto);
++        var reply = await LookupAsync(LocalFrame.CommandsQuery(json), FrameType.CommandsQueryReply, ct);
++        try {
++            return reply is null ? new([], AgentLookupIpc.DaemonUnreachable)
++                : JsonSerializer.Deserialize(reply, AgentLookupIpcJsonContext.Default.CommandsQueryReplyDto) ?? new([], AgentLookupIpc.DaemonUnreachable);
++        } catch (JsonException) {
++            return new([], AgentLookupIpc.DaemonUnreachable);
++        }
++    }
++
++    public async Task<Files.FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) {
++        var json = JsonSerializer.Serialize(query, AgentLookupIpcJsonContext.Default.FilesQueryDto);
++        var reply = await LookupAsync(LocalFrame.FilesQuery(json), FrameType.FilesQueryReply, ct);
++        try {
++            return reply is null ? new([], AgentLookupIpc.DaemonUnreachable)
++                : JsonSerializer.Deserialize(reply, AgentLookupIpcJsonContext.Default.FileSearchResult) ?? new([], AgentLookupIpc.DaemonUnreachable);
++        } catch (JsonException) {
++            return new([], AgentLookupIpc.DaemonUnreachable);
++        }
++    }
++
++    // A probe starts the coding tool, which can take most of HarnessCommandProbes' own 30 seconds.
++    internal TimeSpan LookupReplyTimeout = TimeSpan.FromSeconds(40);
++
++    async Task<string?> LookupAsync(LocalFrame request, FrameType replyType, CancellationToken ct) {
++        try {
++            var reply = await ExchangeAsync(request, LookupReplyTimeout, ct);
++            return reply.Type == replyType ? reply.Text : null;
++        } catch (LocalControlOpsException) {
++            return null;
++        }
++    }
++
+     static T? DeserializeOrThrow<T>(string json, JsonTypeInfo<T> typeInfo, string errorMessage) {
+         try { return JsonSerializer.Deserialize(json, typeInfo); }
+         catch (JsonException) { throw new LocalControlOpsException(UnexpectedReply, errorMessage); }
+diff --git a/src/Capacitor.Cli.Core/LocalIpc/LocalFrame.cs b/src/Capacitor.Cli.Core/LocalIpc/LocalFrame.cs
+index 55492cb37..b22a70fb3 100644
+--- a/src/Capacitor.Cli.Core/LocalIpc/LocalFrame.cs
++++ b/src/Capacitor.Cli.Core/LocalIpc/LocalFrame.cs
+@@ -48,6 +48,10 @@ public sealed record LocalFrame(FrameType Type) {
+     public static LocalFrame AgentCommands(string agentId) => new(FrameType.AgentCommands) { Text = agentId };
+     public static LocalFrame CompactAgent(string agentId) => new(FrameType.CompactAgent) { Text = agentId };
+     public static LocalFrame AgentCommandsReply(string json) => new(FrameType.AgentCommandsReply) { Text = json };
++    public static LocalFrame CommandsQuery(string json) => new(FrameType.CommandsQuery) { Text = json };
++    public static LocalFrame CommandsQueryReply(string json) => new(FrameType.CommandsQueryReply) { Text = json };
++    public static LocalFrame FilesQuery(string json) => new(FrameType.FilesQuery) { Text = json };
++    public static LocalFrame FilesQueryReply(string json) => new(FrameType.FilesQueryReply) { Text = json };
+     public static LocalFrame Stop(string agentId)      => new(FrameType.Stop)       { Text = agentId };
+     public static LocalFrame StopAck(string payload)    => new(FrameType.StopAck)    { Text = payload };
+     public static LocalFrame StopV2(bool force, string agentId) => FrameCodec.StopV2(force, agentId);
+diff --git a/src/Capacitor.Cli.Core/Models.cs b/src/Capacitor.Cli.Core/Models.cs
+index 46c1dd565..dd26ed8f8 100644
+--- a/src/Capacitor.Cli.Core/Models.cs
++++ b/src/Capacitor.Cli.Core/Models.cs
+@@ -1175,6 +1175,10 @@ public sealed record CurationApplyResponse {
+ [JsonSerializable(typeof(LaunchKind))]
+ [JsonSerializable(typeof(FindRepoForRemoteRequest))]
+ [JsonSerializable(typeof(BorrowProbeResult))]
++[JsonSerializable(typeof(LocalIpc.CommandsQueryDto))]
++[JsonSerializable(typeof(LocalIpc.CommandsQueryReplyDto))]
++[JsonSerializable(typeof(LocalIpc.FilesQueryDto))]
++[JsonSerializable(typeof(Files.FileSearchResult))]
+ [JsonSerializable(typeof(SendInputCommand))]
+ [JsonSerializable(typeof(SendInputAcked))]
+ [JsonSerializable(typeof(SendRawInputCommand))]
+diff --git a/src/Capacitor.Cli.Daemon/Services/AgentOrchestrator.Lookup.cs b/src/Capacitor.Cli.Daemon/Services/AgentOrchestrator.Lookup.cs
+new file mode 100644
+index 000000000..0058b9748
+--- /dev/null
++++ b/src/Capacitor.Cli.Daemon/Services/AgentOrchestrator.Lookup.cs
+@@ -0,0 +1,94 @@
++using System.Text.Json;
++using Capacitor.Cli.Core;
++using Capacitor.Cli.Core.Accounts;
++using Capacitor.Cli.Core.Files;
++using Capacitor.Cli.Core.Harness;
++using Capacitor.Cli.Core.LocalIpc;
++
++namespace Capacitor.Cli.Daemon.Services;
++
++/// The commands an agent has and the files a message to it can mention, asked on this computer or passed on by the server.
++internal partial class AgentOrchestrator {
++    HarnessCommandProbes? _commandProbes;
++    FileSearch? _fileSearch;
++
++    HarnessCommandProbes CommandProbes => _commandProbes ??= new(_config.Home, _time, _shutdownCts.Token);
++
++    FileSearch Files => _fileSearch ??= new(new ProcessRunner(_time), _config.Home);
++
++    internal HarnessCommandProbes CommandProbesForTests { set => _commandProbes = value; }
++
++    /// <param name="local">Asked on this computer, by its owner, rather than passed on by the server.</param>
++    internal async Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, bool local, CancellationToken ct) {
++        if (query.AgentId is { } agentId) {
++            if (!_agents.TryGetValue(agentId, out var agent)) return new([], AgentLookupIpc.UnknownAgent);
++            if (agent.Commands is { Count: > 0 } listed && (query.Expected is null || query.Expected.All(name => listed.Any(c => c.Name == name))))
++                return new([.. listed]);
++
++            var probed = await CommandProbes.ListAsync(agent.Checkout.Worktree, HarnessId.From(agent.Vendor), agent.Account, query.Expected).WaitAsync(ct);
++            return probed.Count > 0 ? new([.. probed]) : new([], AgentLookupIpc.NotReported);
++        }
++
++        if (query is not { Vendor: { Length: > 0 } vendor, Directory: { Length: > 0 } directory } || !StartsIn(directory, local))
++            return new([], AgentLookupIpc.FolderRefused);
++
++        var account = query.AccountDirectory is { Length: > 0 } store ? RecordedAccount(vendor, query.AccountId, store) : ResolveAccount(vendor, query.AccountId);
++        if (account.Refusal is { } refusal) return new([], refusal);
++
++        var commands = await CommandProbes.ListAsync(directory, HarnessId.From(vendor), account.Account, query.Expected).WaitAsync(ct);
++        return commands.Count > 0 ? new([.. commands]) : new([], AgentLookupIpc.NotReported);
++    }
++
++    /// <param name="local">Asked on this computer, by its owner, who can search any folder.</param>
++    internal Task<FileSearchResult> QueryFilesAsync(FilesQueryDto query, bool local, CancellationToken ct) {
++        string directory;
++        if (query.AgentId is { } agentId) {
++            if (!_agents.TryGetValue(agentId, out var agent)) return Task.FromResult(new FileSearchResult([], AgentLookupIpc.UnknownAgent));
++            directory = agent.Checkout.Worktree;
++        } else if (query.Directory is { Length: > 0 } where && StartsIn(where, local)) {
++            directory = where;
++        } else {
++            return Task.FromResult(new FileSearchResult([], AgentLookupIpc.FolderRefused));
++        }
++
++        return Files.SearchAsync(directory, query.Query, local || query.Outside, ct);
++    }
++
++    AccountResolutionOutcome RecordedAccount(string vendor, string? accountId, string store) =>
++        HarnessId.From(vendor) is { } harness && _config.DefaultDirectories.TryGetValue(harness, out var defaultDirectory)
++            ? AccountResolution.ResolveForResume(_config.Accounts?.TryLoad(), harness, accountId, store, defaultDirectory)
++            : new AccountResolutionOutcome(null, null);
++
++    /// A folder passed on by the server is one an agent could be started in here.
++    bool StartsIn(string directory, bool local) =>
++        Path.IsPathFullyQualified(directory) && Directory.Exists(directory)
++     && (local || _config.IsRepoAllowed(GitRepository.FindRoot(directory) ?? directory));
++
++    public async Task HandleLocalCommandsQueryAsync(string payload, Stream stream, CancellationToken ct) {
++        CommandsQueryReplyDto reply;
++        try {
++            reply = JsonSerializer.Deserialize(payload, AgentLookupIpcJsonContext.Default.CommandsQueryDto) is { } query
++                ? await QueryCommandsAsync(query, local: true, ct)
++                : new([], AgentLookupIpc.FolderRefused);
++        } catch (JsonException) {
++            reply = new([], AgentLookupIpc.FolderRefused);
++        }
++
++        var json = JsonSerializer.Serialize(reply, AgentLookupIpcJsonContext.Default.CommandsQueryReplyDto);
++        await FrameCodec.WriteAsync(stream, LocalFrame.CommandsQueryReply(json), ct);
++    }
++
++    public async Task HandleLocalFilesQueryAsync(string payload, Stream stream, CancellationToken ct) {
++        FileSearchResult reply;
++        try {
++            reply = JsonSerializer.Deserialize(payload, AgentLookupIpcJsonContext.Default.FilesQueryDto) is { } query
++                ? await QueryFilesAsync(query, local: true, ct)
++                : new([], AgentLookupIpc.FolderRefused);
++        } catch (JsonException) {
++            reply = new([], AgentLookupIpc.FolderRefused);
++        }
++
++        var json = JsonSerializer.Serialize(reply, AgentLookupIpcJsonContext.Default.FileSearchResult);
++        await FrameCodec.WriteAsync(stream, LocalFrame.FilesQueryReply(json), ct);
++    }
++}
+diff --git a/src/Capacitor.Cli.Daemon/Services/AgentOrchestrator.cs b/src/Capacitor.Cli.Daemon/Services/AgentOrchestrator.cs
+index 048399d8f..aa4f2259e 100644
+--- a/src/Capacitor.Cli.Daemon/Services/AgentOrchestrator.cs
++++ b/src/Capacitor.Cli.Daemon/Services/AgentOrchestrator.cs
+@@ -1069,6 +1069,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
+         _permissionBridge.ToolSettledHandler  =  HandleToolSettled;
+         _permissionBridge.SubagentHandler     =  HandleSubagent;
+         _server.ProbeBorrowSourceHandler      =  HandleProbeBorrowSource;
++        _server.QueryCommandsHandler          =  query => QueryCommandsAsync(query, local: false, _shutdownCts.Token);
++        _server.QueryFilesHandler             =  query => QueryFilesAsync(query, local: false, _shutdownCts.Token);
+         // The side-effect-free reviewer-model preflight: pure resolution over the advertised
+         // resolvers — no subprocess/worktree/config side effects.
+         _server.ResolveReviewerModelHandler   =  req => Task.FromResult(HandleResolveReviewerModel(req));
+diff --git a/src/Capacitor.Cli.Daemon/Services/LocalControlCapabilities.cs b/src/Capacitor.Cli.Daemon/Services/LocalControlCapabilities.cs
+index 9194f0a21..6ea9c1d6c 100644
+--- a/src/Capacitor.Cli.Daemon/Services/LocalControlCapabilities.cs
++++ b/src/Capacitor.Cli.Daemon/Services/LocalControlCapabilities.cs
+@@ -9,7 +9,7 @@ namespace Capacitor.Cli.Daemon.Services;
+ /// <c>headless/1</c> on the status snapshot).
+ /// </summary>
+ internal static class LocalControlCapabilities {
+-    public static readonly IReadOnlyList<string> Current = ["consent/1", "consent/2", "consent/3", "status/1", "permission/1", "input/1", "input/2", "settings/1", "fence/1", "shutdown/1", ShutdownIpc.TurnBoundaryCapability, RestartIpc.TurnBoundaryCapability, "resume/1", AgentAttachClient.RuntimeCapability, AgentSessionIpc.Capability, "accounts/1", "experimental/1", RenameWire.Capability, HandoffWire.Capability, HeadlessStatus.Capability, ResumeInPlaceWire.Capability, HandoffWire.LocalProbeCapability, RecordingIpc.DisableCapability, AgentCommandsIpc.Capability, InputWire.CompactCapability, .. Steering()];
++    public static readonly IReadOnlyList<string> Current = ["consent/1", "consent/2", "consent/3", "status/1", "permission/1", "input/1", "input/2", "settings/1", "fence/1", "shutdown/1", ShutdownIpc.TurnBoundaryCapability, RestartIpc.TurnBoundaryCapability, "resume/1", AgentAttachClient.RuntimeCapability, AgentSessionIpc.Capability, "accounts/1", "experimental/1", RenameWire.Capability, HandoffWire.Capability, HeadlessStatus.Capability, ResumeInPlaceWire.Capability, HandoffWire.LocalProbeCapability, RecordingIpc.DisableCapability, AgentCommandsIpc.Capability, InputWire.CompactCapability, AgentLookupIpc.Capability, .. Steering()];
+ 
+     /// <summary><see cref="Current"/>, with <see cref="RecordingIpc.Capability"/> and <see cref="RecordingIpc.TerminalCapability"/>
+     /// while this daemon has recording on, whatever its server last said: only the frame's answer can say what it holds,
+diff --git a/src/Capacitor.Cli.Daemon/Services/LocalControlServer.cs b/src/Capacitor.Cli.Daemon/Services/LocalControlServer.cs
+index 83e2ca0b5..fd020c678 100644
+--- a/src/Capacitor.Cli.Daemon/Services/LocalControlServer.cs
++++ b/src/Capacitor.Cli.Daemon/Services/LocalControlServer.cs
+@@ -94,6 +94,8 @@ internal sealed partial class LocalControlServer(
+                 case FrameType.AgentResume: await HandleAgentResumeAsync(first.Text, stream, ct); break;
+                 case FrameType.AgentSession: await orchestrator.HandleLocalAgentSessionAsync(first.Text, stream, ct); break;
+                 case FrameType.AgentCommands: await orchestrator.HandleLocalAgentCommandsAsync(first.Text, stream, ct); break;
++                case FrameType.CommandsQuery: await orchestrator.HandleLocalCommandsQueryAsync(first.Text, stream, ct); break;
++                case FrameType.FilesQuery: await orchestrator.HandleLocalFilesQueryAsync(first.Text, stream, ct); break;
+                 case FrameType.CompactAgent: await orchestrator.HandleLocalCompactAsync(first.Text, stream, ct); break;
+                 case FrameType.AccountsSubscribe: await accountsIpc.HandleSubscribeAsync(stream, ct); break;
+                 case FrameType.SessionRename: await orchestrator.HandleLocalRenameAsync(first.Text, stream, ct); break;
+@@ -105,7 +107,7 @@ internal sealed partial class LocalControlServer(
+                 case FrameType.FinishSource: await orchestrator.HandleLocalFinishSourceAsync(first.Text, stream, ct); break;
+                 case FrameType.DisableSession: await orchestrator.HandleLocalDisableSessionAsync(first.Text, stream, ct); break;
+                 case FrameType.SteeringSet: await steering.HandleSetAsync(first.Text, stream, ct); break;
+-                default: await FrameCodec.WriteAsync(stream, LocalFrame.Error($"expected Spawn/Attach/AttachWithRuntime/List/Stop/StopV2/Restart/ConsentSubscribe/ConsentResolve/ConsentRulesGet/ConsentRulesPut/ConsentSubscribeV2/ConsentResolveV2/ConsentRulesPutV2/PermissionSubscribe/PermissionResolve/Hello/StatusSubscribe/SendText/SendTextWithAttachments/DaemonSettingsPut/AdmissionFenceAcquire/Shutdown/AgentResume/AgentSession/AccountsSubscribe/SessionRename/HandoffProbe/HandoffOutcomeQuery/ResumeProbe/RecordSource/RecordTerminalSource/FinishSource/DisableSession/SteeringSet/AgentCommands/CompactAgent, got {first.Type}"), ct); break;
++                default: await FrameCodec.WriteAsync(stream, LocalFrame.Error($"expected Spawn/Attach/AttachWithRuntime/List/Stop/StopV2/Restart/ConsentSubscribe/ConsentResolve/ConsentRulesGet/ConsentRulesPut/ConsentSubscribeV2/ConsentResolveV2/ConsentRulesPutV2/PermissionSubscribe/PermissionResolve/Hello/StatusSubscribe/SendText/SendTextWithAttachments/DaemonSettingsPut/AdmissionFenceAcquire/Shutdown/AgentResume/AgentSession/AccountsSubscribe/SessionRename/HandoffProbe/HandoffOutcomeQuery/ResumeProbe/RecordSource/RecordTerminalSource/FinishSource/DisableSession/SteeringSet/AgentCommands/CompactAgent/CommandsQuery/FilesQuery, got {first.Type}"), ct); break;
+             }
+         } catch (Exception ex) when (ex is not OperationCanceledException) {
+             LogConnectionError(ex);
+diff --git a/src/Capacitor.Cli.Daemon/Services/ServerConnection.cs b/src/Capacitor.Cli.Daemon/Services/ServerConnection.cs
+index 0b1d22685..f8e704cc8 100644
+--- a/src/Capacitor.Cli.Daemon/Services/ServerConnection.cs
++++ b/src/Capacitor.Cli.Daemon/Services/ServerConnection.cs
+@@ -129,6 +129,12 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
+     /// </summary>
+     public Func<string, Task<BorrowProbeResult>>? ProbeBorrowSourceHandler { get; set; }
+ 
++    /// <summary>Answers the server's <c>QueryCommands</c>, a question about an agent's commands it passes on.</summary>
++    public Func<CommandsQueryDto, Task<CommandsQueryReplyDto>>? QueryCommandsHandler { get; set; }
++
++    /// <summary>Answers the server's <c>QueryFiles</c>, a file search it passes on.</summary>
++    public Func<FilesQueryDto, Task<Capacitor.Cli.Core.Files.FileSearchResult>>? QueryFilesHandler { get; set; }
++
+     /// <summary>
+     /// Callback invoked at <see cref="RegisterDaemonAsync"/> time to snapshot the
+     /// agent IDs currently hosted by this daemon. The server uses this to
+@@ -414,6 +420,11 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
+         // Client-result invocation: "can you borrow this path?". Lets the
+         // server prove co-location before offering a borrow-cwd launch target. "no handler" is
+         // returned when the orchestrator hasn't wired the handler yet (e.g. early startup).
++        _hub.On<CommandsQueryDto, CommandsQueryReplyDto>("QueryCommands",
++            query => QueryCommandsHandler?.Invoke(query) ?? Task.FromResult(new CommandsQueryReplyDto([], AgentLookupIpc.NotReported)));
++        _hub.On<FilesQueryDto, Capacitor.Cli.Core.Files.FileSearchResult>("QueryFiles",
++            query => QueryFilesHandler?.Invoke(query) ?? Task.FromResult(new Capacitor.Cli.Core.Files.FileSearchResult([], AgentLookupIpc.NotReported)));
++
+         _hub.On<string, BorrowProbeResult>("ProbeBorrowSource",
+             path => ProbeBorrowSourceHandler?.Invoke(path)
+                 ?? Task.FromResult(new BorrowProbeResult(false, null, null, "no handler")));
+diff --git a/src/Capacitor.Cli/Commands/IdeCommand.cs b/src/Capacitor.Cli/Commands/IdeCommand.cs
+index f4285213e..fb48dcc7b 100644
+--- a/src/Capacitor.Cli/Commands/IdeCommand.cs
++++ b/src/Capacitor.Cli/Commands/IdeCommand.cs
+@@ -3,7 +3,6 @@ using System.Reactive.Linq;
+ using System.Reactive.Subjects;
+ using System.Text;
+ using Capacitor.Cli.Core;
+-using Capacitor.Cli.Core.Accounts;
+ using Capacitor.Cli.Core.Auth;
+ using Capacitor.Cli.Core.Config;
+ using Capacitor.Cli.Core.Http;
+@@ -26,7 +25,7 @@ namespace Capacitor.Cli.Commands;
+ /// </summary>
+ public sealed class IdeCommand(
+         DaemonStore daemons, ProfileContext profiles, ICredentialSource credentials, ICapacitorHttpClient http,
+-        TimeProvider time, ConfigRoot config, LocalRoot localRoot, UserHome home, AccountStore accounts) {
++        TimeProvider time, ConfigRoot config, LocalRoot localRoot) {
+     /// <summary>How long shutdown waits for the server connection and the daemon client to close before exiting anyway.</summary>
+     static readonly TimeSpan CloseBudget = TimeSpan.FromSeconds(3);
+ 
+@@ -91,16 +90,15 @@ public sealed class IdeCommand(
+             directory.SessionAgents.CombineLatest(host.WatchedAgents, Watched), access.Acquire, TaskPoolScheduler.Default);
+         using var showing = host.WatchedAgents.Subscribe(agents => shown.OnNext(agents.Count > 0));
+         var context = new ContextHost(workContext, plans, lane.Status, profiles.Resolution.ServerUrl, time, host.Outbox, () => host.IsInitialized);
+-        var probes = new HarnessCommandProbes(home, time, shutdown.Token);
++        var lookup = new AgentLookup(ops, daemon.Status, lane);
+         var launches = new LaunchHost(
+             host, daemon, lane, lane, new ServerAttachmentUploader(http, profiles), directory, sessions,
+             new RepoPathStore(config, time).GetSortedPathsAsync, GitRepository.ResolveMainRepoRoot, repoIdentity, machineId,
+             profiles.Resolution.ServerUrl, ops.ProbeResumeAsync, ServerSessionsService.HttpSession(http, profiles), new NextWorkApi(http, profiles), time,
+-            ops.ProbeHandoffAsync, probes,
+-            (vendor, id) => AccountResolution.Resolve(accounts.TryLoad(), vendor, id, defaultDirectory: ""));
++            ops.ProbeHandoffAsync, lookup);
+         var control = new AgentControlHost(host, ops, lane, remoteAgents, daemon.Status,
+             (agentId, key, ct) => LocalTerminalKeys.PressAsync(daemons.SocketPath(daemon.DaemonName), agentId, key, time, ct),
+-            heldApi, messages.Decided, probes);
++            heldApi, messages.Decided, lookup);
+ 
+         try {
+             host.Attach(loop);
+diff --git a/src/Capacitor.Cli/Ide/AgentCommands.cs b/src/Capacitor.Cli/Ide/AgentCommands.cs
+index 7a73c5548..ef9586941 100644
+--- a/src/Capacitor.Cli/Ide/AgentCommands.cs
++++ b/src/Capacitor.Cli/Ide/AgentCommands.cs
+@@ -1,4 +1,4 @@
+-using Capacitor.Cli.Core;
++using Capacitor.Cli.Core.LocalIpc;
+ 
+ namespace Capacitor.Cli.Ide;
+ 
+@@ -11,11 +11,12 @@ internal sealed record PrepareCommandsParams(string? Runner, bool? Local, string
+ /// <param name="Commands">The skills and commands a message to the agent can name, in the order its coding tool lists
+ /// them. Empty with a reason when they are not known.</param>
+ /// <param name="Reason">Why they are not known: <c>not_reported</c> where nothing has listed them, which a tool that
+-/// lists none stays at, or <c>other_machine</c> for an agent not yet started on another computer.</param>
++/// lists none stays at, <c>account_unavailable</c>, <c>folder_refused</c> for a repository the daemon would not start in,
++/// <c>unknown_agent</c>, <c>daemon_unreachable</c>, <c>daemon_outdated</c> or <c>server_outdated</c>.</param>
+ internal sealed record AgentCommandsResult(AgentCommand[] Commands, string? Reason = null) {
+-    public static AgentCommandsResult From(IReadOnlyList<HostedAgentCommand> commands) => new(
+-        [.. commands.Select(command => new AgentCommand(command.Name, command.Description, command.ArgumentHint, command.BuiltIn))],
+-        commands.Count == 0 ? "not_reported" : null);
++    public static AgentCommandsResult From(CommandsQueryReplyDto reply) => new(
++        [.. reply.Commands.Select(command => new AgentCommand(command.Name, command.Description, command.ArgumentHint, command.BuiltIn))],
++        reply.Commands.Length > 0 ? null : (reply.Reason ?? AgentLookupIpc.NotReported).Split(':')[0]);
+ }
+ 
+ /// <param name="Name">What a message's <c>command</c> piece takes.</param>
+diff --git a/src/Capacitor.Cli/Ide/AgentControlHost.cs b/src/Capacitor.Cli/Ide/AgentControlHost.cs
+index 8060efc54..692628dc5 100644
+--- a/src/Capacitor.Cli/Ide/AgentControlHost.cs
++++ b/src/Capacitor.Cli/Ide/AgentControlHost.cs
+@@ -3,8 +3,6 @@ using System.Text;
+ using System.Text.Json;
+ using System.Text.Json.Nodes;
+ using Capacitor.Cli.Core;
+-using Capacitor.Cli.Core.Accounts;
+-using Capacitor.Cli.Core.Harness;
+ using Capacitor.Cli.Core.LocalIpc;
+ using Capacitor.Client;
+ using Capacitor.Remote.Models;
+@@ -39,15 +37,15 @@ internal sealed class AgentControlHost {
+     readonly LocalKeyPress _pressLocally;
+     readonly IHeldMessagesApi _held;
+     readonly Action<string, Guid, HeldMessageDecisionOutcome> _decided;
+-    readonly HarnessCommandProbes _probes;
++    readonly AgentLookup _lookup;
+ 
+     /// <param name="decided">Takes what the server answered a decision on a held message, and reads the agent's held
+     /// messages again.</param>
+-    /// <param name="probes">Lists an agent's commands where this machine's daemon cannot.</param>
++    /// <param name="lookup">Asks the daemon running an agent which commands and files it has.</param>
+     public AgentControlHost(
+             IdeHost host, ILocalControlOps ops, IServerLane lane, IRemoteAgentsService remoteAgents, IObservable<AttachStatus> daemon,
+             LocalKeyPress pressLocally, IHeldMessagesApi held, Action<string, Guid, HeldMessageDecisionOutcome> decided,
+-            HarnessCommandProbes probes) {
++            AgentLookup lookup) {
+         _host = host;
+         _ops = ops;
+         _lane = lane;
+@@ -56,7 +54,7 @@ internal sealed class AgentControlHost {
+         _pressLocally = pressLocally;
+         _held = held;
+         _decided = decided;
+-        _probes = probes;
++        _lookup = lookup;
+     }
+ 
+     public void Attach(IdeRpcLoop loop) {
+@@ -65,6 +63,7 @@ internal sealed class AgentControlHost {
+         loop.Handle("agents/rename", RenameAsync);
+         loop.Handle("agents/send", SendAsync);
+         loop.HandleAside("agents/commands", CommandsAsync);
++        loop.HandleAside("agents/files", FilesAsync);
+         loop.Handle("agents/cancel_turn", CancelTurnAsync);
+         loop.Handle("agents/compact", CompactAsync);
+         loop.Handle("agents/discard_queued", DiscardQueuedAsync);
+@@ -138,7 +137,7 @@ internal sealed class AgentControlHost {
+ 
+     async Task<string> WriteAsync(MessagePiece[] message, AgentRow row, CancellationToken ct) =>
+         MessageSpelling.Write(message, row.Vendor, MessageSpelling.NeedsCommands(message, row.Vendor)
+-            ? await CommandsOfAsync(row, ct, MessageSpelling.CommandsIn(message))
++            ? (await CommandsOfAsync(row, ct, [.. MessageSpelling.CommandsIn(message)])).Commands
+             : []);
+ 
+     async Task<JsonNode?> CommandsAsync(JsonObject? parameters, CancellationToken ct) {
+@@ -149,29 +148,37 @@ internal sealed class AgentControlHost {
+         return JsonSerializer.SerializeToNode(AgentCommandsResult.From(await CommandsOfAsync(row, ct)), IdeJsonContext.Default.AgentCommandsResult);
+     }
+ 
+-    /// <summary>What the daemon running the agent last listed: this machine's is asked, and another's reported it to the
+-    /// server. An agent here that its daemon lists none for is asked through its coding tool.</summary>
++    /// <summary>What the daemon running the agent lists. Another computer's reported its list to the server, which is
++    /// asked only for a name the report lacks. A terminal steered here that the daemon does not host is listed for its
++    /// folder.</summary>
+     /// <param name="expected">Names the list should hold. The daemon lists an agent's as it starts, so one added since is
+-    /// looked for through the tool.</param>
+-    async Task<IReadOnlyList<HostedAgentCommand>> CommandsOfAsync(AgentRow row, CancellationToken ct, IEnumerable<string>? expected = null) {
+-        if (row.Origin == AgentOrigin.Remote) {
+-            var reported = _remoteAgents.Agents.Lookup(row.Id);
+-            return reported is { HasValue: true, Value.Commands: { } commands }
+-                ? [.. commands.Items.Select(command => new HostedAgentCommand(command.Name, command.Description, command.ArgumentHint, command.BuiltIn))]
+-                : [];
++    /// looked for again.</param>
++    async Task<CommandsQueryReplyDto> CommandsOfAsync(AgentRow row, CancellationToken ct, string[]? expected = null) {
++        var local = row.Origin == AgentOrigin.Local;
++        if (!local && _remoteAgents.Agents.Lookup(row.Id) is { HasValue: true, Value.Commands: { } commands }) {
++            HostedAgentCommand[] reported = [.. commands.Items.Select(c => new HostedAgentCommand(c.Name, c.Description, c.ArgumentHint, c.BuiltIn))];
++            if (reported.Length > 0 && (expected is null || expected.All(name => reported.Any(c => c.Name == name)))) return new(reported);
+         }
+ 
+-        var status = await _daemon.FirstAsync();
+-        if (status is { State: AttachState.Connected, Capabilities: { } capabilities } && capabilities.Contains(AgentCommandsIpc.Capability)
+-         && await _ops.ListCommandsAsync(row.Id, ct) is { Count: > 0 } listed
+-         && (expected is null || expected.All(name => listed.Any(command => command.Name == name))))
+-            return listed;
+-        if ((row.WorktreePath ?? row.RepoPath) is not { Length: > 0 } directory) return [];
+-
+-        var account = row.AccountDirectory is { Length: > 0 } accountDirectory
+-            ? new ResolvedAccount(accountDirectory, row.AccountId, row.AccountLabel ?? "")
+-            : null;
+-        return await _probes.ListAsync(directory, HarnessId.From(row.Vendor), account, expected).WaitAsync(ct);
++        var reply = await _lookup.CommandsAsync(new CommandsQueryDto(row.Id, Expected: expected), local, ct);
++        if (!local || reply.Reason != AgentLookupIpc.UnknownAgent || (row.WorktreePath ?? row.RepoPath) is not { Length: > 0 } directory) return reply;
++
++        return await _lookup.CommandsAsync(new CommandsQueryDto(Vendor: row.Vendor, Directory: directory, AccountId: row.AccountId, Expected: expected), local, ct);
++    }
++
++    async Task<JsonNode?> FilesAsync(JsonObject? parameters, CancellationToken ct) {
++        RequireInitialized();
++        var request = IdeHost.Read(parameters, IdeJsonContext.Default.AgentFilesParams);
++        if (request.Query is null) throw IdeHost.InvalidParams("query is required");
++        var (row, failedLaunch) = Target(request.AgentId);
++        if (failedLaunch) throw Refused("not_running");
++
++        var local = row.Origin == AgentOrigin.Local;
++        var found = await _lookup.FilesAsync(new FilesQueryDto(request.Query, row.Id), local, ct);
++        if (local && found.Refusal == AgentLookupIpc.UnknownAgent && (row.WorktreePath ?? row.RepoPath) is { Length: > 0 } directory)
++            found = await _lookup.FilesAsync(new FilesQueryDto(request.Query, Directory: directory), local, ct);
++
++        return JsonSerializer.SerializeToNode(new AgentFilesResult(found.Paths, found.Refusal), IdeJsonContext.Default.AgentFilesResult);
+     }
+ 
+     async Task<JsonNode?> CompactAsync(JsonObject? parameters, CancellationToken ct) {
+diff --git a/src/Capacitor.Cli/Ide/AgentFiles.cs b/src/Capacitor.Cli/Ide/AgentFiles.cs
+new file mode 100644
+index 000000000..f559c74c9
+--- /dev/null
++++ b/src/Capacitor.Cli/Ide/AgentFiles.cs
+@@ -0,0 +1,16 @@
++namespace Capacitor.Cli.Ide;
++
++/// <param name="AgentId">The agent's id, as the agents stream names it.</param>
++/// <param name="Query">What follows the mention symbol. One starting <c>/</c>, <c>./</c>, <c>../</c> or <c>~/</c> lists
++/// that folder; any other ranks the repository's files by it.</param>
++internal sealed record AgentFilesParams(string? AgentId, string? Query);
++
++/// <summary>Names where an agent would start, as <c>agents/start</c> takes it.</summary>
++internal sealed record PrepareFilesParams(string? Runner, bool? Local, string? Repository, string? Query);
++
++/// <param name="Paths">At most 50, best first, each relative to the agent's folder unless the query named another; a
++/// folder's ends in <c>/</c>.</param>
++/// <param name="Reason">Why there are none: <c>folder_refused</c> for a folder outside the agent's, which only its owner
++/// and those the owner lets send without approval can search, <c>unknown_agent</c>, <c>daemon_unreachable</c>,
++/// <c>daemon_outdated</c>, <c>server_outdated</c> or <c>not_permitted</c>.</param>
++internal sealed record AgentFilesResult(string[] Paths, string? Reason = null);
+diff --git a/src/Capacitor.Cli/Ide/AgentLookup.cs b/src/Capacitor.Cli/Ide/AgentLookup.cs
+new file mode 100644
+index 000000000..97eda9da4
+--- /dev/null
++++ b/src/Capacitor.Cli/Ide/AgentLookup.cs
+@@ -0,0 +1,33 @@
++using System.Reactive.Linq;
++using Capacitor.Cli.Core.Files;
++using Capacitor.Cli.Core.LocalIpc;
++using Capacitor.Client;
++
++namespace Capacitor.Cli.Ide;
++
++/// <summary>Asks the daemon that runs an agent, or would start it, which commands it has and which files a message can
++/// mention: this computer's over its socket, another's through the server.</summary>
++internal sealed class AgentLookup(ILocalControlOps ops, IObservable<AttachStatus> daemon, IServerLane lane) {
++    public async Task<CommandsQueryReplyDto> CommandsAsync(CommandsQueryDto query, bool local, CancellationToken ct) {
++        if (!local) return await lane.QueryCommandsAsync(query, ct).ConfigureAwait(false) ?? new([], AgentLookupIpc.DaemonUnreachable);
++
++        return await LocalRefusalAsync().ConfigureAwait(false) is { } refusal
++            ? new([], refusal)
++            : await ops.QueryCommandsAsync(query with { Daemon = null }, ct).ConfigureAwait(false);
++    }
++
++    public async Task<FileSearchResult> FilesAsync(FilesQueryDto query, bool local, CancellationToken ct) {
++        if (!local) return await lane.QueryFilesAsync(query, ct).ConfigureAwait(false) ?? new([], AgentLookupIpc.DaemonUnreachable);
++
++        return await LocalRefusalAsync().ConfigureAwait(false) is { } refusal
++            ? new([], refusal)
++            : await ops.QueryFilesAsync(query with { Daemon = null }, ct).ConfigureAwait(false);
++    }
++
++    async Task<string?> LocalRefusalAsync() {
++        var status = await daemon.FirstAsync();
++        if (status.State != AttachState.Connected) return AgentLookupIpc.DaemonUnreachable;
++
++        return status.Capabilities?.Contains(AgentLookupIpc.Capability) == true ? null : AgentLookupIpc.DaemonOutdated;
++    }
++}
+diff --git a/src/Capacitor.Cli/Ide/IdeJsonContext.cs b/src/Capacitor.Cli/Ide/IdeJsonContext.cs
+index b2d402609..edd80e697 100644
+--- a/src/Capacitor.Cli/Ide/IdeJsonContext.cs
++++ b/src/Capacitor.Cli/Ide/IdeJsonContext.cs
+@@ -36,6 +36,9 @@ namespace Capacitor.Cli.Ide;
+ [JsonSerializable(typeof(AgentCommandsParams))]
+ [JsonSerializable(typeof(PrepareCommandsParams))]
+ [JsonSerializable(typeof(AgentCommandsResult))]
++[JsonSerializable(typeof(AgentFilesParams))]
++[JsonSerializable(typeof(PrepareFilesParams))]
++[JsonSerializable(typeof(AgentFilesResult))]
+ [JsonSerializable(typeof(CancelTurnParams))]
+ [JsonSerializable(typeof(CompactAgentParams))]
+ [JsonSerializable(typeof(DiscardQueuedParams))]
+diff --git a/src/Capacitor.Cli/Ide/LaunchHost.cs b/src/Capacitor.Cli/Ide/LaunchHost.cs
+index 10801df27..97b7c4de0 100644
+--- a/src/Capacitor.Cli/Ide/LaunchHost.cs
++++ b/src/Capacitor.Cli/Ide/LaunchHost.cs
+@@ -6,7 +6,6 @@ using Capacitor.Cli.Core;
+ using Capacitor.Cli.Core.Accounts;
+ using Capacitor.Cli.Core.Auth;
+ using Capacitor.Cli.Core.Handoff;
+-using Capacitor.Cli.Core.Harness;
+ using Capacitor.Cli.Core.Harness.Claude;
+ using Capacitor.Cli.Core.LocalIpc;
+ using Capacitor.Client;
+@@ -49,8 +48,7 @@ internal sealed class LaunchHost : IDisposable {
+     readonly Func<string, string?>? _readOriginUrl;
+     readonly Func<HandoffProbeRequestDto, CancellationToken, Task<HandoffProbeReplyDto?>> _probeHandoff;
+     readonly LocalCheckoutFinder _finder;
+-    readonly HarnessCommandProbes _probes;
+-    readonly Func<HarnessId, string, AccountResolutionOutcome> _localAccount;
++    readonly AgentLookup _lookup;
+     readonly TimeProvider _time;
+     readonly Lock _lock = new();
+     readonly Dictionary<string, AgentRow> _launched = new(StringComparer.Ordinal);
+@@ -72,8 +70,7 @@ internal sealed class LaunchHost : IDisposable {
+     /// <param name="probeResume">The daemon's in-place resume probe.</param>
+     /// <param name="readSession">Reads one session from the server by id, for one the sessions listed here do not
+     /// hold.</param>
+-    /// <param name="probes">Lists the commands an agent would have in a checkout on this machine.</param>
+-    /// <param name="localAccount">This machine's account of a vendor by its id, refused as a launch refuses it.</param>
++    /// <param name="lookup">Asks the daemon that would start an agent which commands and files it would have.</param>
+     public LaunchHost(
+             IdeHost host, IDaemonClientService daemon, IServerLane lane, ILaunchClient launch, IAttachmentUploader uploader,
+             IAgentDirectory directory, IServerSessionsService sessions, Func<Task<string[]>> knownRepositories,
+@@ -81,7 +78,7 @@ internal sealed class LaunchHost : IDisposable {
+             Func<ResumeProbeRequestDto, CancellationToken, Task<ResumeProbeReplyDto?>> probeResume,
+             Func<string, CancellationToken, Task<SessionRowFetch>> readSession, INextWorkApi nextWork, TimeProvider time,
+             Func<HandoffProbeRequestDto, CancellationToken, Task<HandoffProbeReplyDto?>> probeHandoff,
+-            HarnessCommandProbes probes, Func<HarnessId, string, AccountResolutionOutcome> localAccount,
++            AgentLookup lookup,
+             Func<string, string?>? readOriginUrl = null, LocalCheckoutFinder? finder = null) {
+         _host = host;
+         _daemon = daemon;
+@@ -100,8 +97,7 @@ internal sealed class LaunchHost : IDisposable {
+         _nextWork = nextWork;
+         _readOriginUrl = readOriginUrl;
+         _probeHandoff = probeHandoff;
+-        _probes = probes;
+-        _localAccount = localAccount;
++        _lookup = lookup;
+         _finder = finder ?? new(repoIdentity);
+         _time = time;
+     }
+@@ -111,6 +107,7 @@ internal sealed class LaunchHost : IDisposable {
+         loop.Handle("agents/prepare_start", PrepareAsync);
+         loop.Handle("agents/start", StartAsync);
+         loop.HandleAside("agents/prepare_commands", PrepareCommandsAsync);
++        loop.HandleAside("agents/prepare_files", PrepareFilesAsync);
+         loop.Handle("agents/prepare_resume", PrepareResumeAsync);
+         loop.Handle("agents/prepare_next_work", PrepareNextWorkAsync);
+         loop.HandleThen("next_work/list", ListNextWorkAsync);
+@@ -250,7 +247,7 @@ internal sealed class LaunchHost : IDisposable {
+         if (!string.IsNullOrEmpty(request.BaseRef) && (await _launch.GetLaunchFeaturesAsync(ct))?.Contains(ILaunchClient.BaseRefFeature) != true)
+             throw Refused("base_ref_unsupported");
+ 
+-        var prompt = await PromptAsync(request, request.Vendor, local ? request.Repository : null, local ? LocalAccount(request.Vendor, request.AccountId) : null, ct);
++        var prompt = await PromptAsync(request, request.Vendor, local ? null : request.Runner, request.Repository, ct);
+         var attachmentIds = files.Length > 0 ? await UploadAsync(files, account, ct) : null;
+         // The upload takes long enough for the target to be revoked or downgraded under it.
+         if (!local && files.Length > 0) remote = await RemoteRunnerAsync(request.Runner, needsAttachments: true, ct);
+@@ -280,25 +277,29 @@ internal sealed class LaunchHost : IDisposable {
+         if (await ResumeRefusalAsync(session, ct) is { } refusal) throw Refused(refusal);
+ 
+         // It resumes under the account that recorded it, whichever is the default now.
+-        var account = session.Recording is { ConfigDir: { Length: > 0 } store } recording ? new ResolvedAccount(store, recording.AccountId, "") : null;
+-        return ResumeInPlace.Launch(_daemon.DaemonName, session, await PromptAsync(request, session.Vendor!, session.Cwd, account, ct));
+-    }
+-
+-    /// <summary>The first message as the vendor reads it.</summary>
+-    /// <param name="directory">Where the agent starts on this machine; null on another, whose commands nothing lists yet.</param>
+-    async Task<string?> PromptAsync(StartAgentParams request, string vendor, string? directory, ResolvedAccount? account, CancellationToken ct) {
++        var recording = session.Recording is { ConfigDir: { Length: > 0 } } recorded ? recorded : null;
++        var prompt = await PromptAsync(request, session.Vendor!, null, session.Cwd!, ct, recording?.AccountId, recording?.ConfigDir);
++        return ResumeInPlace.Launch(_daemon.DaemonName, session, prompt);
++    }
++
++    /// <summary>The first message as the vendor reads it, with each command spelled as the daemon that starts the agent
++    /// lists it.</summary>
++    /// <param name="runner">The daemon on another computer; null for this one's.</param>
++    /// <param name="accountDirectory">The account's store a resumed session recorded, which it resumes under.</param>
++    async Task<string?> PromptAsync(
++            StartAgentParams request, string vendor, string? runner, string directory, CancellationToken ct, string? accountId = null,
++            string? accountDirectory = null) {
+         if (request.Message is not { } message) return request.Prompt;
++        if (!MessageSpelling.NeedsCommands(message, vendor)) return MessageSpelling.Write(message, vendor, []);
+ 
+-        var commands = directory is not null && MessageSpelling.NeedsCommands(message, vendor)
+-            ? await _probes.ListAsync(directory, HarnessId.From(vendor), account, MessageSpelling.CommandsIn(message)).WaitAsync(ct)
+-            : [];
+-        return MessageSpelling.Write(message, vendor, commands);
+-    }
++        var query = new CommandsQueryDto(
++            Daemon: runner, Vendor: vendor, Directory: directory, AccountId: accountId ?? request.AccountId, AccountDirectory: accountDirectory,
++            Expected: [.. MessageSpelling.CommandsIn(message)]);
++        var reply = await _lookup.CommandsAsync(query, runner is null, ct);
++        if (reply.Reason?.StartsWith(AccountResolution.Unavailable, StringComparison.Ordinal) == true) throw Refused(AccountResolution.Unavailable);
+ 
+-    /// <summary>Null for the vendor's default account.</summary>
+-    ResolvedAccount? LocalAccount(string vendor, string? accountId) =>
+-        accountId is not { Length: > 0 } || HarnessId.From(vendor) is not { } harness ? null
+-        : _localAccount(harness, accountId).Account ?? throw Refused(AccountResolution.Unavailable);
++        return MessageSpelling.Write(message, vendor, reply.Commands);
++    }
+ 
+     async Task<JsonNode?> PrepareCommandsAsync(JsonObject? parameters, CancellationToken ct) {
+         RequireInitialized();
+@@ -308,11 +309,20 @@ internal sealed class LaunchHost : IDisposable {
+             throw IdeHost.InvalidParams("runner, local, repository and vendor are required");
+         if (local && !string.Equals(request.Runner, _daemon.DaemonName, StringComparison.Ordinal)) throw Refused("runner_not_found");
+ 
+-        var result = local
+-            ? AgentCommandsResult.From(await _probes.ListAsync(
+-                request.Repository, HarnessId.From(request.Vendor), LocalAccount(request.Vendor, request.AccountId)).WaitAsync(ct))
+-            : new AgentCommandsResult([], "other_machine");
+-        return JsonSerializer.SerializeToNode(result, IdeJsonContext.Default.AgentCommandsResult);
++        var query = new CommandsQueryDto(Daemon: request.Runner, Vendor: request.Vendor, Directory: request.Repository, AccountId: request.AccountId);
++        var reply = await _lookup.CommandsAsync(query, local, ct);
++        return JsonSerializer.SerializeToNode(AgentCommandsResult.From(reply), IdeJsonContext.Default.AgentCommandsResult);
++    }
++
++    async Task<JsonNode?> PrepareFilesAsync(JsonObject? parameters, CancellationToken ct) {
++        RequireInitialized();
++        var request = IdeHost.Read(parameters, IdeJsonContext.Default.PrepareFilesParams);
++        if (string.IsNullOrEmpty(request.Runner) || request.Local is not { } local || string.IsNullOrEmpty(request.Repository) || request.Query is null)
++            throw IdeHost.InvalidParams("runner, local, repository and query are required");
++        if (local && !string.Equals(request.Runner, _daemon.DaemonName, StringComparison.Ordinal)) throw Refused("runner_not_found");
++
++        var found = await _lookup.FilesAsync(new FilesQueryDto(request.Query, Daemon: request.Runner, Directory: request.Repository), local, ct);
++        return JsonSerializer.SerializeToNode(new AgentFilesResult(found.Paths, found.Refusal), IdeJsonContext.Default.AgentFilesResult);
+     }
+ 
+     async Task<JsonNode?> PrepareResumeAsync(JsonObject? parameters, CancellationToken ct) {
+@@ -445,7 +455,7 @@ internal sealed class LaunchHost : IDisposable {
+ 
+         var files = request.Attachments ?? [];
+         if (files.Length > 0) RequireLocalAttachments();
+-        var prompt = await PromptAsync(request, request.Vendor, checkout, LocalAccount(request.Vendor, request.AccountId), ct);
++        var prompt = await PromptAsync(request, request.Vendor, null, checkout, ct);
+         var attachmentIds = files.Length > 0 ? await UploadAsync(files, account, ct) : null;
+         // The upload takes long enough for the daemon to go or be replaced under it.
+         if (files.Length > 0) RequireLocalAttachments();
+diff --git a/src/Capacitor.Client/IServerLane.cs b/src/Capacitor.Client/IServerLane.cs
+index bfb0ad053..159ffad93 100644
+--- a/src/Capacitor.Client/IServerLane.cs
++++ b/src/Capacitor.Client/IServerLane.cs
+@@ -68,6 +68,15 @@ public interface IServerLane {
+     async Task<(HubCallOutcome Outcome, Capacitor.Remote.Models.SendUserInputReceiptDto? Receipt)> SendUserInputWithReceiptAsync(
+             string agentId, string text, CancellationToken ct) =>
+         (await SendUserInputAsync(agentId, text, [], ct).ConfigureAwait(false), null);
++    /// Asks the daemon running an agent, or the one named to start it, which commands it has. Null when the lane has no
++    /// live connection or the call failed.
++    Task<Capacitor.Cli.Core.LocalIpc.CommandsQueryReplyDto?> QueryCommandsAsync(Capacitor.Cli.Core.LocalIpc.CommandsQueryDto query, CancellationToken ct) =>
++        Task.FromResult<Capacitor.Cli.Core.LocalIpc.CommandsQueryReplyDto?>(null);
++
++    /// Asks the daemon running an agent, or the one named to start it, for the files a message can mention. Null when the
++    /// lane has no live connection or the call failed.
++    Task<Capacitor.Cli.Core.Files.FileSearchResult?> QueryFilesAsync(Capacitor.Cli.Core.LocalIpc.FilesQueryDto query, CancellationToken ct) =>
++        Task.FromResult<Capacitor.Cli.Core.Files.FileSearchResult?>(null);
+     Task<HubCallOutcome> DiscardQueuedInputAsync(string agentId, Guid dispatchId, CancellationToken ct);
+     Task<HubCallOutcome> SendSpecialKeyAsync(string agentId, string key, CancellationToken ct);
+     Task<HubCallOutcome> SendTerminalInputAsync(string agentId, byte[] data, CancellationToken ct);
+diff --git a/src/Capacitor.Client/ServerConnectionService.cs b/src/Capacitor.Client/ServerConnectionService.cs
+index f163e834c..c198cb61f 100644
+--- a/src/Capacitor.Client/ServerConnectionService.cs
++++ b/src/Capacitor.Client/ServerConnectionService.cs
+@@ -5,10 +5,13 @@ using System.Reactive.Subjects;
+ using System.Runtime.CompilerServices;
+ using System.Net.WebSockets;
+ using System.Text.Json;
++using System.Text.Json.Serialization.Metadata;
+ using Capacitor.Cli.Core;
+ using Capacitor.Cli.Core.Auth;
+ using Capacitor.Cli.Core.Config;
++using Capacitor.Cli.Core.Files;
+ using Capacitor.Cli.Core.Http;
++using Capacitor.Cli.Core.LocalIpc;
+ using Capacitor.Models.Transcripts;
+ using Capacitor.Remote.Models;
+ using Eventuous.SignalR;
+@@ -724,6 +727,38 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
+         }
+     }
+ 
++    /// A probe on the daemon starts the coding tool.
++    static readonly TimeSpan LookupTimeout = TimeSpan.FromSeconds(45);
++
++    public async Task<CommandsQueryReplyDto?> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) {
++        var argument = JsonSerializer.SerializeToElement(query, AgentLookupIpcJsonContext.Default.CommandsQueryDto);
++        return await LookupAsync(HubMethods.QueryAgentCommands, argument, AgentLookupIpcJsonContext.Default.CommandsQueryReplyDto,
++            new CommandsQueryReplyDto([], AgentLookupIpc.ServerOutdated), ct).ConfigureAwait(false);
++    }
++
++    public async Task<FileSearchResult?> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) {
++        var argument = JsonSerializer.SerializeToElement(query, AgentLookupIpcJsonContext.Default.FilesQueryDto);
++        return await LookupAsync(HubMethods.QueryAgentFiles, argument, AgentLookupIpcJsonContext.Default.FileSearchResult,
++            new FileSearchResult([], AgentLookupIpc.ServerOutdated), ct).ConfigureAwait(false);
++    }
++
++    async Task<T?> LookupAsync<T>(string method, JsonElement argument, JsonTypeInfo<T> reply, T outdated, CancellationToken ct) where T : class {
++        var hub = _hub;
++        if (hub is not { State: HubConnectionState.Connected }) return null;
++        using var timeout = new CancellationTokenSource(LookupTimeout, _time);
++        using var call = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
++        try {
++            var answer = await hub.InvokeCoreAsync<JsonElement?>(method, [argument], call.Token).ConfigureAwait(false);
++            return answer is { ValueKind: JsonValueKind.Object } value ? value.Deserialize(reply) : null;
++        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
++            throw;
++        } catch (HubException ex) when (IsMissingMethod(ex, method)) {
++            return outdated;
++        } catch (Exception) {
++            return null;
++        }
++    }
++
+     static SendUserInputReceiptDto? ParseReceipt(JsonElement? receipt) {
+         if (receipt is not { ValueKind: JsonValueKind.Object } value) return null;
+         try { return value.Deserialize(RemoteModelsJsonContext.Default.SendUserInputReceiptDto); }
+diff --git a/src/Capacitor.Remote.Models/RemoteWire.cs b/src/Capacitor.Remote.Models/RemoteWire.cs
+index 217d158f6..e64f44d40 100644
+--- a/src/Capacitor.Remote.Models/RemoteWire.cs
++++ b/src/Capacitor.Remote.Models/RemoteWire.cs
+@@ -21,6 +21,8 @@ public static class HubMethods {
+     public const string RegisterSessionAccessWatch = "RegisterSessionAccessWatch";
+     public const string GetDaemonAccounts      = "GetDaemonAccounts";
+     public const string GetLaunchFeatures      = "GetLaunchFeatures";
++    public const string QueryAgentCommands = "QueryAgentCommands";
++    public const string QueryAgentFiles = "QueryAgentFiles";
+     /// Asks for AgentActivityChanged on this connection until it closes.
+     public const string WatchAgentActivity     = "WatchAgentActivity";
+ }
+diff --git a/test-fixtures/ide-protocol/agents.files.request.json b/test-fixtures/ide-protocol/agents.files.request.json
+new file mode 100644
+index 000000000..9a8d9a910
+--- /dev/null
++++ b/test-fixtures/ide-protocol/agents.files.request.json
+@@ -0,0 +1,9 @@
++{
++  "jsonrpc": "2.0",
++  "id": 46,
++  "method": "agents/files",
++  "params": {
++    "agent_id": "a1",
++    "query": "picker"
++  }
++}
+diff --git a/test-fixtures/ide-protocol/agents.files.result.json b/test-fixtures/ide-protocol/agents.files.result.json
+new file mode 100644
+index 000000000..b2a868cbf
+--- /dev/null
++++ b/test-fixtures/ide-protocol/agents.files.result.json
+@@ -0,0 +1,10 @@
++{
++  "jsonrpc": "2.0",
++  "id": 46,
++  "result": {
++    "paths": [
++      "src/Picker.cs",
++      "docs/MyPicker.md"
++    ]
++  }
++}
+diff --git a/test-fixtures/ide-protocol/agents.prepare_commands.other_machine.result.json b/test-fixtures/ide-protocol/agents.prepare_commands.daemon_unreachable.result.json
+similarity index 67%
+rename from test-fixtures/ide-protocol/agents.prepare_commands.other_machine.result.json
+rename to test-fixtures/ide-protocol/agents.prepare_commands.daemon_unreachable.result.json
+index 91cbfc508..eadb76176 100644
+--- a/test-fixtures/ide-protocol/agents.prepare_commands.other_machine.result.json
++++ b/test-fixtures/ide-protocol/agents.prepare_commands.daemon_unreachable.result.json
+@@ -3,6 +3,6 @@
+   "id": 45,
+   "result": {
+     "commands": [],
+-    "reason": "other_machine"
++    "reason": "daemon_unreachable"
+   }
+ }
+diff --git a/test-fixtures/ide-protocol/agents.prepare_files.folder_refused.result.json b/test-fixtures/ide-protocol/agents.prepare_files.folder_refused.result.json
+new file mode 100644
+index 000000000..632ccf4ff
+--- /dev/null
++++ b/test-fixtures/ide-protocol/agents.prepare_files.folder_refused.result.json
+@@ -0,0 +1,8 @@
++{
++  "jsonrpc": "2.0",
++  "id": 47,
++  "result": {
++    "paths": [],
++    "reason": "folder_refused"
++  }
++}
+diff --git a/test-fixtures/ide-protocol/agents.prepare_files.request.json b/test-fixtures/ide-protocol/agents.prepare_files.request.json
+new file mode 100644
+index 000000000..0a74a82d5
+--- /dev/null
++++ b/test-fixtures/ide-protocol/agents.prepare_files.request.json
+@@ -0,0 +1,11 @@
++{
++  "jsonrpc": "2.0",
++  "id": 47,
++  "method": "agents/prepare_files",
++  "params": {
++    "runner": "laptop",
++    "local": false,
++    "repository": "/home/dev/src/app",
++    "query": "~/"
++  }
++}
+diff --git a/test/Capacitor.App.Tests.Unit/FakeHandoffProbeOps.cs b/test/Capacitor.App.Tests.Unit/FakeHandoffProbeOps.cs
+index 6332c26c7..6159a569f 100644
+--- a/test/Capacitor.App.Tests.Unit/FakeHandoffProbeOps.cs
++++ b/test/Capacitor.App.Tests.Unit/FakeHandoffProbeOps.cs
+@@ -49,4 +49,6 @@ sealed class FakeHandoffProbeOps : ILocalControlOps {
+     }
+ 
+     public Task<IReadOnlyList<HostedAgentCommand>> ListCommandsAsync(string agentId, CancellationToken ct) => throw new NotSupportedException();
++    public Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) => throw new NotSupportedException();
++    public Task<Capacitor.Cli.Core.Files.FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) => throw new NotSupportedException();
+ }
+diff --git a/test/Capacitor.App.Tests.Unit/ViewModels/Composer/ComposerPickerTests.cs b/test/Capacitor.App.Tests.Unit/ViewModels/Composer/ComposerPickerTests.cs
+index 5db518285..34ab18f30 100644
+--- a/test/Capacitor.App.Tests.Unit/ViewModels/Composer/ComposerPickerTests.cs
++++ b/test/Capacitor.App.Tests.Unit/ViewModels/Composer/ComposerPickerTests.cs
+@@ -40,26 +40,6 @@ public class ComposerPickerTests {
+         await Assert.That(names).IsEquivalentTo(["review", "pr:review", "prereview", "described"], CollectionOrdering.Matching);
+     }
+ 
+-    [Test]
+-    public async Task Repo_files_rank_by_file_name_before_path_and_shorter_first() {
+-        string[] paths = ["src/deep/nested/Picker.cs", "src/Picker.cs", "docs/MyPicker.md", "picker/readme.md", "other.txt"];
+-
+-        var ranked = MentionCompletion.RankRepo(paths, "picker").Select(m => m.Path);
+-
+-        await Assert.That(ranked).IsEquivalentTo(
+-            ["src/Picker.cs", "src/deep/nested/Picker.cs", "docs/MyPicker.md", "picker/readme.md"], CollectionOrdering.Matching);
+-    }
+-
+-    [Test]
+-    public async Task Folder_entries_hide_dotfiles_until_the_part_starts_with_a_dot() {
+-        string[] names = ["src/", ".git/", ".env", "readme.md"];
+-
+-        await Assert.That(MentionCompletion.RankFolder(names, "./", "").Select(m => m.Path))
+-            .IsEquivalentTo(["./src/", "./readme.md"], CollectionOrdering.Matching);
+-        await Assert.That(MentionCompletion.RankFolder(names, "./", ".e").Select(m => m.Path))
+-            .IsEquivalentTo(["./.env"], CollectionOrdering.Matching);
+-    }
+-
+     [Test]
+     public async Task A_file_replaces_its_query_and_a_folder_keeps_the_query_open() {
+         await Assert.That(ComposerPicker.Insert(new FileMention("src/a.cs"), "see @a. now", 7))
+diff --git a/test/Capacitor.Cli.Core.Tests.Unit/Files/FileSearchTests.cs b/test/Capacitor.Cli.Core.Tests.Unit/Files/FileSearchTests.cs
+new file mode 100644
+index 000000000..1a43f4b21
+--- /dev/null
++++ b/test/Capacitor.Cli.Core.Tests.Unit/Files/FileSearchTests.cs
+@@ -0,0 +1,70 @@
++using Capacitor.Cli.Core.Files;
++using TUnit.Assertions.Enums;
++
++namespace Capacitor.Cli.Core.Tests.Unit.Files;
++
++public class FileSearchTests {
++    static readonly IProcessRunner Runner = new ProcessRunner(TimeProvider.System);
++
++    [Test]
++    public async Task Repo_files_rank_by_file_name_before_path_and_shorter_first() {
++        string[] paths = ["src/deep/nested/Picker.cs", "src/Picker.cs", "docs/MyPicker.md", "picker/readme.md", "other.txt"];
++
++        await Assert.That(FileSearch.RankRepo(paths, "picker")).IsEquivalentTo(
++            ["src/Picker.cs", "src/deep/nested/Picker.cs", "docs/MyPicker.md", "picker/readme.md"], CollectionOrdering.Matching);
++    }
++
++    [Test]
++    public async Task Folder_entries_hide_dotfiles_until_the_part_starts_with_a_dot() {
++        string[] names = ["src/", ".git/", ".env", "readme.md"];
++
++        await Assert.That(FileSearch.RankFolder(names, "./", "")).IsEquivalentTo(["./src/", "./readme.md"], CollectionOrdering.Matching);
++        await Assert.That(FileSearch.RankFolder(names, "./", ".e")).IsEquivalentTo(["./.env"], CollectionOrdering.Matching);
++    }
++
++    [Test]
++    public async Task A_search_ranks_the_repositorys_files_and_leaves_out_ignored_ones() {
++        using var repo = GitRepo.Create();
++        File.WriteAllText(repo.PathTo(".gitignore"), "build/\n");
++        Directory.CreateDirectory(repo.PathTo("src"));
++        Directory.CreateDirectory(repo.PathTo("build"));
++        File.WriteAllText(repo.PathTo("src", "Picker.cs"), "");
++        File.WriteAllText(repo.PathTo("build", "Picker.dll"), "");
++        using var home = new TempDir();
++
++        var found = await new FileSearch(Runner, new UserHome(home.Path)).SearchAsync(repo.Path, "pick", outside: false, CancellationToken.None);
++
++        await Assert.That(found).IsEqualTo(new FileSearchResult(["src/Picker.cs"], null));
++    }
++
++    [Test]
++    [Arguments("~/")]
++    [Arguments("/")]
++    [Arguments("../")]
++    [Arguments("./src/../../")]
++    public async Task A_folder_outside_the_agents_is_listed_only_when_allowed(string query) {
++        using var home = new TempDir();
++        Directory.CreateDirectory(Path.Combine(home.Path, "work", "src"));
++        File.WriteAllText(Path.Combine(home.Path, "notes.md"), "");
++        var search = new FileSearch(Runner, new UserHome(home.Path));
++        var agent = Path.Combine(home.Path, "work");
++
++        var refused = await search.SearchAsync(agent, query, outside: false, CancellationToken.None);
++        var listed = await search.SearchAsync(agent, query, outside: true, CancellationToken.None);
++
++        await Assert.That(refused).IsEqualTo(new FileSearchResult([], FileSearchRefusals.Outside));
++        await Assert.That(listed.Refusal).IsNull();
++        await Assert.That(listed.Paths).IsNotEmpty();
++    }
++
++    [Test]
++    public async Task A_folder_inside_the_agents_is_listed_for_anyone() {
++        using var dir = new TempDir();
++        Directory.CreateDirectory(Path.Combine(dir.Path, "src"));
++        File.WriteAllText(Path.Combine(dir.Path, "src", "a.cs"), "");
++
++        var found = await new FileSearch(Runner, new UserHome(dir.Path)).SearchAsync(dir.Path, "./src/", outside: false, CancellationToken.None);
++
++        await Assert.That(found).IsEqualTo(new FileSearchResult(["./src/a.cs"], null));
++    }
++}
+diff --git a/test/Capacitor.Cli.Core.Tests.Unit/LocalIpc/LocalControlOpsTests.cs b/test/Capacitor.Cli.Core.Tests.Unit/LocalIpc/LocalControlOpsTests.cs
+index 639f68c11..97886d59e 100644
+--- a/test/Capacitor.Cli.Core.Tests.Unit/LocalIpc/LocalControlOpsTests.cs
++++ b/test/Capacitor.Cli.Core.Tests.Unit/LocalIpc/LocalControlOpsTests.cs
+@@ -135,6 +135,33 @@ public class LocalControlOpsTests {
+         });
+     }
+ 
++    [Test]
++    public async Task QueryFilesAsync_sends_the_query_and_returns_the_daemons_search() {
++        if (OperatingSystem.IsWindows()) return;
++        string? asked = null;
++        ConnScript answer = async (_, s, ct) => {
++            var f = await FrameCodec.ReadAsync(s, ct);
++            if (f?.Type != FrameType.FilesQuery) return;
++            asked = f.Text;
++            await FrameCodec.WriteAsync(s, LocalFrame.FilesQueryReply("""{"paths":["src/a.cs"]}"""), ct);
++        };
++        await WithOpsAsync([answer], async ops => {
++            var found = await ops.QueryFilesAsync(new FilesQueryDto("a", AgentId: "a1"), CancellationToken.None);
++            await Assert.That(found).IsEqualTo(new Capacitor.Cli.Core.Files.FileSearchResult(["src/a.cs"], null));
++            await Assert.That(asked).IsEqualTo("""{"query":"a","agent_id":"a1","outside":false}""");
++        });
++    }
++
++    [Test]
++    public async Task QueryCommandsAsync_says_the_daemon_is_unreachable_when_it_never_answers() {
++        if (OperatingSystem.IsWindows()) return;
++
++        await WithOpsAsync([Stall()], async ops => {
++            var reply = await ops.QueryCommandsAsync(new CommandsQueryDto("a1"), CancellationToken.None);
++            await Assert.That(reply.Reason).IsEqualTo(AgentLookupIpc.DaemonUnreachable);
++        }, configure: ops => ops.LookupReplyTimeout = TimeSpan.FromMilliseconds(100));
++    }
++
+     [Test]
+     public async Task ListCommandsAsync_is_empty_when_the_daemon_never_answers() {
+         if (OperatingSystem.IsWindows()) return;
+diff --git a/test/Capacitor.Cli.Daemon.Tests.Unit/Services/AgentOrchestratorLookupTests.cs b/test/Capacitor.Cli.Daemon.Tests.Unit/Services/AgentOrchestratorLookupTests.cs
+new file mode 100644
+index 000000000..b2a2f4f3b
+--- /dev/null
++++ b/test/Capacitor.Cli.Daemon.Tests.Unit/Services/AgentOrchestratorLookupTests.cs
+@@ -0,0 +1,86 @@
++using Capacitor.Cli.Core;
++using Capacitor.Cli.Core.Accounts;
++using Capacitor.Cli.Core.Harness;
++using Capacitor.Cli.Core.LocalIpc;
++using Capacitor.Cli.Daemon.Services;
++using Capacitor.Cli.Daemon.Tests.Unit.Pty;
++
++namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
++
++/// <summary>The daemon answers which commands an agent has and which files a message can mention, for its own computer
++/// and for a question the server passes on. Only its own computer, or the server on behalf of someone the owner trusts,
++/// reaches past the agent's folder.</summary>
++public class AgentOrchestratorLookupTests {
++    [TempDir] public required TempDir Tmp { get; init; }
++
++    static AgentOrchestrator Build(string? allowedRepoPath = null) =>
++        AgentOrchestratorHarness.BuildOrchestrator(
++            new CaptureServerConnection(), new SpyPtyProcessFactory(new OneChunkThenBlockPtyProcess()),
++            new Dictionary<string, IHostedAgentLauncher>(), allowedRepoPath);
++
++    static HarnessCommandProbes Probes(Func<string, ResolvedAccount?, IReadOnlyList<HostedAgentCommand>> list) => new(
++        new Dictionary<HarnessId, HarnessCommandProbes.Probe> { [HarnessId.Claude] = (directory, account, _) => Task.FromResult(list(directory, account)) },
++        CancellationToken.None);
++
++    [Test]
++    [Arguments(true, false, true)]
++    [Arguments(false, true, true)]
++    [Arguments(false, false, false)]
++    public async Task A_folder_outside_the_agents_is_searched_only_here_or_for_someone_trusted(bool local, bool outside, bool listed) {
++        var repo = Tmp.CreateDir("repo");
++        File.WriteAllText(Path.Combine(Tmp.Path, "notes.md"), "");
++        await using var orch = Build();
++
++        var found = await orch.QueryFilesAsync(new FilesQueryDto("../", Directory: repo, Outside: outside), local, CancellationToken.None);
++
++        await Assert.That(found.Refusal is null).IsEqualTo(listed);
++        await Assert.That(found.Paths.Contains("../notes.md")).IsEqualTo(listed);
++    }
++
++    [Test]
++    public async Task A_folder_passed_on_by_the_server_is_one_an_agent_could_start_in_here() {
++        var allowed = Tmp.CreateDir("allowed");
++        var other = Tmp.CreateDir("other");
++        await using var orch = Build(allowedRepoPath: allowed);
++
++        var refused = await orch.QueryFilesAsync(new FilesQueryDto("a", Directory: other), local: false, CancellationToken.None);
++        var here = await orch.QueryFilesAsync(new FilesQueryDto("a", Directory: other), local: true, CancellationToken.None);
++
++        await Assert.That(refused.Refusal).IsEqualTo(AgentLookupIpc.FolderRefused);
++        await Assert.That(here.Refusal).IsNull();
++    }
++
++    [Test]
++    public async Task An_agent_the_daemon_does_not_host_is_unknown() {
++        await using var orch = Build();
++
++        var files = await orch.QueryFilesAsync(new FilesQueryDto("a", AgentId: "nobody"), local: true, CancellationToken.None);
++        var commands = await orch.QueryCommandsAsync(new CommandsQueryDto("nobody"), local: true, CancellationToken.None);
++
++        await Assert.That(files.Refusal).IsEqualTo(AgentLookupIpc.UnknownAgent);
++        await Assert.That(commands.Reason).IsEqualTo(AgentLookupIpc.UnknownAgent);
++    }
++
++    [Test]
++    public async Task Commands_before_a_start_are_the_coding_tools_in_that_folder() {
++        var repo = Tmp.CreateDir("repo");
++        await using var orch = Build();
++        orch.CommandProbesForTests = Probes((directory, _) => [new HostedAgentCommand($"in {directory}", null, null)]);
++
++        var reply = await orch.QueryCommandsAsync(new CommandsQueryDto(Vendor: "claude", Directory: repo), local: true, CancellationToken.None);
++
++        await Assert.That(reply.Commands.Select(c => c.Name)).IsEquivalentTo([$"in {repo}"]);
++        await Assert.That(reply.Reason).IsNull();
++    }
++
++    [Test]
++    public async Task A_tool_that_lists_nothing_is_not_reported() {
++        var repo = Tmp.CreateDir("repo");
++        await using var orch = Build();
++        orch.CommandProbesForTests = Probes((_, _) => []);
++
++        var reply = await orch.QueryCommandsAsync(new CommandsQueryDto(Vendor: "gemini", Directory: repo), local: true, CancellationToken.None);
++
++        await Assert.That(reply.Reason).IsEqualTo(AgentLookupIpc.NotReported);
++    }
++}
+diff --git a/test/Capacitor.Cli.Tests.Unit/Commands/ConfigCapacityLiveTests.cs b/test/Capacitor.Cli.Tests.Unit/Commands/ConfigCapacityLiveTests.cs
+index d2178a3f4..0244a8c65 100644
+--- a/test/Capacitor.Cli.Tests.Unit/Commands/ConfigCapacityLiveTests.cs
++++ b/test/Capacitor.Cli.Tests.Unit/Commands/ConfigCapacityLiveTests.cs
+@@ -22,6 +22,8 @@ public class ConfigCapacityLiveTests {
+         public Task<HandoffOutcomeDto?> ReadHandoffOutcomeAsync(string sessionId, CancellationToken ct)          => throw new NotSupportedException();
+         public Task<ResumeProbeReplyDto?> ProbeResumeAsync(ResumeProbeRequestDto request, CancellationToken ct)    => throw new NotSupportedException();
+         public Task<IReadOnlyList<HostedAgentCommand>> ListCommandsAsync(string agentId, CancellationToken ct)    => throw new NotSupportedException();
++        public Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) => throw new NotSupportedException();
++        public Task<Capacitor.Cli.Core.Files.FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) => throw new NotSupportedException();
+     }
+ 
+     /// <summary>Pins that the new capacity is handed to the running daemon, and that each answer —
+diff --git a/test/Capacitor.Cli.Tests.Unit/Ide/IdeHostTests.Messages.cs b/test/Capacitor.Cli.Tests.Unit/Ide/IdeHostTests.Messages.cs
+index de35f2cad..dbed4bc82 100644
+--- a/test/Capacitor.Cli.Tests.Unit/Ide/IdeHostTests.Messages.cs
++++ b/test/Capacitor.Cli.Tests.Unit/Ide/IdeHostTests.Messages.cs
+@@ -1,7 +1,6 @@
+ using System.Text.Json.Nodes;
+ using Capacitor.Cli.Core;
+ using Capacitor.Cli.Core.Accounts;
+-using Capacitor.Cli.Core.Harness;
+ using Capacitor.Cli.Core.LocalIpc;
+ using Capacitor.Cli.Ide;
+ using Capacitor.Client;
+@@ -47,8 +46,8 @@ public partial class IdeHostTests {
+     public async Task A_message_is_written_the_way_the_agents_tool_reads_it(string vendor, string expected) {
+         using var host = new Host();
+         host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Vendor = vendor });
+-        DaemonIs(host, "input/1", AgentCommandsIpc.Capability);
+-        host.Ops.ListCommands = _ => [Skill("board")];
++        DaemonIs(host, "input/1", AgentLookupIpc.Capability);
++        host.Ops.QueryCommands = _ => new([Skill("board")]);
+         await host.InitializeAsync();
+ 
+         var sent = await SentAsync(host, SendPieces("a1", Text("lets start a "), Command("board"), Text(" for "), FilePiece("docs/plan.md")));
+@@ -103,16 +102,15 @@ public partial class IdeHostTests {
+         await Assert.That(await SentAsync(host, SendPieces("a1", Text(""), Command("compact")))).IsEqualTo("/compact");
+     }
+ 
+-    /// <summary>A list read before a skill was added would have it written as a <c>/name</c> Codex refuses.</summary>
++    /// <summary>A list read before a skill was added would have it written as a <c>/name</c> Codex refuses, so the daemon
++    /// is told which names the message holds.</summary>
+     [Test]
+-    public async Task A_skill_added_after_its_list_was_read_is_still_written_as_one() {
++    public async Task A_send_asks_the_daemon_for_the_commands_it_names() {
+         using var host = new Host();
+         host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Vendor = "codex" });
+-        DaemonTakesInput(host);
+-        host.ProbeCommands = (_, _) => [Skill("board")];
++        DaemonIs(host, "input/1", AgentLookupIpc.Capability);
++        host.Ops.QueryCommands = query => new([.. (query.Expected ?? []).Select(Skill)]);
+         await host.InitializeAsync();
+-        await host.CallAsync("agents/commands", Agent("a1"));
+-        host.ProbeCommands = (_, _) => [Skill("board"), Skill("review")];
+ 
+         await Assert.That(await SentAsync(host, SendPieces("a1", Command("review")))).IsEqualTo("$review");
+     }
+@@ -189,8 +187,10 @@ public partial class IdeHostTests {
+     public async Task A_local_agents_commands_are_the_ones_its_daemon_lists() {
+         using var host = new Host();
+         host.Directory.Rows.AddOrUpdate(Row("a1", App));
+-        DaemonIs(host, AgentCommandsIpc.Capability);
+-        host.Ops.ListCommands = _ => [new("compact", "Compact the conversation", "[instructions]", BuiltIn: true)];
++        DaemonIs(host, AgentLookupIpc.Capability);
++        host.Ops.QueryCommands = query => query.AgentId == "a1"
++            ? new([new("compact", "Compact the conversation", "[instructions]", BuiltIn: true)])
++            : new([], AgentLookupIpc.UnknownAgent);
+         await host.InitializeAsync();
+ 
+         var result = (await host.CallAsync("agents/commands", Agent("a1")))["result"]!;
+@@ -199,23 +199,42 @@ public partial class IdeHostTests {
+             """{"commands":[{"name":"compact","description":"Compact the conversation","argument_hint":"[instructions]","built_in":true}]}"""))).IsTrue();
+     }
+ 
++    /// <summary>A terminal steered here is not one the daemon hosts, so it is asked about by its folder and account.</summary>
++    [Test]
++    public async Task An_agent_its_daemon_does_not_host_is_asked_about_by_its_folder() {
++        using var host = new Host();
++        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { WorktreePath = Lib, AccountId = "acct-1" });
++        DaemonIs(host, AgentLookupIpc.Capability);
++        host.Ops.QueryCommands = query => query.AgentId is not null
++            ? new([], AgentLookupIpc.UnknownAgent)
++            : new([Skill($"{query.Directory} as {query.AccountId}")]);
++        await host.InitializeAsync();
++
++        var result = (await host.CallAsync("agents/commands", Agent("a1")))["result"]!;
++
++        await Assert.That(result["commands"]![0]!["name"]!.GetValue<string>()).IsEqualTo($"{Lib} as acct-1");
++    }
++
+     [Test]
+-    public async Task An_agent_its_daemon_lists_nothing_for_is_asked_through_its_tool() {
++    [Arguments(null, "daemon_unreachable")]
++    [Arguments("input/1", "daemon_outdated")]
++    public async Task A_local_agents_commands_say_why_the_daemon_cannot_list_them(string? capability, string reason) {
+         using var host = new Host();
+-        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { WorktreePath = Lib, AccountDirectory = "/acct" });
+-        DaemonIs(host);
+-        host.ProbeCommands = (directory, account) => [Skill($"{directory} as {account?.Directory}")];
++        host.Directory.Rows.AddOrUpdate(Row("a1", App));
++        if (capability is not null) DaemonIs(host, capability);
+         await host.InitializeAsync();
+ 
+         var result = (await host.CallAsync("agents/commands", Agent("a1")))["result"]!;
+ 
+-        await Assert.That(result["commands"]![0]!["name"]!.GetValue<string>()).IsEqualTo($"{Lib} as /acct");
++        await Assert.That(result["reason"]!.GetValue<string>()).IsEqualTo(reason);
++        await Assert.That(host.Ops.QueryCommands).IsNull();
+     }
+ 
+     [Test]
+     public async Task An_agent_nothing_has_listed_commands_for_says_so() {
+         using var host = new Host();
+         host.Directory.Rows.AddOrUpdate(RemoteAgent("r1"));
++        host.Lane.QueryCommands = _ => new([], AgentLookupIpc.NotReported);
+         await host.InitializeAsync();
+ 
+         var result = (await host.CallAsync("agents/commands", Agent("r1")))["result"]!;
+@@ -224,49 +243,72 @@ public partial class IdeHostTests {
+         await Assert.That(result["reason"]!.GetValue<string>()).IsEqualTo("not_reported");
+     }
+ 
++    /// <summary>A remote daemon reports its agent's list as the agent starts, so a skill added since is asked for.</summary>
++    [Test]
++    public async Task A_remote_agents_skill_its_report_lacks_is_asked_of_its_daemon() {
++        using var host = new Host();
++        host.Directory.Rows.AddOrUpdate(RemoteAgent("r1") with { Vendor = "codex" });
++        host.RemoteAgents.Cache.AddOrUpdate(Reported("r1", "board"));
++        CommandsQueryDto? asked = null;
++        host.Lane.QueryCommands = query => { asked = query; return new([Skill("board"), Skill("review")]); };
++        await host.InitializeAsync();
++
++        await host.CallAsync("agents/send", SendPieces("r1", Command("review")));
++
++        await Assert.That(host.Lane.UserInputs).IsEquivalentTo([("r1", "$review")]);
++        await Assert.That(asked).IsEquivalentTo(new CommandsQueryDto("r1", Expected: ["review"]));
++    }
++
+     [Test]
+-    public async Task Commands_are_listed_before_a_start_on_this_machine_under_the_account_it_would_use() {
++    public async Task Commands_before_a_start_on_this_machine_are_the_daemons_for_the_account_named() {
+         using var host = new Host();
+-        host.Accounts[(HarnessId.Claude, "acct-1")] = new ResolvedAccount("/acct", "acct-1", "Work");
+-        host.ProbeCommands = (directory, account) => [Skill($"{directory} as {account?.Directory}")];
++        DaemonIs(host, AgentLookupIpc.Capability);
++        host.Ops.QueryCommands = query => new([Skill($"{query.Vendor} in {query.Directory} as {query.AccountId}")]);
+         await host.InitializeAsync();
+ 
+         var result = (await host.CallAsync("agents/prepare_commands", new JsonObject {
+             ["runner"] = host.Daemon.DaemonName, ["local"] = true, ["repository"] = App, ["vendor"] = "claude", ["account_id"] = "acct-1",
+         }))["result"]!;
+ 
+-        await Assert.That(result["commands"]![0]!["name"]!.GetValue<string>()).IsEqualTo($"{App} as /acct");
++        await Assert.That(result["commands"]![0]!["name"]!.GetValue<string>()).IsEqualTo($"claude in {App} as acct-1");
+     }
+ 
+-    /// <summary>A launch refuses an account its vendor does not hold, so a listing opens no other vendor's directory.</summary>
+     [Test]
+-    public async Task Commands_are_not_listed_under_another_vendors_account() {
++    public async Task An_account_the_daemon_refuses_is_the_reason_there_are_no_commands() {
+         using var host = new Host();
+-        host.Accounts[(HarnessId.Claude, "acct-1")] = new ResolvedAccount("/acct", "acct-1", "Work");
++        DaemonIs(host, AgentLookupIpc.Capability);
++        host.Ops.QueryCommands = _ => new([], $"{AccountResolution.Unavailable}: codex has no account acct-1");
+         await host.InitializeAsync();
+ 
+-        var reply = await host.CallAsync("agents/prepare_commands", new JsonObject {
+-            ["runner"] = host.Daemon.DaemonName, ["local"] = true, ["repository"] = App, ["vendor"] = "codex", ["account_id"] = "acct-1",
+-        });
++        var result = (await host.CallAsync("agents/prepare_commands", new JsonObject {
++            ["runner"] = host.Daemon.DaemonName,
++            ["local"] = true,
++            ["repository"] = App,
++            ["vendor"] = "codex",
++            ["account_id"] = "acct-1",
++        }))["result"]!;
+ 
+-        await Assert.That(reply["error"]!["data"]!["code"]!.GetValue<string>()).IsEqualTo(AccountResolution.Unavailable);
++        await Assert.That(result["reason"]!.GetValue<string>()).IsEqualTo(AccountResolution.Unavailable);
+     }
+ 
+-    /// <summary>The daemon reads a Codex agent's skills as it starts, so a later one is only in the tool's own answer.</summary>
+     [Test]
+-    public async Task A_skill_added_after_the_agent_started_is_still_written_as_one() {
++    public async Task Commands_before_a_start_on_another_machine_are_asked_of_its_daemon() {
+         using var host = new Host();
+-        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Vendor = "codex" });
+-        DaemonIs(host, "input/1", AgentCommandsIpc.Capability);
+-        host.Ops.ListCommands = _ => [Skill("board")];
+-        host.ProbeCommands = (_, _) => [Skill("board"), Skill("review")];
++        host.Lane.QueryCommands = query => query.Daemon == "other-box" && query.Directory == App ? new([Skill("review")]) : null;
+         await host.InitializeAsync();
+ 
+-        await Assert.That(await SentAsync(host, SendPieces("a1", Command("review")))).IsEqualTo("$review");
++        var result = (await host.CallAsync("agents/prepare_commands", new JsonObject {
++            ["runner"] = "other-box",
++            ["local"] = false,
++            ["repository"] = App,
++            ["vendor"] = "claude",
++        }))["result"]!;
++
++        await Assert.That(result["commands"]![0]!["name"]!.GetValue<string>()).IsEqualTo("review");
+     }
+ 
+     [Test]
+-    public async Task Commands_before_a_start_on_another_machine_say_why_there_are_none() {
++    public async Task Commands_before_a_start_say_the_server_cannot_reach_the_daemon() {
+         using var host = new Host();
+         await host.InitializeAsync();
+ 
+@@ -274,13 +316,14 @@ public partial class IdeHostTests {
+             ["runner"] = "other-box", ["local"] = false, ["repository"] = App, ["vendor"] = "claude",
+         }))["result"]!;
+ 
+-        await Assert.That(result["reason"]!.GetValue<string>()).IsEqualTo("other_machine");
++        await Assert.That(result["reason"]!.GetValue<string>()).IsEqualTo("daemon_unreachable");
+     }
+ 
+     [Test]
+     public async Task A_first_message_is_written_from_the_checkouts_own_commands() {
+         using var host = new Host();
+-        host.ProbeCommands = (directory, _) => directory == App ? [Skill("review")] : [];
++        DaemonIs(host, AgentLookupIpc.Capability);
++        host.Ops.QueryCommands = query => query.Directory == App ? new([Skill("review")]) : new([]);
+         await host.InitializeAsync();
+         var start = Start("codex", local: true, Command("review"), Text(" the last commit"));
+         start["runner"] = host.Daemon.DaemonName;
+@@ -290,11 +333,28 @@ public partial class IdeHostTests {
+         await Assert.That(host.Launch.Requests.Single().Prompt).IsEqualTo("$review the last commit");
+     }
+ 
++    /// <summary>A start on another computer names its skills as that computer's daemon lists them.</summary>
++    [Test]
++    public async Task A_first_message_on_another_machine_is_written_from_its_daemons_commands() {
++        using var host = new Host();
++        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { Viewer });
++        host.Lane.DaemonsHandler = () => Task.FromResult<IReadOnlyList<DaemonInfo>?>([Daemon("other-box", Viewer)]);
++        host.Lane.QueryCommands = query => query.Daemon == "other-box" ? new([Skill("review")]) : null;
++        await host.InitializeAsync();
++
++        var start = Start("codex", local: false, Command("review"));
++        start["runner"] = "other-box";
++        await host.CallAsync("agents/start", start);
++
++        await Assert.That(host.Launch.Requests.Single().Prompt).IsEqualTo("$review");
++    }
++
+     /// <summary>A resume runs under the account that recorded the session, so its skills are that account's.</summary>
+     [Test]
+     public async Task A_resumes_first_message_is_written_from_its_recorded_accounts_commands() {
+         using var host = Resumable(Ended() with { Vendor = "codex" });
+-        host.ProbeCommands = (_, account) => account?.Directory == "/home/me/.claude" ? [Skill("review")] : [];
++        DaemonIs(host, ResumeInPlaceWire.Capability, AgentLookupIpc.Capability);
++        host.Ops.QueryCommands = query => query.AccountDirectory == "/home/me/.claude" ? new([Skill("review")]) : new([]);
+         await host.InitializeAsync();
+ 
+         await host.CallAsync("agents/start", new JsonObject {
+@@ -304,6 +364,53 @@ public partial class IdeHostTests {
+         await Assert.That(host.Launch.Requests.Single().Prompt).IsEqualTo("$review");
+     }
+ 
++    [Test]
++    public async Task A_local_agents_files_are_its_daemons_search_of_its_folder() {
++        using var host = new Host();
++        host.Directory.Rows.AddOrUpdate(Row("a1", App));
++        DaemonIs(host, AgentLookupIpc.Capability);
++        host.Ops.QueryFiles = query => query.AgentId == "a1" ? new([$"{query.Query}.cs"], null) : new([], AgentLookupIpc.UnknownAgent);
++        await host.InitializeAsync();
++
++        var result = (await host.CallAsync("agents/files", new JsonObject { ["agent_id"] = "a1", ["query"] = "Picker" }))["result"]!;
++
++        await Assert.That(JsonNode.DeepEquals(result, JsonNode.Parse("""{"paths":["Picker.cs"]}"""))).IsTrue();
++    }
++
++    [Test]
++    public async Task A_remote_agents_files_say_why_its_daemon_refused() {
++        using var host = new Host();
++        host.Directory.Rows.AddOrUpdate(RemoteAgent("r1"));
++        host.Lane.QueryFiles = query => query.AgentId == "r1" ? new([], AgentLookupIpc.FolderRefused) : null;
++        await host.InitializeAsync();
++
++        var result = (await host.CallAsync("agents/files", new JsonObject { ["agent_id"] = "r1", ["query"] = "~/" }))["result"]!;
++
++        await Assert.That(result["paths"]!.AsArray()).IsEmpty();
++        await Assert.That(result["reason"]!.GetValue<string>()).IsEqualTo(AgentLookupIpc.FolderRefused);
++    }
++
++    [Test]
++    [Arguments(true)]
++    [Arguments(false)]
++    public async Task Files_before_a_start_are_searched_by_the_daemon_that_would_start_it(bool local) {
++        using var host = new Host();
++        DaemonIs(host, AgentLookupIpc.Capability);
++        host.Ops.QueryFiles = query => new([$"here {query.Directory}"], null);
++        host.Lane.QueryFiles = query => new([$"{query.Daemon} {query.Directory}"], null);
++        await host.InitializeAsync();
++        var runner = local ? host.Daemon.DaemonName : "other-box";
++
++        var result = (await host.CallAsync("agents/prepare_files", new JsonObject {
++            ["runner"] = runner,
++            ["local"] = local,
++            ["repository"] = App,
++            ["query"] = "a",
++        }))["result"]!;
++
++        await Assert.That(result["paths"]![0]!.GetValue<string>()).IsEqualTo(local ? $"here {App}" : $"other-box {App}");
++    }
++
+     [Test]
+     public async Task A_start_takes_a_prompt_or_a_message_but_not_both() {
+         using var host = new Host();
+diff --git a/test/Capacitor.Cli.Tests.Unit/Ide/IdeHostTests.cs b/test/Capacitor.Cli.Tests.Unit/Ide/IdeHostTests.cs
+index f7b699e4b..59d934f8b 100644
+--- a/test/Capacitor.Cli.Tests.Unit/Ide/IdeHostTests.cs
++++ b/test/Capacitor.Cli.Tests.Unit/Ide/IdeHostTests.cs
+@@ -4,9 +4,6 @@ using System.Reactive.Subjects;
+ using System.Text;
+ using System.Text.Json.Nodes;
+ using System.Threading.Channels;
+-using Capacitor.Cli.Core;
+-using Capacitor.Cli.Core.Accounts;
+-using Capacitor.Cli.Core.Harness;
+ using Capacitor.Cli.Core.LocalIpc;
+ using Capacitor.Cli.Ide;
+ using Capacitor.Client;
+@@ -81,11 +78,10 @@ public partial class IdeHostTests {
+             Launches = new LaunchHost(
+                 Ide, Daemon, Lane, Launch, Uploader, Directory, Sessions, () => { OnListRepositories?.Invoke(); return Task.FromResult(KnownRepositories); }, root => root,
+                 new RepoIdentityResolver(_ => origin), MachineHere, ServerUrl, (request, _) => ProbeResume(request), (id, _) => ReadSession(id), NextWork, Time,
+-                (request, _) => ProbeHandoff(request), Probes,
+-                (vendor, id) => new(Accounts.GetValueOrDefault((vendor, id)), null), path => Origins.GetValueOrDefault(path),
++                (request, _) => ProbeHandoff(request), Lookup, path => Origins.GetValueOrDefault(path),
+                 new LocalCheckoutFinder(new RepoIdentityResolver(path => Origins.GetValueOrDefault(path)), path => path));
+             Launches.Attach(_loop);
+-            Control = new AgentControlHost(Ide, Ops, Lane, RemoteAgents, Daemon.Status, (id, key, ct) => PressKey(id, key, ct), Held, Messages.Decided, Probes);
++            Control = new AgentControlHost(Ide, Ops, Lane, RemoteAgents, Daemon.Status, (id, key, ct) => PressKey(id, key, ct), Held, Messages.Decided, Lookup);
+             Control.Attach(_loop);
+             _run = _loop.RunAsync(CancellationToken.None);
+         }
+@@ -107,13 +103,7 @@ public partial class IdeHostTests {
+         public LaunchHost Launches { get; }
+         public AgentControlHost Control { get; }
+         public ScriptedLocalControlOps Ops { get; } = new();
+-        /// <summary>What the coding tools on this machine list, by the directory asked about.</summary>
+-        public Func<string, ResolvedAccount?, IReadOnlyList<HostedAgentCommand>> ProbeCommands { get; set; } = (_, _) => [];
+-        public Dictionary<(HarnessId Vendor, string Id), ResolvedAccount> Accounts { get; } = [];
+-        HarnessCommandProbes Probes => field ??= new(
+-            new[] { HarnessId.Claude, HarnessId.Codex }.ToDictionary(
+-                harness => harness, HarnessCommandProbes.Probe (_) => (directory, account, _) => Task.FromResult(ProbeCommands(directory, account))),
+-            CancellationToken.None);
++        AgentLookup Lookup => field ??= new(Ops, Daemon.Status, Lane);
+         public FakeRemoteAgents RemoteAgents { get; } = new();
+         public ScriptedLaunchClient Launch { get; } = new();
+         public ScriptedUploader Uploader { get; } = new();
+diff --git a/test/Capacitor.Cli.Tests.Unit/Ide/IdeProtocolFixtureTests.cs b/test/Capacitor.Cli.Tests.Unit/Ide/IdeProtocolFixtureTests.cs
+index 25935da16..e3da57e49 100644
+--- a/test/Capacitor.Cli.Tests.Unit/Ide/IdeProtocolFixtureTests.cs
++++ b/test/Capacitor.Cli.Tests.Unit/Ide/IdeProtocolFixtureTests.cs
+@@ -175,8 +175,24 @@ public class IdeProtocolFixtureTests {
+         RoundTripsAsync("agents.prepare_commands.request.json", Kind.Request, "agents/prepare_commands", Params, IdeJsonContext.Default.PrepareCommandsParams);
+ 
+     [Test]
+-    public Task Agents_prepare_commands_other_machine_result() =>
+-        RoundTripsAsync("agents.prepare_commands.other_machine.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentCommandsResult);
++    public Task Agents_prepare_commands_daemon_unreachable_result() =>
++        RoundTripsAsync("agents.prepare_commands.daemon_unreachable.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentCommandsResult);
++
++    [Test]
++    public Task Agents_files_request() =>
++        RoundTripsAsync("agents.files.request.json", Kind.Request, "agents/files", Params, IdeJsonContext.Default.AgentFilesParams);
++
++    [Test]
++    public Task Agents_files_result() =>
++        RoundTripsAsync("agents.files.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentFilesResult);
++
++    [Test]
++    public Task Agents_prepare_files_request() =>
++        RoundTripsAsync("agents.prepare_files.request.json", Kind.Request, "agents/prepare_files", Params, IdeJsonContext.Default.PrepareFilesParams);
++
++    [Test]
++    public Task Agents_prepare_files_folder_refused_result() =>
++        RoundTripsAsync("agents.prepare_files.folder_refused.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentFilesResult);
+ 
+     [Test]
+     public Task Agents_send_result() =>
+diff --git a/test/Capacitor.Tests.Helpers/FakeServerLane.cs b/test/Capacitor.Tests.Helpers/FakeServerLane.cs
+index d7367dbdf..0e8970d5a 100644
+--- a/test/Capacitor.Tests.Helpers/FakeServerLane.cs
++++ b/test/Capacitor.Tests.Helpers/FakeServerLane.cs
+@@ -186,6 +186,18 @@ public sealed class FakeServerLane : IServerLane {
+         return UserInputHandler(agentId);
+     }
+ 
++    /// <summary>What the server passes back from a daemon about an agent's commands; null as with no live connection.</summary>
++    public Func<Capacitor.Cli.Core.LocalIpc.CommandsQueryDto, Capacitor.Cli.Core.LocalIpc.CommandsQueryReplyDto?> QueryCommands { get; set; } = _ => null;
++
++    public Task<Capacitor.Cli.Core.LocalIpc.CommandsQueryReplyDto?> QueryCommandsAsync(Capacitor.Cli.Core.LocalIpc.CommandsQueryDto query, CancellationToken ct) =>
++        Task.FromResult(QueryCommands(query));
++
++    /// <summary>What the server passes back from a daemon's file search; null as with no live connection.</summary>
++    public Func<Capacitor.Cli.Core.LocalIpc.FilesQueryDto, Capacitor.Cli.Core.Files.FileSearchResult?> QueryFiles { get; set; } = _ => null;
++
++    public Task<Capacitor.Cli.Core.Files.FileSearchResult?> QueryFilesAsync(Capacitor.Cli.Core.LocalIpc.FilesQueryDto query, CancellationToken ct) =>
++        Task.FromResult(QueryFiles(query));
++
+     public Task<HubCallOutcome> DiscardQueuedInputAsync(string agentId, Guid dispatchId, CancellationToken ct) => DiscardHandler(dispatchId);
+ 
+     /// <summary>What a receipted send answers once the hub took it; null as from a server without the receipted method.</summary>
+diff --git a/test/Capacitor.Tests.Helpers/ScriptedLocalControlOps.cs b/test/Capacitor.Tests.Helpers/ScriptedLocalControlOps.cs
+index 8ebdee115..466240091 100644
+--- a/test/Capacitor.Tests.Helpers/ScriptedLocalControlOps.cs
++++ b/test/Capacitor.Tests.Helpers/ScriptedLocalControlOps.cs
+@@ -185,6 +185,16 @@ public sealed class ScriptedLocalControlOps : ILocalControlOps {
+     public Task<IReadOnlyList<HostedAgentCommand>> ListCommandsAsync(string agentId, CancellationToken ct) =>
+         Task.FromResult(ListCommands?.Invoke(agentId) ?? []);
+ 
++    public Func<CommandsQueryDto, CommandsQueryReplyDto>? QueryCommands { get; set; }
++
++    public Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) =>
++        Task.FromResult(QueryCommands?.Invoke(query) ?? new CommandsQueryReplyDto([], AgentLookupIpc.NotReported));
++
++    public Func<FilesQueryDto, Capacitor.Cli.Core.Files.FileSearchResult>? QueryFiles { get; set; }
++
++    public Task<Capacitor.Cli.Core.Files.FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) =>
++        Task.FromResult(QueryFiles?.Invoke(query) ?? new Capacitor.Cli.Core.Files.FileSearchResult([], null));
++
+     public Task<DaemonSettingsAckDto> PutDaemonSettingsAsync(DaemonSettingsPutDto put, CancellationToken ct) {
+         Record(_putSettingsPayloads, put, ref _putSettingsCalls);
+         SettingsPutStarted?.Invoke();

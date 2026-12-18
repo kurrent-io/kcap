@@ -16,7 +16,7 @@ internal sealed record PrepareCommandsParams(string? Runner, bool? Local, string
 internal sealed record AgentCommandsResult(AgentCommand[] Commands, string? Reason = null) {
     public static AgentCommandsResult From(CommandsQueryReplyDto reply) => new(
         [.. reply.Commands.Select(command => new AgentCommand(command.Name, command.Description, command.ArgumentHint, command.BuiltIn))],
-        reply.Commands.Length > 0 ? null : (reply.Reason ?? AgentLookupIpc.NotReported).Split(':')[0]);
+        reply.Commands.Length > 0 ? null : reply.Reason ?? AgentLookupIpc.NotReported);
 }
 
 /// <param name="Name">What a message's <c>command</c> piece takes.</param>

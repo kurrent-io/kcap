@@ -203,16 +203,30 @@ public partial class IdeHostTests {
     [Test]
     public async Task An_agent_its_daemon_does_not_host_is_asked_about_by_its_folder() {
         using var host = new Host();
-        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { WorktreePath = Lib, AccountId = "acct-1" });
+        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { WorktreePath = Lib, AccountId = "acct-1", AccountDirectory = "/acct" });
         DaemonIs(host, AgentLookupIpc.Capability);
         host.Ops.QueryCommands = query => query.AgentId is not null
             ? new([], AgentLookupIpc.UnknownAgent)
-            : new([Skill($"{query.Directory} as {query.AccountId}")]);
+            : new([Skill($"{query.Directory} as {query.AccountId} in {query.AccountDirectory}")]);
         await host.InitializeAsync();
 
         var result = (await host.CallAsync("agents/commands", Agent("a1")))["result"]!;
 
-        await Assert.That(result["commands"]![0]!["name"]!.GetValue<string>()).IsEqualTo($"{Lib} as acct-1");
+        await Assert.That(result["commands"]![0]!["name"]!.GetValue<string>()).IsEqualTo($"{Lib} as acct-1 in /acct");
+    }
+
+    /// <summary>A launch still starting here is this computer's, which may not know its id yet.</summary>
+    [Test]
+    public async Task A_launch_still_starting_here_is_asked_of_this_computers_daemon_by_its_folder() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("p1", App) with { Key = "pending:p1", Origin = AgentOrigin.Pending, Status = "Starting" });
+        DaemonIs(host, AgentLookupIpc.Capability);
+        host.Ops.QueryCommands = query => query.AgentId is not null ? new([], AgentLookupIpc.UnknownAgent) : new([Skill($"in {query.Directory}")]);
+        await host.InitializeAsync();
+
+        var result = (await host.CallAsync("agents/commands", Agent("p1")))["result"]!;
+
+        await Assert.That(result["commands"]![0]!["name"]!.GetValue<string>()).IsEqualTo($"in {App}");
     }
 
     [Test]
@@ -277,7 +291,7 @@ public partial class IdeHostTests {
     public async Task An_account_the_daemon_refuses_is_the_reason_there_are_no_commands() {
         using var host = new Host();
         DaemonIs(host, AgentLookupIpc.Capability);
-        host.Ops.QueryCommands = _ => new([], $"{AccountResolution.Unavailable}: codex has no account acct-1");
+        host.Ops.QueryCommands = _ => new([], AccountResolution.Unavailable);
         await host.InitializeAsync();
 
         var result = (await host.CallAsync("agents/prepare_commands", new JsonObject {

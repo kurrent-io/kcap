@@ -57,6 +57,23 @@ public class FileSearchTests {
         await Assert.That(listed.Paths).IsNotEmpty();
     }
 
+    /// <summary>A link inside the agent's folder reads as inside it until it is followed.</summary>
+    [Test]
+    [Arguments("./link/")]
+    [Arguments("./link/../")]
+    public async Task A_folder_reached_through_a_link_out_of_the_agents_is_outside_it(string query) {
+        if (OperatingSystem.IsWindows()) return;
+        using var home = new TempDir();
+        var agent = Directory.CreateDirectory(Path.Combine(home.Path, "work")).FullName;
+        var secrets = Directory.CreateDirectory(Path.Combine(home.Path, "secrets", "keys")).FullName;
+        File.WriteAllText(Path.Combine(secrets, "id.pem"), "");
+        Directory.CreateSymbolicLink(Path.Combine(agent, "link"), secrets);
+
+        var found = await new FileSearch(Runner, new UserHome(home.Path)).SearchAsync(agent, query, outside: false, CancellationToken.None);
+
+        await Assert.That(found).IsEqualTo(new FileSearchResult([], FileSearchRefusals.Outside));
+    }
+
     [Test]
     public async Task A_folder_inside_the_agents_is_listed_for_anyone() {
         using var dir = new TempDir();
