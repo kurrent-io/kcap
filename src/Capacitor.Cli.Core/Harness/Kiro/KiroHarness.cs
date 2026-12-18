@@ -48,6 +48,7 @@ public sealed class KiroHarness : IHarness<KiroHarness> {
         UserDataSignal = Paths.HasUserData,
         AppSignal      = apps => apps.Finds(["Kiro.app", "Kiro CLI.app", "Kiro", "kiro-cli", .. CrewApps]),
         Wired          = () => KiroHooksInstaller.IsInstalled(Paths.KcapAgentJson),
+        AppInstalled   = HasCrew,
         AppWired       = () => KiroCrewHookInstaller.IsInstalled(Crew.SpawnHook),
         // Its agent is a clone of the user's default, which only kiro-cli can make; a clone already there is
         // refreshed without it. Crew needs no clone.

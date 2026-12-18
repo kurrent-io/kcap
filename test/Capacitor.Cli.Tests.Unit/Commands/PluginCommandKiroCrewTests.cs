@@ -55,8 +55,6 @@ public class PluginCommandKiroCrewTests {
 
     [Test]
     public async Task Install_with_crew_present_writes_the_hook_and_the_crew_skills() {
-        if (OperatingSystem.IsWindows()) return;
-
         var env  = Env();
         var crew = env.Harnesses.Of<KiroHarness>().Crew;
         SeedAgent(env);
@@ -85,8 +83,6 @@ public class PluginCommandKiroCrewTests {
     /// <summary>Crew is often installed after kcap; the npm-upgrade refresh is what reaches it.</summary>
     [Test]
     public async Task Refresh_wires_a_crew_installed_after_kiro() {
-        if (OperatingSystem.IsWindows()) return;
-
         var env  = Env();
         var crew = env.Harnesses.Of<KiroHarness>().Crew;
         SeedAgent(env);
@@ -101,8 +97,6 @@ public class PluginCommandKiroCrewTests {
 
     [Test]
     public async Task Refresh_does_not_give_crew_skills_the_user_removed_from_kiro() {
-        if (OperatingSystem.IsWindows()) return;
-
         var env  = Env();
         var kiro = env.Harnesses.Of<KiroHarness>();
         SeedAgent(env);
@@ -116,8 +110,6 @@ public class PluginCommandKiroCrewTests {
 
     [Test]
     public async Task Remove_deletes_the_hook_and_the_crew_skills() {
-        if (OperatingSystem.IsWindows()) return;
-
         var env  = Env();
         var crew = env.Harnesses.Of<KiroHarness>().Crew;
         SeedAgent(env);
@@ -134,8 +126,6 @@ public class PluginCommandKiroCrewTests {
     /// <summary>The npm upgrade runs this refresh; it must not bring back what the user deleted.</summary>
     [Test]
     public async Task Refresh_keeps_a_deleted_hook_and_deleted_skills_deleted() {
-        if (OperatingSystem.IsWindows()) return;
-
         var env  = Env();
         var crew = env.Harnesses.Of<KiroHarness>().Crew;
         SeedAgent(env);
@@ -153,13 +143,11 @@ public class PluginCommandKiroCrewTests {
 
     [Test]
     public async Task Install_leaves_a_users_own_hook_of_the_same_name() {
-        if (OperatingSystem.IsWindows()) return;
-
         var env  = Env();
         var crew = env.Harnesses.Of<KiroHarness>().Crew;
         SeedAgent(env);
         Home.CreateDir(".kiro", "crew");
-        Home.CreateFile([".kiro", "hooks", "kcap-spawn.sh"], "#!/bin/sh\necho mine\n");
+        Home.CreateFile([".kiro", "hooks", Path.GetFileName(crew.SpawnHook)], "#!/bin/sh\necho mine\n");
 
         await Assert.That(await Run(env, "plugin", "install", "--kiro")).IsEqualTo(0);
         await Assert.That(await Run(env, "plugin", "remove", "--kiro")).IsEqualTo(0);
@@ -169,8 +157,6 @@ public class PluginCommandKiroCrewTests {
 
     [Test]
     public async Task Install_before_crews_first_launch_wires_it_and_succeeds_without_kiro_cli() {
-        if (OperatingSystem.IsWindows()) return;
-
         var stderr = new StringWriter();
         var env    = CrewOnlyEnv(appInstalled: true, stderr);
         var crew   = env.Harnesses.Of<KiroHarness>().Crew;
@@ -194,8 +180,6 @@ public class PluginCommandKiroCrewTests {
     /// <summary>The hook names the directory kcap was installed in, so an upgrade that moves kcap must rewrite it.</summary>
     [Test]
     public async Task Refresh_updates_the_crew_hook_on_a_machine_without_kiro_cli() {
-        if (OperatingSystem.IsWindows()) return;
-
         var env  = CrewOnlyEnv(appInstalled: true);
         var crew = env.Harnesses.Of<KiroHarness>().Crew;
         KiroCrewHookInstaller.Install(crew.SpawnHook, "/old/kcap");
@@ -208,8 +192,6 @@ public class PluginCommandKiroCrewTests {
     /// <summary>kcap's agent becomes the user's default Kiro agent, which only an install they ran may do.</summary>
     [Test]
     public async Task Refresh_of_a_crew_only_install_does_not_set_up_a_kiro_cli_added_since() {
-        if (OperatingSystem.IsWindows()) return;
-
         var stderr = new StringWriter();
         var env    = CrewOnlyEnv(appInstalled: true, stderr, "kiro-cli");
         var kiro   = env.Harnesses.Of<KiroHarness>();
