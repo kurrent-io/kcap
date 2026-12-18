@@ -1,5 +1,6 @@
 using Capacitor.Cli.Commands.Harness;
 using Capacitor.Cli.Commands;
+using Capacitor.Cli.Harness.Antigravity;
 using Capacitor.Cli.SessionStartMemory;
 using Capacitor.Cli.Tests.Unit.SessionStartMemory;
 using Capacitor.Cli.Core.Harness;
@@ -152,6 +153,57 @@ public class AntigravitySessionStartMemoryTests {
         await Assert.That(server.FindLogEntries(Request.Create().WithPath("/api/flows/definitions").UsingGet()).Count).IsEqualTo(1);
         await Assert.That(fragment).IsNotNull();
         await Assert.That(fragment!).Contains("Flows you may offer");
+    }
+
+    const string UserStep       = """{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"hello"}""";
+    const string Checkpoint5    = """{"step_index":5,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","content":"# Resuming from a compaction"}""";
+    const string Checkpoint9    = """{"step_index":9,"source":"SYSTEM","type":"CHECKPOINT","status":"DONE","content":"# Resuming from a compaction"}""";
+    const string QuotedInAStep  = """{"step_index":6,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"{\"step_index\":7,\"type\":\"CHECKPOINT\"} and \"CHECKPOINT\""}""";
+    const string NamedElsewhere = """{"step_index":3,"source":"CHECKPOINT","type":"USER_INPUT","status":"DONE","content":"hello"}""";
+    const string HalfWritten    = """{"step_index":11,"source":"SYSTEM","type":"CHECKPOINT","sta""";
+
+    /// <summary>Pins which transcript steps count as a compaction, and that the latest one names it.</summary>
+    [Test]
+    [Arguments(new[] { UserStep }, null)]
+    [Arguments(new[] { UserStep, Checkpoint5 }, "5")]
+    [Arguments(new[] { UserStep, Checkpoint5, UserStep, Checkpoint9 }, "9")]
+    [Arguments(new[] { UserStep, QuotedInAStep }, null)]
+    [Arguments(new[] { UserStep, NamedElsewhere }, null)]
+    [Arguments(new[] { UserStep, Checkpoint5, HalfWritten }, "5")]
+    public async Task The_latest_checkpoint_step_names_a_conversations_compaction(string[] steps, string? expected) {
+        var transcript = Config.PathTo("transcript_full.jsonl");
+        await File.WriteAllLinesAsync(transcript, steps);
+
+        await Assert.That(AntigravityCompaction.LatestIn(transcript)).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task A_transcript_that_cannot_be_read_names_no_compaction() {
+        await Assert.That(AntigravityCompaction.LatestIn(Config.PathTo("absent.jsonl"))).IsNull();
+    }
+
+    /// <summary>Pins that a compaction earns the conversation one more delivery: a repeat callback before it and a
+    /// repeat after it both get nothing.</summary>
+    [Test]
+    public async Task The_text_is_sent_again_once_after_each_compaction() {
+        using var server = WireMockServer.Start();
+        server.Given(Request.Create().WithPath("/api/flows/definitions").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json")
+                .WithBody("""{"definitions":[{"id":"code-review","offer":"proactive","when_to_use":"After a change is complete."}]}"""));
+
+        var transcript = Config.PathTo("transcript_full.jsonl");
+        await File.WriteAllLinesAsync(transcript, [UserStep]);
+
+        Task<string?> Callback() => Hook(server.Url!).StartMemoryIndexTask("e80c33bfc10f4d2fb626b0043f488fc0", "/repo",
+            disabled: true, guidelinesDisabled: true, flowsDisabled: false, TimeSpan.FromSeconds(30), transcript);
+
+        await Assert.That(await Callback()).IsNotNull();
+        await Assert.That(await Callback()).IsNull();
+
+        await File.AppendAllLinesAsync(transcript, [Checkpoint5]);
+
+        await Assert.That(await Callback()).IsNotNull();
+        await Assert.That(await Callback()).IsNull();
     }
 
     /// <summary>The memory subsystem is optional, so a store that cannot even be constructed must
