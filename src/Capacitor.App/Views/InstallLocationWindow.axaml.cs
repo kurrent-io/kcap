@@ -10,7 +10,10 @@ public partial class InstallLocationWindow : Window {
     string _actionLabel = "Install and open";
     bool _canMove = true;
     readonly Func<Task>? _startMove;
-    public InstallLocationWindow() => InitializeComponent();
+    public InstallLocationWindow() {
+        InitializeComponent();
+        WindowChrome.UseTitle(this);
+    }
 
     internal InstallLocationWindow(string where, Func<Task<MoveOutcome>> move, Action quit,
             ApplicationsInstallPlan? plan = null, IReadOnlyList<string>? destinations = null,

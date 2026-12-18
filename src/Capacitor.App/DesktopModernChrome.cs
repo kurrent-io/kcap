@@ -118,6 +118,7 @@ internal sealed class DesktopModernChrome : IDisposable {
         root.Classes.Set(GlassClass, glass);
         root.Classes.Set(MotionClass, motion);
         root.Classes.Set(ReduceMotionClass, reduceMotion);
+        if (root is Window window) MacTitleBar.Note(window);
     }
 
     static void Clear(WindowBase root) => ApplyClasses(root, false, false, false, false);

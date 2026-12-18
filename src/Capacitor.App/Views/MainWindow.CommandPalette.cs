@@ -68,6 +68,7 @@ public partial class MainWindow {
             ? new Dictionary<string, string> { [SessionScope] = title } : null;
         var palette = new CommandPalette(CommandPaletteEntries(vm), session) { DataContext = null };
         _commandPalette = palette;
+        SetCommandPaletteOpen(true);
         _commandPaletteOwner = vm;
         vm.PropertyChanged += OnCommandPaletteContextChanged;
         palette.Closed += CloseCommandPalette;
@@ -85,6 +86,7 @@ public partial class MainWindow {
     void CloseCommandPalette() {
         if (_commandPalette is not { } palette) return;
         _commandPalette = null;
+        SetCommandPaletteOpen(false);
         if (_commandPaletteOwner is { } owner) owner.PropertyChanged -= OnCommandPaletteContextChanged;
         _commandPaletteOwner = null;
         palette.Closed -= CloseCommandPalette;

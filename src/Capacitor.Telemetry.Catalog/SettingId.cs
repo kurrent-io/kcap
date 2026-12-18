@@ -3,7 +3,7 @@ namespace Capacitor.Telemetry.Catalog;
 /// <summary>A desktop setting a user can change. The usage-data switch is not one of them.</summary>
 public enum SettingId {
     Capacity, AutoResume, DaemonName, NotifyPermissions, NotifyQuestions, NotifyIdle, DefaultVisibility, CaptureRepos,
-    CapturePaths, GrokBot, ExperimentalCodexAppServer, ExperimentalInAppPages, ExperimentalLauncherNextWork,
+    CapturePaths, GrokBot, ExperimentalCodexAppServer, ExperimentalInAppPages,
     ExperimentalChatMarks, ExperimentalSimplifiedSidebar, UiScale, ColorScheme, LookAndFeel, Density, ReadingFont,
     HighContrast, ReduceMotion, BackgroundMode, ImportOutcomes, BackgroundLimit, BetaUpdates,
 }
@@ -22,7 +22,6 @@ public static class SettingIds {
         SettingId.GrokBot                       => "grok_bot",
         SettingId.ExperimentalCodexAppServer    => "experimental_codex_app_server",
         SettingId.ExperimentalInAppPages        => "experimental_in_app_pages",
-        SettingId.ExperimentalLauncherNextWork  => "experimental_launcher_next_work",
         SettingId.ExperimentalChatMarks         => "experimental_chat_marks",
         SettingId.ExperimentalSimplifiedSidebar => "experimental_simplified_sidebar",
         SettingId.UiScale                       => "ui_scale",
@@ -42,7 +41,6 @@ public static class SettingIds {
     public static SettingId? Experimental(string featureId) => featureId switch {
         "codex-app-server"   => SettingId.ExperimentalCodexAppServer,
         "in-app-pages"       => SettingId.ExperimentalInAppPages,
-        "launcher-next-work" => SettingId.ExperimentalLauncherNextWork,
         "chat-marks"         => SettingId.ExperimentalChatMarks,
         "simplified-sidebar" => SettingId.ExperimentalSimplifiedSidebar,
         _                    => null,

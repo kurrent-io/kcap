@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.Reactive.Disposables;
 using System.Reactive.Disposables.Fluent;
 using System.Reactive.Linq;
@@ -9,6 +10,7 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Capacitor.App.Platform.Mac;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.App.ViewModels.Onboarding;
@@ -254,6 +256,7 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
         // Hide-to-tray never closes the window, so only a real close lets the setting and the screens go.
         Closed += (_, _) => {
             _contentScaleSubscription?.Dispose();
+            _windowTitle?.Dispose();
             if (watchedScreens is not null) watchedScreens.Changed -= OnScreensChanged;
         };
         BindRefreshShortcuts();
@@ -268,6 +271,11 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
         BindFullScreenShortcut();
         BindAppMenu();
         Classes.CollectionChanged += (_, _) => ApplyRailClearance();
+        if (OperatingSystem.IsMacOS()) {
+            void OnWindowButtonsMoved() => ApplyRailClearance();
+            MacTitleBar.LayoutChanged += OnWindowButtonsMoved;
+            Closed += (_, _) => MacTitleBar.LayoutChanged -= OnWindowButtonsMoved;
+        }
         Closing += (_, e) => {
             if (CloseInterceptor?.Invoke() == true) e.Cancel = true;
         };
@@ -495,16 +503,70 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
 
     public const string TitleEnvVar = "KCAP_APP_TITLE";
 
-    // Names the instance, so several running side by side can be told apart. Title carries it everywhere
-    // (taskbar, Alt+Tab, screen readers); where the window paints into its title bar, whose drawn title
-    // text is hidden, the app also draws it centred. Onboarding puts its own step title in the same spot,
-    // so the label gives way to it.
+    IDisposable? _windowTitle;
+
+    // The band and Window.Title name where this window is: the app, then the open session's checkout.
+    // KCAP_APP_TITLE replaces the app name so a second copy stays distinct. The label is drawn in
+    // Modern when that band is empty: the launcher, or a session. Search, the command palette, and
+    // onboarding occupy it, and Classic's header is the band. Window.Title stays set in every view.
     void ShowInstanceTitle() {
-        if (Environment.GetEnvironmentVariable(TitleEnvVar) is not { } raw || raw.Trim() is not { Length: > 0 } title) return;
+        var prefix = AppWindowTitle.Prefix;
+        SetWindowTitle(prefix);
+        _windowTitle = System.Reactive.Linq.Observable.Switch(this.WhenAnyValue(x => x.ViewModel)
+                .Select(vm => vm is null
+                    ? Observable.Return<string?>(null)
+                    : System.Reactive.Linq.Observable.Switch(vm.WhenAnyValue(x => x.CurrentWorkspace).Select(CheckoutOf))))
+            .ObserveOn(RxSchedulers.MainThreadScheduler)
+            .Subscribe(place => SetWindowTitle(FormatTitle(prefix, place)));
+        var modern = Observable.FromEventPattern<NotifyCollectionChangedEventHandler, NotifyCollectionChangedEventArgs>(
+                h => Classes.CollectionChanged += h, h => Classes.CollectionChanged -= h)
+            .Select(_ => IsModern)
+            .StartWith(IsModern);
+        var coversBand = System.Reactive.Linq.Observable.Switch(this.WhenAnyValue(x => x.ViewModel)
+                .Select(vm => vm is null
+                    ? Observable.Return(false)
+                    : vm.WhenAnyValue(x => x.IsSearchOpen)))
+            .CombineLatest(_commandPaletteOpen.StartWith(false), (search, palette) => search || palette);
+        InstanceTitle.Bind(IsVisibleProperty, this.GetObservable(IsExtendedIntoWindowDecorationsProperty)
+            .CombineLatest(OnboardingPane.GetObservable(IsVisibleProperty), modern, coversBand,
+                DrawsInstanceTitle));
+    }
+
+    /// Modern's empty band: the launcher, or a session. A view that fills the band draws no label.
+    internal static bool DrawsInstanceTitle(bool extended, bool onboarding, bool modern, bool covered) =>
+        extended && !onboarding && modern && !covered;
+
+    readonly System.Reactive.Subjects.Subject<bool> _commandPaletteOpen = new();
+
+    void SetCommandPaletteOpen(bool open) => _commandPaletteOpen.OnNext(open);
+
+    static IObservable<string?> CheckoutOf(ISessionWorkspace? workspace) => workspace switch {
+        WorkspaceViewModel local => local.WhenAnyValue(x => x.RepoLabelText),
+        RemoteSessionViewModel remote => remote.WhenAnyValue(x => x.RepoLabelText),
+        _ => Observable.Return<string?>(null),
+    };
+
+    /// App name, then the open checkout. A session on the repository itself names the repository
+    /// alone; the subtitle's "main checkout" is that repository.
+    internal static string FormatTitle(string prefix, string? place) {
+        var checkout = CheckoutForTitle(place);
+        return checkout is null ? prefix : $"{prefix} — {checkout}";
+    }
+
+    static string? CheckoutForTitle(string? place) {
+        if (string.IsNullOrWhiteSpace(place) || place.Trim() is not { Length: > 0 } text || text == "—") return null;
+        const string Main = " / main checkout";
+        const string Borrowed = " · borrowed";
+        var borrowed = text.EndsWith(Borrowed, StringComparison.Ordinal);
+        var body = borrowed ? text[..^Borrowed.Length] : text;
+        if (body.EndsWith(Main, StringComparison.Ordinal)) body = body[..^Main.Length];
+        if (body.Length == 0) return null;
+        return borrowed ? body + Borrowed : body;
+    }
+
+    void SetWindowTitle(string title) {
         InstanceTitle.Text = title;
         Title = title;
-        InstanceTitle.Bind(IsVisibleProperty, this.GetObservable(IsExtendedIntoWindowDecorationsProperty)
-            .CombineLatest(OnboardingPane.GetObservable(IsVisibleProperty), (extended, onboarding) => extended && !onboarding));
     }
 
     // Windows draws its caption buttons over the top-right of the extended client area, so the
