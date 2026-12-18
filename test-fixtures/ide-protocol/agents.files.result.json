@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": 46,
+  "result": {
+    "paths": [
+      "src/Picker.cs",
+      "docs/MyPicker.md"
+    ]
+  }
+}

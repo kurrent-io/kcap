@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": 47,
+  "method": "agents/prepare_files",
+  "params": {
+    "runner": "laptop",
+    "local": false,
+    "repository": "/home/dev/src/app",
+    "query": "~/"
+  }
+}

@@ -68,6 +68,15 @@ public interface IServerLane {
     async Task<(HubCallOutcome Outcome, Capacitor.Remote.Models.SendUserInputReceiptDto? Receipt)> SendUserInputWithReceiptAsync(
             string agentId, string text, CancellationToken ct) =>
         (await SendUserInputAsync(agentId, text, [], ct).ConfigureAwait(false), null);
+    /// Asks the daemon running an agent, or the one named to start it, which commands it has. Null when the lane has no
+    /// live connection or the call failed.
+    Task<Capacitor.Cli.Core.LocalIpc.CommandsQueryReplyDto?> QueryCommandsAsync(Capacitor.Cli.Core.LocalIpc.CommandsQueryDto query, CancellationToken ct) =>
+        Task.FromResult<Capacitor.Cli.Core.LocalIpc.CommandsQueryReplyDto?>(null);
+
+    /// Asks the daemon running an agent, or the one named to start it, for the files a message can mention. Null when the
+    /// lane has no live connection or the call failed.
+    Task<Capacitor.Cli.Core.Files.FileSearchResult?> QueryFilesAsync(Capacitor.Cli.Core.LocalIpc.FilesQueryDto query, CancellationToken ct) =>
+        Task.FromResult<Capacitor.Cli.Core.Files.FileSearchResult?>(null);
     Task<HubCallOutcome> DiscardQueuedInputAsync(string agentId, Guid dispatchId, CancellationToken ct);
     Task<HubCallOutcome> SendSpecialKeyAsync(string agentId, string key, CancellationToken ct);
     Task<HubCallOutcome> SendTerminalInputAsync(string agentId, byte[] data, CancellationToken ct);

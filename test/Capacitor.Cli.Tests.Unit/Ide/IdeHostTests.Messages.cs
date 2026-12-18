@@ -1,7 +1,6 @@
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
-using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Ide;
 using Capacitor.Client;
@@ -47,8 +46,8 @@ public partial class IdeHostTests {
     public async Task A_message_is_written_the_way_the_agents_tool_reads_it(string vendor, string expected) {
         using var host = new Host();
         host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Vendor = vendor });
-        DaemonIs(host, "input/1", AgentCommandsIpc.Capability);
-        host.Ops.ListCommands = _ => [Skill("board")];
+        DaemonIs(host, "input/1", AgentLookupIpc.Capability);
+        host.Ops.QueryCommands = _ => new([Skill("board")]);
         await host.InitializeAsync();
 
         var sent = await SentAsync(host, SendPieces("a1", Text("lets start a "), Command("board"), Text(" for "), FilePiece("docs/plan.md")));
@@ -103,16 +102,15 @@ public partial class IdeHostTests {
         await Assert.That(await SentAsync(host, SendPieces("a1", Text(""), Command("compact")))).IsEqualTo("/compact");
     }
 
-    /// <summary>A list read before a skill was added would have it written as a <c>/name</c> Codex refuses.</summary>
+    /// <summary>A list read before a skill was added would have it written as a <c>/name</c> Codex refuses, so the daemon
+    /// is told which names the message holds.</summary>
     [Test]
-    public async Task A_skill_added_after_its_list_was_read_is_still_written_as_one() {
+    public async Task A_send_asks_the_daemon_for_the_commands_it_names() {
         using var host = new Host();
         host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Vendor = "codex" });
-        DaemonTakesInput(host);
-        host.ProbeCommands = (_, _) => [Skill("board")];
+        DaemonIs(host, "input/1", AgentLookupIpc.Capability);
+        host.Ops.QueryCommands = query => new([.. (query.Expected ?? []).Select(Skill)]);
         await host.InitializeAsync();
-        await host.CallAsync("agents/commands", Agent("a1"));
-        host.ProbeCommands = (_, _) => [Skill("board"), Skill("review")];
 
         await Assert.That(await SentAsync(host, SendPieces("a1", Command("review")))).IsEqualTo("$review");
     }
@@ -189,8 +187,10 @@ public partial class IdeHostTests {
     public async Task A_local_agents_commands_are_the_ones_its_daemon_lists() {
         using var host = new Host();
         host.Directory.Rows.AddOrUpdate(Row("a1", App));
-        DaemonIs(host, AgentCommandsIpc.Capability);
-        host.Ops.ListCommands = _ => [new("compact", "Compact the conversation", "[instructions]", BuiltIn: true)];
+        DaemonIs(host, AgentLookupIpc.Capability);
+        host.Ops.QueryCommands = query => query.AgentId == "a1"
+            ? new([new("compact", "Compact the conversation", "[instructions]", BuiltIn: true)])
+            : new([], AgentLookupIpc.UnknownAgent);
         await host.InitializeAsync();
 
         var result = (await host.CallAsync("agents/commands", Agent("a1")))["result"]!;
@@ -199,23 +199,42 @@ public partial class IdeHostTests {
             """{"commands":[{"name":"compact","description":"Compact the conversation","argument_hint":"[instructions]","built_in":true}]}"""))).IsTrue();
     }
 
+    /// <summary>A terminal steered here is not one the daemon hosts, so it is asked about by its folder and account.</summary>
     [Test]
-    public async Task An_agent_its_daemon_lists_nothing_for_is_asked_through_its_tool() {
+    public async Task An_agent_its_daemon_does_not_host_is_asked_about_by_its_folder() {
         using var host = new Host();
-        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { WorktreePath = Lib, AccountDirectory = "/acct" });
-        DaemonIs(host);
-        host.ProbeCommands = (directory, account) => [Skill($"{directory} as {account?.Directory}")];
+        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { WorktreePath = Lib, AccountId = "acct-1" });
+        DaemonIs(host, AgentLookupIpc.Capability);
+        host.Ops.QueryCommands = query => query.AgentId is not null
+            ? new([], AgentLookupIpc.UnknownAgent)
+            : new([Skill($"{query.Directory} as {query.AccountId}")]);
         await host.InitializeAsync();
 
         var result = (await host.CallAsync("agents/commands", Agent("a1")))["result"]!;
 
-        await Assert.That(result["commands"]![0]!["name"]!.GetValue<string>()).IsEqualTo($"{Lib} as /acct");
+        await Assert.That(result["commands"]![0]!["name"]!.GetValue<string>()).IsEqualTo($"{Lib} as acct-1");
+    }
+
+    [Test]
+    [Arguments(null, "daemon_unreachable")]
+    [Arguments("input/1", "daemon_outdated")]
+    public async Task A_local_agents_commands_say_why_the_daemon_cannot_list_them(string? capability, string reason) {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App));
+        if (capability is not null) DaemonIs(host, capability);
+        await host.InitializeAsync();
+
+        var result = (await host.CallAsync("agents/commands", Agent("a1")))["result"]!;
+
+        await Assert.That(result["reason"]!.GetValue<string>()).IsEqualTo(reason);
+        await Assert.That(host.Ops.QueryCommands).IsNull();
     }
 
     [Test]
     public async Task An_agent_nothing_has_listed_commands_for_says_so() {
         using var host = new Host();
         host.Directory.Rows.AddOrUpdate(RemoteAgent("r1"));
+        host.Lane.QueryCommands = _ => new([], AgentLookupIpc.NotReported);
         await host.InitializeAsync();
 
         var result = (await host.CallAsync("agents/commands", Agent("r1")))["result"]!;
@@ -224,49 +243,72 @@ public partial class IdeHostTests {
         await Assert.That(result["reason"]!.GetValue<string>()).IsEqualTo("not_reported");
     }
 
+    /// <summary>A remote daemon reports its agent's list as the agent starts, so a skill added since is asked for.</summary>
     [Test]
-    public async Task Commands_are_listed_before_a_start_on_this_machine_under_the_account_it_would_use() {
+    public async Task A_remote_agents_skill_its_report_lacks_is_asked_of_its_daemon() {
         using var host = new Host();
-        host.Accounts[(HarnessId.Claude, "acct-1")] = new ResolvedAccount("/acct", "acct-1", "Work");
-        host.ProbeCommands = (directory, account) => [Skill($"{directory} as {account?.Directory}")];
+        host.Directory.Rows.AddOrUpdate(RemoteAgent("r1") with { Vendor = "codex" });
+        host.RemoteAgents.Cache.AddOrUpdate(Reported("r1", "board"));
+        CommandsQueryDto? asked = null;
+        host.Lane.QueryCommands = query => { asked = query; return new([Skill("board"), Skill("review")]); };
+        await host.InitializeAsync();
+
+        await host.CallAsync("agents/send", SendPieces("r1", Command("review")));
+
+        await Assert.That(host.Lane.UserInputs).IsEquivalentTo([("r1", "$review")]);
+        await Assert.That(asked).IsEquivalentTo(new CommandsQueryDto("r1", Expected: ["review"]));
+    }
+
+    [Test]
+    public async Task Commands_before_a_start_on_this_machine_are_the_daemons_for_the_account_named() {
+        using var host = new Host();
+        DaemonIs(host, AgentLookupIpc.Capability);
+        host.Ops.QueryCommands = query => new([Skill($"{query.Vendor} in {query.Directory} as {query.AccountId}")]);
         await host.InitializeAsync();
 
         var result = (await host.CallAsync("agents/prepare_commands", new JsonObject {
             ["runner"] = host.Daemon.DaemonName, ["local"] = true, ["repository"] = App, ["vendor"] = "claude", ["account_id"] = "acct-1",
         }))["result"]!;
 
-        await Assert.That(result["commands"]![0]!["name"]!.GetValue<string>()).IsEqualTo($"{App} as /acct");
+        await Assert.That(result["commands"]![0]!["name"]!.GetValue<string>()).IsEqualTo($"claude in {App} as acct-1");
     }
 
-    /// <summary>A launch refuses an account its vendor does not hold, so a listing opens no other vendor's directory.</summary>
     [Test]
-    public async Task Commands_are_not_listed_under_another_vendors_account() {
+    public async Task An_account_the_daemon_refuses_is_the_reason_there_are_no_commands() {
         using var host = new Host();
-        host.Accounts[(HarnessId.Claude, "acct-1")] = new ResolvedAccount("/acct", "acct-1", "Work");
+        DaemonIs(host, AgentLookupIpc.Capability);
+        host.Ops.QueryCommands = _ => new([], $"{AccountResolution.Unavailable}: codex has no account acct-1");
         await host.InitializeAsync();
 
-        var reply = await host.CallAsync("agents/prepare_commands", new JsonObject {
-            ["runner"] = host.Daemon.DaemonName, ["local"] = true, ["repository"] = App, ["vendor"] = "codex", ["account_id"] = "acct-1",
-        });
+        var result = (await host.CallAsync("agents/prepare_commands", new JsonObject {
+            ["runner"] = host.Daemon.DaemonName,
+            ["local"] = true,
+            ["repository"] = App,
+            ["vendor"] = "codex",
+            ["account_id"] = "acct-1",
+        }))["result"]!;
 
-        await Assert.That(reply["error"]!["data"]!["code"]!.GetValue<string>()).IsEqualTo(AccountResolution.Unavailable);
+        await Assert.That(result["reason"]!.GetValue<string>()).IsEqualTo(AccountResolution.Unavailable);
     }
 
-    /// <summary>The daemon reads a Codex agent's skills as it starts, so a later one is only in the tool's own answer.</summary>
     [Test]
-    public async Task A_skill_added_after_the_agent_started_is_still_written_as_one() {
+    public async Task Commands_before_a_start_on_another_machine_are_asked_of_its_daemon() {
         using var host = new Host();
-        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Vendor = "codex" });
-        DaemonIs(host, "input/1", AgentCommandsIpc.Capability);
-        host.Ops.ListCommands = _ => [Skill("board")];
-        host.ProbeCommands = (_, _) => [Skill("board"), Skill("review")];
+        host.Lane.QueryCommands = query => query.Daemon == "other-box" && query.Directory == App ? new([Skill("review")]) : null;
         await host.InitializeAsync();
 
-        await Assert.That(await SentAsync(host, SendPieces("a1", Command("review")))).IsEqualTo("$review");
+        var result = (await host.CallAsync("agents/prepare_commands", new JsonObject {
+            ["runner"] = "other-box",
+            ["local"] = false,
+            ["repository"] = App,
+            ["vendor"] = "claude",
+        }))["result"]!;
+
+        await Assert.That(result["commands"]![0]!["name"]!.GetValue<string>()).IsEqualTo("review");
     }
 
     [Test]
-    public async Task Commands_before_a_start_on_another_machine_say_why_there_are_none() {
+    public async Task Commands_before_a_start_say_the_server_cannot_reach_the_daemon() {
         using var host = new Host();
         await host.InitializeAsync();
 
@@ -274,13 +316,14 @@ public partial class IdeHostTests {
             ["runner"] = "other-box", ["local"] = false, ["repository"] = App, ["vendor"] = "claude",
         }))["result"]!;
 
-        await Assert.That(result["reason"]!.GetValue<string>()).IsEqualTo("other_machine");
+        await Assert.That(result["reason"]!.GetValue<string>()).IsEqualTo("daemon_unreachable");
     }
 
     [Test]
     public async Task A_first_message_is_written_from_the_checkouts_own_commands() {
         using var host = new Host();
-        host.ProbeCommands = (directory, _) => directory == App ? [Skill("review")] : [];
+        DaemonIs(host, AgentLookupIpc.Capability);
+        host.Ops.QueryCommands = query => query.Directory == App ? new([Skill("review")]) : new([]);
         await host.InitializeAsync();
         var start = Start("codex", local: true, Command("review"), Text(" the last commit"));
         start["runner"] = host.Daemon.DaemonName;
@@ -290,11 +333,28 @@ public partial class IdeHostTests {
         await Assert.That(host.Launch.Requests.Single().Prompt).IsEqualTo("$review the last commit");
     }
 
+    /// <summary>A start on another computer names its skills as that computer's daemon lists them.</summary>
+    [Test]
+    public async Task A_first_message_on_another_machine_is_written_from_its_daemons_commands() {
+        using var host = new Host();
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { Viewer });
+        host.Lane.DaemonsHandler = () => Task.FromResult<IReadOnlyList<DaemonInfo>?>([Daemon("other-box", Viewer)]);
+        host.Lane.QueryCommands = query => query.Daemon == "other-box" ? new([Skill("review")]) : null;
+        await host.InitializeAsync();
+
+        var start = Start("codex", local: false, Command("review"));
+        start["runner"] = "other-box";
+        await host.CallAsync("agents/start", start);
+
+        await Assert.That(host.Launch.Requests.Single().Prompt).IsEqualTo("$review");
+    }
+
     /// <summary>A resume runs under the account that recorded the session, so its skills are that account's.</summary>
     [Test]
     public async Task A_resumes_first_message_is_written_from_its_recorded_accounts_commands() {
         using var host = Resumable(Ended() with { Vendor = "codex" });
-        host.ProbeCommands = (_, account) => account?.Directory == "/home/me/.claude" ? [Skill("review")] : [];
+        DaemonIs(host, ResumeInPlaceWire.Capability, AgentLookupIpc.Capability);
+        host.Ops.QueryCommands = query => query.AccountDirectory == "/home/me/.claude" ? new([Skill("review")]) : new([]);
         await host.InitializeAsync();
 
         await host.CallAsync("agents/start", new JsonObject {
@@ -302,6 +362,53 @@ public partial class IdeHostTests {
         });
 
         await Assert.That(host.Launch.Requests.Single().Prompt).IsEqualTo("$review");
+    }
+
+    [Test]
+    public async Task A_local_agents_files_are_its_daemons_search_of_its_folder() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App));
+        DaemonIs(host, AgentLookupIpc.Capability);
+        host.Ops.QueryFiles = query => query.AgentId == "a1" ? new([$"{query.Query}.cs"], null) : new([], AgentLookupIpc.UnknownAgent);
+        await host.InitializeAsync();
+
+        var result = (await host.CallAsync("agents/files", new JsonObject { ["agent_id"] = "a1", ["query"] = "Picker" }))["result"]!;
+
+        await Assert.That(JsonNode.DeepEquals(result, JsonNode.Parse("""{"paths":["Picker.cs"]}"""))).IsTrue();
+    }
+
+    [Test]
+    public async Task A_remote_agents_files_say_why_its_daemon_refused() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(RemoteAgent("r1"));
+        host.Lane.QueryFiles = query => query.AgentId == "r1" ? new([], AgentLookupIpc.FolderRefused) : null;
+        await host.InitializeAsync();
+
+        var result = (await host.CallAsync("agents/files", new JsonObject { ["agent_id"] = "r1", ["query"] = "~/" }))["result"]!;
+
+        await Assert.That(result["paths"]!.AsArray()).IsEmpty();
+        await Assert.That(result["reason"]!.GetValue<string>()).IsEqualTo(AgentLookupIpc.FolderRefused);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Files_before_a_start_are_searched_by_the_daemon_that_would_start_it(bool local) {
+        using var host = new Host();
+        DaemonIs(host, AgentLookupIpc.Capability);
+        host.Ops.QueryFiles = query => new([$"here {query.Directory}"], null);
+        host.Lane.QueryFiles = query => new([$"{query.Daemon} {query.Directory}"], null);
+        await host.InitializeAsync();
+        var runner = local ? host.Daemon.DaemonName : "other-box";
+
+        var result = (await host.CallAsync("agents/prepare_files", new JsonObject {
+            ["runner"] = runner,
+            ["local"] = local,
+            ["repository"] = App,
+            ["query"] = "a",
+        }))["result"]!;
+
+        await Assert.That(result["paths"]![0]!.GetValue<string>()).IsEqualTo(local ? $"here {App}" : $"other-box {App}");
     }
 
     [Test]

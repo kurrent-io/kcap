@@ -3,8 +3,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
-using Capacitor.Cli.Core.Accounts;
-using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Client;
 using Capacitor.Remote.Models;
@@ -39,15 +37,15 @@ internal sealed class AgentControlHost {
     readonly LocalKeyPress _pressLocally;
     readonly IHeldMessagesApi _held;
     readonly Action<string, Guid, HeldMessageDecisionOutcome> _decided;
-    readonly HarnessCommandProbes _probes;
+    readonly AgentLookup _lookup;
 
     /// <param name="decided">Takes what the server answered a decision on a held message, and reads the agent's held
     /// messages again.</param>
-    /// <param name="probes">Lists an agent's commands where this machine's daemon cannot.</param>
+    /// <param name="lookup">Asks the daemon running an agent which commands and files it has.</param>
     public AgentControlHost(
             IdeHost host, ILocalControlOps ops, IServerLane lane, IRemoteAgentsService remoteAgents, IObservable<AttachStatus> daemon,
             LocalKeyPress pressLocally, IHeldMessagesApi held, Action<string, Guid, HeldMessageDecisionOutcome> decided,
-            HarnessCommandProbes probes) {
+            AgentLookup lookup) {
         _host = host;
         _ops = ops;
         _lane = lane;
@@ -56,7 +54,7 @@ internal sealed class AgentControlHost {
         _pressLocally = pressLocally;
         _held = held;
         _decided = decided;
-        _probes = probes;
+        _lookup = lookup;
     }
 
     public void Attach(IdeRpcLoop loop) {
@@ -65,6 +63,7 @@ internal sealed class AgentControlHost {
         loop.Handle("agents/rename", RenameAsync);
         loop.Handle("agents/send", SendAsync);
         loop.HandleAside("agents/commands", CommandsAsync);
+        loop.HandleAside("agents/files", FilesAsync);
         loop.Handle("agents/cancel_turn", CancelTurnAsync);
         loop.Handle("agents/compact", CompactAsync);
         loop.Handle("agents/discard_queued", DiscardQueuedAsync);
@@ -138,7 +137,7 @@ internal sealed class AgentControlHost {
 
     async Task<string> WriteAsync(MessagePiece[] message, AgentRow row, CancellationToken ct) =>
         MessageSpelling.Write(message, row.Vendor, MessageSpelling.NeedsCommands(message, row.Vendor)
-            ? await CommandsOfAsync(row, ct, MessageSpelling.CommandsIn(message))
+            ? (await CommandsOfAsync(row, ct, [.. MessageSpelling.CommandsIn(message)])).Commands
             : []);
 
     async Task<JsonNode?> CommandsAsync(JsonObject? parameters, CancellationToken ct) {
@@ -149,29 +148,37 @@ internal sealed class AgentControlHost {
         return JsonSerializer.SerializeToNode(AgentCommandsResult.From(await CommandsOfAsync(row, ct)), IdeJsonContext.Default.AgentCommandsResult);
     }
 
-    /// <summary>What the daemon running the agent last listed: this machine's is asked, and another's reported it to the
-    /// server. An agent here that its daemon lists none for is asked through its coding tool.</summary>
+    /// <summary>What the daemon running the agent lists. Another computer's reported its list to the server, which is
+    /// asked only for a name the report lacks. A terminal steered here that the daemon does not host is listed for its
+    /// folder.</summary>
     /// <param name="expected">Names the list should hold. The daemon lists an agent's as it starts, so one added since is
-    /// looked for through the tool.</param>
-    async Task<IReadOnlyList<HostedAgentCommand>> CommandsOfAsync(AgentRow row, CancellationToken ct, IEnumerable<string>? expected = null) {
-        if (row.Origin == AgentOrigin.Remote) {
-            var reported = _remoteAgents.Agents.Lookup(row.Id);
-            return reported is { HasValue: true, Value.Commands: { } commands }
-                ? [.. commands.Items.Select(command => new HostedAgentCommand(command.Name, command.Description, command.ArgumentHint, command.BuiltIn))]
-                : [];
+    /// looked for again.</param>
+    async Task<CommandsQueryReplyDto> CommandsOfAsync(AgentRow row, CancellationToken ct, string[]? expected = null) {
+        var local = row.Origin == AgentOrigin.Local;
+        if (!local && _remoteAgents.Agents.Lookup(row.Id) is { HasValue: true, Value.Commands: { } commands }) {
+            HostedAgentCommand[] reported = [.. commands.Items.Select(c => new HostedAgentCommand(c.Name, c.Description, c.ArgumentHint, c.BuiltIn))];
+            if (reported.Length > 0 && (expected is null || expected.All(name => reported.Any(c => c.Name == name)))) return new(reported);
         }
 
-        var status = await _daemon.FirstAsync();
-        if (status is { State: AttachState.Connected, Capabilities: { } capabilities } && capabilities.Contains(AgentCommandsIpc.Capability)
-         && await _ops.ListCommandsAsync(row.Id, ct) is { Count: > 0 } listed
-         && (expected is null || expected.All(name => listed.Any(command => command.Name == name))))
-            return listed;
-        if ((row.WorktreePath ?? row.RepoPath) is not { Length: > 0 } directory) return [];
+        var reply = await _lookup.CommandsAsync(new CommandsQueryDto(row.Id, Expected: expected), local, ct);
+        if (!local || reply.Reason != AgentLookupIpc.UnknownAgent || (row.WorktreePath ?? row.RepoPath) is not { Length: > 0 } directory) return reply;
 
-        var account = row.AccountDirectory is { Length: > 0 } accountDirectory
-            ? new ResolvedAccount(accountDirectory, row.AccountId, row.AccountLabel ?? "")
-            : null;
-        return await _probes.ListAsync(directory, HarnessId.From(row.Vendor), account, expected).WaitAsync(ct);
+        return await _lookup.CommandsAsync(new CommandsQueryDto(Vendor: row.Vendor, Directory: directory, AccountId: row.AccountId, Expected: expected), local, ct);
+    }
+
+    async Task<JsonNode?> FilesAsync(JsonObject? parameters, CancellationToken ct) {
+        RequireInitialized();
+        var request = IdeHost.Read(parameters, IdeJsonContext.Default.AgentFilesParams);
+        if (request.Query is null) throw IdeHost.InvalidParams("query is required");
+        var (row, failedLaunch) = Target(request.AgentId);
+        if (failedLaunch) throw Refused("not_running");
+
+        var local = row.Origin == AgentOrigin.Local;
+        var found = await _lookup.FilesAsync(new FilesQueryDto(request.Query, row.Id), local, ct);
+        if (local && found.Refusal == AgentLookupIpc.UnknownAgent && (row.WorktreePath ?? row.RepoPath) is { Length: > 0 } directory)
+            found = await _lookup.FilesAsync(new FilesQueryDto(request.Query, Directory: directory), local, ct);
+
+        return JsonSerializer.SerializeToNode(new AgentFilesResult(found.Paths, found.Refusal), IdeJsonContext.Default.AgentFilesResult);
     }
 
     async Task<JsonNode?> CompactAsync(JsonObject? parameters, CancellationToken ct) {

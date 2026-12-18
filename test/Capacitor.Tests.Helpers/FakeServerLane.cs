@@ -186,6 +186,18 @@ public sealed class FakeServerLane : IServerLane {
         return UserInputHandler(agentId);
     }
 
+    /// <summary>What the server passes back from a daemon about an agent's commands; null as with no live connection.</summary>
+    public Func<Capacitor.Cli.Core.LocalIpc.CommandsQueryDto, Capacitor.Cli.Core.LocalIpc.CommandsQueryReplyDto?> QueryCommands { get; set; } = _ => null;
+
+    public Task<Capacitor.Cli.Core.LocalIpc.CommandsQueryReplyDto?> QueryCommandsAsync(Capacitor.Cli.Core.LocalIpc.CommandsQueryDto query, CancellationToken ct) =>
+        Task.FromResult(QueryCommands(query));
+
+    /// <summary>What the server passes back from a daemon's file search; null as with no live connection.</summary>
+    public Func<Capacitor.Cli.Core.LocalIpc.FilesQueryDto, Capacitor.Cli.Core.Files.FileSearchResult?> QueryFiles { get; set; } = _ => null;
+
+    public Task<Capacitor.Cli.Core.Files.FileSearchResult?> QueryFilesAsync(Capacitor.Cli.Core.LocalIpc.FilesQueryDto query, CancellationToken ct) =>
+        Task.FromResult(QueryFiles(query));
+
     public Task<HubCallOutcome> DiscardQueuedInputAsync(string agentId, Guid dispatchId, CancellationToken ct) => DiscardHandler(dispatchId);
 
     /// <summary>What a receipted send answers once the hub took it; null as from a server without the receipted method.</summary>
