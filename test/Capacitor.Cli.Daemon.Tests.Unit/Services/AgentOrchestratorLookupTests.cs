@@ -18,7 +18,7 @@ public class AgentOrchestratorLookupTests {
             new CaptureServerConnection(), new SpyPtyProcessFactory(new OneChunkThenBlockPtyProcess()),
             new Dictionary<string, IHostedAgentLauncher>(), allowedRepoPath);
 
-    static HarnessCommandProbes Probes(Func<string, ResolvedAccount?, IReadOnlyList<HostedAgentCommand>> list) => new(
+    static HarnessCommandProbes Probes(Func<string, ResolvedAccount?, IReadOnlyList<HostedAgentCommand>?> list) => new(
         new Dictionary<HarnessId, HarnessCommandProbes.Probe> { [HarnessId.Claude] = (directory, account, _) => Task.FromResult(list(directory, account)) },
         CancellationToken.None);
 
@@ -136,5 +136,21 @@ public class AgentOrchestratorLookupTests {
         var reply = await orch.QueryCommandsAsync(new CommandsQueryDto(Vendor: "gemini", Directory: repo), local: true, CancellationToken.None);
 
         await Assert.That(reply.Reason).IsEqualTo(AgentLookupIpc.NotReported);
+    }
+
+    /// <summary>A tool that could not be asked has not said it has no commands.</summary>
+    [Test]
+    public async Task A_probe_that_failed_says_so_before_a_start_and_for_a_running_agent() {
+        var repo = Tmp.CreateDir("repo");
+        await using var orch = Build();
+        var compact = new HostedAgentCommand("compact", null, null, BuiltIn: true);
+        orch.SeedAgentForTest("a1", vendor: "claude").Commands = [compact];
+        orch.CommandProbesForTests = Probes((_, _) => null);
+
+        var before = await orch.QueryCommandsAsync(new CommandsQueryDto(Vendor: "claude", Directory: repo), local: true, CancellationToken.None);
+        var running = await orch.QueryCommandsAsync(new CommandsQueryDto("a1", Expected: ["review"]), local: true, CancellationToken.None);
+
+        await Assert.That(before).IsEquivalentTo(new CommandsQueryReplyDto([], AgentLookupIpc.ProbeFailed));
+        await Assert.That(running).IsEquivalentTo(new CommandsQueryReplyDto([compact], AgentLookupIpc.ProbeFailed));
     }
 }

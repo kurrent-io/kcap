@@ -14,7 +14,7 @@ public class ComposerPickerTests {
             IReadOnlyList<HostedAgentCommand>? commands = null, IReadOnlyList<string>? repo = null,
             Func<string, IReadOnlyList<string>>? folder = null, List<string>? reads = null, ComposerContext? context = null) =>
         new(Observable.Return<ComposerContext?>(context ?? Repo),
-            new CommandCompletion(_ => Task.FromResult(commands ?? []), harness => harness == HarnessId.Codex ? '$' : '/'),
+            new CommandCompletion(_ => Task.FromResult<IReadOnlyList<HostedAgentCommand>?>(commands ?? []), harness => harness == HarnessId.Codex ? '$' : '/'),
             new MentionCompletion(
                 _ => {
                     reads?.Add("repo");
@@ -54,6 +54,19 @@ public class ComposerPickerTests {
             .IsEqualTo(("/review ", 8));
     }
 
+    /// <summary>The notice is the only row, and picking it leaves the text as typed.</summary>
+    [Test]
+    public async Task A_command_query_whose_commands_could_not_be_listed_shows_the_notice_alone() {
+        var picker = new ComposerPicker(Observable.Return<ComposerContext?>(Repo),
+            new CommandCompletion(_ => Task.FromResult<IReadOnlyList<HostedAgentCommand>?>(null), _ => '/'),
+            new MentionCompletion(_ => Task.FromResult<IReadOnlyList<string>>([]), (_, _) => Task.FromResult<IReadOnlyList<string>>([])));
+
+        await picker.UpdateAsync("/rev", 4);
+
+        await Assert.That(picker.Rows).IsEquivalentTo(new object[] { CommandsUnlisted.Row });
+        await Assert.That(ComposerPicker.Insert(CommandsUnlisted.Row, "/rev", 4)).IsEqualTo(("/rev", 4));
+    }
+
     [Test]
     public async Task A_listing_is_read_once_per_query_and_again_after_it_ends() {
         var reads = new List<string>();
@@ -90,7 +103,7 @@ public class ComposerPickerTests {
         using var picker = new ComposerPicker(context,
             new CommandCompletion(c => {
                 reads.Add($"commands {c.Directory}");
-                return Task.FromResult<IReadOnlyList<HostedAgentCommand>>([]);
+                return Task.FromResult<IReadOnlyList<HostedAgentCommand>?>([]);
             }, _ => '/'),
             new MentionCompletion(
                 dir => {

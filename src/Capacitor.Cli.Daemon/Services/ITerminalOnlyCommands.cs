@@ -5,5 +5,9 @@ internal interface ITerminalOnlyCommands {
     /// <summary>What the sender is told, as a sentence the surfaces show as it stands.</summary>
     const string Refusal = "switch to the terminal to send this command";
 
-    Task<bool> IsTerminalOnlyAsync(string text, CancellationToken ct);
+    /// <summary>Told when the coding tool could not list its commands, so none can be told apart.</summary>
+    const string Unlisted = "the agent's commands could not be listed; try again shortly";
+
+    /// <summary>Null to paste <paramref name="text"/>; otherwise <see cref="Refusal"/> or <see cref="Unlisted"/>.</summary>
+    Task<string?> RefusalAsync(string text, CancellationToken ct);
 }

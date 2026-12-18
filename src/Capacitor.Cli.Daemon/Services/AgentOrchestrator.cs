@@ -4081,18 +4081,24 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         agent.TerminalOnlyCommands = commands;
         _ = commands.Refresh(_shutdownCts.Token);
 
-        async Task<IReadOnlyList<ClaudeCommand>> ListAsync(CancellationToken ct) {
+        async Task<IReadOnlyList<ClaudeCommand>?> ListAsync(CancellationToken ct) {
+            // A listing asked for again after a failure can outlive this instance, and a resume reuses its id.
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, agent.ExitedCts.Token);
             var listed = await ClaudeCommandProbe.ListAsync(
-                _harnesses, worktreePath, agent.Account, _config.Home, _time, TimeSpan.FromSeconds(30), LogClaudeCommandProbe, ct);
+                _harnesses, worktreePath, agent.Account, _config.Home, _time, TimeSpan.FromSeconds(30), LogClaudeCommandProbe, lifetime.Token);
 
-            if (listed.Count > 0) {
+            if (listed is { Count: > 0 }) {
                 SetCommands(agent, ClaudeCommand.TakenFromComposer(listed));
-                _ = OnceRegisteredAsync(agent, () => agent.Commands is { Count: > 0 } latest ? _server.ReportAgentCommandsAsync(agent.Id, latest) : Task.CompletedTask);
+                _ = OnceRegisteredAsync(agent, () => IsCurrent(agent) && agent.Commands is { Count: > 0 } latest
+                    ? _server.ReportAgentCommandsAsync(agent.Id, latest)
+                    : Task.CompletedTask);
             }
 
             return listed;
         }
     }
+
+    bool IsCurrent(AgentInstance agent) => _agents.TryGetValue(agent.Id, out var current) && ReferenceEquals(current, agent);
 
     /// <summary>
     /// Reports the CONCRETE resolved model for an explicit-model reviewer launch via the
@@ -5307,6 +5313,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             or AttachmentRefusals.NeedsOwnedWorktree
             or AttachmentRefusals.QuitTakesNone
             or ITerminalOnlyCommands.Refusal
+            or ITerminalOnlyCommands.Unlisted
         || error.StartsWith("attachment ", StringComparison.Ordinal);
 
     /// <summary>Reports a drop to the server, when the dispatch carried an id to name. Never throws:
@@ -5451,10 +5458,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             AgentInstance agent, string text, string[]? attachmentIds, Guid? dispatchId = null, bool fromOwner = false, bool onlyIfWaiting = false) {
         if (string.IsNullOrWhiteSpace(text) && attachmentIds is not { Length: > 0 }) return InputDeliveryOutcome.Drop(SendInputDropReason.TextEmpty);
 
-        if (agent.TerminalOnlyCommands is { } terminalOnly && await terminalOnly.IsTerminalOnlyAsync(text, _shutdownCts.Token)) {
-            LogSendInputTerminalOnlyCommand(agent.Id, agent.Runtime.Vendor);
+        if (agent.TerminalOnlyCommands is { } terminalOnly && await terminalOnly.RefusalAsync(text, _shutdownCts.Token) is { } refusal) {
+            LogSendInputCommandRefused(agent.Id, agent.Runtime.Vendor, refusal);
 
-            return InputDeliveryOutcome.Drop(SendInputDropReason.DeliveryFailed, ITerminalOnlyCommands.Refusal);
+            return InputDeliveryOutcome.Drop(SendInputDropReason.DeliveryFailed, refusal);
         }
 
         // Refused before the section, so nothing is downloaded for a message that was never going to
@@ -7635,8 +7642,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     [LoggerMessage(Level = LogLevel.Warning, Message = "SendInput dropped: agent {AgentId} cannot take attachments ({Detail})")]
     partial void LogSendInputAttachmentsRefused(string agentId, string detail);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "SendInput dropped: agent {AgentId} ({Vendor}) takes that slash command from its terminal only")]
-    partial void LogSendInputTerminalOnlyCommand(string agentId, string vendor);
+    [LoggerMessage(Level = LogLevel.Information, Message = "SendInput dropped: agent {AgentId} ({Vendor}) refused a slash command: {Refusal}")]
+    partial void LogSendInputCommandRefused(string agentId, string vendor, string refusal);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "SendInput dropped: agent {AgentId} not found on this daemon ({KnownAgents} agents registered)")]
     partial void LogSendInputUnknownAgent(string agentId, int knownAgents);
