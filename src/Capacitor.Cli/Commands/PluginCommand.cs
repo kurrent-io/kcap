@@ -2126,7 +2126,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         // The MCP file and ~/.kiro/skills are independent of the agent clone, so `--skip-kiro-hooks`,
         // --tools-only, or a clone that failed for want of kiro-cli leaves them installed without it.
         var kiroAlreadyInstalled = KiroHooksInstaller.IsInstalled(agentPath);
-        var crewAlreadyInstalled = KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript);
+        var crewAlreadyInstalled = KiroCrewHookInstaller.IsInstalled(crew.SpawnHook);
         var toolsOnly            = ToolsOnly(args, refreshOnly, kiroAlreadyInstalled || crewAlreadyInstalled);
 
         if (refreshOnly && !kiroAlreadyInstalled && !crewAlreadyInstalled
@@ -2210,7 +2210,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
         // Without kiro-cli, Crew's sessions are all there is to store, so its hook is a whole install.
         if (cliMissing) {
-            var crewStored = KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript);
+            var crewStored = KiroCrewHookInstaller.IsInstalled(crew.SpawnHook);
             var line       = CodingAgentsStep.KiroCliMissingLine(args.Contains("--skip-kiro-mcp"), skipSkills, crewStored);
             hooksFailed = !crewStored;
 
@@ -2253,26 +2253,26 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             return;
         }
 
-        var wiredBefore = KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript) || KiroCrewHookInstaller.WasRemoved(crew.SpawnHookScript);
+        var wiredBefore = KiroCrewHookInstaller.IsInstalled(crew.SpawnHook) || KiroCrewHookInstaller.WasRemoved(crew.SpawnHook);
         var kcapDir     = env.Binaries.Resolve("kcap") is { } kcap ? Path.GetDirectoryName(kcap) : null;
 
-        var outcome = refreshOnly && KiroCrewHookInstaller.WasRemoved(crew.SpawnHookScript)
+        var outcome = refreshOnly && KiroCrewHookInstaller.WasRemoved(crew.SpawnHook)
             ? KiroCrewHookInstaller.Outcome.Unchanged
-            : KiroCrewHookInstaller.Install(crew.SpawnHookScript, kcapDir);
+            : KiroCrewHookInstaller.Install(crew.SpawnHook, kcapDir);
 
         switch (outcome) {
             case KiroCrewHookInstaller.Outcome.Written:
                 await env.Stdout.WriteLineAsync(
-                    $"Kiro Crew hook installed ({crew.SpawnHookScript}). Restart Kiro Crew so its agents pick it up.");
+                    $"Kiro Crew hook installed ({crew.SpawnHook}). Restart Kiro Crew so its agents pick it up.");
                 break;
             case KiroCrewHookInstaller.Outcome.Unowned:
                 await env.Stderr.WriteLineAsync(
-                    $"Warning: {crew.SpawnHookScript} exists and was not written by kcap, so Kiro Crew sessions are not recorded. "
+                    $"Warning: {crew.SpawnHook} exists and was not written by kcap, so Kiro Crew sessions are not recorded. "
                   + "Move it aside and re-run: kcap plugin install --kiro");
                 break;
             case KiroCrewHookInstaller.Outcome.Failed:
                 _refreshFailed = true;
-                await env.Stderr.WriteLineAsync($"Warning: could not write the Kiro Crew hook to {crew.SpawnHookScript}.");
+                await env.Stderr.WriteLineAsync($"Warning: could not write the Kiro Crew hook to {crew.SpawnHook}.");
                 break;
         }
 
@@ -2340,13 +2340,13 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         var crew       = env.Harnesses.Of<KiroHarness>().Crew;
         var crewFailed = false;
 
-        switch (KiroCrewHookInstaller.Remove(crew.SpawnHookScript)) {
+        switch (KiroCrewHookInstaller.Remove(crew.SpawnHook)) {
             case KiroCrewHookInstaller.Outcome.Removed:
-                await env.Stdout.WriteLineAsync($"Kiro Crew hook removed ({crew.SpawnHookScript}).");
+                await env.Stdout.WriteLineAsync($"Kiro Crew hook removed ({crew.SpawnHook}).");
                 break;
             case KiroCrewHookInstaller.Outcome.Failed:
                 crewFailed = true;
-                await env.Stderr.WriteLineAsync($"Could not remove the Kiro Crew hook at {crew.SpawnHookScript}.");
+                await env.Stderr.WriteLineAsync($"Could not remove the Kiro Crew hook at {crew.SpawnHook}.");
                 break;
         }
 

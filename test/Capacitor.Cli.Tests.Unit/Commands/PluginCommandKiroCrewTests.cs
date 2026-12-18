@@ -64,8 +64,8 @@ public class PluginCommandKiroCrewTests {
 
         await Assert.That(await Run(env, "plugin", "install", "--kiro")).IsEqualTo(0);
 
-        await Assert.That(KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript)).IsTrue();
-        await Assert.That(await File.ReadAllTextAsync(crew.SpawnHookScript)).Contains(BinDir.Path);
+        await Assert.That(KiroCrewHookInstaller.IsInstalled(crew.SpawnHook)).IsTrue();
+        await Assert.That(await File.ReadAllTextAsync(crew.SpawnHook)).Contains(BinDir.Path);
         foreach (var name in AgentsSkillsInstaller.SourceNames)
             await Assert.That(AgentsSkillsInstaller.HasSkill(crew.SkillsDir, name)).IsTrue().Because($"kcap-{name} should reach Crew");
     }
@@ -95,7 +95,7 @@ public class PluginCommandKiroCrewTests {
 
         await Assert.That(await Run(env, "plugin", "install", "--kiro", "--if-installed")).IsEqualTo(0);
 
-        await Assert.That(KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript)).IsTrue();
+        await Assert.That(KiroCrewHookInstaller.IsInstalled(crew.SpawnHook)).IsTrue();
         await Assert.That(AgentsSkillsInstaller.IsInstalled(crew.SkillsDir)).IsTrue();
     }
 
@@ -126,7 +126,7 @@ public class PluginCommandKiroCrewTests {
 
         await Assert.That(await Run(env, "plugin", "remove", "--kiro")).IsEqualTo(0);
 
-        await Assert.That(File.Exists(crew.SpawnHookScript)).IsFalse();
+        await Assert.That(File.Exists(crew.SpawnHook)).IsFalse();
         foreach (var name in AgentsSkillsInstaller.SourceNames)
             await Assert.That(AgentsSkillsInstaller.HasSkill(crew.SkillsDir, name)).IsFalse();
     }
@@ -142,12 +142,12 @@ public class PluginCommandKiroCrewTests {
         Home.CreateDir(".kiro", "crew");
         await Run(env, "plugin", "install", "--kiro");
 
-        File.Delete(crew.SpawnHookScript);
+        File.Delete(crew.SpawnHook);
         AgentsSkillsInstaller.Remove(crew.SkillsDir);
 
         await Assert.That(await Run(env, "plugin", "install", "--kiro", "--if-installed")).IsEqualTo(0);
 
-        await Assert.That(File.Exists(crew.SpawnHookScript)).IsFalse();
+        await Assert.That(File.Exists(crew.SpawnHook)).IsFalse();
         await Assert.That(AgentsSkillsInstaller.IsInstalled(crew.SkillsDir)).IsFalse();
     }
 
@@ -164,7 +164,7 @@ public class PluginCommandKiroCrewTests {
         await Assert.That(await Run(env, "plugin", "install", "--kiro")).IsEqualTo(0);
         await Assert.That(await Run(env, "plugin", "remove", "--kiro")).IsEqualTo(0);
 
-        await Assert.That(await File.ReadAllTextAsync(crew.SpawnHookScript)).IsEqualTo("#!/bin/sh\necho mine\n");
+        await Assert.That(await File.ReadAllTextAsync(crew.SpawnHook)).IsEqualTo("#!/bin/sh\necho mine\n");
     }
 
     [Test]
@@ -177,7 +177,7 @@ public class PluginCommandKiroCrewTests {
 
         await Assert.That(await Run(env, "plugin", "install", "--kiro")).IsEqualTo(0);
 
-        await Assert.That(KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript)).IsTrue();
+        await Assert.That(KiroCrewHookInstaller.IsInstalled(crew.SpawnHook)).IsTrue();
         await Assert.That(AgentsSkillsInstaller.IsInstalled(crew.SkillsDir)).IsTrue();
         await Assert.That(env.Harnesses.IsWired(HarnessId.Kiro)).IsTrue();
         await Assert.That(stderr.ToString()).DoesNotContain("Warning");
@@ -198,11 +198,11 @@ public class PluginCommandKiroCrewTests {
 
         var env  = CrewOnlyEnv(appInstalled: true);
         var crew = env.Harnesses.Of<KiroHarness>().Crew;
-        KiroCrewHookInstaller.Install(crew.SpawnHookScript, "/old/kcap");
+        KiroCrewHookInstaller.Install(crew.SpawnHook, "/old/kcap");
 
         await Assert.That(await Run(env, "plugin", "install", "--kiro", "--if-installed", "--strict-refresh")).IsEqualTo(0);
 
-        await Assert.That(await File.ReadAllTextAsync(crew.SpawnHookScript)).Contains(BinDir.Path);
+        await Assert.That(await File.ReadAllTextAsync(crew.SpawnHook)).Contains(BinDir.Path);
     }
 
     /// <summary>kcap's agent becomes the user's default Kiro agent, which only an install they ran may do.</summary>
@@ -213,7 +213,7 @@ public class PluginCommandKiroCrewTests {
         var stderr = new StringWriter();
         var env    = CrewOnlyEnv(appInstalled: true, stderr, "kiro-cli");
         var kiro   = env.Harnesses.Of<KiroHarness>();
-        KiroCrewHookInstaller.Install(kiro.Crew.SpawnHookScript, "/old/kcap");
+        KiroCrewHookInstaller.Install(kiro.Crew.SpawnHook, "/old/kcap");
 
         await Assert.That(await Run(env, "plugin", "install", "--kiro", "--if-installed", "--strict-refresh")).IsEqualTo(0);
 

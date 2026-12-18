@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Harness.Kiro;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Harness.Kiro;
@@ -10,6 +11,41 @@ public class KiroCrewHookInstallerTests {
     // Install writes the script in this process, so a child a concurrent test forks can hold it open
     // for writing; exec'ing it directly then fails with ETXTBSY on Linux. The shell only reads it.
     string Script => Tmp.PathTo("hooks", "kcap-spawn.sh");
+
+    string HookFile => Tmp.PathTo("hooks", "kcap-spawn.json");
+
+    /// <summary>Crew on Windows runs no <c>.sh</c> script. It runs a hook file's command documents through
+    /// <c>cmd /c</c>, which finds <c>kcap.exe</c> or npm's <c>kcap.cmd</c> from an extensionless path.</summary>
+    [Test]
+    [Arguments(null, "kcap hook --kiro --event agentSpawn")]
+    [Arguments(@"C:\Users\A B\kcap\", "\"C:\\Users\\A B\\kcap\\kcap\" hook --kiro --event agentSpawn")]
+    public async Task Hook_file_runs_kcap_when_a_crew_session_starts(string? kcapDir, string command) {
+        var hook = JsonNode.Parse(KiroCrewHookInstaller.RenderHookFile(kcapDir))!["hooks"]!.AsArray().Single()!;
+
+        await Assert.That(hook["trigger"]!.GetValue<string>()).IsEqualTo("SessionStart");
+        await Assert.That(hook["action"]!["type"]!.GetValue<string>()).IsEqualTo("command");
+        await Assert.That(hook["action"]!["command"]!.GetValue<string>()).IsEqualTo(command);
+    }
+
+    [Test]
+    public async Task A_hook_file_is_installed_once_and_removed_by_kcap() {
+        await Assert.That(KiroCrewHookInstaller.Install(HookFile, @"C:\kcap")).IsEqualTo(KiroCrewHookInstaller.Outcome.Written);
+        await Assert.That(await File.ReadAllTextAsync(HookFile)).IsEqualTo(KiroCrewHookInstaller.RenderHookFile(@"C:\kcap"));
+        await Assert.That(KiroCrewHookInstaller.IsInstalled(HookFile)).IsTrue();
+        await Assert.That(KiroCrewHookInstaller.Install(HookFile, @"C:\kcap")).IsEqualTo(KiroCrewHookInstaller.Outcome.Unchanged);
+
+        await Assert.That(KiroCrewHookInstaller.Remove(HookFile)).IsEqualTo(KiroCrewHookInstaller.Outcome.Removed);
+        await Assert.That(File.Exists(HookFile)).IsFalse();
+    }
+
+    [Test]
+    public async Task Install_leaves_a_hook_file_kcap_did_not_write() {
+        const string mine = """{"hooks":[]}""";
+        Tmp.CreateFile(["hooks", "kcap-spawn.json"], mine);
+
+        await Assert.That(KiroCrewHookInstaller.Install(HookFile, null)).IsEqualTo(KiroCrewHookInstaller.Outcome.Unowned);
+        await Assert.That(await File.ReadAllTextAsync(HookFile)).IsEqualTo(mine);
+    }
 
     /// <summary>Crew skips a script without a recognised <c># event:</c> header in its first five
     /// lines and defaults an unheaded one to <c>preToolUse</c>.</summary>

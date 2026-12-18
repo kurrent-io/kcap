@@ -1,9 +1,8 @@
 namespace Capacitor.Cli.Core.Harness.Kiro;
 
 /// <summary>
-/// Filesystem layout for Kiro Crew, the desktop app that runs <c>kiro-cli acp</c> for each chat and
-/// sub-agent under profiles it generates. Crew resets those profiles' hooks at every gateway start,
-/// keeping only the executable scripts in <see cref="HooksDir"/>, and reads skills only from
+/// Filesystem layout for Kiro Crew, the desktop app that runs its bundled KAS engine for each chat and
+/// sub-agent. Crew runs the hooks it finds in <see cref="HooksDir"/> and reads skills only from
 /// <see cref="SkillsDir"/>.
 /// </summary>
 public sealed class KiroCrewPaths {
@@ -24,8 +23,9 @@ public sealed class KiroCrewPaths {
     /// </summary>
     public string HooksDir { get; }
 
-    /// <summary>kcap's <c>agentSpawn</c> script, which Crew merges into every profile it generates.</summary>
-    public string SpawnHookScript => Path.Combine(HooksDir, "kcap-spawn.sh");
+    /// <summary>kcap's <c>agentSpawn</c> hook: a script on macOS and Linux, a hook file on Windows, which
+    /// runs no <c>.sh</c> script.</summary>
+    public string SpawnHook => Path.Combine(HooksDir, OperatingSystem.IsWindows() ? "kcap-spawn.json" : "kcap-spawn.sh");
 
     /// <summary>The skills root Crew reads (<c>&lt;root&gt;/skills/&lt;name&gt;/SKILL.md</c>).</summary>
     public string SkillsDir => Path.Combine(Root, "skills");
