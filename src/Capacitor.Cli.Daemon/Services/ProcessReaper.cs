@@ -19,8 +19,9 @@ namespace Capacitor.Cli.Daemon.Services;
 /// <para><b>PID-reuse safety.</b> The token is re-classified before EVERY signal and after every wait,
 /// so a pid recycled anywhere in the TERM→grace→KILL window is seen as <c>Recycled</c> and no signal is
 /// sent to the new occupant.</para>
-/// <para><b>Descendant containment.</b> Signals go to the process GROUP (<c>kill(-pid)</c>; a hosted
-/// agent is a forkpty session leader with pgid==pid, so its mcp children are in the group) WHILE the
+/// <para><b>Descendant containment.</b> Signals go to the process GROUP (<c>kill(-pid)</c>; a PTY-hosted
+/// agent is a forkpty session leader with pgid==pid, so its mcp children are in the group; an agent that
+/// leads no group has its subtree killed instead, see <see cref="SignalGroup"/>) WHILE the
 /// live leader still anchors ownership — so a stubborn descendant is SIGKILLed alongside the leader we
 /// have proven is ours. Once the leader is gone we do NOT signal the numeric pgid: an empty leader slot
 /// no longer proves the group is our lineage (the pid could be reused by an unrelated session leader),
@@ -120,7 +121,7 @@ internal static class ProcessReaper {
                 case LeaderState.Ambiguous: return false;
             }
 
-            SignalGroup(pid, hard: false); // SIGTERM the group (leader is proven ours → group is our lineage)
+            SignalGroup(pid, expectedIdentity, hard: false); // SIGTERM the group (leader is proven ours → group is our lineage)
 
             // Poll for a definitive verdict; a transient Ambiguous (a proven-ours leader momentarily
             // unreadable mid-death-transition) keeps polling instead of sparing — see PollForConfirmedDeathAsync.
@@ -134,7 +135,7 @@ internal static class ProcessReaper {
                 case LeaderState.Ambiguous: return false;
             }
 
-            SignalGroup(pid, hard: true); // SIGKILL the group while the leader is still proven ours
+            SignalGroup(pid, expectedIdentity, hard: true); // SIGKILL the group while the leader is still proven ours
 
             // Poll for the guaranteed kill to be reflected (zombie reaped / pid gone), which under load can
             // exceed one tick. On Windows the hard signal is a no-op — the soft signal above already
@@ -174,11 +175,12 @@ internal static class ProcessReaper {
         }
     }
 
-    /// <summary>SIGTERM/SIGKILL the target's process group (Unix; falls back to the bare pid when it
-    /// isn't a group leader). Only ever called with the leader proven alive-and-ours, so the group is our
-    /// lineage. On Windows there are no process groups, so the soft call tree-kills and the hard call is a
-    /// no-op (the tree is already gone).</summary>
-    static void SignalGroup(int pid, bool hard) {
+    /// <summary>SIGTERM/SIGKILL the target's process group. Only ever called with the leader proven alive-and-ours,
+    /// so the group is our lineage. A pid that leads no group is a plain child process (Antigravity, Pi), whose
+    /// descendants sit in the daemon's own group: its subtree is killed pid by pid instead, with no SIGTERM first,
+    /// as that runtime's own stop does. On Windows there are no process groups, so the soft call tree-kills and
+    /// the hard call is a no-op (the tree is already gone).</summary>
+    static void SignalGroup(int pid, string identity, bool hard) {
         if (pid <= 0) return;
 
         if (OperatingSystem.IsWindows()) {
@@ -191,6 +193,6 @@ internal static class ProcessReaper {
         }
 
         var sig = hard ? UnixPtyInterop.SIGKILL : UnixPtyInterop.SIGTERM;
-        if (UnixPtyInterop.kill(-pid, sig) != 0) UnixPtyInterop.kill(pid, sig); // -pid = the group; fall back to the pid
+        if (UnixPtyInterop.kill(-pid, sig) != 0) ProcessTree.Kill(pid, identity); // -pid = the group
     }
 }
