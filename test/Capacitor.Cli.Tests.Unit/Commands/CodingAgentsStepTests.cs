@@ -1997,6 +1997,19 @@ public class CodingAgentsStepTests {
         await Assert.That(sink.Lines).Contains(l => l.Contains("restart any running kiro session"));
     }
 
+    [Test]
+    public async Task Kiro_agent_that_cannot_be_set_up_says_to_sign_in() {
+        var sink       = new Sink();
+        var installers = new InstallerCalls().AsInstallers() with { InstallKiroHooks = _ => SettingsEdit.Failed };
+        var options    = new Options(SkipClaude: true, SkipCodex: true, SkipCursor: true, SkipCopilot: true, NoPrompt: false, SkipKiro: false);
+        var detected   = new DetectedAgents(Claude: false, Codex: false, Cursor: false, Copilot: false, Kiro: true, KiroCli: true);
+
+        var result = await RunAsync(options, detected, TestPaths(), installers, prompt: _ => true, writeLine: sink.Write);
+
+        await Assert.That(result.KiroHooksInstalled).IsFalse();
+        await Assert.That(sink.Lines).Contains(l => l.Contains("run `kiro-cli login`, then `kcap plugin install --kiro`"));
+    }
+
     /// <summary>Kiro found by its IDE or its data, with no kiro-cli to clone the default agent: the clone is not tried, the
     /// reason is said once, and the MCP servers still register.</summary>
     [Test]

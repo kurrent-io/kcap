@@ -2113,6 +2113,10 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
     const string KiroAgentName = "kcap";
 
+    /// <summary>A signed-out kiro-cli refuses the <c>agent create</c> that kcap's agent is cloned with.</summary>
+    internal const string KiroSignInHint =
+        "If kiro-cli is signed out, run `kiro-cli login`, then `kcap plugin install --kiro`.";
+
     async Task<int> InstallKiro(string[] args) {
         var kiro = env.Harnesses.Of<KiroHarness>().Paths;
         var crew = env.Harnesses.Of<KiroHarness>().Crew;
@@ -2185,13 +2189,11 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
                         + "undo with: kcap plugin remove --kiro"
                 );
             } else {
-                // The agent clone needs kiro-cli on PATH; if it's missing the clone fails. Warn, but
-                // still register the independent MCP file below rather than bailing.
+                // Warn, but still register the independent MCP file below rather than bailing.
                 hooksFailed = true;
                 await env.Stderr.WriteLineAsync(
-                    $"Warning: could not set up the Kiro '{KiroAgentName}' agent (is '{KiroHarness.CliBinary}' on PATH? "
-                  + "it's needed to clone your current default agent so tool access is preserved). "
-                  + "Continuing with MCP registration.");
+                    $"Warning: could not set up the Kiro '{KiroAgentName}' agent, so kiro-cli sessions are not stored. "
+                  + $"{KiroSignInHint} Continuing with MCP registration.");
             }
         }
 
@@ -2426,7 +2428,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
                 // The resolved path, not the bare name: CreateProcess appends only .exe, so a name
                 // the probe matched through PATHEXT would still fail to launch.
                 if (harnesses.ResolveExecutable(HarnessId.Kiro) is not { } kiroCli) return false;
-                if (RunKiroCli(kiroCli, "agent", "create", KiroAgentName, "--from", recordedDefault) != 0
+                if (RunKiroCli(stderr, kiroCli, "agent", "create", KiroAgentName, "--from", recordedDefault) != 0
                  || !File.Exists(agentJsonPath))
                     return false;
             }
@@ -2496,7 +2498,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
     internal static string KiroSettingsPathFor(string agentJsonPath) =>
         Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(agentJsonPath)!)!, "settings", "cli.json");
 
-    static int RunKiroCli(string kiroCliPath, params string[] arguments) {
+    static int RunKiroCli(TextWriter stderr, string kiroCliPath, params string[] arguments) {
         try {
             // ArgumentList (not a concatenated string) so a default-agent name with
             // whitespace/quotes survives as ONE argument — `ProcessStartInfo(file,
@@ -2531,7 +2533,9 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             }
 
             _ = p.StandardOutput.ReadToEnd();
-            _ = p.StandardError.ReadToEnd();
+            var error = p.StandardError.ReadToEnd().Trim();
+            if (p.ExitCode != 0 && error.Length > 0) stderr.WriteLine(error);
+
             return p.ExitCode;
         } catch {
             return -1;
