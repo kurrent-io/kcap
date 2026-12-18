@@ -1000,6 +1000,8 @@ public partial class ChatTabViewSmokeTests {
     public Task Wheel_notches_interpolate_across_animation_frames() => RunOnUiAsync(async () => {
         var host = new Host();
         try {
+            // With the navigator attached, reduced motion applies the wheel notch at once.
+            ReducedMotion.OverrideForTesting(false);
             var path = Tmp.CreateFile("smooth-wheel.jsonl", Enumerable.Repeat(UserLine, 40).ToArray());
             await host.LoadAsync(path);
             var items = host.View.FindControl<ItemsControl>("ChatItems")!;
@@ -1029,7 +1031,10 @@ public partial class ChatTabViewSmokeTests {
                 await Assert.That(ys[i]).IsGreaterThanOrEqualTo(ys[i - 1] - 0.01);
             await Assert.That(ys[^1] - startY).IsGreaterThan(49).And.IsLessThan(51);
             await Assert.That(ys.Distinct().Count()).IsGreaterThanOrEqualTo(4);
-        } finally { await host.CloseAsync(); }
+        } finally {
+            ReducedMotion.OverrideForTesting(null);
+            await host.CloseAsync();
+        }
     });
 
     /// Pins follow-tail's whole contract: it tracks the bottom, leaves a reader who scrolled up
