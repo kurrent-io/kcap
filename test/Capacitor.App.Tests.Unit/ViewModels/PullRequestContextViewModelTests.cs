@@ -2580,12 +2580,15 @@ public class PullRequestContextViewModelTests {
 
     /// A background probe read that throws leaves the selected PR's content in place.
     [Test]
-    public Task A_failing_probe_read_keeps_the_selected_content() => RunOnUiAsync(async () => {
+    [Arguments(false)]
+    [Arguments(true)]
+    public Task A_failing_probe_read_keeps_the_selected_content(bool throwsSynchronously) => RunOnUiAsync(async () => {
         var h = new Harness();
         h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
         h.Source.Lifecycles[2] = "draft";
         h.Push(); await h.Show();
-        h.Source.OverviewResponses.Enqueue((_, _) => Task.FromException<PullRequestRead<PullRequestOverviewDto>>(new InvalidOperationException("probe")));
+        h.Source.OverviewResponses.Enqueue((_, _) => throwsSynchronously ? throw new InvalidOperationException("probe")
+            : Task.FromException<PullRequestRead<PullRequestOverviewDto>>(new InvalidOperationException("probe")));
         h.Vm.ProbeChoices();
         await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "probe settled");
 

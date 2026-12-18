@@ -452,7 +452,8 @@ public sealed partial class PullRequestContextViewModel {
                     if (ct.IsCancellationRequested || _lifecycleEpoch != epoch || _pacingEpoch != pacing
                         || ProbesHeld(_time.GetUtcNow().UtcDateTime) || HostCoolingDown(subject)) return;
                     _probedAt[subject] = _time.GetTimestamp();
-                    reading = _source.OverviewAsync(session, subject, ct);
+                    try { reading = _source.OverviewAsync(session, subject, ct); }
+                    catch (Exception failure) { reading = Task.FromException<PullRequestRead<PullRequestOverviewDto>>(failure); }
                 }).ConfigureAwait(false);
                 if (reading is null) continue;
                 PullRequestRead<PullRequestOverviewDto> overview;
