@@ -13,10 +13,12 @@ public sealed class FileSearch(IProcessRunner runner, UserHome home) {
     public async Task<FileSearchResult> SearchAsync(string directory, string query, bool outside, CancellationToken ct) {
         if (FolderOf(query) is not { } folder)
             return new([.. RankRepo(await ListRepoAsync(directory, ct).ConfigureAwait(false), query)], null);
-        if (!outside && !Inside(directory, folder)) return new([], FileSearchRefusals.Outside);
+        // The folder listed is the one judged: both follow links before `..`, as the folder itself would be opened.
+        var resolved = CanonicalPath.TryResolve(PathOf(directory, folder), out var path);
+        if (!outside && !(resolved && Inside(directory, folder, path))) return new([], FileSearchRefusals.Outside);
 
         var cut = query.LastIndexOf('/') + 1;
-        return new([.. RankFolder(ListFolder(directory, folder), folder, query[cut..])], null);
+        return new([.. RankFolder(resolved ? Entries(path) : [], folder, query[cut..])], null);
     }
 
     /// <summary>The folder a query lists, or null for a query that searches the repository.</summary>
@@ -38,10 +40,13 @@ public sealed class FileSearch(IProcessRunner runner, UserHome home) {
     }
 
     /// <summary>A folder's entries, folders first and each ending in <c>/</c>; empty for one that cannot be read.</summary>
-    public IReadOnlyList<string> ListFolder(string directory, string folder) {
+    public IReadOnlyList<string> ListFolder(string directory, string folder) =>
+        CanonicalPath.TryResolve(PathOf(directory, folder), out var path) ? Entries(path) : [];
+
+    static IReadOnlyList<string> Entries(string path) {
         try {
             return [
-                .. new DirectoryInfo(PathOf(directory, folder)).EnumerateFileSystemInfos()
+                .. new DirectoryInfo(path).EnumerateFileSystemInfos()
                     .OrderBy(entry => entry is FileInfo)
                     .ThenBy(entry => entry.Name, StringComparer.OrdinalIgnoreCase)
                     .Select(entry => entry is DirectoryInfo ? $"{entry.Name}/" : entry.Name),
@@ -52,10 +57,10 @@ public sealed class FileSearch(IProcessRunner runner, UserHome home) {
     }
 
     string PathOf(string directory, string folder) =>
-        Path.GetFullPath(folder.StartsWith("~/", StringComparison.Ordinal) ? Path.Combine(home.Path, folder[2..]) : Path.Combine(directory, folder));
+        folder.StartsWith("~/", StringComparison.Ordinal) ? Path.Join(home.Path, folder[2..]) : Path.Combine(directory, folder);
 
-    static bool Inside(string directory, string folder) =>
-        !folder.StartsWith("~/", StringComparison.Ordinal) && !Path.IsPathRooted(folder) && CanonicalPath.IsWithin(Path.Join(directory, folder), directory);
+    static bool Inside(string directory, string folder, string path) =>
+        !folder.StartsWith("~/", StringComparison.Ordinal) && !Path.IsPathRooted(folder) && CanonicalPath.IsWithin(path, directory);
 
     /// <summary>A file whose name starts with the query first, then one whose name holds it, then one whose path does;
     /// the shorter path first within each.</summary>

@@ -24,6 +24,10 @@ internal sealed class AgentLookup(ILocalControlOps ops, IObservable<AttachStatus
             : await ops.QueryFilesAsync(query with { Daemon = null }, ct).ConfigureAwait(false);
     }
 
+    /// <summary>Why a message cannot be written from <paramref name="reply"/>: a tool that lists nothing has no commands, but
+    /// a list that could not be read would leave each command's symbol a guess.</summary>
+    public static string? Unwritable(CommandsQueryReplyDto reply) => reply.Reason is null or AgentLookupIpc.NotReported ? null : reply.Reason;
+
     async Task<string?> LocalRefusalAsync() {
         var status = await daemon.FirstAsync();
         if (status.State != AttachState.Connected) return AgentLookupIpc.DaemonUnreachable;

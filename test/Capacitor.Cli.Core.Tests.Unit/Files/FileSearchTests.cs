@@ -74,6 +74,21 @@ public class FileSearchTests {
         await Assert.That(found).IsEqualTo(new FileSearchResult([], FileSearchRefusals.Outside));
     }
 
+    /// <summary><c>..</c> after a link steps back from where the link leads, so the folder listed is the one judged.</summary>
+    [Test]
+    public async Task A_folder_reached_back_through_a_link_is_the_one_listed() {
+        if (OperatingSystem.IsWindows()) return;
+        using var home = new TempDir();
+        var agent = Directory.CreateDirectory(Path.Combine(home.Path, "work")).FullName;
+        var inner = Directory.CreateDirectory(Path.Combine(agent, "deep", "inner")).FullName;
+        File.WriteAllText(Path.Combine(home.Path, "secret.txt"), "");
+        Directory.CreateSymbolicLink(Path.Combine(agent, "link"), inner);
+
+        var found = await new FileSearch(Runner, new UserHome(home.Path)).SearchAsync(agent, "./link/../../", outside: false, CancellationToken.None);
+
+        await Assert.That(found).IsEqualTo(new FileSearchResult(["./link/../../deep/", "./link/../../link/"], null));
+    }
+
     [Test]
     public async Task A_folder_inside_the_agents_is_listed_for_anyone() {
         using var dir = new TempDir();

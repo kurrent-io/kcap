@@ -55,14 +55,42 @@ public partial class IdeHostTests {
         await Assert.That(sent).IsEqualTo(expected);
     }
 
+    /// <summary>Without the list a command's symbol is a guess, and a message already typed cannot be taken back.</summary>
+    [Test]
+    [Arguments(null, "daemon_unreachable")]
+    [Arguments("input/1", "daemon_outdated")]
+    public async Task A_send_naming_a_command_is_refused_when_the_daemon_cannot_list_them(string? capability, string reason) {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Vendor = "codex" });
+        if (capability is not null) DaemonIs(host, capability);
+        await host.InitializeAsync();
+
+        await ControlRefusedAsync(await host.CallAsync("agents/send", SendPieces("a1", Command("review"))), reason);
+        await Assert.That(host.Ops.SendTextPayloads).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_start_naming_a_command_is_refused_when_the_daemon_cannot_list_them() {
+        using var host = new Host();
+        DaemonIs(host, "input/1");
+        await host.InitializeAsync();
+        var start = Start("codex", local: true, Command("review"));
+        start["runner"] = host.Daemon.DaemonName;
+
+        var refusal = await RefusedAsync(await host.CallAsync("agents/start", start));
+
+        await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo(AgentLookupIpc.DaemonOutdated);
+        await Assert.That(host.Launch.Requests).IsEmpty();
+    }
+
     /// <summary>Codex refuses a <c>$name</c> it does not have no less than a <c>/name</c>, so a word that only looked like
     /// a command stays what was typed.</summary>
     [Test]
     public async Task A_command_the_agent_does_not_list_goes_out_with_a_slash() {
         using var host = new Host();
         host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Vendor = "codex" });
-        DaemonIs(host, "input/1", AgentCommandsIpc.Capability);
-        host.Ops.ListCommands = _ => [Skill("board")];
+        DaemonIs(host, "input/1", AgentLookupIpc.Capability);
+        host.Ops.QueryCommands = _ => new([Skill("board")]);
         await host.InitializeAsync();
 
         await Assert.That(await SentAsync(host, SendPieces("a1", Text("look in "), Command("tmp")))).IsEqualTo("look in /tmp");

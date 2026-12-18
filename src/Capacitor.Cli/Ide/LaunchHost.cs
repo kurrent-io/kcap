@@ -3,7 +3,6 @@ using System.Reactive.Disposables;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
-using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.Harness.Claude;
@@ -296,7 +295,7 @@ internal sealed class LaunchHost : IDisposable {
             Daemon: runner, Vendor: vendor, Directory: directory, AccountId: accountId ?? request.AccountId, AccountDirectory: accountDirectory,
             Expected: [.. MessageSpelling.CommandsIn(message)]);
         var reply = await _lookup.CommandsAsync(query, runner is null, ct);
-        if (reply.Reason == AccountResolution.Unavailable) throw Refused(AccountResolution.Unavailable);
+        if (AgentLookup.Unwritable(reply) is { } reason) throw Refused(reason);
 
         return MessageSpelling.Write(message, vendor, reply.Commands);
     }
@@ -310,7 +309,9 @@ internal sealed class LaunchHost : IDisposable {
         if (local && !string.Equals(request.Runner, _daemon.DaemonName, StringComparison.Ordinal)) throw Refused("runner_not_found");
 
         var query = new CommandsQueryDto(Daemon: request.Runner, Vendor: request.Vendor, Directory: request.Repository, AccountId: request.AccountId);
-        var reply = await _lookup.CommandsAsync(query, local, ct);
+        var (reply, switched) = await AcrossSwitchAsync(() => _lookup.CommandsAsync(query, local, ct));
+        if (switched) return await PrepareCommandsAsync(parameters, ct);
+
         return JsonSerializer.SerializeToNode(AgentCommandsResult.From(reply), IdeJsonContext.Default.AgentCommandsResult);
     }
 
@@ -321,8 +322,19 @@ internal sealed class LaunchHost : IDisposable {
             throw IdeHost.InvalidParams("runner, local, repository and query are required");
         if (local && !string.Equals(request.Runner, _daemon.DaemonName, StringComparison.Ordinal)) throw Refused("runner_not_found");
 
-        var found = await _lookup.FilesAsync(new FilesQueryDto(request.Query, Daemon: request.Runner, Directory: request.Repository), local, ct);
+        var query = new FilesQueryDto(request.Query, Daemon: request.Runner, Directory: request.Repository);
+        var (found, switched) = await AcrossSwitchAsync(() => _lookup.FilesAsync(query, local, ct));
+        if (switched) return await PrepareFilesAsync(parameters, ct);
+
         return JsonSerializer.SerializeToNode(new AgentFilesResult(found.Paths, found.Refusal), IdeJsonContext.Default.AgentFilesResult);
+    }
+
+    /// <summary>An answer, and whether the account switched while it was asked, which makes it the last account's.</summary>
+    async Task<(T Answer, bool Switched)> AcrossSwitchAsync<T>(Func<Task<T>> ask) {
+        int? account;
+        lock (_lock) account = _account;
+        var answer = await ask();
+        lock (_lock) return (answer, _account != account);
     }
 
     async Task<JsonNode?> PrepareResumeAsync(JsonObject? parameters, CancellationToken ct) {

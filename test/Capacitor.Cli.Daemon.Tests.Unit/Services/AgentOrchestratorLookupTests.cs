@@ -76,6 +76,34 @@ public class AgentOrchestratorLookupTests {
         await Assert.That(commands.Reason).IsEqualTo(AgentLookupIpc.UnknownAgent);
     }
 
+    /// <summary>A private agent is invisible to the server, so it answers nothing about one even if its id leaks.</summary>
+    [Test]
+    [Arguments(true, true)]
+    [Arguments(false, false)]
+    public async Task A_private_agent_is_answered_about_only_here(bool local, bool answered) {
+        await using var orch = Build();
+        orch.SeedAgentForTest("p1", vendor: "claude", isPrivate: true).Commands = [new HostedAgentCommand("review", null, null)];
+
+        var files = await orch.QueryFilesAsync(new FilesQueryDto("a", AgentId: "p1"), local, CancellationToken.None);
+        var commands = await orch.QueryCommandsAsync(new CommandsQueryDto("p1"), local, CancellationToken.None);
+
+        await Assert.That(files.Refusal != AgentLookupIpc.UnknownAgent).IsEqualTo(answered);
+        await Assert.That(commands.Reason != AgentLookupIpc.UnknownAgent).IsEqualTo(answered);
+    }
+
+    /// <summary>A skill added since the agent started is looked for again without losing what it listed.</summary>
+    [Test]
+    public async Task A_name_the_agent_did_not_list_is_probed_beside_what_it_did() {
+        await using var orch = Build();
+        orch.SeedAgentForTest("a1", vendor: "claude").Commands = [new HostedAgentCommand("compact", null, null, BuiltIn: true)];
+        orch.CommandProbesForTests = Probes((_, _) => [new HostedAgentCommand("review", null, null), new HostedAgentCommand("compact", "probed", null)]);
+
+        var reply = await orch.QueryCommandsAsync(new CommandsQueryDto("a1", Expected: ["review"]), local: true, CancellationToken.None);
+
+        await Assert.That(reply).IsEquivalentTo(new CommandsQueryReplyDto(
+            [new HostedAgentCommand("compact", null, null, BuiltIn: true), new HostedAgentCommand("review", null, null)]));
+    }
+
     [Test]
     public async Task Commands_before_a_start_are_the_coding_tools_in_that_folder() {
         var repo = Tmp.CreateDir("repo");

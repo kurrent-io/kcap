@@ -21,12 +21,14 @@ internal partial class AgentOrchestrator {
     /// <param name="local">Asked on this computer, by its owner, rather than passed on by the server.</param>
     internal async Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, bool local, CancellationToken ct) {
         if (query.AgentId is { } agentId) {
-            if (!_agents.TryGetValue(agentId, out var agent)) return new([], AgentLookupIpc.UnknownAgent);
-            if (agent.Commands is { Count: > 0 } listed && (query.Expected is null || query.Expected.All(name => listed.Any(c => c.Name == name))))
+            if (Hosted(agentId, local) is not { } agent) return new([], AgentLookupIpc.UnknownAgent);
+            var listed = agent.Commands ?? [];
+            if (listed.Count > 0 && (query.Expected is null || query.Expected.All(name => listed.Any(c => c.Name == name))))
                 return new([.. listed]);
 
             var probed = await CommandProbes.ListAsync(agent.Checkout.Worktree, HarnessId.From(agent.Vendor), agent.Account, query.Expected).WaitAsync(ct);
-            return probed.Count > 0 ? new([.. probed]) : new([], AgentLookupIpc.NotReported);
+            HostedAgentCommand[] all = [.. listed, .. probed.Where(p => listed.All(c => c.Name != p.Name))];
+            return all.Length > 0 ? new(all) : new([], AgentLookupIpc.NotReported);
         }
 
         if (query is not { Vendor: { Length: > 0 } vendor, Directory: { Length: > 0 } asked } || StartsIn(asked, local) is not { } directory)
@@ -44,7 +46,7 @@ internal partial class AgentOrchestrator {
     internal Task<FileSearchResult> QueryFilesAsync(FilesQueryDto query, bool local, CancellationToken ct) {
         string directory;
         if (query.AgentId is { } agentId) {
-            if (!_agents.TryGetValue(agentId, out var agent)) return Task.FromResult(new FileSearchResult([], AgentLookupIpc.UnknownAgent));
+            if (Hosted(agentId, local) is not { } agent) return Task.FromResult(new FileSearchResult([], AgentLookupIpc.UnknownAgent));
             directory = agent.Checkout.Worktree;
         } else if (query.Directory is { Length: > 0 } asked && StartsIn(asked, local) is { } resolved) {
             directory = resolved;
@@ -54,6 +56,10 @@ internal partial class AgentOrchestrator {
 
         return Files.SearchAsync(directory, query.Query, local || query.Outside, ct);
     }
+
+    /// A private agent is invisible to the server, so a question it passes on about one is answered as for no agent.
+    AgentInstance? Hosted(string agentId, bool local) =>
+        _agents.TryGetValue(agentId, out var agent) && (local || !agent.IsPrivate) ? agent : null;
 
     AccountResolutionOutcome RecordedAccount(string vendor, string? accountId, string store) =>
         HarnessId.From(vendor) is { } harness && _config.DefaultDirectories.TryGetValue(harness, out var defaultDirectory)
