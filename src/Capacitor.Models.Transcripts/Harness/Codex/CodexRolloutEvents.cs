@@ -17,30 +17,24 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
 
     public TranscriptContext CreateContext(string sessionId, string? agentId) => new CodexRolloutContext();
 
-    public ProjectionResult Project(string line, int lineNumber, DateTimeOffset receivedAt, TranscriptContext context) {
-        if (string.IsNullOrWhiteSpace(line)) return ProjectionResult.Reject("empty line");
-        JsonDocument doc;
-        try { doc = JsonDocument.Parse(line); } catch (JsonException ex) { return ProjectionResult.Reject($"not JSON: {ex.Message}"); }
+    public ProjectionResult Project(string line, int lineNumber, DateTimeOffset receivedAt, TranscriptContext context) =>
+        TranscriptLine.Read(line, root => Project(root, line, receivedAt, (CodexRolloutContext)context));
 
-        using (doc) {
-            var root = doc.RootElement;
-            if (!root.IsObject) return ProjectionResult.Reject("not a JSON object");
-            if (root.Str("type") is not { } type) return ProjectionResult.Empty;
+    internal static ProjectionResult Project(JsonElement root, string line, DateTimeOffset receivedAt, CodexRolloutContext ctx) {
+        if (root.Str("type") is not { } type) return ProjectionResult.Empty;
 
-            var ctx       = (CodexRolloutContext)context;
-            var (at, raw) = TranscriptTime.Resolve(root.Str("timestamp"), receivedAt);
-            var rec       = new Record(TranscriptIds.CodexRecord(line), at, raw);
-            var payload   = root.Obj("payload");
+        var (at, raw) = TranscriptTime.Resolve(root.Str("timestamp"), receivedAt);
+        var rec       = new Record(TranscriptIds.CodexRecord(line), at, raw);
+        var payload   = root.Obj("payload");
 
-            return type switch {
-                "session_meta"  => payload is { } p ? SessionMeta(p, rec) : ProjectionResult.Empty,
-                "turn_context"  => TurnContext(payload, ctx),
-                "response_item" => payload is { } p ? ResponseItem(p, rec, ctx) : ProjectionResult.Empty,
-                "event_msg"     => payload is { } p ? EventMsg(p, rec, ctx) : ProjectionResult.Empty,
-                "compacted"     => Compacted(payload, rec),
-                _               => ProjectionResult.Empty,
-            };
-        }
+        return type switch {
+            "session_meta"  => payload is { } p ? SessionMeta(p, rec) : ProjectionResult.Empty,
+            "turn_context"  => TurnContext(payload, ctx),
+            "response_item" => payload is { } p ? ResponseItem(p, rec, ctx) : ProjectionResult.Empty,
+            "event_msg"     => payload is { } p ? EventMsg(p, rec, ctx) : ProjectionResult.Empty,
+            "compacted"     => Compacted(payload, rec),
+            _               => ProjectionResult.Empty,
+        };
     }
 
     readonly record struct Record(Guid Id, DateTimeOffset At, string? Raw) {
