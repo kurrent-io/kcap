@@ -79,9 +79,11 @@ public class AcpVendorDescriptorTests {
         // it does not inspect the tool at all.
         await Assert.That(descriptor.UnattendedInteractionPolicy)
             .IsEqualTo(AcpUnattendedInteractionPolicy.AllowlistedAutoApprove);
-        await Assert.That(descriptor.SupportsBorrowedReviewFlow).IsFalse();
+
+        // A reviewer is handed a copy of the requester's working tree, never the tree itself.
+        await Assert.That(descriptor.SupportsBorrowedReviewFlow).IsTrue();
         await Assert.That(descriptor.BorrowedReviewContainment)
-            .IsEqualTo(AcpBorrowedReviewContainment.None);
+            .IsEqualTo(AcpBorrowedReviewContainment.IndependentSnapshot);
 
         // TRUE here while Copilot is FALSE, on the same advertised ACP mcpCapabilities shape
         // ({http, sse} — no stdio). Not a contradiction: Copilot's false is an empirical finding about

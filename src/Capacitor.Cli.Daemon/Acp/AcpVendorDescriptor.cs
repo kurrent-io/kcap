@@ -326,6 +326,8 @@ internal static class AcpVendorDescriptors {
         UnattendedTrustArgv:        [],
         UnattendedTrustArgvBuilder: KiroReviewerTrustList.BuildArgv,
         SupportsUnattended:  true,
+        SupportsBorrowedReviewFlow: true,
+        BorrowedReviewContainment: AcpBorrowedReviewContainment.IndependentSnapshot,
         // kiro-cli 2.16.0 intermittently asks permission for a tool in its own --trust-tools, so Fail would
         // reap the reviewer on the call that delivers its result, and AutoApprove would approve
         // out-of-surface requests too.
