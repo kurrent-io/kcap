@@ -2510,14 +2510,11 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
                 CreateNoWindow         = true,
             };
             foreach (var arg in arguments) psi.ArgumentList.Add(arg);
-            // `kiro-cli agent create --from` opens $EDITOR on the new agent file and
-            // blocks until it's closed — fatal for an unattended install, and Kiro
-            // has no --no-edit flag. Point the editor at a no-op so the clone is
-            // written and the command returns immediately: `true` exits 0 without
-            // touching the file. Override both EDITOR and VISUAL — Kiro falls back to
-            // its built-in vi when they're unset.
-            psi.Environment["EDITOR"] = "true";
-            psi.Environment["VISUAL"] = "true";
+            // `kiro-cli agent create` opens the new agent in an editor, vi when none is set, and fails when that
+            // editor cannot start or exits non-zero. It has no flag to skip it, so the editor is one that does nothing.
+            var noEditor = OperatingSystem.IsWindows() ? "cmd /c rem" : "true";
+            psi.Environment["EDITOR"] = noEditor;
+            psi.Environment["VISUAL"] = noEditor;
 
             using var p = Process.Start(psi);
             if (p is null) return -1;
@@ -2533,7 +2530,8 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             }
 
             _ = p.StandardOutput.ReadToEnd();
-            var error = p.StandardError.ReadToEnd().Trim();
+            // kiro-cli's warnings come first and its reason last.
+            var error = p.StandardError.ReadToEnd().Trim().Split('\n')[^1];
             if (p.ExitCode != 0 && error.Length > 0) stderr.WriteLine(error);
 
             return p.ExitCode;
