@@ -1069,6 +1069,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         _permissionBridge.ToolSettledHandler  =  HandleToolSettled;
         _permissionBridge.SubagentHandler     =  HandleSubagent;
         _server.ProbeBorrowSourceHandler      =  HandleProbeBorrowSource;
+        _server.QueryCommandsHandler          =  query => QueryCommandsAsync(query, local: false, _shutdownCts.Token);
+        _server.QueryFilesHandler             =  query => QueryFilesAsync(query, local: false, _shutdownCts.Token);
         // The side-effect-free reviewer-model preflight: pure resolution over the advertised
         // resolvers — no subprocess/worktree/config side effects.
         _server.ResolveReviewerModelHandler   =  req => Task.FromResult(HandleResolveReviewerModel(req));

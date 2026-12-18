@@ -3,6 +3,6 @@
   "id": 45,
   "result": {
     "commands": [],
-    "reason": "other_machine"
+    "reason": "daemon_unreachable"
   }
 }

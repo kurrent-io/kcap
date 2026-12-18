@@ -175,8 +175,24 @@ public class IdeProtocolFixtureTests {
         RoundTripsAsync("agents.prepare_commands.request.json", Kind.Request, "agents/prepare_commands", Params, IdeJsonContext.Default.PrepareCommandsParams);
 
     [Test]
-    public Task Agents_prepare_commands_other_machine_result() =>
-        RoundTripsAsync("agents.prepare_commands.other_machine.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentCommandsResult);
+    public Task Agents_prepare_commands_daemon_unreachable_result() =>
+        RoundTripsAsync("agents.prepare_commands.daemon_unreachable.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentCommandsResult);
+
+    [Test]
+    public Task Agents_files_request() =>
+        RoundTripsAsync("agents.files.request.json", Kind.Request, "agents/files", Params, IdeJsonContext.Default.AgentFilesParams);
+
+    [Test]
+    public Task Agents_files_result() =>
+        RoundTripsAsync("agents.files.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentFilesResult);
+
+    [Test]
+    public Task Agents_prepare_files_request() =>
+        RoundTripsAsync("agents.prepare_files.request.json", Kind.Request, "agents/prepare_files", Params, IdeJsonContext.Default.PrepareFilesParams);
+
+    [Test]
+    public Task Agents_prepare_files_folder_refused_result() =>
+        RoundTripsAsync("agents.prepare_files.folder_refused.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentFilesResult);
 
     [Test]
     public Task Agents_send_result() =>

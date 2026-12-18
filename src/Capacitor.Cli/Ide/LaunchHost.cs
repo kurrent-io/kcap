@@ -3,10 +3,8 @@ using System.Reactive.Disposables;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
-using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Handoff;
-using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Client;
@@ -49,8 +47,7 @@ internal sealed class LaunchHost : IDisposable {
     readonly Func<string, string?>? _readOriginUrl;
     readonly Func<HandoffProbeRequestDto, CancellationToken, Task<HandoffProbeReplyDto?>> _probeHandoff;
     readonly LocalCheckoutFinder _finder;
-    readonly HarnessCommandProbes _probes;
-    readonly Func<HarnessId, string, AccountResolutionOutcome> _localAccount;
+    readonly AgentLookup _lookup;
     readonly TimeProvider _time;
     readonly Lock _lock = new();
     readonly Dictionary<string, AgentRow> _launched = new(StringComparer.Ordinal);
@@ -72,8 +69,7 @@ internal sealed class LaunchHost : IDisposable {
     /// <param name="probeResume">The daemon's in-place resume probe.</param>
     /// <param name="readSession">Reads one session from the server by id, for one the sessions listed here do not
     /// hold.</param>
-    /// <param name="probes">Lists the commands an agent would have in a checkout on this machine.</param>
-    /// <param name="localAccount">This machine's account of a vendor by its id, refused as a launch refuses it.</param>
+    /// <param name="lookup">Asks the daemon that would start an agent which commands and files it would have.</param>
     public LaunchHost(
             IdeHost host, IDaemonClientService daemon, IServerLane lane, ILaunchClient launch, IAttachmentUploader uploader,
             IAgentDirectory directory, IServerSessionsService sessions, Func<Task<string[]>> knownRepositories,
@@ -81,7 +77,7 @@ internal sealed class LaunchHost : IDisposable {
             Func<ResumeProbeRequestDto, CancellationToken, Task<ResumeProbeReplyDto?>> probeResume,
             Func<string, CancellationToken, Task<SessionRowFetch>> readSession, INextWorkApi nextWork, TimeProvider time,
             Func<HandoffProbeRequestDto, CancellationToken, Task<HandoffProbeReplyDto?>> probeHandoff,
-            HarnessCommandProbes probes, Func<HarnessId, string, AccountResolutionOutcome> localAccount,
+            AgentLookup lookup,
             Func<string, string?>? readOriginUrl = null, LocalCheckoutFinder? finder = null) {
         _host = host;
         _daemon = daemon;
@@ -100,8 +96,7 @@ internal sealed class LaunchHost : IDisposable {
         _nextWork = nextWork;
         _readOriginUrl = readOriginUrl;
         _probeHandoff = probeHandoff;
-        _probes = probes;
-        _localAccount = localAccount;
+        _lookup = lookup;
         _finder = finder ?? new(repoIdentity);
         _time = time;
     }
@@ -111,6 +106,7 @@ internal sealed class LaunchHost : IDisposable {
         loop.Handle("agents/prepare_start", PrepareAsync);
         loop.Handle("agents/start", StartAsync);
         loop.HandleAside("agents/prepare_commands", PrepareCommandsAsync);
+        loop.HandleAside("agents/prepare_files", PrepareFilesAsync);
         loop.Handle("agents/prepare_resume", PrepareResumeAsync);
         loop.Handle("agents/prepare_next_work", PrepareNextWorkAsync);
         loop.HandleThen("next_work/list", ListNextWorkAsync);
@@ -250,7 +246,7 @@ internal sealed class LaunchHost : IDisposable {
         if (!string.IsNullOrEmpty(request.BaseRef) && (await _launch.GetLaunchFeaturesAsync(ct))?.Contains(ILaunchClient.BaseRefFeature) != true)
             throw Refused("base_ref_unsupported");
 
-        var prompt = await PromptAsync(request, request.Vendor, local ? request.Repository : null, local ? LocalAccount(request.Vendor, request.AccountId) : null, ct);
+        var prompt = await PromptAsync(request, request.Vendor, local ? null : request.Runner, request.Repository, ct);
         var attachmentIds = files.Length > 0 ? await UploadAsync(files, account, ct) : null;
         // The upload takes long enough for the target to be revoked or downgraded under it.
         if (!local && files.Length > 0) remote = await RemoteRunnerAsync(request.Runner, needsAttachments: true, ct);
@@ -280,25 +276,29 @@ internal sealed class LaunchHost : IDisposable {
         if (await ResumeRefusalAsync(session, ct) is { } refusal) throw Refused(refusal);
 
         // It resumes under the account that recorded it, whichever is the default now.
-        var account = session.Recording is { ConfigDir: { Length: > 0 } store } recording ? new ResolvedAccount(store, recording.AccountId, "") : null;
-        return ResumeInPlace.Launch(_daemon.DaemonName, session, await PromptAsync(request, session.Vendor!, session.Cwd, account, ct));
+        var recording = session.Recording is { ConfigDir: { Length: > 0 } } recorded ? recorded : null;
+        var prompt = await PromptAsync(request, session.Vendor!, null, session.Cwd!, ct, recording?.AccountId, recording?.ConfigDir);
+        return ResumeInPlace.Launch(_daemon.DaemonName, session, prompt);
     }
 
-    /// <summary>The first message as the vendor reads it.</summary>
-    /// <param name="directory">Where the agent starts on this machine; null on another, whose commands nothing lists yet.</param>
-    async Task<string?> PromptAsync(StartAgentParams request, string vendor, string? directory, ResolvedAccount? account, CancellationToken ct) {
+    /// <summary>The first message as the vendor reads it, with each command spelled as the daemon that starts the agent
+    /// lists it.</summary>
+    /// <param name="runner">The daemon on another computer; null for this one's.</param>
+    /// <param name="accountDirectory">The account's store a resumed session recorded, which it resumes under.</param>
+    async Task<string?> PromptAsync(
+            StartAgentParams request, string vendor, string? runner, string directory, CancellationToken ct, string? accountId = null,
+            string? accountDirectory = null) {
         if (request.Message is not { } message) return request.Prompt;
+        if (!MessageSpelling.NeedsCommands(message, vendor)) return MessageSpelling.Write(message, vendor, []);
 
-        var commands = directory is not null && MessageSpelling.NeedsCommands(message, vendor)
-            ? await _probes.ListAsync(directory, HarnessId.From(vendor), account, MessageSpelling.CommandsIn(message)).WaitAsync(ct)
-            : [];
-        return MessageSpelling.Write(message, vendor, commands);
+        var query = new CommandsQueryDto(
+            Daemon: runner, Vendor: vendor, Directory: directory, AccountId: accountId ?? request.AccountId, AccountDirectory: accountDirectory,
+            Expected: [.. MessageSpelling.CommandsIn(message)]);
+        var reply = await _lookup.CommandsAsync(query, runner is null, ct);
+        if (AgentLookup.Unwritable(reply) is { } reason) throw Refused(reason);
+
+        return MessageSpelling.Write(message, vendor, reply.Commands);
     }
-
-    /// <summary>Null for the vendor's default account.</summary>
-    ResolvedAccount? LocalAccount(string vendor, string? accountId) =>
-        accountId is not { Length: > 0 } || HarnessId.From(vendor) is not { } harness ? null
-        : _localAccount(harness, accountId).Account ?? throw Refused(AccountResolution.Unavailable);
 
     async Task<JsonNode?> PrepareCommandsAsync(JsonObject? parameters, CancellationToken ct) {
         RequireInitialized();
@@ -308,11 +308,33 @@ internal sealed class LaunchHost : IDisposable {
             throw IdeHost.InvalidParams("runner, local, repository and vendor are required");
         if (local && !string.Equals(request.Runner, _daemon.DaemonName, StringComparison.Ordinal)) throw Refused("runner_not_found");
 
-        var result = local
-            ? AgentCommandsResult.From(await _probes.ListAsync(
-                request.Repository, HarnessId.From(request.Vendor), LocalAccount(request.Vendor, request.AccountId)).WaitAsync(ct))
-            : new AgentCommandsResult([], "other_machine");
-        return JsonSerializer.SerializeToNode(result, IdeJsonContext.Default.AgentCommandsResult);
+        var query = new CommandsQueryDto(Daemon: request.Runner, Vendor: request.Vendor, Directory: request.Repository, AccountId: request.AccountId);
+        var (reply, switched) = await AcrossSwitchAsync(() => _lookup.CommandsAsync(query, local, ct));
+        if (switched) return await PrepareCommandsAsync(parameters, ct);
+
+        return JsonSerializer.SerializeToNode(AgentCommandsResult.From(reply), IdeJsonContext.Default.AgentCommandsResult);
+    }
+
+    async Task<JsonNode?> PrepareFilesAsync(JsonObject? parameters, CancellationToken ct) {
+        RequireInitialized();
+        var request = IdeHost.Read(parameters, IdeJsonContext.Default.PrepareFilesParams);
+        if (string.IsNullOrEmpty(request.Runner) || request.Local is not { } local || string.IsNullOrEmpty(request.Repository) || request.Query is null)
+            throw IdeHost.InvalidParams("runner, local, repository and query are required");
+        if (local && !string.Equals(request.Runner, _daemon.DaemonName, StringComparison.Ordinal)) throw Refused("runner_not_found");
+
+        var query = new FilesQueryDto(request.Query, Daemon: request.Runner, Directory: request.Repository);
+        var (found, switched) = await AcrossSwitchAsync(() => _lookup.FilesAsync(query, local, ct));
+        if (switched) return await PrepareFilesAsync(parameters, ct);
+
+        return JsonSerializer.SerializeToNode(new AgentFilesResult(found.Paths, found.Refusal), IdeJsonContext.Default.AgentFilesResult);
+    }
+
+    /// <summary>An answer, and whether the account switched while it was asked, which makes it the last account's.</summary>
+    async Task<(T Answer, bool Switched)> AcrossSwitchAsync<T>(Func<Task<T>> ask) {
+        int? account;
+        lock (_lock) account = _account;
+        var answer = await ask();
+        lock (_lock) return (answer, _account != account);
     }
 
     async Task<JsonNode?> PrepareResumeAsync(JsonObject? parameters, CancellationToken ct) {
@@ -445,7 +467,7 @@ internal sealed class LaunchHost : IDisposable {
 
         var files = request.Attachments ?? [];
         if (files.Length > 0) RequireLocalAttachments();
-        var prompt = await PromptAsync(request, request.Vendor, checkout, LocalAccount(request.Vendor, request.AccountId), ct);
+        var prompt = await PromptAsync(request, request.Vendor, null, checkout, ct);
         var attachmentIds = files.Length > 0 ? await UploadAsync(files, account, ct) : null;
         // The upload takes long enough for the daemon to go or be replaced under it.
         if (files.Length > 0) RequireLocalAttachments();

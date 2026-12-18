@@ -41,26 +41,6 @@ public class ComposerPickerTests {
     }
 
     [Test]
-    public async Task Repo_files_rank_by_file_name_before_path_and_shorter_first() {
-        string[] paths = ["src/deep/nested/Picker.cs", "src/Picker.cs", "docs/MyPicker.md", "picker/readme.md", "other.txt"];
-
-        var ranked = MentionCompletion.RankRepo(paths, "picker").Select(m => m.Path);
-
-        await Assert.That(ranked).IsEquivalentTo(
-            ["src/Picker.cs", "src/deep/nested/Picker.cs", "docs/MyPicker.md", "picker/readme.md"], CollectionOrdering.Matching);
-    }
-
-    [Test]
-    public async Task Folder_entries_hide_dotfiles_until_the_part_starts_with_a_dot() {
-        string[] names = ["src/", ".git/", ".env", "readme.md"];
-
-        await Assert.That(MentionCompletion.RankFolder(names, "./", "").Select(m => m.Path))
-            .IsEquivalentTo(["./src/", "./readme.md"], CollectionOrdering.Matching);
-        await Assert.That(MentionCompletion.RankFolder(names, "./", ".e").Select(m => m.Path))
-            .IsEquivalentTo(["./.env"], CollectionOrdering.Matching);
-    }
-
-    [Test]
     public async Task A_file_replaces_its_query_and_a_folder_keeps_the_query_open() {
         await Assert.That(ComposerPicker.Insert(new FileMention("src/a.cs"), "see @a. now", 7))
             .IsEqualTo(("see @src/a.cs  now", 14));

@@ -129,6 +129,12 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     /// </summary>
     public Func<string, Task<BorrowProbeResult>>? ProbeBorrowSourceHandler { get; set; }
 
+    /// <summary>Answers the server's <c>QueryCommands</c>, a question about an agent's commands it passes on.</summary>
+    public Func<CommandsQueryDto, Task<CommandsQueryReplyDto>>? QueryCommandsHandler { get; set; }
+
+    /// <summary>Answers the server's <c>QueryFiles</c>, a file search it passes on.</summary>
+    public Func<FilesQueryDto, Task<Capacitor.Cli.Core.Files.FileSearchResult>>? QueryFilesHandler { get; set; }
+
     /// <summary>
     /// Callback invoked at <see cref="RegisterDaemonAsync"/> time to snapshot the
     /// agent IDs currently hosted by this daemon. The server uses this to
@@ -414,6 +420,11 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         // Client-result invocation: "can you borrow this path?". Lets the
         // server prove co-location before offering a borrow-cwd launch target. "no handler" is
         // returned when the orchestrator hasn't wired the handler yet (e.g. early startup).
+        _hub.On<CommandsQueryDto, CommandsQueryReplyDto>("QueryCommands",
+            query => QueryCommandsHandler?.Invoke(query) ?? Task.FromResult(new CommandsQueryReplyDto([], AgentLookupIpc.NotReported)));
+        _hub.On<FilesQueryDto, Capacitor.Cli.Core.Files.FileSearchResult>("QueryFiles",
+            query => QueryFilesHandler?.Invoke(query) ?? Task.FromResult(new Capacitor.Cli.Core.Files.FileSearchResult([], AgentLookupIpc.NotReported)));
+
         _hub.On<string, BorrowProbeResult>("ProbeBorrowSource",
             path => ProbeBorrowSourceHandler?.Invoke(path)
                 ?? Task.FromResult(new BorrowProbeResult(false, null, null, "no handler")));

@@ -52,6 +52,10 @@ public sealed class LateBoundLocalControlOps(Func<ILocalControlOps> bind) : ILoc
 
     public Task<IReadOnlyList<HostedAgentCommand>> ListCommandsAsync(string agentId, CancellationToken ct) =>
         bind().ListCommandsAsync(agentId, ct);
+
+    public Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) => bind().QueryCommandsAsync(query, ct);
+
+    public Task<Capacitor.Cli.Core.Files.FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) => bind().QueryFilesAsync(query, ct);
 }
 
 /// <summary>

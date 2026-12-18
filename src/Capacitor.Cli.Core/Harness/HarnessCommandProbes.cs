@@ -1,12 +1,10 @@
 using System.Collections.Frozen;
-using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
-using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Harness.Pi;
 
-namespace Capacitor.Client;
+namespace Capacitor.Cli.Core.Harness;
 
 /// <summary>Asks a harness on this machine which commands it offers in a directory. Each probe starts the harness, so a
 /// list is kept per directory and account; an empty or failed one is asked for again.</summary>
