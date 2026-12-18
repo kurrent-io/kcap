@@ -495,6 +495,17 @@ public class KiroTranscriptEventsTests {
         await Assert.That(e.EventId).IsEqualTo(TranscriptIds.KiroRecord(Session, "u1", "user"));
     }
 
+    /// <summary>A Crew 0.15 headless chat on KAS, its envelope trimmed: the spawn hook's output ahead of Crew's
+    /// envelope, and Crew's headless-run line ahead of the request.</summary>
+    [Test]
+    public async Task A_recorded_crew_headless_prompt_is_only_the_persons_request() {
+        var ctx    = Context();
+        var events = File.ReadLines(Path.Combine(AppContext.BaseDirectory, "fixtures", "kiro", "crew-kas-headless-prompt.jsonl")).SelectMany(line => E(line, ctx)).ToList();
+
+        await Assert.That(((UserMessageReceived)events[0].Payload).Content).IsEqualTo("Reply with the single word HERON-6896 and nothing else");
+        await Assert.That(((AssistantTextGenerated)events[1].Payload).Content).IsEqualTo("HERON-6896");
+    }
+
     [Test]
     public async Task A_kas_reply_is_assistant_text_and_its_reasoning_is_not() {
         var reply     = E(Kas("a1", """{"type":"assistant","content":"Both are # kcap","operationType":"Say"}""")).Single();

@@ -17,6 +17,9 @@ public static class KiroCrewPromptEnvelope {
     const string HookOpener = "[Hook context]";
     const string HookCloser = "\n[End hook context]\n";
 
+    /// Crew's line naming a headless run, ahead of its request: <c>[headless run cli:{id}]</c>.
+    const string HeadlessRunNote = "[headless run ";
+
     /// Crew's own note ahead of a sub-agent's request, closed by a blank line.
     const string AwsNote = "[AWS ACCESS] ";
     const string SubagentRuntimeLine = "[RUNTIME] KiroCrew subagent";
@@ -61,11 +64,21 @@ public static class KiroCrewPromptEnvelope {
 
         // Kept exactly as sent: a request can open with indented code.
         var start = envelopeStart + at + RequestMarker.Length;
+        start += HeadlessRunLength(prompt[start..]);
         if (envelope.Contains(SubagentRuntimeLine, StringComparison.Ordinal)
          && prompt[start..].StartsWith(AwsNote, StringComparison.Ordinal)
          && prompt[start..].IndexOf("\n\n", StringComparison.Ordinal) is >= 0 and var noteEnd) start += noteEnd + 2;
 
         return prompt[start..].IsWhiteSpace() ? null : start;
+    }
+
+    /// The length of Crew's headless-run line and the blank lines after it; 0 when the request does not open with one.
+    static int HeadlessRunLength(ReadOnlySpan<char> request) {
+        if (!request.StartsWith(HeadlessRunNote, StringComparison.Ordinal)) return 0;
+
+        var lineEnd = request.IndexOf('\n');
+
+        return lineEnd < 0 || request[lineEnd - 1] != ']' ? 0 : request.Length - request[lineEnd..].TrimStart('\n').Length;
     }
 
     /// Past any hook output, which is arbitrary text: a marker quoted in it must not be taken for Crew's. Null
