@@ -210,4 +210,38 @@ public class PluginCommandKiroCrewTests {
         await Assert.That(stderr.ToString()).IsEmpty();
         await Assert.That(env.Harnesses.IsWired(HarnessId.Kiro)).IsFalse();
     }
+
+    /// <summary>A signed-out kiro-cli refuses every <c>agent</c> command, so the install names the sign-in and
+    /// repeats what kiro-cli said.</summary>
+    [Test]
+    public async Task Install_with_kiro_cli_signed_out_says_to_sign_in() {
+        var stderr = new StringWriter();
+        var env    = CrewOnlyEnv(appInstalled: false, stderr, "kiro-cli");
+
+        const string refusal = "error: You are not logged in, please log in with kiro-cli login";
+        await File.WriteAllTextAsync(env.Binaries.Resolve("kiro-cli")!, OperatingSystem.IsWindows()
+            ? $"@echo off\r\necho {refusal} 1>&2\r\nexit /b 1\r\n"
+            : $"#!/bin/sh\necho '{refusal}' >&2\nexit 1\n");
+
+        await Assert.That(await Run(env, "plugin", "install", "--kiro")).IsEqualTo(1);
+
+        await Assert.That(stderr.ToString()).Contains(refusal);
+        await Assert.That(stderr.ToString()).Contains("run `kiro-cli login`, then `kcap plugin install --kiro`");
+    }
+
+    /// <summary>kiro-cli opens the agent it creates in an editor and fails when that editor cannot start, so the one
+    /// kcap names must exist on every platform.</summary>
+    [Test]
+    public async Task Install_sets_up_kiro_cli_with_an_editor_this_platform_can_start() {
+        var env   = CrewOnlyEnv(appInstalled: false, null, "kiro-cli");
+        var agent = env.Harnesses.Of<KiroHarness>().Paths.KcapAgentJson;
+        Directory.CreateDirectory(Path.GetDirectoryName(agent)!);
+        await File.WriteAllTextAsync(env.Binaries.Resolve("kiro-cli")!, OperatingSystem.IsWindows()
+            ? $"@echo off\r\nset \"PATH=%SystemRoot%\\System32\"\r\necho {{}}>\"{agent}\"\r\n%EDITOR% \"{agent}\" || exit /b 1\r\nexit /b 0\r\n"
+            : $"#!/bin/sh\necho '{{}}' > '{agent}'\n$EDITOR '{agent}' || exit 1\n");
+
+        await Assert.That(await Run(env, "plugin", "install", "--kiro")).IsEqualTo(0);
+
+        await Assert.That(env.Harnesses.IsWired(HarnessId.Kiro)).IsTrue();
+    }
 }
