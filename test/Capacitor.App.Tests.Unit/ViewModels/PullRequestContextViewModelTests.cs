@@ -2352,6 +2352,59 @@ public class PullRequestContextViewModelTests {
         await h.Dispose();
     });
 
+    /// A merge a probe learned goes into the session's snapshot, so a card rebuilt for the session straight after shows it.
+    [Test]
+    public Task A_merge_a_probe_learned_survives_a_rebuilt_card() => RunOnUiAsync(async () => {
+        var snapshots = new LastReads<PullRequestSnapshot>();
+        var first = new Harness(snapshots: snapshots);
+        try {
+            first.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+            first.Source.Lifecycles[1] = "merged";
+            first.Source.Lifecycles[2] = "draft";
+            first.Push(); await first.Show();
+            first.Vm.ProbeChoices();
+            await WaitUntilAsync(() => !first.Vm.IsProbing && first.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text == "Merged", what: "probed merge shown");
+        } finally {
+            await first.Dispose();
+        }
+
+        var second = new Harness(snapshots: snapshots);
+        try {
+            second.Source.ListGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            second.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+            second.Push();
+            second.Vm.SetForeground(true);
+            await Assert.That(second.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text).IsEqualTo("Merged");
+            second.Source.ListGate.SetResult();
+        } finally {
+            await second.Dispose();
+        }
+    });
+
+    /// Losing the list forgets the states read while it was readable: when the list comes back, a choice shows its
+    /// listed state until it is read again.
+    [Test]
+    public Task A_list_refusal_forgets_the_states_probes_read() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[1] = "open";
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text == "Open", what: "probed state shown");
+
+        h.Source.ListResponses.Enqueue(new(PullRequestReadKind.Unavailable, Reason: "github_access_denied", AccessFailure: "denied"));
+        h.Time.Advance(TimeSpan.FromSeconds(4));
+        h.Vm.Refresh();
+        await WaitUntilAsync(() => !h.Vm.HasPullRequest && h.Vm is { IsReading: false }, what: "list refused");
+        h.Time.Advance(TimeSpan.FromSeconds(4));
+        h.Vm.Refresh();
+        await WaitUntilAsync(() => h.Vm.HasPullRequest && h.Vm is { IsReading: false }, what: "list back");
+
+        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text).IsEqualTo("Draft");
+        await h.Dispose();
+    });
+
     static PullRequestLinkDto Link(int number, string? lifecycle = null) => FakePullRequestSource.Link(number) with { Lifecycle = lifecycle };
 
     sealed class Harness {

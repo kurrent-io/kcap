@@ -68,7 +68,7 @@ public sealed partial class PullRequestContextViewModel {
                     _listRetryAt = capability.RetryAt;
                     if (capability.Kind == PullRequestCapabilityKind.SignedOut) {
                         _snapshots?.Clear();
-                        ForgetChoices(); ClearProtected(); _notice = "Sign in to see pull requests.";
+                        ForgetChoices(); ForgetLifecycles(); ClearProtected(); _notice = "Sign in to see pull requests.";
                     } else {
                         if (!CanReveal && !_overviewPending) EnterGrace("Couldn't discover pull request support. Retry when the server is reachable.");
                         if (!CanDisplay && !_overviewPending) _notice = "Couldn't discover pull request support. Retry when the server is reachable.";
@@ -79,7 +79,8 @@ public sealed partial class PullRequestContextViewModel {
                     _listRetryAt = links.RetryAt;
                     if (links.Kind is PullRequestReadKind.SubjectUnavailable or PullRequestReadKind.SignedOut || links.AccessFailure is "invalid" or "denied") {
                         if (links.Kind == PullRequestReadKind.SignedOut) _snapshots?.Clear();
-                        ForgetChoices(); ClearProtected();
+                        // States read while the list was readable must not come back with it unread.
+                        ForgetChoices(); ForgetLifecycles(); ClearProtected();
                         _stopped = links.Reason == "retries_stopped";
                         if (_stopped) _queuedRefresh = false;
                         _notice = _stopped ? "This session's pull requests are unavailable. Use Retry to check again."
@@ -449,7 +450,10 @@ public sealed partial class PullRequestContextViewModel {
                 var refused = overview.RetryAt > _time.GetUtcNow().UtcDateTime;
                 await OnSessionAsync(() => {
                     if (overview.Kind is PullRequestReadKind.Ready or PullRequestReadKind.Stale && overview.Data is { } data
-                        && Learn(subject, data.Lifecycle)) RefreshChoiceLifecycles();
+                        && Learn(subject, data.Lifecycle)) {
+                        if (data.Lifecycle == "merged") RememberPick();
+                        RefreshChoiceLifecycles();
+                    }
                     if (refused) { _probeHeldUntil = overview.RetryAt; RememberHostRateLimit(overview); }
                 }).ConfigureAwait(false);
                 if (refused) break;
