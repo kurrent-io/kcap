@@ -445,14 +445,16 @@ public sealed partial class PullRequestContextViewModel {
         Start(async ct => {
             foreach (var subject in due) {
                 if (ct.IsCancellationRequested) break;
-                var skip = true;
+                // The read starts in the same UI callback that admits it, so a cancel raised on the UI thread cannot
+                // land between the check and the start.
+                Task<PullRequestRead<PullRequestOverviewDto>>? reading = null;
                 await OnUiAsync(() => {
-                    if (ct.IsCancellationRequested || _lifecycleEpoch != epoch || _pacingEpoch != pacing) return;
-                    skip = HostCoolingDown(subject);
-                    if (!skip) _probedAt[subject] = _time.GetTimestamp();
+                    if (ct.IsCancellationRequested || _lifecycleEpoch != epoch || _pacingEpoch != pacing || HostCoolingDown(subject)) return;
+                    _probedAt[subject] = _time.GetTimestamp();
+                    reading = _source.OverviewAsync(session, subject, ct);
                 }).ConfigureAwait(false);
-                if (skip) continue;
-                var overview = await _source.OverviewAsync(session, subject, ct).ConfigureAwait(false);
+                if (reading is null) continue;
+                var overview = await reading.ConfigureAwait(false);
                 // A retry time, even on a read that carried data, is the read budget: no probe until it passes.
                 var refused = overview.RetryAt > _time.GetUtcNow().UtcDateTime;
                 await OnUiAsync(() => {
