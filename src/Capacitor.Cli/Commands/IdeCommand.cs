@@ -3,6 +3,7 @@ using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Text;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Http;
@@ -25,7 +26,7 @@ namespace Capacitor.Cli.Commands;
 /// </summary>
 public sealed class IdeCommand(
         DaemonStore daemons, ProfileContext profiles, ICredentialSource credentials, ICapacitorHttpClient http,
-        TimeProvider time, ConfigRoot config, LocalRoot localRoot) {
+        TimeProvider time, ConfigRoot config, LocalRoot localRoot, UserHome home, AccountStore accounts) {
     /// <summary>How long shutdown waits for the server connection and the daemon client to close before exiting anyway.</summary>
     static readonly TimeSpan CloseBudget = TimeSpan.FromSeconds(3);
 
@@ -84,19 +85,22 @@ public sealed class IdeCommand(
         var messages = new AgentMessages(
             lane.PendingInputChanged, lane.HeldMessagesChanged, lane.Status, directory.SessionAgents, host.WatchedAccess, access.EstablishedSessions, heldApi);
         host.Messages = messages.Changes;
+        host.RemoteDaemons = remoteAgents.Daemons;
         // A pending prompt reaches the server lane only for a session it has joined, so it joins those of the agents shown.
         var joins = new SessionAccessLeases(
             directory.SessionAgents.CombineLatest(host.WatchedAgents, Watched), access.Acquire, TaskPoolScheduler.Default);
         using var showing = host.WatchedAgents.Subscribe(agents => shown.OnNext(agents.Count > 0));
         var context = new ContextHost(workContext, plans, lane.Status, profiles.Resolution.ServerUrl, time, host.Outbox, () => host.IsInitialized);
+        var probes = new HarnessCommandProbes(home, time, shutdown.Token);
         var launches = new LaunchHost(
             host, daemon, lane, lane, new ServerAttachmentUploader(http, profiles), directory, sessions,
             new RepoPathStore(config, time).GetSortedPathsAsync, GitRepository.ResolveMainRepoRoot, repoIdentity, machineId,
             profiles.Resolution.ServerUrl, ops.ProbeResumeAsync, ServerSessionsService.HttpSession(http, profiles), new NextWorkApi(http, profiles), time,
-            ops.ProbeHandoffAsync);
+            ops.ProbeHandoffAsync, probes,
+            (vendor, id) => AccountResolution.Resolve(accounts.TryLoad(), vendor, id, defaultDirectory: ""));
         var control = new AgentControlHost(host, ops, lane, remoteAgents, daemon.Status,
             (agentId, key, ct) => LocalTerminalKeys.PressAsync(daemons.SocketPath(daemon.DaemonName), agentId, key, time, ct),
-            heldApi, messages.Decided);
+            heldApi, messages.Decided, probes);
 
         try {
             host.Attach(loop);

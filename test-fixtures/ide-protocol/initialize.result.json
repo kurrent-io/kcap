@@ -16,7 +16,8 @@
       "handoff/1",
       "control/1",
       "input/1",
-      "queue/1"
+      "queue/1",
+      "message/1"
     ],
     "scope": "mine"
   }

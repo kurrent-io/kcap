@@ -4052,7 +4052,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 _harnesses, worktreePath, agent.Account, _config.Home, _time, TimeSpan.FromSeconds(30), LogClaudeCommandProbe, ct);
 
             if (listed.Count > 0) {
-                SetCommands(agent, [.. listed.Select(c => c.Listed)]);
+                SetCommands(agent, ClaudeCommand.TakenFromComposer(listed));
                 _ = OnceRegisteredAsync(agent, () => agent.Commands is { Count: > 0 } latest ? _server.ReportAgentCommandsAsync(agent.Id, latest) : Task.CompletedTask);
             }
 

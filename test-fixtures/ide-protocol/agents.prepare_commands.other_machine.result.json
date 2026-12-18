@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 45,
+  "result": {
+    "commands": [],
+    "reason": "other_machine"
+  }
+}

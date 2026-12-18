@@ -1598,7 +1598,7 @@ public partial class App : Application {
         var handoffOutcomes = new HandoffOutcomeReader(service, ops, _time, new HandoffOutcomeDismissals(_appState));
         var pickers = new ComposerPickers(
             new FileCatalog(new ProcessRunner(_time), _userHome, _shutdown.Token),
-            new CommandCatalog(ops, shownService.Status, _userHome, _time, _shutdown.Token));
+            new CommandCatalog(ops, shownService.Status, new HarnessCommandProbes(_userHome, _time, _shutdown.Token), _shutdown.Token));
         // The shown status: a planned restart must read as one in the workspace too, not as a dead daemon.
         WorkspaceViewModel BuildWorkspace(string agentId) => new(
             agentId, shownService, actions, attachFactory, () => XtermTerminalSurface.ForLocalPane(PtyDumpPath), _time, workspaceOpener, permissions,
