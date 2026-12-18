@@ -443,7 +443,9 @@ class WatchCommand(
 
                             // No fallback: this watcher has been reparented, so the heuristic here
                             // resolves systemd/init rather than the agent.
-                            var reResolved        = ProcessHelpers.GetCodingAgentPid(vendor, allowFallback: false);
+                            var reResolved        = vendor == "kiro"
+                                ? ProcessHelpers.GetKiroHostPid(allowFallback: false)
+                                : ProcessHelpers.GetCodingAgentPid(vendor, allowFallback: false);
                             var noProgressElapsed = time.GetUtcNow() - state.LastActivityAt;
 
                             switch (DecideParentDeadRecovery(reResolved, ProcessHelpers.IsProcessAlive, noProgressElapsed, ceiling)) {

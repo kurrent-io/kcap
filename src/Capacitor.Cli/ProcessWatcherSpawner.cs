@@ -34,9 +34,10 @@ public sealed class ProcessWatcherSpawner(
             // The long-lived agent, not getppid(): hooks run under a transient executor that dies when the hook
             // returns, and following it either ends the session or arms nothing.
             // Copilot's follows only a process named as Copilot's, and a VS Code Local session's follows VS Code: it
-            // fires no sessionEnd, so VS Code quitting is its end.
+            // fires no sessionEnd, so VS Code quitting is its end. A Kiro Crew chat's follows Crew's gateway.
             var parentPid     = requestedParentPid
-                             ?? (vendor != "copilot"                                ? ProcessHelpers.GetCodingAgentPid(vendor)
+                             ?? (vendor == "kiro"                                   ? ProcessHelpers.GetKiroHostPid(allowFallback: true)
+                                 : vendor != "copilot"                                  ? ProcessHelpers.GetCodingAgentPid(vendor)
                                  : CopilotPaths.IsVsCodeLocalTranscript(transcriptPath) ? ProcessHelpers.GetVsCodeHostPid()
                                  :                                                        ProcessHelpers.GetCopilotHostPid());
             var arguments     = BuildSpawnArgs(key, transcriptPath, agentId, sessionIdOverride, cwd, skipTitle, parentPid, vendor);
