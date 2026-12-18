@@ -1,5 +1,4 @@
 using Capacitor.Cli.Core;
-using Capacitor.Cli.Daemon.Harness.Kiro;
 
 namespace Capacitor.Cli.Daemon.Harness.OpenCode;
 
@@ -34,9 +33,7 @@ internal static class OpenCodeReviewerCapability {
     /// <summary>
     /// The decision, with the platform passed IN rather than read from the ambient OS — so every arm,
     /// the Windows one included, is reachable from any host. Reading the OS inside would make the whole
-    /// consent-and-version ladder unassertable on the Windows CI leg, the trap
-    /// <see cref="KiroReviewerCapability.Decide(bool,bool,string?,string?)"/> records having fallen
-    /// into.
+    /// consent-and-version ladder unassertable on the Windows CI leg.
     /// </summary>
     internal static OpenCodeReviewerDecision Decide(
             bool posixHost, bool operatorEnabled, string? installedVersion, string? minimumVersion) {
