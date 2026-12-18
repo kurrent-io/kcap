@@ -88,6 +88,13 @@ public class DialogActionRowTests {
 
             await Assert.That(string.Join(",", shown.Select(b => b.Name))).IsEqualTo("CloseButton,RetryButton");
             await Assert.That(shown[^1].IsDefault).IsFalse().Because("a retry removes files, so Enter does not run it");
+
+            var details = window.FindControl<Button>("DetailsButton")!;
+            window.UpdateLayout();
+            await Assert.That(shown[0].Bounds.Height).IsEqualTo(shown[1].Bounds.Height);
+            await Assert.That(shown[0].CornerRadius).IsEqualTo(shown[1].CornerRadius);
+            await Assert.That(shown[0].FontSize).IsEqualTo(shown[1].FontSize);
+            await Assert.That(details.Bounds.Height).IsEqualTo(shown[1].Bounds.Height);
         } finally { window.Close(); }
     });
 

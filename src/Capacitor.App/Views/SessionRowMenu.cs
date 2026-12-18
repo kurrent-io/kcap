@@ -4,7 +4,6 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Controls.Primitives;
-using Avalonia.Layout;
 using Capacitor.App.ViewModels;
 using ReactiveUI.Reactive;
 
@@ -31,14 +30,9 @@ public static class SessionRowMenu {
         var panel = new StackPanel { Spacing = 2, Margin = new(6), MinWidth = 180 };
         var buttons = new List<(Button Button, Item Item)>();
         foreach (var item in Items) {
-            var button = new Button {
-                Name = item.Name,
-                HorizontalAlignment = HorizontalAlignment.Stretch,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Padding = new(10, 6),
-                FontSize = TypeScale.Body,
-            };
+            var button = new Button { Name = item.Name };
             button.Classes.Add("kcapGhost");
+            button.Classes.Add("kcapMenuRow");
             // Hiding the flyout clears the rows' inherited DataContext, so the row is read first.
             button.Click += (_, e) => {
                 var row = flyout.Target?.DataContext as RailSessionViewModel;

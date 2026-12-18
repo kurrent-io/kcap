@@ -93,21 +93,17 @@
                                Foreground="{StaticResource KcapFaintBrush}"
                                IsVisible="{Binding StripNotice, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 </StackPanel>
-                <Button x:Name="CancelHandoffButton" Grid.Column="2" Classes="kcapGhost" Content="Cancel"
+                <Button x:Name="CancelHandoffButton" Grid.Column="2" Classes="kcapGhost composerAction" Content="Cancel"
                         Command="{Binding CloseStripCommand}" Margin="8,0,0,0"
-                        Height="28" MinHeight="28" Padding="10,0" VerticalContentAlignment="Center" FontSize="{StaticResource KcapFontSizeBody}"
                         IsVisible="{Binding CanCloseStrip}" />
-                <Button x:Name="ResumeButton" Grid.Column="3" Classes="kcapChip" Content="Resume"
+                <Button x:Name="ResumeButton" Grid.Column="3" Classes="kcapChip composerAction" Content="Resume"
                         Command="{Binding ResumeCommand}" Click="OnLaunchClick" views:StructuredTooltip.Model="{x:Static vm:HandoffComposerViewModel.ResumeTip}" ToolTip.ShowOnDisabled="True" Margin="8,0,0,0"
-                        Height="28" MinHeight="28" Padding="12,0" VerticalContentAlignment="Center" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                         IsVisible="{Binding ResumeVisible}" />
-                <Button x:Name="HandoffButton" Grid.Column="4" Classes="kcapPrimary" Content="Hand off"
+                <Button x:Name="HandoffButton" Grid.Column="4" Classes="kcapPrimary composerAction" Content="Hand off"
                         Command="{Binding OpenStripCommand}" views:StructuredTooltip.Model="{x:Static vm:HandoffComposerViewModel.HandOffTip}" Margin="6,0,0,0"
-                        Height="28" MinHeight="28" Padding="12,0" VerticalContentAlignment="Center" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                         IsVisible="{Binding ResumeVisible}" />
-                <Button x:Name="StartHandoffButton" Grid.Column="5" Classes="kcapPrimary" Content="Start hand-off"
+                <Button x:Name="StartHandoffButton" Grid.Column="5" Classes="kcapPrimary composerAction" Content="Start hand-off"
                         Command="{Binding StartCommand}" Click="OnLaunchClick" Margin="8,0,0,0"
-                        Height="28" MinHeight="28" Padding="12,0" VerticalContentAlignment="Center" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                         IsVisible="{Binding StartVisible}" />
             </Grid>
         </StackPanel>

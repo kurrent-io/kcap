@@ -426,7 +426,7 @@
                                                Text="{Binding Appearance.ShortcutHint, FallbackValue={x:Null}}" />
                                 </StackPanel>
                                 <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <Button x:Name="TextSmallerButton" Classes="kcapChip settingsCompact"
+                                    <Button x:Name="TextSmallerButton" Classes="kcapChip kcapCompact"
                                             Command="{Binding Appearance.SmallerCommand, FallbackValue={x:Null}}"
                                             AutomationProperties.Name="Smaller text" ToolTip.Tip="Smaller text">
                                         <views:AppIcon Kind="AArrowDown" Size="16" />
@@ -434,12 +434,12 @@
                                     <TextBlock x:Name="TextSizeText" Text="{Binding Appearance.ScaleLabel, FallbackValue={x:Null}}"
                                                MinWidth="48" TextAlignment="Center" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                                                Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
-                                    <Button x:Name="TextLargerButton" Classes="kcapChip settingsCompact"
+                                    <Button x:Name="TextLargerButton" Classes="kcapChip kcapCompact"
                                             Command="{Binding Appearance.LargerCommand, FallbackValue={x:Null}}"
                                             AutomationProperties.Name="Larger text" ToolTip.Tip="Larger text">
                                         <views:AppIcon Kind="AArrowUp" Size="16" />
                                     </Button>
-                                    <Button x:Name="TextResetButton" Classes="kcapGhost settingsCompact" Content="Reset"
+                                    <Button x:Name="TextResetButton" Classes="kcapGhost kcapCompact" Content="Reset"
                                             Margin="4,0,0,0"
                                             Command="{Binding Appearance.ResetCommand, FallbackValue={x:Null}}" />
                                 </StackPanel>
@@ -472,7 +472,7 @@
                                 <TextBlock x:Name="NotificationAccessText" Grid.Column="1" Classes="kcapHint" TextWrapping="Wrap"
                                            Text="{Binding NotificationAccessText}"
                                            Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
-                                <Button x:Name="NotificationAccessButton" Grid.Row="1" Grid.Column="1" Classes="kcapChip settingsCompact"
+                                <Button x:Name="NotificationAccessButton" Grid.Row="1" Grid.Column="1" Classes="kcapChip kcapCompact"
                                         HorizontalAlignment="Left"
                                         Content="{Binding NotificationAccessAction}"
                                         Command="{Binding NotificationAccessCommand}" />
@@ -638,11 +638,11 @@
                                 </StackPanel>
                             </Border>
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button x:Name="AboutUpdateButton" Classes="kcapChip settingsCompact"
+                                <Button x:Name="AboutUpdateButton" Classes="kcapChip kcapCompact"
                                         Content="{Binding About.Update.Label, FallbackValue={x:Null}}"
                                         Command="{Binding About.UpdateCommand, FallbackValue={x:Null}}"
                                         IsVisible="{Binding About.UpdateVisible, FallbackValue=False}" />
-                                <Button x:Name="AboutCopyButton" Classes="kcapChip settingsCompact" Click="OnCopyVersionInfo"
+                                <Button x:Name="AboutCopyButton" Classes="kcapChip kcapCompact" Click="OnCopyVersionInfo"
                                         AutomationProperties.Name="Copy version info"
                                         ToolTip.Tip="Copy these versions and your OS for a bug report">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
@@ -739,7 +739,7 @@
                                                      Watermark="{Binding About.UpdateFeedInUse, FallbackValue={x:Null}}"
                                                      IsEnabled="{Binding About.UpdateFeedEditable, FallbackValue=False}"
                                                      Text="{Binding About.UpdateFeedAddress, FallbackValue={x:Null}}" />
-                                            <Button Grid.Column="1" Classes="kcapChip settingsCompact" Content="Save"
+                                            <Button Grid.Column="1" Classes="kcapChip kcapCompact" Content="Save"
                                                     AutomationProperties.Name="Save update feed"
                                                     IsEnabled="{Binding About.UpdateFeedEditable, FallbackValue=False}"
                                                     Command="{Binding About.SaveUpdateFeedCommand, FallbackValue={x:Null}}" />
@@ -763,14 +763,14 @@
                         <StackPanel Classes="settingsGroup">
                             <TextBlock Classes="settingsGroupTitle" Text="Help" />
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button Classes="kcapChip settingsCompact opens" Command="{Binding About.OpenDocsCommand, FallbackValue={x:Null}}"
+                                <Button Classes="kcapChip kcapCompact opens" Command="{Binding About.OpenDocsCommand, FallbackValue={x:Null}}"
                                         AutomationProperties.Name="Documentation">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <TextBlock Text="Documentation" VerticalAlignment="Center" />
                                         <views:AppIcon Kind="ExternalLink" Size="14" />
                                     </StackPanel>
                                 </Button>
-                                <Button Classes="kcapChip settingsCompact opens" Command="{Binding About.OpenReleaseNotesCommand, FallbackValue={x:Null}}"
+                                <Button Classes="kcapChip kcapCompact opens" Command="{Binding About.OpenReleaseNotesCommand, FallbackValue={x:Null}}"
                                         AutomationProperties.Name="Release notes">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <TextBlock Text="Release notes" VerticalAlignment="Center" />

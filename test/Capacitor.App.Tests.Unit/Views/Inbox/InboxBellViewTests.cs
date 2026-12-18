@@ -184,4 +184,57 @@ public class InboxBellViewTests {
             window.Close();
         }
     });
+
+    /// Card actions carry exclusive rank classes (primary does not stay masked by ghost) and share one height.
+    [Test]
+    public Task Card_action_buttons_keep_distinct_ranks_and_one_height() => AvaloniaSession.RunWithNativePopupRootsAsync(async () => {
+        var api = new FakeInboxApi {
+            Count = new(InboxReadKind.Ready, new() { Count = 1 }),
+            Page = new(InboxReadKind.Ready, new() {
+                UnreadCount = 1,
+                Items = [new() {
+                    LogicalId = "n1", Version = 1, IsUnread = true, Type = "approval", Title = "Approve deploy?",
+                    UpdatedAt = DateTimeOffset.UtcNow,
+                    Buttons = [
+                        new() { Answer = "approve", Label = "Approve", Style = "primary" },
+                        new() { Answer = "later", Label = "Later", Style = "default" },
+                        new() { Answer = "reject", Label = "Reject", Style = "danger" },
+                    ],
+                }],
+            }),
+        };
+        var status = new BehaviorSubject<ServerLaneStatus>(new(ServerLaneState.Connected));
+        using var bell = new InboxBellViewModel(api, status, new Subject<RxUnit>(), _ => { }, () => { });
+        var vm = new MainWindowViewModel(new FakeDaemonClientService(), CancellationToken.None, TestActivity.New(), TimeProvider.System) { Inbox = bell };
+        var window = new MainWindow { DataContext = vm };
+        try {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var bellButton = window.FindDescendantOfType<SessionRailView>()!.FindControl<Button>("RailInboxButton")!;
+            var flyout = (Flyout)bellButton.Flyout!;
+            flyout.ShowAt(bellButton);
+            Dispatcher.UIThread.RunJobs();
+
+            var panel = (InboxPanelView)flyout.Content!;
+            var buttons = panel.GetVisualDescendants().OfType<Button>()
+                .Where(b => b.Content is "Approve" or "Later" or "Reject")
+                .ToDictionary(b => (string)b.Content!);
+            var approve = buttons["Approve"];
+            var later = buttons["Later"];
+            var reject = buttons["Reject"];
+
+            await Assert.That(approve.Classes.Contains("kcapPrimary")).IsTrue();
+            await Assert.That(approve.Classes.Contains("kcapGhost")).IsFalse();
+            await Assert.That(later.Classes.Contains("kcapGhost")).IsTrue();
+            await Assert.That(reject.Classes.Contains("kcapDanger")).IsTrue();
+            await Assert.That(reject.Classes.Contains("kcapGhost")).IsFalse();
+
+            await Assert.That(later.Bounds.Height).IsEqualTo(approve.Bounds.Height);
+            await Assert.That(reject.Bounds.Height).IsEqualTo(approve.Bounds.Height);
+            await Assert.That(later.CornerRadius).IsEqualTo(approve.CornerRadius);
+            await Assert.That(reject.CornerRadius).IsEqualTo(approve.CornerRadius);
+        } finally {
+            window.Close();
+        }
+    });
 }

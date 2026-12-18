@@ -1,14 +1,18 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:Capacitor.App.Views">
+    <!-- Every action rank shares one footprint (padding, border box, font size, radius) so side-by-side
+         actions align and toggling a button's rank never shifts layout. Emphasis is fill, rim and weight. -->
+    <Style Selector="Button.kcapPrimary, Button.kcapDangerFill, Button.kcapChip, Button.kcapGhost, Button.kcapDanger">
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
+        <Setter Property="Padding" Value="{DynamicResource KcapActionPadding}" />
+        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
+    </Style>
     <Style Selector="Button.kcapChip">
         <Setter Property="Background" Value="{StaticResource KcapChipBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapChipRimBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
-        <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
-        <Setter Property="Padding" Value="{DynamicResource KcapChoicePadding}" />
-        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
     </Style>
     <Style Selector="Button.kcapChip /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapChipBrush}" />
@@ -57,7 +61,7 @@
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
-        <Setter Property="Padding" Value="{DynamicResource KcapChoicePadding}" />
+        <Setter Property="Padding" Value="{DynamicResource KcapActionPadding}" />
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
         <Setter Property="Template">
             <ControlTemplate TargetType="RadioButton">
@@ -87,11 +91,7 @@
     <Style Selector="Button.kcapPrimary">
         <Setter Property="Background" Value="{StaticResource KcapPrimaryBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapPrimaryBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Foreground" Value="{StaticResource KcapOnPrimaryBrush}" />
-        <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
-        <Setter Property="Padding" Value="{DynamicResource KcapActionPadding}" />
-        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <Style Selector="Button.kcapPrimary /template/ ContentPresenter#PART_ContentPresenter">
@@ -116,10 +116,8 @@
     </Style>
     <Style Selector="Button.kcapGhost">
         <Setter Property="Background" Value="Transparent" />
-        <Setter Property="BorderThickness" Value="0" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
-        <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
     </Style>
     <Style Selector="Button.kcapGhost /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="Transparent" />
@@ -145,6 +143,7 @@
         <Setter Property="Background" Value="{StaticResource KcapBorderBrush}" />
     </Style>
     <Style Selector="Button.kcapGhost.kcapIcon">
+        <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Padding" Value="7" />
         <Setter Property="MinWidth" Value="30" />
         <Setter Property="MinHeight" Value="30" />
@@ -159,6 +158,7 @@
         <Setter Property="Foreground" Value="{StaticResource KcapInfoBrush}" />
     </Style>
     <Style Selector="Button.kcapGhost.kcapQuiet">
+        <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Padding" Value="8,5" />
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
         <Setter Property="CornerRadius" Value="6" />
@@ -183,9 +183,6 @@
         <Setter Property="Background" Value="{StaticResource KcapDangerBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapDangerBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapOnPrimaryBrush}" />
-        <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
-        <Setter Property="Padding" Value="{DynamicResource KcapActionPadding}" />
-        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <Style Selector="Button.kcapDangerFill /template/ ContentPresenter#PART_ContentPresenter">
@@ -207,10 +204,8 @@
     </Style>
     <Style Selector="Button.kcapDanger">
         <Setter Property="Background" Value="Transparent" />
-        <Setter Property="BorderThickness" Value="0" />
         <Setter Property="BorderBrush" Value="Transparent" />
         <Setter Property="Foreground" Value="{StaticResource KcapDangerBrush}" />
-        <Setter Property="CornerRadius" Value="7" />
     </Style>
     <Style Selector="Button.kcapDanger /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="Transparent" />
@@ -227,6 +222,18 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="Foreground" Value="{StaticResource KcapDangerBrush}" />
         <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />
+    </Style>
+    <!-- Compact tier for dense inline chrome (settings rows, notice banners, inline cards):
+         one shared footprint across every action rank. -->
+    <Style Selector="Button.kcapCompact">
+        <Setter Property="Padding" Value="{DynamicResource KcapCompactActionPadding}" />
+        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
+    </Style>
+    <!-- Menu rows inside kcapPanel flyouts: one shared geometry across every popover menu. -->
+    <Style Selector="Button.kcapMenuRow">
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="Padding" Value="10,7" />
     </Style>
     <Style Selector="Border.kcapSegment">
         <Setter Property="Background" Value="{StaticResource KcapSegmentTrackBrush}" />
