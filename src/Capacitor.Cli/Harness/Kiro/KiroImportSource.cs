@@ -133,8 +133,8 @@ internal sealed class KiroImportSource : IImportSource {
             HostedSessionId = HostedSessionId,
         }, ct);
 
-    /// <summary>The id the server files a daemon-hosted KAS session under: ACP reports <c>sess_{uuid}</c>, which the
-    /// server encodes, so the UUID alone would store the session again.</summary>
+    /// <summary>The token a server with ACP id encoding on may hold a daemon-hosted KAS session under, from a daemon
+    /// that sent its <c>sess_</c> id rather than its UUID; importing it by the UUID would store the session again.</summary>
     static string? HostedSessionId(DiscoveredSession s) =>
         KiroKasSessions.IsMessagesPath((string)s.SourceMeta["TranscriptPath"]!)
             ? SessionIds.ServerToken(KiroSessionId.KasPrefix + (string)s.SourceMeta["DashedSessionId"]!)

@@ -33,8 +33,7 @@ public class NativeResumeIdTests {
         await Assert.That(NativeResumeId.For(vendor, sessionId, Harnesses)).IsEqualTo(expected);
 
     /// <summary>Kiro opens an empty session for an id it does not know, so only an id its store holds is given, in the
-    /// form that store uses. A KAS session the server lists by UUID is refused: reloaded, it would be recorded under
-    /// its <c>sess_</c> id, as a second session.</summary>
+    /// form that store uses. The server lists a KAS session by its UUID, so that UUID must find the <c>sess_</c> folder.</summary>
     [Test]
     public async Task A_kiro_session_resumes_by_the_id_its_own_store_holds() {
         const string kas = $"sess_{Dashed}";
@@ -48,7 +47,7 @@ public class NativeResumeIdTests {
         await Assert.That(Resume(SessionIds.ServerToken(kas))).IsEqualTo(kas);
         await Assert.That(Resume(kas)).IsEqualTo(kas);
         await Assert.That(Resume(Guid.Parse(cli).ToString("N"))).IsEqualTo(cli);
-        await Assert.That(Resume(Dashless)).IsNull();
+        await Assert.That(Resume(Dashless)).IsEqualTo(kas);
         await Assert.That(Resume(SessionIds.ServerToken("sess_gone"))).IsNull();
         await Assert.That(Resume(Guid.Empty.ToString("N"))).IsNull();
     }
