@@ -24,7 +24,7 @@ internal sealed record ChatTurnOutlineEntry(
     /// A prompt's own words lead its row; any other destination is named by its kind first.
     public string Summary => Destination switch {
         { Row: UserTurnItem { IsUndelivered: false } } => Destination.Detail,
-        { Partial: true, Row: AssistantTextItem } when Destination.Detail.Length > 0 && Destination.Detail != "Agent reply" =>
+        { Partial: true, Row: AssistantTextItem, Detail: { Length: > 0 } and not "Agent reply" } =>
             $"{Destination.Title} · {Destination.Detail}",
         { Partial: true } => Destination.Title,
         { Detail.Length: 0 } => Destination.Title,

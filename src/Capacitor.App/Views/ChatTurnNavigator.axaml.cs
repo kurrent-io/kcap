@@ -574,6 +574,7 @@ internal sealed partial class ChatTurnNavigator : UserControl {
     void OnOutlineKey(object? sender, KeyEventArgs e) {
         if (e.KeyModifiers != KeyModifiers.None) return;
         var index = TurnList.SelectedIndex;
+        // ReSharper disable once SwitchStatementHandlesSomeKnownEnumValuesWithDefault
         switch (e.Key) {
             case Key.Up:
                 if (index <= 0 && LoadEarlierBar.IsVisible && LoadEarlierButton.IsEnabled)

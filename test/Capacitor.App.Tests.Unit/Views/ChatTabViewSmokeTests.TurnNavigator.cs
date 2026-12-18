@@ -315,7 +315,7 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(list.IsEffectivelyVisible).IsTrue();
             var current = (ChatTurnOutlineEntry)list.SelectedItem!;
             await Assert.That(current.IsCurrent).IsTrue();
-            await Assert.That(current.Destination!.Row).IsSameReferenceAs(hovered.Row);
+            await Assert.That(current.Destination.Row).IsSameReferenceAs(hovered.Row);
             await Assert.That(list.Items.OfType<ChatTurnOutlineEntry>().Count(entry => entry.IsCurrent)).IsEqualTo(1);
             var selected = list.SelectedIndex;
             host.Press(PhysicalKey.ArrowUp);
@@ -325,7 +325,7 @@ public partial class ChatTabViewSmokeTests {
             var target = (ChatTurnOutlineEntry)list.Items[selected - 1]!;
             Click(host, list.ContainerFromIndex(selected - 1)!);
             await Assert.That(list.IsEffectivelyVisible).IsFalse();
-            await Assert.That(host.View.NavigatorTranscript.ContainerFromItem(target.Destination!.Row)).IsNotNull();
+            await Assert.That(host.View.NavigatorTranscript.ContainerFromItem(target.Destination.Row)).IsNotNull();
             button.Focus(NavigationMethod.Tab);
             host.Press(PhysicalKey.Enter);
             await Assert.That(list.IsKeyboardFocusWithin).IsTrue();
@@ -431,7 +431,7 @@ public partial class ChatTabViewSmokeTests {
             host.Settle();
 
             var items = host.View.FindControl<ItemsControl>("ChatItems")!;
-            double? TargetY() => items.ContainerFromItem(second.Destination!.Row)?.TranslatePoint(default, host.Scroll)?.Y;
+            double? TargetY() => items.ContainerFromItem(second.Destination.Row)?.TranslatePoint(default, host.Scroll)?.Y;
             var y = TargetY();
             await Assert.That(y).IsNotNull();
             await Assert.That(y!.Value).IsBetween(0, 16);
@@ -542,7 +542,7 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(Ringed()).IsFalse();
             var clicked = (ChatTurnOutlineEntry)list.Items[list.SelectedIndex - 1]!;
             Click(host, list.ContainerFromIndex(list.SelectedIndex - 1)!);
-            await Assert.That(InRow(clicked.Destination!.Row)).IsTrue();
+            await Assert.That(InRow(clicked.Destination.Row)).IsTrue();
             await Assert.That(Ringed()).IsFalse();
             await Assert.That(latest.IsEffectivelyVisible).IsTrue();
             Click(host, latest);
@@ -559,7 +559,7 @@ public partial class ChatTabViewSmokeTests {
             var keyed = (ChatTurnOutlineEntry)list.SelectedItem!;
             host.Press(PhysicalKey.Enter);
             host.Settle();
-            await Assert.That(InRow(keyed.Destination!.Row)).IsTrue();
+            await Assert.That(InRow(keyed.Destination.Row)).IsTrue();
             await Assert.That(Ringed()).IsTrue();
             latest.Focus(NavigationMethod.Tab);
             host.Press(PhysicalKey.Enter);
@@ -631,7 +631,7 @@ public partial class ChatTabViewSmokeTests {
 
             host.Window.KeyTextInput("Prompt 12");
             host.Settle();
-            var target = ((ChatTurnOutlineEntry)list.SelectedItem!).Destination!.Row;
+            var target = ((ChatTurnOutlineEntry)list.SelectedItem!).Destination.Row;
             host.Press(PhysicalKey.Enter);
             host.Settle();
             await Assert.That(list.IsEffectivelyVisible).IsFalse();
