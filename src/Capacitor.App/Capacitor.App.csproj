@@ -98,11 +98,11 @@
     <Target Name="StampMacSdkOnBuild" AfterTargets="Build"
             Condition="$([MSBuild]::IsOSPlatform('OSX')) And ('$(RuntimeIdentifier)' == '' Or $(RuntimeIdentifier.StartsWith('osx-'))) And Exists('$(TargetDir)$(AssemblyName)')">
         <Exec IgnoreStandardErrorWarningFormat="true"
-              Command="/usr/bin/vtool -set-build-version macos 15.0 26.0 -replace -output &quot;$(TargetDir)$(AssemblyName).sdk26&quot; &quot;$(TargetDir)$(AssemblyName)&quot; &amp;&amp; mv -f &quot;$(TargetDir)$(AssemblyName).sdk26&quot; &quot;$(TargetDir)$(AssemblyName)&quot; &amp;&amp; /usr/bin/codesign --force --sign - &quot;$(TargetDir)$(AssemblyName)&quot;" />
+              Command="/usr/bin/vtool -set-build-version macos 15.0 26.0 -replace -output &quot;$(TargetDir)$(AssemblyName).sdk26&quot; &quot;$(TargetDir)$(AssemblyName)&quot; &amp;&amp; /usr/bin/codesign --force --sign - &quot;$(TargetDir)$(AssemblyName).sdk26&quot; &amp;&amp; mv -f &quot;$(TargetDir)$(AssemblyName).sdk26&quot; &quot;$(TargetDir)$(AssemblyName)&quot;" />
     </Target>
     <Target Name="StampMacSdkOnPublish" AfterTargets="Publish"
             Condition="$([MSBuild]::IsOSPlatform('OSX')) And ('$(RuntimeIdentifier)' == '' Or $(RuntimeIdentifier.StartsWith('osx-'))) And Exists('$(PublishDir)$(AssemblyName)')">
         <Exec IgnoreStandardErrorWarningFormat="true"
-              Command="/usr/bin/vtool -set-build-version macos 15.0 26.0 -replace -output &quot;$(PublishDir)$(AssemblyName).sdk26&quot; &quot;$(PublishDir)$(AssemblyName)&quot; &amp;&amp; mv -f &quot;$(PublishDir)$(AssemblyName).sdk26&quot; &quot;$(PublishDir)$(AssemblyName)&quot; &amp;&amp; /usr/bin/codesign --force --sign - &quot;$(PublishDir)$(AssemblyName)&quot;" />
+              Command="/usr/bin/vtool -set-build-version macos 15.0 26.0 -replace -output &quot;$(PublishDir)$(AssemblyName).sdk26&quot; &quot;$(PublishDir)$(AssemblyName)&quot; &amp;&amp; /usr/bin/codesign --force --sign - &quot;$(PublishDir)$(AssemblyName).sdk26&quot; &amp;&amp; mv -f &quot;$(PublishDir)$(AssemblyName).sdk26&quot; &quot;$(PublishDir)$(AssemblyName)&quot;" />
     </Target>
 </Project>

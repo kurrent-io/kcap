@@ -44,6 +44,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
     AuthAttempt?   _attempt;
     ConnectIntent? _running;
     Task?          _run;
+    int            _runId;
 
     bool    _tenantPickerVisible;
     bool    _tenantChoiceMade;
@@ -443,12 +444,13 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
         // Busy is set before RunAsync's first await, so a re-entrant call never displaces _run.
         if (Busy) return Task.CompletedTask;
 
-        var run = RunAsync();
-        if (!run.IsCompleted) _run = run;
+        var runId = ++_runId;
+        var run = RunAsync(runId);
+        if (!run.IsCompleted && _runId == runId) _run = run;
         return run;
     }
 
-    async Task RunAsync() {
+    async Task RunAsync(int runId) {
         if (Connect.Intent is not { } intent) {
             Connect.Validate();
             UrlPanelVisible = true;
@@ -475,7 +477,6 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
             try {
                 attempt = _service.Begin(intent);
             } catch (InvalidOperationException) {
-                Busy = false;
                 SetStatus("Finishing the previous attempt. Try again in a moment.", isError: false);
 
                 return;
@@ -489,7 +490,6 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
             Apply(result);
             if (!Satisfied || !TenantPickerVisible) HidePrompts();
             ClearTransient();
-            Busy = false;
             await SurfaceQuarantineAsync().ConfigureAwait(true);
 
             if (Satisfied) StopSignUpClock();
@@ -500,7 +500,8 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
 
             completed = Satisfied && QuarantineNotice is null;
         } finally {
-            _run = null;
+            Busy = false;
+            if (_runId == runId) _run = null;
         }
 
         if (completed) NotifyCompleted();
