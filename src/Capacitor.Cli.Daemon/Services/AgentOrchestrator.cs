@@ -1459,6 +1459,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             }
 
             _quietTurn.Change(next ?? Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            // The server takes a quiet turn as idle at once, so it hears of one now, as it does of a turn end. Offloaded:
+            // this runs under an agent's BorrowedSnapshotGate, which the report's ordering gate must never be taken under.
+            if (marked) _ = Task.Run(SendStatusReportNowAsync);
             if (pulse && marked) _statusNotifier.Pulse();
             return marked;
         }
@@ -2389,6 +2392,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 IdleForMs:    a.ActivityClock.IdleForMs,
                 TurnInFlight: a.ActivityClock.TurnInFlight,
                 LaunchStage:  a.Status == "Starting" ? a.ActivityClock.LaunchStage : null,
+                TurnEndedQuietly: a.ActivityClock.TurnEndedQuietly,
                 AccountDirectory: a.Account?.Directory,
                 AccountId:        a.Account?.AccountId,
                 AccountLabel:     CurrentAccountLabel(a.Account?.AccountId, a.Account?.Label)))

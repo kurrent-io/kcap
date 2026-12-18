@@ -82,6 +82,12 @@ internal sealed class AgentActivityClock(TimeProvider time, ulong initialSeq = 1
         get { lock (_gate) return _awaitingInput; }
     }
 
+    /// <summary>Waiting because the terminal fell quiet with no turn end reported, as when Claude is
+    /// interrupted before it answers and fires no Stop.</summary>
+    public bool TurnEndedQuietly {
+        get { lock (_gate) return _silenceWait; }
+    }
+
     /// <summary>Waiting, with every reported subagent known to have stopped and no uncounted one working since the
     /// turn ended. A turn's end says nothing about a background subagent, and stopping the agent kills it, so only this
     /// means a stop interrupts no work.</summary>

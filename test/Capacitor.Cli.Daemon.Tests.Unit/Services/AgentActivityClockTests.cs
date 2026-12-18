@@ -131,15 +131,18 @@ public class AgentActivityClockTests {
         time.Advance(AgentActivityClock.QuietTurn);
         await Assert.That(clock.TryMarkQuiet(AgentActivityClock.QuietTurn)).IsTrue();
         await Assert.That(clock.AwaitingInput).IsTrue();
+        await Assert.That(clock.TurnEndedQuietly).IsTrue();
 
         clock.Advance();
         await Assert.That(clock.AwaitingInput).IsFalse();
+        await Assert.That(clock.TurnEndedQuietly).IsFalse();
 
         time.Advance(AgentActivityClock.QuietTurn);
         await Assert.That(clock.TryMarkQuiet(AgentActivityClock.QuietTurn)).IsTrue();
         clock.SetAwaitingInput(true);
         clock.Advance();
         await Assert.That(clock.AwaitingInput).IsTrue();
+        await Assert.That(clock.TurnEndedQuietly).IsFalse();
     }
 
     /// The quiet deadline can fall between a viewer's input and the repaint it provokes.
