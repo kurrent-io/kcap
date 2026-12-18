@@ -25,9 +25,6 @@ Features:
   simplified-sidebar      Consolidate the session sidebar's top bar and filters into a compact toolbar
                           and view menu, with quieter group headers and session rows. Desktop app only,
                           like in-app-pages
-  chat-turn-navigator     Replace the desktop transcript's scrollbar with a map of where turns start and
-                          an outline, to jump between the turns of a long chat. Desktop app only, like
-                          in-app-pages
   unified-pull-request-reader
                           Read a pull request's description, reviews, discussions and checks on one page
                           in the desktop app instead of tabs. On by default; disable it for the tabbed

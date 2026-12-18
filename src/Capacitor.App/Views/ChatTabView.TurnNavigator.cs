@@ -10,14 +10,8 @@ using Capacitor.App.ViewModels;
 namespace Capacitor.App.Views;
 
 public partial class ChatTabView {
-    internal const string TurnNavigatorResource = "KcapTurnNavigator";
-    static readonly StyledProperty<bool> TurnNavigatorEnabledProperty =
-        AvaloniaProperty.Register<ChatTabView, bool>("TurnNavigatorEnabled");
     const int NavigatorZIndex = 1;
     ChatTurnNavigator? _turnNavigator;
-
-    static ChatTabView() =>
-        TurnNavigatorEnabledProperty.Changed.AddClassHandler<ChatTabView>((view, _) => view.ObserveTurnNavigator());
 
     internal ItemsControl NavigatorTranscript => ChatItems;
     internal ChatVirtualizingPanel? NavigatorPanel => ChatItems.ItemsPanelRoot as ChatVirtualizingPanel;
@@ -26,7 +20,7 @@ public partial class ChatTabView {
     internal double NavigatorReadingLine => _effectiveTopInset + RevealGap + 1;
 
     void ObserveTurnNavigator() {
-        var chat = GetValue(TurnNavigatorEnabledProperty) && this.IsAttachedToVisualTree() ? DataContext as ChatTabViewModel : null;
+        var chat = this.IsAttachedToVisualTree() ? DataContext as ChatTabViewModel : null;
         if (!ReferenceEquals(_turnNavigator?.Chat, chat)) RemoveTurnNavigator(restoreFocus: true);
         if (_turnNavigator is not null || chat is null || _scroll is not { } scroll || ChatItems.Parent is not Grid grid) return;
         var navigator = _turnNavigator = new ChatTurnNavigator();
@@ -40,10 +34,12 @@ public partial class ChatTabView {
         ComposerColumn.Margin = new Thickness(0, 0, ChatTurnNavigator.ReservedWidth, 0);
         PlaceFloatingControls();
         navigator.Start(this, chat, scroll);
+        BindJumpKeys(navigator.Latest, bind: true);
     }
 
     void RemoveTurnNavigator(bool restoreFocus) {
         if (_turnNavigator is not { } navigator) return;
+        BindJumpKeys(navigator.Latest, bind: false);
         _turnNavigator = null;
         if (restoreFocus && navigator.HasFocus) FocusAfterNavigator();
         navigator.Stop();
@@ -73,8 +69,8 @@ public partial class ChatTabView {
     // The navigator's capsule ends in the jump to the latest output, in place of the floating button.
     Button? NavigatorLatest => _turnNavigator is { IsVisible: true } navigator ? navigator.Latest : null;
 
-    // These float over the reading area, which the navigator's gutter narrows while it is on. The
-    // navigator itself stays clear of the glass header and composer, as the reading area does.
+    // These float over the reading area, which the navigator's gutter narrows. The navigator itself
+    // stays clear of the glass header and composer, as the reading area does.
     void PlaceFloatingControls() {
         var gutter = _turnNavigator is not null ? ChatTurnNavigator.ReservedWidth : 0;
         FindBar.Margin = new Thickness(0, 10 + _effectiveTopInset, gutter > 0 ? gutter + ChatTurnNavigator.GutterInset : 22, 0);
