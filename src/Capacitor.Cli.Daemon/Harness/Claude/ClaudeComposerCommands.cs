@@ -43,7 +43,7 @@ internal sealed partial class ClaudeComposerCommands(ClaudeComposerCommands.List
         // Refused at once rather than waiting on a listing that just failed, which would hold the dispatch; the listing
         // is tried again behind the refusal, which asks for a retry.
         if (verdict == Verdict.Failed) {
-            if (listing.IsCompleted) _ = Refresh(ct);
+            ListAgainAfter(listing, ct);
             return Refused(verdict);
         }
 
@@ -55,6 +55,15 @@ internal sealed partial class ClaudeComposerCommands(ClaudeComposerCommands.List
         var left = ListWait - time.GetElapsedTime(started);
 
         return Refused(await JudgeAsync(Refresh(ct), name, left > TimeSpan.Zero ? left : TimeSpan.Zero, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>Lists again unless a listing has started since <paramref name="failed"/>, so commands sent together start
+    /// one probe between them.</summary>
+    void ListAgainAfter(Task<IReadOnlyList<ClaudeCommand>?> failed, CancellationToken ct) {
+        lock (_lock) {
+            if (_listing != failed || !failed.IsCompleted) return;
+            _listing = KeepAsync(failed, Task.Run(() => ListAsync(ct), CancellationToken.None));
+        }
     }
 
     static string? Refused(Verdict verdict) => verdict switch {

@@ -28,10 +28,17 @@ public class ClaudeComposerCommandsTests {
 
     /// <summary>Answers each listing with the next list given, and the last one from then on.</summary>
     sealed class Lists(params IReadOnlyList<ClaudeCommand>?[] answers) {
-        public int Calls { get; private set; }
+        int _calls;
+
+        public int Calls => Volatile.Read(ref _calls);
 
         public Task<IReadOnlyList<ClaudeCommand>?> Next(CancellationToken _) =>
-            Task.FromResult(answers[Math.Min(Calls++, answers.Length - 1)]);
+            Task.FromResult(answers[Math.Min(Interlocked.Increment(ref _calls) - 1, answers.Length - 1)]);
+
+        /// <summary>A listing again after a failure starts behind the refusal, off the caller.</summary>
+        public async Task ListedAsync(int calls) {
+            for (var waited = 0; Calls < calls && waited < 500; waited++) await Task.Delay(10);
+        }
     }
 
     static async Task<ClaudeComposerCommands> Listing(Lists lists, TimeProvider? time = null) {
@@ -136,7 +143,25 @@ public class ClaudeComposerCommandsTests {
         var commands = await Listing(lists);
 
         await Assert.That(await commands.RefusalAsync(text, CancellationToken.None)).IsEqualTo(ITerminalOnlyCommands.Unlisted);
+        await lists.ListedAsync(2);
         await Assert.That(lists.Calls).IsEqualTo(2);
+    }
+
+    /// <summary>Each listing starts Claude, so commands sent while one is running wait on it rather than start more.</summary>
+    [Test]
+    public async Task Commands_sent_while_a_listing_runs_again_start_no_other() {
+        var calls    = 0;
+        var relisted = new TaskCompletionSource<IReadOnlyList<ClaudeCommand>?>();
+        var commands = new ClaudeComposerCommands(
+            _ => Interlocked.Increment(ref calls) == 1 ? Task.FromResult(Failed) : relisted.Task, TimeProvider.System);
+        await commands.Refresh(CancellationToken.None);
+
+        var refusals = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => commands.RefusalAsync("/kcap:recap", CancellationToken.None))));
+        await Task.Delay(50);
+
+        await Assert.That(refusals.Distinct()).IsEquivalentTo(new string?[] { ITerminalOnlyCommands.Unlisted });
+        await Assert.That(Volatile.Read(ref calls)).IsEqualTo(2);
+        relisted.SetResult(Listed);
     }
 
     [Test]

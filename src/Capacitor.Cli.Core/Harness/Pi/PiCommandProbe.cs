@@ -27,7 +27,9 @@ public static class PiCommandProbe {
 
             // Stdin stays open until the answer: Pi takes EOF as shutdown without finishing a command in flight.
             while (await process.StandardOutput.ReadLineAsync(linked.Token).ConfigureAwait(false) is { } line) {
-                if (Answer(line) is { } answer) return PiCommands.Extract(answer.RootElement);
+                if (Answer(line) is { } answer) {
+                    using (answer) return PiCommands.Extract(answer.RootElement);
+                }
             }
 
             return null;
