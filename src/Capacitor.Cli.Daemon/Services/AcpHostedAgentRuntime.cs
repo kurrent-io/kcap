@@ -1004,6 +1004,11 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
               + $"reported '{SanitizeForForward(mode ?? "none")}'. An organization's policy or an older build can do that.");
         }
 
+        var modelSource = sessionNewResult;
+        if (_modelSelector.CanSelectModel && !string.IsNullOrWhiteSpace(requestedModel)
+         && AcpSessionModelList.Extract(modelSource).Count == 0)
+            modelSource = await WaitForLateModelListAsync(ct).ConfigureAwait(false) ?? modelSource;
+
         // Select the requested model (if any) BEFORE the first prompt fires. Awaited, but never
         // fatal for a resolution failure — see IAcpModelSelector's cancellation-contract remarks
         // for why a canceled ct is the one exception to that (it propagates, aborting StartAsync).
@@ -1013,7 +1018,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         // WAITS when a model was requested and the vendor's selector RPC hangs.
         ResolvedModel = await RunHandshakeStageAsync(
                 "model_set",
-                stageCt => _modelSelector.TrySelectAsync(connection, _sessionId!, sessionNewResult, requestedModel, _logger, stageCt),
+                stageCt => _modelSelector.TrySelectAsync(connection, _sessionId!, modelSource, requestedModel, _logger, stageCt),
                 ct)
             .ConfigureAwait(false);
 
@@ -1024,7 +1029,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         if (ResolvedModel is null && string.IsNullOrWhiteSpace(requestedModel))
             ResolvedModel = AcpSessionModelList.ExtractCurrentModel(sessionNewResult);
 
-        AvailableModels = AcpSessionModelList.Extract(sessionNewResult);
+        AvailableModels = AcpSessionModelList.Extract(modelSource);
 
         // Some vendors carry availableCommands on the session/new result; a later
         // available_commands_update supersedes it. Only publish a non-empty handshake snapshot — a
@@ -1119,6 +1124,20 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         ActivityClock?.SetLaunchStage(stage);
 
         return result;
+    }
+
+    static readonly TimeSpan LateModelListBound = TimeSpan.FromSeconds(3);
+
+    readonly TaskCompletionSource<JsonElement> _lateModelList = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Kiro Crew's engine can answer <c>session/new</c> before it has fetched its models and list them in a
+    /// <c>config_option_update</c> moments later. Null when none comes, as from a signed-out engine.</summary>
+    async Task<JsonElement?> WaitForLateModelListAsync(CancellationToken ct) {
+        try {
+            return await _lateModelList.Task.WaitAsync(LateModelListBound, _timeProvider, ct).ConfigureAwait(false);
+        } catch (TimeoutException) {
+            return null;
+        }
     }
 
     TaskCompletionSource? _turnsHeld;
@@ -1712,6 +1731,9 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             _logger.LogDebug("ACP: dropped a session/update for an unannounced session.");
             return;
         }
+
+        if (agentId is null && updateElement.Str("sessionUpdate") == "config_option_update" && AcpSessionModelList.Extract(updateElement).Count > 0)
+            _lateModelList.TrySetResult(updateElement.Clone());
 
         _announcedToolCalls?.Observe(updateElement);
 

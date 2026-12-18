@@ -231,6 +231,9 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
     /// the "session_created" stage independently of "initialized"/"model_set".</summary>
     public TaskCompletionSource? HoldSessionNewResponse { get; set; }
 
+    /// <summary>When set, sent as a <c>session/update</c> right after the <c>session/new</c> response.</summary>
+    public JsonElement? UpdateAfterSessionNew { get; set; }
+
     /// <summary>Scripts the <c>session/update</c> notifications replayed by the NEXT (and every
     /// later) <c>session/load</c>, in order, before the response — models the coalesced history
     /// replay both capable vendors produce.</summary>
@@ -479,6 +482,9 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
                     await sessionNewGate.Task.ConfigureAwait(false);
 
                 await WriteResponseAsync(id, _sessionNewResult, ct).ConfigureAwait(false);
+
+                if (UpdateAfterSessionNew is { } late)
+                    await WriteRawFrameAsync(BuildSessionUpdateNotification(FixedSessionId, late), ct).ConfigureAwait(false);
                 break;
 
             case "session/load":
