@@ -76,12 +76,6 @@
         <Style Selector="Button.topicHere.on /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Foreground" Value="{StaticResource KcapTopicBrush}" />
         </Style>
-        <Style Selector="Button.sendModeRow">
-            <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="HorizontalContentAlignment" Value="Left" />
-            <Setter Property="Padding" Value="10,6" />
-            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
-        </Style>
         <!-- Fluent paints the presenter, so rest and hover both pin it — same raised fill as
              a rail row / expandable section header. Local Background on the Button would
              outrank the hover and leave Fluent's wash on the dark card. -->
@@ -1077,21 +1071,17 @@
                                                            FontSize="{StaticResource KcapFontSizeCaption}" Foreground="{StaticResource KcapFaintBrush}" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="12,0,0,0" VerticalAlignment="Center">
-                                                <Button x:Name="DiscardQueuedButton" Classes="kcapChip" Content="Discard"
+                                                <Button x:Name="DiscardQueuedButton" Classes="kcapChip trayAction" Content="Discard"
                                                         Command="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).DiscardQueuedCommand}"
                                                         CommandParameter="{Binding}" IsVisible="{Binding CanDiscard}"
                                                         ToolTip.Tip="{Binding DiscardTip}"
-                                                        BorderThickness="1" Height="24" Padding="10,0" VerticalContentAlignment="Center"
-                                                        FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                                                         AutomationProperties.Name="Discard unresolved message" />
-                                                <Button x:Name="SendQueuedButton" Classes="kcapPrimary" Content="Send again"
+                                                <Button x:Name="SendQueuedButton" Classes="kcapPrimary trayAction" Content="Send again"
                                                         ToolTip.Tip="Send this message again. The original message may still arrive."
                                                         Command="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).SendQueuedCommand}"
                                                         CommandParameter="{Binding}"
                                                         IsVisible="{Binding CanSendNow}"
-                                                        Height="24" Padding="12,0"
-                                                        VerticalAlignment="Center" VerticalContentAlignment="Center"
-                                                        FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
+                                                        VerticalAlignment="Center"
                                                         AutomationProperties.Name="Send queued message again" />
                                             </StackPanel>
                                         </Grid>
@@ -1131,20 +1121,15 @@
                                                            IsVisible="{Binding AttachmentNames, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                             </StackPanel>
                                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="12,0,0,0" VerticalAlignment="Center">
-                                                <Button x:Name="WithdrawHeldButton" Classes="kcapChip" Content="Withdraw"
+                                                <Button x:Name="WithdrawHeldButton" Classes="kcapChip trayAction" Content="Withdraw"
                                                         Command="{Binding WithdrawCommand}" IsVisible="{Binding CanWithdraw}"
-                                                        BorderThickness="1" Height="24" Padding="10,0" VerticalContentAlignment="Center"
-                                                        FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                                                         AutomationProperties.Name="Withdraw held message" />
-                                                <Button x:Name="RejectHeldButton" Classes="kcapChip" Content="Reject"
+                                                <Button x:Name="RejectHeldButton" Classes="kcapChip trayAction" Content="Reject"
                                                         Command="{Binding RejectCommand}" IsVisible="{Binding CanDecide}"
-                                                        BorderThickness="1" Height="24" Padding="10,0" VerticalContentAlignment="Center"
-                                                        FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                                                         AutomationProperties.Name="Reject held message" />
-                                                <Button x:Name="ApproveHeldButton" Classes="kcapPrimary" Content="Approve"
+                                                <Button x:Name="ApproveHeldButton" Classes="kcapPrimary trayAction" Content="Approve"
                                                         Command="{Binding ApproveCommand}" IsVisible="{Binding CanDecide}"
-                                                        Height="24" Padding="12,0" VerticalAlignment="Center" VerticalContentAlignment="Center"
-                                                        FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
+                                                        VerticalAlignment="Center"
                                                         AutomationProperties.Name="Approve held message" />
                                             </StackPanel>
                                         </Grid>
@@ -1258,7 +1243,7 @@
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="vm:TerminalMenuChoiceViewModel">
                                                     <Button Classes="kcapChip" Command="{Binding Choose}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                            Padding="12,8" BorderThickness="1">
+                                                            Padding="12,8">
                                                         <TextBlock Text="{Binding Label}" FontSize="{StaticResource KcapFontSizeBody}" TextWrapping="Wrap"
                                                                    Foreground="{StaticResource KcapTextBrush}" />
                                                     </Button>
@@ -1300,10 +1285,8 @@
                                                                 FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}"
                                                                 views:TrimmedTextTooltip.ShowOnlyWhenTrimmed="True" ToolTip.Tip="{Binding Title}"
                                                                 VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
-                                        <Button x:Name="ComposerFeedbackAction" Grid.Column="2" Classes="kcapChip" Content="{Binding ActionLabel}"
+                                        <Button x:Name="ComposerFeedbackAction" Grid.Column="2" Classes="kcapChip composerAction" Content="{Binding ActionLabel}"
                                                 Command="{Binding Action}" Click="OnComposerActionClick" IsVisible="{Binding HasAction}"
-                                                Height="28" MinHeight="28" Padding="11,0" VerticalContentAlignment="Center"
-                                                FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                                                 Margin="8,0,0,0" ToolTip.Tip="{Binding Detail}" AutomationProperties.HelpText="{Binding Detail}" />
                                     </Grid>
                                 </DataTemplate>
@@ -1320,11 +1303,9 @@
                             </Button>
                             <!-- The account and its quota describe the next message, so Limits leaves with the composer. -->
                             <views:ComposerAccountButton x:Name="ComposerAccount" Grid.Column="1" IsVisible="{Binding ShowsAccountStrip}" />
-                            <Button x:Name="InterruptButton" Grid.Column="3" Classes="kcapChip" Content="{Binding InterruptLabel}"
+                            <Button x:Name="InterruptButton" Grid.Column="3" Classes="kcapChip composerAction" Content="{Binding InterruptLabel}"
                                     Command="{Binding InterruptCommand}"
-                                    ToolTip.Tip="{Binding InterruptTip}" ToolTip.ShowOnDisabled="True" Margin="8,0,0,0"
-                                    Height="28" MinHeight="28" Padding="11,0" VerticalContentAlignment="Center"
-                                    FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
+                                    ToolTip.Tip="{Binding InterruptTip}" ToolTip.ShowOnDisabled="True" Margin="8,0,0,0" />
                             <!-- On a narrow pane Interrupt folds in here, so Send never loses its room. -->
                             <Button x:Name="ComposerMoreButton" Grid.Column="4" Classes="kcapGhost kcapIcon composerIcon" Margin="8,0,0,0"
                                     HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
@@ -1333,7 +1314,7 @@
                                 <Button.Flyout>
                                     <Flyout Placement="TopEdgeAlignedRight" VerticalOffset="-6" FlyoutPresenterClasses="kcapPanel"
                                             Opened="OnComposerMoreOpened">
-                                        <Button x:Name="ComposerMoreInterrupt" Classes="kcapGhost" Margin="5" Padding="12,6"
+                                        <Button x:Name="ComposerMoreInterrupt" Classes="kcapGhost kcapMenuRow" Margin="5"
                                                 Content="{Binding InterruptLabel}" Command="{Binding InterruptCommand}"
                                                 ToolTip.Tip="{Binding InterruptTip}" ToolTip.ShowOnDisabled="True"
                                                 Click="OnComposerMoreInterrupt" />
@@ -1341,9 +1322,8 @@
                                 </Button.Flyout>
                             </Button>
                             <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="1" Margin="8,0,0,0" IsVisible="{Binding ShowsComposer}">
-                                <Button x:Name="SendButton" Classes="kcapPrimary" Classes.alone="{Binding !ShowsMarks}" Content="{Binding SendLabel}" Command="{Binding SendCommand}"
-                                        Click="OnComposerActionClick"
-                                        Height="28" MinHeight="28" Padding="12,0" VerticalContentAlignment="Center" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
+                                <Button x:Name="SendButton" Classes="kcapPrimary composerAction" Classes.alone="{Binding !ShowsMarks}" Content="{Binding SendLabel}" Command="{Binding SendCommand}"
+                                        Click="OnComposerActionClick" />
                                 <Button x:Name="SendModeButton" Classes="kcapPrimary" IsVisible="{Binding ShowsMarks}" IsEnabled="{Binding CanChooseSendMode}" Classes.sendIdle="{Binding !#SendButton.IsEffectivelyEnabled}" Width="26" Height="28" MinWidth="26" MinHeight="28" Padding="0"
                                         HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                                         ToolTip.Tip="Send, or start or end a topic with this message"
@@ -1352,12 +1332,12 @@
                                     <Button.Flyout>
                                         <Flyout Placement="TopEdgeAlignedRight" VerticalOffset="-6" FlyoutPresenterClasses="kcapPanel">
                                             <StackPanel Spacing="2" Margin="6" MinWidth="200">
-                                                <Button Classes="kcapGhost sendModeRow" Content="Send" Click="OnSendModeClick"
+                                                <Button Classes="kcapGhost kcapMenuRow" Content="Send" Click="OnSendModeClick"
                                                         Tag="{x:Static vm:ChatSendMode.Send}" />
-                                                <Button Classes="kcapGhost sendModeRow" Content="New topic" Click="OnSendModeClick"
+                                                <Button Classes="kcapGhost kcapMenuRow" Content="New topic" Click="OnSendModeClick"
                                                         ToolTip.Tip="Send this message as the start of a new topic"
                                                         Tag="{x:Static vm:ChatSendMode.NewTopic}" />
-                                                <Button Classes="kcapGhost sendModeRow" Content="End topic" Click="OnSendModeClick"
+                                                <Button Classes="kcapGhost kcapMenuRow" Content="End topic" Click="OnSendModeClick"
                                                         IsEnabled="{Binding Topics.CanEnd}" ToolTip.ShowOnDisabled="True"
                                                         ToolTip.Tip="End the open topic at the previous message, so this one starts outside it"
                                                         Tag="{x:Static vm:ChatSendMode.EndTopic}" />

@@ -44,12 +44,12 @@
                                                        IsVisible="{Binding ShowsSwitchHint}" />
                                         </StackPanel>
                                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Top" Margin="0,-5,0,0">
-                                            <Button Classes="kcapChip settingsCompact" Content="Switch"
+                                            <Button Classes="kcapChip kcapCompact" Content="Switch"
                                                     IsVisible="{Binding OffersSwitch}" IsEnabled="{Binding CanSwitch}"
                                                     AutomationProperties.Name="{Binding Name, StringFormat='Switch to {0}'}"
                                                     Command="{Binding $parent[ItemsControl].((vm:ProfilesSettingsViewModel)DataContext).SwitchCommand}"
                                                     CommandParameter="{Binding}" />
-                                            <Button Classes="kcapChip settingsCompact" Content="{Binding SignInLabel}"
+                                            <Button Classes="kcapChip kcapCompact" Content="{Binding SignInLabel}"
                                                     IsVisible="{Binding NeedsSignIn}"
                                                     Command="{Binding $parent[ItemsControl].((vm:ProfilesSettingsViewModel)DataContext).SignInCommand}"
                                                     CommandParameter="{Binding}" />
@@ -61,21 +61,18 @@
                                                     <Flyout Placement="BottomEdgeAlignedRight" VerticalOffset="6"
                                                             FlyoutPresenterClasses="kcapPanel" Opened="OnMenuOpened">
                                                         <StackPanel Spacing="2" Margin="6" MinWidth="200">
-                                                            <Button Classes="kcapGhost" Click="OnMenuItemClick"
+                                                            <Button Classes="kcapGhost kcapMenuRow" Click="OnMenuItemClick"
                                                                     IsVisible="{Binding CanSignInAgain}" CommandParameter="{Binding}"
-                                                                    Command="{Binding $parent[views:ProfilesSettingsView].((vm:ProfilesSettingsViewModel)DataContext).SignInCommand}"
-                                                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,8">
+                                                                    Command="{Binding $parent[views:ProfilesSettingsView].((vm:ProfilesSettingsViewModel)DataContext).SignInCommand}">
                                                                 <StackPanel Spacing="2">
                                                                     <TextBlock Text="Sign in again" FontSize="{StaticResource KcapFontSizeBody}" />
                                                                     <TextBlock Text="Replace this profile's saved sign-in" FontSize="{StaticResource KcapFontSizeSmall}"
                                                                                Foreground="{StaticResource KcapMutedBrush}" />
                                                                 </StackPanel>
                                                             </Button>
-                                                            <Button Classes="kcapDanger profileRemove" Content="Remove profile" Click="OnMenuItemClick"
+                                                            <Button Classes="kcapDanger kcapMenuRow profileRemove" Content="Remove profile" Click="OnMenuItemClick"
                                                                     IsVisible="{Binding CanRemove}" CommandParameter="{Binding}"
-                                                                    Command="{Binding $parent[views:ProfilesSettingsView].((vm:ProfilesSettingsViewModel)DataContext).RemoveCommand}"
-                                                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                                    Padding="10,8" FontSize="{StaticResource KcapFontSizeBody}" />
+                                                                    Command="{Binding $parent[views:ProfilesSettingsView].((vm:ProfilesSettingsViewModel)DataContext).RemoveCommand}" />
                                                         </StackPanel>
                                                     </Flyout>
                                                 </Button.Flyout>

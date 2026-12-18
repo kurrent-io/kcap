@@ -649,4 +649,84 @@ public class ControlVariantTests {
             palette.TryApply(DesktopTheme.Light);
         }
     });
+
+    /// Every action rank (primary, danger-fill, chip, ghost, danger) shares one height, padding,
+    /// border box, font size and corner radius within its tier and container, across looks and densities.
+    [Test]
+    [Arguments(DesktopLookAndFeel.Classic, DesktopDensity.Comfortable)]
+    [Arguments(DesktopLookAndFeel.Classic, DesktopDensity.Compact)]
+    [Arguments(DesktopLookAndFeel.Modern, DesktopDensity.Comfortable)]
+    [Arguments(DesktopLookAndFeel.Modern, DesktopDensity.Compact)]
+    public Task Action_button_ranks_share_one_geometry_across_looks_and_densities(
+            DesktopLookAndFeel lookAndFeel, DesktopDensity density) => AvaloniaSession.RunOnUiAsync(async () => {
+        var app = Application.Current!;
+        var reading = new DesktopReadingResources(app);
+        using var chrome = new DesktopModernChrome(app, () => false);
+        string[] ranks = ["kcapPrimary", "kcapDangerFill", "kcapChip", "kcapGhost", "kcapDanger"];
+
+        Button[] MakeRow(string? extraClass = null) => ranks.Select(rank => {
+            var button = new Button { Content = "Action", Classes = { rank } };
+            if (extraClass is not null) button.Classes.Add(extraClass);
+            return button;
+        }).ToArray();
+
+        var standard = MakeRow();
+        var compact = MakeRow("kcapCompact");
+        var inSettingsCard = MakeRow();
+        var inTrayCard = MakeRow();
+        var inPromptCard = MakeRow();
+
+        static StackPanel Row(Button[] buttons) {
+            var panel = new StackPanel { Orientation = Avalonia.Layout.Orientation.Horizontal, Spacing = 8 };
+            foreach (var button in buttons) panel.Children.Add(button);
+            return panel;
+        }
+
+        var window = new Window {
+            Width = 640, Height = 360,
+            Content = new StackPanel {
+                Margin = new Thickness(16), Spacing = 10,
+                Children = {
+                    Row(standard),
+                    Row(compact),
+                    new Border { Classes = { "settingsCard" }, Child = Row(inSettingsCard) },
+                    new Border { Classes = { "composerTrayCard" }, Child = Row(inTrayCard) },
+                    new Border { Classes = { "chatPromptCard" }, Child = Row(inPromptCard) },
+                },
+            },
+        };
+        try {
+            chrome.Apply(lookAndFeel, highContrast: false);
+            reading.Apply(new(Density: density, LookAndFeel: lookAndFeel, ReduceMotion: true));
+            window.Show();
+            AppearanceScope.Pump(window);
+
+            async Task AssertUniform(Button[] row, string label) {
+                var reference = row[0];
+                foreach (var button in row.Skip(1)) {
+                    await Assert.That(button.Bounds.Height).IsEqualTo(reference.Bounds.Height).Because($"{label}: height matches primary");
+                    await Assert.That(button.Padding).IsEqualTo(reference.Padding).Because($"{label}: padding matches primary");
+                    await Assert.That(button.BorderThickness).IsEqualTo(new Thickness(1)).Because($"{label}: border box is 1px");
+                    await Assert.That(button.FontSize).IsEqualTo(reference.FontSize).Because($"{label}: font size matches primary");
+                    await Assert.That(button.CornerRadius).IsEqualTo(reference.CornerRadius).Because($"{label}: corner radius matches primary");
+                }
+            }
+
+            await AssertUniform(standard, "standard");
+            await AssertUniform(compact, "compact");
+            await AssertUniform(inSettingsCard, "settingsCard");
+            await AssertUniform(inTrayCard, "composerTrayCard");
+            await AssertUniform(inPromptCard, "chatPromptCard");
+
+            if (lookAndFeel == DesktopLookAndFeel.Modern) {
+                await Assert.That(standard[0].CornerRadius).IsEqualTo(new CornerRadius(10));
+                await Assert.That(inSettingsCard[0].CornerRadius).IsEqualTo(new CornerRadius(8));
+                await Assert.That(inTrayCard[0].CornerRadius).IsEqualTo(new CornerRadius(8));
+                await Assert.That(inPromptCard[0].CornerRadius).IsEqualTo(new CornerRadius(8));
+            }
+        } finally {
+            window.Close();
+            AppearanceScope.ResetReading(reading);
+        }
+    });
 }

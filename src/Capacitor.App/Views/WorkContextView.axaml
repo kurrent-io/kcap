@@ -39,6 +39,7 @@
              button has keyboard focus, so it does not repeat down the list. -->
         <Style Selector="Button.markRemove">
             <Setter Property="Opacity" Value="0" />
+            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Width" Value="24" />
             <Setter Property="Height" Value="24" />
             <Setter Property="MinWidth" Value="24" />
@@ -58,6 +59,7 @@
             <Setter Property="Opacity" Value="1" />
         </Style>
         <Style Selector="Button.bookmarkColor, Button.bookmarkSwatch">
+            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Width" Value="24" />
             <Setter Property="Height" Value="24" />
             <Setter Property="MinWidth" Value="24" />
@@ -326,10 +328,8 @@
                 <Grid.ContextFlyout>
                     <Flyout FlyoutPresenterClasses="kcapPanel sidePaneFlyout" Opening="OnBookmarkMenuOpening">
                         <StackPanel Spacing="2" Margin="6" MinWidth="160">
-                            <Button Classes="kcapGhost bookmarkAsk" Tag="{x:Static vm:ChatBookmarkAsk.StartSession}" Click="OnBookmarkAskClick"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" FontSize="{StaticResource KcapFontSizeBody}" />
-                            <Button Classes="kcapGhost bookmarkAsk" Tag="{x:Static vm:ChatBookmarkAsk.FileLooseEnd}" Click="OnBookmarkAskClick"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" FontSize="{StaticResource KcapFontSizeBody}" />
+                            <Button Classes="kcapGhost kcapMenuRow bookmarkAsk" Tag="{x:Static vm:ChatBookmarkAsk.StartSession}" Click="OnBookmarkAskClick" />
+                            <Button Classes="kcapGhost kcapMenuRow bookmarkAsk" Tag="{x:Static vm:ChatBookmarkAsk.FileLooseEnd}" Click="OnBookmarkAskClick" />
                         </StackPanel>
                     </Flyout>
                 </Grid.ContextFlyout>
@@ -555,7 +555,7 @@
                         <TextBlock x:Name="PhaseNoteText" Text="{Binding PhaseNote}" FontSize="{StaticResource KcapFontSizeBody}" LineHeight="19"
                                    Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap" />
                         <Button x:Name="SignInButton" Classes="kcapPrimary" Content="Sign in" Command="{Binding SignInCommand}" IsVisible="{Binding ShowsSignIn}"
-                                FontWeight="SemiBold" Padding="13,5" HorizontalAlignment="Left" />
+                                HorizontalAlignment="Left" />
                         <Button x:Name="RetryButton" Classes="kcapPrimary" Content="Retry details" Command="{Binding RefreshCommand}"
                                 IsVisible="{Binding ShowsRetry}" HorizontalAlignment="Left" />
                     </StackPanel>
@@ -773,8 +773,7 @@
                                     <Button.ContextFlyout>
                                         <Flyout FlyoutPresenterClasses="kcapPanel" Opening="OnPageMenuOpening">
                                             <StackPanel Spacing="2" Margin="6" MinWidth="160">
-                                                <Button x:Name="PageCopyLink" Classes="kcapGhost" Click="OnPageCopyLinkClick" Content="Copy link"
-                                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" FontSize="{StaticResource KcapFontSizeBody}" />
+                                                <Button x:Name="PageCopyLink" Classes="kcapGhost kcapMenuRow" Click="OnPageCopyLinkClick" Content="Copy link" />
                                             </StackPanel>
                                         </Flyout>
                                     </Button.ContextFlyout>
@@ -1118,8 +1117,7 @@
                                             <Grid.ContextFlyout>
                                                 <Flyout FlyoutPresenterClasses="kcapPanel sidePaneFlyout" Opening="OnTopicMenuOpening">
                                                     <StackPanel Spacing="2" Margin="6" MinWidth="160">
-                                                        <Button Classes="kcapGhost topicAsk" Click="OnTopicLooseEndsClick"
-                                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" FontSize="{StaticResource KcapFontSizeBody}" />
+                                                        <Button Classes="kcapGhost kcapMenuRow topicAsk" Click="OnTopicLooseEndsClick" />
                                                     </StackPanel>
                                                 </Flyout>
                                             </Grid.ContextFlyout>

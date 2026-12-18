@@ -539,9 +539,6 @@
                      :is(TopLevel).modern MenuFlyoutPresenter.kcapPanel">
         <Setter Property="CornerRadius" Value="12" />
     </Style>
-    <Style Selector=":is(TopLevel).modern FlyoutPresenter.kcapPanel Button.kcapGhost">
-        <Setter Property="CornerRadius" Value="8" />
-    </Style>
     <Style Selector=":is(TopLevel).modern ComboBox.kcapField /template/ Border#PopupBorder">
         <Setter Property="CornerRadius" Value="12" />
     </Style>
@@ -582,23 +579,38 @@
                      :is(TopLevel).modern NumericUpDown.kcapField">
         <Setter Property="CornerRadius" Value="10" />
     </Style>
-    <Style Selector=":is(TopLevel).modern Button.kcapGhost.kcapIcon">
+    <Style Selector=":is(TopLevel).modern Button.kcapGhost.kcapIcon,
+                     :is(TopLevel).modern Button.kcapGhost.kcapQuiet">
         <Setter Property="CornerRadius" Value="8" />
     </Style>
     <Style Selector=":is(TopLevel).modern TextBox.kcapField /template/ Border#PART_BorderElement,
                      :is(TopLevel).modern ComboBox.kcapField /template/ Border#Background">
         <Setter Property="CornerRadius" Value="10" />
     </Style>
-    <!-- Declared after standalone 10-DIP controls so nested cards and the composer keep concentric inner radii. -->
-    <Style Selector=":is(TopLevel).modern Border.settingsCard Button.kcapChip,
+    <!-- Declared after standalone 10-DIP controls so nested cards, flyouts and the composer keep concentric inner radii. -->
+    <Style Selector=":is(TopLevel).modern FlyoutPresenter.kcapPanel Button.kcapPrimary,
+                     :is(TopLevel).modern FlyoutPresenter.kcapPanel Button.kcapChip,
+                     :is(TopLevel).modern FlyoutPresenter.kcapPanel Button.kcapGhost,
+                     :is(TopLevel).modern FlyoutPresenter.kcapPanel Button.kcapDanger,
+                     :is(TopLevel).modern FlyoutPresenter.kcapPanel Button.kcapDangerFill,
+                     :is(TopLevel).modern Border.settingsCard Button.kcapChip,
                      :is(TopLevel).modern Border.settingsCard Button.kcapPrimary,
+                     :is(TopLevel).modern Border.settingsCard Button.kcapGhost,
+                     :is(TopLevel).modern Border.settingsCard Button.kcapDanger,
+                     :is(TopLevel).modern Border.settingsCard Button.kcapDangerFill,
                      :is(TopLevel).modern Border.settingsCard TextBox.kcapField,
                      :is(TopLevel).modern Border.settingsCard ComboBox.kcapField,
                      :is(TopLevel).modern Border.settingsCard NumericUpDown.kcapField,
                      :is(TopLevel).modern Border.composerTrayCard Button.kcapChip,
                      :is(TopLevel).modern Border.composerTrayCard Button.kcapPrimary,
+                     :is(TopLevel).modern Border.composerTrayCard Button.kcapGhost,
+                     :is(TopLevel).modern Border.composerTrayCard Button.kcapDanger,
+                     :is(TopLevel).modern Border.composerTrayCard Button.kcapDangerFill,
                      :is(TopLevel).modern Border.chatPromptCard Button.kcapChip,
-                     :is(TopLevel).modern Border.chatPromptCard Button.kcapPrimary">
+                     :is(TopLevel).modern Border.chatPromptCard Button.kcapPrimary,
+                     :is(TopLevel).modern Border.chatPromptCard Button.kcapGhost,
+                     :is(TopLevel).modern Border.chatPromptCard Button.kcapDanger,
+                     :is(TopLevel).modern Border.chatPromptCard Button.kcapDangerFill">
         <Setter Property="CornerRadius" Value="8" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.settingsCard TextBox.kcapField /template/ Border#PART_BorderElement,
@@ -608,6 +620,8 @@
     <Style Selector=":is(TopLevel).modern Border.composerCard Button.kcapPrimary,
                      :is(TopLevel).modern Border.composerCard Button.kcapChip,
                      :is(TopLevel).modern Border.composerCard Button.kcapGhost,
+                     :is(TopLevel).modern Border.composerCard Button.kcapDanger,
+                     :is(TopLevel).modern Border.composerCard Button.kcapDangerFill,
                      :is(TopLevel).modern Border.composerCard Button.kcapGhost.kcapIcon.composerIcon,
                      :is(TopLevel).modern Button.launchOptionChip">
         <Setter Property="CornerRadius" Value="{DynamicResource KcapModernComposerInnerRadius}" />

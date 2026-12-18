@@ -150,6 +150,7 @@
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
         <Style Selector="Button.nwbIconAction">
+            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Width" Value="26" />
             <Setter Property="Height" Value="26" />
             <Setter Property="Padding" Value="0" />
@@ -157,12 +158,6 @@
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
         <Style Selector="Button.nwbIconAction views|AppIcon"><Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" /></Style>
-        <Style Selector="Button.nwbMenuRow">
-            <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="HorizontalContentAlignment" Value="Left" />
-            <Setter Property="Padding" Value="10,6" />
-            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
-        </Style>
     </UserControl.Styles>
 
     <Grid x:Name="BandSection" RowDefinitions="Auto,*" MaxWidth="680"
