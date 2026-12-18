@@ -44,7 +44,8 @@ static partial class ShellCommands {
 
     /// A command that opens a pipeline, reading what its operands name.
     public static IReadOnlyList<ToolOperation>? Source(string[] words) {
-        if (Unwrap(words) is not [var name, .. string[] rest]) return null;
+        if (Unwrap(words) is not { Length: > 0 } command) return null;
+        var (name, rest) = (command[0], command[1..]);
 
         return name switch {
             "cat"            => Files(Cat.Parse(rest)) is { } files ? [.. files.Select(f => ToolOperations.Read(f))] : null,
@@ -64,7 +65,8 @@ static partial class ShellCommands {
     /// text of a file; over a listing or another search's output it would be of names or matches, which no operation
     /// describes.
     public static IReadOnlyList<ToolOperation>? Filter(string[] words, IReadOnlyList<ToolOperation> upstream) {
-        if (Unwrap(words) is not [var name, .. string[] rest]) return null;
+        if (Unwrap(words) is not { Length: > 0 } command) return null;
+        var (name, rest) = (command[0], command[1..]);
 
         return name switch {
             "cat"            => Cat.Parse(rest) is { Operands: [] or ["-"] } ? [] : null,
