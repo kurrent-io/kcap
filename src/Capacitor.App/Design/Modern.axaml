@@ -1,6 +1,7 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:views="clr-namespace:Capacitor.App.Views">
+        xmlns:views="clr-namespace:Capacitor.App.Views"
+        xmlns:rail="clr-namespace:Capacitor.App.Views.Rail">
     <Styles.Resources>
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
@@ -155,10 +156,6 @@
         <Setter Property="BorderThickness" Value="0" />
     </Style>
 
-    <Style Selector="views|SessionRailView.simplified Button.railRepoHeader:pointerover views|AppIcon.chevron">
-        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
-    </Style>
-
     <Style Selector=":is(TopLevel).modern Border.workspaceIslandShadow,
                      :is(TopLevel).modern Border.launcherIslandShadow">
         <Setter Property="Margin" Value="5,34,5,10" />
@@ -211,12 +208,12 @@
 
     <!-- Scrollbar corner clearance and feathered scroll-edge opacity masks inside rounded islands & overlays. -->
     <Style Selector=":is(TopLevel).modern views|WorkContextView ScrollBar:vertical,
-                     :is(TopLevel).modern views|SessionRailView ScrollBar:vertical,
+                     :is(TopLevel).modern rail|SessionRailView ScrollBar:vertical,
                      :is(TopLevel).modern TabControl.settingsSidebar ScrollBar:vertical,
                      :is(TopLevel).modern views|LauncherPaneView ScrollBar:vertical">
         <Setter Property="Margin" Value="0,12,1,12" />
     </Style>
-    <Style Selector=":is(TopLevel).modern views|SessionRailView ScrollViewer#RailScroll,
+    <Style Selector=":is(TopLevel).modern rail|SessionRailView ScrollViewer#RailScroll,
                      :is(TopLevel).modern views|WorkContextView ScrollViewer#PaneScroll,
                      :is(TopLevel).modern views|LauncherPaneView > ScrollViewer,
                      :is(TopLevel).modern TabControl.settingsSidebar /template/ ScrollViewer#PART_SidebarScroll,
@@ -658,32 +655,32 @@
     </Style>
 
     <!-- Grey status badges would melt into the tinted side panes; coloured ones already carry their own fill. -->
-    <Style Selector="views|SessionRailView Border.kcapBadge.inflight:not(.success):not(.neutral),
-                     views|SessionRailView Border.kcapBadge.neutral,
+    <Style Selector="rail|SessionRailView Border.kcapBadge.inflight:not(.success):not(.neutral),
+                     rail|SessionRailView Border.kcapBadge.neutral,
                      views|WorkContextView Border.kcapBadge.inflight:not(.success):not(.neutral),
                      views|WorkContextView Border.kcapBadge.neutral">
         <Setter Property="Background" Value="{StaticResource KcapSideBadgeBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
     </Style>
     <!-- Side-pane controls share state fills across the pane, cards and flyouts. -->
-    <Style Selector="views|SessionRailView Button.kcapChip:not(:disabled):not(.narrowed):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter,
+    <Style Selector="rail|SessionRailView Button.kcapChip:not(:disabled):not(.narrowed):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter,
                      views|WorkContextView Button.kcapChip:not(:disabled):not(.narrowed):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter,
                      FlyoutPresenter.sidePaneFlyout Button.kcapChip:not(:disabled):not(.narrowed):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapSideChipBrush}" />
     </Style>
-    <Style Selector="views|SessionRailView Button.kcapChip:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter,
+    <Style Selector="rail|SessionRailView Button.kcapChip:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter,
                      views|WorkContextView Button.kcapChip:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter,
                      FlyoutPresenter.sidePaneFlyout Button.kcapChip:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter,
-                     views|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter">
+                     rail|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BorderBrush" Value="{StaticResource KcapSideRimBrush}" />
     </Style>
-    <Style Selector="views|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector="rail|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapSideFieldBrush}" />
     </Style>
-    <Style Selector="views|SessionRailView Button.sectionHeader.expandable:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                     views|SessionRailView Button.kcapGhost:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                     views|SessionRailView Button.kcapChip:not(.narrowed):not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                     views|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+    <Style Selector="rail|SessionRailView Button.sectionHeader.expandable:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     rail|SessionRailView Button.kcapGhost:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     rail|SessionRailView Button.kcapChip:not(.narrowed):not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     rail|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
                      views|WorkContextView Button.sectionHeader.expandable:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
                      views|WorkContextView Button.kcapGhost:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
                      views|WorkContextView Button.kcapChip:not(.narrowed):not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
@@ -692,10 +689,10 @@
                      views|WorkContextView Button.prStatusRow:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
     </Style>
-    <Style Selector="views|SessionRailView Button.sectionHeader.expandable:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
-                     views|SessionRailView Button.kcapGhost:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
-                     views|SessionRailView Button.kcapChip:not(.narrowed):not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
-                     views|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+    <Style Selector="rail|SessionRailView Button.sectionHeader.expandable:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     rail|SessionRailView Button.kcapGhost:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     rail|SessionRailView Button.kcapChip:not(.narrowed):not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     rail|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
                      views|WorkContextView Button.sectionHeader.expandable:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
                      views|WorkContextView Button.kcapGhost:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
                      views|WorkContextView Button.kcapChip:not(.narrowed):not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,

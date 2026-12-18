@@ -94,7 +94,6 @@ internal static class AgentEntryMapping {
         AgentStatusKind.Working     => "working",
         AgentStatusKind.Idle        => "idle",
         AgentStatusKind.Parked      => "parked",
-        AgentStatusKind.Stale       => "stale",
         AgentStatusKind.Done        => "done",
         _                           => "other",
     };

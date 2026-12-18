@@ -44,7 +44,7 @@ public class ClaudePolicySeamToolTrustTests {
         DecisionFor($"mcp__plugin_kcap_{server}__{tool}", Server($"plugin:kcap:{server}", "plugin"));
 
     [Test]
-    [Arguments("kcap-workitems", "merge_work_item")]
+    [Arguments("kcap-workitems", "leave_work")]
     [Arguments("kcap-plans", "update_plan_task")]
     [Arguments("kcap-review", "get_pr_summary")]
     [Arguments("kcap-sessions", "search_sessions")]
