@@ -1,5 +1,7 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.History;
+using Capacitor.Cli.Recording.History;
 
 namespace Capacitor.Cli.Commands;
 
@@ -8,7 +10,7 @@ namespace Capacitor.Cli.Commands;
 /// it. The deletion comes last, because a send that lands behind it can bring rows back. Exits 1 when something stays
 /// unconfirmed, and 0 with the server's data untouched when the server can't be reached: the local steps are done, and
 /// the line says what wasn't.</summary>
-class DisableCommand(ConfigRoot config, WatcherManager watchers, HostedAgent hosted) {
+class DisableCommand(ConfigRoot config, WatcherManager watchers, HostedAgent hosted, TimeProvider time) {
     const string AgentGoesOn = "This agent is still running, and its live output keeps reaching the server until it ends. Stop the agent to end it.";
 
     const string EarlierDeletion =
@@ -34,6 +36,10 @@ class DisableCommand(ConfigRoot config, WatcherManager watchers, HostedAgent hos
         var sure    = confirmed && !live && stopped.OtherServers.Count == 0;
         var caveats = Caveats(stopped, markFailed);
         var exit    = 0;
+
+        // The local copy needs no server, so it goes whatever the server answers.
+        if (await LocalHistory.DeleteAsync(config, sessionId, path => KcapHistory.Open(path, time), CancellationToken.None) is { } left)
+            caveats.Add($"This machine may still hold history of this session ({left}). Run kcap disable again to delete it.");
 
         foreach (var other in stopped.OtherServers) {
             if (Failure(() => DisabledSessions.MarkOnOtherServer(sessionId, other, config)) is { } unkept)
