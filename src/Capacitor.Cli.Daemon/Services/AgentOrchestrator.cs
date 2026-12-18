@@ -4082,17 +4082,23 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         _ = commands.Refresh(_shutdownCts.Token);
 
         async Task<IReadOnlyList<ClaudeCommand>?> ListAsync(CancellationToken ct) {
+            // A listing asked for again after a failure can outlive this instance, and a resume reuses its id.
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct, agent.ExitedCts.Token);
             var listed = await ClaudeCommandProbe.ListAsync(
-                _harnesses, worktreePath, agent.Account, _config.Home, _time, TimeSpan.FromSeconds(30), LogClaudeCommandProbe, ct);
+                _harnesses, worktreePath, agent.Account, _config.Home, _time, TimeSpan.FromSeconds(30), LogClaudeCommandProbe, lifetime.Token);
 
             if (listed is { Count: > 0 }) {
                 SetCommands(agent, ClaudeCommand.TakenFromComposer(listed));
-                _ = OnceRegisteredAsync(agent, () => agent.Commands is { Count: > 0 } latest ? _server.ReportAgentCommandsAsync(agent.Id, latest) : Task.CompletedTask);
+                _ = OnceRegisteredAsync(agent, () => IsCurrent(agent) && agent.Commands is { Count: > 0 } latest
+                    ? _server.ReportAgentCommandsAsync(agent.Id, latest)
+                    : Task.CompletedTask);
             }
 
             return listed;
         }
     }
+
+    bool IsCurrent(AgentInstance agent) => _agents.TryGetValue(agent.Id, out var current) && ReferenceEquals(current, agent);
 
     /// <summary>
     /// Reports the CONCRETE resolved model for an explicit-model reviewer launch via the

@@ -151,12 +151,19 @@ public class ClaudeComposerCommandsTests {
     [Test]
     public async Task Commands_sent_while_a_listing_runs_again_start_no_other() {
         var calls    = 0;
+        var entered  = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var relisted = new TaskCompletionSource<IReadOnlyList<ClaudeCommand>?>();
-        var commands = new ClaudeComposerCommands(
-            _ => Interlocked.Increment(ref calls) == 1 ? Task.FromResult(Failed) : relisted.Task, TimeProvider.System);
+        var commands = new ClaudeComposerCommands(_ => {
+            if (Interlocked.Increment(ref calls) == 1) return Task.FromResult(Failed);
+
+            entered.TrySetResult();
+            return relisted.Task;
+        }, TimeProvider.System);
         await commands.Refresh(CancellationToken.None);
 
         var refusals = await Task.WhenAll(Enumerable.Range(0, 8).Select(_ => Task.Run(() => commands.RefusalAsync("/kcap:recap", CancellationToken.None))));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        // Long enough for a second listing, had one started, to have counted.
         await Task.Delay(50);
 
         await Assert.That(refusals.Distinct()).IsEquivalentTo(new string?[] { ITerminalOnlyCommands.Unlisted });
