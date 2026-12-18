@@ -17,6 +17,7 @@ public class KiroCrewEngineTests {
     [Arguments("kiro/crew-venv/lib/python3.12/site-packages/kiro_crew/_kas_engine")]
     [Arguments("kiro/crew-venv-current/lib/python3.13/site-packages/kiro_crew/_kas_engine")]
     public async Task Every_place_crew_keeps_an_engine_is_searched(string root) {
+        root = root.Replace('/', Path.DirectorySeparatorChar);
         Tmp.CreateFile(Path.Combine(root, "BUNDLED-VERSION"), "0.66.127-node22.23.4");
         var folder = KiroCrewEngineTree.Create(Tmp, root, "0.66.127-node22.23.4");
 
