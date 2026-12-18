@@ -74,21 +74,24 @@ public class TranscriptJournalSweepTests {
         await Assert.That((File.Exists(old), File.Exists(young), File.Exists(live))).IsEqualTo((false, true, true));
     }
 
-    /// A copy of a session's chat left part-way by a daemon that died mid-copy is removed once it is as old as a journal the
-    /// sweep removes, and kept while younger, as a copy still being made is.
+    /// A copy of a session's chat a daemon left part-way is removed, however recent. One still being made, which holds its
+    /// journal's lock, is kept even when it carries the old time of the journal it copies, and so is a file the daemon
+    /// never makes.
     [Test]
-    public async Task Deletes_only_old_abandoned_journal_copies() {
+    public async Task Deletes_only_abandoned_journal_copies() {
         using var tmp = new TempDir();
         var time      = new FakeTimeProvider(Now);
-        var stem      = AgentFileNames.For("agent-copying") + ".jsonl";
-        var old       = tmp.CreateFile(["transcripts", stem + ".0000000000000000000000000000000a.tmp"], "{}\n");
-        var young     = tmp.CreateFile(["transcripts", stem + ".0000000000000000000000000000000b.tmp"], "{}\n");
-        File.SetLastWriteTimeUtc(old, (Now - TranscriptJournalSweep.Retention - TimeSpan.FromDays(1)).UtcDateTime);
-        File.SetLastWriteTimeUtc(young, (Now - TimeSpan.FromDays(1)).UtcDateTime);
+        var locks     = new JournalPathLocks();
+        var expired   = (Now - TranscriptJournalSweep.Retention - TimeSpan.FromDays(1)).UtcDateTime;
+        var abandoned = tmp.CreateFile(["transcripts", AgentFileNames.For("agent-died") + ".jsonl.0000000000000000000000000000000a.tmp"], "{}\n");
+        var copying   = tmp.CreateFile(["transcripts", AgentFileNames.For("agent-copying") + ".jsonl.0000000000000000000000000000000b.tmp"], "{}\n");
+        var foreign   = tmp.CreateFile(["transcripts", "notes.jsonl.backup.tmp"], "{}\n");
+        foreach (var file in new[] { copying, foreign }) File.SetLastWriteTimeUtc(file, expired);
+        using var held = await locks.AcquireAsync(Path.Combine(tmp.Path, "transcripts", AgentFileNames.For("agent-copying") + ".jsonl"), TimeSpan.FromSeconds(1), CancellationToken.None);
 
-        await Sweep(tmp, time).RunOnceAsync(CancellationToken.None);
+        await Sweep(tmp, time, locks).RunOnceAsync(CancellationToken.None);
 
-        await Assert.That((File.Exists(old), File.Exists(young))).IsEqualTo((false, true));
+        await Assert.That((File.Exists(abandoned), File.Exists(copying), File.Exists(foreign))).IsEqualTo((false, true, true));
     }
 
     [Test]

@@ -48,10 +48,9 @@ internal sealed class TranscriptJournalSweep(
                 await TrySweepAsync(path, cutoff, ct).ConfigureAwait(false);
             }
 
-            // A copy a daemon died part-way through; one younger than the retention may still be being made.
             foreach (var path in Directory.EnumerateFiles(dir, "*.jsonl.*.tmp")) {
                 ct.ThrowIfCancellationRequested();
-                TrySweepOld(path, cutoff);
+                await TrySweepCopyAsync(path, ct).ConfigureAwait(false);
             }
 
             var sessions = Path.Combine(dir, "sessions");
@@ -69,13 +68,25 @@ internal sealed class TranscriptJournalSweep(
         }
     }
 
-    void TrySweepOld(string path, DateTimeOffset cutoff) {
+    // A journal's copy is made under that journal's lock and moved into place before it is released, so one still on
+    // disk under the lock is a copy its daemon died part-way through. Its time is the copied journal's, so age says nothing.
+    async Task TrySweepCopyAsync(string path, CancellationToken ct) {
+        var name = Path.GetFileName(path);
+        if (!IsJournalCopy(name)) return;
+
         try {
-            if (File.GetLastWriteTimeUtc(path) < cutoff.UtcDateTime) File.Delete(path);
+            using var lease = await _locks.AcquireAsync(Path.Combine(Path.GetDirectoryName(path)!, name[..70]), TranscriptJournal.LockBound, ct).ConfigureAwait(false);
+            if (lease is null) return;
+            File.Delete(path);
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             logger.LogWarning(ex, "Transcript journal sweep: skipped {Path}", path);
         }
     }
+
+    // <64 hex>.jsonl.<32 hex>.tmp, the only name a journal's copy is staged under.
+    static bool IsJournalCopy(string name) =>
+        name.Length == 107 && name[64..71] == ".jsonl." && name[103..] == ".tmp"
+     && name[..64].All(char.IsAsciiHexDigitLower) && name[71..103].All(char.IsAsciiHexDigitLower);
 
     void TrySweepSessionName(string path, DateTimeOffset cutoff) {
         try {
