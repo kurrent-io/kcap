@@ -328,7 +328,12 @@ sealed class AntigravityHookCommand(
 
             // Off the caller's thread: the transcript grows with the conversation, and the lifecycle POST starts
             // once this method first yields.
-            var compaction = transcriptPath is null ? null : await Task.Run(() => AntigravityCompaction.LatestIn(transcriptPath));
+            var scanStarted = clock.Time.GetTimestamp();
+            var compaction  = transcriptPath is null ? null : await Task.Run(() => AntigravityCompaction.LatestIn(transcriptPath));
+
+            // A lease begun on budget the scan already spent could complete after the hook stopped waiting for it.
+            budget -= clock.Time.GetElapsedTime(scanStarted);
+            if (budget <= TimeSpan.Zero) return null;
 
             return await new SessionStartMemoryOrchestrator(store, provider, clock.Time).GetFragmentAsync(
                 LifecycleFor(sessionId, compaction),
