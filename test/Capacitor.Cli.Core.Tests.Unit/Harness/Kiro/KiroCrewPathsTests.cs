@@ -39,4 +39,35 @@ public class KiroCrewPathsTests {
         await Assert.That(harness.HasCrew(DesktopAppProbe.Searching(apps.Path))).IsTrue();
         await Assert.That(harness.HasCrew(DesktopAppProbe.None)).IsFalse();
     }
+
+    /// <summary>Crew reads hooks from its <c>agent.kiro_hooks_dir</c> setting when that resolves strictly inside the
+    /// user's home, and from <c>~/.kiro/hooks</c> otherwise, so kcap installs its hook in the same folder.</summary>
+    [Test]
+    [Arguments(null, ".kiro/hooks")]
+    [Arguments("~/my-hooks", "my-hooks")]
+    [Arguments("{home}/nested/hooks", "nested/hooks")]
+    [Arguments("~", ".kiro/hooks")]
+    [Arguments("/elsewhere/hooks", ".kiro/hooks")]
+    [Arguments("relative/hooks", ".kiro/hooks")]
+    [Arguments("", ".kiro/hooks")]
+    public async Task Hooks_folder_is_the_one_crew_reads(string? setting, string expected) {
+        using var home = new TempDir();
+        var       kiro = home.CreateDir(".kiro").Path;
+        var agent = setting is null ? "{}" : System.Text.Json.JsonSerializer.Serialize(new { kiro_hooks_dir = setting.Replace("{home}", home.Path) });
+        home.CreateFile([".kiro", "crew", "config.json"], $$"""{"agent":{{agent}}}""");
+
+        await Assert.That(new KiroCrewPaths(kiro, null).HooksDir).IsEqualTo(Path.GetFullPath(Path.Combine(home.Path, expected)));
+    }
+
+    /// <summary>The setting lives in Crew's own root, which <c>KIROCREW_HOME</c> moves; a config Crew cannot parse is no setting.</summary>
+    [Test]
+    public async Task Hooks_setting_is_read_from_crews_root() {
+        using var home = new TempDir();
+        var       kiro = home.CreateDir(".kiro").Path;
+        home.CreateFile(["moved", "config.json"], """{"agent":{"kiro_hooks_dir":"~/moved-hooks"}}""");
+        home.CreateFile([".kiro", "crew", "config.json"], "{ not json");
+
+        await Assert.That(new KiroCrewPaths(kiro, home.PathTo("moved")).HooksDir).IsEqualTo(Path.Combine(home.Path, "moved-hooks"));
+        await Assert.That(new KiroCrewPaths(kiro, null).HooksDir).IsEqualTo(Path.Combine(kiro, "hooks"));
+    }
 }
