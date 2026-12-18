@@ -143,7 +143,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         // A reopened session's note is the event whose acceptance proves the server records it again.
         EmitEnvelope(_firstTurnRelease is null
             ? new AcpEventEnvelope(Kind: AcpEventKind.SessionStarted, Cwd: cwd, Model: model, RawSessionId: cascadeId)
-            : new AcpEventEnvelope(Kind: AcpEventKind.SystemNote, Text: "Session reopened after a kcap daemon restart.", TimestampIso: NowIso()));
+            : new AcpEventEnvelope(Kind: AcpEventKind.SystemNote, Text: "Session reopened.", TimestampIso: NowIso()));
 
         _streamTask     = Task.Run(RunStreamAsync);
         _turnWorkerTask = Task.Run(RunTurnWorkerAsync);

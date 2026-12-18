@@ -58,12 +58,74 @@ internal sealed class TranscriptJournal : IDisposable {
     public static TranscriptJournal ForAgent(string stateDir, string agentId, ILogger logger, TimeProvider time, TimeSpan? completeGrace = null) =>
         new(System.IO.Path.Combine(stateDir, "transcripts", AgentFileNames.For(agentId) + ".jsonl"), logger, time, completeGrace: completeGrace);
 
+    /// Records that <paramref name="journalPath"/> holds the hosted session <paramref name="acpSessionId"/>, so an agent
+    /// that reopens the session under another id continues the same journal. Only the file's name is kept.
+    public static void NameForSession(string stateDir, string acpSessionId, string journalPath) {
+        var marker = SessionMarkerPath(stateDir, acpSessionId);
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(marker)!);
+        var staged = marker + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        File.WriteAllText(staged, System.IO.Path.GetFileName(journalPath));
+        File.Move(staged, marker, overwrite: true);
+    }
+
+    /// The journal last named for <paramref name="acpSessionId"/>, which may not be on disk.
+    public static string? OfSession(string stateDir, string acpSessionId) {
+        var marker = SessionMarkerPath(stateDir, acpSessionId);
+        return File.Exists(marker) ? NamedBy(stateDir, marker) : null;
+    }
+
+    /// The journal a session marker names, or null when it names anything else.
+    public static string? NamedBy(string stateDir, string marker) {
+        var name = File.ReadAllText(marker).Trim();
+        // Only a journal's own name: anything else in the marker is not a path this daemon wrote.
+        if (name.Length != 70 || !name.EndsWith(".jsonl", StringComparison.Ordinal) || !name[..64].All(char.IsAsciiHexDigitLower)) return null;
+        return System.IO.Path.Combine(stateDir, "transcripts", name);
+    }
+
+    /// Starts this journal with a copy of the one last named for <paramref name="acpSessionId"/>, unless it already
+    /// exists, as a journal reopened under its own agent's id does. The copy counts as this launch's file.
+    public void ContinueSession(string stateDir, string acpSessionId) {
+        if (OfSession(stateDir, acpSessionId) is not { } prior || !File.Exists(prior)) return;
+
+        using var lease = _locks.AcquireAsync(Path, _lockBound, CancellationToken.None).GetAwaiter().GetResult();
+        if (lease is null || File.Exists(Path)) return;
+
+        // Staged, so a copy that fails partway never leaves a journal a later launch of this agent would take as whole.
+        var staged = Path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try {
+            File.Copy(prior, staged);
+            // A copy keeps its source's time, which would let the sweep take it for that expired journal before it opens.
+            File.SetLastWriteTimeUtc(staged, _time.GetUtcNow().UtcDateTime);
+            File.Move(staged, Path);
+        } catch {
+            _discontinued = true;
+            try { File.Delete(staged); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
+
+        Copied = true;
+    }
+
+    bool _discontinued;
+
+    /// Names this journal for <paramref name="acpSessionId"/>, unless it failed to take over the session's earlier chat,
+    /// which the journal named now still holds.
+    public void NameForSession(string stateDir, string acpSessionId) {
+        if (!_discontinued) NameForSession(stateDir, acpSessionId, Path);
+    }
+
+    internal static string SessionMarkerPath(string stateDir, string acpSessionId) =>
+        System.IO.Path.Combine(stateDir, "transcripts", "sessions", AgentFileNames.For(acpSessionId));
+
     public string Path { get; }
 
     /// True only once the header is on disk: until then Record has nothing to append to.
     public bool IsOpen { get; private set; }
 
     public bool CreatedFile { get; private set; }
+
+    /// This launch started the file as a copy of the journal of the session it reopened.
+    public bool Copied { get; private set; }
 
     /// Set by <see cref="CompleteAsync"/>: the writer exited within the grace.
     public bool Drained { get; private set; }
@@ -91,7 +153,7 @@ internal sealed class TranscriptJournal : IDisposable {
 
             // Under the lock, immediately before the open: sampled earlier, two same-id opens can
             // both claim authorship and a failed launch then deletes the other's file.
-            CreatedFile = !File.Exists(Path);
+            CreatedFile = Copied || !File.Exists(Path);
 
             // A new file is born 0600 (UnixCreateMode), closing the umask-default window a
             // post-write chmod would otherwise leave; the chmod below still re-asserts it onto a
