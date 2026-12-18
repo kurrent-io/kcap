@@ -165,6 +165,8 @@ internal sealed partial class MuseHostedAgentRuntimeFactory : IHostedAgentRuntim
         return _sandbox.Available ? null : SandboxUnavailable;
     }
 
+    public bool RequiresOwnedWorktree => true;
+
     public async Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
         if (ctx.IsReviewFlow && ReviewerRefusal() is { } refusal)
             throw new InvalidOperationException(refusal);

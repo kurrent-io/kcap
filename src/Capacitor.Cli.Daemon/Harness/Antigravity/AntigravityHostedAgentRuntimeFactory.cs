@@ -187,6 +187,8 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
     internal static ReviewerVersionStore VersionStoreFor(DaemonConfig config) =>
         new(ReviewerStateDir(config), DaemonRunner.AntigravityVendor);
 
+    public bool RequiresOwnedWorktree => true;
+
     public async Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
         // ONE ladder, told which shape of launch it is judging. Every arm but consent applies to both
         // — they protect the per-launch isolated home below, which a hosted launch relies on exactly

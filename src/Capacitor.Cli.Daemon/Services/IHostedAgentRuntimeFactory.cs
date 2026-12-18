@@ -138,6 +138,10 @@ internal interface IHostedAgentRuntimeFactory {
     /// says nothing about what this one launches, so it keeps the last fingerprint.</summary>
     bool CatalogWrittenByProbedCli(string path, byte[] content) => true;
 
+    /// <summary>Whether this runtime refuses to start anywhere but a worktree or snapshot the daemon owns, having no
+    /// containment for the user's own directory.</summary>
+    bool RequiresOwnedWorktree => false;
+
     /// <summary>Where this runtime's attachments land for a launch of <paramref name="kind"/>. The
     /// question is whether the process can be running, write-contained, while a fetch for it happens:
     /// protected kinds refuse follow-ups, so their only fetch precedes the process and the worktree is
