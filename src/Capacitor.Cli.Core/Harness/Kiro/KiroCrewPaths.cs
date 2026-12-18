@@ -47,20 +47,27 @@ public sealed class KiroCrewPaths {
             return null;
         }
 
-        if (string.IsNullOrEmpty(setting)) return null;
+        if (string.IsNullOrEmpty(setting) || setting.Contains('\0')) return null;
 
         var expanded = setting == "~" ? _home
             : setting.StartsWith("~/", StringComparison.Ordinal) || setting.StartsWith("~\\", StringComparison.Ordinal) ? Path.Combine(_home, setting[2..])
             : setting;
         if (!Path.IsPathFullyQualified(expanded)) return null;
 
-        var dir  = Path.TrimEndingDirectorySeparator(Path.GetFullPath(expanded));
-        var home = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_home));
+        try {
+            var dir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(expanded));
 
-        return dir.StartsWith(home + Path.DirectorySeparatorChar, OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase)
-            ? dir
-            : null;
+            // Crew judges where links lead, so a link out of the home is refused there and must be here.
+            return Inside(PhysicalPath.Of(dir), PhysicalPath.Of(_home)) ? dir : null;
+        } catch (Exception e) when (e is ArgumentException or NotSupportedException or IOException) {
+            return null;
+        }
     }
+
+    static bool Inside(string dir, string home) =>
+        Path.TrimEndingDirectorySeparator(dir).StartsWith(
+            Path.TrimEndingDirectorySeparator(home) + Path.DirectorySeparatorChar,
+            OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
 
     /// <summary>kcap's <c>agentSpawn</c> hook: a script on macOS and Linux, a hook file on Windows, which
     /// runs no <c>.sh</c> script.</summary>

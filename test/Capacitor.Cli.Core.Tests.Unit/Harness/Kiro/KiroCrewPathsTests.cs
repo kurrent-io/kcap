@@ -50,6 +50,7 @@ public class KiroCrewPathsTests {
     [Arguments("/elsewhere/hooks", ".kiro/hooks")]
     [Arguments("relative/hooks", ".kiro/hooks")]
     [Arguments("", ".kiro/hooks")]
+    [Arguments("~/bad\0hooks", ".kiro/hooks")]
     public async Task Hooks_folder_is_the_one_crew_reads(string? setting, string expected) {
         using var home = new TempDir();
         var       kiro = home.CreateDir(".kiro").Path;
@@ -69,5 +70,23 @@ public class KiroCrewPathsTests {
 
         await Assert.That(new KiroCrewPaths(kiro, home.PathTo("moved")).HooksDir).IsEqualTo(Path.Combine(home.Path, "moved-hooks"));
         await Assert.That(new KiroCrewPaths(kiro, null).HooksDir).IsEqualTo(Path.Combine(kiro, "hooks"));
+    }
+
+    /// <summary>Crew judges the folder a link reaches, so a link out of the home is no setting, and one that stays inside
+    /// it is honoured.</summary>
+    [Test]
+    public async Task A_linked_hooks_folder_counts_where_it_leads() {
+        if (OperatingSystem.IsWindows()) return;
+        using var home    = new TempDir();
+        using var outside = new TempDir();
+        var       kiro    = home.CreateDir(".kiro").Path;
+        Directory.CreateSymbolicLink(home.PathTo("out"), outside.Path);
+        Directory.CreateSymbolicLink(home.PathTo("in"), home.CreateDir("real").Path);
+
+        home.CreateFile([".kiro", "crew", "config.json"], """{"agent":{"kiro_hooks_dir":"~/out/hooks"}}""");
+        await Assert.That(new KiroCrewPaths(kiro, null).HooksDir).IsEqualTo(Path.Combine(kiro, "hooks"));
+
+        File.WriteAllText(home.PathTo(".kiro", "crew", "config.json"), """{"agent":{"kiro_hooks_dir":"~/in/hooks"}}""");
+        await Assert.That(new KiroCrewPaths(kiro, null).HooksDir).IsEqualTo(Path.Combine(home.Path, "in", "hooks"));
     }
 }
