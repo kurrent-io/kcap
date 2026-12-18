@@ -2578,6 +2578,38 @@ public class PullRequestContextViewModelTests {
         await h.Dispose();
     });
 
+    /// A background probe read that throws leaves the selected PR's content in place.
+    [Test]
+    public Task A_failing_probe_read_keeps_the_selected_content() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        h.Source.OverviewResponses.Enqueue((_, _) => Task.FromException<PullRequestRead<PullRequestOverviewDto>>(new InvalidOperationException("probe")));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "probe settled");
+
+        await Assert.That(h.Vm.CanReveal).IsTrue();
+        await Assert.That(h.Vm.Notice).IsEqualTo("");
+        await h.Dispose();
+    });
+
+    /// A probe read whose access window has already closed shows nothing it read.
+    [Test]
+    public Task A_probe_read_without_access_is_not_shown() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[1] = "merged";
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(h.Source.Overview(subject) with { AccessValidForSeconds = 0 }));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "probe settled");
+
+        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text).IsEqualTo("Draft");
+        await h.Dispose();
+    });
+
     static async Task RefuseThenRelist(Harness h) {
         h.Source.ListResponses.Enqueue(new(PullRequestReadKind.Unavailable, Reason: "github_access_denied", AccessFailure: "denied"));
         h.Time.Advance(TimeSpan.FromSeconds(4));

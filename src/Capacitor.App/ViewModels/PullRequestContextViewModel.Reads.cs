@@ -455,7 +455,10 @@ public sealed partial class PullRequestContextViewModel {
                     reading = _source.OverviewAsync(session, subject, ct);
                 }).ConfigureAwait(false);
                 if (reading is null) continue;
-                var overview = await reading.ConfigureAwait(false);
+                PullRequestRead<PullRequestOverviewDto> overview;
+                // A background read's failure must not reach Start's handler, which clears the selected PR's content.
+                try { overview = await reading.ConfigureAwait(false); }
+                catch (Exception) when (!ct.IsCancellationRequested) { break; }
                 // A retry time, even on a read that carried data, is the read budget: no probe until it passes.
                 var refused = overview.RetryAt > _time.GetUtcNow().UtcDateTime;
                 await OnUiAsync(() => {
@@ -464,7 +467,8 @@ public sealed partial class PullRequestContextViewModel {
                         RememberHostRateLimit(overview);
                     }
                     // The selected PR's own reader owns its state, including a denial or restart since this read began.
-                    if (_lifecycleEpoch == epoch && subject != _selected?.Subject && overview.Kind is PullRequestReadKind.Ready or PullRequestReadKind.Stale
+                    if (_lifecycleEpoch == epoch && subject != _selected?.Subject && overview.CanReveal(_time)
+                        && overview.Kind is PullRequestReadKind.Ready or PullRequestReadKind.Stale
                         && overview.Data is { } data && Learn(subject, data.Lifecycle)) {
                         if (data.Lifecycle == "merged") RememberPick();
                         RefreshChoiceLifecycles();
