@@ -18,6 +18,7 @@ public static class ClaudeCommandProbe {
     const string InitializeRequest =
         """{"type":"control_request","request_id":"kcap-command-probe","request":{"subtype":"initialize"}}""";
 
+    /// <summary>The commands a hosted agent takes from a composer.</summary>
     /// <param name="account">The agent's account, whose directory the probe reads commands from.</param>
     public static async Task<IReadOnlyList<HostedAgentCommand>> ProbeAsync(
             HarnessRegistry   harnesses,
@@ -28,9 +29,9 @@ public static class ClaudeCommandProbe {
             TimeSpan          timeout,
             Action<string>    log,
             CancellationToken ct) =>
-        [.. (await ListAsync(harnesses, workingDir, account, home, time, timeout, log, ct).ConfigureAwait(false)).Select(c => c.Listed)];
+        ClaudeCommand.TakenFromComposer(await ListAsync(harnesses, workingDir, account, home, time, timeout, log, ct).ConfigureAwait(false));
 
-    /// <inheritdoc cref="ProbeAsync"/>
+    /// <summary>Every command Claude lists, the ones only its own terminal takes included.</summary>
     public static async Task<IReadOnlyList<ClaudeCommand>> ListAsync(
             HarnessRegistry   harnesses,
             string            workingDir,
@@ -140,11 +141,15 @@ public static class ClaudeCommandProbe {
                 var name = entry.Str("name");
                 if (string.IsNullOrWhiteSpace(name)) continue;
 
-                var listed = new HostedAgentCommand(name, NullIfBlank(entry.Str("description")), NullIfBlank(entry.Str("argumentHint")));
-                list.Add(new ClaudeCommand(listed, Aliases(entry), entry.Bool("builtin") == true));
+                var builtIn = entry.Bool("builtin");
+                var listed  = new HostedAgentCommand(name, NullIfBlank(entry.Str("description")), NullIfBlank(entry.Str("argumentHint")), builtIn);
+                list.Add(new ClaudeCommand(listed, Aliases(entry), builtIn == true));
             }
 
-            return list;
+            // A Claude that marks its built-ins says by the missing mark that the rest are not.
+            return list.Any(command => command.BuiltIn)
+                ? [.. list.Select(command => command with { Listed = command.Listed with { BuiltIn = command.BuiltIn } })]
+                : list;
         } catch (JsonException) {
             return null;
         }

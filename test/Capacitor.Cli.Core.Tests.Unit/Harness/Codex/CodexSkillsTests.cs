@@ -15,8 +15,8 @@ public class CodexSkillsTests {
         var commands = CodexSkills.Extract(result);
 
         await Assert.That(commands.Count).IsEqualTo(2);
-        await Assert.That(commands[0]).IsEqualTo(new HostedAgentCommand("review", "Review a PR", null));
-        await Assert.That(commands[1]).IsEqualTo(new HostedAgentCommand("plan", null, null));
+        await Assert.That(commands[0]).IsEqualTo(new HostedAgentCommand("review", "Review a PR", null, BuiltIn: false));
+        await Assert.That(commands[1]).IsEqualTo(new HostedAgentCommand("plan", null, null, BuiltIn: false));
     }
 
     [Test]
@@ -26,7 +26,7 @@ public class CodexSkillsTests {
         var commands = CodexSkills.Extract(result);
 
         await Assert.That(commands.Count).IsEqualTo(2);
-        await Assert.That(commands[1]).IsEqualTo(new HostedAgentCommand("b", "B", null));
+        await Assert.That(commands[1]).IsEqualTo(new HostedAgentCommand("b", "B", null, BuiltIn: false));
     }
 
     [Test]

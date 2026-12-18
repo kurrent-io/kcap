@@ -156,6 +156,15 @@ public sealed class HarnessRegistry : IReadOnlyList<IHarness>, IHarnessDetection
     /// <summary>Whether any signal found this vendor.</summary>
     public bool Detected(HarnessId id) => Detect(id).Detected;
 
+    /// <summary>Where this registry looks for desktop apps.</summary>
+    public DesktopAppProbe Apps => _apps;
+
+    /// <summary>Whether kcap's hook is registered with this vendor: with its CLI, or, on a machine without that
+    /// CLI, with the app that runs in its place.</summary>
+    public bool IsWired(HarnessId id) =>
+        ById(id) is { } harness
+     && (harness.Signals.IsWired || harness.Signals.IsAppWired && ResolveExecutable(id) is null);
+
     /// <summary>Full path to <paramref name="id"/>'s <see cref="IHarness.CliBinary"/> on this
     /// registry's search path, or null. Detection signals are not consulted: a machine with the Kiro
     /// IDE and no <c>kiro-cli</c> must resolve to null, never to a GUI launcher.</summary>

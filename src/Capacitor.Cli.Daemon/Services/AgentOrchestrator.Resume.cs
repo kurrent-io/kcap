@@ -1294,7 +1294,7 @@ internal partial class AgentOrchestrator {
         }
 
         agent.ReadCts.Dispose();
-        await DiscardFailedLaunchJournalAsync(journal, agent.Id);
+        await DiscardFailedLaunchJournalAsync(journal, agent.Id, agent.TranscriptStage);
     }
 
     /// <summary>Every directory the startup sweep must keep for the ledger, interrupted entries included: a later

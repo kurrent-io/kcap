@@ -706,7 +706,8 @@ public sealed partial class WatcherManager(
     }
 
     /// <param name="from">The coding-agent process the hook runs under, which the daemon holding the source is told.</param>
-    public async Task InlineDrainAsync(
+    /// <returns>Whether the server was sent everything the transcript holds. False also when another holder was left to send it.</returns>
+    public async Task<bool> InlineDrainAsync(
             string              sessionId,
             string              transcriptPath,
             string?             agentId,
@@ -714,7 +715,7 @@ public sealed partial class WatcherManager(
             ProcessIncarnation? from   = null
         ) {
         // The disable let the daemon's claim go, so past this a source reads as nobody's and this would send all of it.
-        if (DisabledSessions.IsDisabledByPerson(SessionIds.Canonical(sessionId)!, config)) return;
+        if (DisabledSessions.IsDisabledByPerson(SessionIds.Canonical(sessionId)!, config)) return false;
 
         var key   = new RecordingSource(sessionId, agentId, transcriptPath, vendor, null).Key;
         var claim = _claims.Read(key);
@@ -727,11 +728,12 @@ public sealed partial class WatcherManager(
         if (claim is RecorderClaimState.DaemonFresh) {
             var holder = _claims.Holder(key);
 
-            if (await AskDaemonToFinishAsync(key, holder, sessionId, from) is not RecordingFinish.Unreachable) return;
+            var finish = await AskDaemonToFinishAsync(key, holder, sessionId, from);
+            if (finish is not RecordingFinish.Unreachable) return finish is RecordingFinish.Finished;
 
             if (holder is null || LeftToCatchUp(key)) {
                 await Console.Error.WriteLineAsync($"Inline drain for {sessionId}: nothing answers for the daemon holding {key}; left to its catch-up");
-                return;
+                return false;
             }
 
             abandonedBy = holder;
@@ -739,7 +741,7 @@ public sealed partial class WatcherManager(
 
         if (claim is RecorderClaimState.DaemonStale && LeftToCatchUp(key)) {
             await Console.Error.WriteLineAsync($"Inline drain for {sessionId}: left to the daemon's catch-up, which holds {key}");
-            return;
+            return false;
         }
 
         // Runs on session-end BEFORE the lifecycle POST. The caller's preceding KillWatcher is
@@ -747,19 +749,19 @@ public sealed partial class WatcherManager(
         if (!HookHttp.IsPostable(Url)) {
             await Console.Error.WriteLineAsync(
                 UnusableUrlDiagnostic.Build(profiles.Resolution.Source, Url, $"inline drain skipped for {sessionId}"));
-            return;
+            return false;
         }
 
         try {
             if ((claim is RecorderClaimState.DaemonStale || abandonedBy is not null) && !await TryTakeStaleClaimAsync(key, abandonedBy)) {
                 // A beat that landed first means the daemon woke, and the source is its to finish.
                 if (abandonedBy is null && _claims.Read(key) is RecorderClaimState.DaemonFresh) {
-                    await AskDaemonToFinishAsync(key, _claims.Holder(key), sessionId, from);
+                    return await AskDaemonToFinishAsync(key, _claims.Holder(key), sessionId, from) is RecordingFinish.Finished;
                 } else {
                     await Console.Error.WriteLineAsync($"Inline drain for {sessionId}: {key} changed hands; leaving it to its holder");
                 }
 
-                return;
+                return false;
             }
 
             if (abandonedBy is not null)
@@ -771,6 +773,7 @@ public sealed partial class WatcherManager(
             // before its first batch: reading either as "holds everything" drops the whole transcript. Starting at 0 is
             // safe because the server drops a line numbered at or below one it already took.
             int startLine;
+            var complete = true;
 
             try {
                 var       query = agentId is not null ? $"?agentId={Uri.EscapeDataString(agentId)}" : "";
@@ -791,16 +794,18 @@ public sealed partial class WatcherManager(
                         await Console.Error.WriteLineAsync($"Inline drain for {sessionId}: the server's position is unknown (HTTP {(int)resp.StatusCode})");
                         PrintRecoveryHint(sessionId);
                         startLine = WatchCommand.CountFileLines(transcriptPath);
+                        complete  = false;
                         break;
                 }
             } catch (Exception ex) {
                 await Console.Error.WriteLineAsync($"Inline drain for {sessionId}: the server's position is unknown ({ex.Message})");
                 PrintRecoveryHint(sessionId);
                 startLine = WatchCommand.CountFileLines(transcriptPath);
+                complete  = false;
             }
 
             if (!File.Exists(transcriptPath)) {
-                return;
+                return complete;
             }
 
             var newLines       = new List<string>();
@@ -829,12 +834,13 @@ public sealed partial class WatcherManager(
                     var captured = redaction.Encode(line, ReportLoss);
                     if (captured.Consumed == 0 && redaction.CanRetry) {
                         // A caller's cap can abandon the second try, and nothing posts after that.
-                        if (!await SendAsync()) return;
+                        if (!await SendAsync()) return false;
                         captured = redaction.Retry(line, ReportLoss);
                     }
                     if (captured.Consumed == 0) {
                         await Console.Error.WriteLineAsync(
                             $"Inline drain for {sessionId}: line {lineIndex} could not be redacted in time; to send it and the rest, run: kcap import --session {sessionId}");
+                        complete = false;
                         break;
                     }
                     newLines.Add(captured.Lines[0]);
@@ -844,9 +850,10 @@ public sealed partial class WatcherManager(
                 lineIndex++;
             }
 
-            if (await SendAsync() && !sentAny) {
-                await Console.Error.WriteLineAsync($"Inline drain for {sessionId}: nothing new to send");
-            }
+            if (!await SendAsync()) return false;
+            if (!sentAny) await Console.Error.WriteLineAsync($"Inline drain for {sessionId}: nothing new to send");
+
+            return complete;
 
             void ReportLoss(RedactionLossReason loss, int _) =>
                 Console.Error.WriteLine($"Inline capture loss at line {lineIndex}: {CaptureLossMarker.ReasonName(loss)}");
@@ -911,6 +918,8 @@ public sealed partial class WatcherManager(
         } catch (Exception ex) {
             await Console.Error.WriteLineAsync($"Inline drain for {sessionId} failed: {ex.Message}");
             PrintRecoveryHint(sessionId);
+
+            return false;
         }
     }
 

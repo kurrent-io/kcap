@@ -15,6 +15,7 @@ using Capacitor.Cli.Core.Harness.Headless;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.Policy;
+using Capacitor.Cli.Daemon.Harness.MistralVibe;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Harness.Claude;
 using Capacitor.Cli.Daemon.Harness.Codex;
@@ -610,6 +611,7 @@ public static partial class DaemonRunner {
         builder.Services.AddSingleton(sp => DaemonRecorder.Compose(
             config, sp.GetRequiredService<CapacitorServer>(), sp.GetRequiredService<ServerConnection>(), sp.GetRequiredService<ICapacitorHttpClient>(),
             harnesses, sp.GetRequiredService<ILoggerFactory>(), time));
+        builder.Services.AddSingleton<IHostedSubagents, HostedVibeSubagents>();
         builder.Services.AddSingleton<AgentOrchestrator>();
         builder.Services.AddSingleton<EvalContextCache>();
         builder.Services.AddSingleton<EvalRunner>();
@@ -1430,6 +1432,7 @@ public static partial class DaemonRunner {
         "pi"          => v => config.PiUnattendedReviewerEnabled          = v,
         "grok"        => v => config.GrokUnattendedReviewerEnabled        = v,
         MuseVendor    => v => config.MuseUnattendedReviewerEnabled        = v,
+        "mistral-vibe" => v => config.MistralVibeUnattendedReviewerEnabled = v,
         _ => throw new NotSupportedException(
             $"Gated reviewer '{vendor}' is in GatedReviewers.All but no DaemonConfig flag is wired to "
           + $"its opt-out switch, so setting {GatedReviewers.Resolve(vendor)?.EnableEnvVar ?? "it"} "
@@ -1505,6 +1508,10 @@ public static partial class DaemonRunner {
 
         SeedReviewerAffirmation(
             stateDir, MuseVendor, config.MuseUnattendedReviewerEnabled, config.MusePath, binaries);
+
+        SeedReviewerAffirmation(
+            stateDir, AcpVendorDescriptors.MistralVibe.Vendor,
+            config.MistralVibeUnattendedReviewerEnabled, config.MistralVibePath, binaries);
 
         SeedVersionFloor(stateDir, AntigravityVendor, config.AntigravityPath, binaries);
     }
@@ -1648,6 +1655,7 @@ public static partial class DaemonRunner {
     internal const string MuseLauncherPolicyVersion = "muse-unattended-v1";
     internal const string GeminiLauncherPolicyVersion = "gemini-unattended-v1";
     internal const string KiroLauncherPolicyVersion = "kiro-unattended-v1";
+    internal const string MistralVibeLauncherPolicyVersion = "mistral-vibe-unattended-v1";
 
     /// <summary>The launcher policy a vendor's unattended launches follow, or null for a vendor with
     /// none: that vendor is withheld from unattended work rather than advertised under a token nobody
@@ -1666,7 +1674,7 @@ public static partial class DaemonRunner {
             HarnessId.Antigravity => AntigravityLauncherPolicyVersion,
             HarnessId.Grok        => GrokLauncherPolicyVersion,
             HarnessId.Muse        => MuseLauncherPolicyVersion,
-            HarnessId.MistralVibe => null,
+            HarnessId.MistralVibe => MistralVibeLauncherPolicyVersion,
             null                  => null,
         };
 

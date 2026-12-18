@@ -92,11 +92,23 @@ public class McpFlowsServerWakeUpTests {
     }
 
     [Test]
+    [Arguments("true", true)]
+    [Arguments("false", false)]
+    public async Task Schedule_sends_the_allowance_reset_only_when_asked(string value, bool sent) {
+        var call = await CallAsync("schedule_wakeup", $$"""{"delay_minutes":5,"prompt":"p","reset_allowance":{{value}}}""",
+            body: $$"""{"wakeup_id":"{{WakeUpId}}","fire_at":"2026-10-24T15:20:00+00:00"}""");
+
+        await Assert.That(call.IsError).IsFalse();
+        await Assert.That(SentBody(call)["reset_allowance"]?.GetValue<bool>() ?? false).IsEqualTo(sent);
+    }
+
+    [Test]
     [Arguments("""{"prompt":"p"}""", "Give exactly one of delay_minutes and at.")]
     [Arguments("""{"prompt":"p","delay_minutes":5,"at":"2026-10-25T09:00:00Z"}""", "Give exactly one of delay_minutes and at.")]
     [Arguments("""{"prompt":"p","at":"tomorrow"}""", "'at' must be a date and time with an offset, such as 2026-10-24T15:00:00Z.")]
     [Arguments("""{"prompt":"p","at":"2026-10-25T09:00:00"}""", "'at' must be a date and time with an offset, such as 2026-10-24T15:00:00Z.")]
     [Arguments("""{"prompt":"p","delay_minutes":"5"}""", "'delay_minutes' must be an integer within int range.")]
+    [Arguments("""{"prompt":"p","delay_minutes":5,"reset_allowance":"yes"}""", "'reset_allowance' must be a boolean.")]
     [Arguments("""{"delay_minutes":5}""", "'prompt' is required.")]
     [Arguments("""{"wakeup_id":"not-a-guid"}""", "'wakeup_id' must be a wake-up id as schedule_wakeup or list_wakeups returned it.")]
     public async Task A_malformed_call_is_refused_and_sends_nothing(string arguments, string error) {

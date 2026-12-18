@@ -53,7 +53,7 @@ public sealed record FirstRunMachineReport(
             harnessReports[vendorId] = new FirstRunHarnessReport {
                 BinaryOnPath = agent.BinaryFound,
                 ConfigFound  = agent.InstallSignalFound || agent.DesktopAppFound,
-                AlreadyWired = harness.Signals.IsWired
+                AlreadyWired = harnesses.IsWired(harness.Id)
             };
 
             if (ledger.Entry(harness.Id) is { Declined: true }) declined.Add(vendorId);

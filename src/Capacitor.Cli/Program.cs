@@ -979,6 +979,13 @@ switch (command) {
 
         return await Run<CopilotFinalizeDrainCommand>().Run(cfSessionId, cfPath, args.Length > 3 ? args[3] : null);
     }
+    // Hidden: a daemon runs it beside each Vibe agent it hosts.
+    case VibeSubagentsCommand.Verb when args.Length < 2:
+        Console.Error.WriteLine("Usage: kcap vibe-subagents <acpSessionId> [model]");
+
+        return 1;
+    case VibeSubagentsCommand.Verb:
+        return await Run<VibeSubagentsCommand>().Run(args[1], args.Length > 2 ? args[2] : null, Console.In);
     case "set-title" when args.Length < 2 || args is [_, SetTitleCommand.AutoFlag]:
         Console.Error.WriteLine("Usage: kcap set-title [--auto] <title>");
 

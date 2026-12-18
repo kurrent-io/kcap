@@ -35,7 +35,8 @@ artifact" — which you honor as asked.
   asked for something to share but named nobody, ask who should open it. A
   request that mentions no one else stays private.
 - A revision of a page you already published is `publish_page` with
-  `update_id` — the URL does not change.
+  `update_id` — the URL does not change. Pass `description` only to change it;
+  the title stays as it was
 - To ask the readers something, declare a `response_schema`; then
   `await_page_responses` and `get_page_results` read what they answered.
 

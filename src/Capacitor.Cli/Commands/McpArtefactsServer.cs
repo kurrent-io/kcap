@@ -322,6 +322,8 @@ sealed class McpArtefactsServer(ConfigRoot config, ProfileContext profiles, Toke
 
         var body = new JsonObject { ["html"] = html };
 
+        if (McpToolArguments.OptionalString(args, "description") is { Length: > 0 } description) body["description"] = description;
+
         if (McpToolArguments.OptionalString(args, "kind") is { Length: > 0 } kind) body["kind"] = kind;
 
         if (CitedSessions(args, getEnv) is { } sources) body["sources"] = sources;
@@ -528,10 +530,10 @@ sealed class McpArtefactsServer(ConfigRoot config, ProfileContext profiles, Toke
           + "create a page, pass the work items it belongs to in work_items, including the one you are working on; any "
           + "the server could not link come back in work_items_not_linked. Leave work_items out of a revision.",
             new("object", new() {
-                ["title"]       = new("string", "What this page is called, shown in listings and in the browser tab."),
+                ["title"]       = new("string", "What this page is called, shown in listings and in the browser tab. An update_id revision keeps the page's title and ignores this one."),
                 ["html"]        = new("string", "The complete page. Use this or 'path', not both."),
                 ["path"]        = new("string", "A local HTML file to publish instead of inline 'html'."),
-                ["description"] = new("string", "One line saying what the page is for."),
+                ["description"] = new("string", "One line saying what the page is for. With update_id, changes it; left out, the page keeps its own."),
                 ["kind"]        = new("string", "What kind of page this is: prd, adr, design, report or other. With update_id, changes it."),
                 ["work_items"]  = new("array", "Work items to link a new page to, each a tracker issue key (such as PROJ-123) or a kcap work item id. Not with update_id.",
                                       new("string", "An issue key or work item id.")),

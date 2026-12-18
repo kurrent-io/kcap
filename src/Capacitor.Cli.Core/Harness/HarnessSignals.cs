@@ -37,9 +37,13 @@ public readonly record struct HarnessSignals {
     /// <summary>Whether kcap's hook or extension is registered with the vendor.</summary>
     public Func<bool>? Wired { get; init; }
 
+    /// <summary>Whether kcap's hook is registered with an app of this vendor's that runs without its CLI. It is
+    /// the whole wiring only while the CLI is absent: <see cref="HarnessRegistry.IsWired"/>.</summary>
+    public Func<bool>? AppWired { get; init; }
+
     /// <summary>Whether wiring this vendor runs its CLI, so a vendor found only by its data or its app cannot be
     /// wired until the CLI is on PATH.</summary>
-    public Func<bool>? WiringNeedsCli { get; init; }
+    public Func<DesktopAppProbe, bool>? WiringNeedsCli { get; init; }
 
     /// <summary>Asks the launch question now. A vendor that cannot answer reads as not launchable.</summary>
     public bool CanLaunch(BinaryProbe binaries) => LaunchSignal?.Invoke(binaries) ?? false;
@@ -59,6 +63,9 @@ public readonly record struct HarnessSignals {
     /// <summary>Asks the wiring question now. A vendor that cannot answer reads as not wired.</summary>
     public bool IsWired => Wired?.Invoke() ?? false;
 
+    /// <summary>Asks the app-wiring question now. A vendor that cannot answer reads as not wired.</summary>
+    public bool IsAppWired => AppWired?.Invoke() ?? false;
+
     /// <summary>Asks now whether wiring would run the vendor's CLI. A vendor that cannot answer needs none.</summary>
-    public bool NeedsCliToWire => WiringNeedsCli?.Invoke() ?? false;
+    public bool NeedsCliToWire(DesktopAppProbe apps) => WiringNeedsCli?.Invoke(apps) ?? false;
 }

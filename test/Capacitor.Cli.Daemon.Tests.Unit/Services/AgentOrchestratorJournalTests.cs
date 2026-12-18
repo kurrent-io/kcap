@@ -3,6 +3,7 @@ using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Harness.Codex;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
+using Capacitor.Cli.Recording;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
@@ -67,6 +68,106 @@ public class AgentOrchestratorJournalTests {
         await Assert.That(JournalFiles.ReadText(journal.Path)).Contains("\"bye\"");
     }
 
+    /// <summary>A runtime writes only to its own channel, so what lands here came through the redaction stage.</summary>
+    [Test]
+    public async Task A_runtime_envelope_reaches_the_journal_redacted() {
+        const string token = "ghp_0123456789abcdefghij";
+        using var repoPath = GitRepo.CreateWithCommit();
+        var server = new CaptureServerConnection();
+        var factory = new OpeningAcpFactory();
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+        orch.GracefulExitWait = TimeSpan.FromMilliseconds(50);
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-redacted", repoPath));
+        var journal = factory.LastContext!.Journal!;
+        factory.LastRuntime!.EnvelopesWriter.TryWrite(new AcpEventEnvelope(Kind: AcpEventKind.ToolResult, ToolResult: $"cat .env: {token}"));
+
+        await orch.HandleLocalStopV2Async(force: true, "agent-redacted", Stream.Null, CancellationToken.None);
+        await WaitUntil(() => journal.Drained);
+
+        var text = JournalFiles.ReadText(journal.Path);
+        await Assert.That(text).Contains("cat .env");
+        await Assert.That(text).DoesNotContain(token);
+    }
+
+    /// <summary>No forwarder ever reads a refused agent's transcript, so the stage hands nothing on: a lossless one
+    /// would otherwise fill and stop recording.</summary>
+    [Test]
+    public async Task A_refused_agents_transcript_is_journaled_and_handed_to_no_forwarder() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var server  = new CaptureServerConnection { RegistrationResponse = _ => new AgentRegisteredResponse(false, "superseded") };
+        var factory = new OpeningAcpFactory();
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+        orch.GracefulExitWait = TimeSpan.FromMilliseconds(50);
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-refused", repoPath));
+        var journal = factory.LastContext!.Journal!;
+        await WaitUntil(() => factory.LastRuntime!.ServerBindSettledCalls == 1);
+
+        factory.LastRuntime!.EnvelopesWriter.TryWrite(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "kept locally"));
+        await WaitUntil(() => JournalFiles.ReadText(journal.Path).Contains("kept locally", StringComparison.Ordinal));
+
+        await Assert.That(orch.GetAgentForTest("agent-refused")!.TranscriptStage!.Envelopes.Count).IsEqualTo(0);
+        await orch.HandleLocalStopV2Async(force: true, "agent-refused", Stream.Null, CancellationToken.None);
+    }
+
+    /// <summary>A refusal after the server took the agent stops its forwarder while the agent runs on, so the stage is
+    /// told nothing will read it either.</summary>
+    [Test]
+    public async Task A_transcript_whose_reregistration_is_refused_is_journaled_and_handed_to_no_forwarder() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var server  = new CaptureServerConnection();
+        var factory = new OpeningAcpFactory();
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+        orch.GracefulExitWait = TimeSpan.FromMilliseconds(50);
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-refused-later", repoPath));
+        var journal = factory.LastContext!.Journal!;
+        var agent   = orch.GetAgentForTest("agent-refused-later")!;
+        await WaitUntil(() => agent.AcpForwarder is not null);
+
+        server.RegistrationResponse = _ => new AgentRegisteredResponse(false, "superseded");
+        await server.ReRegisterAgentsHook!();
+        await WaitUntil(() => agent.AcpForwarder!.RunTask.IsCompleted);
+
+        factory.LastRuntime!.EnvelopesWriter.TryWrite(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "kept locally"));
+        await WaitUntil(() => JournalFiles.ReadText(journal.Path).Contains("kept locally", StringComparison.Ordinal));
+
+        await Assert.That(agent.TranscriptStage!.Envelopes.Count).IsEqualTo(0);
+        await orch.HandleLocalStopV2Async(force: true, "agent-refused-later", Stream.Null, CancellationToken.None);
+    }
+
+    /// <summary>The quit never passes through the runtime, yet it lands behind the envelope the runtime wrote before
+    /// it, though that one is still held for redaction when the quit comes. It never redacts, so the stop withholds it.</summary>
+    [Test]
+    public async Task A_quit_is_journaled_behind_an_envelope_held_ahead_of_it() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var server  = new CaptureServerConnection();
+        var factory = new OpeningAcpFactory();
+        var held    = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+        orch.GracefulExitWait = TimeSpan.FromMilliseconds(50);
+        orch.TranscriptRedaction = (e, _) => {
+            if (e.Text != "held") return e;
+            held.TrySetResult();
+            return null;
+        };
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-quit-order", repoPath));
+        var journal = factory.LastContext!.Journal!;
+
+        factory.LastRuntime!.EnvelopesWriter.TryWrite(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "held"));
+        await held.Task.WaitAsync(WaitHarness.AcpHangGuard);
+        await orch.DeliverInputAsync(orch.GetAgentForTest("agent-quit-order")!, "/quit", null);
+        await orch.HandleLocalStopV2Async(force: true, "agent-quit-order", Stream.Null, CancellationToken.None);
+        await WaitUntil(() => journal.Drained);
+
+        var texts = JournalFiles.ReadLines(journal.Path).Skip(1)
+            .Select(l => EnvelopeJournalFormat.TryRead(l, out var e) ? e.Text : null)
+            .Where(t => t is SecretRedactor.RedactedMarker or "/quit").ToList();
+        await Assert.That(texts).IsEquivalentTo(new string?[] { SecretRedactor.RedactedMarker, "/quit" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
     [Test]
     public async Task Factory_failure_after_open_deletes_only_a_journal_this_launch_created() {
         using var repoPath = GitRepo.CreateWithCommit();
@@ -86,13 +187,33 @@ public class AgentOrchestratorJournalTests {
         await Assert.That(JournalFiles.ReadLines(existing.Path).Length).IsEqualTo(2); // its header plus the failed launch's header
     }
 
+    /// <summary>A failed launch that reopened a session removes the copy of the session's journal it started from, whether
+    /// its runtime opened the journal or failed first, and leaves the journal it copied.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_failed_resume_removes_the_journal_it_copied(bool opens) {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var factory = new FailingAfterOpenFactory { Opens = opens };
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+        var prior = TranscriptJournal.ForAgent(orch.PidRecordRootForTest, "agent-before", Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, TimeProvider.System);
+        prior.Open("/w", null); await prior.CompleteAsync();
+        TranscriptJournal.NameForSession(orch.PidRecordRootForTest, "sess_resumed", prior.Path);
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-fail-resume", repoPath) with { ResumeSessionId = "sess_resumed" });
+
+        await Assert.That((File.Exists(factory.LastJournal!.Path), File.Exists(prior.Path))).IsEqualTo((false, true));
+    }
+
     sealed class FailingAfterOpenFactory(string vendor = "cursor") : IHostedAgentRuntimeFactory {
         public string CliPath => "x"; public string Vendor => vendor; public bool SupportsUnattended => false;
         public TranscriptJournal? LastJournal { get; private set; }
+        public bool Opens { get; init; } = true;
         public bool IsAvailable() => true;
         public Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
             LastJournal = ctx.Journal;
-            ctx.Journal?.Open(ctx.Worktree.Path, ctx.Model);
+            if (Opens) ctx.Journal?.Open(ctx.Worktree.Path, ctx.Model);
             throw new InvalidOperationException("boom");
         }
     }
@@ -142,10 +263,11 @@ public class AgentOrchestratorJournalTests {
     sealed class FailingWithCodexPreflightFactory : IHostedAgentRuntimeFactory {
         public string CliPath => "x"; public string Vendor => "cursor"; public bool SupportsUnattended => false;
         public TranscriptJournal? LastJournal { get; private set; }
+        public bool Opens { get; init; } = true;
         public bool IsAvailable() => true;
         public Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
             LastJournal = ctx.Journal;
-            ctx.Journal?.Open(ctx.Worktree.Path, ctx.Model);
+            if (Opens) ctx.Journal?.Open(ctx.Worktree.Path, ctx.Model);
             throw new CodexHooksNotInstalledException("Run plugin install --codex");
         }
     }

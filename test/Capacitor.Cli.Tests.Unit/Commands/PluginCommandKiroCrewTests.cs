@@ -1,7 +1,9 @@
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Kiro;
+using Capacitor.Cli.Core.Setup;
 
 namespace Capacitor.Cli.Tests.Unit.Commands;
 
@@ -33,6 +35,19 @@ public class PluginCommandKiroCrewTests {
     void SeedAgent(PluginEnvironment env) {
         Home.CreateFile([".kiro", "agents", "kcap.json"], """{"name":"kcap","hooks":{}}""");
         KiroHooksInstaller.WriteMarker(env.Harnesses.Of<KiroHarness>().Paths.KcapAgentJson, "kiro_default");
+    }
+
+    /// <summary>No kiro-cli and no kcap agent, with Crew's app installed but never launched when asked for.</summary>
+    PluginEnvironment CrewOnlyEnv(bool appInstalled, TextWriter? stderr = null, params string[] onPath) {
+        var binaries = TestBinaries.Searching(BinDir, ["kcap", .. onPath]);
+        if (appInstalled) Home.CreateDir("Applications", "KiroCrew.app");
+
+        return Env() with {
+            Binaries  = binaries,
+            Stderr    = stderr ?? TextWriter.Null,
+            Harnesses = HarnessRegistry.Over(binaries, DesktopAppProbe.Searching(Home.PathTo("Applications")),
+                KiroHarness.Over(new KiroPaths(new(Home.Path), null)))
+        };
     }
 
     static Task<int> Run(PluginEnvironment env, params string[] args) =>
@@ -150,5 +165,60 @@ public class PluginCommandKiroCrewTests {
         await Assert.That(await Run(env, "plugin", "remove", "--kiro")).IsEqualTo(0);
 
         await Assert.That(await File.ReadAllTextAsync(crew.SpawnHookScript)).IsEqualTo("#!/bin/sh\necho mine\n");
+    }
+
+    [Test]
+    public async Task Install_before_crews_first_launch_wires_it_and_succeeds_without_kiro_cli() {
+        if (OperatingSystem.IsWindows()) return;
+
+        var stderr = new StringWriter();
+        var env    = CrewOnlyEnv(appInstalled: true, stderr);
+        var crew   = env.Harnesses.Of<KiroHarness>().Crew;
+
+        await Assert.That(await Run(env, "plugin", "install", "--kiro")).IsEqualTo(0);
+
+        await Assert.That(KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript)).IsTrue();
+        await Assert.That(AgentsSkillsInstaller.IsInstalled(crew.SkillsDir)).IsTrue();
+        await Assert.That(env.Harnesses.IsWired(HarnessId.Kiro)).IsTrue();
+        await Assert.That(stderr.ToString()).DoesNotContain("Warning");
+    }
+
+    [Test]
+    public async Task Install_with_neither_kiro_cli_nor_crew_still_fails() {
+        var env = CrewOnlyEnv(appInstalled: false);
+
+        await Assert.That(await Run(env, "plugin", "install", "--kiro")).IsEqualTo(1);
+        await Assert.That(Directory.Exists(env.Harnesses.Of<KiroHarness>().Crew.Root)).IsFalse();
+    }
+
+    /// <summary>The hook names the directory kcap was installed in, so an upgrade that moves kcap must rewrite it.</summary>
+    [Test]
+    public async Task Refresh_updates_the_crew_hook_on_a_machine_without_kiro_cli() {
+        if (OperatingSystem.IsWindows()) return;
+
+        var env  = CrewOnlyEnv(appInstalled: true);
+        var crew = env.Harnesses.Of<KiroHarness>().Crew;
+        KiroCrewHookInstaller.Install(crew.SpawnHookScript, "/old/kcap");
+
+        await Assert.That(await Run(env, "plugin", "install", "--kiro", "--if-installed", "--strict-refresh")).IsEqualTo(0);
+
+        await Assert.That(await File.ReadAllTextAsync(crew.SpawnHookScript)).Contains(BinDir.Path);
+    }
+
+    /// <summary>kcap's agent becomes the user's default Kiro agent, which only an install they ran may do.</summary>
+    [Test]
+    public async Task Refresh_of_a_crew_only_install_does_not_set_up_a_kiro_cli_added_since() {
+        if (OperatingSystem.IsWindows()) return;
+
+        var stderr = new StringWriter();
+        var env    = CrewOnlyEnv(appInstalled: true, stderr, "kiro-cli");
+        var kiro   = env.Harnesses.Of<KiroHarness>();
+        KiroCrewHookInstaller.Install(kiro.Crew.SpawnHookScript, "/old/kcap");
+
+        await Assert.That(await Run(env, "plugin", "install", "--kiro", "--if-installed", "--strict-refresh")).IsEqualTo(0);
+
+        await Assert.That(File.Exists(kiro.Paths.KcapAgentJson)).IsFalse();
+        await Assert.That(stderr.ToString()).IsEmpty();
+        await Assert.That(env.Harnesses.IsWired(HarnessId.Kiro)).IsFalse();
     }
 }

@@ -29,7 +29,7 @@ internal static class SetupDecisions {
         if (d.OpenCode)    names.Add("OpenCode");
         if (d.Antigravity) names.Add("Antigravity");
         if (d.Vibe)        names.Add("Mistral Vibe");
-        if (d.Grok)        names.Add("Grok");
+        if (d.Grok)        names.Add("Grok Build");
         if (d.Muse)        names.Add("Muse Code");
 
         return names.Count == 0 ? null : string.Join(", ", names);

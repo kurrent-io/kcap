@@ -18,10 +18,26 @@ public readonly record struct HostedSessionRepository(string Owner, string Name,
 
         var (owner, name) = GitUrlParser.ParseRemoteUrl(url);
         if (!string.IsNullOrEmpty(owner) && !string.IsNullOrEmpty(name))
-            return new HostedSessionRepository(owner, name, url, GitRepository.CurrentBranch(cwd));
+            return new HostedSessionRepository(owner, name, WithoutCredentials(url), GitRepository.CurrentBranch(cwd));
 
         return localIdentity(cwd) is { } local
             ? new HostedSessionRepository(local.Owner, local.Name, null, GitRepository.CurrentBranch(cwd))
             : null;
+    }
+
+    /// <summary>An http(s) origin can carry a token as its userinfo, and the URL goes to the server.</summary>
+    internal static string? WithoutCredentials(string? url) {
+        if (url is null) return null;
+
+        var scheme = url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ? 8
+                   : url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ? 7
+                   : -1;
+        if (scheme < 0) return url;
+
+        var end       = url.AsSpan(scheme).IndexOfAny('/', '?', '#');
+        var authority = end < 0 ? url.Length - scheme : end;
+        var at        = url.LastIndexOf('@', scheme + authority - 1, authority);
+
+        return at < 0 ? url : string.Concat(url.AsSpan(0, scheme), url.AsSpan(at + 1));
     }
 }

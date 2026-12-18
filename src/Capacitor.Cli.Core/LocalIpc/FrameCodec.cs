@@ -75,7 +75,8 @@ public static class FrameCodec {
             or FrameType.FinishSource or FrameType.FinishSourceAck
             or FrameType.DisableSession or FrameType.DisableSessionAck
             or FrameType.SteeringSet or FrameType.SteeringSetAck
-            or FrameType.AgentCommands or FrameType.AgentCommandsReply or FrameType.CompactAgent => Encoding.UTF8.GetBytes(f.Text),
+            or FrameType.AgentCommands or FrameType.AgentCommandsReply or FrameType.CompactAgent
+            or FrameType.CommandsQuery or FrameType.CommandsQueryReply or FrameType.FilesQuery or FrameType.FilesQueryReply => Encoding.UTF8.GetBytes(f.Text),
         FrameType.Attached or FrameType.Spawn
             or FrameType.StopV2 or FrameType.AttachedReadOnly => f.Bytes, // pre-encoded by the helpers below
         _ => throw new InvalidDataException($"unencodable frame {f.Type}"),
@@ -114,7 +115,8 @@ public static class FrameCodec {
             or FrameType.FinishSource or FrameType.FinishSourceAck
             or FrameType.DisableSession or FrameType.DisableSessionAck
             or FrameType.SteeringSet or FrameType.SteeringSetAck
-            or FrameType.AgentCommands or FrameType.AgentCommandsReply or FrameType.CompactAgent => new(t) { Text = Encoding.UTF8.GetString(p) },
+            or FrameType.AgentCommands or FrameType.AgentCommandsReply or FrameType.CompactAgent
+            or FrameType.CommandsQuery or FrameType.CommandsQueryReply or FrameType.FilesQuery or FrameType.FilesQueryReply => new(t) { Text = Encoding.UTF8.GetString(p) },
         FrameType.Attached or FrameType.Spawn
             or FrameType.StopV2 or FrameType.AttachedReadOnly => new(t) { Bytes = p },
         _ => throw new InvalidDataException($"undecodable frame {t}"),

@@ -1,3 +1,5 @@
+using Capacitor.Cli.Core.Setup;
+
 namespace Capacitor.Cli.Core.Harness.Kiro;
 
 /// <summary>Kiro as this process sees it.</summary>
@@ -32,15 +34,22 @@ public sealed class KiroHarness : IHarness<KiroHarness> {
     /// <summary>Kiro Crew's layout. Crew runs this same <c>kiro-cli</c>, so it is part of Kiro.</summary>
     public KiroCrewPaths Crew { get; }
 
+    static readonly string[] CrewApps = ["KiroCrew.app", "kirocrew-desktop"];
+
+    /// <summary>Whether Crew has run here or its app is installed. Crew keeps the hook and skills it finds at its
+    /// first launch, so kcap does not wait for one.</summary>
+    public bool HasCrew(DesktopAppProbe apps) => Crew.IsPresent() || apps.Finds(CrewApps);
+
     public IReadOnlyList<string> IntegrationFiles => [Paths.KcapAgentJson, Paths.SettingsMcpJson, Crew.SpawnHookScript];
 
     public HarnessSignals Signals => new() {
         LaunchSignal   = probe => probe.Finds(CliBinary) || probe.Finds(IdeBinary),
         UserDataSignal = Paths.HasUserData,
-        AppSignal      = apps => apps.Finds("Kiro.app", "Kiro CLI.app", "KiroCrew.app", "Kiro", "kiro-cli", "kirocrew-desktop"),
+        AppSignal      = apps => apps.Finds(["Kiro.app", "Kiro CLI.app", "Kiro", "kiro-cli", .. CrewApps]),
         Wired          = () => KiroHooksInstaller.IsInstalled(Paths.KcapAgentJson),
+        AppWired       = () => KiroCrewHookInstaller.IsInstalled(Crew.SpawnHookScript),
         // Its agent is a clone of the user's default, which only kiro-cli can make; a clone already there is
-        // refreshed without it.
-        WiringNeedsCli = () => !File.Exists(Paths.KcapAgentJson),
+        // refreshed without it. Crew needs no clone, but takes no hook on Windows.
+        WiringNeedsCli = apps => !File.Exists(Paths.KcapAgentJson) && (OperatingSystem.IsWindows() || !HasCrew(apps)),
     };
 }

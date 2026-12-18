@@ -50,11 +50,23 @@ originating session's scratchpad.
 | | mid-turn / sigterm | stdin EOF, 0.27 s | ok | 10 | 0 | yes |
 | Gemini (0.60.0) | all four | — | not reached | — | — | — |
 | Grok | — | not probed | | | | |
-| Kiro | — | not probed | | | | |
+| Kiro (3.12.0, v3 engine) | idle / daemon | stdin EOF, 0.09 s | ok | 20 | 0 | yes |
+| | idle / sigterm | stdin EOF, 0.06 s | ok | 20 | 0 | yes |
+| | mid-turn / daemon | stdin EOF, 0.10 s | ok | 29 | 0 | yes |
+| | mid-turn / sigterm | stdin EOF, 0.14 s | ok | 29 | 0 | yes |
+| Kiro (3.12.0, v2 engine) | idle / daemon | stdin EOF, 0.30 s | ok | 9 | 0 | yes |
+| | idle / sigterm | stdin EOF, 0.24 s | ok | 8 | 0 | yes |
+| | mid-turn / daemon | stdin EOF, 0.33 s | ok | 13 | 0 | yes |
+| | mid-turn / sigterm | stdin EOF, 0.48 s | ok | 24 | 0 | yes |
+| Kiro (2.37.1) | idle / daemon | stdin EOF, 0.36 s | ok | 8 | 0 | yes |
+| | idle / sigterm | stdin EOF, 0.28 s | ok | 8 | 0 | yes |
+| | mid-turn / daemon | stdin EOF, 0.24 s | ok | 15 | 0 | yes |
+| | mid-turn / sigterm | stdin EOF, 0.42 s | ok | 15 | 0 | yes |
 | Mistral Vibe (vibe-acp 3.0.1, Windows) | idle / daemon | stdin EOF, 1.22 s, exit 0 | ok | 9 | 0 | yes |
 | | mid-turn / daemon | stdin EOF, 3.24 s, exit 0 | ok | 11 | 0 | yes |
 
-The only update after any load response was `available_commands_update`, which is not conversation.
+The only update after any load response was `available_commands_update`, joined on Kiro's v3 engine by
+`session_info_update`. Neither is conversation
 
 ### Per vendor
 
@@ -77,13 +89,16 @@ The only update after any load response was `available_commands_update`, which i
 - **Mistral Vibe** exits on stdin EOF, mid-turn included once the cancel lands, and passes. Run on Windows,
   where the probe's group kill is `taskkill /T /F` and `--kill sigterm` does not apply; the mid-turn run left
   its `sleep 20` shell alive after `vibe-acp` exited, which the daemon's tree kill reaps
-- **Kiro** stays on kcap continue. `kiro-cli` is not installed here, so whether its stale-owner lock
-  clears after a clean exit is still unmeasured.
+- **Kiro** (probed 2026-12-17) exits on stdin EOF in under 0.5 s, mid-turn included, and passes on both engines.
+  On 3.12.0's v3 engine `session/load` of an unknown id, or of a `sess_` session's bare UUID, answers ok
+  with an empty session, so an ok load alone does not prove the session was found. A 2.37.1 session loads
+  with its conversation on 3.12.0's v2 and v3 engines; 2.37.1 refuses a `sess_` session as not found
+  The v2 engine leaves the turn's `sleep 20` shell behind, which the daemon's tree kill reaps
 
 ## Conclusions
 
-1. `SupportsRestartResume` is true for Cursor, Copilot, OpenCode and Mistral Vibe, false for Gemini, Grok and
-   Kiro.
+1. `SupportsRestartResume` is true for Cursor, Copilot, OpenCode, Mistral Vibe and Kiro, false for Gemini and
+   Grok
 2. For every passing vendor the `session/load` response is a closed replay barrier, so suppressing
    notifications until the response drops exactly the replay.
 3. A loaded session restores the conversation, not just an id: each one recalled a codeword it was

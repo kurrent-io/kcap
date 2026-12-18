@@ -52,13 +52,14 @@ public class ReplayChildContentCapabilityTests {
     [Arguments("antigravity")]
     [Arguments("gemini")]
     [Arguments("grok")]
+    [Arguments("mistralvibe")]
     [Arguments("muse")]
     public async Task sources_whose_replay_can_attach_child_content_declare_the_capability(string vendor) {
         await Assert.That(MakeSource(vendor).AttachesChildContentOnReplay).IsTrue();
     }
 
     /// <summary>
-    /// Claude/Codex are chain-based and never reach the routed loop at all. Copilot/Kiro/Pi/Mistral Vibe have
+    /// Claude/Codex are chain-based and never reach the routed loop at all. Copilot/Kiro/Pi have
     /// no child import. OpenCode does import descendants, but its ImportSessionAsync early-returns
     /// Skipped for AlreadyLoaded before posting anything — see
     /// <c>ImportVisibilityTests.OpenCode_already_loaded_session_is_skipped_before_any_session_start</c>,
@@ -71,7 +72,6 @@ public class ReplayChildContentCapabilityTests {
     [Arguments("kiro")]
     [Arguments("pi")]
     [Arguments("opencode")]
-    [Arguments("mistralvibe")]
     public async Task sources_whose_replay_cannot_attach_child_content_do_not_declare_the_capability(string vendor) {
         await Assert.That(MakeSource(vendor).AttachesChildContentOnReplay).IsFalse();
     }
@@ -115,7 +115,7 @@ public class ReplayChildContentCapabilityTests {
             "pi"          => new PiImportSource(Config.Root, PiHarness.FromEnvironment(Home).Paths.SessionsDir, router: new GitProviderRouter(), time: TimeProvider.System),
             "opencode"    => new OpenCodeImportSource(Path.Combine(scratch, "db"), Path.Combine(scratch, "ledger"), TimeProvider.System),
             "antigravity" => new AntigravityImportSource(new(new(scratch), ""), TimeProvider.System),
-            "mistralvibe" => new MistralVibeImportSource(new MistralVibePaths(new UserHome(scratch), null), TimeProvider.System),
+            "mistralvibe" => new MistralVibeImportSource(new MistralVibePaths(new UserHome(scratch), null), _ => Task.FromResult<RepositoryPayload?>(null), TimeProvider.System),
             "grok"        => new GrokImportSource(new GrokPaths(new UserHome(scratch), null), _ => Task.FromResult<RepositoryPayload?>(null), TimeProvider.System),
             "muse"        => new MuseImportSource(new MusePaths(new UserHome(scratch), null, null), new WatcherPaths(scratch), TimeProvider.System),
             _             => throw new ArgumentOutOfRangeException(nameof(vendor), vendor, "unclassified import source"),

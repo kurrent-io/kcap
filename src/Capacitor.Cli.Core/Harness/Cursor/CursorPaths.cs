@@ -64,6 +64,16 @@ public sealed class CursorPaths {
     /// </summary>
     public string ProjectsDir => Path.Combine(CursorDir, "projects");
 
+    /// <summary>Where Grok Build's desktop app keeps its own data. It files a transcript under <see cref="DesktopProjectsDir"/>
+    /// in <see cref="ProjectsDir"/>'s layout, while its hooks still look for one in <see cref="ProjectsDir"/>.</summary>
+    string DesktopDir => Path.Combine(_home, ".grok", "agent-host-daemon");
+
+    /// <summary>The desktop app's transcript root, laid out as <see cref="ProjectsDir"/> is.</summary>
+    public string DesktopProjectsDir => Path.Combine(DesktopDir, "projects");
+
+    /// <summary>One directory per session the desktop app holds, named by its dashed id and there before its first hook.</summary>
+    public string DesktopSessionsDir => Path.Combine(DesktopDir, "sessions");
+
     /// <summary>Per-chat store root at <c>~/.cursor/chats/</c>. Each chat lives at
     /// <c>&lt;chatsDir&gt;/&lt;workspace-hash&gt;/&lt;session-id&gt;/meta.json</c>, keyed by the same
     /// (dashed) session id as <see cref="ProjectsDir"/>'s agent-transcripts.</summary>

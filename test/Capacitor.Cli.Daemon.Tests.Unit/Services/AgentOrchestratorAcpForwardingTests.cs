@@ -1,6 +1,10 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Core.Recording;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
+using Capacitor.Cli.Recording;
+using TUnit.Assertions.Enums;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
@@ -19,6 +23,60 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 [ParallelLimiter<SubprocessLimit>]
 public class AgentOrchestratorAcpForwardingTests {
     // ── Bind ordering ───────────────────────────────────────────────────────────────────────────
+
+    /// <summary>The start names where the session ran, which is what lets its owner's app resume it here once it ends.</summary>
+    [Test]
+    public async Task A_hosted_start_names_the_machine_daemon_and_store_it_ran_in() {
+        using var repoPath = GitRepo.CreateWithCommit();
+
+        var server        = new CaptureServerConnection();
+        var cursorFactory = new SpyAcpHostedAgentRuntimeFactory();
+        var config        = new DaemonConfig { Binaries = TestBinaries.None };
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [cursorFactory], sharedConfig: config
+        );
+        orch.AcpFinalDrainBudget = TimeSpan.FromMilliseconds(200);
+
+        var machine = new MachineId(config.ConfigRoot).Get();
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-acp-recording", repoPath));
+        await server.AcpEventsCallSignal.Reader.ReadAsync().AsTask().WaitAsync(WaitHarness.AcpHangGuard);
+
+        AcpEventEnvelope start;
+        lock (server.AcpCallOrder) start = server.AcpEventsCalls[0].Envelopes[0];
+
+        await Assert.That(start.Kind).IsEqualTo(AcpEventKind.SessionStarted);
+        await Assert.That(start.RecordingMachineId).IsEqualTo(machine);
+        await Assert.That(start.RecordingDaemonName).IsEqualTo(config.Name);
+        await Assert.That(start.RecordingConfigDir).IsNotNull().And.IsEqualTo(RecordingStore.Of(HarnessId.Cursor, null, orch.HarnessesForTest));
+    }
+
+    /// <summary>A bound session names the journal it is written to, whether it bound at start or by claiming its source
+    /// before its first turn, so an agent that reopens the session later continues that journal.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_bound_session_names_its_journal(bool claimsSource) {
+        using var repoPath = GitRepo.CreateWithCommit();
+
+        var server        = new CaptureServerConnection();
+        var cursorFactory = new SpyAcpHostedAgentRuntimeFactory(vendor: "cursor") { DeferFirstTurn = claimsSource };
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [cursorFactory]
+        );
+        orch.AcpFinalDrainBudget = TimeSpan.FromMilliseconds(200);
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-acp-journal", repoPath));
+        await server.AcpEventsCallSignal.Reader.ReadAsync().AsTask().WaitAsync(WaitHarness.AcpHangGuard);
+
+        var agent = orch.GetAgentForTest("agent-acp-journal")!;
+        await Assert.That(TranscriptJournal.OfSession(orch.PidRecordRootForTest, ((IAcpTranscriptSource)agent.Runtime).AcpSessionId))
+            .IsNotNull().And.IsEqualTo(agent.Journal!.Path);
+    }
 
     [Test]
     public async Task Cursor_launch_binds_after_register_and_before_events_and_registers_the_binding() {
@@ -106,6 +164,90 @@ public class AgentOrchestratorAcpForwardingTests {
         await Assert.That(cursorFactory.LastRuntime!.ServerBound).IsTrue();
 
         await orch.HandleStopAgentForTest("agent-acp-displaced");
+    }
+
+    // ── Subagents ───────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>A subagent's last lines landing behind the session's end would reactivate it.</summary>
+    [Test]
+    public async Task Subagents_are_followed_from_the_bind_and_finished_before_the_session_ends() {
+        using var repoPath = GitRepo.CreateWithCommit();
+
+        var server        = new CaptureServerConnection();
+        var cursorFactory = new SpyAcpHostedAgentRuntimeFactory();
+        var subagents     = new SpySubagents(server);
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [cursorFactory], subagents: subagents
+        );
+        orch.AcpFinalDrainBudget = TimeSpan.FromMilliseconds(200);
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-acp-subs", repoPath));
+        await WaitHarness.PollUntilAsync(() => cursorFactory.LastRuntime?.ServerBindSettledCalls == 1);
+
+        await Assert.That(subagents.Started).IsEquivalentTo([("agent-acp-subs", "cursor", cursorFactory.LastRuntime!.AcpSessionId)]);
+
+        await orch.HandleStopAgentForTest("agent-acp-subs");
+        await WaitHarness.PollUntilAsync(() => { lock (server.AcpCallOrder) return server.AcpCallOrder.Any(e => e.StartsWith("endSession:", StringComparison.Ordinal)); });
+
+        List<string> order;
+        lock (server.AcpCallOrder) order = [.. server.AcpCallOrder];
+        await Assert.That(order.IndexOf("subagents-finished")).IsGreaterThanOrEqualTo(0);
+        await Assert.That(order.IndexOf("subagents-finished")).IsLessThan(order.FindIndex(e => e.StartsWith("endSession:", StringComparison.Ordinal)));
+    }
+
+    /// <summary>A start landing behind the teardown's last finish would leave a helper running for an agent that is gone.</summary>
+    [Test]
+    public async Task Subagents_whose_following_starts_after_the_agent_is_gone_are_finished_again() {
+        using var repoPath = GitRepo.CreateWithCommit();
+
+        var server        = new CaptureServerConnection();
+        var cursorFactory = new SpyAcpHostedAgentRuntimeFactory();
+        var subagents     = new SpySubagents(server);
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [cursorFactory], subagents: subagents
+        );
+        orch.AcpFinalDrainBudget = TimeSpan.FromMilliseconds(200);
+
+        // Held, so the bind resumes off the launch lane and the teardown can overtake it, as it can in production.
+        var bind = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        server.PendingAcpBindGate = bind;
+
+        var overtaken = false;
+        var finishesBeforeStart = 0;
+        subagents.Starting = () => {
+            _ = orch.HandleStopAgentForTest("agent-acp-late");
+            overtaken           = SpinWait.SpinUntil(() => orch.GetAgentForTest("agent-acp-late") is null, TimeSpan.FromSeconds(20));
+            finishesBeforeStart = Finishes();
+        };
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-acp-late", repoPath));
+        bind.SetResult();
+        await WaitHarness.PollUntilAsync(() => subagents.Started.Count == 1);
+        await Assert.That(overtaken).IsTrue();
+
+        await WaitHarness.PollUntilAsync(() => Finishes() > finishesBeforeStart);
+
+        int Finishes() { lock (server.AcpCallOrder) return server.AcpCallOrder.Count(e => e == "subagents-finished"); }
+    }
+
+    sealed class SpySubagents(CaptureServerConnection server) : IHostedSubagents {
+        public List<(string, string, string)> Started  { get; } = [];
+        public Action?                        Starting { get; set; }
+
+        public void Start(string agentId, string vendor, string sessionId, string? model) {
+            Starting?.Invoke();
+            Started.Add((agentId, vendor, sessionId));
+        }
+
+        public Task FinishAgentAsync(string agentId, TimeSpan budget) {
+            lock (server.AcpCallOrder) server.AcpCallOrder.Add("subagents-finished");
+
+            return Task.CompletedTask;
+        }
     }
 
     // ── Forwarding ──────────────────────────────────────────────────────────────────────────────
@@ -300,6 +442,48 @@ public class AgentOrchestratorAcpForwardingTests {
         } finally {
             neverRecovers.Cancel(); // release the still-blocked background send so nothing leaks past the test
         }
+    }
+
+    /// <summary>The redaction below never succeeds, so only the stop ending the hold before the forwarder's final
+    /// drain lets the held envelope, withheld, and the one behind it reach the server inside the budget.</summary>
+    [Test]
+    public async Task An_envelope_held_for_redaction_at_stop_is_withheld_in_time_for_the_final_drain() {
+        const string token = "ghp_0123456789abcdefghij";
+        using var repoPath = GitRepo.CreateWithCommit();
+
+        var unregistered  = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var held          = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var server        = new CaptureServerConnection { OnAgentUnregistered = () => unregistered.TrySetResult() };
+        var cursorFactory = new SpyAcpHostedAgentRuntimeFactory();
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [cursorFactory]
+        );
+        // Without the stop the hold never ends, whatever the budget, so a generous one costs a passing run nothing.
+        orch.AcpFinalDrainBudget = BoundedWait.Deadline;
+        orch.TranscriptRedaction = (e, _) => {
+            if (e.ToolResult?.Contains(token, StringComparison.Ordinal) != true) return e;
+            held.TrySetResult();
+            return null;
+        };
+
+        var cmd = AgentOrchestratorHarness.NewCursorLaunch("agent-acp-held", repoPath);
+        await orch.HandleLaunchAgentForTest(cmd);
+        await server.AcpEventsCallSignal.Reader.ReadAsync().AsTask().WaitAsync(WaitHarness.AcpHangGuard); // SessionStarted@0
+
+        var runtime = cursorFactory.LastRuntime!;
+        runtime.EnvelopesWriter.TryWrite(new AcpEventEnvelope(Kind: AcpEventKind.ToolResult, ToolResult: $"cat .env: {token}"));
+        runtime.EnvelopesWriter.TryWrite(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "after the hold"));
+        await held.Task.WaitAsync(WaitHarness.AcpHangGuard);
+
+        await orch.HandleStopAgentForTest(cmd.AgentId).WaitAsync(WaitHarness.AcpHangGuard);
+        await unregistered.Task.WaitAsync(WaitHarness.AcpHangGuard);
+
+        var sent = server.AcpEventsCalls.SelectMany(c => c.Envelopes).Where(e => e.Kind != AcpEventKind.SessionStarted).ToList();
+
+        await Assert.That(sent.Select(e => e.ToolResult ?? e.Text).ToList()).IsEquivalentTo(
+            new string?[] { SecretRedactor.RedactedMarker, "after the hold" }, CollectionOrdering.Matching);
     }
 
     // ── Per-agent CTS ───────────────────────────────────────────────────────────────────

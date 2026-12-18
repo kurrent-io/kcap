@@ -1,6 +1,8 @@
+using Microsoft.Extensions.Logging.Abstractions;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
 using Capacitor.Cli.Daemon.Harness.Codex;
@@ -119,6 +121,44 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         var ledgered = f.Orch.ResumeLedger!.TryRead(AgentId)!;
         await Assert.That((ledgered.Launch.Work, ledgered.State, ledgered.VendorSession)).IsEqualTo((WorkLocation.InPlace, ResumeState.Running, Dashed));
         await Assert.That(agent.Checkout.BorrowedFrom).IsEqualTo(f.Checkout);
+    }
+
+    [Test]
+    public async Task A_hosted_kiro_session_is_reopened_under_the_id_kiro_gave_it() {
+        const string kas = $"sess_{Dashed}";
+        var uuid = Guid.Parse(Dashed).ToString("N");
+        await using var f = new Fixture(Tmp, new LoadableFactory("kiro") { Reopens = true });
+        var paths = f.Orch.HarnessesForTest.Of<KiroHarness>().Paths;
+        Directory.CreateDirectory(Path.Combine(paths.SessionsRoot, "3cf6183eec465fec", kas));
+
+        await f.Orch.HandleLaunchAgentForTest(f.Launch(session: uuid, store: AccountDirectory.Normalize(paths.ConfigRoot)));
+
+        await Assert.That(f.Failures()).IsEmpty();
+        await Assert.That(f.Factory.Context!.ResumeSessionId).IsEqualTo(kas);
+
+        await f.Orch.ReRegisterAgentsAsync();
+
+        await Assert.That(f.Server.AgentRegisteredResumes.Where(r => r.AgentId == AgentId).Select(r => (r.ResumedSessionId, r.FirstAnnounce)))
+            .IsEquivalentTo(new (string?, bool)[] { (uuid, true), (uuid, false) }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    /// <summary>A resumed Kiro session continues the journal its last agent wrote, so its chat keeps the turns before the
+    /// resume.</summary>
+    [Test]
+    public async Task A_resumed_kiro_session_continues_its_journal() {
+        const string kas = $"sess_{Dashed}";
+        await using var f = new Fixture(Tmp, new LoadableFactory("kiro") { Reopens = true });
+        var paths = f.Orch.HarnessesForTest.Of<KiroHarness>().Paths;
+        Directory.CreateDirectory(Path.Combine(paths.SessionsRoot, "3cf6183eec465fec", kas));
+        var prior = TranscriptJournal.ForAgent(f.Orch.PidRecordRootForTest, "agent-before", NullLogger.Instance, TimeProvider.System).Path;
+        Directory.CreateDirectory(Path.GetDirectoryName(prior)!);
+        await File.WriteAllTextAsync(prior, "{\"kind\":\"user_message\"}\n");
+        TranscriptJournal.NameForSession(f.Orch.PidRecordRootForTest, kas, prior);
+
+        await f.Orch.HandleLaunchAgentForTest(f.Launch(session: Guid.Parse(Dashed).ToString("N"), store: AccountDirectory.Normalize(paths.ConfigRoot)));
+
+        await Assert.That(f.Failures()).IsEmpty();
+        await Assert.That(await File.ReadAllTextAsync(f.Factory.Context!.Journal!.Path)).StartsWith("{\"kind\":\"user_message\"}\n");
     }
 
     /// <summary>An in-place resume reopens the session it resumes: its launch registration names that session as the

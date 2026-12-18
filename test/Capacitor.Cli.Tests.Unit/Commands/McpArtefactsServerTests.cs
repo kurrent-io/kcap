@@ -113,6 +113,18 @@ public class McpArtefactsServerTests {
                     .Throws<ArgumentException>().WithMessage(McpArtefactsServer.UpdateLinksNothingMessage);
     }
 
+    /// <summary>A revision that names no description, or an empty one, leaves the page's own.</summary>
+    [Test]
+    [Arguments("""{"title":"Plan","update_id":"a1","description":"Final"}""", "Final")]
+    [Arguments("""{"title":"Plan","update_id":"a1","description":""}""", null)]
+    [Arguments("""{"title":"Plan","update_id":"a1"}""", null)]
+    public async Task A_revision_carries_only_the_description_it_names(string args, string? expected) {
+        var (_, body) = McpArtefactsServer.BuildPublishRequest("https://kcap.test", Args(args), "<p>x</p>");
+
+        await Assert.That(body["description"]?.GetValue<string>()).IsEqualTo(expected);
+        await Assert.That(body.ContainsKey("title")).IsFalse();
+    }
+
     [Test]
     [NotInParallel(SessionEnvVarMutation)]
     public async Task Publish_body_cites_the_ambient_session_without_being_asked() {

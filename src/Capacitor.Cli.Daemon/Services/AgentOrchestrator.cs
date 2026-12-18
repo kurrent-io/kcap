@@ -15,6 +15,7 @@ using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Core.Recording;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Harness.Muse;
@@ -28,6 +29,7 @@ using Capacitor.Cli.Daemon.Harness.Muse;
 using Capacitor.Models.Transcripts.Harness.Claude;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Recording;
+using Capacitor.Cli.Recording.Capture;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -209,6 +211,10 @@ internal record AgentInstance(
     /// The daemon-written envelope journal for this launch, for the runtimes that emit envelopes.
     /// Null for a PTY runtime, which writes its own transcript and needs none.
     public TranscriptJournal? Journal { get; init; }
+
+    /// Redacts the runtime's envelopes once for both the journal and the forwarder, which reads
+    /// <see cref="TranscriptRedactionStage.Envelopes"/> rather than the runtime's channel. Null for a PTY runtime.
+    public TranscriptRedactionStage? TranscriptStage { get; init; }
 
     /// Where a fetched attachment lands for this agent — the runtime factory's answer for this
     /// launch's <see cref="LaunchKind"/>, recorded once at construction.
@@ -945,8 +951,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // Null outside DaemonRunner: hosted sessions stay on their watchers.
             DaemonRecorder?                                   recorder = null,
             // Null outside DaemonRunner: no session is steered through the mod.
-            ModAttachments?                                   attachments = null
+            ModAttachments?                                   attachments = null,
+            // Null outside DaemonRunner: the subagents a vendor leaves out of its stream are not stored.
+            IHostedSubagents?                                 subagents = null
         ) {
+        _subagents       = subagents;
         _recorder        = recorder;
         _attachments     = attachments;
         if (attachments is not null) attachments.Hosts = Hosts;
@@ -1060,6 +1069,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         _permissionBridge.ToolSettledHandler  =  HandleToolSettled;
         _permissionBridge.SubagentHandler     =  HandleSubagent;
         _server.ProbeBorrowSourceHandler      =  HandleProbeBorrowSource;
+        _server.QueryCommandsHandler          =  query => QueryCommandsAsync(query, local: false, _shutdownCts.Token);
+        _server.QueryFilesHandler             =  query => QueryFilesAsync(query, local: false, _shutdownCts.Token);
         // The side-effect-free reviewer-model preflight: pure resolution over the advertised
         // resolvers — no subprocess/worktree/config side effects.
         _server.ResolveReviewerModelHandler   =  req => Task.FromResult(HandleResolveReviewerModel(req));
@@ -1450,6 +1461,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             }
 
             _quietTurn.Change(next ?? Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            // The server takes a quiet turn as idle at once, so it hears of one now, as it does of a turn end. Offloaded:
+            // this runs under an agent's BorrowedSnapshotGate, which the report's ordering gate must never be taken under.
+            if (marked) _ = Task.Run(SendStatusReportNowAsync);
             if (pulse && marked) _statusNotifier.Pulse();
             return marked;
         }
@@ -1964,6 +1978,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     readonly AccountReadingSink? _readings;
     readonly DaemonRecorder? _recorder;
 
+    readonly IHostedSubagents? _subagents;
+
     /// <summary>Terminal sessions steered through the kcap-steering mod. Never in <see cref="_agents"/>: the daemon
     /// started none of them, so nothing that launches, resumes, counts, reaps or tears down hosted agents applies.</summary>
     readonly ModAttachments? _attachments;
@@ -2378,6 +2394,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 IdleForMs:    a.ActivityClock.IdleForMs,
                 TurnInFlight: a.ActivityClock.TurnInFlight,
                 LaunchStage:  a.Status == "Starting" ? a.ActivityClock.LaunchStage : null,
+                TurnEndedQuietly: a.ActivityClock.TurnEndedQuietly,
                 AccountDirectory: a.Account?.Directory,
                 AccountId:        a.Account?.AccountId,
                 AccountLabel:     CurrentAccountLabel(a.Account?.AccountId, a.Account?.Label)))
@@ -3026,6 +3043,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // Hoisted for the same reason: a launch that fails after the factory opened the journal must
         // be able to complete it, and remove a file no other incarnation has written to.
         TranscriptJournal? journal = null;
+        TranscriptRedactionStage? transcriptStage = null;
 
         // Hoisted so the finally below can drop a store batch no launch completed. Disposing after
         // Keep() is a no-op, so the success path and the post-publish cleanup path both stay correct.
@@ -3370,6 +3388,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             }
 
             journal = TranscriptJournal.ForAgent(_pidRecordRoot, agentId, _logger, _time);
+            if (cmd.ResumeSessionId is { Length: > 0 } reopening) ContinueJournal(reopening, journal, agentId);
 
             var pinnedSessionId = cmd.ResumeSessionId is null ? MintPinnedSessionId(cmd) : null;
             var kcapSessionId = cmd.KcapSessionId
@@ -3549,6 +3568,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
              && SessionIds.Canonical(resumedSessionId) != SessionIds.Canonical(requestedSession))
                 resumedSessionId = null;
 
+            if (start.Transcript is { } source)
+                transcriptStage = new TranscriptRedactionStage(source.Envelopes, source.EnvelopesAreLossless, journal, _logger, _time,
+                    droppedUpstream: () => source.DroppedCanonicalEnvelopes, redact: TranscriptRedaction);
+
             var agent = new AgentInstance(agentId, prompt, registeredModel, effort, repoPath, cmd.Vendor, runtime, worktree, cts, account) {
                 CreatedAt = startedAtUtc, LastOutputAt = startedAtUtc, KcapSessionId = kcapSessionId,
                 // Set in the initializer, not after: PublishAgent below is the first snapshot anyone
@@ -3557,6 +3580,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 VendorSession       = start.Runtime.VendorResumeToken ?? start.Transcript?.AcpSessionId ?? pinnedSessionId ?? cmd.ResumeSessionId ?? resume?.Entry.VendorSession,
                 TranscriptPath      = start.Transcript is null ? null : journal.IsOpen ? journal.Path : null,
                 Journal             = start.Transcript is null ? null : journal,
+                TranscriptStage     = transcriptStage,
                 ActivityClock       = activityClock,
                 McpConfigPath       = mcpConfigPath,
                 CurrentCols         = HostedPtyCols,
@@ -3803,7 +3827,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             }
 
             // No AgentInstance owns the journal, so complete it here.
-            await DiscardFailedLaunchJournalAsync(journal, agentId);
+            await DiscardFailedLaunchJournalAsync(journal, agentId, transcriptStage);
             if (resume is null) DiscardFailedLaunchLedger(agentId);
 
             // If a reviewer token was minted before the failure and no AgentInstance was created to
@@ -3941,13 +3965,26 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// <see cref="HandleLaunchAgentCore"/> routes here so none can drift from another. Only a
     /// file THIS launch created is removed, and only once the writer is proven gone: a rebind's
     /// failed launch must leave the prior incarnation's records where the app is already reading
-    /// them.
+    /// them. A redaction stage already feeding the journal drains first, as in <see cref="CleanupAgentAsync"/>.
     /// </summary>
-    async Task DiscardFailedLaunchJournalAsync(TranscriptJournal? journal, string agentId) {
-        if (journal is not { IsOpen: true }) return;
+    async Task DiscardFailedLaunchJournalAsync(TranscriptJournal? journal, string agentId, TranscriptRedactionStage? stage = null) {
+        if (stage is not null) {
+            try { await stage.DrainAsync(TranscriptJournal.CompleteGrace); } catch (Exception ex) { LogCleanupStepFailed(ex, "draining transcript redaction", agentId); }
+        }
+
+        if (journal is null) return;
+        if (!journal.IsOpen) {
+            if (journal.Copied) await DeleteFailedLaunchJournalAsync(journal, agentId);
+            return;
+        }
+
         var drained = await journal.CompleteAsync();
         if (!journal.CreatedFile || !drained) return;
 
+        await DeleteFailedLaunchJournalAsync(journal, agentId);
+    }
+
+    async Task DeleteFailedLaunchJournalAsync(TranscriptJournal journal, string agentId) {
         using var lease = await JournalPathLocks.Shared.AcquireAsync(journal.Path, TranscriptJournal.LockBound, CancellationToken.None);
         if (lease is null) return;
         try { File.Delete(journal.Path); } catch (Exception deleteEx) { LogCleanupStepFailed(deleteEx, "deleting transcript journal (failed-launch)", agentId); }
@@ -4021,7 +4058,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 _harnesses, worktreePath, agent.Account, _config.Home, _time, TimeSpan.FromSeconds(30), LogClaudeCommandProbe, ct);
 
             if (listed.Count > 0) {
-                SetCommands(agent, [.. listed.Select(c => c.Listed)]);
+                SetCommands(agent, ClaudeCommand.TakenFromComposer(listed));
                 _ = OnceRegisteredAsync(agent, () => agent.Commands is { Count: > 0 } latest ? _server.ReportAgentCommandsAsync(agent.Id, latest) : Task.CompletedTask);
             }
 
@@ -4457,6 +4494,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
             // Before the end: a transcript line landing behind it would reactivate the session.
             if (_recorder is { } recorder) await recorder.FinishAgentAsync(agent.Id, RecordingDrainBudget);
+            if (_subagents is { } subagents) await subagents.FinishAgentAsync(agent.Id, RecordingDrainBudget);
 
             // Tell the server to end the AgentSession. Claude doesn't reliably fire
             // its own session-end hook on SIGTERM/exit, so without this call the
@@ -5410,10 +5448,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // A quit command typed into chat: a runtime with no TUI has nothing that interprets it, so
         // forwarding would hand the text to the model as an ordinary prompt — at best role-played
         // ("Quitting"), never a stop. PTY runtimes keep receiving the text verbatim: their TUI owns
-        // the command's meaning. The runtime is what journals a delivered prompt, so the one text it
-        // never sees is recorded here: the chat renders the journal alone.
+        // the command's meaning. The runtime's channel is what reaches the journal, so the one text it
+        // never sees is recorded here, behind what the runtime already wrote: the chat renders the journal alone.
         if (!agent.Runtime.EmitsTerminalOutput && IsQuitCommand(text)) {
-            agent.Journal?.Record(AcpEventTranslator.BuildUserMessage(seq: 0, _time.GetUtcNow().ToString("O"), text) with { DispatchId = dispatchId });
+            agent.TranscriptStage?.RecordLocal(AcpEventTranslator.BuildUserMessage(seq: 0, _time.GetUtcNow().ToString("O"), text) with { DispatchId = dispatchId });
 
             return InputDeliveryOutcome.QuitRequested;
         }
@@ -6145,6 +6183,14 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
     }
 
+    /// <summary>Where a hosted agent's session runs: its account's store, or the vendor's own root, the store an in-place
+    /// resume checks it against.</summary>
+    RecordingIdentity HostedRecording(AgentInstance agent, string vendor) {
+        var store = agent.Account?.Directory ?? (HarnessId.From(vendor) is { } harness ? RecordingStore.Of(harness, null, _harnesses) : null);
+
+        return new RecordingIdentity(RecordingIdentity.PersistedMachineId(_config.ConfigRoot), _config.Name, agent.Account?.AccountId, store);
+    }
+
     /// <summary>
     /// The post-bind half of ACP forwarding (everything AFTER the canonical session is bound): the
     /// liveness / TOCTOU guards, the local reconnect-binding registration, and the transcript
@@ -6167,6 +6213,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
             return;
         }
+
+        if (agent.Journal is { } bound) NameJournal(transcript.AcpSessionId, bound, agent.Id);
 
         _server.RegisterAcpBinding(
             agent.Id,
@@ -6196,13 +6244,15 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             cwd: transcript.Cwd,
             model: transcript.ResolvedModel,
             rawSessionId: transcript.AcpSessionId,
-            repository: HostedSessionRepository.Read(transcript.Cwd, dir => LocalRepositorySupport.IdentityFor(_config.ConfigRoot, _config.ServerUrl, dir))
+            repository: HostedSessionRepository.Read(transcript.Cwd, dir => LocalRepositorySupport.IdentityFor(_config.ConfigRoot, _config.ServerUrl, dir)),
+            recording: HostedRecording(agent, vendor)
         );
 
         var forwarder = new AcpTranscriptForwarder(
             send: (batch, ct) => _server.SendAcpEventsAsync(agent.Id, transcript.AcpSessionId, batch, ct),
             initialEnvelope: sessionStarted,
-            envelopes: transcript.Envelopes,
+            // Never the runtime's own channel: that stream is unredacted.
+            envelopes: (agent.TranscriptStage ?? throw new InvalidOperationException("A transcript agent has no redaction stage.")).Envelopes,
             logger: _logger,
             time: _time,
             resumeFromSeq: isRebind ? acceptedSeq : null
@@ -6210,6 +6260,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
         var runTask = ForwardAcpTranscriptAsync(agent, forwarder, acpCts.Token);
         agent.AcpForwarder = new AcpForwarderHandle(forwarder, runTask);
+
+        if (_subagents is { } subagents) {
+            subagents.Start(agent.Id, vendor, transcript.AcpSessionId, transcript.ResolvedModel);
+
+            // Teardown may have finished them between the check above and the start.
+            if (acpCts.IsCancellationRequested || agent.IsCleanupStarted) _ = subagents.FinishAgentAsync(agent.Id, RecordingDrainBudget);
+        }
 
         agent.TranscriptBound = true;
         transcript.ServerBindSettled(bound: true);
@@ -6246,8 +6303,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
     }
 
+    /// <summary>For an agent whose transcript no forwarder will ever read: it is recorded locally and nothing more.</summary>
     static void SettleUnboundTranscript(AgentInstance agent, IAcpTranscriptSource transcript) {
         agent.TranscriptBound = false;
+        agent.TranscriptStage?.NoForwarder();
         transcript.ServerBindSettled(bound: false);
     }
 
@@ -6427,6 +6486,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// </summary>
     internal TimeSpan AcpFinalDrainBudget { get; set; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>Test-only: replaces the redaction each transcript stage runs, so a test can hold an envelope.</summary>
+    internal Func<AcpEventEnvelope, RedactionBudget, AcpEventEnvelope?>? TranscriptRedaction { get; set; }
+
     /// <summary>Paced retry cadence for the background <c>ConfirmSessionLaunch</c> loop
     /// (transient failures only; it runs for the agent's lifetime and never tears it down). Settable so
     /// tests don't wait the real value.</summary>
@@ -6457,6 +6519,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         } catch (Exception ex) {
             LogCleanupStepFailed(ex, "disposing ACP runtime for final transcript drain", agent.Id);
         }
+
+        // A held envelope's retry wait would outlast the budget below, and everything behind it with it.
+        agent.TranscriptStage?.StopHolding();
 
         var drained = await acpForwarder.RunTask.FinishedWithinAsync(AcpFinalDrainBudget, _time);
 
@@ -6560,6 +6625,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                         if (agent.AcpCts is { } acpCts) {
                             try { await acpCts.CancelAsync(); } catch { /* best-effort */ }
                         }
+
+                        agent.TranscriptStage?.NoForwarder();
 
                         // Nothing will accept a refused agent's events, and it keeps running.
                         if (agent.Runtime is IAcpTranscriptSource { Reopened: true } held && !agent.Runtime.RequiresSourceClaimBeforeFirstTurn)
@@ -7067,13 +7134,18 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         try { await agent.Runtime.DisposeAsync(); } catch (Exception ex) { LogCleanupStepFailed(ex, "disposing process", agentId); }
 
         // After the dispose, never before it: the runtime's last envelopes are recorded on its way
-        // out, and completing the journal first would drop them.
+        // out, and completing the journal first would drop them. The stage records them, so it drains first.
+        if (agent.TranscriptStage is { } stage) {
+            try { await stage.DrainAsync(TranscriptJournal.CompleteGrace); } catch (Exception ex) { LogCleanupStepFailed(ex, "draining transcript redaction", agentId); }
+        }
+
         if (agent.Journal is { } journal) {
             try { await journal.CompleteAsync(); } catch (Exception ex) { LogCleanupStepFailed(ex, "completing transcript journal", agentId); }
         }
 
         // Before the project link goes. Finalization has done this already on every path but a failed launch's.
         if (_recorder is { } recorder) await recorder.FinishAgentAsync(agentId, RecordingDrainBudget);
+        if (_subagents is { } subagents) await subagents.FinishAgentAsync(agentId, RecordingDrainBudget);
 
         // One decision for every step below, read under the ledger lock: a shutdown's mark that took the lock before the
         // latch has set its flag by now, and one that takes it after sees the latch and keeps nothing.
@@ -7676,6 +7748,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Kept the worktree of agent {AgentId} at {Path} (branch {Branch}): it holds {Reason}. Remove it with `git worktree remove` once the work is saved")]
     partial void LogWorktreeKept(string agentId, string path, string branch, string reason);
+
+    void ContinueJournal(string sessionId, TranscriptJournal journal, string agentId) {
+        try { journal.ContinueSession(_pidRecordRoot, sessionId); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { LogCleanupStepFailed(e, "continuing the session's transcript journal", agentId); }
+    }
+
+    void NameJournal(string sessionId, TranscriptJournal journal, string agentId) {
+        try { journal.NameForSession(_pidRecordRoot, sessionId); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { LogCleanupStepFailed(e, "naming the session's transcript journal", agentId); }
+    }
 
     /// <summary>True when the worktree is gone, false when it holds work and stays.</summary>
     async Task<bool> RemoveOwnedWorktreeAsync(WorktreeInfo worktree, string agentId) {

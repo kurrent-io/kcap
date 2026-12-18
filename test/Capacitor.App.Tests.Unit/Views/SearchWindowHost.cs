@@ -22,6 +22,7 @@ sealed class SearchWindowHost : IDisposable {
     public List<SearchRequest> Requests { get; } = [];
     public SearchResponseDto Response { get; set; } = new();
     public ServerReadOutcome Outcome { get; set; } = ServerReadOutcome.Ok;
+    public Func<SearchRequest, CancellationToken, Task<SearchFetch>>? Fetch { get; set; }
     public System.Reactive.Subjects.BehaviorSubject<ServerLaneStatus> Lane { get; }
     public SessionRailViewModel Rail { get; }
     public MainWindowViewModel Vm { get; }
@@ -37,8 +38,9 @@ sealed class SearchWindowHost : IDisposable {
             laneStatus: Lane,
             requestSignIn: () => SignIns++,
             searchFactory: open => new SessionSearchViewModel(
-                (request, _) => {
+                (request, ct) => {
                     Requests.Add(request);
+                    if (Fetch is { } fetch) return fetch(request, ct);
                     return Task.FromResult(new SearchFetch(Outcome, Outcome == ServerReadOutcome.Ok ? Response : null));
                 },
                 Sessions.Identity, Observable.Never<string>(), new FakeTimeProvider(), Scheduler, open,

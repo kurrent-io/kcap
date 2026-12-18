@@ -103,10 +103,11 @@ internal enum ImportOutcome { Loaded, Resumed, Skipped, Failed }
 /// Result of <see cref="IImportSource.ImportSessionAsync"/>. <c>SentChildContent</c> is the
 /// real "did new work actually happen" signal for nested child/subagent streams.
 ///
-/// This field concerns ONLY nested child/subagent streams — never the call's own root stream
-/// (an <c>AlreadyLoaded</c> root's own content is by definition already caught up, so
-/// root-level work is always fully conveyed by <c>ImportOutcome</c> alone). It is <c>true</c>
-/// iff, during this call, transcript lines were POSTed to a nested child stream. Where a
+/// This field concerns nested child/subagent streams, not the call's own root stream: an
+/// <c>AlreadyLoaded</c> root is caught up when it is classified, so <c>ImportOutcome</c> alone
+/// conveys root-level work. The exception is a source that reads its store again to import it
+/// (Mistral Vibe), which also sets it when an <c>AlreadyLoaded</c> root gained lines in between.
+/// Otherwise it is <c>true</c> iff, during this call, transcript lines were POSTed to a nested child stream. Where a
 /// reliable per-child watermark is known, <c>true</c> means lines beyond that watermark were
 /// sent. Where the watermark probe fails or no reliable watermark exists, the conservative
 /// default is to attempt a full resend and report <c>true</c> whenever that resend actually

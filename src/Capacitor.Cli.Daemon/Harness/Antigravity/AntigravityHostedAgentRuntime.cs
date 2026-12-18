@@ -258,7 +258,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     int _disposed;
 
-    readonly Channel<AcpEventEnvelope> _transcript;
+    readonly TranscriptChannel _transcript;
     readonly Channel<PendingTurn>      _pendingTurns;
     readonly int                       _pendingTurnsCapacity;
     int                                _rejectedPendingTurns;
@@ -282,7 +282,6 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             int?                                                           transcriptCapacity = null,
             int?                                                           pendingTurnsCapacity = null,
             Action?                                                        onDisposed = null,
-            TranscriptJournal?                                             journal = null,
             IAgyConversationStore?                                         conversationStore = null,
             string?                                                        resumeConversationId = null
         ) {
@@ -303,10 +302,8 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         // SingleWriter=false — EnterTerminal's TryComplete() can run concurrently with an in-flight
         // TryWrite from the worker thread (a Terminate racing the tail end of a turn), which is outside
         // the SingleWriter contract even though only one thread ever calls TryWrite itself.
-        _transcript = Channel.CreateBounded<AcpEventEnvelope>(
-            new BoundedChannelOptions(transcriptCapacity ?? DefaultTranscriptCapacity)
-                { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
-        _writer = new TranscriptWriter(_transcript.Writer, journal, _logger, "Antigravity");
+        _transcript = new TranscriptChannel(transcriptCapacity ?? DefaultTranscriptCapacity);
+        _writer = new TranscriptWriter(_transcript.Writer, _logger, "Antigravity");
 
         // NOT SingleReader: EnterTerminal's drain (rule below) and the worker's own dequeue loop can
         // both call TryRead around a Terminate race, so this channel must tolerate two readers even
@@ -329,7 +326,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             // records the session again.
             _sessionStartedEmitted = true;
             EmitEnvelope(new AcpEventEnvelope(
-                Kind: AcpEventKind.SystemNote, Text: "Session reopened after a kcap daemon restart.",
+                Kind: AcpEventKind.SystemNote, Text: "Session reopened.",
                 TimestampIso: _time.GetUtcNow().ToString("o")));
         }
 
@@ -373,6 +370,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     public string  Cwd           => _cwd ?? "";
     public string? ResolvedModel => _model;
     public ChannelReader<AcpEventEnvelope> Envelopes => _transcript.Reader;
+    public int DroppedCanonicalEnvelopes => _transcript.DroppedCanonical;
 
     string NowIso() => _time.GetUtcNow().ToString("o");
 

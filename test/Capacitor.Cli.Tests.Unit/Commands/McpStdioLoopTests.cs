@@ -52,6 +52,26 @@ public class McpStdioLoopTests {
     static Task Run(string input, Responses output, Func<JsonNode, JsonObject, Task<string>> callTool) =>
         McpStdioLoop.RunAsync(new StringReader(input), output, [], callTool, (id, method, _) => Answer(id, method), "test");
 
+    /// <summary>A session found from the call being answered must be that call's, while another runs beside it.</summary>
+    [Test]
+    public async Task Each_call_sees_itself_as_the_current_call() {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var seen    = new ConcurrentDictionary<string, string?>();
+        await using var output = new Responses();
+
+        await Run(string.Join('\n', Call(1, "slow"), Call(2, "fast")), output, async (id, request) => {
+            if (Tool(request) == "slow") await release.Task;
+            else release.SetResult();
+            seen[Tool(request)] = McpCurrentCall.Value?.Tool;
+
+            return Answer(id, null);
+        });
+
+        await Assert.That(seen["slow"]).IsEqualTo("slow");
+        await Assert.That(seen["fast"]).IsEqualTo("fast");
+        await Assert.That(McpCurrentCall.Value).IsNull();
+    }
+
     [Test]
     public async Task A_long_call_holds_up_neither_a_later_call_nor_a_ping() {
         var release = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -59,20 +59,7 @@ static class SessionStartInventory {
         var store      = RecordingStore.Of(vendor, transcript, harnesses);
         var account    = store is null ? null : RecordingStore.AccountFor(vendor, store, accounts?.TryLoad());
 
-        return new RecordingIdentity(MachineIdOrNull(config), DaemonName(env), account, store);
-    }
-
-    // Only an id on disk is one a later process reproduces; Get() can return one its write lost. A config
-    // directory nothing may write leaves the id out, and the rest of the identity still stands.
-    static string? MachineIdOrNull(ConfigRoot config) {
-        try {
-            var machine = new MachineId(config);
-            var id      = machine.Get();
-
-            return machine.ReadPersisted() == id ? id : null;
-        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-            return null;
-        }
+        return new RecordingIdentity(RecordingIdentity.PersistedMachineId(config), DaemonName(env), account, store);
     }
 
     // A terminal may export the daemon's name for its own use; only the pair a daemon launch sets marks a

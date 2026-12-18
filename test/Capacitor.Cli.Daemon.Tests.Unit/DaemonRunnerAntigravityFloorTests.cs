@@ -248,11 +248,13 @@ public class DaemonRunnerAntigravityFloorTests {
         using var agyDir = StubAgy("1.1.10", out var agy);
         using var kiroDir = StubAgy("2.0.0", out var kiro);
         using var geminiDir = StubAgy("3.0.0", out var gemini);
+        using var vibeDir = StubAgy("3.2.4", out var vibe);
 
         var config = Config(minimum: null);
         config.AntigravityPath                 = agy;
         config.KiroPath                        = kiro;
         config.GeminiPath                      = gemini;
+        config.MistralVibePath                 = vibe;
         config.KiroUnattendedReviewerEnabled   = true;
         config.GeminiUnattendedReviewerEnabled = true;
 
@@ -264,6 +266,8 @@ public class DaemonRunnerAntigravityFloorTests {
             .IsEqualTo("2.0.0");
         await Assert.That(new ReviewerVersionStore(stateDir, AcpVendorDescriptors.Gemini.Vendor).Affirmed)
             .IsEqualTo("3.0.0");
+        await Assert.That(new ReviewerVersionStore(stateDir, AcpVendorDescriptors.MistralVibe.Vendor).Affirmed)
+            .IsEqualTo("3.2.4");
     }
 
     /// <summary>A Mac with the Antigravity app and no <c>agy</c> offers the vendor, as a hosted host and, with consent,

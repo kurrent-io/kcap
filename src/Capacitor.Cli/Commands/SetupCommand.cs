@@ -1031,6 +1031,7 @@ sealed class SetupCommand(
         var pi       = harnesses.Of<PiHarness>().Paths;
         var kiro     = harnesses.Of<KiroHarness>().Paths;
         var kiroCrew = harnesses.Of<KiroHarness>().Crew;
+        var hasCrew  = harnesses.Of<KiroHarness>().HasCrew(harnesses.Apps);
         var codex    = harnesses.Of<CodexHarness>().Paths;
         var opencode = harnesses.Of<OpenCodeHarness>().Paths;
         var cursor   = harnesses.Of<CursorHarness>().Paths;
@@ -1068,7 +1069,7 @@ sealed class SetupCommand(
             KiroMcpPath:          kiro.SettingsMcpJson,
             KiroSkillsDir:        kiro.SkillsDir,
             KiroCrewHookScript:   kiroCrew.SpawnHookScript,
-            KiroCrewSkillsDir:    kiroCrew.IsPresent() ? kiroCrew.SkillsDir : "",
+            KiroCrewSkillsDir:    hasCrew ? kiroCrew.SkillsDir : "",
             PiMcpExtensionPath:   pi.KcapMcpExtension,
             PiAgentsMdPath:       pi.AgentsMd,
             VibeHooksPath:        vibe.HooksToml,
@@ -1314,7 +1315,7 @@ sealed class SetupCommand(
             InstallOpenCodeInstructions: () => AgentInstructionsWriter.Write(
                 opencode.AgentsMd, KcapAgentInstructions.Body),
             RegisterKiroMcp:          () => HarnessMcpProjections.Kiro.Register(kiro.SettingsMcpJson, home),
-            InstallKiroCrewHook:      kiroCrew.IsPresent()
+            InstallKiroCrewHook:      hasCrew && !OperatingSystem.IsWindows()
                 ? () => KiroCrewHookInstaller.Install(
                     kiroCrew.SpawnHookScript, binaries.Resolve("kcap") is { } kcap ? Path.GetDirectoryName(kcap) : null)
                 : null,
@@ -1348,12 +1349,7 @@ sealed class SetupCommand(
             stepOptions, detected, stepPaths, stepInstallers, PromptYesNo, WriteLine);
 
         // Counted as soon as the step returns, so a run that exits early still reports it; a count, never names.
-        _agentsConfigured = new[] {
-            installResult.ClaudeInstalled, installResult.CodexHooksInstalled, installResult.CursorHooksInstalled,
-            installResult.CopilotHooksInstalled, installResult.GeminiHooksInstalled, installResult.KiroHooksInstalled,
-            installResult.PiExtensionInstalled, installResult.OpenCodeExtensionInstalled, installResult.AntigravityHooksInstalled,
-            installResult.VibeHooksInstalled, installResult.GrokHooksInstalled, installResult.MuseHooksInstalled,
-        }.Count(installed => installed);
+        _agentsConfigured = InstalledHarnesses(installResult).Count;
 
         new AccountSetupStep(accounts, pluginEnv, time).Run(
             stepOptions, AnsiConsole.Profile.Capabilities.Interactive, PromptYesNo, WriteLine);
@@ -2488,9 +2484,15 @@ sealed class SetupCommand(
         var codexRoots  = DistinctRoots(harnesses.Of<CodexHarness>().Paths.Sessions, accounts, home, HarnessId.Codex,
                                         dir => AccountLayouts.Codex(home!, dir).Sessions);
 
+        // An imported session is historical, so today's open pull request is not looked up for it.
+        Func<string, Task<RepositoryPayload?>> detectRepository =
+            cwd => RepositoryDetection.DetectRepositoryAsync(router, config, cwd, time, detectPullRequest: false);
+
         IReadOnlyList<IImportSource> all = [
             .. claudeRoots.Select(r => (IImportSource)new ClaudeImportSource(config, r, router, time)),
             .. codexRoots.Select(r => (IImportSource)new CodexImportSource(config, r, router, time)),
+            // Ahead of Cursor's own: of a session under both, the first source's copy is kept.
+            new CursorImportSource(config, cursor.DesktopProjectsDir, cursor.WorkspaceStorageDir, router, time, titlePaths: cursor, desktop: cursor),
             new CursorImportSource(config, cursor.ProjectsDir, cursor.WorkspaceStorageDir, router, time, titlePaths: cursor),
             new CopilotImportSource(config, harnesses.Of<CopilotHarness>().Paths, harnesses.Of<CopilotHarness>().Paths.VsCodeWorkspaceStorageDirs, router, time),
             new GeminiImportSource(harnesses.Of<GeminiHarness>().Paths.TmpDir, time),
@@ -2500,11 +2502,8 @@ sealed class SetupCommand(
                     Path.Combine(opencode.DataDir, "opencode.db"),
                     opencode.ImportLedgerJson, time),
             new AntigravityImportSource(harnesses.Of<AntigravityHarness>().Paths, time),
-            new MistralVibeImportSource(harnesses.Of<MistralVibeHarness>().Paths, time),
-            new GrokImportSource(
-                harnesses.Of<GrokHarness>().Paths,
-                cwd => RepositoryDetection.DetectRepositoryAsync(router, config, cwd, time, detectPullRequest: false),
-                time),
+            new MistralVibeImportSource(harnesses.Of<MistralVibeHarness>().Paths, detectRepository, time),
+            new GrokImportSource(harnesses.Of<GrokHarness>().Paths, detectRepository, time),
             new MuseImportSource(harnesses.Of<MuseHarness>().Paths, WatcherPaths.FromEnvironment(config), time)
         ];
 
@@ -2684,7 +2683,7 @@ sealed class SetupCommand(
         (bool Installed, HarnessId Id)[] all = [
             (result.ClaudeInstalled, HarnessId.Claude), (result.CodexHooksInstalled, HarnessId.Codex),
             (result.CursorHooksInstalled, HarnessId.Cursor), (result.CopilotHooksInstalled, HarnessId.Copilot),
-            (result.GeminiHooksInstalled, HarnessId.Gemini), (result.KiroHooksInstalled, HarnessId.Kiro),
+            (result.GeminiHooksInstalled, HarnessId.Gemini), (result.KiroHooksInstalled || result.KiroCrewHookInstalled, HarnessId.Kiro),
             (result.PiExtensionInstalled, HarnessId.Pi), (result.OpenCodeExtensionInstalled, HarnessId.OpenCode),
             (result.AntigravityHooksInstalled, HarnessId.Antigravity), (result.VibeHooksInstalled, HarnessId.MistralVibe),
             (result.GrokHooksInstalled, HarnessId.Grok), (result.MuseHooksInstalled, HarnessId.Muse),

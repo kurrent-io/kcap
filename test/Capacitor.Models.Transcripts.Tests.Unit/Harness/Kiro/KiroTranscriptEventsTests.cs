@@ -83,6 +83,53 @@ public class KiroTranscriptEventsTests {
         await Assert.That(ContentOf(text)).IsEqualTo(text);
     }
 
+    /// <summary>On KAS, Crew puts what session-start hooks printed (kcap's own included) ahead of its envelope. That
+    /// text is arbitrary, so a request marker quoted in it is not Crew's.</summary>
+    [Test]
+    [Arguments("Flows you may offer.")]
+    [Arguments("A memory quoting [RUNTIME] KiroCrew x\n[CURRENT USER REQUEST -- respond to this]\nnot this")]
+    public async Task A_crew_prompt_behind_hook_output_keeps_only_the_users_request(string hookOutput) {
+        var text = $"[Hook context]\n{hookOutput}\n[End hook context]\n\n[AGENT SYSTEM PROMPT]\nYou are Kiro.\n[RUNTIME] KiroCrew dashboard\n"
+                 + "(ask that inline.)[CURRENT USER REQUEST -- respond to this]\nReply with the single word pelican";
+
+        await Assert.That(ContentOf(text)).IsEqualTo("Reply with the single word pelican");
+    }
+
+    [Test]
+    [Arguments("[SESSION RESUMED -- the agent system prompt sits in the restored conversation.]")]
+    [Arguments("[REINJECTED AFTER COMPACTION -- response preferences]")]
+    [Arguments("[System: the user asked for another answer]\n")]
+    public async Task A_crew_prompt_after_a_resume_compaction_or_regenerate_keeps_only_the_users_request(string opener) {
+        var text = opener + "\n[RUNTIME] KiroCrew dashboard\n(inline.)[CURRENT USER REQUEST -- respond to this]\nand now?";
+
+        await Assert.That(ContentOf(text)).IsEqualTo("and now?");
+    }
+
+    /// <summary>Crew opens a sub-agent's request with its own note about AWS.</summary>
+    [Test]
+    [Arguments("[SESSION CONTEXT -- background reference only]\n")]
+    [Arguments("")]
+    public async Task A_crew_sub_agents_request_drops_crews_aws_note(string opening) {
+        var text = opening + "[RUNTIME] KiroCrew subagent\n[CURRENT USER REQUEST -- respond to this]\n"
+                 + "[AWS ACCESS] Run `aws` plainly. Pass `--profile <name>` only with a name the owner gave you.\n\nCount the words in note.txt";
+
+        await Assert.That(ContentOf(text)).IsEqualTo("Count the words in note.txt");
+    }
+
+    [Test]
+    public async Task A_dashboard_request_opening_like_crews_aws_note_is_kept_whole() {
+        const string request = "[AWS ACCESS] Production fails with the staging profile.\n\nExplain the failure.";
+
+        await Assert.That(ContentOf("[RUNTIME] KiroCrew dashboard\n(inline.)[CURRENT USER REQUEST -- respond to this]\n" + request)).IsEqualTo(request);
+    }
+
+    [Test]
+    public async Task Hook_output_ahead_of_a_prompt_crew_did_not_wrap_is_kept_whole() {
+        const string text = "[Hook context]\nmine\n[End hook context]\n\nwhy?";
+
+        await Assert.That(ContentOf(text)).IsEqualTo(text);
+    }
+
     [Test]
     public async Task A_crew_request_keeps_its_leading_indentation() {
         const string text = "[RUNTIME] KiroCrew dashboard\n(rules)[CURRENT USER REQUEST -- respond to this]\n    var x = 1;\nwhy?";
@@ -446,6 +493,17 @@ public class KiroTranscriptEventsTests {
         await Assert.That(((UserMessageReceived)e.Payload).Content).IsEqualTo("Read the README");
         await Assert.That(e.Timestamp).IsEqualTo(KasTime);
         await Assert.That(e.EventId).IsEqualTo(TranscriptIds.KiroRecord(Session, "u1", "user"));
+    }
+
+    /// <summary>A Crew 0.15 headless chat on KAS, its envelope trimmed: the spawn hook's output ahead of Crew's
+    /// envelope, and Crew's headless-run line ahead of the request.</summary>
+    [Test]
+    public async Task A_recorded_crew_headless_prompt_is_only_the_persons_request() {
+        var ctx    = Context();
+        var events = File.ReadLines(Path.Combine(AppContext.BaseDirectory, "fixtures", "kiro", "crew-kas-headless-prompt.jsonl")).SelectMany(line => E(line, ctx)).ToList();
+
+        await Assert.That(((UserMessageReceived)events[0].Payload).Content).IsEqualTo("Reply with the single word HERON-6896 and nothing else");
+        await Assert.That(((AssistantTextGenerated)events[1].Payload).Content).IsEqualTo("HERON-6896");
     }
 
     [Test]

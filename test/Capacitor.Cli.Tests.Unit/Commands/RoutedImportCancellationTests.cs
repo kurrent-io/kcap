@@ -83,7 +83,7 @@ public class RoutedImportCancellationTests {
     public Task MistralVibe() {
         Transcript(Path.Combine("vibe", "messages.jsonl"));
         return AssertCancelledAsync(
-            new MistralVibeImportSource(new MistralVibePaths(new UserHome(Home.Path), Tmp.PathTo("vibe-home")), TimeProvider.System),
+            new MistralVibeImportSource(new MistralVibePaths(new UserHome(Home.Path), Tmp.PathTo("vibe-home")), _ => Task.FromResult<RepositoryPayload?>(null), TimeProvider.System),
             Classification(HarnessId.MistralVibe, new() { ["Dir"] = Tmp.PathTo("vibe"), ["Format"] = "legacy" }));
     }
 

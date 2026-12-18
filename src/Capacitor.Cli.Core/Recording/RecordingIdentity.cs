@@ -9,6 +9,19 @@ namespace Capacitor.Cli.Core.Recording;
 public sealed record RecordingIdentity(string? MachineId, string? DaemonName, string? AccountId, string? ConfigDir) {
     public const string JsonName = "recording";
 
+    /// <summary>This machine's id when it is on disk, else null: only a persisted id is one a later process
+    /// reproduces, and <see cref="Core.MachineId.Get"/> can return one its write lost.</summary>
+    public static string? PersistedMachineId(ConfigRoot config) {
+        try {
+            var machine = new MachineId(config);
+            var id      = machine.Get();
+
+            return machine.ReadPersisted() == id ? id : null;
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            return null;
+        }
+    }
+
     /// <summary>The SessionStart body's <c>recording</c> object; an unknown field is left out.</summary>
     public JsonObject ToJson() {
         var json = new JsonObject();

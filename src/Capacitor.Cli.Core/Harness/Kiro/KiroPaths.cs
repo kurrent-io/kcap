@@ -37,6 +37,19 @@ public sealed class KiroPaths {
             ? KiroKasSessions.MessagesPath(kas)
             : SessionJsonl(sessionId.ToString("D"));
 
+    /// <summary>The id <c>session/load</c> reopens the session under, or null when Kiro keeps no session that a
+    /// reload would continue on the server under <paramref name="serverId"/>. Kiro answers a load of an id it does
+    /// not know with an empty session, not an error, so the id must come from its store. The server files a KAS
+    /// session by its UUID, or by a token of its <c>sess_</c> id where it encodes ACP ids.</summary>
+    public string? AcpSessionId(string serverId) {
+        if (!Guid.TryParse(serverId, out var id))
+            return KiroKasSessions.Enumerate(SessionsRoot).Select(s => KiroKasSessions.DirName(s.Id)).FirstOrDefault(s => SessionIds.SameSession(serverId, s));
+
+        if (File.Exists(SessionJsonl(id.ToString("D")))) return id.ToString("D");
+
+        return KiroKasSessions.Find(SessionsRoot, id) is not null ? KiroKasSessions.DirName(id) : null;
+    }
+
     /// <summary>Conversation log for a session id (the dashed UUID Kiro names the file with).</summary>
     public string SessionJsonl(string sessionId) => Path.Combine(SessionsDir, $"{sessionId}.jsonl");
 

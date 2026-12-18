@@ -1,3 +1,6 @@
+using System.Text;
+using System.IO.Compression;
+using System.Runtime.Versioning;
 using Capacitor.Cli.Recording.Harness.MistralVibe;
 
 namespace Capacitor.Cli.Recording.Tests.Unit.Harness.MistralVibe;
@@ -40,6 +43,51 @@ public class MistralVibeUnifiedStoreTests {
     }
 
     [Test]
+    [Arguments("generations/{0}/projection-state.json")]
+    [Arguments("generations/{0}/manifest.json")]
+    [Arguments("CURRENT")]
+    [Arguments("generations/{0}")]
+    [Arguments("journal")]
+    [Arguments("journal/0000000000000002.jsonl")]
+    [UnsupportedOSPlatform("windows")]
+    public async Task A_file_that_cannot_be_read_makes_the_session_partial(string file) {
+        Skip.Unless(!OperatingSystem.IsWindows() && !Environment.IsPrivilegedProcess, "needs POSIX permissions and an unprivileged user");
+        PublishInline("s", Message("m1", "user", "list files"));
+        Tmp.CreateFile("s/journal/0000000000000002.jsonl", "");
+        await Assert.That(MistralVibeUnifiedStore.Read(Tmp.PathTo("s")).Partial).IsFalse();
+
+        File.SetUnixFileMode(Tmp.PathTo($"s/{string.Format(file, Generation)}"), UnixFileMode.None);
+
+        await Assert.That(MistralVibeUnifiedStore.Read(Tmp.PathTo("s")).Partial).IsTrue();
+    }
+
+    /// <summary>Vibe publishes a new generation while the old one is being read, and the journal holds only what follows
+    /// it. A part in a shape kcap does not know has to show as a failure too, not as a shorter session.</summary>
+    [Test]
+    [Arguments("../../CURRENT", "{")]
+    [Arguments("../../CURRENT", "{}")]
+    [Arguments("manifest.json", null)]
+    [Arguments("projection-state.json", null)]
+    [Arguments("projection-state.json", "{")]
+    [Arguments("projection-state.json", "{}")]
+    [Arguments("projection-state.json", """{"snapshot":{}}""")]
+    [Arguments("manifest.json", "{}")]
+    [Arguments("manifest.json", """{"projection_state":{"path":"projection-state.json"}}""")]
+    [Arguments("manifest.json", """{"projection_state":{"path":"projection-state.json"},"recovery_journal_segment":{}}""")]
+    [Arguments("manifest.json", """{"projection_state":{"path":"projection-state.json","chunks":["odd"]},"recovery_journal_segment":{"path":"journal/0000000000000002.jsonl"}}""")]
+    [Arguments("manifest.json", """{"projection_state":{"path":"projection-state.json","chunks":["gone"]},"recovery_journal_segment":{"path":"journal/0000000000000002.jsonl"}}""")]
+    public async Task A_published_snapshot_without_its_history_makes_the_session_partial(string file, string? content) {
+        PublishInline("s", Message("m1", "user", "list files"));
+        Tmp.CreateFile("s/journal/0000000000000002.jsonl", "");
+        Tmp.CreateFile("s/chunks/odd.json", "{}");
+        var path = Tmp.PathTo($"s/generations/{Generation}/{file}");
+        File.Delete(path);
+        if (content is not null) File.WriteAllText(path, content);
+
+        await Assert.That(MistralVibeUnifiedStore.Read(Tmp.PathTo("s")).Partial).IsTrue();
+    }
+
+    [Test]
     public async Task Replays_the_journal_over_the_published_snapshot_and_yields_the_settled_effect() {
         PublishInline("s", Message("m1", "user", "list files"));
         Tmp.CreateFile("s/journal/0000000000000002.jsonl", new[] {
@@ -65,6 +113,23 @@ public class MistralVibeUnifiedStoreTests {
 
         await Assert.That(lines.Count).IsEqualTo(1);
         await Assert.That(lines[0]).Contains("\"m1\"");
+    }
+
+    /// <summary>Vibe may store a chunk under either name, and its manifest does not say which.</summary>
+    [Test]
+    public async Task A_compressed_chunk_reads_like_a_plain_one() {
+        Publish("s", """{"path":"projection-state.json","chunks":["c1","c2"]}""");
+        Tmp.CreateFile($"s/generations/{Generation}/projection-state.json", """{"snapshot":{"history":{"entries":[]}}}""");
+        Tmp.CreateFile("s/journal/0000000000000002.jsonl", "");
+        Tmp.CreateFile("s/chunks/c1.json", "[" + Message("m1", "user", "plain") + "]");
+        using (var gzip = new GZipStream(File.Create(Tmp.PathTo("s/chunks/c2.json.gz")), CompressionLevel.Optimal))
+            gzip.Write(Encoding.UTF8.GetBytes("[" + Message("m2", "user", "compressed") + "]"));
+
+        var session = MistralVibeUnifiedStore.Read(Tmp.PathTo("s"));
+
+        await Assert.That(session.Partial).IsFalse();
+        await Assert.That(session.Lines.Count).IsEqualTo(2);
+        await Assert.That(session.Lines[1]).Contains("compressed");
     }
 
     [Test]
@@ -179,6 +244,7 @@ public class MistralVibeUnifiedStoreTests {
         Tmp.CreateFile($"s/generations/{Generation}/projection-state.json",
             "{\"snapshot\":{\"session\":{\"tokenUsage\":{\"inputTokens\":100,\"outputTokens\":10,\"cachedInputTokens\":0}},\"history\":{\"entries\":["
           + Message("m1", "user", "go") + "," + Message("a1", "assistant", "first") + "]}}}");
+        Tmp.CreateFile("s/journal/0000000000000002.jsonl", "");
 
         MistralVibeLiveTranscript.Sync(Tmp.PathTo("s"), copy, model: null);
 
@@ -190,6 +256,30 @@ public class MistralVibeUnifiedStoreTests {
 
         var resumed = File.ReadAllLines(copy).Single(line => line.Contains("\"a2\""));
         await Assert.That(resumed).Contains("\"kcapUsage\":{\"inputTokens\":50,\"outputTokens\":5");
+    }
+
+    /// <summary>The copy only grows, so an entry appended ahead of the history it follows would stay ahead of it.</summary>
+    [Test]
+    public async Task A_partial_read_adds_nothing_to_the_copy_until_the_store_reads_whole_again() {
+        var live = Tmp.PathTo("live/s.jsonl");
+        var seen = new Dictionary<string, (long Size, long Ticks)>();
+        PublishInline("s", Message("m1", "user", "first"));
+        Tmp.CreateFile("s/journal/0000000000000002.jsonl", new[] { Delta(2, Append(Message("m2", "user", "second"))) });
+        var manifest = Tmp.PathTo($"s/generations/{Generation}/manifest.json");
+        File.Move(manifest, manifest + ".away");
+
+        MistralVibeLiveTranscript.Follow(Tmp.PathTo("s"), live, null);
+        MistralVibeLiveTranscript.Refresh(live, seen);
+        var whilePartial = File.ReadAllLines(live);
+
+        File.Move(manifest + ".away", manifest);
+        MistralVibeLiveTranscript.Refresh(live, seen);
+        var lines = File.ReadAllLines(live);
+
+        await Assert.That(whilePartial).IsEmpty();
+        await Assert.That(lines.Length).IsEqualTo(2);
+        await Assert.That(lines[0]).Contains("first");
+        await Assert.That(lines[1]).Contains("second");
     }
 
     [Test]
@@ -222,9 +312,9 @@ public class MistralVibeUnifiedStoreTests {
 
         Dictionary<string, (long Size, long Ticks)> mine = [], another = [];
 
-        await Assert.That(MistralVibeLiveTranscript.Refresh(live, mine).Count).IsEqualTo(1);
-        await Assert.That(MistralVibeLiveTranscript.Refresh(live, mine)).IsEmpty();
-        await Assert.That(MistralVibeLiveTranscript.Refresh(live, another).Count).IsEqualTo(1);
+        await Assert.That(MistralVibeLiveTranscript.Refresh(live, mine)!.Subagents.Count).IsEqualTo(1);
+        await Assert.That(MistralVibeLiveTranscript.Refresh(live, mine)).IsNull();
+        await Assert.That(MistralVibeLiveTranscript.Refresh(live, another)!.Subagents.Count).IsEqualTo(1);
     }
 
     [Test]
