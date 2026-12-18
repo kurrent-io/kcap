@@ -9,14 +9,7 @@
             <Setter Property="TextWrapping" Value="Wrap" />
             <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
         </Style>
-        <!-- Shared with Settings, whose ink follows the app theme. The setup card is always plum:
-             light-theme grey on it cannot be read, and fading a disabled row hides the rest. -->
-        <Style Selector=":is(UserControl).setupChoice TextBlock.detail">
-            <Setter Property="Foreground" Value="{StaticResource OnboardingMutedBrush}" />
-        </Style>
-        <Style Selector=":is(UserControl).setupChoice RadioButton.onboardingOption TextBlock:not(.detail)">
-            <Setter Property="Foreground" Value="{StaticResource OnboardingTextBrush}" />
-        </Style>
+        <!-- An unavailable search mode explains itself in the row; fading it hides the explanation. -->
         <Style Selector=":is(UserControl).setupChoice RadioButton.onboardingOption:disabled">
             <Setter Property="Opacity" Value="1" />
         </Style>
@@ -35,12 +28,6 @@
                          Button.inlineLink:pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
-        </Style>
-        <!-- After the shared link ink, so this rule wins the tie. -->
-        <Style Selector=":is(UserControl).setupChoice Button.inlineLink /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(UserControl).setupChoice Button.inlineLink:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(UserControl).setupChoice Button.inlineLink:pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Foreground" Value="{StaticResource OnboardingTextBrush}" />
         </Style>
         <Style Selector="Button.inlineLink TextBlock">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
