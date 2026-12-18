@@ -447,7 +447,7 @@ public sealed partial class PullRequestContextViewModel {
                 if (ct.IsCancellationRequested) break;
                 var skip = true;
                 await OnUiAsync(() => {
-                    if (_lifecycleEpoch != epoch || _pacingEpoch != pacing) return;
+                    if (ct.IsCancellationRequested || _lifecycleEpoch != epoch || _pacingEpoch != pacing) return;
                     skip = HostCoolingDown(subject);
                     if (!skip) _probedAt[subject] = _time.GetTimestamp();
                 }).ConfigureAwait(false);
@@ -456,7 +456,10 @@ public sealed partial class PullRequestContextViewModel {
                 // A retry time, even on a read that carried data, is the read budget: no probe until it passes.
                 var refused = overview.RetryAt > _time.GetUtcNow().UtcDateTime;
                 await OnUiAsync(() => {
-                    if (refused && _pacingEpoch == pacing) { _probeHeldUntil = overview.RetryAt; RememberHostRateLimit(overview); }
+                    if (refused && _pacingEpoch == pacing) {
+                        if (!(_probeHeldUntil > overview.RetryAt)) _probeHeldUntil = overview.RetryAt;
+                        RememberHostRateLimit(overview);
+                    }
                     if (_lifecycleEpoch == epoch && overview.Kind is PullRequestReadKind.Ready or PullRequestReadKind.Stale
                         && overview.Data is { } data && Learn(subject, data.Lifecycle)) {
                         if (data.Lifecycle == "merged") RememberPick();
