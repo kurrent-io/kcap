@@ -813,8 +813,8 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
     [MethodDataSource(nameof(EveryAcpLaunch))]
     public async Task Every_acp_launch_names_its_agent_and_daemon_and_drops_inherited_sessions(string vendor, bool isReviewFlow) {
         var descriptor = EveryAcpDescriptor[vendor];
-        Skip.When(OperatingSystem.IsWindows() && isReviewFlow && descriptor.Harness is HarnessId.Kiro or HarnessId.OpenCode,
-            "The Kiro and OpenCode reviewers are POSIX-only: their isolated home cannot be created owner-only on Windows.");
+        Skip.When(OperatingSystem.IsWindows() && isReviewFlow && descriptor.Harness is HarnessId.OpenCode,
+            "The OpenCode reviewer is POSIX-only: its isolated config dir cannot be created owner-only on Windows.");
 
         using var claude = EnvScope.Exclusive("CLAUDE_CODE_SESSION_ID", "inherited");
         using var kcap   = EnvScope.Exclusive("KCAP_SESSION_ID", "inherited");
