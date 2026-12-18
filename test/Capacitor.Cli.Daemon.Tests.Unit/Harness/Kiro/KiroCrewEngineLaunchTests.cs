@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.Setup;
@@ -147,6 +148,22 @@ public class KiroCrewEngineLaunchTests {
         var pick = fake.ReceivedCalls.Single(c => c.Method is "session/set_config_option" or "session/set_model");
         await Assert.That(pick.Method).IsEqualTo(method);
         await Assert.That(pick.Params!.Value.GetProperty(property).GetString()).IsEqualTo("claude-x");
+    }
+
+    /// <summary>The engine can answer <c>session/new</c> before it has fetched its models, and lists them in an update.</summary>
+    [Test]
+    public async Task A_model_pick_waits_for_a_list_that_follows_the_session() {
+        var (fake, _) = await RunTurnAsync(() => Engine, "claude-x", fake => {
+            fake.SetSessionNewResult(JsonElement.Parse($$"""{"sessionId":"{{FakeAcpAgent.FixedSessionId}}","configOptions":[]}"""));
+            fake.UpdateAfterSessionNew = JsonElement.Parse("""
+                {"sessionUpdate":"config_option_update","configOptions":[{"id":"model","type":"select","currentValue":"auto",
+                 "options":[{"value":"auto","name":"Auto"},{"value":"claude-x","name":"Claude X"}]}]}
+                """);
+            SignedOut(fake);
+        });
+
+        var pick = fake.ReceivedCalls.Single(c => c.Method == "session/set_config_option");
+        await Assert.That(pick.Params!.Value.GetProperty("value").GetString()).IsEqualTo("claude-x");
     }
 
     sealed class FakeAcpProcess : IAcpProcess {
