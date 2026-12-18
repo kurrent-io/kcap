@@ -151,10 +151,11 @@ public class HarnessRequesterContextTests {
     static Func<CodingAgentAncestor?> Nearest(string? vendor) => () => vendor is null ? null : new CodingAgentAncestor(vendor, 4242);
 
     static HarnessRequesterContext.Resolved ResolveUnder(
-            string? nearest, Dictionary<string, string?> env, string? grokCwd = null, Func<string, string?>? daemon = null) =>
+            string? nearest, Dictionary<string, string?> env, string? grokCwd = null, Func<string, string?>? daemon = null,
+            string? kiroCaller = null) =>
         HarnessRequesterContext.Resolve(
             Env(env), directoryExists: _ => true, Nearest(nearest), processCwd: pid => pid == 4242 ? grokCwd : null,
-            hostedAgentSession: daemon ?? (_ => null));
+            hostedAgentSession: daemon ?? (_ => null), kiroToolCaller: () => kiroCaller);
 
     /// <summary>Grok exports its own session to every MCP server it starts, but also passes through the
     /// Claude and kcap ids of the shell that launched it; under Grok, Grok's id is the requester, working
@@ -274,5 +275,44 @@ public class HarnessRequesterContextTests {
         await Assert.That(Call()).IsEqualTo(BoundSession);
         await Assert.That(Call()).IsEqualTo(BoundSession);
         await Assert.That(asks).IsEqualTo(2);
+    }
+
+    const string KiroCliSession = "ca496e8b-acd7-48f2-953d-9505d836bc8c";
+    const string KasCaller      = "846e2d1d47db4eb3b18f14bfe87219cd";
+
+    public static IEnumerable<Func<(string Row, string? Nearest, Dictionary<string, string?> Env, string? Bound, string? KasCaller, string? Expected)>> KiroRows() {
+        yield return () => ("kiro-cli's own session, over an inherited KCAP_SESSION_ID", "kiro",
+            new() { ["KIRO_SESSION_ID"] = KiroCliSession, ["KCAP_SESSION_ID"] = InheritedParentSession }, null, null,
+            "ca496e8bacd748f2953d9505d836bc8c");
+        yield return () => ("kiro-cli's own session, over Claude's when Kiro runs inside Claude Code", "kiro",
+            new() { ["KIRO_SESSION_ID"] = KiroCliSession, ["CLAUDE_CODE_SESSION_ID"] = RunningDriverSession }, null, null,
+            "ca496e8bacd748f2953d9505d836bc8c");
+        yield return () => ("an inherited KIRO_SESSION_ID under Claude Code is Claude's", "claude",
+            new() { ["KIRO_SESSION_ID"] = KiroCliSession, ["CLAUDE_CODE_SESSION_ID"] = RunningDriverSession }, null, null,
+            "11111111111111111111111111111111");
+        yield return () => ("the KAS session making this call, over an inherited KCAP_SESSION_ID", null,
+            new() { ["KCAP_SESSION_ID"] = InheritedParentSession }, null, KasCaller, KasCaller);
+        yield return () => ("a hosted agent's daemon answer, over the KAS caller", null,
+            new() { ["KCAP_DAEMON_AGENT_ID"] = HostedAgentId }, BoundSession, KasCaller, BoundSession);
+        yield return () => ("Codex's own session, over the KAS caller", "codex",
+            new() { ["CODEX_THREAD_ID"] = "thread-1" }, null, KasCaller, "thread-1");
+    }
+
+    /// <summary>kiro-cli's V2 engine hands its MCP servers <c>KIRO_SESSION_ID</c>, trusted only with Kiro the nearest
+    /// agent. Its KAS engine and Kiro Crew hand them nothing, so the caller is read from Kiro's session logs.</summary>
+    [Test]
+    [MethodDataSource(nameof(KiroRows))]
+    public async Task A_kiro_session_resolves_from_what_kiro_hands_its_servers(
+            string row, string? nearest, Dictionary<string, string?> env, string? bound, string? kasCaller, string? expected) {
+        var resolved = ResolveUnder(nearest, env, grokCwd: "/repos/kiro-checkout", daemon: Daemon(bound), kiroCaller: kasCaller);
+
+        await Assert.That(resolved.SessionId).IsEqualTo(expected).Because(row);
+    }
+
+    [Test]
+    public async Task Under_kiro_cli_the_project_is_kiros_directory() {
+        var resolved = ResolveUnder("kiro", new() { ["KIRO_SESSION_ID"] = KiroCliSession }, grokCwd: "/repos/kiro-checkout");
+
+        await Assert.That(resolved.ProjectDir).IsEqualTo("/repos/kiro-checkout");
     }
 }

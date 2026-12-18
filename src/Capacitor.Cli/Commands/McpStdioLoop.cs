@@ -42,6 +42,7 @@ static class McpStdioLoop {
         async Task CallAsync(JsonNode id, JsonObject request) {
             string response;
             try {
+                McpCurrentCall.Enter(request);
                 response = McpToolArguments.UndeclaredArguments(tools, request) is { } refusal
                     ? ToolError(id, refusal)
                     : await callTool(id, request);
