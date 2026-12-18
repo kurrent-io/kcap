@@ -48,6 +48,10 @@ public sealed record LocalFrame(FrameType Type) {
     public static LocalFrame AgentCommands(string agentId) => new(FrameType.AgentCommands) { Text = agentId };
     public static LocalFrame CompactAgent(string agentId) => new(FrameType.CompactAgent) { Text = agentId };
     public static LocalFrame AgentCommandsReply(string json) => new(FrameType.AgentCommandsReply) { Text = json };
+    public static LocalFrame CommandsQuery(string json) => new(FrameType.CommandsQuery) { Text = json };
+    public static LocalFrame CommandsQueryReply(string json) => new(FrameType.CommandsQueryReply) { Text = json };
+    public static LocalFrame FilesQuery(string json) => new(FrameType.FilesQuery) { Text = json };
+    public static LocalFrame FilesQueryReply(string json) => new(FrameType.FilesQueryReply) { Text = json };
     public static LocalFrame Stop(string agentId)      => new(FrameType.Stop)       { Text = agentId };
     public static LocalFrame StopAck(string payload)    => new(FrameType.StopAck)    { Text = payload };
     public static LocalFrame StopV2(bool force, string agentId) => FrameCodec.StopV2(force, agentId);

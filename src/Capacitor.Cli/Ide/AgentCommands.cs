@@ -1,4 +1,4 @@
-using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.LocalIpc;
 
 namespace Capacitor.Cli.Ide;
 
@@ -11,11 +11,12 @@ internal sealed record PrepareCommandsParams(string? Runner, bool? Local, string
 /// <param name="Commands">The skills and commands a message to the agent can name, in the order its coding tool lists
 /// them. Empty with a reason when they are not known.</param>
 /// <param name="Reason">Why they are not known: <c>not_reported</c> where nothing has listed them, which a tool that
-/// lists none stays at, or <c>other_machine</c> for an agent not yet started on another computer.</param>
+/// lists none stays at, <c>account_unavailable</c>, <c>folder_refused</c> for a repository the daemon would not start in,
+/// <c>unknown_agent</c>, <c>daemon_unreachable</c>, <c>daemon_outdated</c> or <c>server_outdated</c>.</param>
 internal sealed record AgentCommandsResult(AgentCommand[] Commands, string? Reason = null) {
-    public static AgentCommandsResult From(IReadOnlyList<HostedAgentCommand> commands) => new(
-        [.. commands.Select(command => new AgentCommand(command.Name, command.Description, command.ArgumentHint, command.BuiltIn))],
-        commands.Count == 0 ? "not_reported" : null);
+    public static AgentCommandsResult From(CommandsQueryReplyDto reply) => new(
+        [.. reply.Commands.Select(command => new AgentCommand(command.Name, command.Description, command.ArgumentHint, command.BuiltIn))],
+        reply.Commands.Length > 0 ? null : reply.Reason ?? AgentLookupIpc.NotReported);
 }
 
 /// <param name="Name">What a message's <c>command</c> piece takes.</param>

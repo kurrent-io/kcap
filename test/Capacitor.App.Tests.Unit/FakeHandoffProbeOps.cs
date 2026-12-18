@@ -49,4 +49,6 @@ sealed class FakeHandoffProbeOps : ILocalControlOps {
     }
 
     public Task<IReadOnlyList<HostedAgentCommand>> ListCommandsAsync(string agentId, CancellationToken ct) => throw new NotSupportedException();
+    public Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) => throw new NotSupportedException();
+    public Task<Capacitor.Cli.Core.Files.FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) => throw new NotSupportedException();
 }
