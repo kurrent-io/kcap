@@ -24,13 +24,18 @@ public sealed class KiroCrewEngineCopies(string root) {
 
         // Copied under another name first, so a folder named for a version is always whole.
         var partial = Path.Combine(Path.GetDirectoryName(folder)!, $".{Path.GetFileName(folder)}-{Guid.NewGuid():N}");
-        foreach (var file in Directory.EnumerateFiles(engine.Folder, "*", SearchOption.AllDirectories)) {
-            var target = Path.Combine(partial, Path.GetRelativePath(engine.Folder, file));
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            File.Copy(file, target);
-        }
+        try {
+            foreach (var file in Directory.EnumerateFiles(engine.Folder, "*", SearchOption.AllDirectories)) {
+                var target = Path.Combine(partial, Path.GetRelativePath(engine.Folder, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                File.Copy(file, target);
+            }
 
-        Directory.Move(partial, folder);
+            Directory.Move(partial, folder);
+        } catch {
+            TryDelete(partial);
+            throw;
+        }
 
         return KiroCrewEngine.Read(folder) ?? throw new IOException($"The copy of Kiro Crew's engine at {folder} cannot run.");
     }

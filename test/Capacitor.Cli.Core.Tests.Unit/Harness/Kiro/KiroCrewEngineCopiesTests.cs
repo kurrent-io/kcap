@@ -42,6 +42,18 @@ public class KiroCrewEngineCopiesTests {
         await Assert.That(KiroCrewEngine.Read(Path.Combine(Root, "1.0.0"))).IsEqualTo(copy);
     }
 
+    /// <summary>Every launch on a full disk tries again, and must not fill it further.</summary>
+    [Test]
+    public async Task A_copy_that_fails_leaves_nothing_behind() {
+        Skip.Unless(!OperatingSystem.IsWindows(), "The unreadable file is made with Unix permissions.");
+
+        var crew = Crew("1.0.0");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(crew.ServerPath, UnixFileMode.None);
+
+        await Assert.That(() => new KiroCrewEngineCopies(Root).GetOrCreate(crew)).Throws<UnauthorizedAccessException>();
+        await Assert.That(Directory.GetDirectories(Root)).IsEmpty();
+    }
+
     [Test]
     public async Task Only_the_version_crew_has_now_is_kept() {
         var copies = new KiroCrewEngineCopies(Root);
