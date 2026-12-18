@@ -156,6 +156,15 @@ public class AgentOrchestratorLocalHostedStartTests : IAsyncDisposable {
     }
 
     [Test]
+    public async Task An_agent_the_server_refuses_is_stopped_and_the_reason_told() {
+        _server.RegistrationResponse = _ => new AgentRegisteredResponse(false, "not_yours");
+        await using var orch = Daemon(new SpyHostedAgentRuntimeFactory("kiro"));
+
+        await Assert.That(await RefusalOf(StartAsync(orch, Tmp.CreateDir("project"), ["go"]))).IsEqualTo("Could not start kiro: the server refused it: not_yours");
+        await Assert.That(orch.ActiveAgentCountForTest).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task A_stop_during_the_start_cancels_it() {
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var factory = new SpyHostedAgentRuntimeFactory("kiro") { StartGate = new(), OnStart = () => started.TrySetResult() };

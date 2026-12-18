@@ -3661,6 +3661,15 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
             var registration = await RegisterAgentAsync(agent);
 
+            // With no terminal, the dashboard is the only place to drive it from, and the server has no entry for it.
+            if (local is not null && agent.RegistrationRefused) {
+                local.Failure = $"the server refused it: {registration.RefusedReason ?? "no reason given"}";
+                await TerminateConfirmedAsync(agent);
+                await CleanupAgentAsync(agentId);
+
+                return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
+            }
+
             // A resume the server refused must not run under an id it holds no entry for; the resume
             // lane takes it from here, and the pending resume keeps the worktree and ledger entry.
             if (resume is not null && await ResumeRefusalAsync(agent, registration) is { } resumeRefusal) {
