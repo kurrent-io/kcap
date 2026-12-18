@@ -493,7 +493,8 @@ public sealed partial class PullRequestContextViewModel {
     }
     /// True when the subject's lifecycle is new or has changed.
     bool Learn(PullRequestSubjectDto subject, string? lifecycle) {
-        if (lifecycle is null) return false;
+        // A merge is terminal, so a read that began before it and lands after cannot undo it.
+        if (lifecycle is null || _lifecycles.GetValueOrDefault(subject) == "merged") return false;
         var changed = _lifecycles.GetValueOrDefault(subject) != lifecycle;
         _lifecycles[subject] = lifecycle;
         return changed;

@@ -2408,8 +2408,8 @@ public class PullRequestContextViewModelTests {
     [Test]
     public Task A_list_refusal_keeps_the_probe_hold() => RunOnUiAsync(async () => {
         var h = new Harness();
-        h.Source.Links = [Link(1, "draft"), Link(2, "draft") with { Host = "ghe.example" }, Link(3, "draft")];
-        h.Source.Lifecycles[3] = "draft";
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft") with { Host = "ghe.example" }, Link(3, "draft") with { Host = "other.example" }, Link(4, "draft")];
+        h.Source.Lifecycles[4] = "draft";
         h.Push(); await h.Show();
         h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(h.Source.Overview(subject)));
         h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(new PullRequestRead<PullRequestOverviewDto>(
@@ -2429,6 +2429,11 @@ public class PullRequestContextViewModelTests {
         h.Vm.ProbeChoices();
         await Assert.That(h.Vm.IsProbing).IsFalse();
         await Assert.That(h.Source.OverviewNumbers.Count).IsEqualTo(before);
+
+        // 3 sits on a host nothing limited and was never read, so only the batch-wide hold kept it out.
+        h.Time.Advance(TimeSpan.FromMinutes(5));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads && h.Source.OverviewNumbers.Skip(before).Contains(3), what: "probe after the hold");
         await h.Dispose();
     });
 
@@ -2494,8 +2499,8 @@ public class PullRequestContextViewModelTests {
     [Test]
     public Task A_rate_limit_landing_during_a_list_refusal_still_holds_probes() => RunOnUiAsync(async () => {
         var h = new Harness();
-        h.Source.Links = [Link(1, "draft") with { Host = "ghe.example" }, Link(2, "draft")];
-        h.Source.Lifecycles[2] = "draft";
+        h.Source.Links = [Link(1, "draft") with { Host = "ghe.example" }, Link(2, "draft") with { Host = "other.example" }, Link(3, "draft")];
+        h.Source.Lifecycles[3] = "draft";
         h.Push(); await h.Show();
         var release = new TaskCompletionSource();
         h.Source.OverviewResponses.Enqueue(async (subject, _) => {
@@ -2520,6 +2525,11 @@ public class PullRequestContextViewModelTests {
         h.Vm.ProbeChoices();
         await Assert.That(h.Vm.IsProbing).IsFalse();
         await Assert.That(h.Source.OverviewNumbers.Count).IsEqualTo(before);
+
+        // 2 sits on a host nothing limited and was never read, so only the batch-wide hold kept it out.
+        h.Time.Advance(TimeSpan.FromMinutes(4));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads && h.Source.OverviewNumbers.Skip(before).Contains(2), what: "probe after the hold");
         await h.Dispose();
     });
 
@@ -2541,6 +2551,30 @@ public class PullRequestContextViewModelTests {
         h.Vm.ProbeChoices();
         await Assert.That(h.Vm.IsProbing).IsFalse();
         await Assert.That(h.Source.OverviewNumbers.Count).IsEqualTo(before);
+        await h.Dispose();
+    });
+
+    /// A probe read that began before a merge was learned and lands after it does not undo the merge.
+    [Test]
+    public Task A_late_probe_read_does_not_undo_a_merge() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        var release = new TaskCompletionSource();
+        h.Source.OverviewResponses.Enqueue(async (subject, _) => { await release.Task; return h.Source.Overview(subject); });
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Contains(1), what: "probe of 1 started");
+
+        h.Source.Lifecycles[1] = "merged";
+        h.Vm.SelectSubject(PullRequestWire.Subject(FakePullRequestSource.Link(1)));
+        await WaitUntilAsync(() => h.Vm.Selected?.Subject.Number == 1 && h.Vm.Selected.Status?.Text == "Merged" && h.Vm is { IsReading: false }, what: "merge read for 1");
+        h.Vm.SelectSubject(PullRequestWire.Subject(FakePullRequestSource.Link(2)));
+        h.Source.Lifecycles[1] = "open";
+        release.SetResult();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "late probe landed");
+
+        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text).IsEqualTo("Merged");
         await h.Dispose();
     });
 
