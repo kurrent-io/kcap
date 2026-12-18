@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
@@ -53,6 +54,12 @@ public class PluginCommandKiroCrewTests {
     static Task<int> Run(PluginEnvironment env, params string[] args) =>
         new PluginCommand(env, workdir: new WorkingDirectory(AppContext.BaseDirectory)).HandleAsync(args);
 
+    // Windows takes a JSON hook file, whose text escapes the path; elsewhere the hook is a script.
+    static string HookCommand(string hook) =>
+        Path.GetExtension(hook) == ".json"
+            ? JsonNode.Parse(File.ReadAllText(hook))!["hooks"]![0]!["action"]!["command"]!.GetValue<string>()
+            : File.ReadAllText(hook);
+
     [Test]
     public async Task Install_with_crew_present_writes_the_hook_and_the_crew_skills() {
         var env  = Env();
@@ -63,7 +70,7 @@ public class PluginCommandKiroCrewTests {
         await Assert.That(await Run(env, "plugin", "install", "--kiro")).IsEqualTo(0);
 
         await Assert.That(KiroCrewHookInstaller.IsInstalled(crew.SpawnHook)).IsTrue();
-        await Assert.That(await File.ReadAllTextAsync(crew.SpawnHook)).Contains(BinDir.Path);
+        await Assert.That(HookCommand(crew.SpawnHook)).Contains(BinDir.Path);
         foreach (var name in AgentsSkillsInstaller.SourceNames)
             await Assert.That(AgentsSkillsInstaller.HasSkill(crew.SkillsDir, name)).IsTrue().Because($"kcap-{name} should reach Crew");
     }
@@ -186,7 +193,7 @@ public class PluginCommandKiroCrewTests {
 
         await Assert.That(await Run(env, "plugin", "install", "--kiro", "--if-installed", "--strict-refresh")).IsEqualTo(0);
 
-        await Assert.That(await File.ReadAllTextAsync(crew.SpawnHook)).Contains(BinDir.Path);
+        await Assert.That(HookCommand(crew.SpawnHook)).Contains(BinDir.Path);
     }
 
     /// <summary>kcap's agent becomes the user's default Kiro agent, which only an install they ran may do.</summary>
