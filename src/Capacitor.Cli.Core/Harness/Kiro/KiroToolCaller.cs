@@ -7,7 +7,7 @@ namespace Capacitor.Cli.Core.Harness.Kiro;
 /// The session behind an MCP tool call on Kiro's KAS engine, in kiro-cli and in Kiro Crew alike. KAS tells a
 /// server nothing of the session, and Crew pools one server across every chat, but KAS writes each call to the
 /// session's log as pending before it reaches the server. The caller is the one session whose log holds that
-/// call, this tool with these arguments, still unanswered; two such sessions name neither.
+/// call, this server's tool with these arguments, still unanswered; two such sessions name neither.
 /// </summary>
 public static class KiroToolCaller {
     /// <summary>KAS writes the call, or its approval, just before making it, so an older log is another session's.</summary>
@@ -16,12 +16,12 @@ public static class KiroToolCaller {
     /// <summary>A pending call sits at the end of its log; reading only this much keeps a long session cheap.</summary>
     const int TailBytes = 1 << 20;
 
-    public static Guid? Find(string sessionsRoot, string tool, JsonNode? arguments, DateTime nowUtc) {
+    public static Guid? Find(string sessionsRoot, string server, string tool, JsonNode? arguments, DateTime nowUtc) {
         Guid? caller = null;
 
         foreach (var (id, dir) in KiroKasSessions.Enumerate(sessionsRoot)) {
             if (KiroKasSessions.Messages(dir) is not { } log || nowUtc - File.GetLastWriteTimeUtc(log) > Window) continue;
-            if (!HasPending(log, tool, arguments)) continue;
+            if (!HasPending(log, server, tool, arguments)) continue;
             if (caller is not null) return null;
 
             caller = id;
@@ -30,7 +30,7 @@ public static class KiroToolCaller {
         return caller;
     }
 
-    static bool HasPending(string log, string tool, JsonNode? arguments) {
+    static bool HasPending(string log, string server, string tool, JsonNode? arguments) {
         var pending = new Dictionary<string, bool>(StringComparer.Ordinal);
 
         foreach (var line in Tail(log)) {
@@ -38,7 +38,7 @@ public static class KiroToolCaller {
 
             switch (Text(payload["type"])) {
                 case "tool_call":
-                    pending[callId] = IsCall(payload, tool, arguments);
+                    pending[callId] = IsCall(payload, server, tool, arguments);
                     break;
                 case "tool_result":
                     pending.Remove(callId);
@@ -51,19 +51,15 @@ public static class KiroToolCaller {
 
     /// <summary>A loaded tool is called through KAS's own <c>tool_call</c>, naming it <c>tool::&lt;server&gt;::&lt;tool&gt;</c>;
     /// a tool called by name is titled <c>@&lt;server&gt;/&lt;tool&gt;</c>.</summary>
-    static bool IsCall(JsonObject payload, string tool, JsonNode? arguments) {
+    static bool IsCall(JsonObject payload, string server, string tool, JsonNode? arguments) {
         var args = payload["args"] as JsonObject;
 
         if (Text(payload["toolName"]) == "tool_call")
-            return args is not null && Text(args["tool_id"]) is { } toolId
-                && toolId.StartsWith("tool::", StringComparison.Ordinal)
-                && toolId.EndsWith($"::{tool}", StringComparison.Ordinal)
+            return args is not null
+                && Text(args["tool_id"]) == $"tool::{server}::{tool}"
                 && SameArguments(args["arguments"], arguments);
 
-        return Text(payload["title"]) is { } title
-            && title.StartsWith('@')
-            && title.EndsWith($"/{tool}", StringComparison.Ordinal)
-            && SameArguments(args, arguments);
+        return Text(payload["title"]) == $"@{server}/{tool}" && SameArguments(args, arguments);
     }
 
     static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue(out string? text) ? text : null;

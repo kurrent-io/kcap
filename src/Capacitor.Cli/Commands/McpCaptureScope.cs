@@ -18,7 +18,7 @@ sealed class McpCaptureScope(
         // Never the hosting daemon: a Pi-hosted agent's session is bound only after its servers answer the handshake.
         var harness = HarnessRequesterContext.Resolve(
             Environment.GetEnvironmentVariable, Directory.Exists, ProcessHelpers.NearestCodingAgent, ProcessHelpers.GetProcessCwd,
-            hostedAgentSession: _ => null, kiroToolCaller: () => HarnessRequesterContext.KasCaller(Environment.GetEnvironmentVariable));
+            hostedAgentSession: _ => null);
 
         return IsOutOfScopeAsync(
             harness.ProjectDir ?? workdir.Path,

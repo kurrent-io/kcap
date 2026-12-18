@@ -294,6 +294,10 @@ public class HarnessRequesterContextTests {
             new() { ["KCAP_SESSION_ID"] = InheritedParentSession }, null, KasCaller, KasCaller);
         yield return () => ("a hosted agent's daemon answer, over the KAS caller", null,
             new() { ["KCAP_DAEMON_AGENT_ID"] = HostedAgentId }, BoundSession, KasCaller, BoundSession);
+        yield return () => ("the KAS caller, over Claude's when Kiro runs inside Claude Code", "kiro",
+            new() { ["CLAUDE_CODE_SESSION_ID"] = RunningDriverSession }, null, KasCaller, KasCaller);
+        yield return () => ("Claude's own session when Claude runs inside a Kiro chat", "claude",
+            new() { ["CLAUDE_CODE_SESSION_ID"] = RunningDriverSession }, null, KasCaller, "11111111111111111111111111111111");
         yield return () => ("Codex's own session, over the KAS caller", "codex",
             new() { ["CODEX_THREAD_ID"] = "thread-1" }, null, KasCaller, "thread-1");
     }

@@ -15,15 +15,15 @@ public class KiroToolCallerTests {
     static JsonObject Args => new() { ["issue"] = "AI-1" };
 
     /// <summary>A model calls a loaded tool through KAS's <c>tool_call</c>, or calls it by name.</summary>
-    static string Pending(string callId, string tool, JsonNode args, bool direct) => new JsonObject {
+    static string Pending(string callId, string tool, JsonNode args, bool direct, string server = "kcap-workitems") => new JsonObject {
         ["payload"] = direct
             ? new JsonObject {
-                ["type"] = "tool_call", ["toolCallId"] = callId, ["toolName"] = $"mcp_kcap_workitems_{tool}",
-                ["title"] = $"@kcap-workitems/{tool}", ["args"] = args, ["status"] = "pending",
+                ["type"] = "tool_call", ["toolCallId"] = callId, ["toolName"] = $"mcp_{server.Replace('-', '_')}_{tool}",
+                ["title"] = $"@{server}/{tool}", ["args"] = args, ["status"] = "pending",
             }
             : new JsonObject {
                 ["type"] = "tool_call", ["toolCallId"] = callId, ["toolName"] = "tool_call", ["status"] = "pending",
-                ["args"] = new JsonObject { ["tool_id"] = $"tool::kcap-workitems::{tool}", ["arguments"] = args },
+                ["args"] = new JsonObject { ["tool_id"] = $"tool::{server}::{tool}", ["arguments"] = args },
             },
     }.ToJsonString();
 
@@ -37,7 +37,7 @@ public class KiroToolCallerTests {
         return KiroKasSessions.MessagesPath(dir.Path);
     }
 
-    Guid? Find(JsonNode args) => KiroToolCaller.Find(Tmp.Path, Tool, args, DateTime.UtcNow);
+    Guid? Find(JsonNode args) => KiroToolCaller.Find(Tmp.Path, "kcap-workitems", Tool, args, DateTime.UtcNow);
 
     [Test]
     [Arguments(false)]
@@ -45,6 +45,17 @@ public class KiroToolCallerTests {
     public async Task The_session_with_this_call_pending_is_the_caller(bool direct) {
         Session(Caller, Pending("t1", Tool, Args, direct));
         Session(Other, Pending("t2", "list_loose_ends", Args, direct));
+
+        await Assert.That(Find(Args)).IsEqualTo(Caller);
+    }
+
+    /// <summary>Crew pools servers across chats, so the same tool on another server is another server's call.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_same_tool_on_another_server_is_not_this_call(bool direct) {
+        Session(Caller, Pending("t1", Tool, Args, direct));
+        Session(Other, Pending("t2", Tool, Args, direct, server: "other-server"));
 
         await Assert.That(Find(Args)).IsEqualTo(Caller);
     }

@@ -68,14 +68,15 @@ static class HarnessRequesterContext {
             () => KasCaller(getEnv));
 
     /// <summary>The KAS session behind the tool call this server is answering. Only a Kiro-started server looks:
-    /// kiro-cli's KAS engine marks its servers with its user agent, and Crew marks its pooled ones.</summary>
+    /// kiro-cli's KAS engine marks its servers with its user agent, and Crew marks its pooled ones. kcap registers
+    /// <c>kcap mcp &lt;server&gt;</c> with Kiro as <c>kcap-&lt;server&gt;</c>.</summary>
     internal static string? KasCaller(Func<string, string?> getEnv) {
         if (McpCurrentCall.Value is not { } call) return null;
         if (string.IsNullOrEmpty(getEnv("KIRO_CUSTOM_USER_AGENT")) && string.IsNullOrEmpty(getEnv("KIROCREW_SPAWNED"))) return null;
 
         var kiro = new KiroPaths(UserHome.FromEnvironment(), getEnv("KIRO_HOME"));
 
-        return KiroToolCaller.Find(kiro.SessionsRoot, call.Tool, call.Arguments, TimeProvider.System.GetUtcNow().UtcDateTime)?.ToString("N");
+        return KiroToolCaller.Find(kiro.SessionsRoot, $"kcap-{call.Server}", call.Tool, call.Arguments, TimeProvider.System.GetUtcNow().UtcDateTime)?.ToString("N");
     }
 
     /// <param name="nearestAgent">The nearest coding agent above this process, asked only when a Grok
@@ -126,6 +127,11 @@ static class HarnessRequesterContext {
 
             return new(hosted ?? kas ?? ArgParsing.ResolveSessionIdFromEnv(getEnv), ProjectDir: null);
         }
+
+        // A Kiro chat started from Claude Code's shell inherits Claude's id. Its call pending in a Kiro log is Kiro's,
+        // unless Claude is the nearer agent: a Claude Code started inside a Kiro chat inherits Kiro's markers too.
+        if (SessionIds.Canonical(kiroToolCaller()) is { } kiroCaller && nearestAgent() is not { Vendor: "claude" })
+            return new(kiroCaller, ProjectDir: null);
 
         // A project dir is only usable if it still resolves to a directory — a value pointing at a
         // removed worktree must degrade to the process cwd rather than send the server a path
