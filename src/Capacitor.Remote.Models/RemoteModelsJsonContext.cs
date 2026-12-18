@@ -22,6 +22,7 @@ namespace Capacitor.Remote.Models;
 [JsonSerializable(typeof(Dictionary<string, VendorModelOptionDto[]>))]
 [JsonSerializable(typeof(RepoSessionsResponseDto))]
 [JsonSerializable(typeof(RepoSessionPullRequestDto[]))]
+[JsonSerializable(typeof(AgentSlashCommandDto[]))]
 [JsonSerializable(typeof(SessionOwnerOptionDto[]))]
 [JsonSerializable(typeof(SearchResponseDto))]
 [JsonSerializable(typeof(ActivitySessionDto))]

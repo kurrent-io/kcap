@@ -13,8 +13,11 @@ internal sealed record DismissAgentParams(string? AgentId, bool? Force);
 internal sealed record RenameAgentParams(string? AgentId, string? Title);
 
 /// <param name="AgentId">The agent's id, as the agents stream names it.</param>
-/// <param name="Text">What to send, as a message typed into the agent.</param>
-internal sealed record SendAgentParams(string? AgentId, string? Text);
+/// <param name="Text">What to send, typed into the agent as it is. One of this, <c>message</c> and <c>shell</c>.</param>
+/// <param name="Message">What to send as its pieces, in order, which kcap writes the way the agent's coding tool reads
+/// them.</param>
+/// <param name="Shell">A shell command for the agent's coding tool to run, where the agent's <c>takes</c> says it does.</param>
+internal sealed record SendAgentParams(string? AgentId, string? Text, MessagePiece[]? Message = null, string? Shell = null);
 
 /// <param name="AgentId">The agent's id, as the agents stream names it.</param>
 internal sealed record CancelTurnParams(string? AgentId);

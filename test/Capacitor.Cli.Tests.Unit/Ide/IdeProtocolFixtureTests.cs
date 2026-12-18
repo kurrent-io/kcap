@@ -151,6 +151,34 @@ public class IdeProtocolFixtureTests {
         RoundTripsAsync("agents.send.request.json", Kind.Request, "agents/send", Params, IdeJsonContext.Default.SendAgentParams);
 
     [Test]
+    public Task Agents_send_message_request() =>
+        RoundTripsAsync("agents.send.message.request.json", Kind.Request, "agents/send", Params, IdeJsonContext.Default.SendAgentParams);
+
+    [Test]
+    public Task Agents_send_shell_request() =>
+        RoundTripsAsync("agents.send.shell.request.json", Kind.Request, "agents/send", Params, IdeJsonContext.Default.SendAgentParams);
+
+    [Test]
+    public Task Agents_start_message_request() =>
+        RoundTripsAsync("agents.start.message.request.json", Kind.Request, "agents/start", Params, IdeJsonContext.Default.StartAgentParams);
+
+    [Test]
+    public Task Agents_commands_request() =>
+        RoundTripsAsync("agents.commands.request.json", Kind.Request, "agents/commands", Params, IdeJsonContext.Default.AgentCommandsParams);
+
+    [Test]
+    public Task Agents_commands_result() =>
+        RoundTripsAsync("agents.commands.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentCommandsResult);
+
+    [Test]
+    public Task Agents_prepare_commands_request() =>
+        RoundTripsAsync("agents.prepare_commands.request.json", Kind.Request, "agents/prepare_commands", Params, IdeJsonContext.Default.PrepareCommandsParams);
+
+    [Test]
+    public Task Agents_prepare_commands_other_machine_result() =>
+        RoundTripsAsync("agents.prepare_commands.other_machine.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentCommandsResult);
+
+    [Test]
     public Task Agents_send_result() =>
         RoundTripsAsync("agents.send.result.json", Kind.Result, null, m => m["result"]!, IdeJsonContext.Default.AgentControlResult);
 

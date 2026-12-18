@@ -14,7 +14,7 @@ internal static class AgentEntryMapping {
     public static AgentEntry From(
             AgentRow row, string? localMachineId, string? localDaemonName, IReadOnlySet<string> viewerIds,
             IReadOnlyDictionary<string, SessionWakeUps> wakeUps, IReadOnlyDictionary<string, List<PendingPermissionRequest>> interrupts,
-            AgentMessagesSnapshot messages) {
+            AgentMessagesSnapshot messages, AgentTakes takes) {
         var local = SessionRowMapping.IsLocal(row);
         var id = SessionRowMapping.AgentId(row);
         var waiting = interrupts.GetValueOrDefault(id);
@@ -75,7 +75,8 @@ internal static class AgentEntryMapping {
                 ? null
                 : [.. held.Select(message => new AgentHeldMessage(
                     message.DispatchId, message.SenderUserId, message.SenderName, message.Text, message.State, message.Outcome,
-                    message.HeldAt, message.Attachments.Length))]);
+                    message.HeldAt, message.Attachments.Length))],
+            Takes: takes);
     }
 
     static AgentViewerRights? Rights(AgentViewerRightsDto? rights) => rights is null

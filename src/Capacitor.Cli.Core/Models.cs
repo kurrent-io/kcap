@@ -2559,7 +2559,14 @@ public readonly record struct AgentStatusChanged(
 /// <summary>One slash command a hosted agent's harness offers, for the composer's `/` picker. JSON
 /// mirror of the server's <c>Capacitor.Api.Public.Abstractions.Agents.AgentSlashCommand</c> — the
 /// property names must keep matching that record.</summary>
-public record HostedAgentCommand(string Name, string? Description, string? ArgumentHint);
+/// <param name="BuiltIn">Whether it is the harness's own command, which runs only as the start of a message, rather than a
+/// skill or a custom one; null where the harness does not say.</param>
+public record HostedAgentCommand(
+        string  Name,
+        string? Description,
+        string? ArgumentHint,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? BuiltIn = null
+    );
 
 /// <summary>The daemon's post-launch report of a hosted agent's slash commands (an ACP
 /// available_commands_update, a Codex skills/list, a Claude probe). Single-record payload so the wire
