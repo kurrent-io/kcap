@@ -177,7 +177,7 @@ sealed class HistoryRecorder(
             (reason, count) => context.Log($"Local history lost {count} line(s): {CaptureLossMarker.ReasonName(reason)}"));
 
         if (captured.Consumed == 0 && lines.Count > 0)
-            return Hold(HistoryBlockReason.RedactionHeld, $"Redacting the line takes longer than allowed so far");
+            return Hold(HistoryBlockReason.RedactionHeld, "Redacting the line takes longer than allowed so far");
 
         ct.ThrowIfCancellationRequested();
 

@@ -67,24 +67,27 @@ public class WatcherHistoryKillTests {
         await Assert.That(next).IsEqualTo(File.ReadLines(transcript).Count());
     }
 
-    /// <summary>A watcher that never reached a server has only its own stop to record the end of the transcript at.</summary>
-    [Test]
-    public async Task A_watcher_stopped_offline_records_the_last_line_first() {
+    /// <summary>A watcher that never reached a server has only its own stop to record the end of the transcript at,
+    /// whether the server refuses it or leaves its connect hanging.</summary>
+    [Test, Arguments(false), Arguments(true)]
+    public async Task A_watcher_stopped_offline_records_the_last_line(bool hangs) {
         Skip.When(OperatingSystem.IsWindows(), "SIGTERM is how this stops the watcher");
 
-        using var server     = new RefusingPort();
+        using var refusing   = new RefusingPort();
+        using var silent     = new SilentHost();
+        var       url        = hangs ? silent.HttpsUrl : refusing.Url;
         using var config     = new TempConfigRoot("stopped");
-        using var store      = await SignInAsync(config, server.Url);
+        using var store      = await SignInAsync(config, url);
         var       transcript = Tmp.CreateFile("t.jsonl", string.Concat(new CodexRollout().NextTurn().Select(line => line + "\n")));
 
-        await using var watcher = await StartAsync(config, server.Url, transcript);
+        await using var watcher = await StartAsync(config, url, transcript);
         await WaitAsync(async () => await CountAsync(store, 0) > 0, "the first turn", watcher);
 
         await File.AppendAllTextAsync(transcript, """{"timestamp":"2026-09-30T09:00:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"last words"}]}}""");
         watcher.SignalTerm();
-        await watcher.WaitForExitAsync("the watcher to leave");
 
-        await Assert.That((await TextAsync(store))[^1]).Contains("last words");
+        // Not the exit: a connect left hanging keeps the process for as long as its request may take.
+        await WaitAsync(async () => (await TextAsync(store))[^1].Contains("last words", StringComparison.Ordinal), "the last line", watcher);
     }
 
     async Task<List<string>> UndisturbedAsync(TempConfigRoot config, string url, string transcript) {

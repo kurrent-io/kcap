@@ -266,8 +266,8 @@ public class SqliteSessionHistoryTests {
 
     [Test]
     public async Task a_full_disk_leaves_the_last_commit_and_recovers(CancellationToken ct) {
-        var last  = default(SourceCheckpoint);
-        var error = default(HistoryException);
+        SourceCheckpoint last;
+        var              error = default(HistoryException);
 
         using (var history = Store(Database, maxPages: 60)) {
             last = (await history.OpenAsync(Root, ct))!;

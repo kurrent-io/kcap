@@ -208,11 +208,9 @@ public sealed class TranscriptRecorder(
     public async Task RunAsync(CancellationToken ct) {
         await using var callerStop = ct.Register(static me => ((TranscriptRecorder)me!).CancelRun(), this);
 
-        var stop      = _stop.Token;
-        var sessionId = source.SessionId;
-        var agentId   = source.AgentId;
-        var vendor    = source.Vendor;
-        var log       = context.Log;
+        var stop    = _stop.Token;
+        var agentId = source.AgentId;
+        var vendor  = source.Vendor;
 
         // The kill grace runs from the stop request, not from the loop noticing it: an await the loop was in
         // when the request arrived has already spent some of it.

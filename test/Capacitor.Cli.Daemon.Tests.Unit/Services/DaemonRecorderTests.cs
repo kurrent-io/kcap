@@ -1219,7 +1219,7 @@ public class DaemonRecorderTests {
         await recorder.FinishAgentAsync("agent-1", TimeSpan.FromSeconds(30)).WithinDeadlineAsync("the finish");
 
         var events = await store.ReadAsync(Session, 0, CancellationToken.None).ToListAsync();
-        await Assert.That(events.Select(e => (e.Event.Line, e.Event.Stamp?.DispatchId))).IsEquivalentTo([(0, (Guid?)dispatch), (1, null)]);
+        await Assert.That(events.Select(e => (e.Event.Line, e.Event.Stamp?.DispatchId))).IsEquivalentTo([(0, (Guid?)dispatch), (1, default(Guid?))]);
     }
 
     string InputLogPath(string key = Session) => Path.Combine(Daemons.Store.StateDirectory(Name), "input-logs", $"{key}.json");
