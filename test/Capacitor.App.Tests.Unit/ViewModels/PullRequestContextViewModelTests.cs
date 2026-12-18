@@ -2108,6 +2108,65 @@ public class PullRequestContextViewModelTests {
         } finally { await h.Dispose(); }
     });
 
+    /// The selected PR's status follows its overview, not the list row the server may have read hours earlier.
+    [Test]
+    public Task The_selected_choice_shows_the_lifecycle_its_overview_read() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[2] = "open";
+        h.Push(); await h.Show();
+        await Assert.That(h.Vm.Selected!.Subject.Number).IsEqualTo(2);
+        await Assert.That(h.Vm.Selected.Status?.Text).IsEqualTo("Open");
+        await h.Dispose();
+    });
+
+    /// Opening the list reads every other choice's lifecycle, so hovering one shows a merge the list row missed;
+    /// the selection stays where it was.
+    [Test]
+    public Task Probing_the_choices_shows_each_ones_read_lifecycle() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft")];
+        h.Source.Lifecycles[1] = "merged";
+        h.Source.Lifecycles[2] = "open";
+        h.Source.Lifecycles[3] = "draft";
+        h.Push(); await h.Show();
+        await Assert.That(h.Vm.Selected!.Subject.Number).IsEqualTo(3);
+        var before = h.Source.Overviews;
+
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text == "Merged", what: "probed merge shown");
+
+        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 2).Status?.Text).IsEqualTo("Open");
+        await Assert.That(h.Source.Overviews - before).IsEqualTo(2);
+        await Assert.That(h.Vm.Selected!.Subject.Number).IsEqualTo(3);
+        await h.Dispose();
+    });
+
+    /// A choice probed within the last minute is not read again, and a merged one never is.
+    [Test]
+    public Task Probing_again_reads_only_choices_due_and_never_a_merged_one() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft")];
+        h.Source.Lifecycles[1] = "merged";
+        h.Source.Lifecycles[3] = "draft";
+        h.Push(); await h.Show();
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => h.Vm is { IsProbing: false } && h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text == "Merged",
+            what: "first probe settled");
+        var afterFirst = h.Source.OverviewNumbers.Count;
+
+        h.Vm.ProbeChoices();
+        await Assert.That(h.Vm.IsProbing).IsFalse();
+
+        h.Time.Advance(TimeSpan.FromMinutes(1));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing, what: "second probe settled");
+        var probed = h.Source.OverviewNumbers.Skip(afterFirst).ToList();
+        await Assert.That(probed).Contains(2);
+        await Assert.That(probed).DoesNotContain(1);
+        await h.Dispose();
+    });
+
     static PullRequestLinkDto Link(int number, string? lifecycle = null) => FakePullRequestSource.Link(number) with { Lifecycle = lifecycle };
 
     sealed class Harness {

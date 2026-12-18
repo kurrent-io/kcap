@@ -5,6 +5,9 @@ using ReactiveUI.Reactive;
 namespace Capacitor.App.ViewModels;
 
 public sealed partial class PullRequestContextViewModel {
+    static readonly TimeSpan ProbeEvery = TimeSpan.FromMinutes(1);
+    readonly Dictionary<PullRequestSubjectDto, long> _probedAt = [];
+    bool _probing;
     bool _refreshDiscovery;
     bool _refreshPage;
     PullRequestSubjectDto? _restoredPick;
@@ -115,6 +118,7 @@ public sealed partial class PullRequestContextViewModel {
                     var rollupMoved = _overview?.Checks?.Rollup != read.Data.Checks?.Rollup;
                     _overview = read.Data; _overviewRead = read;
                     var learned = Learn(choice.Subject, read.Data.Lifecycle);
+                    if (learned) RefreshChoiceLifecycles();
                     _snapshots?.Set(session, SnapshotOf([.. _sessionItems], read), cacheGeneration);
                     _notice = "";
                     if (learned && ReconsiderDefault()) return;
@@ -351,7 +355,7 @@ public sealed partial class PullRequestContextViewModel {
     }
     void ApplyChoices(bool listed) {
         if (_selected is null) ApplyRequestedSubject();
-        var incoming = _sessionItems.Select(link => new PullRequestChoice(link)).ToList();
+        var incoming = _sessionItems.Select(link => WithKnownLifecycle(new PullRequestChoice(link))).ToList();
         var previous = _selected?.Subject;
         var selected = _explicitSelection ? incoming.FirstOrDefault(choice => choice.Subject == previous) : null;
         if (_explicitSelection && selected is null && _selected is not null) {
@@ -395,7 +399,56 @@ public sealed partial class PullRequestContextViewModel {
     /// An overview the card has read is fresher than the list row it was chosen from, which waits
     /// for the next list refresh.
     bool IsSettled(PullRequestChoice choice) => LifecycleOf(choice) is "merged" or "closed";
-    string? LifecycleOf(PullRequestChoice choice) => _lifecycles.GetValueOrDefault(choice.Subject) ?? choice.Link.Lifecycle;
+    string? LifecycleOf(PullRequestChoice choice) => Freshest(_lifecycles.GetValueOrDefault(choice.Subject), choice.Link.Lifecycle);
+    /// A read is fresher than the list row unless the row has since seen the PR merge or close: either source
+    /// reporting it settled wins, as a PR rarely leaves that state.
+    static string? Freshest(string? read, string? listed) => (read, listed) switch {
+        (null, _) or (_, "merged") => listed,
+        ("merged" or "closed", _) => read,
+        (_, "closed") => listed,
+        _ => read,
+    };
+    PullRequestChoice WithKnownLifecycle(PullRequestChoice choice) => choice with { KnownLifecycle = LifecycleOf(choice) };
+    /// Replaces in place each choice whose status changed, so an open list keeps its items and the selection.
+    void RefreshChoiceLifecycles() {
+        _updatingChoices = true;
+        try {
+            for (var i = 0; i < _choices.Count; i++) {
+                var updated = WithKnownLifecycle(_choices[i]);
+                if (updated == _choices[i]) continue;
+                _choices[i] = updated;
+                if (_selected?.Subject == updated.Subject) _selected = updated;
+            }
+        } finally { _updatingChoices = false; }
+        this.RaisePropertyChanged(nameof(Selected));
+    }
+    internal bool IsProbing => _probing;
+    /// A list row's lifecycle can lag a merge by minutes, so opening the list reads every other choice's,
+    /// at most once a minute each. The selected one has its own overview poll, and a merged one stays merged.
+    public void ProbeChoices() {
+        if (_disposed || _legacy || _stopped || _probing || _session is not { } session
+            || ReadRetryAt > _time.GetUtcNow().UtcDateTime) return;
+        var due = _choices
+            .Where(choice => choice.IsAvailable && choice.Subject != _selected?.Subject && LifecycleOf(choice) != "merged"
+                && !(_probedAt.TryGetValue(choice.Subject, out var at) && _time.GetElapsedTime(at) < ProbeEvery))
+            .Select(choice => choice.Subject).ToList();
+        if (due.Count == 0) return;
+        _probing = true;
+        Start(async ct => {
+            var read = new List<(PullRequestSubjectDto Subject, string? Lifecycle)>();
+            foreach (var subject in due) {
+                var overview = await _source.OverviewAsync(session, subject, ct).ConfigureAwait(false);
+                if (overview.Kind is PullRequestReadKind.Ready or PullRequestReadKind.Stale && overview.Data is { } data) read.Add((subject, data.Lifecycle));
+                // A refusal with a retry time is the user's read budget; the rest can wait for the next open.
+                else if (overview.RetryAt is not null) break;
+            }
+            return () => {
+                var now = _time.GetTimestamp();
+                foreach (var (subject, lifecycle) in read) { _probedAt[subject] = now; Learn(subject, lifecycle); }
+                RefreshChoiceLifecycles();
+            };
+        }, () => _probing = false);
+    }
     /// True when the subject's lifecycle is new or has changed.
     bool Learn(PullRequestSubjectDto subject, string? lifecycle) {
         if (lifecycle is null) return false;
