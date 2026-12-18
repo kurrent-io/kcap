@@ -15,7 +15,7 @@ public class KiroCrewPathsTests {
     public async Task Hook_stays_under_the_kiro_root_when_the_crew_root_moves() {
         var paths = new KiroCrewPaths("/h/.kiro", "/custom/crew");
 
-        await Assert.That(Path.GetDirectoryName(paths.SpawnHook)).IsEqualTo(Path.Combine("/h/.kiro", "hooks"));
+        await Assert.That(Path.GetDirectoryName(paths.SpawnHook)).IsEqualTo(Path.GetDirectoryName(Path.Combine("/h/.kiro", "hooks", "x")));
         await Assert.That(paths.SkillsDir).IsEqualTo(Path.Combine("/custom/crew", "skills"));
     }
 
