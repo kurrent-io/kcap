@@ -29,12 +29,6 @@ public partial class ChatTabViewSmokeTests {
     static ChatTurnOutlineToggle OutlineToggle(ChatTurnNavigator navigator) => navigator.FindControl<ChatTurnOutlineToggle>("OutlineToggle")!;
     static ListBox TurnOutline(ChatTurnNavigator navigator) => navigator.FindControl<ListBox>("TurnList")!;
 
-    static void TurnPreview(bool enabled) {
-        var resources = Application.Current!.Resources;
-        if (enabled) resources[ChatTabView.TurnNavigatorResource] = true;
-        else resources.Remove(ChatTabView.TurnNavigatorResource);
-    }
-
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Navigator_keeps_the_thumb_and_inspector_divider_operable_in_the_workspace() => RunOnUiAsync(async () => {
@@ -73,13 +67,7 @@ public partial class ChatTabViewSmokeTests {
             var chatView = workspace.GetVisualDescendants().OfType<ChatTabView>().Single();
             var scroll = chatView.GetVisualDescendants().OfType<ScrollViewer>().Single(x => x.Name == "ChatScroll");
             var bar = scroll.GetTemplateDescendants().OfType<ScrollBar>().Single(x => x.Orientation == Orientation.Vertical);
-            var thumb = bar.GetTemplateDescendants().OfType<Thumb>().Single();
             await Assert.That(splitter.IsEffectivelyVisible).IsTrue();
-            var oldOffset = scroll.Offset.Y;
-            Drag(Center(thumb), new Vector(0, -75));
-            await Assert.That(scroll.Offset.Y).IsLessThan(oldOffset);
-
-            TurnPreview(true);
             Present();
             var pane = ((MainWindow)window).Panes;
             var width = pane.ContextWidth;
@@ -89,7 +77,7 @@ public partial class ChatTabViewSmokeTests {
             var map = navigator.FindControl<ChatTurnMap>("TurnMap")!;
             var viewport = map.Viewport()!.Value;
             var grab = map.TranslatePoint(new Point(map.Bounds.Width / 2, viewport.Top + viewport.Height / 2), window)!.Value;
-            oldOffset = scroll.Offset.Y;
+            var oldOffset = scroll.Offset.Y;
             Drag(grab, new Vector(0, -55));
             await Assert.That(scroll.Offset.Y).IsLessThan(oldOffset);
             await Assert.That(pane.ContextWidth).IsEqualTo(width);
@@ -113,14 +101,13 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(chatView.GetVisualDescendants().OfType<ScrollViewer>()
                 .Single(x => x.Name == "ChatScroll")).IsSameReferenceAs(scroll);
         } finally {
-            TurnPreview(false);
             AppearanceScope.ResetReading(reading);
         }
     });
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Navigator_replaces_the_scrollbar_and_can_be_disabled_while_open() => RunOnUiAsync(async () => {
+    public Task Navigator_replaces_the_scrollbar() => RunOnUiAsync(async () => {
         var app = Application.Current!;
         // Taken before the host's window activates, which applies the platform's own setting.
         var hadScrollbarPreference = app.Resources.TryGetValue(DesktopScrollbarPreference.ResourceKey, out var scrollbarPreference);
@@ -131,16 +118,12 @@ public partial class ChatTabViewSmokeTests {
             app.Resources[DesktopScrollbarPreference.ResourceKey] = true;
             await host.AttachAsync(Tmp.CreateFile("navigator.jsonl", string.Join('\n', UnevenHistory()) + "\n"));
             host.Chat.ComposerText = "Synthetic draft";
-            await Assert.That(host.View.GetVisualDescendants().OfType<ChatTurnNavigator>().Any()).IsFalse();
             var original = host.Scroll;
-            await Assert.That(original.AllowAutoHide).IsTrue();
-
             palette.TryApply(DesktopTheme.Light);
             reading.Apply(new DesktopAppearancePreferences(DesktopDensity.Compact));
             // Applying a reading layout reads the platform's scrollbar setting again.
             app.Resources[DesktopScrollbarPreference.ResourceKey] = true;
             ReducedMotion.OverrideForTesting(true);
-            TurnPreview(true);
             host.Settle();
             var navigator = Navigator(host.View);
             var button = OutlineToggle(navigator);
@@ -341,21 +324,18 @@ public partial class ChatTabViewSmokeTests {
             host.Press(PhysicalKey.Enter);
             var readingRow = host.View.NavigatorPanel!.GetReadingAnchor()?.Row;
             await Assert.That(readingRow).IsNotNull();
-            TurnPreview(false);
+            host.Press(PhysicalKey.Escape);
             host.Settle();
-            await Assert.That(host.View.GetVisualDescendants().OfType<ChatTurnNavigator>().Any()).IsFalse();
             await Assert.That(host.Scroll).IsSameReferenceAs(original);
-            await Assert.That(original.AllowAutoHide).IsTrue();
-            await Assert.That(original.VerticalScrollBarVisibility).IsEqualTo(ScrollBarVisibility.Auto);
+            await Assert.That(bar.IsEffectivelyVisible).IsFalse();
             await Assert.That(disclosure.ExpandCollapseState).IsEqualTo(ExpandCollapseState.Collapsed);
             app.Resources[DesktopScrollbarPreference.ResourceKey] = false;
             host.Settle();
-            await Assert.That(bar.AllowAutoHide).IsFalse();
+            await Assert.That(bar.IsEffectivelyVisible).IsFalse();
             await Assert.That(host.Window.FocusManager.GetFocusedElement()).IsNotNull();
             await Assert.That(host.View.NavigatorPanel.GetReadingAnchor()?.Row).IsSameReferenceAs(readingRow);
             await Assert.That(host.Chat.ComposerText).IsEqualTo("Synthetic draft");
         } finally {
-            TurnPreview(false);
             ReducedMotion.OverrideForTesting(null);
             AppearanceScope.ResetReading(reading);
             palette.TryApply(DesktopTheme.Light);
@@ -375,7 +355,6 @@ public partial class ChatTabViewSmokeTests {
         try {
             palette.TryApply(DesktopTheme.Dark);
             reading.Apply(new DesktopAppearancePreferences());
-            TurnPreview(true);
             var lines = Enumerable.Range(1, 5000).SelectMany(i => new[] {
                 UserLine.Replace("hello", $"Synthetic prompt {i}"), AssistantLinkLine,
             });
@@ -453,7 +432,6 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(host.Scroll.Offset.Y).IsGreaterThan(host.Scroll.Extent.Height / 2);
             await Assert.That(items.GetRealizedContainers().Count()).IsLessThan(60);
         } finally {
-            TurnPreview(false);
             AppearanceScope.ResetReading(reading);
             palette.TryApply(DesktopTheme.Light);
             await host.CloseAsync();
@@ -466,7 +444,6 @@ public partial class ChatTabViewSmokeTests {
         var host = new Host(marks: false);
         try {
             ReducedMotion.OverrideForTesting(true);
-            TurnPreview(true);
             var lines = Enumerable.Range(1, 40).SelectMany(i => new[] { UserLine.Replace("hello", $"Prompt {i}"), AssistantLinkLine });
             var path = Tmp.CreateFile("hold.jsonl", string.Join('\n', lines) + "\n");
             await host.LoadAsync(path);
@@ -506,7 +483,6 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(host.Chat.Items.Count).IsGreaterThan(rowsBefore);
             await Assert.That(host.Scroll.Offset.Y).IsGreaterThanOrEqualTo(host.Scroll.ScrollBarMaximum.Y - 2);
         } finally {
-            TurnPreview(false);
             ReducedMotion.OverrideForTesting(null);
             await host.CloseAsync();
         }
@@ -518,7 +494,6 @@ public partial class ChatTabViewSmokeTests {
         var host = new Host(marks: false);
         try {
             ReducedMotion.OverrideForTesting(true);
-            TurnPreview(true);
             var lines = Enumerable.Range(1, 40).SelectMany(i => new[] { UserLine.Replace("hello", $"Prompt {i}"), AssistantLinkLine });
             var path = Tmp.CreateFile("focus-ring.jsonl", string.Join('\n', lines) + "\n");
             await host.LoadAsync(path);
@@ -568,7 +543,6 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(host.View.NavigatorTranscript.IsVisualAncestorOf(Focused())).IsTrue();
             await Assert.That(Ringed()).IsTrue();
         } finally {
-            TurnPreview(false);
             ReducedMotion.OverrideForTesting(null);
             await host.CloseAsync();
         }
@@ -580,7 +554,6 @@ public partial class ChatTabViewSmokeTests {
         var host = new Host(marks: false);
         try {
             ReducedMotion.OverrideForTesting(true);
-            TurnPreview(true);
             var lines = Enumerable.Range(1, 40).SelectMany(i => new[] { UserLine.Replace("hello", $"Prompt {i}"), AssistantLinkLine });
             var path = Tmp.CreateFile("filter.jsonl", string.Join('\n', lines) + "\n");
             await host.LoadAsync(path);
@@ -622,7 +595,6 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(list.IsEffectivelyVisible).IsFalse();
             await Assert.That(host.View.NavigatorTranscript.ContainerFromItem(target)).IsNotNull();
         } finally {
-            TurnPreview(false);
             ReducedMotion.OverrideForTesting(null);
             await host.CloseAsync();
         }
@@ -634,7 +606,6 @@ public partial class ChatTabViewSmokeTests {
         var host = new Host(marks: false);
         try {
             ReducedMotion.OverrideForTesting(true);
-            TurnPreview(true);
             var lines = Enumerable.Range(1, 40).SelectMany(i => new[] { UserLine.Replace("hello", $"Prompt {i}"), AssistantLinkLine });
             var path = Tmp.CreateFile("unsaved-hold.jsonl", string.Join('\n', lines) + "\n");
             await host.LoadAsync(path);
@@ -654,7 +625,6 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(host.Chat.Items.Count).IsGreaterThan(rowsBefore);
             await Assert.That(host.Scroll.Offset.Y).IsGreaterThanOrEqualTo(host.Scroll.ScrollBarMaximum.Y - 2);
         } finally {
-            TurnPreview(false);
             ReducedMotion.OverrideForTesting(null);
             await host.CloseAsync();
         }
@@ -665,7 +635,6 @@ public partial class ChatTabViewSmokeTests {
     public Task Navigator_reveals_a_folded_prompt_and_keeps_the_bookmark_and_find_query() => RunOnUiAsync(async () => {
         var host = new Host();
         try {
-            TurnPreview(true);
             var lines = Enumerable.Range(1, 20).SelectMany(i => new[] {
                 UserLine.Replace("hello", $"Review patch {i}"), AssistantLinkLine,
             });
@@ -697,7 +666,6 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(host.Chat.Find.Query).IsEqualTo("Review patch");
             await Assert.That(host.View.FindControl<ItemsControl>("ChatItems")!.ContainerFromItem(second)).IsNotNull();
         } finally {
-            TurnPreview(false);
             await host.CloseAsync();
         }
     });
@@ -707,7 +675,6 @@ public partial class ChatTabViewSmokeTests {
     public Task Expanding_a_folded_topic_at_the_end_lists_each_of_its_turns_once() => RunOnUiAsync(async () => {
         var host = new Host();
         try {
-            TurnPreview(true);
             var lines = Enumerable.Range(1, 8).SelectMany(i => new[] { UserLine.Replace("hello", $"Step {i}"), AssistantLinkLine });
             await host.LoadAsync(Tmp.CreateFile("last-fold.jsonl", string.Join('\n', lines) + "\n"));
             host.Chat.Topics.ToggleChange(host.Chat.Items.OfType<UserTurnItem>().Skip(5).First());
@@ -725,7 +692,6 @@ public partial class ChatTabViewSmokeTests {
                 .Select(entry => entry.Number).Where(number => number.Length > 0).ToList();
             await Assert.That(numbers).IsEquivalentTo(Enumerable.Range(1, 8).Select(i => i.ToString(CultureInfo.CurrentCulture)), CollectionOrdering.Matching);
         } finally {
-            TurnPreview(false);
             await host.CloseAsync();
         }
     });
@@ -750,7 +716,6 @@ public partial class ChatTabViewSmokeTests {
         try {
             await WaitUntilAsync(() => chat.Items.Count == 300, what: "the loaded tail");
             var baseline = server.RequestCount;
-            TurnPreview(true);
             await WaitUntilAsync(() => view.GetVisualDescendants().OfType<ChatTurnNavigator>().Any(n => n.IsVisible), what: "the remote turn navigator");
             // The poll resumes above Render priority, so the navigator's first layout pass, which puts the toggle
             // in the tree where it can take focus, may still be queued.
@@ -786,7 +751,6 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(list.IsEffectivelyVisible).IsTrue();
             await Assert.That(list.Items.OfType<ChatTurnOutlineEntry>().Select(entry => entry.Summary)).Contains("Prompt 330");
         } finally {
-            TurnPreview(false);
             window.Close();
             await chat.TeardownAsync();
         }
@@ -828,7 +792,6 @@ public partial class ChatTabViewSmokeTests {
             Frames(20);
             await Assert.That(server.Requests.Count).IsEqualTo(1);
             await Assert.That(BandShown()).IsFalse();
-            TurnPreview(true);
             await WaitUntilAsync(() => view.GetVisualDescendants().OfType<ChatTurnNavigator>().Any(n => n.IsVisible), what: "the remote turn navigator");
             var navigator = Navigator(view);
             var map = navigator.FindControl<ChatTurnMap>("TurnMap")!;
@@ -869,7 +832,6 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(first).IsNotNull();
             await Assert.That(first!.Value).IsBetween(0, Scroll().Viewport.Height / 2);
         } finally {
-            TurnPreview(false);
             window.Close();
             await chat.TeardownAsync();
         }
@@ -903,7 +865,6 @@ public partial class ChatTabViewSmokeTests {
         }
         window.Show();
         try {
-            TurnPreview(true);
             await WaitUntilAsync(() => chat.Items.Count == RemoteTranscriptFeed.Window, what: "the loaded tail");
             Settle();
             var map = Navigator(view).FindControl<ChatTurnMap>("TurnMap")!;
@@ -925,7 +886,6 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(map.Translate(place, toHeld: true)).IsEqualTo(place).Within(0.5);
             release.SetResult();
         } finally {
-            TurnPreview(false);
             window.Close();
             await chat.TeardownAsync();
         }
@@ -937,7 +897,6 @@ public partial class ChatTabViewSmokeTests {
         var host = new Host(marks: false);
         try {
             ReducedMotion.OverrideForTesting(true);
-            TurnPreview(true);
             var lines = Enumerable.Range(1, 40).SelectMany(i => new[] { UserLine.Replace("hello", $"Prompt {i}"), AssistantLinkLine });
             await host.LoadAsync(Tmp.CreateFile("pill-moves.jsonl", string.Join('\n', lines) + "\n"));
             var navigator = Navigator(host.View);
@@ -961,7 +920,6 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(outline.IsEffectivelyVisible).IsFalse();
             await Assert.That(host.View.NavigatorTranscript.ContainerFromItem(target)).IsNotNull();
         } finally {
-            TurnPreview(false);
             ReducedMotion.OverrideForTesting(null);
             await host.CloseAsync();
         }
@@ -972,7 +930,6 @@ public partial class ChatTabViewSmokeTests {
     public Task Output_arriving_during_a_drag_shows_no_preview() => RunOnUiAsync(async () => {
         var host = new Host(marks: false);
         try {
-            TurnPreview(true);
             var lines = Enumerable.Range(1, 40).SelectMany(i => new[] { UserLine.Replace("hello", $"Prompt {i}"), AssistantLinkLine });
             var path = Tmp.CreateFile("drag-refresh.jsonl", string.Join('\n', lines) + "\n");
             await host.LoadAsync(path);
@@ -995,7 +952,6 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(peek.IsEffectivelyVisible).IsFalse();
             host.Window.MouseUp(mark.WithY(mark.Y + 30), MouseButton.Left);
         } finally {
-            TurnPreview(false);
             await host.CloseAsync();
         }
     });
@@ -1008,10 +964,6 @@ public partial class ChatTabViewSmokeTests {
             // Wide enough that the column is its reading measure rather than the pane less its gutters.
             host.Window.Width = 1400;
             host.Settle();
-            var find = host.View.FindControl<Control>("FindBar")!;
-            var jump = host.View.FindControl<Button>("JumpToLatest")!;
-            var floatingWithout = (find.Margin, jump.Margin);
-            TurnPreview(true);
             var path = Tmp.CreateFile("first-turns.jsonl", "");
             await host.LoadAsync(path);
             host.Settle();
@@ -1031,15 +983,7 @@ public partial class ChatTabViewSmokeTests {
             // The composer is centred under the transcript column, which the navigator's gutter narrows.
             var items = Placed(host.View.FindControl<ItemsControl>("ChatItems")!);
             await Assert.That(Placed(composer).Center.X).IsEqualTo(items.Center.X).Within(1);
-
-            // Turned off, the navigator gives the pane back to the transcript, the composer and the floating controls.
-            TurnPreview(false);
-            host.Settle();
-            var pane = Placed(host.View.FindControl<ItemsControl>("ChatItems")!);
-            await Assert.That(Placed(composer).Center.X).IsEqualTo(pane.Center.X).Within(1);
-            await Assert.That((find.Margin, jump.Margin)).IsEqualTo(floatingWithout);
         } finally {
-            TurnPreview(false);
             await host.CloseAsync();
         }
     });
@@ -1049,7 +993,6 @@ public partial class ChatTabViewSmokeTests {
     public Task Navigator_without_multiple_turns_scrolls_as_a_thumb_until_a_second_turn_arrives() => RunOnUiAsync(async () => {
         var host = new Host(marks: false);
         try {
-            TurnPreview(true);
             var paragraph = string.Join("\\n\\n", Enumerable.Repeat(
                 "Streaming output without a prompt still needs a working scrollbar while the native bar is hidden.", 32));
             var tall = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"" + paragraph + "\"}]}}";
@@ -1116,7 +1059,6 @@ public partial class ChatTabViewSmokeTests {
             var centredPill = map.Viewport()!.Value;
             await Assert.That(centredPill.Top + centredPill.Height / 2).IsEqualTo(bare).Within(2);
         } finally {
-            TurnPreview(false);
             await host.CloseAsync();
         }
     });
