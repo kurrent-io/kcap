@@ -2613,6 +2613,63 @@ public class PullRequestContextViewModelTests {
         await h.Dispose();
     });
 
+    /// Sign-in stops the choices showing what the previous account's probes read, before the new list lands.
+    [Test]
+    public Task Sign_in_clears_the_states_probes_read() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[1] = "open";
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text == "Open", what: "probed state shown");
+
+        h.Source.ListGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.SignIn.OnNext(System.Reactive.Unit.Default);
+        Dispatcher.UIThread.RunJobs();
+
+        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text).IsEqualTo("Draft");
+        h.Source.ListGate.SetResult();
+        await h.Dispose();
+    });
+
+    /// A PR a routine refresh unlinks while a probe batch is running is not read by the rest of the batch.
+    [Test]
+    public Task A_pr_unlinked_mid_batch_is_not_probed() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft")];
+        h.Source.Lifecycles[3] = "draft";
+        h.Push(); await h.Show();
+        var release = new TaskCompletionSource();
+        h.Source.OverviewResponses.Enqueue(async (subject, _) => { await release.Task; return h.Source.Overview(subject); });
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Contains(1), what: "probe of 1 started");
+
+        var lists = h.Source.Lists;
+        h.Source.Links = [Link(1, "draft"), Link(3, "draft")];
+        h.Time.Advance(TimeSpan.FromSeconds(30));
+        await WaitUntilAsync(() => h.Source.Lists > lists && h.Vm.Choices.All(c => c.Subject.Number != 2), what: "routine refresh unlinked 2");
+        release.SetResult();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "batch settled");
+
+        await Assert.That(h.Source.OverviewNumbers).DoesNotContain(2);
+        await h.Dispose();
+    });
+
+    /// A PR listed twice is probed once.
+    [Test]
+    public Task A_pr_listed_twice_is_probed_once() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads && h.Source.OverviewNumbers.Contains(1), what: "probe settled");
+
+        await Assert.That(h.Source.OverviewNumbers.Count(n => n == 1)).IsEqualTo(1);
+        await h.Dispose();
+    });
+
     static async Task RefuseThenRelist(Harness h) {
         h.Source.ListResponses.Enqueue(new(PullRequestReadKind.Unavailable, Reason: "github_access_denied", AccessFailure: "denied"));
         h.Time.Advance(TimeSpan.FromSeconds(4));

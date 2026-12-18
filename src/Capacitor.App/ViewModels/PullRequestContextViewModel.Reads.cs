@@ -434,11 +434,7 @@ public sealed partial class PullRequestContextViewModel {
         // Only links this account's own list read admitted are probed, not ones restored or left from before a reset.
         if (_disposed || _legacy || _stopped || _probing || _session is not { } session || _listedEpoch != _lifecycleEpoch
             || ProbesHeld(utcNow)) return;
-        var due = _choices
-            .Where(choice => choice.IsAvailable && choice.Subject != _selected?.Subject && LifecycleOf(choice) != "merged"
-                && !(_probedAt.TryGetValue(choice.Subject, out var at) && _time.GetElapsedTime(at) < ProbeEvery)
-                && !HostCoolingDown(choice.Subject))
-            .Select(choice => choice.Subject).ToList();
+        var due = _choices.Select(choice => choice.Subject).Distinct().Where(ProbeDue).ToList();
         if (due.Count == 0) return;
         _probing = true;
         var (epoch, pacing) = (_lifecycleEpoch, _pacingEpoch);
@@ -449,8 +445,9 @@ public sealed partial class PullRequestContextViewModel {
                 // land between the check and the start.
                 Task<PullRequestRead<PullRequestOverviewDto>>? reading = null;
                 await OnUiAsync(() => {
-                    if (ct.IsCancellationRequested || _lifecycleEpoch != epoch || _pacingEpoch != pacing
-                        || ProbesHeld(_time.GetUtcNow().UtcDateTime) || HostCoolingDown(subject)) return;
+                    // A refresh since the batch began can have unlinked, merged or already read this subject.
+                    if (ct.IsCancellationRequested || _lifecycleEpoch != epoch || _pacingEpoch != pacing || _legacy
+                        || ProbesHeld(_time.GetUtcNow().UtcDateTime) || !ProbeDue(subject)) return;
                     _probedAt[subject] = _time.GetTimestamp();
                     try { reading = _source.OverviewAsync(session, subject, ct); }
                     catch (Exception failure) { reading = Task.FromException<PullRequestRead<PullRequestOverviewDto>>(failure); }
@@ -485,6 +482,11 @@ public sealed partial class PullRequestContextViewModel {
         // account change, and a host's rate limit outlives both.
         Task OnUiAsync(Action apply) => Dispatcher.UIThread.InvokeAsync(() => { if (!_disposed) apply(); }).GetTask();
     }
+    bool ProbeDue(PullRequestSubjectDto subject) =>
+        subject != _selected?.Subject && _choices.FirstOrDefault(choice => choice.Subject == subject) is { IsAvailable: true } choice
+        && LifecycleOf(choice) != "merged"
+        && !(_probedAt.TryGetValue(subject, out var at) && _time.GetElapsedTime(at) < ProbeEvery)
+        && !HostCoolingDown(subject);
     bool ProbesHeld(DateTime utcNow) => ReadRetryAt > utcNow || _listRetryAt > utcNow || _probeHeldUntil > utcNow;
     bool HostCoolingDown(PullRequestSubjectDto subject) =>
         _rateLimits.TryGetValue(RateLimitKey(subject), out var until) && until > _time.GetUtcNow().UtcDateTime;
