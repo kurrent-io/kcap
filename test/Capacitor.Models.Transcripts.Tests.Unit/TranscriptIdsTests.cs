@@ -219,6 +219,18 @@ public class TranscriptIdsTests {
         await Assert.That(TranscriptIds.OpenCodeToolResult("prt_tool1")).IsEqualTo(TranscriptIds.OpenCode("prt_tool1:result"));
     }
 
+    [Test]
+    public async Task Ids_of_facts_name_what_the_fact_is_about() {
+        await Assert.That(TranscriptIds.UsageAttribution(Primary)).IsEqualTo(TranscriptIds.Sibling(Primary, "usage-applied"));
+        await Assert.That(TranscriptIds.ResultAmendment(Primary, "call_1")).IsEqualTo(TranscriptIds.Sibling(Primary, "amend:call_1"));
+        await Assert.That(TranscriptIds.CodexCompletion(Primary)).IsEqualTo(TranscriptIds.Sibling(Primary, "completion"));
+        await Assert.That(TranscriptIds.CodexItem("thread", "turn", "item", "call")).IsEqualTo(HashOf("codex-item:thread:turn:item:call"));
+        await Assert.That(TranscriptIds.AntigravityEngineStep("trajectory", 7, "result")).IsEqualTo(HashOf("antigravity-step:trajectory:7:result"));
+        await Assert.That(TranscriptIds.OpenCodeUsage("msg_a")).IsEqualTo(HashOf("msg_a:usage"));
+
+        static Guid HashOf(string text) => new(XxHash128.Hash(Encoding.UTF8.GetBytes(text)));
+    }
+
     /// Fixed vectors: a later change to any derivation fails here even if the framing tests are edited too.
     [Test]
     [Arguments("sibling", "580a4b24-18bc-bc19-9676-ed805dff4bdd")]
@@ -275,11 +287,23 @@ public class TranscriptIdsTests {
     [Arguments("copilot-shutdown-usage", "7b3430c5-79c4-e4a5-aa60-1fd0b690d99b")]
     [Arguments("copilot-session-metrics", "222a87b3-7fea-3eb9-3155-dc935e8a0fec")]
     [Arguments("copilot-attachment", "ae7a9925-a70b-ed33-78a4-5d999b62b92a")]
+    [Arguments("usage-attribution", "494f9f2b-c7cc-9034-3a1b-b903c4c70ff3")]
+    [Arguments("result-amendment", "7c27ad49-7b09-972e-b3bf-d7be22d58acb")]
+    [Arguments("codex-completion", "d8c0ba09-5b45-c5e6-eaf0-43648f900a2f")]
+    [Arguments("codex-item", "557ee96a-6534-2f07-d059-10e91582edb9")]
+    [Arguments("antigravity-engine-step", "58e15891-e6a2-5bff-eed8-045d3253c6e4")]
+    [Arguments("opencode-usage", "5a52ff16-5c7f-7253-a062-c7a0b098b32a")]
     public async Task Vectors_are_fixed(string name, string expected) {
         await Assert.That(Vector(name).ToString("D")).IsEqualTo(expected);
     }
 
     internal static Guid Vector(string name) => name switch {
+        "usage-attribution" => TranscriptIds.UsageAttribution(Primary),
+        "result-amendment" => TranscriptIds.ResultAmendment(Primary, "call_1"),
+        "codex-completion" => TranscriptIds.CodexCompletion(Primary),
+        "codex-item" => TranscriptIds.CodexItem("thread", "turn", "item", "call"),
+        "antigravity-engine-step" => TranscriptIds.AntigravityEngineStep("trajectory", 7, "result"),
+        "opencode-usage" => TranscriptIds.OpenCodeUsage("msg_a"),
         "sibling"           => TranscriptIds.Sibling(Primary, "result"),
         "claude-fallback"   => TranscriptIds.ClaudeFallback(12, "{\"type\":\"user\"}"),
         "claude-block"      => TranscriptIds.ClaudeBlock(Primary, 2),
