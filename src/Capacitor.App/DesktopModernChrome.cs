@@ -6,11 +6,13 @@ using Capacitor.App.Services;
 namespace Capacitor.App;
 
 /// Applies the Modern look-and-feel classes (<c>modern</c>, <c>modernGlass</c>, <c>modernMotion</c>)
-/// to every open window and popup root, degrading glass to opaque surfaces under higher contrast or
-/// OS reduced-transparency and dropping transitions when reduced motion is active.
+/// and global accessibility gates (<c>noGlass</c>, <c>reduceMotion</c>) to every open window and popup
+/// root, degrading glass to opaque surfaces under higher contrast or OS reduced-transparency and
+/// dropping transitions when reduced motion is active.
 internal sealed class DesktopModernChrome : IDisposable {
     public const string ModernClass = "modern";
     public const string GlassClass = "modernGlass";
+    public const string NoGlassClass = "noGlass";
     public const string MotionClass = "modernMotion";
     public const string ReduceMotionClass = "reduceMotion";
     internal const string LookAndFeelResource = "KcapLookAndFeel";
@@ -71,18 +73,20 @@ internal sealed class DesktopModernChrome : IDisposable {
 
     void SyncAll() {
         var modern = _lookAndFeel == DesktopLookAndFeel.Modern;
-        var glass = modern && !_highContrast && !ReducesTransparency();
+        var noGlass = _highContrast || ReducesTransparency();
+        var glass = modern && !noGlass;
         var reduceMotion = ReducedMotion.IsOn;
         var motion = modern && !reduceMotion;
-        foreach (var root in Roots) ApplyClasses(root, modern, glass, motion, reduceMotion);
+        foreach (var root in Roots) ApplyClasses(root, modern, glass, noGlass, motion, reduceMotion);
     }
 
     void Sync(WindowBase root) {
         var modern = _lookAndFeel == DesktopLookAndFeel.Modern;
-        var glass = modern && !_highContrast && !ReducesTransparency();
+        var noGlass = _highContrast || ReducesTransparency();
+        var glass = modern && !noGlass;
         var reduceMotion = ReducedMotion.IsOn;
         var motion = modern && !reduceMotion;
-        ApplyClasses(root, modern, glass, motion, reduceMotion);
+        ApplyClasses(root, modern, glass, noGlass, motion, reduceMotion);
     }
 
     bool ReducesTransparency() => _systemReducesTransparency?.Invoke() ?? OsReducesTransparency();
@@ -113,15 +117,16 @@ internal sealed class DesktopModernChrome : IDisposable {
             && (AppKitInterop.Send(target, selector) & 0xFF) != 0;
     }
 
-    static void ApplyClasses(WindowBase root, bool modern, bool glass, bool motion, bool reduceMotion) {
+    static void ApplyClasses(WindowBase root, bool modern, bool glass, bool noGlass, bool motion, bool reduceMotion) {
         root.Classes.Set(ModernClass, modern);
         root.Classes.Set(GlassClass, glass);
+        root.Classes.Set(NoGlassClass, noGlass);
         root.Classes.Set(MotionClass, motion);
         root.Classes.Set(ReduceMotionClass, reduceMotion);
         if (root is Window window) MacTitleBar.Note(window);
     }
 
-    static void Clear(WindowBase root) => ApplyClasses(root, false, false, false, false);
+    static void Clear(WindowBase root) => ApplyClasses(root, false, false, false, false, false);
 
     public void Dispose() {
         if (_disposed) return;

@@ -638,7 +638,11 @@ public class MainWindowSmokeTests {
             var peer = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(toggle);
             await Assert.That(rail.Groups).IsEmpty();
             await Assert.That(mark.IsEffectivelyVisible).IsTrue();
-            await Assert.That(mark.GetVisualDescendants().OfType<TextBlock>().Single(t => t.IsEffectivelyVisible).Text).IsEqualTo("2");
+            var countLabel = mark.GetVisualDescendants().OfType<TextBlock>().Single(t => t.IsEffectivelyVisible);
+            var pill = window.FindControl<Border>("RailAttentionPill")!;
+            await Assert.That(countLabel.Text).IsEqualTo("2");
+            await Assert.That(countLabel.Bounds.Height).IsLessThanOrEqualTo(pill.Bounds.Height);
+            await Assert.That(pill.Bounds.Height).IsGreaterThanOrEqualTo(16);
             await Assert.That(peer.GetName()).IsEqualTo("Show sidebar: 2 sessions need attention (1 failed)");
             ToolTip.SetIsOpen(toggle, true);
             Dispatcher.UIThread.RunJobs();
@@ -1090,6 +1094,43 @@ public class MainWindowSmokeTests {
             } finally {
                 settings.Close();
                 approvals.Close();
+            }
+        });
+    }
+
+    /// Only 52pt floating-island shells take macOS's unified toolbar; 40pt modal dialogs stay on the
+    /// compact bar even in Modern so their traffic lights centre on the 40pt title band.
+    [Test]
+    public async Task Mac_title_bar_uses_compact_toolbar_for_modal_dialogs() {
+        await AvaloniaSession.RunOnUiAsync(async () => {
+            var main = new MainWindow();
+            var settings = new SettingsWindow();
+            var install = new InstallLocationWindow();
+            var about = new AboutWindow();
+            var feedback = new FeedbackWindow();
+            var update = new UpdateCheckWindow();
+            try {
+                foreach (var w in new Window[] { main, settings, install, about, feedback, update })
+                    w.Classes.Set(DesktopModernChrome.ModernClass, true);
+
+                await Assert.That(Capacitor.App.Platform.Mac.MacTitleBar.UsesUnifiedBar(main)).IsTrue();
+                await Assert.That(Capacitor.App.Platform.Mac.MacTitleBar.UsesUnifiedBar(settings)).IsTrue();
+                await Assert.That(Capacitor.App.Platform.Mac.MacTitleBar.UsesUnifiedBar(install)).IsFalse();
+                await Assert.That(Capacitor.App.Platform.Mac.MacTitleBar.UsesUnifiedBar(about)).IsFalse();
+                await Assert.That(Capacitor.App.Platform.Mac.MacTitleBar.UsesUnifiedBar(feedback)).IsFalse();
+                await Assert.That(Capacitor.App.Platform.Mac.MacTitleBar.UsesUnifiedBar(update)).IsFalse();
+
+                main.Classes.Set(DesktopModernChrome.ModernClass, false);
+                settings.Classes.Set(DesktopModernChrome.ModernClass, false);
+                await Assert.That(Capacitor.App.Platform.Mac.MacTitleBar.UsesUnifiedBar(main)).IsFalse();
+                await Assert.That(Capacitor.App.Platform.Mac.MacTitleBar.UsesUnifiedBar(settings)).IsFalse();
+            } finally {
+                main.Close();
+                settings.Close();
+                install.Close();
+                about.Close();
+                feedback.Close();
+                update.Close();
             }
         });
     }

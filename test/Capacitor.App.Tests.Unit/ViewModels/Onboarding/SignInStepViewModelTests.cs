@@ -152,21 +152,23 @@ public class SignInStepViewModelTests {
         await Assert.That(runs).IsEqualTo(1);
     }
 
-    /// Completed fires only for a committed sign-in. A cancel or a failure still has this page to answer.
+    /// Completed and AdvanceRequested fire only for a committed sign-in. A cancel or a failure still has this page to answer.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Only_a_committed_sign_in_announces_completion() {
         var (committed, cancelled, failed) = await AvaloniaSession.DispatchAsync(async () => {
-            async Task<int> CompletionsFor(AuthResult result) {
+            async Task<(int Completed, int Advances)> CompletionsFor(AuthResult result) {
                 using var h = new Harness();
                 h.Connect.Choice = ConnectChoice.Discover;
                 h.Operation = (_, _) => Task.FromResult(result);
                 var raised = 0;
+                var advances = 0;
                 h.Vm.Completed += () => raised++;
+                h.Vm.AdvanceRequested += () => advances++;
 
                 await h.SignIn();
 
-                return raised;
+                return (raised, advances);
             }
 
             return (
@@ -175,9 +177,9 @@ public class SignInStepViewModelTests {
                 await CompletionsFor(new AuthResult.Failed("nope")));
         });
 
-        await Assert.That(committed).IsEqualTo(1);
-        await Assert.That(cancelled).IsEqualTo(0);
-        await Assert.That(failed).IsEqualTo(0);
+        await Assert.That(committed).IsEqualTo((1, 1));
+        await Assert.That(cancelled).IsEqualTo((0, 0));
+        await Assert.That(failed).IsEqualTo((0, 0));
     }
 
     [Test]
@@ -708,6 +710,44 @@ public class SignInStepViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public async Task Backing_out_of_sign_in_clears_a_remembered_web_sign_up() {
+        var (afterOpen, afterBack) = await AvaloniaSession.DispatchAsync(async () => {
+            using var h = new Harness { SigningUp = true };
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            var afterOpen = h.AppState.State.WebSignUpOpenedAt;
+
+            var left = await h.Vm.CanLeaveAsync(WizardNavigation.Back, CancellationToken.None);
+            await Assert.That(left).IsTrue();
+
+            return (afterOpen, h.AppState.State.WebSignUpOpenedAt);
+        });
+
+        await Assert.That(afterOpen).IsNotNull();
+        await Assert.That(afterBack).IsNull();
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Expiring_the_sign_up_wait_clears_the_remembered_web_sign_up() {
+        var (afterOpen, afterExpire) = await AvaloniaSession.DispatchAsync(async () => {
+            using var h = new Harness { SigningUp = true };
+            var expired = 0;
+            h.Vm.SignUpExpired += () => expired++;
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            var afterOpen = h.AppState.State.WebSignUpOpenedAt;
+
+            h.Time.Advance(SignInStepViewModel.SignUpWait + TimeSpan.FromMinutes(1));
+            await WaitUntil(() => expired > 0, "the wait to expire");
+
+            return (afterOpen, h.AppState.State.WebSignUpOpenedAt);
+        });
+
+        await Assert.That(afterOpen).IsNotNull();
+        await Assert.That(afterExpire).IsNull();
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public async Task Reopening_the_sign_up_opens_the_same_page() {
         var opened = await AvaloniaSession.DispatchAsync(async () => {
             using var h = new Harness { SigningUp = true };
@@ -1035,18 +1075,20 @@ public class SignInStepViewModelTests {
             h.Connect.Choice = ConnectChoice.Discover;
             await File.WriteAllTextAsync(h.ClaimsPath, "{ this is not json");
             var raised = 0;
+            var advances = 0;
             h.Vm.Completed += () => raised++;
+            h.Vm.AdvanceRequested += () => advances++;
 
             await h.SignIn();
-            var held = raised;
+            var held = (raised, advances);
 
             await h.Vm.AcknowledgeQuarantineCommand.Execute().ToTask();
 
-            return (held, raised);
+            return (held, (raised, advances));
         });
 
-        await Assert.That(whileShown).IsEqualTo(0);
-        await Assert.That(afterAck).IsEqualTo(1);
+        await Assert.That(whileShown).IsEqualTo((0, 0));
+        await Assert.That(afterAck).IsEqualTo((1, 1));
     }
 
     [Test]

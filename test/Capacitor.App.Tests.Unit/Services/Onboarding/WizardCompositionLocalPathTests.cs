@@ -28,31 +28,40 @@ public class WizardCompositionLocalPathTests {
             new("0123456789abcdef0123456789abcdef", LocalPort, LocalSetupScript.ServerUrl, "1.0.0")));
     }
 
-    /// The first page counts the local path it recommends, so taking the recommendation leaves the total alone.
+    /// The edition chooser hides the step counter until a path is picked, and switching paths via Back starts the
+    /// newly chosen path at step 1 with that path's own total instead of counting the abandoned branch.
     [Test]
-    public async Task Choosing_the_recommended_local_edition_keeps_the_step_total() {
+    public async Task Choosing_an_edition_starts_the_step_counter_for_that_path_and_backing_out_resets_it() {
         using var harness = new WizardFixtures.GraphHarness(Config.Root);
         harness.Cli.StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(NotInstalled());
 
-        var (preselected, first, install, current) = await AvaloniaSession.DispatchAsync(async () => {
+        var (preselected, onEdition, onInstall, onSignIn) = await AvaloniaSession.DispatchAsync(async () => {
             var graph = WizardComposition.BuildGraph(harness.Options());
             await graph.ViewModel.PendingEnterForTesting;
             var edition = graph.Steps.OfType<EditionStepViewModel>().Single();
-            var first = graph.ViewModel.Eyebrow;
+            var onEdition = (graph.ViewModel.StepProgressVisible, graph.ViewModel.Eyebrow, graph.ViewModel.StepProgress.Count);
 
             await edition.ChooseLocalCommand.Execute().ToTask();
             await graph.ViewModel.PendingAdvanceForTesting;
+            var onInstall = (graph.ViewModel.Current.Id, graph.ViewModel.StepProgressVisible, graph.ViewModel.Eyebrow, graph.ViewModel.StepProgress.Count);
 
-            return (edition.LocalPreselected, first, graph.ViewModel.Eyebrow, graph.ViewModel.Current.Id);
+            await graph.ViewModel.BackCommand.Execute().ToTask();
+            await edition.SignInCommand.Execute().ToTask();
+            await graph.ViewModel.PendingAdvanceForTesting;
+            var onSignIn = (graph.ViewModel.Current.Id, graph.ViewModel.StepProgressVisible, graph.ViewModel.Eyebrow, graph.ViewModel.StepProgress.Count);
+
+            return (edition.LocalPreselected, onEdition, onInstall, onSignIn);
         }).WaitAsync(TimeSpan.FromSeconds(30));
 
-        static string Total(string eyebrow) => eyebrow.Split(" · ")[0].Split(" OF ")[1];
-
         await Assert.That(preselected).IsTrue();
-        await Assert.That(current).IsEqualTo(WizardStepId.Install);
-        await Assert.That(first).StartsWith("STEP 1 OF ");
-        await Assert.That(install).StartsWith("STEP 2 OF ");
-        await Assert.That(Total(install)).IsEqualTo(Total(first));
+        await Assert.That(onEdition).IsEqualTo((false, string.Empty, 0));
+        await Assert.That(onInstall.Id).IsEqualTo(WizardStepId.Install);
+        await Assert.That(onInstall.StepProgressVisible).IsTrue();
+        await Assert.That(onInstall.Eyebrow).StartsWith("STEP 1 OF ");
+        await Assert.That(onSignIn.Id).IsEqualTo(WizardStepId.SignIn);
+        await Assert.That(onSignIn.StepProgressVisible).IsTrue();
+        await Assert.That(onSignIn.Eyebrow).StartsWith("STEP 1 OF ");
+        await Assert.That(onSignIn.Count).IsLessThan(onInstall.Count);
     }
 
     [Test]

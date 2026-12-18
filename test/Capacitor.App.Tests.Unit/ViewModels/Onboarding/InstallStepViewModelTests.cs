@@ -516,7 +516,7 @@ public class InstallStepViewModelTests {
 
         await Assert.That(choice).IsTrue();
         await Assert.That(headlines).IsEquivalentTo(
-            ["One more step before installing", $"Installing kcap on {ThisDevice.Name}", "One more step before installing"],
+            ["Choose how search works", $"Installing kcap on {ThisDevice.Name}", "Choose how search works"],
             CollectionOrdering.Matching);
     }
 
@@ -770,5 +770,179 @@ public class InstallStepViewModelTests {
         await Assert.That(started.Count).IsEqualTo(2);
         await Assert.That(started[1]).IsEqualTo(LocalEmbeddingChoice.KeywordOnly);
         await Assert.That(started[0]).IsNotEqualTo(LocalEmbeddingChoice.KeywordOnly);
+    }
+
+    /// The progress card must stay hidden before and while search options are looked up, so it never flashes ahead of the choice.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Progress_stays_hidden_while_preparing_the_search_choice() {
+        var enteredOffer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var offer = new TaskCompletionSource<LocalEmbeddingModelManifest?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cli   = new FakeKcapCli();
+
+        var (before, during, after) = await AvaloniaSession.DispatchAsync(async () => {
+            var install = new InstallStepViewModel(
+                Controller(cli, LocalSetupScript.NoSetup(Config), Probe()), () => "default", () => "default", () => true,
+                _ => {
+                    enteredOffer.TrySetResult();
+                    return offer.Task;
+                });
+            var before = (install.ProgressVisible, install.Preparing, install.ChoiceVisible, install.Title);
+
+            var entering = install.OnEnterAsync(CancellationToken.None);
+            await enteredOffer.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var during = (install.ProgressVisible, install.Preparing, install.ChoiceVisible, install.Title);
+
+            offer.SetResult(Offered);
+            await entering;
+            var after = (install.ProgressVisible, install.Preparing, install.ChoiceVisible, install.Title);
+
+            return (before, during, after);
+        });
+
+        await Assert.That(before).IsEqualTo((false, false, false, InstallStepViewModel.PreparingText));
+        await Assert.That(during).IsEqualTo((false, true, false, InstallStepViewModel.PreparingText));
+        await Assert.That(after).IsEqualTo((false, false, true, "Choose how search works"));
+        await Assert.That(cli.SetupLocalCallCount).IsEqualTo(0);
+    }
+
+    /// Backing out while preparation is still in flight cancels it so a late offer cannot flip ChoiceVisible afterwards.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Leaving_back_while_preparing_cancels_the_pending_lookup() {
+        var enteredOffer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var offerCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cli = new FakeKcapCli();
+
+        var (left, cancelled, choiceAfter) = await AvaloniaSession.DispatchAsync(async () => {
+            var install = new InstallStepViewModel(
+                Controller(cli, LocalSetupScript.NoSetup(Config), Probe()), () => "default", () => "default", () => true,
+                async ct => {
+                    enteredOffer.TrySetResult();
+                    try {
+                        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                        return Offered;
+                    } catch (OperationCanceledException) {
+                        offerCancelled.TrySetResult();
+                        throw;
+                    }
+                });
+
+            var entering = install.OnEnterAsync(CancellationToken.None);
+            await enteredOffer.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            var left = await install.CanLeaveAsync(WizardNavigation.Back, CancellationToken.None);
+            await offerCancelled.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await entering;
+
+            return (left, offerCancelled.Task.IsCompletedSuccessfully, install.ChoiceVisible);
+        });
+
+        await Assert.That(left).IsTrue();
+        await Assert.That(cancelled).IsTrue();
+        await Assert.That(choiceAfter).IsFalse();
+        await Assert.That(cli.SetupLocalCallCount).IsEqualTo(0);
+    }
+
+    /// Going Back during Repair-again preparation and returning before the cancelled lookup exits must still
+    /// prepare cleanly and show the search choice without overlapping preparations.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Reentering_before_cancelled_repair_again_preparation_exits_still_shows_the_choice() {
+        var firstLookupEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirstLookup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var activeLookups = 0;
+        var maxConcurrentLookups = 0;
+        var lookupCalls = 0;
+        var repairCalls = 0;
+        var cli = new FakeKcapCli();
+
+        var (choiceVisible, preparingAfter, calls) = await AvaloniaSession.DispatchAsync(async () => {
+            var install = new InstallStepViewModel(
+                Controller(cli, LocalSetupScript.NoSetup(Config), Probe()), () => "default", () => "default", () => true,
+                async ct => {
+                    var call = Interlocked.Increment(ref lookupCalls);
+                    var active = Interlocked.Increment(ref activeLookups);
+                    maxConcurrentLookups = Math.Max(maxConcurrentLookups, active);
+                    try {
+                        if (call == 1) {
+                            firstLookupEntered.TrySetResult();
+                            // Delay exiting even after cancellation so re-entry races the unwinding run.
+                            await releaseFirstLookup.Task;
+                            ct.ThrowIfCancellationRequested();
+                        }
+                        return Offered;
+                    } finally {
+                        Interlocked.Decrement(ref activeLookups);
+                    }
+                },
+                repairClients: _ => Task.FromResult<ClientRepairOutcome>(
+                    Interlocked.Increment(ref repairCalls) == 1
+                        ? new ClientRepairOutcome.Unrepairable("/usr/local/bin/kcap")
+                        : new ClientRepairOutcome.Clear()));
+
+            await install.OnEnterAsync(CancellationToken.None);
+            await Assert.That(install.ClientProblemVisible).IsTrue();
+
+            var repairAgain = install.RepairAgainCommand.Execute().ToTask();
+            await firstLookupEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+            var left = await install.CanLeaveAsync(WizardNavigation.Back, CancellationToken.None);
+            await Assert.That(left).IsTrue();
+
+            // Re-enter BEFORE the cancelled repair-again lookup has finished unwinding.
+            var reentry = install.OnEnterAsync(CancellationToken.None);
+            releaseFirstLookup.TrySetResult();
+            await repairAgain;
+            await reentry;
+
+            return (install.ChoiceVisible, install.Preparing, lookupCalls);
+        });
+
+        await Assert.That(choiceVisible).IsTrue();
+        await Assert.That(preparingAfter).IsFalse();
+        await Assert.That(calls).IsEqualTo(2);
+        await Assert.That(maxConcurrentLookups).IsEqualTo(1);
+    }
+
+    /// Closing onboarding detaches the step without cancelling an in-flight client repair (which runs
+    /// on the app-lifetime token so an npm update is not abandoned mid-flight), while preventing late
+    /// completion from advancing or showing choices on the detached view model.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Detaching_during_client_repair_leaves_repair_running_and_suppresses_late_ui_updates() {
+        var repairStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finishRepair = new TaskCompletionSource<ClientRepairOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var repairCancelled = false;
+        var offerCalled = false;
+        var cli = new FakeKcapCli();
+
+        var (cancelledAfterDetach, choiceVisible, clientProblemVisible) = await AvaloniaSession.DispatchAsync(async () => {
+            var install = new InstallStepViewModel(
+                Controller(cli, LocalSetupScript.NoSetup(Config), Probe()), () => "default", () => "default", () => true,
+                _ => {
+                    offerCalled = true;
+                    return Task.FromResult<LocalEmbeddingModelManifest?>(Offered);
+                },
+                repairClients: async ct => {
+                    using var _ = ct.Register(() => repairCancelled = true);
+                    repairStarted.TrySetResult();
+                    return await finishRepair.Task;
+                });
+
+            var entering = install.OnEnterAsync(CancellationToken.None);
+            await repairStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            install.Detach();
+            var cancelledRightAfterDetach = repairCancelled;
+            finishRepair.TrySetResult(new ClientRepairOutcome.Unrepairable("/usr/local/bin/kcap"));
+            await entering;
+
+            return (cancelledRightAfterDetach, install.ChoiceVisible, install.ClientProblemVisible);
+        });
+
+        await Assert.That(cancelledAfterDetach).IsFalse();
+        await Assert.That(repairCancelled).IsFalse();
+        await Assert.That(offerCalled).IsFalse();
+        await Assert.That(choiceVisible).IsFalse();
+        await Assert.That(clientProblemVisible).IsFalse();
     }
 }

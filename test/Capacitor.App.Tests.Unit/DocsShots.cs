@@ -9,6 +9,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.ViewModels.Onboarding;
 using Capacitor.App.Views;
+using Capacitor.App.Views.Onboarding;
 
 namespace Capacitor.App.Tests.Unit;
 
@@ -127,7 +128,8 @@ public sealed class DocsShots {
 
     [Test, DocsShot("desktop-wizard-edition")]
     public async Task The_setup_wizard_offers_the_cloud_and_local_editions() {
-        await CaptureAsync(() => DocsShotScenes.WizardAsync(Config, WizardStepId.Edition), "CloudEditionButton");
+        await CaptureAsync(() => DocsShotScenes.WizardAsync(Config, WizardStepId.Edition), "CloudEditionButton",
+            afterShow: window => window.GetVisualDescendants().OfType<OnboardingStreamBanner>().FirstOrDefault()?.SnapToEnd());
     }
 
     [Test, DocsShot("desktop-wizard-sign-in")]

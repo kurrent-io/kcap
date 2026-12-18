@@ -28,7 +28,7 @@ public class ControlVariantTests {
         public Color Canvas { get; }
 
         public Rig(string variant) {
-            var canvasKey = variant.StartsWith("onboarding", StringComparison.Ordinal) ? "OnboardingCanvasBrush" : "KcapSurfaceBrush";
+            var canvasKey = variant.StartsWith("onboarding", StringComparison.Ordinal) ? "KcapReadingPaneBrush" : "KcapSurfaceBrush";
             Canvas = ((ISolidColorBrush)Application.Current!.FindResource(canvasKey)!).Color;
             Button = new Button { Content = "Action", Classes = { variant } };
             Window = new Window {
@@ -170,6 +170,32 @@ public class ControlVariantTests {
             await Assert.That(OutlineContrast(rig.Read().Background)).IsGreaterThanOrEqualTo(3);
             rig.Hover();
             await Assert.That(OutlineContrast(rig.Read().Background)).IsGreaterThanOrEqualTo(3);
+        } finally {
+            palette.TryApply(DesktopTheme.Light);
+        }
+    });
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public Task Onboarding_primary_focus_ring_contrasts_with_the_filled_button(bool light) => AvaloniaSession.RunOnUiAsync(async () => {
+        var app = Application.Current!;
+        var palette = new DesktopPalette(app);
+        try {
+            await Assert.That(palette.TryApply(light ? DesktopTheme.Light : DesktopTheme.Dark)).IsTrue();
+            using var rig = new Rig("onboardingPrimary");
+            await Assert.That(rig.Window.TryFindResource("KcapModernFilledFocusRing", rig.Window.ActualThemeVariant, out var ring)).IsTrue();
+            var expectedRing = (BoxShadows)ring!;
+            rig.TabFocus();
+
+            var focused = rig.Read();
+            await Assert.That(focused.Shadow).IsEqualTo(expectedRing);
+            await Assert.That(Contrast(focused.Border, focused.Background)).IsGreaterThanOrEqualTo(3);
+
+            rig.Hover();
+            var hovered = rig.Read();
+            await Assert.That(hovered.Shadow).IsEqualTo(expectedRing);
+            await Assert.That(Contrast(hovered.Border, hovered.Background)).IsGreaterThanOrEqualTo(3);
         } finally {
             palette.TryApply(DesktopTheme.Light);
         }
@@ -412,7 +438,8 @@ public class ControlVariantTests {
                 await Assert.That(palette.TryApply(theme)).IsTrue();
                 chrome.Apply(DesktopLookAndFeel.Modern, highContrast: false);
 
-                foreach (var variant in new[] { "kcapPrimary", "kcapChip", "kcapGhost", "kcapDanger", "kcapDangerFill", "acpOption" }) {
+                foreach (var variant in new[] { "kcapPrimary", "kcapChip", "kcapGhost", "kcapDanger", "kcapDangerFill", "acpOption",
+                    "onboardingPrimary", "onboardingSecondary", "onboardingQuiet", "onboardingLink" }) {
                     using var rig = new Rig(variant);
                     await Assert.That(rig.Window.Classes.Contains(DesktopModernChrome.ModernClass)).IsTrue();
                     await Assert.That(rig.Window.Classes.Contains(DesktopModernChrome.GlassClass)).IsTrue();
@@ -452,18 +479,21 @@ public class ControlVariantTests {
                     window.UpdateLayout();
                     await Assert.That(window.Classes.Contains(DesktopModernChrome.ModernClass)).IsTrue();
                     await Assert.That(window.Classes.Contains(DesktopModernChrome.GlassClass)).IsFalse();
+                    await Assert.That(window.Classes.Contains(DesktopModernChrome.NoGlassClass)).IsTrue();
                     await Assert.That(backdrop.IsEffectivelyVisible).IsFalse();
                     await Assert.That(blur.IsEffectivelyVisible).IsFalse();
 
                     reducesTransparency = false;
-                    chrome.Apply(DesktopLookAndFeel.Modern, highContrast: true);
+                    chrome.Apply(DesktopLookAndFeel.Classic, highContrast: true);
                     window.UpdateLayout();
                     await Assert.That(window.Classes.Contains(DesktopModernChrome.GlassClass)).IsFalse();
+                    await Assert.That(window.Classes.Contains(DesktopModernChrome.NoGlassClass)).IsTrue();
                     await Assert.That(blur.IsEffectivelyVisible).IsFalse();
 
                     chrome.Apply(DesktopLookAndFeel.Modern, highContrast: false);
                     Capacitor.App.Services.ReducedMotion.OverrideForTesting(true);
                     window.UpdateLayout();
+                    await Assert.That(window.Classes.Contains(DesktopModernChrome.NoGlassClass)).IsFalse();
                     await Assert.That(window.Classes.Contains(DesktopModernChrome.MotionClass)).IsFalse();
                     await Assert.That(window.Classes.Contains(DesktopModernChrome.ReduceMotionClass)).IsTrue();
                 } finally {

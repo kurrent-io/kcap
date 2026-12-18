@@ -44,6 +44,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
     AuthAttempt?   _attempt;
     ConnectIntent? _running;
     Task?          _run;
+    int            _runId;
 
     bool    _tenantPickerVisible;
     bool    _tenantChoiceMade;
@@ -51,6 +52,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
     bool    _expireAfterRun;
 
     CancellationTokenSource? _signUpClock;
+    DateTimeOffset?          _webSignUpOpenedAt;
 
     public SignInStepViewModel(
             WizardAuthService    service,
@@ -179,6 +181,8 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
 
     /// Sign-in committed and a quarantine notice, if any, has been acknowledged.
     public event Action? Completed;
+
+    public event Action? AdvanceRequested;
 
     public ObservableCollection<string>           Log     { get; } = [];
     public ObservableCollection<DiscoveredTenant> Tenants { get; } = [];
@@ -332,7 +336,9 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
     void OpenSignUp() {
         try {
             _urlOpener.Open(_signUpUrl);
-            RememberWebSignUp(_time.GetUtcNow());
+            var openedAt = _time.GetUtcNow();
+            _webSignUpOpenedAt = openedAt;
+            RememberWebSignUp(openedAt);
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: could not open the browser for sign-in: {ex.Message}");
             SetStatus("Couldn't open your browser.", isError: true,
@@ -341,18 +347,27 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
     }
 
     // A relaunch while the workspace is being created in the browser opens on sign-in rather than on the edition choice.
-    void RememberWebSignUp(DateTimeOffset? openedAt) {
-        _ = PersistAsync();
+    void RememberWebSignUp(DateTimeOffset? openedAt, DateTimeOffset? expected = null) =>
+        _ = RememberWebSignUpAsync(openedAt, expected);
 
-        async Task PersistAsync() {
-            try {
-                if (openedAt is null && (await _appState.LoadAsync().ConfigureAwait(false)).WebSignUpOpenedAt is null) return;
+    async Task RememberWebSignUpAsync(DateTimeOffset? openedAt, DateTimeOffset? expected = null) {
+        try {
+            if (openedAt is null && (await _appState.LoadAsync().ConfigureAwait(false)).WebSignUpOpenedAt is null) return;
 
-                await _appState.UpdateAsync(state => state with { WebSignUpOpenedAt = openedAt }).ConfigureAwait(false);
-            } catch (Exception ex) {
-                Console.Error.WriteLine($"kcap: could not record the browser sign-up: {ex.Message}");
-            }
+            await _appState.UpdateAsync(state =>
+                expected is null || state.WebSignUpOpenedAt == expected
+                    ? state with { WebSignUpOpenedAt = openedAt }
+                    : state).ConfigureAwait(false);
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap: could not record the browser sign-up: {ex.Message}");
         }
+    }
+
+    void ExpireSignUp() {
+        var expected = _webSignUpOpenedAt;
+        _webSignUpOpenedAt = null;
+        if (expected is not null) RememberWebSignUp(null, expected);
+        SignUpExpired?.Invoke();
     }
 
     /// The wizard closed: nothing is left to return to the edition screen.
@@ -385,7 +400,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
                 _expireAfterRun = true;
                 _attempt?.Cancel();
             } else {
-                SignUpExpired?.Invoke();
+                ExpireSignUp();
             }
         });
     }
@@ -416,6 +431,10 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
         var leaving = direction == WizardNavigation.Back || Satisfied && QuarantineNotice is null;
         // A refused move leaves the user on the wait, so its clock keeps running.
         if (leaving) StopSignUpClock();
+        if (leaving && direction == WizardNavigation.Back) {
+            _webSignUpOpenedAt = null;
+            await RememberWebSignUpAsync(null).ConfigureAwait(true);
+        }
 
         return leaving;
     }
@@ -425,10 +444,13 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
         // Busy is set before RunAsync's first await, so a re-entrant call never displaces _run.
         if (Busy) return Task.CompletedTask;
 
-        return _run = RunAsync();
+        var runId = ++_runId;
+        var run = RunAsync(runId);
+        if (!run.IsCompleted && _runId == runId) _run = run;
+        return run;
     }
 
-    async Task RunAsync() {
+    async Task RunAsync(int runId) {
         if (Connect.Intent is not { } intent) {
             Connect.Validate();
             UrlPanelVisible = true;
@@ -448,35 +470,46 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
             isError: false,
             "Complete authorization there, then return here. This window updates on its own.");
 
-        AuthAttempt attempt;
-
+        var completed = false;
         try {
-            attempt = _service.Begin(intent);
-        } catch (InvalidOperationException) {
+            AuthAttempt attempt;
+
+            try {
+                attempt = _service.Begin(intent);
+            } catch (InvalidOperationException) {
+                SetStatus("Finishing the previous attempt. Try again in a moment.", isError: false);
+
+                return;
+            }
+
+            _attempt = attempt;
+
+            var result = await attempt.Result.ConfigureAwait(true);
+
+            _attempt = null;
+            Apply(result);
+            if (!Satisfied || !TenantPickerVisible) HidePrompts();
+            ClearTransient();
+            await SurfaceQuarantineAsync().ConfigureAwait(true);
+
+            if (Satisfied) StopSignUpClock();
+            if (_expireAfterRun) {
+                _expireAfterRun = false;
+                ExpireSignUp();
+            }
+
+            completed = Satisfied && QuarantineNotice is null;
+        } finally {
             Busy = false;
-            SetStatus("Finishing the previous attempt. Try again in a moment.", isError: false);
-
-            return;
+            if (_runId == runId) _run = null;
         }
 
-        _attempt = attempt;
+        if (completed) NotifyCompleted();
+    }
 
-        var result = await attempt.Result.ConfigureAwait(true);
-
-        _attempt = null;
-        Apply(result);
-        if (!Satisfied || !TenantPickerVisible) HidePrompts();
-        ClearTransient();
-        Busy = false;
-        await SurfaceQuarantineAsync().ConfigureAwait(true);
-
-        if (Satisfied) StopSignUpClock();
-        if (_expireAfterRun) {
-            _expireAfterRun = false;
-            SignUpExpired?.Invoke();
-        }
-
-        if (Satisfied && QuarantineNotice is null) Completed?.Invoke();
+    void NotifyCompleted() {
+        Completed?.Invoke();
+        AdvanceRequested?.Invoke();
     }
 
     void Apply(AuthResult result) {
@@ -491,6 +524,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
                 _workspace = committed.CanonicalServer;
                 this.RaisePropertyChanged(nameof(ConnectionStatus));
                 Satisfied = true;
+                _webSignUpOpenedAt = null;
                 RememberWebSignUp(null);
                 SetStatus(CommittedStatus(committed), isError: false, _committedDetail);
 
@@ -580,7 +614,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
             Console.Error.WriteLine($"kcap: consent quarantine ack failed unexpectedly: {ex.Message}");
         }
 
-        if (Satisfied) Completed?.Invoke();
+        if (Satisfied) NotifyCompleted();
     }
 
     Task StartAsync(ConnectChoice choice, bool device) {
