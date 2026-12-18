@@ -74,6 +74,15 @@ public class AcpHostedAgentRuntimeFactoryRestartResumeTests {
         await Assert.That(Build(Unprobed, fake).Factory.SupportsRestartResume("acp")).IsFalse();
     }
 
+    /// <summary>A vendor whose background work kcap cannot see keeps the nudge, which is how its agent learns that work died.</summary>
+    [Test]
+    public async Task Only_kiro_comes_back_idle_without_a_turn() {
+        await using var fake = new FakeAcpAgent();
+
+        await Assert.That(Build(AcpVendorDescriptors.Kiro, fake).Factory.ResumesIdleWithoutPrompt("acp")).IsTrue();
+        await Assert.That(Build(AcpVendorDescriptors.Cursor, fake).Factory.ResumesIdleWithoutPrompt("acp")).IsFalse();
+    }
+
     [Test]
     public async Task A_restart_resume_reopens_the_ledgers_session() {
         await using var fake = new FakeAcpAgent();
