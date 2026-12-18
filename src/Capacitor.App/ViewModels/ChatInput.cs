@@ -37,6 +37,8 @@ public abstract class ChatInput : ReactiveObject, IDisposable {
     /// Raw keys in one write, not a paste: a terminal menu reads keystrokes, and bracketed paste would
     /// land as text.
     public virtual Task<bool> SendKeysAsync(byte[] keys, CancellationToken ct) => Task.FromResult(false);
+    /// Asks the agent's daemon to sign a lapsed Claude back in. True when the daemon typed what the screen asked for.
+    public virtual Task<bool> ConfirmSignInAsync(CancellationToken ct) => Task.FromResult(false);
     public virtual bool CanSendKeys => false;
     /// Whether <see cref="ResubmitAsync"/> can press Enter in the agent's composer.
     public virtual bool CanResubmit => false;

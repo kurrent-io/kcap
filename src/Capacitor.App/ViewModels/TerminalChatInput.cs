@@ -57,6 +57,12 @@ internal sealed class TerminalChatInput : ChatInput {
         CanInterrupt ? _terminal.SendEscapeAsync(ct) : Task.CompletedTask;
     public override Task<bool> SendKeysAsync(byte[] keys, CancellationToken ct) => _terminal.SendRawAsync(keys, ct);
     public override bool CanSendKeys => true;
+    public override async Task<bool> ConfirmSignInAsync(CancellationToken ct) {
+        if (_disposed) return false;
+        try { return await _ops.ConfirmSignInAsync(_agentId, ct) == SignInIpc.Sent; }
+        catch (LocalControlOpsException) { return false; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
+    }
     /// The daemon presses, and presses again, its own Enter for what it pastes
     public override bool CanResubmit => !_disposed && _terminal.CanInterrupt && !PastesThroughDaemon;
     public override Task<bool> ResubmitAsync(CancellationToken ct) =>

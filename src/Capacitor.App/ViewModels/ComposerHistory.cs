@@ -28,6 +28,9 @@ public sealed class ComposerHistory {
         _cursor--;
     }
 
+    /// The newest input the transcript recorded, or null before any.
+    public string? Latest => _entries.Count > 0 ? _entries[^1] : null;
+
     /// The chat now reads another transcript.
     /// Inputs from before every observed one, oldest first, filling only what the cap leaves.
     public void ObserveEarlier(IReadOnlyList<string> texts) {

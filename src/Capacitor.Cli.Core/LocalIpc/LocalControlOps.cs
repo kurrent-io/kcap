@@ -31,6 +31,8 @@ public interface ILocalControlOps {
     Task<SendTextResult>   CompactAsync(string agentId, CancellationToken ct) =>
         Task.FromResult(new SendTextResult(false, SendTextReasons.CompactionUnsupported, "this daemon does not compact", null));
     Task<SendTextResult>   SendTextWithAttachmentsAsync(string agentId, string text, IReadOnlyList<string> attachmentIds, CancellationToken ct);
+    /// One of the <see cref="SignInIpc"/> words. Daemons that predate the consent never answer it, so the default is unknown.
+    Task<string> ConfirmSignInAsync(string agentId, CancellationToken ct) => Task.FromResult(SignInIpc.Unknown);
     Task<DaemonSettingsAckDto> PutDaemonSettingsAsync(DaemonSettingsPutDto put, CancellationToken ct);
     /// Transport failure is returned as Ok=false with SessionRenameReasons.Transport, never thrown.
     Task<SessionRenameAckDto> RenameSessionAsync(SessionRenameDto rename, CancellationToken ct);
@@ -167,6 +169,14 @@ public sealed class LocalControlOps(DaemonStore store, string daemonName, TimePr
             JsonSerializer.Serialize(new SendTextWithAttachmentsDto(agentId, text, [.. attachmentIds]), InputIpcJsonContext.Default.SendTextWithAttachmentsDto)), ct);
 
     public Task<SendTextResult> CompactAsync(string agentId, CancellationToken ct) => ExchangeSendTextAsync(LocalFrame.CompactAgent(agentId), ct);
+    /// Answered once the daemon has typed what the lapsed agent's screen asks for, or found that nothing waits.
+    public async Task<string> ConfirmSignInAsync(string agentId, CancellationToken ct) {
+        var reply = await ExchangeAsync(LocalFrame.SignInConsent(agentId), ReplyTimeout, ct);
+        return reply switch {
+            { Type: FrameType.SignInConsentAck, Text: { } word } => word,
+            _ => throw new LocalControlOpsException(UnexpectedReply, $"unexpected daemon response to sign-in consent ({reply.Type})"),
+        };
+    }
 
     async Task<SendTextResult> ExchangeSendTextAsync(LocalFrame request, CancellationToken ct) {
         LocalFrame reply;

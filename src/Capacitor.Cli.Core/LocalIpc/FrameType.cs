@@ -102,4 +102,8 @@ public enum FrameType : byte {
     DisableSessionAck = 94, // Text = RecordingIpc.Stopped | RecordingIpc.SendInFlight | RecordingIpc.NotHeld
     SteeringSetAck = 95, // Text = SteeringSetAckDto JSON
     AgentCommandsReply = 96, // Text = JSON array of HostedAgentCommand; empty when the agent is unknown or reported none
+    // The user chose to sign a lapsed Claude back in, one-shot. Text = agent id; goes only to a daemon advertising
+    // SignInIpc.Capability; answered on SignInConsentAck.
+    SignInConsent    = 97,
+    SignInConsentAck = 98, // Text = SignInIpc.Sent | SignInIpc.NotWaiting | SignInIpc.Unknown
 }
