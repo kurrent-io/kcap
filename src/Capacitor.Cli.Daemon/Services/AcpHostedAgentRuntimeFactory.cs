@@ -154,6 +154,8 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
 
     public bool SupportsRestartResume(string? runtimeTransport) => descriptor.SupportsRestartResume;
 
+    public bool ResumesIdleWithoutPrompt(string? runtimeTransport) => descriptor.ResumesIdleWithoutPrompt;
+
     /// <summary>The configured command, or for Copilot the CLI it resolves to past VS Code's launcher, so the version
     /// probe and the update watcher read the program that runs.</summary>
     public string CliPath => descriptor.Harness is HarnessId.Copilot && ResolveCli(descriptor, config) is { } cli

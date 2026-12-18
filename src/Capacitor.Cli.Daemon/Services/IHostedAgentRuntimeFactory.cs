@@ -107,7 +107,7 @@ internal interface IHostedAgentRuntimeFactory {
     void ReleaseResumeState(string agentId) { }
 
     /// <summary>Whether a restart resume of an agent that was waiting for input can start with no prompt at all.
-    /// Only a runtime that judges the resume by its process, not by a first turn, may say so.</summary>
+    /// Only a runtime that judges the resume without a first turn may say so.</summary>
     bool ResumesIdleWithoutPrompt(string? runtimeTransport) => false;
 
     /// <summary>Whether the vendor recorded background work that did not survive a restart, with no turn on it since.

@@ -107,6 +107,11 @@ internal sealed record AcpVendorDescriptor {
     /// graceful stop than on a crash, so this is decided apart from <see cref="SupportsReconnectResume"/>.</summary>
     public bool                        SupportsRestartResume { get; }
 
+    /// <summary>Whether an agent that was waiting when the daemon restarted comes back waiting, with no turn. The
+    /// answer to <c>session/load</c> is then the only proof of the reopen, and the agent is not told that a process it
+    /// left in the background died.</summary>
+    public bool                        ResumesIdleWithoutPrompt { get; }
+
     /// <summary>Builds the <c>_meta</c> sent on <c>session/new</c> for an interactive (false) or review
     /// (true) launch, fresh per launch so no launch can alter another's. Null sends none.</summary>
     public Func<bool, JsonObject>?      SessionNewMeta { get; }
@@ -154,6 +159,7 @@ internal sealed record AcpVendorDescriptor {
             AcpBorrowedReviewContainment BorrowedReviewContainment = AcpBorrowedReviewContainment.None,
             bool                        SupportsReconnectResume = false,
             bool                        SupportsRestartResume = false,
+            bool                        ResumesIdleWithoutPrompt = false,
             Func<IReadOnlyList<Core.Acp.AcpMcpServerSpec>, LaunchIdentity, ImmutableArray<string>>?
                                         UnattendedTrustArgvBuilder = null,
             Func<bool, JsonObject>?     SessionNewMeta = null,
@@ -221,6 +227,7 @@ internal sealed record AcpVendorDescriptor {
         this.BorrowedReviewContainment = BorrowedReviewContainment;
         this.SupportsReconnectResume = SupportsReconnectResume;
         this.SupportsRestartResume   = SupportsRestartResume;
+        this.ResumesIdleWithoutPrompt = ResumesIdleWithoutPrompt;
         this.SessionNewMeta = SessionNewMeta;
         this.ToolAdmitter   = ToolAdmitter;
         this.TurnUsageReader = TurnUsageReader;
@@ -338,6 +345,7 @@ internal static class AcpVendorDescriptors {
         // session lock, and session/load is refused until a tree kill ends it.
         SupportsReconnectResume: true,
         SupportsRestartResume:   true,
+        ResumesIdleWithoutPrompt: true,
         TurnUsageReader:     KiroAcpUsage.ReadMetadata
     );
 
