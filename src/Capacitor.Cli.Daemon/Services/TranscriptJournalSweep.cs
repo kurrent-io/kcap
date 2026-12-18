@@ -65,7 +65,10 @@ internal sealed class TranscriptJournalSweep(
 
     void TrySweepSessionName(string path, DateTimeOffset cutoff) {
         try {
-            if (File.GetLastWriteTimeUtc(path) < cutoff.UtcDateTime) File.Delete(path);
+            if (File.GetLastWriteTimeUtc(path) >= cutoff.UtcDateTime) return;
+            // Kept while the journal it names is: a session running past the retention still resumes into it.
+            if (TranscriptJournal.NamedBy(stateDir, path) is { } journal && File.Exists(journal)) return;
+            File.Delete(path);
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             logger.LogWarning(ex, "Transcript journal sweep: skipped {Path}", path);
         }

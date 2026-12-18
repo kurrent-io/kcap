@@ -56,19 +56,22 @@ public class TranscriptJournalSweepTests {
     /// Antigravity spawns one child per turn, so its PID record can be absent BETWEEN turns while
     /// the runtime + journal are still live — the id-live check must save the journal even with no
     /// PID record on disk, not just alongside one.
-    /// A session's journal name is dropped once it is as old as a journal the sweep removes, and kept while younger.
+    /// A session's journal name is dropped once it is as old as a journal the sweep removes and the journal it names is
+    /// gone; it stays while younger, or while that journal is still kept.
     [Test]
-    public async Task Deletes_only_old_session_journal_names() {
+    public async Task Deletes_only_old_session_journal_names_whose_journal_is_gone() {
         using var tmp  = new TempDir();
         var time       = new FakeTimeProvider(Now);
-        var old        = tmp.CreateFile(["transcripts", "sessions", AgentFileNames.For("sess_old")], "x.jsonl");
-        var young      = tmp.CreateFile(["transcripts", "sessions", AgentFileNames.For("sess_young")], "y.jsonl");
-        File.SetLastWriteTimeUtc(old, (Now - TranscriptJournalSweep.Retention - TimeSpan.FromDays(1)).UtcDateTime);
+        var kept       = Journal(tmp, "agent-kept", TimeSpan.FromDays(1));
+        var old        = tmp.CreateFile(["transcripts", "sessions", AgentFileNames.For("sess_old")], AgentFileNames.For("agent-gone") + ".jsonl");
+        var young      = tmp.CreateFile(["transcripts", "sessions", AgentFileNames.For("sess_young")], AgentFileNames.For("agent-gone") + ".jsonl");
+        var live       = tmp.CreateFile(["transcripts", "sessions", AgentFileNames.For("sess_live")], Path.GetFileName(kept));
+        foreach (var marker in new[] { old, live }) File.SetLastWriteTimeUtc(marker, (Now - TranscriptJournalSweep.Retention - TimeSpan.FromDays(1)).UtcDateTime);
         File.SetLastWriteTimeUtc(young, (Now - TimeSpan.FromDays(1)).UtcDateTime);
 
         await Sweep(tmp, time).RunOnceAsync(CancellationToken.None);
 
-        await Assert.That((File.Exists(old), File.Exists(young))).IsEqualTo((false, true));
+        await Assert.That((File.Exists(old), File.Exists(young), File.Exists(live))).IsEqualTo((false, true, true));
     }
 
     [Test]

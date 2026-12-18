@@ -71,18 +71,27 @@ internal sealed class TranscriptJournal : IDisposable {
     /// The journal last named for <paramref name="acpSessionId"/>, which may not be on disk.
     public static string? OfSession(string stateDir, string acpSessionId) {
         var marker = SessionMarkerPath(stateDir, acpSessionId);
-        if (!File.Exists(marker)) return null;
+        return File.Exists(marker) ? NamedBy(stateDir, marker) : null;
+    }
+
+    /// The journal a session marker names, or null when it names anything else.
+    public static string? NamedBy(string stateDir, string marker) {
         var name = File.ReadAllText(marker).Trim();
         // Only a journal's own name: anything else in the marker is not a path this daemon wrote.
         if (name.Length != 70 || !name.EndsWith(".jsonl", StringComparison.Ordinal) || !name[..64].All(char.IsAsciiHexDigitLower)) return null;
         return System.IO.Path.Combine(stateDir, "transcripts", name);
     }
 
-    /// Starts <paramref name="journalPath"/> with a copy of the journal last named for <paramref name="acpSessionId"/>,
-    /// unless it already exists, as a journal reopened under its own agent's id does.
-    public static void ContinueSession(string stateDir, string acpSessionId, string journalPath) {
-        if (File.Exists(journalPath) || OfSession(stateDir, acpSessionId) is not { } prior || !File.Exists(prior)) return;
-        File.Copy(prior, journalPath);
+    /// Starts this journal with a copy of the one last named for <paramref name="acpSessionId"/>, unless it already
+    /// exists, as a journal reopened under its own agent's id does. The copy counts as this launch's file.
+    public void ContinueSession(string stateDir, string acpSessionId) {
+        if (OfSession(stateDir, acpSessionId) is not { } prior || !File.Exists(prior)) return;
+
+        using var lease = _locks.AcquireAsync(Path, _lockBound, CancellationToken.None).GetAwaiter().GetResult();
+        if (lease is null || File.Exists(Path)) return;
+
+        File.Copy(prior, Path);
+        Copied = true;
     }
 
     internal static string SessionMarkerPath(string stateDir, string acpSessionId) =>
@@ -94,6 +103,9 @@ internal sealed class TranscriptJournal : IDisposable {
     public bool IsOpen { get; private set; }
 
     public bool CreatedFile { get; private set; }
+
+    /// This launch started the file as a copy of the journal of the session it reopened.
+    public bool Copied { get; private set; }
 
     /// Set by <see cref="CompleteAsync"/>: the writer exited within the grace.
     public bool Drained { get; private set; }
@@ -121,7 +133,7 @@ internal sealed class TranscriptJournal : IDisposable {
 
             // Under the lock, immediately before the open: sampled earlier, two same-id opens can
             // both claim authorship and a failed launch then deletes the other's file.
-            CreatedFile = !File.Exists(Path);
+            CreatedFile = Copied || !File.Exists(Path);
 
             // A new file is born 0600 (UnixCreateMode), closing the umask-default window a
             // post-write chmod would otherwise leave; the chmod below still re-asserts it onto a

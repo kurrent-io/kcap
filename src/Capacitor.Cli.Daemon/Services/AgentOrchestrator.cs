@@ -3382,7 +3382,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             }
 
             journal = TranscriptJournal.ForAgent(_pidRecordRoot, agentId, _logger, _time);
-            if (cmd.ResumeSessionId is { Length: > 0 } reopening) ContinueJournal(reopening, journal.Path, agentId);
+            if (cmd.ResumeSessionId is { Length: > 0 } reopening) ContinueJournal(reopening, journal, agentId);
 
             var pinnedSessionId = cmd.ResumeSessionId is null ? MintPinnedSessionId(cmd) : null;
             var kcapSessionId = cmd.KcapSessionId
@@ -3966,10 +3966,19 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             try { await stage.DrainAsync(TranscriptJournal.CompleteGrace); } catch (Exception ex) { LogCleanupStepFailed(ex, "draining transcript redaction", agentId); }
         }
 
-        if (journal is not { IsOpen: true }) return;
+        if (journal is null) return;
+        if (!journal.IsOpen) {
+            if (journal.Copied) await DeleteFailedLaunchJournalAsync(journal, agentId);
+            return;
+        }
+
         var drained = await journal.CompleteAsync();
         if (!journal.CreatedFile || !drained) return;
 
+        await DeleteFailedLaunchJournalAsync(journal, agentId);
+    }
+
+    async Task DeleteFailedLaunchJournalAsync(TranscriptJournal journal, string agentId) {
         using var lease = await JournalPathLocks.Shared.AcquireAsync(journal.Path, TranscriptJournal.LockBound, CancellationToken.None);
         if (lease is null) return;
         try { File.Delete(journal.Path); } catch (Exception deleteEx) { LogCleanupStepFailed(deleteEx, "deleting transcript journal (failed-launch)", agentId); }
@@ -6129,8 +6138,6 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 acpCts.Token
             );
 
-            if (agent.Journal is { } bound) NameJournal(transcript.AcpSessionId, bound.Path, agent.Id);
-
             var acceptedSeq = -1L;
 
             if (reopened) {
@@ -6200,6 +6207,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
             return;
         }
+
+        if (agent.Journal is { } bound) NameJournal(transcript.AcpSessionId, bound.Path, agent.Id);
 
         _server.RegisterAcpBinding(
             agent.Id,
@@ -7734,8 +7743,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     [LoggerMessage(Level = LogLevel.Warning, Message = "Kept the worktree of agent {AgentId} at {Path} (branch {Branch}): it holds {Reason}. Remove it with `git worktree remove` once the work is saved")]
     partial void LogWorktreeKept(string agentId, string path, string branch, string reason);
 
-    void ContinueJournal(string sessionId, string journalPath, string agentId) {
-        try { TranscriptJournal.ContinueSession(_pidRecordRoot, sessionId, journalPath); }
+    void ContinueJournal(string sessionId, TranscriptJournal journal, string agentId) {
+        try { journal.ContinueSession(_pidRecordRoot, sessionId); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { LogCleanupStepFailed(e, "continuing the session's transcript journal", agentId); }
     }
 

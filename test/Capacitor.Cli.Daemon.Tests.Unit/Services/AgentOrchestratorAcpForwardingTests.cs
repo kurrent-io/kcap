@@ -53,14 +53,16 @@ public class AgentOrchestratorAcpForwardingTests {
         await Assert.That(start.RecordingConfigDir).IsNotNull().And.IsEqualTo(RecordingStore.Of(HarnessId.Cursor, null, orch.HarnessesForTest));
     }
 
-    /// <summary>A bound session names the journal it is written to, so an agent that reopens the session later continues
-    /// that journal.</summary>
+    /// <summary>A bound session names the journal it is written to, whether it bound at start or by claiming its source
+    /// before its first turn, so an agent that reopens the session later continues that journal.</summary>
     [Test]
-    public async Task A_bound_session_names_its_journal() {
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_bound_session_names_its_journal(bool claimsSource) {
         using var repoPath = GitRepo.CreateWithCommit();
 
         var server        = new CaptureServerConnection();
-        var cursorFactory = new SpyAcpHostedAgentRuntimeFactory();
+        var cursorFactory = new SpyAcpHostedAgentRuntimeFactory(vendor: "cursor") { DeferFirstTurn = claimsSource };
 
         await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
             server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
