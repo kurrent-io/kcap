@@ -94,6 +94,8 @@ internal sealed class TranscriptJournal : IDisposable {
         var staged = Path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try {
             File.Copy(prior, staged);
+            // A copy keeps its source's time, which would let the sweep take it for that expired journal before it opens.
+            File.SetLastWriteTimeUtc(staged, _time.GetUtcNow().UtcDateTime);
             File.Move(staged, Path);
         } catch {
             _discontinued = true;

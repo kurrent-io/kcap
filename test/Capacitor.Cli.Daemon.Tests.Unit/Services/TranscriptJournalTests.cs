@@ -349,6 +349,22 @@ public class TranscriptJournalTests {
         await Assert.That(TranscriptJournal.OfSession(tmp.Path, "sess_1")).IsNull();
     }
 
+    /// A journal that takes over a session's earlier chat is as new as the launch that copied it, so the sweep does not take
+    /// it for the expired journal it was copied from before the launch opens it.
+    [Test]
+    public async Task A_continued_journal_is_dated_by_its_launch() {
+        using var tmp = new TempDir();
+        var now   = new DateTimeOffset(2026, 6, 1, 0, 0, 0, TimeSpan.Zero);
+        var prior = tmp.CreateFile(["transcripts", AgentFileNames.For("agent-before") + ".jsonl"], "{}\n");
+        File.SetLastWriteTimeUtc(prior, now.UtcDateTime.AddDays(-40));
+        TranscriptJournal.NameForSession(tmp.Path, "sess_1", prior);
+        var next = TranscriptJournal.ForAgent(tmp.Path, "agent-after", NullLogger.Instance, new FakeTimeProvider(now));
+
+        next.ContinueSession(tmp.Path, "sess_1");
+
+        await Assert.That(File.GetLastWriteTimeUtc(next.Path)).IsEqualTo(now.UtcDateTime);
+    }
+
     /// A journal that could not take over the session's earlier chat is not named for the session, so the next resume
     /// still finds the journal holding that chat.
     [Test]
