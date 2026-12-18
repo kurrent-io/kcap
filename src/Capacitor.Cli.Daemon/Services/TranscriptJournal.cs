@@ -90,10 +90,14 @@ internal sealed class TranscriptJournal : IDisposable {
         using var lease = _locks.AcquireAsync(Path, _lockBound, CancellationToken.None).GetAwaiter().GetResult();
         if (lease is null || File.Exists(Path)) return;
 
+        // Staged, so a copy that fails partway never leaves a journal a later launch of this agent would take as whole.
+        var staged = Path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try {
-            File.Copy(prior, Path);
+            File.Copy(prior, staged);
+            File.Move(staged, Path);
         } catch {
             _discontinued = true;
+            try { File.Delete(staged); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             throw;
         }
 

@@ -363,6 +363,7 @@ public class TranscriptJournalTests {
         next.NameForSession(tmp.Path, "sess_1");
 
         await Assert.That(TranscriptJournal.OfSession(tmp.Path, "sess_1")).IsEqualTo(prior);
+        await Assert.That(Directory.GetFiles(Path.Combine(tmp.Path, "transcripts"))).IsEquivalentTo(new[] { prior });
     }
 
     [Test]
