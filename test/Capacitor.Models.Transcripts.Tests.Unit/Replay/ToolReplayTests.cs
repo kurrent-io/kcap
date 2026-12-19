@@ -228,6 +228,19 @@ public class ToolReplayTests {
         await Assert.That(reused.Uses.SelectMany(u => u.Interrupts)).IsEmpty();
     }
 
+    /// The slot and the id name different calls, so nothing says which one was approved.
+    [Test]
+    [Arguments("a", 0, true)]
+    [Arguments("a", 1, false)]
+    public async Task An_approval_whose_references_disagree_is_about_no_call(string callId, int slot, bool agrees) {
+        var ask = Event("ask", CanonicalEventTypes.InterruptIssued, $$"""{"request_id":"r1","kind":"permission","call_id":"{{callId}}","call_event_id":"calls","call_index":{{slot}}}""");
+        var history = Read(Call("calls", """{"call_id":"a","tool_name":"t"}""", """{"call_id":"b","tool_name":"t"}"""), ask);
+
+        await Assert.That(history.Interrupts.Single().Call is not null).IsEqualTo(agrees);
+        await Assert.That(history.Uses.Sum(u => u.Interrupts.Count)).IsEqualTo(agrees ? 1 : 0);
+        await Assert.That(history.Rejected.Count).IsEqualTo(agrees ? 0 : 1);
+    }
+
     [Test]
     public async Task Two_names_for_an_endpoint_are_shown_and_grouped_under_neither() {
         static CanonicalEvent Mcp(string server) =>

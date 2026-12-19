@@ -42,7 +42,7 @@ static class InterruptJoin {
 
     static RecordingSource Owner(RecordingSource source, string agentId) => agentId.Length == 0 ? source : source with { AgentId = agentId };
 
-    /// By the event and slot when the request names them, else by a call id that source used for one call only.
+    /// By the event and slot when the request names them, unless its call id is another's, else by a call id that source used for one call only.
     static ToolUseKey? CallOf(RecordingSource asked, ToolInterrupt interrupt, IReadOnlyDictionary<RecordingSource, SourceJoin> joins, ReplayReferences references) {
         var issued = interrupt.Issued;
         var evt    = new CanonicalEvent(CanonicalEventTypes.InterruptIssued, issued, interrupt.EventId, default);
@@ -60,9 +60,10 @@ static class InterruptJoin {
         }
 
         if (references.Target(log, evt, target, "call_event_id") is null) return null;
-        if (log.Call(target, issued.CallIndex) is { } call) return call;
+        if (log.Call(target, issued.CallIndex) is not { } call) references.Reject(interrupt.Source, evt, target, "call_event_id: no such call");
+        else if (issued.HasCallId && log.CallId(call) != issued.CallId) references.Reject(interrupt.Source, evt, target, "call_id: another call");
+        else return call;
 
-        references.Reject(interrupt.Source, evt, target, "call_event_id: no such call");
         return null;
     }
 }

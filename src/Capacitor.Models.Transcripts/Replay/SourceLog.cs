@@ -21,4 +21,6 @@ sealed class SourceLog(RecordingSource source) {
     /// The call a reference names; null when its event is not here or has no such slot.
     public ToolUseKey? Call(Guid eventId, uint slot) =>
         Find(eventId)?.Payload is AssistantToolCallsGenerated calls && slot < calls.ToolCalls.Count ? new(source, eventId, (int)slot) : null;
+
+    public string CallId(ToolUseKey call) => ((AssistantToolCallsGenerated)_byId[call.EventId].Payload).ToolCalls[call.Slot].CallId;
 }
