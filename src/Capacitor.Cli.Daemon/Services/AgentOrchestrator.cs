@@ -3465,7 +3465,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 ExpectedRuntimeTransport: cmd.ExpectedRuntimeTransport,
                 PersistenceProbe: () => _agents.TryGetValue(agentId, out var bound) ? bound.AcpForwarder?.Forwarder : null,
                 Account: account,
-                LaunchDispatchId: cmd.LaunchDispatchId
+                LaunchDispatchId: cmd.LaunchDispatchId,
+                StartedByOwner: cmd.StartedByOwner is true
             );
 
             HostedRuntimeStart start;

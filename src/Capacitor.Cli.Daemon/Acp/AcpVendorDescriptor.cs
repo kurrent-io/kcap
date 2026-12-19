@@ -74,6 +74,10 @@ internal sealed record AcpVendorDescriptor {
     public ImmutableArray<string>      Argv                   { get; }
     public ImmutableArray<string>      UnattendedTrustArgv    { get; }
 
+    /// <summary>Trusts the workspace of an interactive launch the daemon's owner started, for a vendor that refuses a
+    /// session in an untrusted folder. Never passed for a PR review, whose checkout the owner did not write.</summary>
+    public ImmutableArray<string>      OwnerTrustArgv         { get; }
+
     /// <summary>Builds the unattended trust argv from the launch's own injected MCP specs, for a vendor
     /// whose trust list must name each injected server's per-launch wire name (Kiro). Mutually exclusive
     /// with <see cref="UnattendedTrustArgv"/>.</summary>
@@ -178,7 +182,8 @@ internal sealed record AcpVendorDescriptor {
             bool                        InjectsKcapMcpServers = false,
             Func<Core.UserHome, AcpFailedCommandReader>?
                                         FailedCommandReader = null,
-            string?                     UnattendedSessionMode = null
+            string?                     UnattendedSessionMode = null,
+            ImmutableArray<string>      OwnerTrustArgv = default
         ) {
         // Set first: every check below names {Vendor}, which derives from this.
         this.Harness = Harness;
@@ -242,6 +247,7 @@ internal sealed record AcpVendorDescriptor {
         this.CompletesPermissionToolCall = CompletesPermissionToolCall;
         this.FailedCommandReader = FailedCommandReader;
         this.UnattendedSessionMode = UnattendedSessionMode;
+        this.OwnerTrustArgv        = OwnerTrustArgv.IsDefault ? ImmutableArray<string>.Empty : OwnerTrustArgv;
 
         if (UnattendedInteractionPolicy == AcpUnattendedInteractionPolicy.AllowlistedAutoApprove && ToolAdmitter is null)
             throw new ArgumentException(
@@ -282,6 +288,8 @@ internal static class AcpVendorDescriptors {
         Harness:             HarnessId.Cursor,
         Argv:                ["acp"],
         UnattendedTrustArgv: ["--force", "--approve-mcps", "--trust"],
+        // Cursor stores the trust for this exact folder, so a resume there needs no flag.
+        OwnerTrustArgv:      ["--trust"],
         SupportsUnattended:  true,
         ModelSelector:       ConfigOptionModelSelector.Instance,
         SupportsMcpServers:  true,

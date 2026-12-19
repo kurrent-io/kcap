@@ -260,5 +260,7 @@ internal sealed record RuntimeStartContext(
         // runtime writes its entries; every other runtime ignores it.
         InputLog?           InputLog = null,
         // The dispatch the server minted for the prompt a PTY runtime pastes; null for the daemon's own text
-        Guid?               LaunchDispatchId = null
+        Guid?               LaunchDispatchId = null,
+        // The daemon's owner chose this repository for the launch, which a vendor's workspace trust prompt would ask.
+        bool                StartedByOwner = false
     );

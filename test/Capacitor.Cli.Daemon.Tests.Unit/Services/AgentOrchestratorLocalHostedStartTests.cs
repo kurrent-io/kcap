@@ -64,6 +64,7 @@ public class AgentOrchestratorLocalHostedStartTests : IAsyncDisposable {
         await Assert.That(agent.Work).IsEqualTo(WorkLocation.BorrowedCwd);
         await Assert.That(factory.LastContext!.Worktree.Path).IsEqualTo(CanonicalPath.Resolve(cwd));
         await Assert.That(factory.LastContext.Prompt).IsEqualTo("fix the login");
+        await Assert.That(factory.LastContext.StartedByOwner).IsTrue();
         await Assert.That(_server.AgentRegisteredTitles).IsEquivalentTo([(id, (AgentStartTitle?)new AgentStartTitle("Login fix", Derived: false))]);
 
         var entry = orch.ResumeLedger!.TryRead(id)!;
