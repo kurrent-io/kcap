@@ -204,7 +204,10 @@ public static class ToolFactCheck {
 
     static bool IsEvent(string id, Guid eventId) => Guid.TryParse(id, out var parsed) && parsed == eventId;
 
-    static bool IsJsonObject(string text) {
+    /// All a body has to be for a correction to call it an MCP answer, so a checker can keep this of it and not its text.
+    public static bool IsJsonObject(string text) {
+        if (!text.AsSpan().TrimStart().StartsWith('{')) return false;
+
         try {
             using var document = JsonDocument.Parse(text);
             return document.RootElement.ValueKind == JsonValueKind.Object;
