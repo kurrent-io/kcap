@@ -321,6 +321,8 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     readonly AcpAnnouncedToolCalls? _announcedToolCalls;
     readonly string? _requiredSessionMode;
 
+    readonly Func<AcpConnection, string, string, CancellationToken, Task>? _applyReviewerProfile;
+
     // A subagent's ACP sessionId → the agent id its events carry. Entries stay after it finishes, so a
     // straggling update is still not mistaken for the hosted agent's own.
     readonly ConcurrentDictionary<string, string> _subagentAgentIds = new(StringComparer.Ordinal);
@@ -526,6 +528,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             AcpQuestionProtocol?                                                            questionProtocol = null,
             AcpFailedCommandReader?                                                         failedCommandReader = null,
             string?                                                                         requiredSessionMode = null,
+            Func<AcpConnection, string, string, CancellationToken, Task>?                   applyReviewerProfile = null,
             bool                                                                            onCrewEngine = false
         ) {
         _onCrewEngine = onCrewEngine;
@@ -535,6 +538,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         _questionProtocol = questionProtocol;
         _failedCommandReader = failedCommandReader;
         _requiredSessionMode = requiredSessionMode;
+        _applyReviewerProfile = applyReviewerProfile;
         _announcedToolCalls = completesPermissionToolCall ? new AcpAnnouncedToolCalls() : null;
         _policySnapshot = policySnapshot;
         _firstOutputDeadline = firstOutputDeadline;
@@ -1018,7 +1022,15 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         // WAITS when a model was requested and the vendor's selector RPC hangs.
         ResolvedModel = await RunHandshakeStageAsync(
                 "model_set",
-                stageCt => _modelSelector.TrySelectAsync(connection, _sessionId!, modelSource, requestedModel, _logger, stageCt),
+                async stageCt => {
+                    var model = await _modelSelector.TrySelectAsync(connection, _sessionId!, modelSource, requestedModel, _logger, stageCt).ConfigureAwait(false);
+
+                    // Last before the first prompt, so nothing can loosen the session after its limits are confirmed.
+                    if (_applyReviewerProfile is { } apply)
+                        await apply(connection, _sessionId!, cwd, stageCt).ConfigureAwait(false);
+
+                    return model;
+                },
                 ct)
             .ConfigureAwait(false);
 

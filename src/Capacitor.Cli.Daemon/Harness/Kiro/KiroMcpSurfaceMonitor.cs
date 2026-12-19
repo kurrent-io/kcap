@@ -19,6 +19,9 @@ internal sealed class KiroMcpSurfaceMonitor {
     internal const string InitializedMethod = "_kiro.dev/mcp/server_initialized";
     internal const string InitFailureMethod = "_kiro.dev/mcp/server_init_failure";
 
+    /// <summary>Kiro Crew's engine lists the session's servers and their states here, at each change.</summary>
+    internal const string EngineStatusMethod = "_kiro/mcp/status";
+
     readonly IReadOnlySet<string> _injected;
     readonly string _resultChannelWireName;
     readonly HashSet<string> _seen = new(StringComparer.Ordinal);
@@ -45,15 +48,26 @@ internal sealed class KiroMcpSurfaceMonitor {
 
     /// <summary>Judged on arrival, on the connection's own read loop.</summary>
     internal void Observe(AcpNotification notification) {
-        if (notification.Method is not (InitializedMethod or InitFailureMethod)) return;
         if (notification.Params is not { } payload) return;
-        if (!payload.TryGetProperty("serverName", out var nameElement)) return;
-        if (nameElement.GetString() is not { Length: > 0 } serverName) return;
 
+        switch (notification.Method) {
+            case InitializedMethod or InitFailureMethod when payload.Str("serverName") is { Length: > 0 } serverName:
+                Judge(serverName, started: notification.Method == InitializedMethod, failed: notification.Method == InitFailureMethod);
+                break;
+
+            case EngineStatusMethod when payload.Arr("servers") is { } servers:
+                foreach (var server in servers.EnumerateArray())
+                    if (server.Str("name") is { Length: > 0 } name)
+                        Judge(name, started: server.Str("status") == "connected", failed: server.Str("status") == "failed");
+                break;
+        }
+    }
+
+    void Judge(string serverName, bool started, bool failed) {
         lock (_gate) {
             if (_violation is not null) return;   // sticky
 
-            if (notification.Method == InitFailureMethod) {
+            if (failed) {
                 // Only the result channel's failure is fatal: without it the reviewer cannot report at
                 // all, and the round would otherwise die as a silent timeout with no diagnosis.
                 if (string.Equals(serverName, _resultChannelWireName, StringComparison.Ordinal))
@@ -76,7 +90,7 @@ internal sealed class KiroMcpSurfaceMonitor {
             // Recorded for readiness, never counted: kiro-cli (2.16.0) announces one injected server's
             // initialization more than once, and an injected name is a per-launch GUID nothing else can
             // stand up under — see the class doc.
-            _seen.Add(serverName);
+            if (started) _seen.Add(serverName);
         }
     }
 

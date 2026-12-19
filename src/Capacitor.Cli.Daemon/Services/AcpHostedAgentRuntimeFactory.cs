@@ -258,6 +258,10 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         // a non-review launch; the built MCP list for a valid review flow.
         var reviewMcp = ValidateAndBuildReviewFlowMcp(ctx, descriptor, _policy);
 
+        var crewReviewer = crewEngine is not null && reviewMcp is not null
+            ? new KiroCrewReviewerProfile(reviewMcp, ctx.LaunchIdentity)
+            : null;
+
         // A BORROWED-SNAPSHOT launch always takes the Fail policy, whatever the vendor declares.
         //
         // This is the other half of the readable-allowlist change, and without it that change is a
@@ -379,13 +383,14 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 // slips past every path rule.
                 policyCwd: ctx.Worktree.Path,
                 policyJudge: policyJudge,
-                sessionNewMeta: descriptor.SessionNewMeta,
+                sessionNewMeta: crewReviewer is null ? descriptor.SessionNewMeta : _ => crewReviewer.SessionNewMeta(),
                 turnUsageReader: descriptor.TurnUsageReader,
                 subagentReader: descriptor.SubagentReader,
                 completesPermissionToolCall: descriptor.CompletesPermissionToolCall,
                 questionProtocol: descriptor.QuestionProtocol,
                 failedCommandReader: descriptor.FailedCommandReader?.Invoke(config.Home),
-                requiredSessionMode: ctx.IsReviewFlow ? descriptor.UnattendedSessionMode : null
+                requiredSessionMode: ctx.IsReviewFlow ? descriptor.UnattendedSessionMode : null,
+                applyReviewerProfile: crewReviewer is null ? null : crewReviewer.ApplyAsync
             );
 
             // MUST precede StartAsync below: the handshake's SetLaunchStage stamps are no-ops against
@@ -949,7 +954,9 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
             // spec list session/new gets and the SAME identity. Deriving it from server ids instead
             // would be a second derivation of the same names, and that failure is silent: the
             // reviewer starts normally and can never call its own channel.
-            if (descriptor.UnattendedTrustArgvBuilder is { } buildTrustArgv)
+            if (crewEngine is not null)
+                argv.Add(KiroCrewReviewerProfile.WorkspaceTrustArgument);
+            else if (descriptor.UnattendedTrustArgvBuilder is { } buildTrustArgv)
                 argv.AddRange(buildTrustArgv(
                     ValidateAndBuildReviewFlowMcp(ctx, descriptor, resolved)!, identity));
             else
@@ -1297,7 +1304,12 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
             AcpVendorDescriptor descriptor, DaemonConfig config, Func<string, string?>? resolveVersion,
             KiroCrewEngine? crewEngine, out bool probeFailed) {
         probeFailed = false;
-        if (crewEngine is not null) return KiroCrewEngineLaunch.ReviewerRefusal;
+
+        // No version minimum: each launch confirms the engine's limits before its first prompt.
+        if (crewEngine is not null)
+            return config.KiroUnattendedReviewerEnabled
+                ? null
+                : KiroReviewerCapability.DenialReason(KiroReviewerDecision.Disabled, null, null);
 
         if (descriptor.Harness is HarnessId.Kiro) {
             var g    = GateInputsFor(descriptor, config, config.KiroUnattendedReviewerEnabled, resolveVersion);

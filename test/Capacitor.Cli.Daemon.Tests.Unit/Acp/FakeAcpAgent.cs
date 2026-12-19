@@ -178,6 +178,9 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
     /// a richer <c>models.availableModels</c> list + <c>currentModelId</c>.
     /// <see cref="BuildSessionNewResult"/> is the easiest way to build a well-formed override.
     /// </summary>
+    /// <summary>Answers a request this fake does not know; null leaves it a method-not-found error.</summary>
+    public Func<string, JsonElement?, JsonElement?>? VendorMethod { get; set; }
+
     public void SetSessionNewResult(JsonElement result) => _sessionNewResult = result;
 
     /// <summary>
@@ -519,6 +522,11 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
                 break;
 
             default:
+                if (VendorMethod?.Invoke(method, paramsElement) is { } answer) {
+                    await WriteResponseAsync(id, answer, ct).ConfigureAwait(false);
+                    break;
+                }
+
                 // Unrecognized request method: still recorded above; answer with a method-not-found
                 // error so a caller awaiting the response doesn't hang forever.
                 await WriteErrorResponseAsync(id, -32601, $"Method not found: {method}", ct).ConfigureAwait(false);
