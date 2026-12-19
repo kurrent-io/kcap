@@ -163,8 +163,9 @@ public class CodexFactsTests {
             var first = uses.Single(u => u.Call?.Operations.Single().FileRead.Path == "a.cs");
             await Assert.That((first.Result!.Body, first.Result.Outcome, first.Result.Details!.ExitCode)).IsEqualTo(("started", ToolTerms.Outcome.Failed, 2));
 
-            // A reader pairs no early output once its id is used twice, but it still reads as its call's tool says.
-            await Assert.That(uses.Single(u => u.Call is null).Result!.Outcome).IsEqualTo(secondIsCalled ? ToolTerms.Outcome.Succeeded : ToolTerms.Outcome.Unknown);
+            // Only its call says that the lines above the output are a header.
+            var second = uses.Single(u => u != first);
+            await Assert.That((second.Call?.Operations.Single().FileRead.Path, second.Result!.Outcome)).IsEqualTo(secondIsCalled ? ("b.cs", ToolTerms.Outcome.Succeeded) : (null, ToolTerms.Outcome.Unknown));
         }
     }
 

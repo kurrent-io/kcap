@@ -174,6 +174,18 @@ public class ToolReplayTests {
     }
 
     [Test]
+    [Arguments("T2", true)]
+    [Arguments("T1", false)]
+    public async Task A_result_that_came_first_answers_a_call_when_it_is_the_only_one_of_its_turn(string turn, bool isAnswer) {
+        var uses = Read(Early("first", "T1"), Early("second", "T2"), Early("third", "T1"), Call("call", [$$"""{"call_id":"c1","tool_name":"Read","arguments":{},"extensions":{{InTurn(turn)}} }"""])).Uses;
+
+        await Assert.That(uses.Single(u => u.Call is not null).Result?.Body).IsEqualTo(isAnswer ? "second" : null);
+        await Assert.That(uses.Count(u => u.Gap == ToolUseGap.NoCall)).IsEqualTo(isAnswer ? 2 : 3);
+
+        static CanonicalEvent Early(string name, string turn) => Event(name, CanonicalEventTypes.ToolResultReceived, $$"""{"call_id":"c1","result":"{{name}}","extensions":{{InTurn(turn)}} }""");
+    }
+
+    [Test]
     public async Task A_correction_does_not_say_whose_a_result_is() {
         var corrected = Amend("late", "result", $""" "outcome":"failed","extensions":{InTurn("T2")} """);
 
