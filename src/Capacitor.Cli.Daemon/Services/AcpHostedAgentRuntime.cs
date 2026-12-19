@@ -314,6 +314,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     readonly Func<bool, JsonObject>? _sessionNewMeta;
     readonly Func<AcpNotification, IReadOnlyList<AcpEventEnvelope>>? _turnUsageReader;
+    readonly AcpRunningUsageTotal? _runningUsageTotal;
     readonly Func<AcpNotification, AcpSubagentSignal?>? _subagentReader;
     readonly AcpQuestionProtocol? _questionProtocol;
 
@@ -521,6 +522,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             Func<bool, JsonObject>?                                                         sessionNewMeta = null,
             Func<JsonElement, IReadOnlySet<string>, bool>?                                  admissionMatcher = null,
             Func<AcpNotification, IReadOnlyList<AcpEventEnvelope>>?                         turnUsageReader = null,
+            bool                                                                            promptUsageIsRunningTotal = false,
             Func<AcpNotification, AcpSubagentSignal?>?                                      subagentReader = null,
             bool                                                                            completesPermissionToolCall = false,
             AcpQuestionProtocol?                                                            questionProtocol = null,
@@ -531,6 +533,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         _onCrewEngine = onCrewEngine;
         _sessionNewMeta = sessionNewMeta;
         _turnUsageReader = turnUsageReader;
+        _runningUsageTotal = promptUsageIsRunningTotal ? new AcpRunningUsageTotal() : null;
         _subagentReader  = subagentReader;
         _questionProtocol = questionProtocol;
         _failedCommandReader = failedCommandReader;
@@ -1582,8 +1585,10 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             }).ConfigureAwait(false);
 
         // A vendor with its own reader reports the turn there; reading the response too would count it twice.
-        if (_turnUsageReader is null)
-            EmitTurnUsage(AcpPromptUsage.Read(result, ResolvedModel));
+        if (_turnUsageReader is null) {
+            var usage = AcpPromptUsage.Read(result, ResolvedModel);
+            EmitTurnUsage(_runningUsageTotal is null ? usage : [.. usage.Select(u => _runningUsageTotal.TakeTurn(connection, u))]);
+        }
     }
 
     sealed record PendingTurn(string Text, TaskCompletionSource? Written);
