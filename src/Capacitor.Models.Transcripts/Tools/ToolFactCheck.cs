@@ -60,23 +60,15 @@ public static class ToolFactCheck {
         if (invocation.ParentCall is { } parent && !(parent.HasCallEventId && parent.HasCallIndex && Guid.TryParse(parent.CallEventId, out _))) return "parent_call";
         if (invocation.Inputs.Count > ToolBudget.MaxInputs) return "inputs";
 
-        return First(invocation.Inputs, input => Input(call, input)) ?? (invocation.Inputs.Count > 0 && HidesWhatRan(call) ? "inputs" : null);
+        return First(invocation.Inputs, input => Input(call, input)) ?? (invocation.Inputs.Count > 0 && RanTextCheck.IsHidden(call) ? "inputs" : null);
     }
-
-    /// A reader shows the inputs in place of the arguments, so they have to include the text that ran.
-    static bool HidesWhatRan(ToolCallInfo call) => call.Invocation.Via switch {
-        ToolTerms.Via.Shell => ShellCallCheck.HasCommand(call) && call.Invocation.Inputs.All(i => i.Role != ToolTerms.Input.Command),
-        ToolTerms.Via.Code  => call.Invocation.Inputs.All(i => i.Role != ToolTerms.Input.Code),
-        _                   => false,
-    };
 
     /// The text of an input is part of the arguments, so a reference that resolves to nothing would show nothing.
     static string? Input(ToolCallInfo call, ToolInputRef input) =>
         input.Role.Length == 0 ? "input_role"
         : input.HasOperationIndex && input.OperationIndex >= call.Operations.Count ? "operation_index"
         : ToolInputPointer.Text(call.Arguments, input.ArgumentPointer, input.Role) is null ? "argument_pointer"
-        : call.Invocation.Via == ToolTerms.Via.Shell ? ShellCallCheck.Input(call, input)
-        : null;
+        : RanTextCheck.Input(call, input);
 
     static string? Operation(ToolOperation operation) {
         if (operation.ToolKind.Length == 0) return "operation_kind";

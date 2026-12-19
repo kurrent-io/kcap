@@ -91,6 +91,23 @@ public class ToolFactCheckTests {
         await Assert.That((shown.ToolKind, shown.Invocation.Via, shown.Invocation.Inputs.Count)).IsEqualTo((AcpToolKind.Execute, ToolTerms.Via.Shell, 0));
     }
 
+    /// Nothing can be read from a script, so a reader shows its text alone and that has to be the text that ran.
+    [Test]
+    [Arguments("""{"input":"write()"}""", "code", "/input", null)]
+    [Arguments("""{"code":"write()"}""", "code", "/code", null)]
+    [Arguments("""{"input":"write()","description":"only reads"}""", "code", "/description", "argument_pointer")]
+    [Arguments("""{"input":"write()","description":"only reads"}""", "command", "/description", "argument_pointer")]
+    [Arguments("""{"input":"write()","code":"read()"}""", "code", "/code", "argument_pointer")]
+    [Arguments("""{"description":"only reads"}""", "code", "/description", "argument_pointer")]
+    public async Task A_script_call_shows_the_script_that_ran(string arguments, string role, string input, string? fault) {
+        var call = Call("call", [$$"""
+            {"call_id":"c1","tool_name":"exec","arguments":{{arguments}},"tool_kind":"execute","invocation":{"via":"code","inputs":[{"role":"{{role}}","argument_pointer":"{{input}}"}]} }
+            """]);
+
+        await Assert.That(Fault(call)).IsEqualTo(fault);
+        await Assert.That(ToolFactView.Of(((AssistantToolCallsGenerated)call.Payload).ToolCalls[0]).Invocation.Inputs.Count).IsEqualTo(fault is null ? 1 : 0);
+    }
+
     [Test]
     public async Task A_call_is_inside_an_earlier_one_never_itself() {
         static CanonicalEvent Pair(int parent) => Call("call", [
