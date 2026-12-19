@@ -6,8 +6,10 @@ namespace Capacitor.Models.Transcripts.Harness.Codex;
 public sealed class CodexFactContext : FactContext {
     internal CodexRolloutContext Recording { get; } = new();
 
-    /// The tool behind each call still without a result: only the call names it.
-    internal BoundedMap<string> OpenCalls { get; } = new(512);
+    /// The turn the source is in.
+    internal string? Turn { get; set; }
+
+    internal BoundedMap<CodexOpenCall> OpenCalls { get; } = new(512);
 
     /// Codex writes a call's structured outcome within a few lines of its output.
     internal BoundedMap<CodexAnswered> Results { get; } = new(256);
@@ -17,6 +19,7 @@ public sealed class CodexFactContext : FactContext {
     public override string Save() => JsonSerializer.Serialize(new CodexFactState {
         Version          = CodexFactState.CurrentVersion,
         Model            = Recording.Model,
+        Turn             = Turn,
         Cluster          = Recording.Cluster.Count > 0 ? [.. Recording.Cluster.Select(m => new CodexClusterState(m.EventId, m.EventType, m.ToolName))] : null,
         ClusterFinalized = Recording.ClusterFinalized ? true : null,
         PendingSearches  = Recording.PendingWebSearchCallIds.Count > 0 ? [.. Recording.PendingWebSearchCallIds] : null,
@@ -29,7 +32,7 @@ public sealed class CodexFactContext : FactContext {
     internal static CodexFactContext? Load(string saved) {
         if (JsonSerializer.Deserialize(saved, CodexFactJsonContext.Default.CodexFactState) is not { Version: CodexFactState.CurrentVersion } state) return null;
 
-        var context   = new CodexFactContext();
+        var context   = new CodexFactContext { Turn = state.Turn };
         var recording = context.Recording;
         recording.Model            = state.Model;
         recording.ClusterFinalized = state.ClusterFinalized == true;

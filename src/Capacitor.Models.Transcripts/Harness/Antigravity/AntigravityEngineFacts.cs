@@ -116,7 +116,7 @@ public sealed class AntigravityEngineFacts : LineFactProjection<AntigravityEngin
         var output  = AntigravityTranscriptEvents.WithoutTimingLines(Output(step, type)) ?? "";
         var exit    = command is { } ran ? Count(ran, "exitCode") : null;
 
-        var (outcome, details) = AntigravityToolOutcomes.Of(status, failed: exit is not (null or 0), output);
+        var (outcome, details) = AntigravityToolOutcomes.Of(status, failed: exit is not (null or 0), type == "RUN_COMMAND" ? output : null);
         if (exit is >= int.MinValue and <= int.MaxValue and var code) (details ??= new()).ExitCode = (int)code;
         if (status == AntigravityToolOutcomes.Done && type == "CODE_ACTION" && Applied(step) is { } change) (details ??= new()).AppliedChanges = new() { Items = { change } };
 

@@ -21,7 +21,8 @@ public static class ToolResultCorrection {
         return result;
     }
 
-    static ToolResultDetails Merge(ToolResultDetails? known, ToolResultDetails evidence) {
+    /// <paramref name="known"/> with what <paramref name="evidence"/> adds to it or replaces.
+    internal static ToolResultDetails Merge(ToolResultDetails? known, ToolResultDetails evidence) {
         if (known is null) return evidence.Clone();
 
         if (evidence.HasExitCode) known.ExitCode               = evidence.ExitCode;

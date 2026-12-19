@@ -31,11 +31,12 @@ public sealed class AntigravityFacts : LineFactProjection<AntigravityFactContext
         if (isTool && place is not null) {
             if (context.RunningSteps[place] is { } running) recording.PairedCallIds[stepId] = running;
             // The step as it runs was waiting for its call; the step as it ends answers the same one.
-            recording.Held.RemoveAll(h => h.Step == root.Num("step_index") && AntigravityToolOutcomes.IsOpen(context.HeldStatuses[Key(h.EventId)]));
+            recording.Held.RemoveAll(h => h.Step == root.Num("step_index") && AntigravityToolOutcomes.IsOpen(context.HeldSteps[Key(h.EventId)]?.Status));
         }
 
         var recorded = AntigravityTranscriptEvents.Project(root, line.Text, line.Number, line.ReceivedAt, recording);
-        if (isTool && status is not null && recording.HeldResultIds.Contains(stepId)) context.HeldStatuses.Set(Key(stepId), status);
+        var step     = new AntigravityToolStep(status, place, root.Str("error") is { Length: > 0 });
+        if (isTool && recording.HeldResultIds.Contains(stepId)) context.HeldSteps.Set(Key(stepId), step);
 
         var calls  = NativeCalls(root, stepId);
         var events = new List<CanonicalEvent>();
@@ -46,12 +47,14 @@ public sealed class AntigravityFacts : LineFactProjection<AntigravityFactContext
                         if (calls.TryGetValue(evt.EventId, out var native)) AntigravityToolRequests.Of(native.Name, native.Arguments, call.Arguments).ApplyTo(call);
 
                     ToolBudget.Fit(called);
+                    foreach (var call in called.ToolCalls)
+                        if (call.Invocation?.Via == ToolTerms.Via.Shell) context.Commands.Set(call.CallId, true);
+
                     events.Add(evt);
                     break;
                 case ToolResultReceived result: {
-                    var ended = evt.EventId == stepId ? status : context.HeldStatuses[Key(evt.EventId)];
-                    var step  = evt.EventId == stepId ? place : null;
-                    events.Add(AntigravityToolOutcomes.IsOpen(ended) ? Progress(result, evt, step, context) : Settle(result, evt, ended, step, context));
+                    var answers = evt.EventId == stepId ? step : context.HeldSteps[Key(evt.EventId)] ?? new(null, null, false);
+                    events.Add(AntigravityToolOutcomes.IsOpen(answers.Status) ? Progress(result, evt, answers, context) : Settle(result, evt, answers, context));
                     break;
                 }
                 case AntigravityUsageBackfill:
@@ -70,19 +73,21 @@ public sealed class AntigravityFacts : LineFactProjection<AntigravityFactContext
         return recorded with { Events = events };
     }
 
-    static CanonicalEvent Progress(ToolResultReceived result, CanonicalEvent evt, string? place, AntigravityFactContext context) {
-        if (place is not null) context.RunningSteps.Set(place, result.CallId);
+    static CanonicalEvent Progress(ToolResultReceived result, CanonicalEvent evt, AntigravityToolStep step, AntigravityFactContext context) {
+        if (step.Place is { } place) context.RunningSteps.Set(place, result.CallId);
 
         var progress = new ToolProgressReported { CallId = result.CallId, Timestamp = result.Timestamp };
         if (result.Result.Length > 0) progress.Content = result.Result;
         return evt with { EventType = CanonicalEventTypes.ToolProgressReported, Payload = progress };
     }
 
-    static CanonicalEvent Settle(ToolResultReceived result, CanonicalEvent evt, string? status, string? place, AntigravityFactContext context) {
-        if (place is not null) context.RunningSteps.Remove(place);
+    static CanonicalEvent Settle(ToolResultReceived result, CanonicalEvent evt, AntigravityToolStep step, AntigravityFactContext context) {
+        if (step.Place is { } place) context.RunningSteps.Remove(place);
 
-        var failed             = result.Extensions.ContainsKey(AntigravityExtension.Slug);
-        var (outcome, details) = AntigravityToolOutcomes.Of(status, failed, result.Result);
+        // The recording projection looks for a command's failure in the text of any tool.
+        var isCommand          = context.Commands.Remove(result.CallId, out _);
+        var failed             = step.HasError || isCommand && result.Extensions.ContainsKey(AntigravityExtension.Slug);
+        var (outcome, details) = AntigravityToolOutcomes.Of(step.Status, failed, isCommand ? result.Result : null);
         FactEvents.Report(result, outcome, details);
         FactEvents.Drop(result, AntigravityExtension.Slug, AntigravityExtension.IsError);
         return evt;

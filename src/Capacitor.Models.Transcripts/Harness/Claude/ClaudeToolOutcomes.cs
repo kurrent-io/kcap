@@ -9,7 +9,14 @@ namespace Capacitor.Models.Transcripts.Harness.Claude;
 /// What a Claude tool result says happened. Claude Code describes it in `is_error`, in sentences of its own that open an
 /// error's text, and in the line's `toolUseResult`, whose shape is the tool's.
 static partial class ClaudeToolOutcomes {
-    const string Rejected = "The user doesn't want to proceed with this tool use.";
+    static readonly string[] Denials = [
+        "User rejected tool use",
+        "The user doesn't want to proceed with this tool use",
+        "Permission for this action was denied by the Claude Code auto mode classifier",
+        "Permission denied by hook",
+    ];
+
+    static readonly string[] Cancellations = ["[Request interrupted by user for tool use]", "<tool_use_error>Cancelled: parallel tool call"];
 
     /// <param name="tool">Null when the call was not seen, which leaves the shape of <paramref name="report"/> unknown.</param>
     /// <param name="report">The line's `toolUseResult`; null when the line holds several results, as it names none.</param>
@@ -31,9 +38,21 @@ static partial class ClaudeToolOutcomes {
     }
 
     static string Failure(string body, JsonElement? report) =>
-        report is { IsString: true } said && said.GetString() == "User rejected tool use" || body.StartsWith(Rejected, StringComparison.Ordinal) ? ToolTerms.Outcome.Denied
-        : body.StartsWith("<tool_use_error>Cancelled: parallel tool call", StringComparison.Ordinal) ? ToolTerms.Outcome.Cancelled
+        Says(Denials, body, report) ? ToolTerms.Outcome.Denied
+        : Says(Cancellations, body, report) ? ToolTerms.Outcome.Cancelled
         : ToolTerms.Outcome.Failed;
+
+    /// Only the start of an error counts: the same words further in are what a tool printed.
+    static bool Says(string[] sentences, string body, JsonElement? report) =>
+        Opens(sentences, body) || report is { IsString: true } said && Opens(sentences, said.GetString()!);
+
+    static bool Opens(string[] sentences, string text) {
+        var said = text.AsSpan(text.StartsWith("Error: ", StringComparison.Ordinal) ? "Error: ".Length : 0);
+        foreach (var sentence in sentences)
+            if (said.StartsWith(sentence, StringComparison.Ordinal)) return true;
+
+        return false;
+    }
 
     static void Describe(string tool, JsonElement report, bool isError, ToolResultDetails details) {
         switch (tool) {

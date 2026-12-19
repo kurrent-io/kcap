@@ -1,3 +1,4 @@
+using Capacitor.Models.Transcripts.Facts;
 using Capacitor.Models.Transcripts.Replay;
 using Capacitor.Models.Transcripts.Tests.Unit.Facts;
 using Capacitor.Models.Transcripts.Tools;
@@ -27,6 +28,38 @@ public class AntigravityFactsTests {
         var uses = FactSource.Read("antigravity", Step(3, "ERROR", "denied"), Step(4, "DONE", "text"), Planner).Uses;
 
         await Assert.That(uses.Select(u => u.Result!.Outcome!)).IsEquivalentTo([ToolTerms.Outcome.Failed, ToolTerms.Outcome.Succeeded], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    /// The step that failed is the one already shown as running, not the next call still waiting.
+    [Test]
+    public async Task Progress_written_before_its_call_still_names_the_step_that_ends_it() {
+        var uses = FactSource.Read("antigravity", Step(3, "RUNNING", "Building"), Planner, Step(3, "ERROR", "failed"), Step(4, "DONE", "text")).Uses;
+
+        await Assert.That(uses.Select(u => (u.Result!.Outcome!, u.Result.Body))).IsEquivalentTo(
+            [(ToolTerms.Outcome.Failed, "failed"), (ToolTerms.Outcome.Succeeded, "text")], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    /// The same words are a command's own report in its output, and only text in a file.
+    [Test]
+    public async Task Only_a_command_is_said_to_have_failed_by_its_text() {
+        const string text = "Command exited with code 2.";
+        var uses = FactSource.Read("antigravity", Planner, Step(3, "DONE", text), Step(4, "DONE", text)).Uses;
+
+        await Assert.That((uses[0].Result!.Outcome, uses[0].Result!.Details?.ExitCode)).IsEqualTo((ToolTerms.Outcome.Failed, 2));
+        await Assert.That((uses[1].Result!.Outcome, uses[1].Result!.Details?.ExitCode)).IsEqualTo((ToolTerms.Outcome.Succeeded, null));
+
+        var failed = FactSource.Read("antigravity", Planner, Step(3, "DONE", "ok"), Step(4, "ERROR", text)).Uses[1].Result!;
+        await Assert.That((failed.Outcome, failed.Details?.ExitCode)).IsEqualTo((ToolTerms.Outcome.Failed, null));
+    }
+
+    [Test]
+    [Arguments("RUN_COMMAND", """ "runCommand":{"combinedOutput":{"full":"Command exited with code 2."}} """, 2)]
+    [Arguments("VIEW_FILE", """ "viewFile":{"content":"Command exited with code 2."} """, null)]
+    public async Task The_engine_takes_an_exit_code_only_from_a_command(string type, string output, int? exitCode) {
+        var line = $$$"""{"trajectoryId":"t","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[4],"steps":[{"type":"CORTEX_STEP_TYPE_{{{type}}}","status":"CORTEX_STEP_STATUS_DONE","metadata":{"toolCall":{"id":"c1"}},{{{output}}} }]}} }""";
+        var result = (Kurrent.Agent.Schema.Events.ToolResultReceived)new FactSource(FactProjection.ForHosted("antigravity")!).All([line]).Single().Payload;
+
+        await Assert.That(result.Details?.ExitCode).IsEqualTo(exitCode);
     }
 
     [Test]

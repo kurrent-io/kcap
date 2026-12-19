@@ -9,6 +9,9 @@ public sealed class BoundedMap<T>(int capacity) {
 
     public bool Contains(string id) => _entries.ContainsKey(id);
 
+    /// The entry that setting <paramref name="id"/> would push out; null while there is room.
+    public string? PushedOutBy(string id) => _entries.Count >= capacity && !_entries.ContainsKey(id) ? _entries.GetAt(0).Key : null;
+
     public void Set(string id, T value) {
         if (_entries.Count >= capacity && !_entries.ContainsKey(id)) _entries.RemoveAt(0);
         _entries[id] = value;

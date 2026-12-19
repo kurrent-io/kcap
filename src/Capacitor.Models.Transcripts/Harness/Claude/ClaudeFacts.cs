@@ -79,7 +79,8 @@ public sealed class ClaudeFacts : LineFactProjection<ClaudeFactContext> {
         context.Response ??= new(id, [], null, events[0].Timestamp, events[0].RecordTimestamp);
         if (usage is not null)
             context.Response = context.Response with {
-                Targets = [.. context.Response.Targets, events[0].EventId],
+                // A record written twice is one event.
+                Targets = [.. context.Response.Targets.Union([events[0].EventId])],
                 Usage   = CanonicalEventJson.WriteUsage(usage),
             };
 

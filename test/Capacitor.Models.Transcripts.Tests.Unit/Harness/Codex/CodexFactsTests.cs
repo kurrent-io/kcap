@@ -33,6 +33,76 @@ public class CodexFactsTests {
         static int Amendments(string[] lines) => new FactSource(FactProjection.For("codex")!).All(lines).Count(e => e.EventType == CanonicalEventTypes.ToolResultAmended);
     }
 
+    static string Turn(int second, string turn) => Line(second, "turn_context", $$"""{"turn_id":"{{turn}}","cwd":"/w"}""");
+
+    static string Completed(int second, string turn, string item) => Line(second, "event_msg", $$"""{"type":"item_completed","thread_id":"t","turn_id":"{{turn}}","item":{{item}}}""");
+
+    [Test]
+    public async Task An_output_written_before_its_call_is_still_the_one_its_evidence_completes() {
+        var use = FactSource.Read("codex", Output(1, "c1", "no such file"), Command(2, "c1", "cat a.cs"), Ended(3, "c1", 2, 40)).Uses.Single();
+
+        await Assert.That(use.Result!.Body).IsEqualTo("no such file");
+        await Assert.That((use.Result.Outcome, use.Result.Details!.ExitCode, use.Result.Details.DurationMs)).IsEqualTo((ToolTerms.Outcome.Failed, 2, 40u));
+    }
+
+    /// Until the source ends, an output written first may belong to an earlier call with the same id.
+    [Test]
+    public async Task An_output_with_no_call_does_not_take_the_evidence_of_a_later_one() {
+        var uses = FactSource.Read("codex", Output(1, "c1", "stray"), Command(2, "c1", "cat a.cs"), Ended(3, "c1", 2, 40), Output(4, "c1", "no such file")).Uses;
+
+        await Assert.That(uses.Select(u => (u.Result!.Body, u.Result.Outcome!))).IsEquivalentTo([("stray", ToolTerms.Outcome.Unknown), ("no such file", ToolTerms.Outcome.Failed)]);
+    }
+
+    [Test]
+    [Arguments("T1", "T2")]
+    [Arguments("T1", "T1")]
+    public async Task An_item_that_is_another_call_under_a_known_id_is_a_call_of_its_own(string first, string second) {
+        var uses = FactSource.Read("codex",
+            Turn(1, first), Command(2, "c1", "make"), Output(3, "c1", @"Process exited with code 0\nOutput:\nok"), Turn(4, second),
+            Completed(5, second, """{"type":"McpToolCall","id":"c1","server":"issues","tool":"get","arguments":{},"status":"failed","error":{"message":"gone"}}""")).Uses;
+
+        await Assert.That(uses.Select(u => (u.Call!.ToolName, u.Result!.Outcome!))).IsEquivalentTo([("exec_command", ToolTerms.Outcome.Succeeded), ("get", ToolTerms.Outcome.Failed)]);
+    }
+
+    [Test]
+    public async Task The_same_command_under_a_known_id_in_another_turn_is_a_call_of_its_own() {
+        var uses = FactSource.Read("codex",
+            Turn(1, "T1"), Command(2, "c1", "make"), Output(3, "c1", @"Process exited with code 0\nOutput:\nok"), Turn(4, "T2"),
+            Completed(5, "T2", """{"type":"CommandExecution","id":"c1","command":["make"],"status":"failed","exit_code":2}""")).Uses;
+
+        await Assert.That(uses.Select(u => u.Result!.Outcome!)).IsEquivalentTo([ToolTerms.Outcome.Succeeded, ToolTerms.Outcome.Failed]);
+    }
+
+    /// A command left running ends in a later turn, under the turn that started it.
+    [Test]
+    public async Task Evidence_that_names_the_turn_of_its_call_amends_it_after_that_turn() {
+        var use = FactSource.Read("codex",
+            Turn(1, "T1"), Command(2, "c1", "make"), Output(3, "c1", "started"), Turn(4, "T2"),
+            Completed(5, "T1", """{"type":"CommandExecution","id":"c1","command":["make"],"status":"failed","exit_code":2}""")).Uses.Single();
+
+        await Assert.That((use.Result!.Outcome, use.Result.Details!.ExitCode)).IsEqualTo((ToolTerms.Outcome.Failed, 2));
+    }
+
+    [Test]
+    public async Task Two_records_of_how_a_call_ended_add_up_on_either_side_of_its_output() {
+        var ended = Line(2, "event_msg", """{"type":"exec_command_end","call_id":"c1","exit_code":2,"status":"failed","stderr":"boom","duration":{"secs":0,"nanos":40000000} }""");
+        var item  = Completed(3, "T1", """{"type":"CommandExecution","id":"c1","command":["make"],"status":"failed","exit_code":2}""");
+
+        foreach (var lines in (string[][])[[ended, item, Output(4, "c1", "no")], [Output(4, "c1", "no"), ended, item], [ended, Output(4, "c1", "no"), item], [ended, item]]) {
+            var result = FactSource.Read("codex", [Turn(0, "T1"), Command(1, "c1", "make"), .. lines]).Uses.Single().Result!;
+
+            await Assert.That((result.Outcome, result.Details!.ExitCode, result.Details.DurationMs)).IsEqualTo((ToolTerms.Outcome.Failed, 2, 40u));
+            await Assert.That(result.Extensions["codex"].Fields["exec"].StructValue.Fields["stderr"].StringValue).IsEqualTo("boom");
+        }
+    }
+
+    [Test]
+    public async Task However_many_calls_wait_for_an_output_each_keeps_how_it_ended() {
+        string[] lines = [.. Enumerable.Range(0, 70).SelectMany(i => (string[])[Command(1, $"c{i}", $"make {i}"), Ended(2, $"c{i}", 0, 10)])];
+
+        await Assert.That(FactSource.Read("codex", lines).Uses.Count(u => u.Result?.Outcome == ToolTerms.Outcome.Succeeded)).IsEqualTo(70);
+    }
+
     [Test]
     public async Task Evidence_for_an_id_used_again_corrects_only_the_later_call() {
         var uses = FactSource.Read("codex",

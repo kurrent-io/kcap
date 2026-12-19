@@ -9,11 +9,12 @@ public sealed record CodexFactState {
 
     public required int                       Version          { get; init; }
     public string?                            Model            { get; init; }
+    public string?                            Turn             { get; init; }
     public IReadOnlyList<CodexClusterState>?  Cluster          { get; init; }
     public bool?                              ClusterFinalized { get; init; }
     public IReadOnlyList<string>?             PendingSearches  { get; init; }
     public Dictionary<Guid, string>?          AssignedSearches { get; init; }
-    public Dictionary<string, string>?        OpenCalls        { get; init; }
+    public Dictionary<string, CodexOpenCall>? OpenCalls        { get; init; }
     public Dictionary<string, CodexAnswered>? Results          { get; init; }
     public Dictionary<string, CodexEvidence>? Evidence         { get; init; }
 }

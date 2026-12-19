@@ -12,8 +12,11 @@ public sealed class AntigravityFactContext(string idScope) : FactContext {
     /// The usage rows charged so far. The recorder writes a row again when its tokens are corrected, and a fact is not.
     internal BoundedMap<bool> UsageRows { get; } = new(512);
 
-    /// The status of each result waiting for its call, by its event id.
-    internal BoundedMap<string> HeldStatuses { get; } = new(256);
+    /// The step of each result waiting for its call, by its event id.
+    internal BoundedMap<AntigravityToolStep> HeldSteps { get; } = new(256);
+
+    /// The calls not answered yet that run a command.
+    internal BoundedMap<bool> Commands { get; } = new(256);
 
     /// The call each step still running answers, by its place in the conversation.
     internal BoundedMap<string> RunningSteps { get; } = new(64);
@@ -43,7 +46,8 @@ public sealed class AntigravityFactContext(string idScope) : FactContext {
         Boundaries    = Recording.BoundarySteps.Count > 0 ? [.. Recording.BoundarySteps] : null,
         Held          = Recording.Held.Count > 0 ? Recording.Held : null,
         UsageRows     = UsageRows.Save()?.Keys.ToList(),
-        HeldStatuses  = HeldStatuses.Save(),
+        HeldSteps     = HeldSteps.Save(),
+        Commands      = Commands.Save()?.Keys.ToList(),
         RunningSteps  = RunningSteps.Save(),
     }, AntigravityFactJsonContext.Default.AntigravityFactState);
 
@@ -64,7 +68,8 @@ public sealed class AntigravityFactContext(string idScope) : FactContext {
         recording.Held = [.. state.Held ?? []];
         recording.HeldResultIds.UnionWith(recording.Held.Select(h => h.EventId));
         foreach (var row in state.UsageRows ?? []) context.UsageRows.Set(row, true);
-        context.HeldStatuses.Load(state.HeldStatuses);
+        context.HeldSteps.Load(state.HeldSteps);
+        foreach (var call in state.Commands ?? []) context.Commands.Set(call, true);
         context.RunningSteps.Load(state.RunningSteps);
         return context;
     }

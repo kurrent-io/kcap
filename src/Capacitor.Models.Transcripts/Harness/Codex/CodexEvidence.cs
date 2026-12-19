@@ -1,4 +1,5 @@
 using Capacitor.Models.Transcripts.Facts;
+using Capacitor.Models.Transcripts.Replay;
 using Capacitor.Models.Transcripts.Tools;
 using Kurrent.Agent.Schema.Events;
 
@@ -17,12 +18,18 @@ public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? Rec
     internal void Complete(ToolResultReceived result) {
         var evidence = Read();
         if (evidence.Outcome != ToolTerms.Outcome.Unknown && !IsRefusal(result.Outcome)) result.Outcome = evidence.Outcome;
-        if (evidence.Details is { } details) {
-            if (result.Details is { HasExitCode: true } own && !details.HasExitCode) details.ExitCode = own.ExitCode;
-            result.Details = details;
-        }
-
+        if (evidence.Details is { } details) result.Details = ToolResultCorrection.Merge(result.Details, details);
         foreach (var (slug, block) in evidence.Extensions) result.Extensions[slug] = block;
+    }
+
+    /// Another record of the same ending, added by the rule a reader adds it by when the output has come already.
+    internal CodexEvidence With(CodexEvidence later) {
+        var evidence = Read();
+        var more     = later.Read();
+        if (more.Outcome != ToolTerms.Outcome.Unknown && !IsRefusal(evidence.Outcome)) evidence.Outcome = more.Outcome;
+        if (more.Details is { } details) evidence.Details = ToolResultCorrection.Merge(evidence.Details, details);
+        foreach (var (slug, block) in more.Extensions) evidence.Extensions[slug] = block;
+        return this with { Json = evidence.ToString(), HasOutput = HasOutput || later.HasOutput };
     }
 
     /// The result of a call whose output never came, or that has none: an item Codex ran inside a script.

@@ -1,3 +1,4 @@
+using Capacitor.Models.Transcripts.Facts;
 using Capacitor.Models.Transcripts.Tests.Unit.Facts;
 using Capacitor.Models.Transcripts.Tools;
 
@@ -35,8 +36,30 @@ public class ClaudeFactsTests {
         await Assert.That(history.Charges.Single().Usage.OutputTokens).IsEqualTo(90L);
     }
 
+    /// Claude Code writes earlier records again when it compacts.
+    [Test]
+    public async Task A_record_written_twice_is_one_target_of_its_charge() {
+        var line = Call(1, "m1", "t1");
+
+        await Assert.That(FactSource.Read("claude", line, line, Call(2, "m1", "t2")).Charges.Select(c => (c.Charged, c.Echoes.Count))).IsEquivalentTo([((Guid?)Guid.Parse(Uuid(1)), 1)]);
+    }
+
+    /// A model can add an argument the tool does not take. The event still has to be one a server admits.
+    [Test]
+    public async Task A_call_with_two_commands_asks_for_neither() {
+        var facts = new FactSource(FactProjection.For("claude")!).All([Call(1, "m1", "t1", "Bash", """{"command":"cat a.cs","cmd":"rm a.cs"}""")]);
+        var call  = facts.Select(f => f.Payload).OfType<Kurrent.Agent.Schema.Events.AssistantToolCallsGenerated>().Single();
+
+        await Assert.That(ToolFactCheck.Fault(call, Guid.NewGuid())).IsNull();
+        await Assert.That((call.ToolCalls[0].ToolKind, call.ToolCalls[0].Operations.Count, call.ToolCalls[0].Invocation.Partial)).IsEqualTo((AcpToolKind.Execute, 0, true));
+    }
+
     [Test]
     [Arguments("The user doesn't want to proceed with this tool use. The tool use was rejected.", null, ToolTerms.Outcome.Denied)]
+    [Arguments("Permission for this action was denied by the Claude Code auto mode classifier. Reason: risky", null, ToolTerms.Outcome.Denied)]
+    [Arguments("Permission denied by hook", null, ToolTerms.Outcome.Denied)]
+    [Arguments("refused", "\"Error: Permission denied by hook\"", ToolTerms.Outcome.Denied)]
+    [Arguments("[Request interrupted by user for tool use]", null, ToolTerms.Outcome.Cancelled)]
     [Arguments("<tool_use_error>Cancelled: parallel tool call Bash errored</tool_use_error>", null, ToolTerms.Outcome.Cancelled)]
     [Arguments(@"Exit code 3\nboom", null, ToolTerms.Outcome.Failed)]
     public async Task An_error_says_whether_it_ran(string body, string? report, string outcome) {

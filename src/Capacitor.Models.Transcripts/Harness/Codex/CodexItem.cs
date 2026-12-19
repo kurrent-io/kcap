@@ -30,6 +30,9 @@ readonly record struct CodexItem(JsonElement Json) {
     /// of an unknown kind may not be.
     public bool IsCall => Type is Command or Files or Mcp or Dynamic or Collab or Image || IsWebSearch;
 
+    /// The type of every item that can be a call's, the two kinds of web search under one.
+    public string CallType => IsWebSearch ? Search : Type;
+
     public string? Status => Json.Str("status");
 
     public long? ExitCode => Json.Num("exit_code") ?? Json.Num("exitCode");

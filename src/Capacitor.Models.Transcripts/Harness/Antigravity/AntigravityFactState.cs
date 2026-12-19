@@ -7,14 +7,15 @@ namespace Capacitor.Models.Transcripts.Harness.Antigravity;
 sealed record AntigravityFactState {
     public const int CurrentVersion = 1;
 
-    public required int                           Version       { get; init; }
-    public string?                                LastCreatedAt { get; init; }
-    public IReadOnlyList<AntigravityPendingCall>? PendingCalls  { get; init; }
-    public IReadOnlyList<long>?                   Boundaries    { get; init; }
-    public IReadOnlyList<AntigravityHeldResult>?  Held          { get; init; }
-    public IReadOnlyList<string>?                 UsageRows     { get; init; }
-    public Dictionary<string, string>?            HeldStatuses  { get; init; }
-    public Dictionary<string, string>?            RunningSteps  { get; init; }
+    public required int                             Version       { get; init; }
+    public string?                                  LastCreatedAt { get; init; }
+    public IReadOnlyList<AntigravityPendingCall>?   PendingCalls  { get; init; }
+    public IReadOnlyList<long>?                     Boundaries    { get; init; }
+    public IReadOnlyList<AntigravityHeldResult>?    Held          { get; init; }
+    public Dictionary<string, AntigravityToolStep>? HeldSteps     { get; init; }
+    public IReadOnlyList<string>?                   UsageRows     { get; init; }
+    public Dictionary<string, string>?              RunningSteps  { get; init; }
+    public IReadOnlyList<string>?                   Commands      { get; init; }
 }
 
 sealed record AntigravityPendingCall(string CallId, long Step, Guid Planner);
