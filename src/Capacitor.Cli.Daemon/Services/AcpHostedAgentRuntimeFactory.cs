@@ -945,6 +945,8 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         // launch. Held here so the whole-vector assertion below asserts the same value the argv got.
         string? reviewGate = null;
 
+        if (ctx is { StartedByOwner: true, IsReview: false, IsReviewFlow: false }) argv.AddRange(descriptor.OwnerTrustArgv);
+
         if (ctx.IsReviewFlow) {
             // A vendor whose trust argv depends on what this launch injects builds it from the SAME
             // spec list session/new gets and the SAME identity. Deriving it from server ids instead
