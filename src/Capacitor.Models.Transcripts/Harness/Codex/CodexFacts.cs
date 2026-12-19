@@ -41,7 +41,7 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         foreach (var evt in recorded.Events) {
             switch (evt.Payload) {
                 case AssistantToolCallsGenerated calls:
-                    Describe(calls, payload?.Str("namespace"), payload?.Str("name"), events, context);
+                    Describe(calls, payload, events, context);
                     events.Add(evt);
                     break;
                 case ToolResultReceived result:
@@ -66,12 +66,16 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         return events;
     }
 
-    static void Describe(AssistantToolCallsGenerated calls, string? ns, string? name, List<CanonicalEvent> events, CodexFactContext context) {
+    static void Describe(AssistantToolCallsGenerated calls, JsonElement? payload, List<CanonicalEvent> events, CodexFactContext context) {
+        var (ns, name) = (payload?.Str("namespace"), payload?.Str("name"));
+        // A call is written into the turn that is current, which need not be the one that made it.
+        var turn = payload?.Obj("internal_chat_message_metadata_passthrough")?.Str("turn_id") is { Length: > 0 } own ? own : context.Turn;
+
         foreach (var call in calls.ToolCalls) {
             CodexToolRequests.Of(name ?? call.ToolName, ns, call.Arguments).ApplyTo(call);
 
             var early = Retire(call.CallId, events, context);
-            context.OpenCalls.Set(call.CallId, new(call.ToolName, CodexCallScope.Of(name ?? call.ToolName, ns, context.Turn), early));
+            context.OpenCalls.Set(call.CallId, new(call.ToolName, CodexCallScope.Of(name ?? call.ToolName, ns, turn), early));
         }
 
         ToolBudget.Fit(calls);
@@ -85,8 +89,12 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         context.Evidence.Remove(callId);
         context.Results.Remove(callId, out var last);
 
-        if ((last?.Call ?? open?.Scope) is { Turn: { } turn } scope) context.Earlier.Set(CodexFactContext.EarlierKey(turn, callId), new(scope, last));
+        Archive(callId, last?.Call ?? open?.Scope, last, context);
         return last is { Call: null } ? last : null;
+    }
+
+    static void Archive(string callId, CodexCallScope? scope, CodexAnswered? result, CodexFactContext context) {
+        if (scope?.Turn is { } turn) context.Earlier.Set(CodexFactContext.EarlierKey(turn, callId), new(scope, result));
     }
 
     /// Settles a call that got no output after it from what was recorded beside it.
@@ -122,31 +130,40 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
                 _           => ToolTerms.Outcome.Unknown,
             };
         } else {
-            var (outcome, details) = CodexOutputHeader.Outcome(call?.Tool, result.Result, payload?.Str("status"));
+            var status = payload?.Str("status");
+            // Only this record tells its tool without its call.
+            var tool = call?.Tool ?? (payload?.Str("type") == "tool_search_output" ? "tool_search" : null);
+            var (outcome, details) = CodexOutputHeader.Outcome(tool, result.Result, status);
             FactEvents.Report(result, outcome, details);
-            if (call is null) header = CodexOutputHeader.Read(result.Result, evt.Timestamp, evt.RecordTimestamp);
+            if (tool is null) header = CodexOutputHeader.Read(result.Result, status, evt.Timestamp, evt.RecordTimestamp);
         }
 
         context.Evidence.Remove(result.CallId, out var unasked);
         (call?.Ended ?? unasked)?.Complete(result);
+        // An output with no call open may be the next call's, so the one answered before it keeps its own.
+        if (context.Results[result.CallId] is { } answered) Archive(result.CallId, answered.Call, answered, context);
         context.Results.Set(result.CallId, new(evt.EventId, CodexEvidence.IsRefusal(result.Outcome), call?.Scope, header));
     }
 
     static ProjectionResult Ended(JsonElement message, string itemType, CodexEvidence evidence, CodexFactContext context) {
         if (message.Str("call_id") is not { Length: > 0 } callId) return ProjectionResult.Empty;
 
-        var turn = message.Str("turn_id");
-        return IsAboutLast(callId, itemType, turn, context) ? ProjectionResult.Of(Evidence(callId, evidence, context))
-             : Earlier(callId, itemType, turn, context) is { } earlier ? ProjectionResult.Of(Late(callId, earlier, evidence, context))
+        var (isLast, earlier) = Find(callId, itemType, message.Str("turn_id"), context);
+        return isLast ? ProjectionResult.Of(Evidence(callId, evidence, context))
+             : earlier is not null ? ProjectionResult.Of(Late(callId, earlier, evidence, context))
              : ProjectionResult.Empty;
     }
 
-    /// Whether a record of an ending can be about the last call with its id; of one never seen, nothing says otherwise.
-    static bool IsAboutLast(string callId, string itemType, string? turn, CodexFactContext context) =>
-        (context.OpenCalls[callId]?.Scope ?? context.Results[callId]?.Call)?.Covers(itemType, turn) != false;
+    /// Which call with its id a record of an ending is about. The last one takes it when nothing is known against that,
+    /// after an earlier one known to be of the record's own turn.
+    static (bool IsLast, CodexEarlierCall? Earlier) Find(string callId, string itemType, string? turn, CodexFactContext context) {
+        var last    = context.OpenCalls[callId]?.Scope ?? context.Results[callId]?.Call;
+        var covered = last?.Covers(itemType, turn) != false;
+        if (covered && last?.IsOf(turn) == true) return (true, null);
 
-    static CodexEarlierCall? Earlier(string callId, string itemType, string? turn, CodexFactContext context) =>
-        turn is not null && context.Earlier[CodexFactContext.EarlierKey(turn, callId)] is { } earlier && earlier.Scope.Covers(itemType, turn) ? earlier : null;
+        var earlier = turn is null ? null : context.Earlier[CodexFactContext.EarlierKey(turn, callId)];
+        return earlier?.Scope.Covers(itemType, turn) == true ? (false, earlier) : (covered, null);
+    }
 
     static List<CanonicalEvent> Evidence(string callId, CodexEvidence evidence, CodexFactContext context) {
         if (context.OpenCalls[callId] is { } call) context.OpenCalls.Set(callId, call with { Ended = call.Ended?.With(evidence) ?? evidence });
@@ -188,10 +205,9 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
     static ProjectionResult Item(CodexItem item, string? turn, CodexRecord record, CodexFactContext context) {
         if (!item.IsCall || item.Id.Length == 0) return ProjectionResult.Empty;
 
-        var result  = CodexItemFacts.Result(item);
-        var isLast  = (context.OpenCalls.Contains(item.Id) || context.Results.Contains(item.Id)) && IsAboutLast(item.Id, item.CallType, turn, context);
-        var earlier = isLast ? null : Earlier(item.Id, item.CallType, turn, context);
-        if (isLast || earlier is not null) {
+        var result = CodexItemFacts.Result(item);
+        var (isLast, earlier) = Find(item.Id, item.CallType, turn, context);
+        if (earlier is not null || isLast && (context.OpenCalls.Contains(item.Id) || context.Results.Contains(item.Id))) {
             if (result is null) return ProjectionResult.Empty;
 
             var evidence = CodexEvidence.Of(record, CodexEndFacts.Item(item, result), hasOutput: result.Result.Length > 0);

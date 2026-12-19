@@ -14,30 +14,30 @@ static class CodexOutputHeader {
         if (output.StartsWith("aborted by user after ", StringComparison.Ordinal) && !output.Contains('\n')) return (ToolTerms.Outcome.Cancelled, null);
         if (output is "exec command rejected by user" or "patch rejected by user") return (ToolTerms.Outcome.Denied, null);
 
-        // A script still running has no outcome, whatever its record's status says of the call; a later `wait` gets the rest.
-        if (tool is "exec" or "wait") return (Script(output) ?? ToolTerms.Outcome.Unknown, null);
-
-        return Outcome(tool, ExitCode(output), null) ?? (status switch {
-            "completed" => ToolTerms.Outcome.Succeeded,
-            "failed"    => ToolTerms.Outcome.Failed,
-            _           => ToolTerms.Outcome.Unknown,
-        }, null);
+        return Outcome(tool, ExitCode(output), Script(output), status);
     }
 
-    /// Kept for an output whose tool is not known yet; null when nothing above it reads as a header.
-    public static CodexHeader? Read(string output, DateTimeOffset at, string? recordTimestamp) =>
-        (ExitCode(output), Script(output)) is var (exit, script) && (exit is not null || script is not null) ? new(exit, script, at, recordTimestamp) : null;
+    /// Kept for an output whose tool is not known yet; null when nothing about it can say how the call ended.
+    public static CodexHeader? Read(string output, string? status, DateTimeOffset at, string? recordTimestamp) =>
+        (ExitCode(output), Script(output)) is var (exit, script) && (exit is not null || script is not null || status is not null)
+            ? new(exit, script, at, recordTimestamp, status) : null;
 
-    /// What the header says once the tool is known, as a correction of the output's result; null when that tool writes none.
-    public static ToolResultAmended? Amendment(string tool, CodexHeader header) =>
-        Outcome(tool, header.ExitCode, header.Script) is var (outcome, details) ? new() { Outcome = outcome, Details = details } : null;
+    /// What the header says once the tool is known, as a correction of the output's result; null when it adds nothing.
+    public static ToolResultAmended? Amendment(string tool, CodexHeader header) {
+        var (outcome, details) = Outcome(tool, header.ExitCode, header.Script, header.Status);
+        return outcome == Outcome(null, header.ExitCode, header.Script, header.Status).Outcome && details is null ? null : new() { Outcome = outcome, Details = details };
+    }
 
-    /// Null when the tool's outputs have no such header, or it does not say.
-    static (string Outcome, ToolResultDetails? Details)? Outcome(string? tool, int? exitCode, string? script) => tool switch {
+    /// <param name="tool">Null when not known. Only what is true of every tool is said then, so that a correction never has
+    /// to take an outcome back.</param>
+    static (string Outcome, ToolResultDetails? Details) Outcome(string? tool, int? exitCode, string? script, string? status) => tool switch {
         "exec" or "wait" when script is not null => (script, null),
         "shell" or "shell_command" or "exec_command" or "local_shell" or "container.exec" or "write_stdin" when exitCode is { } exit
             => (exit == 0 ? ToolTerms.Outcome.Succeeded : ToolTerms.Outcome.Failed, new() { ExitCode = exit }),
-        _ => null,
+        _ when status == "failed" => (ToolTerms.Outcome.Failed, null),
+        // A script's call completes while the script still runs; a later `wait` gets the rest.
+        not (null or "exec" or "wait") when status == "completed" => (ToolTerms.Outcome.Succeeded, null),
+        _ => (ToolTerms.Outcome.Unknown, null),
     };
 
     /// Null when the header does not say, as while the command still runs.

@@ -10,6 +10,9 @@ public sealed record CodexCallScope(string? ItemType, string? Turn) {
     /// <param name="ns">The call's `namespace`, which Codex writes apart from its name.</param>
     internal static CodexCallScope Of(string tool, string? ns, string? turn) => new(ItemTypeOf(tool, ns), turn);
 
+    /// Whether <paramref name="turn"/> is known to have made the call, and not only may have.
+    internal bool IsOf(string? turn) => turn is not null && Turn == turn;
+
     /// Whether a record of <paramref name="itemType"/> from <paramref name="turn"/> can be about the call.
     internal bool Covers(string itemType, string? turn) =>
         (Turn is null || turn is null || Turn == turn)

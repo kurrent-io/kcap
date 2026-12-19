@@ -147,6 +147,54 @@ public class CodexFactsTests {
         }
     }
 
+    /// The second call's output comes before that call, so for a while the last thing known by the id has no turn.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_late_ending_finds_its_call_past_an_output_that_came_first(bool secondIsCalled) {
+        string[] lines = [
+            Turn(1, "T1"), Command(2, "c1", "cat a.cs"), Output(3, "c1", "started"), Turn(4, "T2"), Output(5, "c1", @"Process exited with code 0\nOutput:\nb"),
+            .. secondIsCalled ? (string[])[Command(6, "c1", "cat b.cs")] : [],
+        ];
+
+        foreach (var ending in (string[])[EndedIn(7, "T1", "c1", 2), CompletedCommand(7, "T1", "c1", 2)]) {
+            var uses = FactSource.Read("codex", [.. lines, ending]).Uses;
+
+            var first = uses.Single(u => u.Call?.Operations.Single().FileRead.Path == "a.cs");
+            await Assert.That((first.Result!.Body, first.Result.Outcome, first.Result.Details!.ExitCode)).IsEqualTo(("started", ToolTerms.Outcome.Failed, 2));
+
+            // A reader pairs no early output once its id is used twice, but it still reads as its call's tool says.
+            await Assert.That(uses.Single(u => u.Call is null).Result!.Outcome).IsEqualTo(secondIsCalled ? ToolTerms.Outcome.Succeeded : ToolTerms.Outcome.Unknown);
+        }
+    }
+
+    [Test]
+    public async Task A_call_belongs_to_the_turn_its_record_names() {
+        var call = Line(3, "response_item",
+            """{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"cat a.cs\"}","call_id":"c1","internal_chat_message_metadata_passthrough":{"turn_id":"T1"}}""");
+
+        var use = FactSource.Read("codex", Turn(1, "T1"), Turn(2, "T2"), call, Output(4, "c1", "started"), EndedIn(5, "T1", "c1", 2)).Uses.Single();
+
+        await Assert.That((use.Result!.Outcome, use.Result.Details!.ExitCode)).IsEqualTo((ToolTerms.Outcome.Failed, 2));
+    }
+
+    /// A script's call completes while the script runs on, so the status beside an output says how the call ended only once
+    /// the tool is known.
+    [Test]
+    [Arguments("exec", "input", @"Script running with cell ID 1\nOutput:\n", "completed", ToolTerms.Outcome.Unknown)]
+    [Arguments("exec", "input", "partial", "completed", ToolTerms.Outcome.Unknown)]
+    [Arguments("exec", "input", "partial", "failed", ToolTerms.Outcome.Failed)]
+    [Arguments("exec", "input", @"Script completed\nOutput:\n", "failed", ToolTerms.Outcome.Succeeded)]
+    [Arguments("update_plan", "plan", @"Script running with cell ID 1\nOutput:\n", "completed", ToolTerms.Outcome.Succeeded)]
+    [Arguments("exec_command", "cmd", @"Process exited with code 2\nOutput:\n", "completed", ToolTerms.Outcome.Failed)]
+    public async Task A_status_reads_the_same_on_either_side_of_its_call(string tool, string argument, string output, string status, string outcome) {
+        var call   = Line(1, "response_item", $$$"""{"type":"function_call","name":"{{{tool}}}","arguments":"{\"{{{argument}}}\":\"x\"}","call_id":"c1"}""");
+        var answer = Line(2, "response_item", $$"""{"type":"function_call_output","call_id":"c1","status":"{{status}}","output":"{{output}}"}""");
+
+        foreach (var lines in (string[][])[[call, answer], [answer, call]])
+            await Assert.That(FactSource.Read("codex", lines).Uses.Single().Result!.Outcome).IsEqualTo(outcome);
+    }
+
     /// Two calls wait under one id, so the ending is nobody's; it must not become a call of its own either.
     [Test]
     public async Task A_late_ending_of_a_call_without_output_makes_no_other_call() {
