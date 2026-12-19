@@ -123,6 +123,20 @@ public class ToolReplayTests {
         await Assert.That(details.Lines).IsEqualTo(3u);
     }
 
+    /// A correction that agrees with itself can still contradict the result it corrects.
+    [Test]
+    [Arguments("succeeded", "plain", "{\"mcp_result\":{\"body_format\":\"call_tool_result\"}}", "body_format")]
+    [Arguments("succeeded", "{}", "{\"mcp_result\":{\"body_format\":\"call_tool_result\"}}", null)]
+    [Arguments("succeeded", "{}", "{\"mcp_result\":{\"is_error\":true}}", "is_error")]
+    [Arguments("failed", "{}", "{\"mcp_result\":{\"is_error\":true}}", null)]
+    public async Task A_correction_is_read_with_the_result_it_corrects(string outcome, string body, string details, string? fault) {
+        var result = new ToolResultReceived { CallId = "c1", Outcome = outcome, Result = body };
+        var late   = (ToolResultAmended)Amend("late", "result", $""" "details":{details} """).Payload;
+
+        await Assert.That(ToolResultCorrection.Fault(result, late)).IsEqualTo(fault);
+        await Assert.That(ToolResultCorrection.Apply(result, [late]).Details.McpResult is null).IsEqualTo(fault is not null);
+    }
+
     static bool IsSet(FieldDescriptor field, ToolResultDetails details) => field.Accessor.HasValue(details);
 
     [Test]

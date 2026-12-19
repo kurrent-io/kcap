@@ -1,3 +1,4 @@
+using Capacitor.Models.Transcripts.Tools;
 using Kurrent.Agent.Schema.Events;
 
 namespace Capacitor.Models.Transcripts.Replay;
@@ -7,19 +8,32 @@ namespace Capacitor.Models.Transcripts.Replay;
 public static class ToolResultCorrection {
     /// The result as <paramref name="amendments"/> leave it, in their order, or the recorded one itself when there are none.
     /// The body and the call never change. Each field of the details replaces the known one whole, lists included, and so does
-    /// each extension block.
+    /// each extension block. Details that the outcome or the body contradicts are left out.
     public static ToolResultReceived Apply(ToolResultReceived recorded, IReadOnlyList<ToolResultAmended> amendments) {
-        if (amendments.Count == 0) return recorded;
+        var result = amendments.Aggregate(recorded, Correct);
+        var shown  = ToolFactView.Of(result.Details, OutcomeOf(result), result.Result);
+        if (ReferenceEquals(shown, result.Details)) return result;
 
-        var result = recorded.Clone();
-        foreach (var amendment in amendments) {
-            if (amendment.HasOutcome) result.Outcome = amendment.Outcome;
-            if (amendment.Details is { } evidence) result.Details = Merge(result.Details, evidence);
-            foreach (var (slug, block) in amendment.Extensions) result.Extensions[slug] = block.Clone();
-        }
-
+        if (ReferenceEquals(result, recorded)) result = recorded.Clone();
+        result.Details = shown;
         return result;
     }
+
+    /// A short reason when <paramref name="known"/> would contradict itself with the correction; null when it would not.
+    public static string? Fault(ToolResultReceived known, ToolResultAmended amendment) {
+        var result = Correct(known, amendment);
+        return result.Details is { } details ? ToolFactCheck.Details(details, OutcomeOf(result), result.Result) : null;
+    }
+
+    static ToolResultReceived Correct(ToolResultReceived known, ToolResultAmended amendment) {
+        var result = known.Clone();
+        if (amendment.HasOutcome) result.Outcome = amendment.Outcome;
+        if (amendment.Details is { } evidence) result.Details = Merge(result.Details, evidence);
+        foreach (var (slug, block) in amendment.Extensions) result.Extensions[slug] = block.Clone();
+        return result;
+    }
+
+    static string? OutcomeOf(ToolResultReceived result) => result is { HasOutcome: true, Outcome.Length: > 0 } ? result.Outcome : null;
 
     /// <paramref name="known"/> with what <paramref name="evidence"/> adds to it or replaces.
     internal static ToolResultDetails Merge(ToolResultDetails? known, ToolResultDetails evidence) {

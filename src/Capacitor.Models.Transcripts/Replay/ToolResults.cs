@@ -1,4 +1,3 @@
-using Capacitor.Models.Transcripts.Tools;
 using Google.Protobuf.WellKnownTypes;
 using Kurrent.Agent.Schema.Events;
 
@@ -13,7 +12,7 @@ static class ToolResults {
         return new(evt.EventId, evt.Timestamp, result.Result) {
             Outcome    = outcome,
             Origin     = result.HasOrigin && result.Origin.Length > 0 ? result.Origin : null,
-            Details    = ToolFactView.Of(result.Details, outcome, result.Result),
+            Details    = result.Details,
             Extensions = new Dictionary<string, Struct>(result.Extensions, StringComparer.Ordinal),
             Amendments = [.. amendments.Select(a => a.EventId)],
         };
