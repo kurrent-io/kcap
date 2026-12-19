@@ -1034,6 +1034,9 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 ct)
             .ConfigureAwait(false);
 
+        if (_applyReviewerProfile is not null && _mcpSurfaceMonitor is { } surface)
+            await surface.WaitForResultChannelAsync(_timeProvider, ct).ConfigureAwait(false);
+
         // Default launch (nothing requested): no selection ran, so report the vendor's CURRENT model
         // from the handshake — the same "show the running model" the desktop rail gets from Pi. Only
         // when nothing was requested, so a requested-but-unmatched model still reports null (the

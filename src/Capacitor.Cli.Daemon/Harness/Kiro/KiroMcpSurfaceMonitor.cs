@@ -27,6 +27,7 @@ internal sealed class KiroMcpSurfaceMonitor {
     readonly string _resultChannelWireName;
     readonly HashSet<string> _seen = new(StringComparer.Ordinal);
     readonly object _gate = new();
+    readonly TaskCompletionSource _resultChannelSettled = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     string? _violation;
 
@@ -47,8 +48,29 @@ internal sealed class KiroMcpSurfaceMonitor {
         get { lock (_gate) return _seen.Contains(_resultChannelWireName); }
     }
 
+    static readonly TimeSpan ResultChannelBound = TimeSpan.FromSeconds(60);
+
+    /// <summary>For Kiro Crew's engine, which opens a session and runs its turns while servers are still connecting:
+    /// a turn started before the result channel has no way to report, and ends as if it had.</summary>
+    internal async Task WaitForResultChannelAsync(TimeProvider time, CancellationToken ct) {
+        try {
+            await _resultChannelSettled.Task.WaitAsync(ResultChannelBound, time, ct).ConfigureAwait(false);
+        } catch (TimeoutException) {
+            throw new InvalidOperationException(
+                "kiro_reviewer_result_channel_unavailable: the injected result channel did not start within "
+              + $"{ResultChannelBound.TotalSeconds:0}s, so the reviewer has no way to deliver a result.");
+        }
+
+        if (Violation is { } violation) throw new InvalidOperationException(violation);
+    }
+
     /// <summary>Judged on arrival, on the connection's own read loop.</summary>
     internal void Observe(AcpNotification notification) {
+        Judge(notification);
+        if (Violation is not null || ResultChannelReady) _resultChannelSettled.TrySetResult();
+    }
+
+    void Judge(AcpNotification notification) {
         if (notification.Params is not { } payload) return;
 
         switch (notification.Method) {
