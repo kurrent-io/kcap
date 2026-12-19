@@ -15,7 +15,11 @@ public static class ToolBudget {
     static readonly JsonFormatter Formatter = new(JsonFormatter.Settings.Default.WithPreserveProtoFieldNames(true));
 
     public static void Fit(AssistantToolCallsGenerated calls) {
-        foreach (var call in calls.ToolCalls) Fit(call);
+        for (var i = 0; i < calls.ToolCalls.Count; i++) {
+            Fit(calls.ToolCalls[i]);
+            // A call a server would refuse holds up every event behind it.
+            calls.ToolCalls[i] = ToolFactView.Of(calls.ToolCalls[i]);
+        }
 
         var sizes = calls.ToolCalls.Select(Added).ToArray();
         while (sizes.Sum() > MaxAddedBytes) {
@@ -65,8 +69,10 @@ public static class ToolBudget {
 
         for (var i = 0; i < call.Operations.Count; i++) {
             if (!ToolTargets.Labels(call.Operations[i]).Any(IsLong)) continue;
-            call.Operations[i] = ToolOperations.Of(call.Operations[i].ToolKind);
-            partial            = true;
+
+            partial = true;
+            if (call.Invocation?.Via == ToolTerms.Via.Shell) KeepOperations(call, 0);
+            else call.Operations[i] = ToolOperations.Of(call.Operations[i].ToolKind);
         }
 
         var changes = 0;
@@ -90,8 +96,11 @@ public static class ToolBudget {
 
     static void MarkPartial(ToolCallInfo call) => (call.Invocation ??= new()).Partial = true;
 
-    /// An operation's references go with it: an index left behind would name another operation, or none.
+    /// An operation's references go with it: an index left behind would name another operation, or none. A command keeps
+    /// all of its operations or none, since some of them would pass for everything it does.
     static void KeepOperations(ToolCallInfo call, int count) {
+        if (call.Invocation?.Via == ToolTerms.Via.Shell) (count, call.ToolKind) = (0, AcpToolKind.Execute);
+
         while (call.Operations.Count > count) call.Operations.RemoveAt(call.Operations.Count - 1);
         if (call.Invocation is not { } invocation) return;
 

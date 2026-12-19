@@ -39,7 +39,7 @@ public static class ShellCommandReader {
 
     /// The script of `bash -lc '…'` and the like, when that is the whole command.
     static string? Script(string[] words) =>
-        words is [var shell, "-c" or "-lc", var script] && ShellCommands.NameOf(shell) is "bash" or "sh" or "zsh" or "dash" ? script : null;
+        words is [var shell, "-c" or "-lc", var script] && ShellCommands.NameOf(shell) is { } name && ShellCommands.IsPosixShell(name) ? script : null;
 
     static IReadOnlyList<ToolOperation>? Pipeline(IReadOnlyList<string[]> commands) {
         if (ShellCommands.Source(commands[0]) is not { } first) return null;

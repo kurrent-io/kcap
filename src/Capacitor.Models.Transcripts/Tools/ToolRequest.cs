@@ -30,7 +30,7 @@ public sealed record ToolRequest(string? Kind, string? Via) {
     /// <paramref name="kind"/>.
     public static ToolRequest Native(string kind, params IReadOnlyList<ToolOperation?> operations) {
         var known = operations.OfType<ToolOperation>().ToList();
-        return Native(KindOf(known, mixed: kind) ?? kind) with { Operations = known, Partial = known.Count > 0 && known.Count < operations.Count };
+        return Native(KindOf(known) ?? kind) with { Operations = known, Partial = known.Count > 0 && known.Count < operations.Count };
     }
 
     /// A shell command the harness recorded as text. Only a command understood in full gets operations; any other
@@ -42,7 +42,7 @@ public sealed record ToolRequest(string? Kind, string? Via) {
         Shell(ShellCommandReader.Read(argv), argument, workingDirectory);
 
     static ToolRequest Shell(IReadOnlyList<ToolOperation>? operations, string argument, string? workingDirectory) => new(
-        operations is null ? AcpToolKind.Execute : KindOf(operations, mixed: AcpToolKind.Execute), ToolTerms.Via.Shell) {
+        operations is null ? AcpToolKind.Execute : KindOf(operations), ToolTerms.Via.Shell) {
         Operations       = operations ?? [],
         Inputs           = [Input(ToolTerms.Input.Command, argument)],
         WorkingDirectory = workingDirectory,
@@ -67,9 +67,12 @@ public sealed record ToolRequest(string? Kind, string? Via) {
 
     public static ToolInputRef Input(string role, params ReadOnlySpan<object> steps) => new() { Role = role, ArgumentPointer = ToolInputPointer.Of(steps) };
 
-    /// The one kind the operations share, else <paramref name="mixed"/>; null when there are none.
-    static string? KindOf(IReadOnlyList<ToolOperation> operations, string mixed) =>
-        operations.Count == 0 ? null : operations.All(o => o.ToolKind == operations[0].ToolKind) ? operations[0].ToolKind : mixed;
+    /// The one kind the operations share, else the one <see cref="ToolFactCheck"/> takes for a mix; null when there are none.
+    static string? KindOf(IReadOnlyList<ToolOperation> operations) =>
+        operations.Count == 0 ? null
+        : operations.All(o => o.ToolKind == operations[0].ToolKind) ? operations[0].ToolKind
+        : operations.All(ToolOperations.IsChange) ? AcpToolKind.Edit
+        : AcpToolKind.Execute;
 
     /// Writes the request onto the recorded call, whose name and arguments are left as they are. The event it belongs to
     /// still has to be fitted to <see cref="ToolBudget"/>.

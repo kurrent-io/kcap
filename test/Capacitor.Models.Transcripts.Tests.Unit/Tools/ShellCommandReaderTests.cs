@@ -62,6 +62,8 @@ public class ShellCommandReaderTests {
     [Arguments("sed -n '1,5p;w out' a.cs")]
     [Arguments("sed -n '1e rm -rf x' a.cs")]
     [Arguments("sed -n -i '1,5p' a.cs")]
+    [Arguments("sed -n 1p '-ew out'")]
+    [Arguments("sed -n 1p -i")]
     [Arguments("cat a.cs > b.cs")]
     [Arguments("cat a.cs >> b.cs")]
     [Arguments("cat a.cs 2> errors")]

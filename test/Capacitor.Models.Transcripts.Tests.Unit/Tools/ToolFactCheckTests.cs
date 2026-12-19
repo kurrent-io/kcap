@@ -18,7 +18,8 @@ public class ToolFactCheckTests {
     [Test]
     [Arguments($""" "tool_kind":"read","operations":[{ReadA}] """)]
     [Arguments($""" "tool_kind":"execute","operations":[{ReadA},{EditA}] """)]
-    [Arguments($$""" "tool_kind":"execute","invocation":{"via":"shell","partial":true},"operations":[{{ReadA}}] """)]
+    [Arguments($$""" "tool_kind":"read","invocation":{"via":"shell","inputs":[{"role":"command","argument_pointer":"/command"}]},"operations":[{{ReadA}}] """)]
+    [Arguments(""" "tool_kind":"execute","invocation":{"via":"shell","partial":true,"inputs":[{"role":"command","argument_pointer":"/command"}]} """)]
     [Arguments(""" "tool_kind":"edit","operations":[{"tool_kind":"edit","file_change":{"op":"edit","path":"a"}},{"tool_kind":"move","file_change":{"op":"move","path":"b","to":"c"}}] """)]
     [Arguments(""" "invocation":{"via":"carrier pigeon","inputs":[{"role":"command","argument_pointer":"/command"},{"role":"command","argument_pointer":"/argv"},{"role":"before","argument_pointer":"/edits/0/old"}]} """)]
     [Arguments(""" "tool_kind":"other","invocation":{"via":"mcp","mcp":{"server":"s","tool":"t","provenance":"harness_reported","read_only_hint":true}} """)]
@@ -29,7 +30,9 @@ public class ToolFactCheckTests {
     [Test]
     // A call that may write must never pass for a read.
     [Arguments($""" "tool_kind":"read","operations":[{ReadA},{EditA}] """, "tool_kind")]
-    [Arguments($$""" "tool_kind":"read","invocation":{"via":"shell","partial":true},"operations":[{{ReadA}}] """, "tool_kind")]
+    [Arguments($$""" "tool_kind":"read","invocation":{"via":"shell"},"operations":[{{ReadA}}] """, "operations")]
+    [Arguments($$""" "tool_kind":"read","invocation":{"via":"code"},"operations":[{{ReadA}}] """, "operations")]
+    [Arguments($$""" "tool_kind":"read","invocation":{"via":"shell","language":"powershell","inputs":[{"role":"command","argument_pointer":"/command"}]},"operations":[{{ReadA}}] """, "operations")]
     [Arguments($""" "operations":[{ReadA}] """, "tool_kind")]
     [Arguments(""" "tool_kind":"read","operations":[{"tool_kind":"read","file_change":{"op":"write","path":"a.cs"}}] """, "operation_kind")]
     [Arguments(""" "tool_kind":"read","operations":[{"tool_kind":"read","file_read":{"path":""}}] """, "file_read")]
@@ -46,6 +49,30 @@ public class ToolFactCheckTests {
     [Arguments(""" "invocation":{"mcp":{"server":"s","tool":"t","server_key":"kcap-plans"}} """, "server_key")]
     [Arguments(""" "invocation":{"parent_call":{"call_index":0}} """, "parent_call")]
     public async Task A_call_that_contradicts_itself_is_named(string fields, string fault) => await Assert.That(OfCall(fields)).IsEqualTo(fault);
+
+    /// What a command is said to ask for is checked against the command itself: a writer that leaves out a stage, or points
+    /// at another argument, would show a write as a read.
+    [Test]
+    [Arguments("""{"command":"cat a.cs"}""", "/command", "read", null)]
+    [Arguments("""{"cmd":["cat","a.cs"]}""", "/cmd", "read", null)]
+    [Arguments("""{"command":"cat a.cs | tee b","description":"cat a.cs"}""", "/command", "read", "operations")]
+    [Arguments("""{"command":"cat a.cs | tee b","description":"cat a.cs"}""", "/command", "execute", "operations")]
+    [Arguments("""{"command":"cat a.cs | tee b","description":"cat a.cs"}""", "/description", "read", "argument_pointer")]
+    [Arguments("""{"command":"rm a.cs","cmd":"cat a.cs"}""", "/cmd", "read", "argument_pointer")]
+    [Arguments("""{"command":"make a.cs"}""", "/command", "read", "operations")]
+    public async Task A_shell_call_asks_for_what_its_command_says(string arguments, string input, string kind, string? fault) {
+        var call = Call("call", [$$"""
+            {"call_id":"c1","tool_name":"Bash","arguments":{{arguments}},"tool_kind":"{{kind}}",
+             "invocation":{"via":"shell","inputs":[{"role":"command","argument_pointer":"{{input}}"}]},"operations":[{{ReadA}}]}
+            """]);
+
+        await Assert.That(Fault(call)).IsEqualTo(fault);
+        if (fault is null) return;
+
+        var shown = ToolFactView.Of(((AssistantToolCallsGenerated)call.Payload).ToolCalls[0]);
+        await Assert.That((shown.ToolKind, shown.Operations.Count)).IsEqualTo((AcpToolKind.Execute, 0));
+        await Assert.That(shown.Invocation.Inputs.Any(i => i.ArgumentPointer != "/command")).IsFalse();
+    }
 
     [Test]
     public async Task A_call_is_inside_an_earlier_one_never_itself() {

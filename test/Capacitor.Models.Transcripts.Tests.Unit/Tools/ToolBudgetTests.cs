@@ -1,3 +1,4 @@
+using System.Globalization;
 using Capacitor.Models.Transcripts.Tools;
 using Google.Protobuf.WellKnownTypes;
 using Kurrent.Agent.Schema.Events;
@@ -69,6 +70,24 @@ public class ToolBudgetTests {
         await Assert.That(call.Operations.Single().TargetCase).IsEqualTo(ToolOperation.TargetOneofCase.None);
         await Assert.That(call.ToolKind).IsEqualTo(AcpToolKind.Edit);
         await Assert.That(call.Invocation.Partial).IsTrue();
+    }
+
+    /// A prefix of what a command reads would pass for the whole of it.
+    [Test]
+    [Arguments(200, 4)]
+    [Arguments(1, ToolBudget.MaxTargetLength + 1)]
+    public async Task A_command_whose_files_do_not_fit_stays_the_command_it_is(int files, int length) {
+        var command = "cat " + string.Join(' ', Enumerable.Range(1, files).Select(i => "f" + i.ToString(CultureInfo.InvariantCulture).PadLeft(length - 1, '0')));
+        var call    = new ToolCallInfo { CallId = "c1", ToolName = "Bash", Arguments = new() { Fields = { ["command"] = Value.ForString(command) } } };
+        ToolRequest.Shell(command, "command").ApplyTo(call);
+        await Assert.That(call.Operations.Count).IsEqualTo(files);
+
+        var payload = Fitted(call);
+
+        await Assert.That(call.Operations.Count).IsEqualTo(0);
+        await Assert.That((call.ToolKind, call.Invocation.Partial)).IsEqualTo((AcpToolKind.Execute, true));
+        await Assert.That(call.Invocation.Inputs.Single().ArgumentPointer).IsEqualTo("/command");
+        await Assert.That(ToolFactCheck.Fault(payload, Guid.NewGuid())).IsNull();
     }
 
     /// A patch that deletes one file and edits forty is still more than a delete.

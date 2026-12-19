@@ -31,6 +31,8 @@ public static class ToolOperations {
         _                       => AcpToolKind.Edit,
     };
 
+    public static bool IsChange(ToolOperation operation) => operation.ToolKind is AcpToolKind.Edit or AcpToolKind.Delete or AcpToolKind.Move;
+
     public static ToolOperation SearchFiles(string query, string? path = null, string? pattern = null) {
         var search = Query(path, pattern);
         search.Query = query;

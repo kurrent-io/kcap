@@ -42,6 +42,8 @@ static partial class ShellCommands {
         : Array.Find(Directories, d => word.StartsWith(d, StringComparison.Ordinal)) is { } directory && word[directory.Length..] is var name && !name.Contains('/') ? name
         : null;
 
+    public static bool IsPosixShell(string name) => name is "bash" or "sh" or "zsh" or "dash";
+
     /// A command that opens a pipeline, reading what its operands name.
     public static IReadOnlyList<ToolOperation>? Source(string[] words) {
         if (Unwrap(words) is not { Length: > 0 } command) return null;
@@ -50,7 +52,7 @@ static partial class ShellCommands {
         return name switch {
             "cat"            => Files(Cat.Parse(rest)) is { } files ? [.. files.Select(f => ToolOperations.Read(f))] : null,
             "head" or "tail" => Ends(name, rest),
-            "sed"            => rest is ["-n", var script, var file] && IsFile(file) && Lines(script) is { } lines
+            "sed"            => rest is ["-n", var script, var file] && IsFile(file) && file[0] != '-' && Lines(script) is { } lines
                 ? [ToolOperations.Read(file, lines.First, lines.Count)]
                 : null,
             "ls"             => Listing(Ls.Parse(rest)),

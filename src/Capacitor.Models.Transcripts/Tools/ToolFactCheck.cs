@@ -39,8 +39,15 @@ public static class ToolFactCheck {
     public static string? Call(ToolCallInfo call) =>
         First(call.Operations, Operation)
      ?? (call.Operations.Count(o => o.TargetCase == ToolOperation.TargetOneofCase.FileChange) > ToolBudget.MaxFileChanges ? "file_changes" : null)
-     ?? (call.Invocation is { } invocation ? Invocation(call, invocation) : null)
+     ?? (call.Invocation is { } invocation ? Invocation(call, invocation) ?? Operations(call, invocation) : null)
      ?? Kind(call);
+
+    /// What a command or a script asks for is only in its text: a command's can be read again, a script's never.
+    static string? Operations(ToolCallInfo call, ToolInvocation invocation) => invocation.Via switch {
+        ToolTerms.Via.Shell => ShellCallCheck.Operations(call),
+        ToolTerms.Via.Code  => call.Operations.Count == 0 ? null : "operations",
+        _                   => null,
+    };
 
     static string? Invocation(ToolCallInfo call, ToolInvocation invocation) {
         if (invocation.HasVia && invocation.Via.Length == 0) return "via";
@@ -59,6 +66,7 @@ public static class ToolFactCheck {
         input.Role.Length == 0 ? "input_role"
         : input.HasOperationIndex && input.OperationIndex >= call.Operations.Count ? "operation_index"
         : ToolInputPointer.Text(call.Arguments, input.ArgumentPointer, input.Role) is null ? "argument_pointer"
+        : call.Invocation.Via == ToolTerms.Via.Shell ? ShellCallCheck.Input(call, input)
         : null;
 
     static string? Operation(ToolOperation operation) {
@@ -95,15 +103,12 @@ public static class ToolFactCheck {
     static string? Kind(ToolCallInfo call) {
         if (call.Operations.Count == 0) return null;
 
-        var partial = call.Invocation is { Partial: true };
-        if (partial && call.Invocation.Via == ToolTerms.Via.Shell) return call.ToolKind == AcpToolKind.Execute ? null : "tool_kind";
-
         var kind = call.Operations[0].ToolKind;
         var same = call.Operations.All(o => o.ToolKind == kind);
         if (same && call.ToolKind == kind) return null;
 
-        var edits = call.Operations.All(o => o.ToolKind is AcpToolKind.Edit or AcpToolKind.Delete or AcpToolKind.Move);
-        return (!same || partial) && (call.ToolKind == AcpToolKind.Execute || edits && call.ToolKind == AcpToolKind.Edit) ? null : "tool_kind";
+        return (!same || call.Invocation is { Partial: true })
+            && (call.ToolKind == AcpToolKind.Execute || call.ToolKind == AcpToolKind.Edit && call.Operations.All(ToolOperations.IsChange)) ? null : "tool_kind";
     }
 
     static string? Endpoint(ToolMcpEndpoint mcp) {
