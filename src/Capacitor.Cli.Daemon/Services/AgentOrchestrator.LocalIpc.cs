@@ -690,11 +690,6 @@ internal partial class AgentOrchestrator {
             return;
         }
 
-        if (!launcher.IsAvailable()) {
-            await FrameCodec.WriteAsync(stream, LocalFrame.Error(NotInstalled(vendor)), ct);
-            return;
-        }
-
         if (!Directory.Exists(cwd)) {
             await FrameCodec.WriteAsync(stream, LocalFrame.Error($"Directory does not exist: {cwd}"), ct);
             return;
@@ -792,7 +787,7 @@ internal partial class AgentOrchestrator {
                 try { await RemoveOwnedWorktreeAsync(leaked, agentId); } catch { /* best-effort */ }
             }
 
-            await FrameCodec.WriteAsync(stream, LocalFrame.Error($"Launch failed: {ex.Message}"), ct);
+            await FrameCodec.WriteAsync(stream, LocalFrame.Error(launcher.IsAvailable() ? $"Launch failed: {ex.Message}" : NotInstalled(vendor)), ct);
             return;
         }
 
