@@ -36,17 +36,19 @@ public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? Rec
         return this with {
             Json      = evidence.ToString(),
             HasOutput = HasOutput || later.HasOutput,
-            // A command that is a patch ends as both, and no tool that only patches does.
-            ItemType  = ItemType == CodexItem.Command ? ItemType : later.ItemType,
+            ItemType  = KindOf(ItemType, later.ItemType),
             Turn      = Turn ?? later.Turn,
         };
     }
 
+    /// A command that is a patch ends as both, and no tool that only patches does.
+    internal static string KindOf(string? first, string second) => first == CodexItem.Command ? first : second;
+
     /// The result of a call whose output never came, or that has none: an item Codex ran inside a script.
-    internal CanonicalEvent Result(string callId, CodexCallScope scope) {
+    internal CanonicalEvent Result(string callId, CodexCall call) {
         var result = new ToolResultReceived { CallId = callId, Outcome = ToolTerms.Outcome.Unknown, Origin = ToolTerms.Origin.Reported };
         Complete(result);
-        CodexExtension.InTurn(result.Extensions, scope.NamedTurn);
+        CodexExtension.InTurn(result.Extensions, call.NamedTurn);
         if (HasOutput) (result.Details ??= new()).OutputTruncated = true;
         return FactEvents.Result(result, TranscriptIds.CodexCompletion(RecordId), At, RecordTimestamp);
     }

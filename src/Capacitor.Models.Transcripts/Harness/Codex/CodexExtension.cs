@@ -15,9 +15,9 @@ public static class CodexExtension {
     public const string Patch        = "patch";
     public const string Task         = "task";
 
-    /// The turn of a call whose id something else has already, and of its result; and of a result that came before any call
-    /// it could answer. Nothing else tells a reader which of the calls with an id a result belongs to. Empty when the turn is
-    /// not known, which is still another answer than none.
+    /// The turn of a call whose id another one had before, or that an output came before, and of its result; and of an output
+    /// that no call was waiting for. Nothing else tells a reader which of the calls with an id a result belongs to. Empty
+    /// when the turn is not known, which is still another answer than none.
     public const string TurnId = TurnEvidence.Field;
 
     /// A user message's field, as CodexUserMessageExtension packs it.

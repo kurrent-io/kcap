@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Capacitor.Models.Transcripts.Tools;
 
 namespace Capacitor.Models.Transcripts.Harness.Codex;
 
@@ -32,6 +33,21 @@ readonly record struct CodexItem(JsonElement Json) {
 
     /// The type of every item that can be a call's, the two kinds of web search under one.
     public string CallType => IsWebSearch ? Search : Type;
+
+    /// The type of the item Codex writes for a call of a tool; null for one that can have any.
+    /// <param name="ns">The call's `namespace`, which Codex writes apart from its name.</param>
+    public static string? TypeFor(string tool, string? ns) {
+        if (ns is { Length: > 0 }) return McpEndpoints.IsQualified(ns) ? Mcp : null;
+
+        return tool switch {
+            "exec_command" or "shell" or "shell_command" or "local_shell" or "container.exec" => Command,
+            "apply_patch"                                                                     => Files,
+            "web_search"                                                                      => Search,
+            "view_image"                                                                      => Image,
+            _ when McpEndpoints.IsQualified(tool)                                             => Mcp,
+            _                                                                                 => null,
+        };
+    }
 
     public string? Status => Json.Str("status");
 
