@@ -1034,9 +1034,6 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 ct)
             .ConfigureAwait(false);
 
-        if (_applyReviewerProfile is not null && _mcpSurfaceMonitor is { } surface)
-            await surface.WaitForResultChannelAsync(_timeProvider, ct).ConfigureAwait(false);
-
         // Default launch (nothing requested): no selection ran, so report the vendor's CURRENT model
         // from the handshake — the same "show the running model" the desktop rail gets from Pi. Only
         // when nothing was requested, so a requested-but-unmatched model still reports null (the
@@ -1086,12 +1083,18 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 _firstTurnSettled.TrySetResult();
             }
         } else if (!string.IsNullOrEmpty(initialPrompt)) {
+            // The turn waits, not the launch: the server gives up on one that takes too long to register.
+            var resultChannel = _applyReviewerProfile is null ? null : _mcpSurfaceMonitor;
+            if (resultChannel is not null)
+                Volatile.Write(ref _turnsHeld, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+
             // A dispose racing the tail of this handshake can already have completed
             // _pendingTurns by the time this runs — the only reachable refusal here, since a
             // fresh queue can't be full, so it is Debug rather than Warning.
             try { _ = EnqueueTurn(initialPrompt, acknowledgeWrite: false); }
             catch (InputNotAdmittedException ex) { _logger.LogDebug(ex, "ACP: initial prompt not queued — the runtime is already being torn down."); }
-            ArmFirstOutputWatchdog();
+            if (resultChannel is null) ArmFirstOutputWatchdog();
+            else _ = ReleaseFirstTurnOnceReportableAsync(resultChannel);
         } else {
             // Deterministic backstop: no turn will ever run to settle the marker
             // via ProcessAdmittedTurnAsync when the launch carries no initial prompt — reviewer
@@ -1165,6 +1168,17 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         if (Volatile.Read(ref _turnsHeld) is not { } held || !held.TrySetResult()) return;
 
         ArmFirstOutputWatchdog();
+    }
+
+    async Task ReleaseFirstTurnOnceReportableAsync(KiroMcpSurfaceMonitor resultChannel) {
+        try {
+            await resultChannel.WaitForResultChannelAsync(_timeProvider, _cts.Token).ConfigureAwait(false);
+            ReleaseFirstTurn();
+        } catch (InvalidOperationException ex) {
+            HandleMcpSurfaceViolation(ex.Message);
+        } catch (OperationCanceledException) {
+            // Torn down or reaped already.
+        }
     }
 
     /// <summary>Reopens a session for a restart resume. Everything the load replays is dropped: the server

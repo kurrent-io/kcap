@@ -179,7 +179,8 @@ public class KiroCrewEngineLaunchTests {
         await Assert.That(fake.ReceivedCalls.Select(c => c.Method)).DoesNotContain("session/prompt");
     }
 
-    /// <summary>The engine starts a turn without the servers still connecting, and that turn could not report.</summary>
+    /// <summary>The engine runs a turn without the servers still connecting, and that turn could not report. The
+    /// launch itself does not wait: the server gives up on one that takes too long to register.</summary>
     [Test]
     public async Task A_review_is_prompted_only_once_its_result_channel_has_started() {
         await using var fake = new FakeAcpAgent();
@@ -187,16 +188,14 @@ public class KiroCrewEngineLaunchTests {
         using var cts = new CancellationTokenSource(HangGuard);
         var run = fake.RunAsync(cts.Token);
 
-        var launch = StartReviewAsync(fake, new(), cts.Token);
-        await LimitsCheckedAsync(fake, launch, cts.Token);
+        var runtime = (AcpHostedAgentRuntime)(await LaunchReviewAsync(fake, new(), cts.Token)).Runtime;
         await ReportResultChannelAsync(fake, "connecting");
-
-        await Task.WhenAny(launch, Task.Delay(300, cts.Token));
-        await Assert.That(launch.IsCompleted).IsFalse();
+        await Task.Delay(300, cts.Token);
         await Assert.That(fake.ReceivedCalls.Select(c => c.Method)).DoesNotContain("session/prompt");
 
         await ReportResultChannelAsync(fake, "connected");
-        await (await launch.WaitAsync(HangGuard)).Runtime.DisposeAsync();
+        while (!fake.ReceivedCalls.Any(c => c.Method == "session/prompt")) await Task.Delay(10, cts.Token);
+        await runtime.DisposeAsync();
 
         await cts.CancelAsync();
         try { await run.WaitAsync(HangGuard); } catch (OperationCanceledException) { }
@@ -205,26 +204,23 @@ public class KiroCrewEngineLaunchTests {
     [Test]
     [Arguments(true)]
     [Arguments(false)]
-    public async Task A_review_whose_result_channel_never_starts_fails_with_the_reason(bool reported) {
+    public async Task A_review_whose_result_channel_never_starts_is_stopped_with_the_reason(bool reported) {
         await using var fake = new FakeAcpAgent();
         fake.VendorMethod = AnswerAsConfined;
         using var cts = new CancellationTokenSource(HangGuard);
-        var run  = fake.RunAsync(cts.Token);
-        var time = new FakeTimeProvider();
-        var home = CreateReviewerHome();
+        var run     = fake.RunAsync(cts.Token);
+        var time    = new FakeTimeProvider();
+        var process = new FakeAcpProcess();
 
-        var launch = StartReviewAsync(fake, new(), cts.Token, time);
-        await LimitsCheckedAsync(fake, launch, cts.Token);
-
+        var runtime = (AcpHostedAgentRuntime)(await LaunchReviewAsync(fake, process, cts.Token, time)).Runtime;
         if (reported) await ReportResultChannelAsync(fake, "failed");
-        while (!reported && !launch.IsCompleted) {
-            time.Advance(TimeSpan.FromSeconds(5));
+        while (!process.HasExited) {
+            if (!reported) time.Advance(TimeSpan.FromSeconds(5));
             await Task.Delay(10, cts.Token);
         }
+        await runtime.DisposeAsync();
 
-        var failed = await Assert.That(async () => await launch.WaitAsync(HangGuard)).Throws<Exception>();
-        await Assert.That(failed!.Message).Contains("kiro_reviewer_result_channel_unavailable:");
-        await Assert.That(Directory.Exists(home)).IsFalse();
+        await Assert.That(runtime.Verdict!.Reason).StartsWith("kiro_reviewer_result_channel_unavailable:");
         await Assert.That(fake.ReceivedCalls.Select(c => c.Method)).DoesNotContain("session/prompt");
 
         await cts.CancelAsync();
@@ -241,7 +237,8 @@ public class KiroCrewEngineLaunchTests {
         var run = fake.RunAsync(cts.Token);
 
         var process = new FakeAcpProcess();
-        var runtime = await LaunchReviewAsync(fake, process, cts.Token);
+        var runtime = (AcpHostedAgentRuntime)(await LaunchReviewAsync(fake, process, cts.Token)).Runtime;
+        await ReportResultChannelAsync(fake, "connected");
         await process.WaitForExitAsync().WaitAsync(HangGuard);
         await runtime.DisposeAsync();
 
@@ -277,31 +274,20 @@ public class KiroCrewEngineLaunchTests {
             $$$"""{"jsonrpc":"2.0","method":"_kiro/mcp/status","params":{"servers":[{"name":"{{{channel}}}","status":"{{{status}}}"}]}}"""), CancellationToken.None);
     }
 
-    Task<HostedRuntimeStart> StartReviewAsync(FakeAcpAgent fake, FakeAcpProcess process, CancellationToken ct, TimeProvider? time = null) =>
+    Task<HostedRuntimeStart> LaunchReviewAsync(FakeAcpAgent fake, FakeAcpProcess process, CancellationToken ct, TimeProvider? time = null) =>
         Factory(Config(), () => Engine, _ => (fake.ClientWriteStream, fake.ClientReadStream, process), time: time)
-            .StartAsync(Ctx("review this", isReviewFlow: true), ct);
+            .StartAsync(Ctx("review this", isReviewFlow: true), ct).WaitAsync(HangGuard, ct);
 
     /// <summary>The home a real spawn makes for the launch <see cref="Ctx"/> describes.</summary>
     string CreateReviewerHome() => KiroReviewerHome.Create(Daemons.Store.StateDirectory("test-daemon"), "epoch-1", "agent-1");
-
-    static async Task LimitsCheckedAsync(FakeAcpAgent fake, Task launch, CancellationToken ct) {
-        while (!launch.IsCompleted && fake.ReceivedCalls.Count(c => c.Method == "_kiro/permissions/explain") < 4) await Task.Delay(10, ct);
-    }
-
-    async Task<AcpHostedAgentRuntime> LaunchReviewAsync(FakeAcpAgent fake, FakeAcpProcess process, CancellationToken ct) {
-        var launch = StartReviewAsync(fake, process, ct);
-        await LimitsCheckedAsync(fake, launch, ct).WaitAsync(HangGuard, ct);
-        if (!launch.IsCompleted) await ReportResultChannelAsync(fake, "connected");
-
-        return (AcpHostedAgentRuntime)(await launch.WaitAsync(HangGuard, ct)).Runtime;
-    }
 
     async Task StartReviewAsync(FakeAcpAgent fake) {
         using var cts = new CancellationTokenSource();
         var run = fake.RunAsync(cts.Token);
 
         try {
-            var runtime = await LaunchReviewAsync(fake, new(), cts.Token);
+            var runtime = (AcpHostedAgentRuntime)(await LaunchReviewAsync(fake, new(), cts.Token)).Runtime;
+            await ReportResultChannelAsync(fake, "connected");
             while ((await runtime.Envelopes.ReadAsync().AsTask().WaitAsync(HangGuard)).Kind != AcpEventKind.AssistantText) { }
             await runtime.TerminateAsync(HangGuard);
             await runtime.DisposeAsync();
