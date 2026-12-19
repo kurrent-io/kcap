@@ -516,6 +516,12 @@ switch (command) {
         var wdSessionId = args[1].Replace("-", "");
         var wdVendor    = args.Contains("--codex") ? "codex" : "claude";
 
+        if (ExpectedServer.Mismatch(Environment.GetEnvironmentVariable, baseUrl!) is { } elsewhere) {
+            Console.Error.WriteLine(elsewhere);
+
+            return 1;
+        }
+
         return await Run<WhatsDoneCommand>().HandleGenerateWhatsDone(baseUrl!, wdSessionId, wdVendor);
     }
     // Spawned detached by a watcher stopped before its title was ready. Not in PrintUsage.

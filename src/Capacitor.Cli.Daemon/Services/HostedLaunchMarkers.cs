@@ -27,6 +27,9 @@ internal static class HostedLaunchMarkers {
         foreach (var (key, value) in HostedAgent.DaemonLookupMarkers(agentId, daemonName)) env[key] = value;
     }
 
+    /// <summary>For a private local spawn, which is hosted in no other sense.</summary>
+    public static void ApplyPrivateLocal(IDictionary<string, string> env) => env[HostedAgent.PrivateSpawnVar] = "1";
+
     static IEnumerable<KeyValuePair<string, string>> Markers(RuntimeStartContext ctx) =>
         ctx.IsPrivate
             ? HostedAgent.LaunchMarkers(ctx.IsReviewFlow, ctx.FlowRole)
