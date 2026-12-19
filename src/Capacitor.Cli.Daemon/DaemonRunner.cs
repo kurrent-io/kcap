@@ -143,6 +143,7 @@ public static partial class DaemonRunner {
         // --name is consumed below by DaemonNameResolver (shared with the CLI
         // supervisor), so we don't parse it here.
         var maxAgentsFromArgs = false;
+        string? invalidMaxAgents = null;
         for (var i = 0; i < args.Length - 1; i++) {
             switch (args[i]) {
                 case "--log-file": logFile = args[++i]; break;
@@ -155,9 +156,9 @@ public static partial class DaemonRunner {
 
                     break;
                 case "--max-agents":
-                    await Console.Error.WriteLineAsync($"Invalid --max-agents value: {args[i + 1]} (must be 0 for unlimited, or a positive integer)");
+                    invalidMaxAgents = args[++i];
 
-                    return 1;
+                    break;
             }
         }
 
@@ -205,7 +206,13 @@ public static partial class DaemonRunner {
         var managedDaemon = profiles.Effective?.Daemon;
         var managedKeys   = profiles.Effective?.ManagedKeys ?? ManagedProfileKeys.None;
 
-        if (maxAgentsFromArgs && managedKeys.Contains(MaxAgentsKey))
+        if (InvalidMaxAgentsRefusal(invalidMaxAgents, managedKeys) is { } refusal) {
+            await Console.Error.WriteLineAsync(refusal);
+
+            return 1;
+        }
+
+        if ((maxAgentsFromArgs || invalidMaxAgents is not null) && managedKeys.Contains(MaxAgentsKey))
             await Console.Error.WriteLineAsync(IgnoredForManaged("--max-agents", MaxAgentsKey));
         ApplyProfileCapacity(config, profileDaemon, maxAgentsFromArgs, managedDaemon, managedKeys);
         config.AutoResume = (managedKeys.Contains("daemon.auto_resume") ? managedDaemon : profileDaemon)?.AutoResume ?? true;
@@ -1262,6 +1269,13 @@ public static partial class DaemonRunner {
 
     static string IgnoredForManaged(string source, string key) =>
         $"Warning: ignoring {source}: your organization manages {key}";
+
+    /// Why a <c>--max-agents</c> value that is no count stops the boot, or null when it does not: none was passed,
+    /// or device management sets max_agents and the flag would be ignored either way.
+    internal static string? InvalidMaxAgentsRefusal(string? invalid, ManagedProfileKeys managedKeys) =>
+        invalid is null || managedKeys.Contains(MaxAgentsKey)
+            ? null
+            : $"Invalid --max-agents value: {invalid} (must be 0 for unlimited, or a positive integer)";
 
     /// The profile's max_agents applies whenever --max-agents was not passed; the flag wins when it was,
     /// unless device management sets max_agents.

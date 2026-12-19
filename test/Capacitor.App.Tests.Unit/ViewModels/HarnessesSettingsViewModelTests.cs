@@ -567,9 +567,17 @@ public class HarnessesSettingsViewModelTests {
         using var rig = await ImportRigAsync(null);
         var first = new TaskCompletionSource<ImportDiscoveryReport?>();
         var answers = new Queue<Task<ImportDiscoveryReport?>>([first.Task, Task.FromResult<ImportDiscoveryReport?>(Found(0, 0))]);
-        rig.Cli.DiscoverBehavior = _ => answers.Dequeue();
+        var asked = new TaskCompletionSource();
+        rig.Cli.DiscoverBehavior = _ => {
+            var answer = answers.Dequeue();
+            asked.TrySetResult();
+            return answer;
+        };
         await rig.Vm.ToggleConnectionAsync(rig.Row);
         var stale = rig.Vm.ImportOfferLookup;
+        // A look reads the profile off the UI thread before it asks, so the second look could ask first and take
+        // the answer that is only given at the end.
+        await asked.Task;
         await rig.Vm.ToggleConnectionAsync(rig.Row);
         await rig.Vm.ToggleConnectionAsync(rig.Row);
         await rig.Vm.ImportOfferLookup;
