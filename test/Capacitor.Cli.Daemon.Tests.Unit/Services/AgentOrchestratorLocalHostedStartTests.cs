@@ -93,6 +93,22 @@ public class AgentOrchestratorLocalHostedStartTests : IAsyncDisposable {
         await Assert.That(orch.GetAgentForTest(FrameCodec.Attached(frames[0]).agentId)!.ActivityClock.AwaitingInput).IsFalse();
     }
 
+    /// <summary>The operating system's own error for a missing program names none.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_failed_spawn_of_a_terminal_vendor_says_when_it_is_not_installed(bool installed) {
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            _server, new SpyPtyProcessFactory { SpawnThrow = new InvalidOperationException("CreateProcessW failed: 2") },
+            new Dictionary<string, IHostedAgentLauncher> { ["claude"] = new SpyHostedAgentLauncher("claude", cliPath: "claude") { Available = installed } },
+            allowedRepoPath: Tmp.PathTo("elsewhere"));
+
+        var refusal = await RefusalOf(StartAsync(orch, Tmp.CreateDir("project"), [], vendor: "claude"));
+
+        await Assert.That(refusal).StartsWith("Launch failed: CreateProcessW failed: 2");
+        await Assert.That(refusal.Contains("claude is not installed where this daemon can find it.")).IsEqualTo(!installed);
+    }
+
     [Test]
     public async Task Worktree_starts_in_one_the_daemon_owns() {
         using var repo = GitRepo.CreateWithCommit();

@@ -3,6 +3,7 @@ using Capacitor.Cli.Daemon.Pty;
 namespace Capacitor.Cli.Daemon.Tests.Unit.Pty;
 
 sealed class SpyPtyProcessFactory(IPtyProcess? process = null) : IPtyProcessFactory {
+    public Exception?                  SpawnThrow  { get; init; }
     public int                         SpawnCalls  { get; private set; }
     public string?                     LastCommand { get; private set; }
     public string[]?                   LastArgs    { get; private set; }
@@ -23,6 +24,8 @@ sealed class SpyPtyProcessFactory(IPtyProcess? process = null) : IPtyProcessFact
         LastArgs      = args;
         LastEnv       = extraEnv;
         LastRemoveEnv = removeEnv;
+
+        if (SpawnThrow is not null) throw SpawnThrow;
 
         return process ?? new StubPtyProcess();
     }

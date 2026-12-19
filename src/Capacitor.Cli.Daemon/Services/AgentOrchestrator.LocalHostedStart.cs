@@ -58,7 +58,7 @@ internal partial class AgentOrchestrator {
     async Task<string?> LocalHostedStartRefusalAsync(
             string vendor, WorkLocation work, bool isPrivate, string cwd, string[] args, CancellationToken ct) {
         if (!_runtimeFactories.TryGetValue(vendor, out var factory)) return $"Unknown vendor: {vendor}. {OfferedVendors()}";
-        if (!factory.IsAvailable()) return $"{vendor} is not installed where this daemon can find it. {OfferedVendors()}";
+        if (!factory.IsAvailable()) return NotInstalled(vendor);
 
         if (isPrivate)
             return $"--private is not available for {vendor}: it has no terminal here, and a private agent is not in the dashboard, so nothing could drive it";
@@ -76,6 +76,8 @@ internal partial class AgentOrchestrator {
 
         return null;
     }
+
+    string NotInstalled(string vendor) => $"{vendor} is not installed where this daemon can find it. {OfferedVendors()}";
 
     string OfferedVendors() => $"This daemon offers: {string.Join(", ", DaemonRunner.AdvertisedVendors(_runtimeFactories.Values))}";
 
