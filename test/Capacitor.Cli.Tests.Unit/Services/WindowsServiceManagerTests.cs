@@ -176,6 +176,20 @@ public class WindowsServiceManagerTests {
     }
 
     [Test]
+    public async Task A_restored_task_that_will_not_start_keeps_the_refusal_in_the_error() {
+        _tasks.Installed.Add("laptop");
+        _tasks.Running.Add("laptop");
+        _tasks.Capture = new WindowsTaskUnitSnapshot(@"C:\old\wrapper.cmd", "old wrapper", "<Task/>");
+        _tasks.StartThrows = true;
+        _pipe.Answer = _ => new ServicePipeResponse(false, "refused");
+
+        var ok = Manager().Install(Spec(), startNow: true, out var error);
+
+        await Assert.That(ok).IsFalse();
+        await Assert.That(error).IsEqualTo("refused; starting the restored Scheduled Task failed: schtasks /Run failed (exit 1): access is denied");
+    }
+
+    [Test]
     public async Task A_captured_task_that_cannot_be_put_back_is_named_in_the_error() {
         _tasks.Installed.Add("laptop");
         _tasks.Capture = new WindowsTaskUnitSnapshot(@"C:\old\wrapper.cmd", "old wrapper", "<Task/>");

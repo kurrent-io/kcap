@@ -15,6 +15,7 @@ sealed class FakeTaskManager : IServiceManager {
     /// <summary>What <see cref="CaptureUnit"/> answers for an installed task; null stands for one that cannot be read.</summary>
     public IUnitCapture? Capture;
     public bool RefusePutBack;
+    public bool StartThrows;
 
     public string Describe() => "fake task";
     public string UnitDirectory => "";
@@ -61,6 +62,7 @@ sealed class FakeTaskManager : IServiceManager {
 
     public bool Start(string serviceId, out string? error) {
         Calls.Add($"start {serviceId}");
+        if (StartThrows) throw new InvalidOperationException("schtasks /Run failed (exit 1): access is denied");
         error = null;
         return true;
     }

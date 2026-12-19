@@ -187,7 +187,17 @@ sealed class WindowsServiceManager(
         if (!tasks!.PutBackUnit(spec.ServiceId, captured, out var putBackError))
             return $"; restoring the Scheduled Task also failed: {putBackError}";
 
-        return !start || tasks.Start(spec.ServiceId, out var startError) ? "" : $"; starting the restored Scheduled Task failed: {startError}";
+        if (!start) return "";
+
+        // A start that throws would replace the service's refusal, the error the caller came for.
+        string? startError;
+        try {
+            if (tasks.Start(spec.ServiceId, out startError)) return "";
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) {
+            startError = ex.Message;
+        }
+
+        return $"; starting the restored Scheduled Task failed: {startError}";
     }
 
     bool TaskRunning(string serviceId) {
