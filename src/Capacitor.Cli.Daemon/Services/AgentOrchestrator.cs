@@ -1924,7 +1924,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                     string.Join(", ", fresh.Select(c => $"{c.Vendor} {c.CliVersion ?? DaemonRunner.UnknownCliVersion}")));
                 // The change concerns the daemon alone: re-registering every agent would drop readiness and
                 // resync every terminal mirror.
-                await _server.AdvertiseCapabilitiesAsync();
+                try {
+                    await _server.AdvertiseCapabilitiesAsync();
+                } catch when (republish) {
+                    // Nothing else remembers a republish that was asked for: the next pass would find nothing changed.
+                    Interlocked.Exchange(ref _republishRequested, 1);
+                    throw;
+                }
                 if (rediscover) Volatile.Write(ref _discoveryPublicationPending, false);
             },
             ex => _logger.LogDebug(ex,
