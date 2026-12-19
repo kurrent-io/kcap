@@ -787,7 +787,7 @@ internal partial class AgentOrchestrator {
                 try { await RemoveOwnedWorktreeAsync(leaked, agentId); } catch { /* best-effort */ }
             }
 
-            await FrameCodec.WriteAsync(stream, LocalFrame.Error($"Launch failed: {ex.Message}"), ct);
+            await FrameCodec.WriteAsync(stream, LocalFrame.Error($"Launch failed: {ex.Message}{(launcher.IsAvailable() ? "" : $"\n{NotInstalled(vendor)}")}"), ct);
             return;
         }
 
