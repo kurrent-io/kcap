@@ -18,10 +18,10 @@ static class ShellCallCheck {
         return commands.Count == 0 || commands is [var only] && input.ArgumentPointer == ToolInputPointer.Of(only) ? null : "argument_pointer";
     }
 
+    public static bool HasCommand(ToolCallInfo call) => Commands(call.Arguments).Count > 0;
+
     public static string? Operations(ToolCallInfo call) =>
-        call.Operations.Count == 0 || Commands(call.Arguments).Count == 1 && Read(call) is { } requested && requested.SequenceEqual(call.Operations)
-            ? null
-            : "operations";
+        Commands(call.Arguments).Count == 1 && Read(call) is { } requested && requested.SequenceEqual(call.Operations) ? null : "operations";
 
     static IReadOnlyList<ToolOperation>? Read(ToolCallInfo call) {
         var invocation = call.Invocation;

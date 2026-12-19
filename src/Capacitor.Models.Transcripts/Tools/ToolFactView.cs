@@ -42,6 +42,10 @@ public static class ToolFactView {
                 DropOperations(call);
                 return true;
 
+            case "tool_kind":
+                call.ToolKind = AcpToolKind.Execute;
+                return true;
+
             default:
                 if (call.Operations.Count == 0) return false;
                 DropOperations(call);

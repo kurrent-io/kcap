@@ -42,10 +42,12 @@ public static class ToolFactCheck {
      ?? (call.Invocation is { } invocation ? Invocation(call, invocation) ?? Operations(call, invocation) : null)
      ?? Kind(call);
 
-    /// What a command or a script asks for is only in its text: a command's can be read again, a script's never.
+    /// What a command or a script asks for is only in its text: a command's can be read again, a script's never. One that
+    /// nothing was read from may do anything, so no kind but `execute` is true of it.
     static string? Operations(ToolCallInfo call, ToolInvocation invocation) => invocation.Via switch {
+        ToolTerms.Via.Shell or ToolTerms.Via.Code when call.Operations.Count == 0 => call.HasToolKind && call.ToolKind != AcpToolKind.Execute ? "tool_kind" : null,
         ToolTerms.Via.Shell => ShellCallCheck.Operations(call),
-        ToolTerms.Via.Code  => call.Operations.Count == 0 ? null : "operations",
+        ToolTerms.Via.Code  => "operations",
         _                   => null,
     };
 
@@ -58,8 +60,15 @@ public static class ToolFactCheck {
         if (invocation.ParentCall is { } parent && !(parent.HasCallEventId && parent.HasCallIndex && Guid.TryParse(parent.CallEventId, out _))) return "parent_call";
         if (invocation.Inputs.Count > ToolBudget.MaxInputs) return "inputs";
 
-        return First(invocation.Inputs, input => Input(call, input));
+        return First(invocation.Inputs, input => Input(call, input)) ?? (invocation.Inputs.Count > 0 && HidesWhatRan(call) ? "inputs" : null);
     }
+
+    /// A reader shows the inputs in place of the arguments, so they have to include the text that ran.
+    static bool HidesWhatRan(ToolCallInfo call) => call.Invocation.Via switch {
+        ToolTerms.Via.Shell => ShellCallCheck.HasCommand(call) && call.Invocation.Inputs.All(i => i.Role != ToolTerms.Input.Command),
+        ToolTerms.Via.Code  => call.Invocation.Inputs.All(i => i.Role != ToolTerms.Input.Code),
+        _                   => false,
+    };
 
     /// The text of an input is part of the arguments, so a reference that resolves to nothing would show nothing.
     static string? Input(ToolCallInfo call, ToolInputRef input) =>

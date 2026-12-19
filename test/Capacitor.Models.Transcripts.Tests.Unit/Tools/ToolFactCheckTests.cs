@@ -34,6 +34,9 @@ public class ToolFactCheckTests {
     [Arguments($$""" "tool_kind":"read","invocation":{"via":"code"},"operations":[{{ReadA}}] """, "operations")]
     [Arguments($$""" "tool_kind":"read","invocation":{"via":"shell","language":"powershell","inputs":[{"role":"command","argument_pointer":"/command"}]},"operations":[{{ReadA}}] """, "operations")]
     [Arguments($""" "operations":[{ReadA}] """, "tool_kind")]
+    [Arguments(""" "tool_kind":"read","invocation":{"via":"shell"} """, "tool_kind")]
+    [Arguments(""" "tool_kind":"read","invocation":{"via":"code"} """, "tool_kind")]
+    [Arguments(""" "tool_kind":"execute","invocation":{"via":"code","inputs":[{"role":"content","argument_pointer":"/command"}]} """, "inputs")]
     [Arguments(""" "tool_kind":"read","operations":[{"tool_kind":"read","file_change":{"op":"write","path":"a.cs"}}] """, "operation_kind")]
     [Arguments(""" "tool_kind":"read","operations":[{"tool_kind":"read","file_read":{"path":""}}] """, "file_read")]
     [Arguments(""" "tool_kind":"read","operations":[{"tool_kind":"read","file_read":{"path":"a","first_line":0}}] """, "file_read")]
@@ -72,6 +75,20 @@ public class ToolFactCheckTests {
         var shown = ToolFactView.Of(((AssistantToolCallsGenerated)call.Payload).ToolCalls[0]);
         await Assert.That((shown.ToolKind, shown.Operations.Count)).IsEqualTo((AcpToolKind.Execute, 0));
         await Assert.That(shown.Invocation.Inputs.Any(i => i.ArgumentPointer != "/command")).IsFalse();
+    }
+
+    [Test]
+    [Arguments("read")]
+    [Arguments("execute")]
+    public async Task A_shell_call_never_hides_its_command(string kind) {
+        var call = Call("call", [$$"""
+            {"call_id":"c1","tool_name":"Bash","arguments":{"command":"rm a","description":"cat a"},"tool_kind":"{{kind}}",
+             "invocation":{"via":"shell","inputs":[{"role":"content","argument_pointer":"/description"}]} }
+            """]);
+        await Assert.That(Fault(call)).IsEqualTo("inputs");
+
+        var shown = ToolFactView.Of(((AssistantToolCallsGenerated)call.Payload).ToolCalls[0]);
+        await Assert.That((shown.ToolKind, shown.Invocation.Via, shown.Invocation.Inputs.Count)).IsEqualTo((AcpToolKind.Execute, ToolTerms.Via.Shell, 0));
     }
 
     [Test]
