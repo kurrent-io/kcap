@@ -28,6 +28,16 @@ public class InheritedAgentEnvironmentTests {
         await Assert.That(dropped).DoesNotContain("PATH");
     }
 
+    /// A private agent carries no agent id or session kind, only the daemon's server override and its own marker.
+    [Test]
+    public async Task A_private_agent_shell_loses_the_server_override_its_daemon_stamped() {
+        var env = Env(("KCAP_PRIVATE_AGENT", "1"), ("KCAP_URL", "https://kurrent.kcap.ai"), ("PATH", "/usr/bin"));
+
+        var dropped = InheritedAgentEnvironment.ToRemove(env);
+
+        await Assert.That(dropped).IsEquivalentTo(["KCAP_PRIVATE_AGENT", "KCAP_URL"]);
+    }
+
     [Test]
     public async Task Overrides_exported_outside_a_hosted_agent_are_kept() {
         var env = Env(("KCAP_URL", "http://localhost:5000"), ("KCAP_PROFILE", "dev"), ("KCAP_DAEMON_NAME", "dev"),

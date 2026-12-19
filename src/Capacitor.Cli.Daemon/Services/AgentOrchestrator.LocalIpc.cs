@@ -744,6 +744,8 @@ internal partial class AgentOrchestrator {
                 env[HostedAgent.AgentIdVar]  = agentId;
                 HostedLaunchMarkers.ApplyLocal(env, agentId, _config.Name);
                 if (_permissionBridge.BaseUrl is { } bridgeUrl) env[HostedAgent.BridgeUrlVar] = bridgeUrl;
+            } else {
+                HostedLaunchMarkers.ApplyPrivateLocal(env);
             }
 
             var removeEnv = resolution.Account is { } account

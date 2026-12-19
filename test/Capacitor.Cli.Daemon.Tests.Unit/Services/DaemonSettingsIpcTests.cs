@@ -102,6 +102,27 @@ public class DaemonSettingsIpcTests {
     }
 
     [Test]
+    public async Task A_launch_is_held_to_a_max_agents_device_management_set_while_the_daemon_ran() {
+        var server = new SeqCaptureServerConnection();
+        await RunAsync(server, async (h, ct) => {
+            h.Config.ConfigRoot = Config.Root;
+            h.Config.Profiles   = new ProfileContext(new(null, "default", null, null), new ProfileConfig());
+            h.Orchestrator.SeedAgentForTest("s1");
+            Config.Manage("""{"profiles":{"default":{"daemon":{"max_agents":1}}}}""");
+
+            await h.Orchestrator.HandleLaunchAgentForTest(new LaunchAgentCommand(
+                AgentId: "cap", Prompt: "hi", Model: "opus", Effort: null,
+                RepoPath: "/tmp/does-not-matter", Tools: null, AttachmentIds: null, Vendor: "claude",
+                Epoch: h.Orchestrator.DaemonEpochForTest, Seq: 1, CommandId: "cmd-1"));
+            await WaitHarness.SpinUntilAsync(() => server.Rejects.Count > 0, TimeSpan.FromSeconds(10));
+
+            await Assert.That(server.Rejects.Single().Reason).IsEqualTo(CommandRejectedReason.DaemonCapacity);
+            await Assert.That(h.Config.MaxConcurrentAgents).IsEqualTo(1);
+            await Assert.That((await FirstSnapshotAsync(h, ct)).Daemon.MaxAgents).IsEqualTo(1);
+        });
+    }
+
+    [Test]
     public async Task A_valid_put_applies_live_shows_in_the_snapshot_and_republishes() {
         var server = new CaptureServerConnection();
         await RunAsync(server, async (h, ct) => {

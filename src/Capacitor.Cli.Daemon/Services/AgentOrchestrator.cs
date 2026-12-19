@@ -2019,6 +2019,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     readonly Lock _capacityLock = new();
     int _capacityReservations;
 
+    /// <summary>Takes up a <c>max_agents</c> device management set since boot, so the launch about to be checked is
+    /// held to it. A limit management has since withdrawn stays until the daemon restarts.</summary>
+    void AdoptManagedCapacity() {
+        if (_config.ManagedMaxAgents() is not { } managed || managed < 0 || managed == _config.MaxConcurrentAgents) return;
+
+        _config.MaxConcurrentAgents = managed;
+        _statusNotifier.Pulse();
+        RepublishRegistration("managed capacity");
+    }
+
     /// <summary>A slot held from a launch's capacity check until it publishes, so concurrent launches
     /// awaiting their handshakes cannot all pass the last free slot. Null when the daemon is full;
     /// <see cref="DaemonConfig.MaxConcurrentAgents"/> 0 is unlimited and never refuses.</summary>
@@ -3083,6 +3093,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         CapacityReservation? capacity = null;
 
         try {
+            AdoptManagedCapacity();
             capacity = TryReserveCapacity();
             if (capacity is null) {
                 await FailLaunchAsync($"At max capacity ({_config.MaxConcurrentAgents} agents)");
@@ -5226,6 +5237,19 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             TaskScheduler.Default
         );
 
+    /// <summary>Names the server a what's-done child posts to. The child applies its profile's settings, so it travels
+    /// by name; the server goes along as an expectation, so a profile repointed since this daemon booted makes the
+    /// child refuse rather than post the session's summary to another server.</summary>
+    internal static void StampWhatsDoneServer(IDictionary<string, string?> env, string? profileName, string serverUrl) {
+        if (profileName is { Length: > 0 }) {
+            env[ProfileOverrides.ProfileVar] = profileName;
+            env.Remove(ProfileOverrides.UrlVar);
+            if (serverUrl.Length > 0) env[DaemonRunner.BootCarriers.Expect] = serverUrl;
+        } else {
+            env[ProfileOverrides.UrlVar] = serverUrl;
+        }
+    }
+
     /// <summary>
     /// Spawns <c>kcap generate-whats-done {sessionId}</c> as a detached process.
     /// Used when the daemon-driven session-end path supplants claude's own session-end
@@ -5247,12 +5271,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 }
             };
             // The child applies its profile's settings, so it travels by name; a URL would leave it on the active profile.
-            if (_config.Profiles.Resolution.ProfileName is { Length: > 0 } profile) {
-                psi.Environment[ProfileOverrides.ProfileVar] = profile;
-                psi.Environment.Remove(ProfileOverrides.UrlVar);
-            } else {
-                psi.Environment[ProfileOverrides.UrlVar] = _config.ServerUrl;
-            }
+            StampWhatsDoneServer(psi.Environment, _config.Profiles.Resolution.ProfileName, _config.ServerUrl);
             psi.ArgumentList.Add("generate-whats-done");
             psi.ArgumentList.Add(sessionId);
 
