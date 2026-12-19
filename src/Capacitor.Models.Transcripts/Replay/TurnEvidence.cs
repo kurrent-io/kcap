@@ -9,5 +9,7 @@ namespace Capacitor.Models.Transcripts.Replay;
 static class TurnEvidence {
     public const string Field = "turn_id";
 
-    public static string? Of(MapField<string, Struct> extensions) => extensions.Values.Select(b => b.Str(Field)).FirstOrDefault(t => t is { Length: > 0 });
+    /// Null when it names none, and empty when it says that the turn is not known.
+    public static string? Of(MapField<string, Struct> extensions) =>
+        extensions.Values.Select(b => b.Value(Field)).FirstOrDefault(v => v is { HasStringValue: true })?.StringValue;
 }

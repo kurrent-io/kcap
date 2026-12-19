@@ -273,8 +273,8 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         var call = new AssistantToolCallsGenerated { Timestamp = Timestamp.FromDateTimeOffset(record.At) };
         call.ToolCalls.Add(CodexItemFacts.Call(item));
         if (NamesTurn(item.Id, turn, context)) {
-            CodexExtension.InTurn(call.ToolCalls[0].Extensions, turn);
-            if (result is not null) CodexExtension.InTurn(result.Extensions, turn);
+            CodexExtension.InTurn(call.ToolCalls[0].Extensions, turn ?? "");
+            if (result is not null) CodexExtension.InTurn(result.Extensions, turn ?? "");
         }
         ToolBudget.Fit(call);
 

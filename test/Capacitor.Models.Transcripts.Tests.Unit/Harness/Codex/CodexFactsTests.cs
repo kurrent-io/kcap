@@ -298,13 +298,17 @@ public class CodexFactsTests {
         await Assert.That(uses.Select(u => (u.Call?.CallId, u.Result?.Body, u.Gap))).IsEquivalentTo([((string?)"c1", isAnswered ? "b" : null, ToolUseGap.None), (null, "a", ToolUseGap.NoCall)]);
     }
 
+    /// Without a turn before it, all that is known of the output is that its own call was not seen.
     [Test]
-    public async Task An_output_stays_of_its_turn_however_much_comes_before_the_id_is_used_again() {
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task An_output_stays_of_its_turn_however_much_comes_before_the_id_is_used_again(bool turnIsKnown) {
         var uses = FactSource.Read("codex", [
-            Turn(1, "T1"), Output(2, "c1", "a"), .. Enumerable.Range(0, 300).Select(i => Output(3, $"other{i}", "x")), Turn(4, "T2"), Command(5, "c1", "cat b.cs"),
+            .. turnIsKnown ? (string[])[Turn(1, "T1")] : [], Output(2, "c1", "a"), EndedIn(2, "T1", "c1", 2),
+            .. Enumerable.Range(0, 300).SelectMany(i => (string[])[Command(3, $"other{i}", "ls"), Output(3, $"other{i}", "x")]), Turn(4, "T2"), Command(5, "c1", "cat b.cs"),
         ]).Uses;
 
-        await Assert.That(uses.Single(u => u.Call is not null).Result).IsNull();
+        await Assert.That(uses.Single(u => u.Call?.CallId == "c1").Result).IsNull();
         await Assert.That(uses.Single(u => u.Result?.Body == "a").Gap).IsEqualTo(ToolUseGap.NoCall);
     }
 

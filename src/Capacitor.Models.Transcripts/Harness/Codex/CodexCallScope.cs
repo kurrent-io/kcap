@@ -16,8 +16,8 @@ public sealed record CodexCallScope(string? Tool, string? ItemType, string? Turn
 
     internal bool IsAsked => Tool is not null;
 
-    /// The turn as its events give it.
-    internal string? NamedTurn => NamesTurn ? Turn : null;
+    /// The turn as its events give it: empty when they have to name it and it is not known.
+    internal string? NamedTurn => NamesTurn ? Turn ?? "" : null;
 
     /// Whether <paramref name="turn"/> is known to have made the call, and not only may have.
     internal bool IsOf(string? turn) => turn is not null && Turn == turn;
