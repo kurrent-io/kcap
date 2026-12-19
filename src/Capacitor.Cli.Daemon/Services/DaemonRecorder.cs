@@ -2,15 +2,20 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Cursor;
+using Capacitor.Cli.Core.History;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Recording;
 using Capacitor.Cli.Recording.Harness.Claude;
+using Capacitor.Cli.Recording.History;
 using Capacitor.Cli.Recording.PrDetection;
+using Capacitor.Cli.Sqlite;
+using Capacitor.Cli.Sqlite.History;
 using Capacitor.Models.Transcripts.UserMessages;
 using Microsoft.Extensions.Logging;
 
@@ -79,6 +84,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     readonly Func<RecordedSource, Action<string>, Action, Action, IRecorderHousekeeping> _housekeeping;
     readonly TimeProvider _time;
     readonly ILogger _logger;
+    readonly LocalHistory? _history;
     readonly Func<ProcessIncarnation, bool> _processExited;
     readonly Func<RecordedSource, JsonObject, Task<SessionEndDelivery>> _postSessionEnd;
     readonly WatcherPaths _paths;
@@ -110,10 +116,12 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     /// <param name="housekeeping">Builds a recorder's housekeeping, given its source, its log, its own stop and its beat.</param>
     /// <param name="processExited">Whether a terminal source's process has gone, conclusively.</param>
     /// <param name="postSessionEnd">Posts a terminal session's end, given its source and the end.</param>
+    /// <param name="history">Where the sources' history is also kept on this machine; null keeps none.</param>
     public DaemonRecorder(
             DaemonConfig config, CapacitorServer server, RecordingProbe serverRecords, Func<ISilenceableRecorderTransport> connect,
             Func<RecordedSource, Action<string>, Action, Action, IRecorderHousekeeping> housekeeping, TimeProvider time, ILogger<DaemonRecorder> logger,
-            Func<ProcessIncarnation, bool>? processExited = null, Func<RecordedSource, JsonObject, Task<SessionEndDelivery>>? postSessionEnd = null) {
+            Func<ProcessIncarnation, bool>? processExited = null, Func<RecordedSource, JsonObject, Task<SessionEndDelivery>>? postSessionEnd = null,
+            LocalHistory? history = null) {
         _config        = config;
         _server        = server;
         _serverRecords = serverRecords;
@@ -121,6 +129,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
         _housekeeping  = housekeeping;
         _time          = time;
         _logger        = logger;
+        _history       = history;
         _processExited  = processExited ?? (process => process.HasExited());
         _postSessionEnd = postSessionEnd ?? ((_, _) => Task.FromResult(SessionEndDelivery.Lost));
 
@@ -137,7 +146,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     /// <summary>The daemon as it runs: one provider router and one connection for every recorder.</summary>
     public static DaemonRecorder Compose(
             DaemonConfig config, CapacitorServer server, ServerConnection connection, ICapacitorHttpClient http,
-            HarnessRegistry harnesses, ILoggerFactory loggers, TimeProvider time) {
+            HarnessRegistry harnesses, ILoggerFactory loggers, TimeProvider time, TokenStore tokens) {
         var logger   = loggers.CreateLogger<DaemonRecorder>();
         var router   = new GitProviderRouter(time);
         var accounts = config.Accounts ?? Core.Accounts.AccountStore.Beside(config.Store);
@@ -168,7 +177,11 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
             postSessionEnd: (source, end) => new SessionEndPoster(
                     config.ConfigRoot, config.ServerUrl, http, time, message => logger.LogInformation("Recording {Key}: {Message}", source.Key, message),
                     (session, _) => StartCli(config, logger, session, GenerateWhatsDone, session))
-                .PostAsync(source.SessionId, source.Vendor, end, repository: null, "Process-exit"));
+                .PostAsync(source.SessionId, source.Vendor, end, repository: null, "Process-exit"),
+            history: LocalHistory.IsOn
+                ? new(config.ConfigRoot, () => HistoryIdentity.CurrentAsync(server, tokens),
+                    path => new SqliteSessionHistory(path, () => SqliteEngine.TryUsePlatformLibrary(time), time))
+                : null);
 
         return recorder;
     }
@@ -686,7 +699,9 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
         void Log(string message) => LogRecorder(source.Key, message);
 
         return new RecorderContext(
-            _server, _housekeeping(recorded, Log, () => _ = FinishQuietlyAsync(source.Key, CancellationToken.None), beat), _time, Log, static () => { });
+            _server, _housekeeping(recorded, Log, () => _ = FinishQuietlyAsync(source.Key, CancellationToken.None), beat), _time, Log, static () => { }) {
+            History = _history,
+        };
     }
 
     // Under the key's gate. Tracked before the host can hear of it, because the host's first context reads it.

@@ -1,0 +1,254 @@
+using Capacitor.Cli.Core.History;
+using Capacitor.Cli.Recording;
+using Microsoft.Data.Sqlite;
+using TUnit.Assertions.Enums;
+
+namespace Capacitor.Cli.Tests.Unit.History;
+
+/// <summary>What goes wrong leaves history at its last commit and says where and why, and what can be put right goes on from
+/// there.</summary>
+public class HistoryBlockTests {
+    const string Secret = "ghp_0123456789abcdefghijklmnopqrstuvwxyz";
+
+    static readonly string[] Codex = HistoryTranscripts.Lines("codex");
+
+    [TempDir] public required TempDir Tmp { get; init; }
+
+    public enum Change { Rewritten, Shortened, Gone, ReplacedWithLonger }
+
+    [Test]
+    [Arguments(Change.Rewritten)]
+    [Arguments(Change.Shortened)]
+    [Arguments(Change.Gone)]
+    [Arguments(Change.ReplacedWithLonger)]
+    public async Task A_changed_transcript_adds_nothing_and_is_reported(Change change) {
+        var text = HistoryTranscripts.Text(Codex[..20]);
+        var path = Tmp.CreateFile("t.jsonl", text);
+
+        using var machine = new HistoryMachine();
+        await machine.RecordAsync(path);
+        var recorded = await machine.TextAsync();
+
+        switch (change) {
+            case Change.Rewritten:          await File.WriteAllTextAsync(path, text[..^20] + "0000000000000000000\n"); break;
+            case Change.Shortened:          await File.WriteAllTextAsync(path, HistoryTranscripts.Text(Codex[..10])); break;
+            case Change.Gone:               File.Delete(path); break;
+            case Change.ReplacedWithLonger: await File.WriteAllTextAsync(path, HistoryTranscripts.Text(Codex.Reverse())); break;
+        }
+
+        var recorder = await machine.RecordAsync(path);
+
+        await Assert.That(recorder.Blocked).IsNotNull().And.Member(b => b.Reason, reason => reason.IsEqualTo(HistoryBlockReason.SourceChanged));
+        await Assert.That(machine.Reported().Single()).IsEqualTo(recorder.Blocked);
+        await Assert.That(recorder.Blocked!.Line).IsEqualTo(20);
+        await Assert.That(await machine.TextAsync()).IsEquivalentTo(recorded, CollectionOrdering.Matching);
+
+        // The same recorder carries on once the transcript is the recorded one again.
+        await File.WriteAllTextAsync(path, HistoryTranscripts.Text(Codex));
+        while (await recorder.StepAsync(final: true, CancellationToken.None)) { }
+
+        await Assert.That(recorder.Blocked).IsNull();
+        await Assert.That(machine.Reported()).IsEmpty();
+        await Assert.That(await machine.TextAsync()).IsEquivalentTo(await Whole(), CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_quiet_transcript_that_grew_back_is_still_checked() {
+        var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..20]));
+        using var machine = new HistoryMachine();
+        var recorder = await machine.RecordAsync(path);
+
+        File.Delete(path);
+        await recorder.StepAsync(final: false, CancellationToken.None);
+        await Assert.That(recorder.Blocked!.Reason).IsEqualTo(HistoryBlockReason.SourceChanged);
+
+        await File.WriteAllTextAsync(path, HistoryTranscripts.Text(Codex[..20]));
+        await recorder.StepAsync(final: false, CancellationToken.None);
+        await Assert.That(recorder.Blocked).IsNull();
+    }
+
+    /// <summary>Recorded history does not need the transcript it was read from.</summary>
+    [Test]
+    public async Task History_reads_the_same_without_its_transcript() {
+        var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex));
+        using var machine = new HistoryMachine();
+        await machine.RecordAsync(path);
+        var recorded = await machine.TextAsync();
+
+        File.Delete(path);
+
+        await Assert.That(recorded.Count).IsGreaterThan(Codex.Length / 2);
+        await Assert.That(await machine.TextAsync()).IsEquivalentTo(recorded, CollectionOrdering.Matching);
+
+        var ranges = await machine.Store().ReadRangesAsync(HistoryMachine.Session, CancellationToken.None).ToListAsync();
+        await Assert.That(ranges[^1].ToLine).IsEqualTo(Codex.Length);
+    }
+
+    [Test]
+    public async Task A_damaged_checkpoint_stops_the_source_and_keeps_its_history() {
+        var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..20]));
+        using var machine = new HistoryMachine();
+        await machine.RecordAsync(path);
+        var recorded = await machine.TextAsync();
+
+        await using (var db = new SqliteConnection($"Data Source={machine.Database()};Pooling=False")) {
+            await db.OpenAsync();
+            await using var damage = db.CreateCommand();
+            damage.CommandText = """
+                UPDATE eventuous_messages SET json_data = replace(json_data, '"model":"', '"model":"x')
+                WHERE stream_id = (SELECT stream_id FROM eventuous_streams WHERE stream_name LIKE 'source:%')
+                """;
+            await Assert.That(await damage.ExecuteNonQueryAsync()).IsGreaterThan(0);
+        }
+
+        await File.AppendAllTextAsync(path, HistoryTranscripts.Text(Codex[20..]));
+        var recorder = await machine.RecordAsync(path);
+
+        await Assert.That(recorder.Blocked!.Reason).IsEqualTo(HistoryBlockReason.CheckpointUnusable);
+        await Assert.That(machine.Reported().Single().Reason).IsEqualTo(HistoryBlockReason.CheckpointUnusable);
+        await Assert.That(await machine.TextAsync()).IsEquivalentTo(recorded, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_full_disk_stops_at_the_last_commit_and_goes_on_when_there_is_room() {
+        var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex));
+        var full = false;
+
+        using var machine = new HistoryMachine();
+        machine.Reader  = new() { MaxLines = 8 };
+        machine.Through = store => new FaultyHistory(store) {
+            Before = _ => full ? new(HistoryBlockReason.StorageFull, "no space left") : null,
+        };
+
+        var recorder = machine.Recorder(path);
+        await recorder.StepAsync(final: true, CancellationToken.None);
+        full = true;
+
+        // A full disk can have no room for the report either.
+        var reports = new HistoryLocation(machine.Config.Root).BlockedDirectory;
+        await File.WriteAllTextAsync(reports, "");
+        await recorder.StepAsync(final: true, CancellationToken.None);
+        File.Delete(reports);
+        await Assert.That(machine.Reported()).IsEmpty();
+
+        await recorder.StepAsync(final: true, CancellationToken.None);
+        await Assert.That(machine.Reported().Single()).IsEqualTo(recorder.Blocked);
+
+        await Assert.That(recorder.Blocked).IsNotNull();
+        await Assert.That((recorder.Blocked!.Reason, recorder.Blocked.Line)).IsEqualTo((HistoryBlockReason.StorageFull, 8));
+        await Assert.That((await machine.EventsAsync()).Max(e => e.Event.Line)).IsLessThan(8);
+
+        full = false;
+        while (await recorder.StepAsync(final: true, CancellationToken.None)) { }
+
+        await Assert.That(recorder.Blocked).IsNull();
+        await Assert.That(await machine.TextAsync()).IsEquivalentTo(await Whole(), CollectionOrdering.Matching);
+    }
+
+    /// <summary>The line is held at its own place: the ones ahead of it are history, and none after it is until it is.</summary>
+    [Test]
+    public async Task A_line_redaction_cannot_finish_holds_the_source_there() {
+        var held = """{"timestamp":"2026-09-04T09:00:50.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"key SECRET"}]}}""".Replace("SECRET", Secret);
+        var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..4]));
+        var clock = new SwitchableRedactionClock { Exhausted = false };
+
+        using var machine = new HistoryMachine { RedactionClock = clock };
+        var recorder = machine.Recorder(path);
+        while (await recorder.StepAsync(final: false, CancellationToken.None)) { }
+        var before = await machine.TextAsync();
+
+        await File.AppendAllTextAsync(path, HistoryTranscripts.Text([held, .. Codex[4..8]]));
+        clock.Exhausted = true;
+        await recorder.StepAsync(final: false, CancellationToken.None);
+
+        await Assert.That((recorder.Blocked!.Reason, recorder.Blocked.Line)).IsEqualTo((HistoryBlockReason.RedactionHeld, 4));
+        await Assert.That(await machine.TextAsync()).IsEquivalentTo(before, CollectionOrdering.Matching);
+
+        clock.Exhausted = false;
+
+        for (var i = 0; i < 500 && recorder.Blocked is not null; i++) {
+            machine.Time.Advance(TimeSpan.FromMinutes(5));
+            await recorder.StepAsync(final: false, CancellationToken.None);
+            await Task.Delay(10);
+        }
+
+        while (await recorder.StepAsync(final: false, CancellationToken.None)) { }
+        var events = await machine.EventsAsync();
+
+        await Assert.That(recorder.Blocked).IsNull();
+        await Assert.That(events.Single(e => e.Event.Line == 4).Event.Payload.GetRawText()).Contains(SecretRedactor.RedactedMarker);
+        await Assert.That(events.Max(e => e.Event.Line)).IsGreaterThan(4);
+        await Assert.That(machine.FilesHolding(Secret)).IsEmpty();
+    }
+
+    /// <summary>Every file under the configuration root, the database's log and the reports included.</summary>
+    [Test]
+    public async Task No_file_holds_a_secret_or_a_line_as_written() {
+        const string unread = "a field no projection reads";
+        string[] lines = [
+            """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"key SECRET"}]}}""",
+            """{"type":"event_msg","payload":{"type":"exec_command_end","call_id":"c1","exit_code":0,"stdout":"token=SECRET"}}""",
+            """{"type":"world_state","payload":{"note":"UNREAD"}}""",
+            "not json, with SECRET",
+            """{"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"SECRET"}}""",
+        ];
+
+        using var machine = new HistoryMachine();
+        machine.Reader = new() { MaxLines = 1 };
+        await machine.RecordAsync(Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(lines).Replace("SECRET", Secret).Replace("UNREAD", unread)));
+
+        await Assert.That((await machine.EventsAsync()).Count).IsGreaterThan(1);
+        await Assert.That(machine.FilesHolding(Secret)).IsEmpty();
+        await Assert.That(machine.FilesHolding(unread)).IsEmpty();
+        await Assert.That(string.Join('\n', machine.Log)).DoesNotContain(Secret);
+    }
+
+    [Test]
+    public async Task Signing_in_as_someone_else_keeps_the_session_with_who_recorded_it() {
+        var path  = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
+        using var machine = new HistoryMachine();
+        var recorder = await machine.RecordAsync(path);
+        var (first, recorded) = (machine.SignedIn!, await machine.TextAsync());
+
+        await File.AppendAllTextAsync(path, HistoryTranscripts.Text(Codex[10..]));
+        machine.SignedIn = first with { Account = "GitHubApp:2" };
+        await recorder.StepAsync(final: false, CancellationToken.None);
+        var restarted = await machine.RecordAsync(path);
+
+        await Assert.That(recorder.Blocked!.Reason).IsEqualTo(HistoryBlockReason.OtherIdentity);
+        await Assert.That(restarted.Blocked!.Reason).IsEqualTo(HistoryBlockReason.OtherIdentity);
+        await Assert.That(File.Exists(machine.Database())).IsFalse();
+
+        machine.SignedIn = null;
+        await Assert.That((await machine.RecordAsync(path)).Blocked!.Reason).IsEqualTo(HistoryBlockReason.SignedOut);
+
+        machine.SignedIn = first;
+        await Assert.That(await machine.TextAsync()).IsEquivalentTo(recorded, CollectionOrdering.Matching);
+        await machine.RecordAsync(path);
+        await Assert.That(await machine.TextAsync()).IsEquivalentTo(await Whole(), CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_session_disabled_under_its_recorder_ends_it() {
+        var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
+        using var machine = new HistoryMachine();
+        var recorder = await machine.RecordAsync(path);
+
+        await machine.Store().DisableAsync(HistoryMachine.Session, CancellationToken.None);
+        await File.AppendAllTextAsync(path, HistoryTranscripts.Text(Codex[10..]));
+        await recorder.StepAsync(final: false, CancellationToken.None);
+        var next = await machine.RecordAsync(path);
+
+        await Assert.That(recorder.Ended).IsTrue();
+        await Assert.That(next.Ended).IsTrue();
+        await Assert.That(await machine.EventsAsync()).IsEmpty();
+        await Assert.That(machine.Reported()).IsEmpty();
+    }
+
+    async Task<List<string>> Whole() {
+        using var machine = new HistoryMachine();
+        await machine.RecordAsync(Tmp.CreateFile("whole.jsonl", HistoryTranscripts.Text(Codex)));
+
+        return await machine.TextAsync();
+    }
+}

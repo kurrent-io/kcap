@@ -1,0 +1,133 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.History;
+using Capacitor.Cli.Core.Skills;
+
+namespace Capacitor.Cli.Recording.History;
+
+/// <summary>This machine's history as one process records into it: a store for each identity, and the small files kept
+/// outside any store.</summary>
+/// <param name="identity">Who is signed in now, or null. Asked again as recording goes on, because that can change
+/// under a running session.</param>
+/// <param name="open">Opens the store at a path, with the process's own SQLite engine.</param>
+public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>> identity, Func<string, ISessionHistory> open) : IDisposable {
+    /// <summary>Turns local history on for this process. It runs beside the recording that sends to the server.</summary>
+    public const string EnvVar = "KCAP_LOCAL_HISTORY";
+
+    const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+
+    readonly HistoryLocation _location = new(config);
+
+    readonly ConcurrentDictionary<string, Lazy<ISessionHistory>> _stores = new(StringComparer.Ordinal);
+
+    /// <summary>Deletes what any store on this machine holds of a session, for a person who takes it back. Needs no sign-in
+    /// and works with <see cref="IsOn"/> off, because what is there can be older than either.</summary>
+    /// <returns>Why some of it may still be there, or null.</returns>
+    public static async Task<string?> DeleteAsync(ConfigRoot config, string sessionId, Func<string, ISessionHistory> open, CancellationToken ct) {
+        var     location = new HistoryLocation(config);
+        var     session  = SessionIds.Canonical(sessionId) ?? sessionId;
+        string? failed   = null;
+
+        try {
+            foreach (var database in location.Databases()) {
+                var store = open(database);
+
+                try {
+                    await store.DisableAsync(session, ct).ConfigureAwait(false);
+                } catch (HistoryException e) {
+                    failed ??= e.Message;
+                } finally {
+                    (store as IDisposable)?.Dispose();
+                }
+            }
+
+            if (Directory.Exists(location.BlockedDirectory)) {
+                foreach (var file in Directory.EnumerateFiles(location.BlockedDirectory, "*.json"))
+                    if (SessionOf(file) == session) File.Delete(file);
+            }
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            failed ??= e.Message;
+        }
+
+        return failed;
+    }
+
+    static string? SessionOf(string report) {
+        try {
+            return JsonSerializer.Deserialize(File.ReadAllText(report), HistoryJsonContext.Default.HistoryBlock)?.SessionId;
+        } catch (JsonException) {
+            return null;
+        }
+    }
+
+    public static bool IsOn => Environment.GetEnvironmentVariable(EnvVar) is "1";
+
+    internal Task<HistoryIdentity?> IdentityAsync() => identity();
+
+    // PublicationOnly, so that one failure to open is not the answer for good.
+    internal ISessionHistory Store(HistoryIdentity owner) =>
+        _stores.GetOrAdd(owner.Key, _ => new Lazy<ISessionHistory>(() => open(_location.Database(owner)), LazyThreadSafetyMode.PublicationOnly)).Value;
+
+    /// <summary>Whether <paramref name="source"/>'s session is <paramref name="owner"/>'s to record. The first identity to
+    /// record a session keeps it, so signing in as someone else never copies it into their history.</summary>
+    internal bool Binds(HistorySource source, HistoryIdentity owner) {
+        var path = _location.Binding(source);
+
+        try {
+            if (!File.Exists(path)) {
+                OwnerOnlyDirectory.CreateVerified(Path.GetDirectoryName(path)!);
+
+                // Complete before it has its name, and only the first to name one wins.
+                var mine = $"{path}.{Guid.NewGuid():N}";
+                AtomicFile.Replace(mine, owner.Key, OwnerOnly, followLink: false);
+
+                try {
+                    File.Move(mine, path, overwrite: false);
+                } catch (IOException) when (File.Exists(path)) {
+                    File.Delete(mine);
+                }
+            }
+
+            return File.ReadAllText(path) == owner.Key;
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) {
+            throw new HistoryException(HistoryBlockReason.StorageUnavailable, $"Whose history this session belongs to cannot be recorded: {e.Message}", e);
+        }
+    }
+
+    /// <summary>Says why a source stands still, outside any store, because a store may be what failed.</summary>
+    /// <returns>False when it could not be said, as on a full disk, and should be tried again.</returns>
+    internal bool Report(HistorySource source, HistoryBlock? block) {
+        var path = Path.Combine(_location.BlockedDirectory, $"{Name(source)}.json");
+
+        try {
+            if (block is null) {
+                File.Delete(path);
+
+                return true;
+            }
+
+            OwnerOnlyDirectory.CreateVerified(_location.BlockedDirectory);
+            AtomicFile.Replace(path, JsonSerializer.Serialize(block, HistoryJsonContext.Default.HistoryBlock), OwnerOnly, followLink: false);
+
+            return true;
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) {
+            // The recorder's log has it as well, and a full disk may leave nothing else.
+            return false;
+        }
+    }
+
+    /// <summary>The line redaction is held at for history, apart from the one it is held at for sending: the two are not
+    /// at the same line.</summary>
+    internal string HeldLine(HistorySource source) => config.Path("held-lines", $"history-{Name(source)}.json");
+
+    public void Dispose() {
+        foreach (var store in _stores.Values)
+            if (store is { IsValueCreated: true, Value: IDisposable disposable }) disposable.Dispose();
+    }
+
+    static string Name(HistorySource source) =>
+        Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{source.Vendor}\n{source.SessionId}\n{source.Key}")))[..32];
+}
