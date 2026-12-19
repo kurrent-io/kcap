@@ -7,10 +7,20 @@ namespace Capacitor.Models.Transcripts.Harness.Codex;
 
 /// How a call ended, from a record other than its output. Held until the output comes, so that the two make one result.
 /// <paramref name="Json"/> is a `ToolResultAmended` without its target, <paramref name="HasOutput"/> set when the record
-/// carried output this leaves out.
-public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? RecordTimestamp, string Json, bool HasOutput) {
+/// carried output this leaves out, <paramref name="Turn"/> only while no call with its id has been seen.
+public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? RecordTimestamp, string Json, bool HasOutput, string? Turn = null) {
     internal static CodexEvidence Of(CodexRecord record, ToolResultAmended evidence, bool hasOutput) =>
         new(record.Id, record.At, record.Timestamp, evidence.ToString(), hasOutput);
+
+    /// The same evidence with the turn it names, for a result whose call has not been seen: a reader that has only the
+    /// events would otherwise give the result to the next call with its id.
+    internal CodexEvidence InTurn(string? turn) {
+        if (turn is null) return this;
+
+        var evidence = Read();
+        CodexExtension.Merge(evidence.Extensions, CodexExtension.InTurn(turn));
+        return this with { Json = evidence.ToString(), Turn = turn };
+    }
 
     internal ToolResultAmended Read() => ToolResultAmended.Parser.ParseJson(Json);
 

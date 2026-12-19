@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
+using Capacitor.Models.Transcripts.Replay;
 using Google.Protobuf.Collections;
 using Google.Protobuf.WellKnownTypes;
 
@@ -14,6 +15,10 @@ public static class CodexExtension {
     public const string Patch        = "patch";
     public const string Task         = "task";
 
+    /// The turn of a result whose call has not been seen, and of a later call that uses its id and is not the one it answers.
+    /// Nothing else tells a reader that the two do not belong together.
+    public const string TurnId = TurnEvidence.Field;
+
     /// A user message's field, as CodexUserMessageExtension packs it.
     public const string ContentItemKinds = "content_item_kinds";
 
@@ -22,6 +27,12 @@ public static class CodexExtension {
     public static Struct Nest<T>(string field, T record, JsonTypeInfo<T> info) {
         var block = new Struct();
         block.Fields[field] = Value.ForStruct(Pack(record, info));
+        return block;
+    }
+
+    public static Struct InTurn(string turn) {
+        var block = new Struct();
+        block.Fields[TurnId] = Value.ForString(turn);
         return block;
     }
 

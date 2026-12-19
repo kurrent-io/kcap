@@ -43,11 +43,12 @@ sealed class CallIdHistory {
     }
 
     /// Joins halves that arrived in the wrong order, once the whole history is known: only when the id was used for one
-    /// call and one result, so no other pair is possible. Returns the rows that are now part of their call's.
-    public IEnumerable<Row> Settle() {
+    /// call and one result, so no other pair is possible. A turn that each of them names and that is not the same shows there
+    /// was another call. Returns the rows that are now part of their call's.
+    public IEnumerable<Row> Settle(Func<Row, string?> turnOf) {
         if (_calls == 1 && _open is [var call]) {
             if (_early.Count > 0) call.Progress ??= _early[^1];
-            if (_orphans is [var early]) {
+            if (_orphans is [var early] && (turnOf(call) is not { } turn || turnOf(early) is not { } other || turn == other)) {
                 call.Result = early.Result;
                 return [early];
             }

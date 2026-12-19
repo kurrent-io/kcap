@@ -42,8 +42,9 @@ sealed class SourceJoin {
                     break;
             }
 
+        var turns = TurnEvidence.OfResults(log.Events);
         foreach (var id in ids.Values)
-            foreach (var paired in id.Settle()) _rows.Remove(paired);
+            foreach (var paired in id.Settle(row => row.Call is { } call ? TurnEvidence.Of(call.Extensions) : turns.GetValueOrDefault(row.Key.EventId))) _rows.Remove(paired);
         foreach (var report in ids.Values.SelectMany(h => h.Unplaced)) references.Unresolve(log.Source, report, null, "call_id");
         foreach (var row in _rows)
             if (row.Result is { } result) _byResult[result.EventId] = row;

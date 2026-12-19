@@ -195,6 +195,55 @@ public class CodexFactsTests {
             await Assert.That(FactSource.Read("codex", lines).Uses.Single().Result!.Outcome).IsEqualTo(outcome);
     }
 
+    [Test]
+    public async Task An_ending_outweighs_the_status_beside_an_output_in_any_order() {
+        var call   = Command(1, "c1", "make");
+        var answer = Line(2, "response_item", """{"type":"function_call_output","call_id":"c1","status":"completed","output":"no"}""");
+        var ending = EndedIn(3, "T1", "c1", 2);
+
+        foreach (var lines in (string[][])[[call, answer, ending], [call, ending, answer], [answer, call, ending], [answer, ending, call], [ending, answer, call], [ending, call, answer]]) {
+            var use = FactSource.Read("codex", [Turn(0, "T1"), .. lines]).Uses.Single();
+
+            await Assert.That((use.Call?.ToolName, use.Result!.Body)).IsEqualTo(("exec_command", "no"));
+            await Assert.That((use.Result.Outcome, use.Result.Details!.ExitCode)).IsEqualTo((ToolTerms.Outcome.Failed, 2));
+        }
+    }
+
+    /// A patch's record leaves out the exit code, so the output's own header still has it to say.
+    [Test]
+    public async Task An_ending_without_an_exit_code_leaves_the_one_in_the_header() {
+        var call   = Command(1, "c1", "apply_patch");
+        var answer = Output(2, "c1", @"Process exited with code 0\nOutput:\ndone");
+        var ending = Line(3, "event_msg", """{"type":"patch_apply_end","turn_id":"T1","call_id":"c1","success":true,"changes":{"a.cs":{"type":"add","content":"a"}} }""");
+
+        foreach (var lines in (string[][])[[call, answer, ending], [answer, ending, call], [ending, answer, call]]) {
+            var result = FactSource.Read("codex", [Turn(0, "T1"), .. lines]).Uses.Single().Result!;
+
+            await Assert.That((result.Outcome, result.Details!.HasExitCode, result.Details.AppliedChanges?.Items.Count)).IsEqualTo((ToolTerms.Outcome.Succeeded, true, 1));
+        }
+    }
+
+    /// The ending names the turn of a call that was never recorded, so the output it ends is not the later call's.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_output_that_ended_in_one_turn_does_not_answer_a_call_of_another(bool secondIsAnswered) {
+        foreach (var first in (string[][])[
+            [Output(1, "c1", "a"), EndedIn(2, "T1", "c1", 2)], [EndedIn(1, "T1", "c1", 2), Output(2, "c1", "a")], [Output(1, "c1", "a"), EndedIn(2, "T1", "c1", 2), CompletedCommand(2, "T1", "c1", 2)],
+        ]) {
+            string[] lines = [
+                Turn(0, "T1"), .. first, Turn(3, "T2"), Command(4, "c1", "cat b.cs"),
+                .. secondIsAnswered ? (string[])[Output(5, "c1", @"Process exited with code 0\nOutput:\nb")] : [],
+                CompletedCommand(6, "T1", "c1", 3),
+            ];
+            var uses = FactSource.Read("codex", lines).Uses;
+
+            var orphan = uses.Single(u => u.Call is null);
+            await Assert.That((orphan.Gap, orphan.Result!.Body, orphan.Result.Outcome, orphan.Result.Details!.ExitCode)).IsEqualTo((ToolUseGap.NoCall, "a", ToolTerms.Outcome.Failed, 3));
+            await Assert.That(uses.Single(u => u.Call is not null).Result?.Outcome).IsEqualTo(secondIsAnswered ? ToolTerms.Outcome.Succeeded : null);
+        }
+    }
+
     /// Two calls wait under one id, so the ending is nobody's; it must not become a call of its own either.
     [Test]
     public async Task A_late_ending_of_a_call_without_output_makes_no_other_call() {

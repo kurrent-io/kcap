@@ -25,6 +25,8 @@ static class CodexOutputHeader {
     /// What the header says once the tool is known, as a correction of the output's result; null when it adds nothing.
     public static ToolResultAmended? Amendment(string tool, CodexHeader header) {
         var (outcome, details) = Outcome(tool, header.ExitCode, header.Script, header.Status);
+        if (header.Ended) return details is null ? null : new() { Details = details };
+
         return outcome == Outcome(null, header.ExitCode, header.Script, header.Status).Outcome && details is null ? null : new() { Outcome = outcome, Details = details };
     }
 

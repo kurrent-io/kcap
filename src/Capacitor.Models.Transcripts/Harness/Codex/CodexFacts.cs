@@ -74,23 +74,28 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         foreach (var call in calls.ToolCalls) {
             CodexToolRequests.Of(name ?? call.ToolName, ns, call.Arguments).ApplyTo(call);
 
-            var early = Retire(call.CallId, events, context);
-            context.OpenCalls.Set(call.CallId, new(call.ToolName, CodexCallScope.Of(name ?? call.ToolName, ns, turn), early));
+            var early = Retire(call, turn, events, context);
+            // What ended a call nothing here had asked for is this one's only when both name the turn.
+            context.Evidence.Remove(call.CallId, out var ended);
+            context.OpenCalls.Set(call.CallId, new(call.ToolName, CodexCallScope.Of(name ?? call.ToolName, ns, turn), early, turn is not null && ended?.Turn == turn ? ended : null));
         }
 
         ToolBudget.Fit(calls);
     }
 
     /// An id used again is another call: what the last one left behind is not evidence for it, and a late record of that
-    /// one's ending still has to find it. Returns an output that came before any call with the id.
-    static CodexAnswered? Retire(string callId, List<CanonicalEvent> events, CodexFactContext context) {
-        var open = context.OpenCalls[callId];
+    /// one's ending still has to find it. Returns an output that came before any call with the id and may be this one's.
+    static CodexAnswered? Retire(ToolCallInfo call, string? turn, List<CanonicalEvent> events, CodexFactContext context) {
+        var callId = call.CallId;
+        var open   = context.OpenCalls[callId];
         Complete(callId, events, context);
-        context.Evidence.Remove(callId);
         context.Results.Remove(callId, out var last);
 
-        Archive(callId, last?.Call ?? open?.Scope, last, context);
-        return last is { Call: null } ? last : null;
+        if (last?.CanAnswer(turn) == true) return last;
+
+        if (last is { Call: null }) CodexExtension.Merge(call.Extensions, CodexExtension.InTurn(turn!));
+        Archive(callId, last?.Scope ?? open?.Scope, last, context);
+        return null;
     }
 
     static void Archive(string callId, CodexCallScope? scope, CodexAnswered? result, CodexFactContext context) {
@@ -102,7 +107,7 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         if (!context.OpenCalls.Remove(callId, out var call)) return;
 
         if (call!.Early is { } early) {
-            context.Results.Set(callId, early with { Call = call.Scope, Header = null });
+            context.Results.Set(callId, early with { Call = call.Scope, Header = null, Turn = null });
             if (early.Header is { } header && CodexOutputHeader.Amendment(call.Tool, header) is { } read) {
                 // Made from the output's own record, which no other correction is made from.
                 events.AddRange(Amend(callId, new(early.EventId, header.At, header.RecordTimestamp, read.ToString(), HasOutput: false), context));
@@ -139,17 +144,21 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         }
 
         context.Evidence.Remove(result.CallId, out var unasked);
-        (call?.Ended ?? unasked)?.Complete(result);
+        if ((call?.Ended ?? unasked) is { } ended) {
+            ended.Complete(result);
+            header = header?.Beside(ended.Read());
+        }
         // An output with no call open may be the next call's, so the one answered before it keeps its own.
-        if (context.Results[result.CallId] is { } answered) Archive(result.CallId, answered.Call, answered, context);
-        context.Results.Set(result.CallId, new(evt.EventId, CodexEvidence.IsRefusal(result.Outcome), call?.Scope, header));
+        if (context.Results[result.CallId] is { } answered) Archive(result.CallId, answered.Scope, answered, context);
+        context.Results.Set(result.CallId, new(evt.EventId, CodexEvidence.IsRefusal(result.Outcome), call?.Scope, header, unasked?.Turn));
     }
 
     static ProjectionResult Ended(JsonElement message, string itemType, CodexEvidence evidence, CodexFactContext context) {
         if (message.Str("call_id") is not { Length: > 0 } callId) return ProjectionResult.Empty;
 
-        var (isLast, earlier) = Find(callId, itemType, message.Str("turn_id"), context);
-        return isLast ? ProjectionResult.Of(Evidence(callId, evidence, context))
+        var turn = message.Str("turn_id");
+        var (isLast, earlier) = Find(callId, itemType, turn, context);
+        return isLast ? ProjectionResult.Of(Evidence(callId, turn, evidence, context))
              : earlier is not null ? ProjectionResult.Of(Late(callId, earlier, evidence, context))
              : ProjectionResult.Empty;
     }
@@ -157,7 +166,7 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
     /// Which call with its id a record of an ending is about. The last one takes it when nothing is known against that,
     /// after an earlier one known to be of the record's own turn.
     static (bool IsLast, CodexEarlierCall? Earlier) Find(string callId, string itemType, string? turn, CodexFactContext context) {
-        var last    = context.OpenCalls[callId]?.Scope ?? context.Results[callId]?.Call;
+        var last    = context.OpenCalls[callId]?.Scope ?? context.Results[callId]?.Scope;
         var covered = last?.Covers(itemType, turn) != false;
         if (covered && last?.IsOf(turn) == true) return (true, null);
 
@@ -165,10 +174,15 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         return earlier?.Scope.Covers(itemType, turn) == true ? (false, earlier) : (covered, null);
     }
 
-    static List<CanonicalEvent> Evidence(string callId, CodexEvidence evidence, CodexFactContext context) {
+    static List<CanonicalEvent> Evidence(string callId, string? turn, CodexEvidence evidence, CodexFactContext context) {
         if (context.OpenCalls[callId] is { } call) context.OpenCalls.Set(callId, call with { Ended = call.Ended?.With(evidence) ?? evidence });
-        else if (context.Results.Contains(callId)) return Amend(callId, evidence, context);
-        else context.Evidence.Set(callId, context.Evidence[callId]?.With(evidence) ?? evidence);
+        else if (context.Results[callId] is { } answered) return Amend(callId, answered.Scope is null ? evidence.InTurn(turn) : evidence, context);
+        else {
+            var held = context.Evidence[callId];
+            // Endings of two turns are of two calls, and the output still to come is the later one's.
+            if (held?.Turn is { } other && turn is not null && other != turn) held = null;
+            context.Evidence.Set(callId, (held?.With(evidence) ?? evidence).InTurn(turn ?? held?.Turn));
+        }
 
         return [];
     }
@@ -199,7 +213,7 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         if (amendment is { HasOutcome: false, Details: null, Extensions.Count: 0 }) return ([], answered);
 
         return ([FactEvents.Amend(evidence.RecordId, callId, answered.EventId, evidence.At, evidence.RecordTimestamp, amendment)],
-                CodexEvidence.IsRefusal(amendment.Outcome) ? answered with { Refused = true } : answered);
+                answered with { Refused = answered.Refused || CodexEvidence.IsRefusal(amendment.Outcome), Header = answered.Header?.Beside(amendment), Turn = answered.Turn ?? evidence.Turn });
     }
 
     static ProjectionResult Item(CodexItem item, string? turn, CodexRecord record, CodexFactContext context) {
@@ -211,7 +225,7 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
             if (result is null) return ProjectionResult.Empty;
 
             var evidence = CodexEvidence.Of(record, CodexEndFacts.Item(item, result), hasOutput: result.Result.Length > 0);
-            return ProjectionResult.Of(earlier is null ? Evidence(item.Id, evidence, context) : Late(item.Id, earlier, evidence, context));
+            return ProjectionResult.Of(earlier is null ? Evidence(item.Id, turn, evidence, context) : Late(item.Id, earlier, evidence, context));
         }
 
         var call = new AssistantToolCallsGenerated { Timestamp = Timestamp.FromDateTimeOffset(record.At) };
