@@ -13,12 +13,6 @@ internal static class KiroCrewEngineLaunch {
     /// <summary>The engine takes a model as a config option; <c>kiro-cli</c> is what translates <c>session/set_model</c>.</summary>
     public static IAcpModelSelector ModelSelector => ConfigOptionModelSelector.Instance;
 
-    /// <summary>The engine has no <c>--trust-tools</c>, which the reviewer's containment is built on.</summary>
-    public const string ReviewerRefusal =
-        "kiro_reviewer_needs_kiro_cli: this machine has Kiro only through Kiro Crew, whose engine cannot limit "
-      + "an unattended reviewer's tools. Install kiro-cli for the daemon user and run `kiro-cli login` to "
-      + "review with Kiro here. Interactive Kiro agents are not affected.";
-
     public const string SignInHint =
         "sign in with the Kiro IDE, or install kiro-cli and run `kiro-cli login`, or set KIRO_API_KEY in the "
       + "kcap daemon's own environment and restart it (a daemon installed as a service does not take it from your shell)";

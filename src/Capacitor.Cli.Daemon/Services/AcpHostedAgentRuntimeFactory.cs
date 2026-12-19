@@ -165,6 +165,9 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         ? cli
         : config.PathSlot(descriptor.Harness).Read();
 
+    public string? AdvertisedCliVersion(Func<string, string?> probeCli) =>
+        CrewEngine(config, findCrewEngine) is { } engine ? engine.Version : probeCli(CliPath);
+
     public bool IsAvailable() => ResolveCli(descriptor, config) is not null || CrewEngine(config, findCrewEngine) is not null;
 
     /// <summary>The vendor's own list command or probe when it has one, else the list its last interactive
@@ -257,6 +260,10 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         // Fail closed BEFORE _connectionSource spawns a child (a later gate would leak one). Null for
         // a non-review launch; the built MCP list for a valid review flow.
         var reviewMcp = ValidateAndBuildReviewFlowMcp(ctx, descriptor, _policy);
+
+        var crewReviewer = crewEngine is not null && reviewMcp is not null
+            ? new KiroCrewReviewerProfile(reviewMcp, ctx.LaunchIdentity)
+            : null;
 
         // A BORROWED-SNAPSHOT launch always takes the Fail policy, whatever the vendor declares.
         //
@@ -379,14 +386,15 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 // slips past every path rule.
                 policyCwd: ctx.Worktree.Path,
                 policyJudge: policyJudge,
-                sessionNewMeta: descriptor.SessionNewMeta,
+                sessionNewMeta: crewReviewer is null ? descriptor.SessionNewMeta : _ => crewReviewer.SessionNewMeta(),
                 turnUsageReader: descriptor.TurnUsageReader,
                 promptUsageIsRunningTotal: descriptor.PromptUsageIsRunningTotal,
                 subagentReader: descriptor.SubagentReader,
                 completesPermissionToolCall: descriptor.CompletesPermissionToolCall,
                 questionProtocol: descriptor.QuestionProtocol,
                 failedCommandReader: descriptor.FailedCommandReader?.Invoke(config.Home),
-                requiredSessionMode: ctx.IsReviewFlow ? descriptor.UnattendedSessionMode : null
+                requiredSessionMode: ctx.IsReviewFlow ? descriptor.UnattendedSessionMode : null,
+                applyReviewerProfile: crewReviewer is null ? null : crewReviewer.ApplyAsync
             );
 
             // MUST precede StartAsync below: the handshake's SetLaunchStage stamps are no-ops against
@@ -470,6 +478,15 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
             ? null
             : CancellationTokenSource.CreateLinkedTokenSource(ct, launchCap.Token);
 
+        // Before disposal, which keeps the reviewer's directory while the child is still running.
+        async Task TerminateReviewerAsync() {
+            try {
+                await acpProcess.TerminateAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            } catch (Exception ex) {
+                _logger.LogDebug(ex, "ACP: failed to stop the {Vendor} reviewer of a failed launch.", descriptor.Vendor);
+            }
+        }
+
         try {
             await runtime.StartAsync(
                 ctx.Worktree.Path,
@@ -484,16 +501,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                                                 && !ct.IsCancellationRequested) {
             LogSurfaceOnceIfEstablished();
 
-            // Terminate EXPLICITLY, and before disposal. Disposal alone is not a reap — it releases
-            // our handles, which for a child that is alive and silent (the shape this branch exists
-            // for) leaves it running. Caught by the alive-but-silent test, which asserted termination
-            // rather than just the coded error.
-            try {
-                await acpProcess.TerminateAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-            } catch (Exception termEx) {
-                _logger.LogDebug(termEx,
-                    "ACP: failed to reap {Vendor} reviewer after its launch deadline expired.", descriptor.Vendor);
-            }
+            await TerminateReviewerAsync().ConfigureAwait(false);
 
             // Only after the child is gone: deleting under a live child leaves it writing into an
             // unlinked path. The directory holds review state, so this is disposal, not disk hygiene.
@@ -516,6 +524,8 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         } catch (Exception ex) {
             // An established session is a fact the record must keep even though the launch failed.
             LogSurfaceOnceIfEstablished();
+
+            if (launchCap is not null) await TerminateReviewerAsync().ConfigureAwait(false);
 
             // The runtime owns both the connection and the process; dispose on a failed handshake
             // so a half-started child process is never leaked.
@@ -952,7 +962,9 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
             // spec list session/new gets and the SAME identity. Deriving it from server ids instead
             // would be a second derivation of the same names, and that failure is silent: the
             // reviewer starts normally and can never call its own channel.
-            if (descriptor.UnattendedTrustArgvBuilder is { } buildTrustArgv)
+            if (crewEngine is not null)
+                argv.Add(KiroCrewReviewerProfile.WorkspaceTrustArgument);
+            else if (descriptor.UnattendedTrustArgvBuilder is { } buildTrustArgv)
                 argv.AddRange(buildTrustArgv(
                     ValidateAndBuildReviewFlowMcp(ctx, descriptor, resolved)!, identity));
             else
@@ -1300,7 +1312,12 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
             AcpVendorDescriptor descriptor, DaemonConfig config, Func<string, string?>? resolveVersion,
             KiroCrewEngine? crewEngine, out bool probeFailed) {
         probeFailed = false;
-        if (crewEngine is not null) return KiroCrewEngineLaunch.ReviewerRefusal;
+
+        // No version minimum: each launch confirms the engine's limits before its first prompt.
+        if (crewEngine is not null)
+            return config.KiroUnattendedReviewerEnabled
+                ? null
+                : KiroReviewerCapability.DenialReason(KiroReviewerDecision.Disabled, null, null);
 
         if (descriptor.Harness is HarnessId.Kiro) {
             var g    = GateInputsFor(descriptor, config, config.KiroUnattendedReviewerEnabled, resolveVersion);
