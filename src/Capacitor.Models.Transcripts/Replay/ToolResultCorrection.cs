@@ -19,6 +19,19 @@ public static class ToolResultCorrection {
         return result;
     }
 
+    /// One correction that says what <paramref name="amendments"/> say in their order, for a reader that has the result and
+    /// not them. It names no target.
+    public static ToolResultAmended Combine(IReadOnlyList<ToolResultAmended> amendments) {
+        var combined = new ToolResultAmended();
+        foreach (var amendment in amendments) {
+            if (amendment.HasOutcome) combined.Outcome = amendment.Outcome;
+            if (amendment.Details is { } evidence) combined.Details = Merge(combined.Details, evidence);
+            foreach (var (slug, block) in amendment.Extensions) combined.Extensions[slug] = block.Clone();
+        }
+
+        return combined;
+    }
+
     /// A short reason when <paramref name="known"/> would contradict itself with the correction; null when it would not.
     public static string? Fault(ToolResultReceived known, ToolResultAmended amendment) {
         var result = Correct(known, amendment);

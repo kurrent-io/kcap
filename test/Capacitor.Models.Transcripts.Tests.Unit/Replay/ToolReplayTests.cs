@@ -137,6 +137,22 @@ public class ToolReplayTests {
         await Assert.That(ToolResultCorrection.Apply(result, [late]).Details.McpResult is null).IsEqualTo(fault is not null);
     }
 
+    [Test]
+    public async Task Corrections_combined_change_a_result_as_they_do_one_by_one() {
+        var result = (ToolResultReceived)Event("result", CanonicalEventTypes.ToolResultReceived,
+            """{"call_id":"c1","result":"{}","outcome":"succeeded","details":{"lines":3,"exit_code":0},"extensions":{"codex":{"own":1},"claude":{"own":1}}}""").Payload;
+        ToolResultAmended[] late = [.. new[] {
+            """ "outcome":"denied","details":{"exit_code":1,"mcp_result":{"is_error":true,"body_format":"call_tool_result"} },"extensions":{"codex":{"a":1} } """,
+            """ "details":{"duration_ms":5} """,
+            """ "outcome":"failed","details":{"exit_code":2},"extensions":{"codex":{"b":1} } """,
+        }.Select((said, i) => (ToolResultAmended)Amend($"late{i}", "result", said).Payload)];
+
+        var combined = ToolResultCorrection.Combine(late);
+
+        await Assert.That(ToolResultCorrection.Apply(result, [combined])).IsEqualTo(ToolResultCorrection.Apply(result, late));
+        await Assert.That(combined.Extensions.Keys).IsEquivalentTo(["codex"]);
+    }
+
     static bool IsSet(FieldDescriptor field, ToolResultDetails details) => field.Accessor.HasValue(details);
 
     [Test]
