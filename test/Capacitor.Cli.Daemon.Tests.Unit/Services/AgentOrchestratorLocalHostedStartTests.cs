@@ -93,18 +93,20 @@ public class AgentOrchestratorLocalHostedStartTests : IAsyncDisposable {
         await Assert.That(orch.GetAgentForTest(FrameCodec.Attached(frames[0]).agentId)!.ActivityClock.AwaitingInput).IsFalse();
     }
 
-    /// <summary>The operating system's own error names no program. The spawn decides, because it also finds a CLI by a
-    /// path relative to the project, which the daemon cannot see from its own directory.</summary>
+    /// <summary>The operating system's own error for a missing program names none.</summary>
     [Test]
-    [Arguments(false, "claude is not installed where this daemon can find it.")]
-    [Arguments(true, "Launch failed: CreateProcessW failed: 2")]
-    public async Task A_terminal_vendor_whose_spawn_fails_is_named_when_it_is_not_installed(bool installed, string expected) {
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_failed_spawn_of_a_terminal_vendor_says_when_it_is_not_installed(bool installed) {
         await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
             _server, new SpyPtyProcessFactory { SpawnThrow = new InvalidOperationException("CreateProcessW failed: 2") },
             new Dictionary<string, IHostedAgentLauncher> { ["claude"] = new SpyHostedAgentLauncher("claude", cliPath: "claude") { Available = installed } },
             allowedRepoPath: Tmp.PathTo("elsewhere"));
 
-        await Assert.That(await RefusalOf(StartAsync(orch, Tmp.CreateDir("project"), [], vendor: "claude"))).StartsWith(expected);
+        var refusal = await RefusalOf(StartAsync(orch, Tmp.CreateDir("project"), [], vendor: "claude"));
+
+        await Assert.That(refusal).StartsWith("Launch failed: CreateProcessW failed: 2");
+        await Assert.That(refusal.Contains("claude is not installed where this daemon can find it.")).IsEqualTo(!installed);
     }
 
     [Test]
