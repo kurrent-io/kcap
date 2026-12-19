@@ -381,6 +381,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 policyJudge: policyJudge,
                 sessionNewMeta: descriptor.SessionNewMeta,
                 turnUsageReader: descriptor.TurnUsageReader,
+                promptUsageIsRunningTotal: descriptor.PromptUsageIsRunningTotal,
                 subagentReader: descriptor.SubagentReader,
                 completesPermissionToolCall: descriptor.CompletesPermissionToolCall,
                 questionProtocol: descriptor.QuestionProtocol,

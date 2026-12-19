@@ -18,11 +18,11 @@ public static class NestedHarness {
     /// <summary>Interpreters a launcher script runs under.</summary>
     static readonly string[] Interpreters = ["node", "bun", "deno", "python", "python3"];
 
-    /// <summary>Vendors whose interpreted process is only ever a launcher for their native agent: Codex's npm package
-    /// runs a script that starts the native binary. Such a launcher counts as one agent with the native agent it
-    /// started. Other vendors' interpreted processes can be agents themselves (Claude and Gemini run under Node), so a
+    /// <summary>Vendors whose interpreted process is only ever a launcher for their native agent: the npm packages of
+    /// Codex and Copilot run a script that starts the native binary. Such a launcher counts as one agent with the native
+    /// agent it started. Other vendors' interpreted processes can be agents themselves (Claude and Gemini run under Node), so a
     /// same-vendor parent of theirs is a second agent.</summary>
-    static readonly string[] LauncherVendors = ["codex"];
+    static readonly string[] LauncherVendors = ["codex", "copilot"];
 
     /// <summary>The process names of the coding agents.</summary>
     internal static readonly string[] AgentNames = [..ProcessHelpers.NestableAgents, "muse"];
