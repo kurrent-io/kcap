@@ -175,6 +175,37 @@ public class KiroCrewEngineLaunchTests {
         await Assert.That(fake.ReceivedCalls.Select(c => c.Method)).DoesNotContain("session/prompt");
     }
 
+    /// <summary>Nobody reads a reviewer's chat, so its round would wait for a result that cannot come.</summary>
+    [Test]
+    public async Task A_signed_out_reviewer_is_stopped_with_the_ways_to_sign_in() {
+        await using var fake = new FakeAcpAgent();
+        fake.VendorMethod = AnswerAsConfined;
+        SignedOut(fake);
+        using var cts = new CancellationTokenSource();
+        var run = fake.RunAsync(cts.Token);
+
+        var process = new FakeAcpProcess();
+        var start   = await Factory(Config(), () => Engine, _ => (fake.ClientWriteStream, fake.ClientReadStream, process))
+            .StartAsync(Ctx("review this", isReviewFlow: true), cts.Token).WaitAsync(HangGuard);
+        var runtime = (AcpHostedAgentRuntime)start.Runtime;
+        await process.WaitForExitAsync().WaitAsync(HangGuard);
+        await runtime.DisposeAsync();
+
+        await Assert.That(runtime.Verdict!.Reason).StartsWith("kiro_reviewer_not_signed_in:");
+        await Assert.That(runtime.Verdict!.Reason).Contains("KIRO_API_KEY");
+
+        await cts.CancelAsync();
+        try { await run.WaitAsync(HangGuard); } catch (OperationCanceledException) { }
+    }
+
+    [Test]
+    public async Task The_advertised_version_is_that_of_the_agent_a_launch_would_run() {
+        await Assert.That(((IHostedAgentRuntimeFactory)Factory(Config(), () => Engine)).AdvertisedCliVersion(_ => null)).IsEqualTo(Engine.Version);
+
+        Tmp.CreateExecutable(Path.Combine("bin", OperatingSystem.IsWindows() ? "kiro-cli.exe" : "kiro-cli"), "");
+        await Assert.That(((IHostedAgentRuntimeFactory)Factory(Config(), () => Engine)).AdvertisedCliVersion(_ => "3.13.0")).IsEqualTo("3.13.0");
+    }
+
     bool IsInside(JsonElement? p) =>
         Path.GetFullPath(p!.Value.GetProperty("resource").GetString()!).StartsWith(Tmp.Path + Path.DirectorySeparatorChar, StringComparison.Ordinal);
 

@@ -1425,8 +1425,14 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 turn.Written?.TrySetException(ex);
                 _logger.LogDebug(ex, "ACP: session/prompt turn faulted; flushing this turn's partial buffer.");
 
-                if (ex is AcpRpcException rpc)
-                    promptError = (_onCrewEngine ? KiroCrewEngineLaunch.SignInMessage(rpc) : null) ?? rpc.Message;
+                if (ex is AcpRpcException rpc) {
+                    var signIn = _onCrewEngine ? KiroCrewEngineLaunch.SignInMessage(rpc) : null;
+                    promptError = signIn ?? rpc.Message;
+
+                    // Nobody reads a reviewer's chat, and no later turn can succeed.
+                    if (_isReviewFlow && signIn is not null)
+                        HandleMcpSurfaceViolation($"kiro_reviewer_not_signed_in: {signIn}");
+                }
             } finally {
                 // The flush is KEPT on the crash path — under
                 // skip-whole-replay nothing is ever re-emitted from replay, so the flushed partial

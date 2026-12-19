@@ -170,4 +170,12 @@ public class KiroMcpSurfaceMonitorTests {
         await Assert.That(m.ResultChannelReady).IsEqualTo(ready);
         await Assert.That(m.Violation?.Split(':')[0]).IsEqualTo(violation);
     }
+
+    [Test]
+    public async Task The_engines_own_reason_for_a_failed_result_channel_is_reported() {
+        var m = Monitor(Channel);
+        m.Observe(new(KiroMcpSurfaceMonitor.EngineStatusMethod, JsonElement.Parse($$"""{"servers":[{"name":"{{Channel}}","status":"failed","errorMessage":"spawn kcap ENOENT"}]}""")));
+
+        await Assert.That(m.Violation!).Contains("spawn kcap ENOENT");
+    }
 }

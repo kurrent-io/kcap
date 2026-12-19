@@ -1,5 +1,6 @@
 using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Daemon.Acp;
+using Capacitor.Cli.Daemon.Services;
 
 namespace Capacitor.Cli.Daemon.Harness.Kiro;
 
@@ -58,12 +59,13 @@ internal sealed class KiroMcpSurfaceMonitor {
             case EngineStatusMethod when payload.Arr("servers") is { } servers:
                 foreach (var server in servers.EnumerateArray())
                     if (server.Str("name") is { Length: > 0 } name)
-                        Judge(name, started: server.Str("status") == "connected", failed: server.Str("status") == "failed");
+                        Judge(name, started: server.Str("status") == "connected", failed: server.Str("status") == "failed",
+                            server.Str("errorMessage"));
                 break;
         }
     }
 
-    void Judge(string serverName, bool started, bool failed) {
+    void Judge(string serverName, bool started, bool failed, string? error = null) {
         lock (_gate) {
             if (_violation is not null) return;   // sticky
 
@@ -73,7 +75,8 @@ internal sealed class KiroMcpSurfaceMonitor {
                 if (string.Equals(serverName, _resultChannelWireName, StringComparison.Ordinal))
                     _violation =
                         "kiro_reviewer_result_channel_unavailable: the injected result channel failed to "
-                      + "start, so the reviewer has no way to deliver a result. Failing the round now "
+                      + $"start{(error is null ? "" : $" ({AcpHostedAgentRuntime.SanitizeForForward(error)})")}, "
+                      + "so the reviewer has no way to deliver a result. Failing the round now "
                       + "rather than letting it time out with no diagnosis.";
                 return;
             }

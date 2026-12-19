@@ -165,6 +165,9 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         ? cli
         : config.PathSlot(descriptor.Harness).Read();
 
+    public string? AdvertisedCliVersion(Func<string, string?> probeCli) =>
+        CrewEngine(config, findCrewEngine) is { } engine ? engine.Version : probeCli(CliPath);
+
     public bool IsAvailable() => ResolveCli(descriptor, config) is not null || CrewEngine(config, findCrewEngine) is not null;
 
     /// <summary>The vendor's own list command or probe when it has one, else the list its last interactive
