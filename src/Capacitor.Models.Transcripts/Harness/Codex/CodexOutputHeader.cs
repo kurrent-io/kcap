@@ -14,19 +14,31 @@ static class CodexOutputHeader {
         if (output.StartsWith("aborted by user after ", StringComparison.Ordinal) && !output.Contains('\n')) return (ToolTerms.Outcome.Cancelled, null);
         if (output is "exec command rejected by user" or "patch rejected by user") return (ToolTerms.Outcome.Denied, null);
 
-        switch (tool) {
-            case "exec" or "wait":
-                return (Script(output), null);
-            case "shell" or "shell_command" or "exec_command" or "local_shell" or "container.exec" or "write_stdin" when ExitCode(output) is { } exit:
-                return (exit == 0 ? ToolTerms.Outcome.Succeeded : ToolTerms.Outcome.Failed, new() { ExitCode = exit });
-            default:
-                return (status switch {
-                    "completed" => ToolTerms.Outcome.Succeeded,
-                    "failed"    => ToolTerms.Outcome.Failed,
-                    _           => ToolTerms.Outcome.Unknown,
-                }, null);
-        }
+        // A script still running has no outcome, whatever its record's status says of the call; a later `wait` gets the rest.
+        if (tool is "exec" or "wait") return (Script(output) ?? ToolTerms.Outcome.Unknown, null);
+
+        return Outcome(tool, ExitCode(output), null) ?? (status switch {
+            "completed" => ToolTerms.Outcome.Succeeded,
+            "failed"    => ToolTerms.Outcome.Failed,
+            _           => ToolTerms.Outcome.Unknown,
+        }, null);
     }
+
+    /// Kept for an output whose tool is not known yet; null when nothing above it reads as a header.
+    public static CodexHeader? Read(string output, DateTimeOffset at, string? recordTimestamp) =>
+        (ExitCode(output), Script(output)) is var (exit, script) && (exit is not null || script is not null) ? new(exit, script, at, recordTimestamp) : null;
+
+    /// What the header says once the tool is known, as a correction of the output's result; null when that tool writes none.
+    public static ToolResultAmended? Amendment(string tool, CodexHeader header) =>
+        Outcome(tool, header.ExitCode, header.Script) is var (outcome, details) ? new() { Outcome = outcome, Details = details } : null;
+
+    /// Null when the tool's outputs have no such header, or it does not say.
+    static (string Outcome, ToolResultDetails? Details)? Outcome(string? tool, int? exitCode, string? script) => tool switch {
+        "exec" or "wait" when script is not null => (script, null),
+        "shell" or "shell_command" or "exec_command" or "local_shell" or "container.exec" or "write_stdin" when exitCode is { } exit
+            => (exit == 0 ? ToolTerms.Outcome.Succeeded : ToolTerms.Outcome.Failed, new() { ExitCode = exit }),
+        _ => null,
+    };
 
     /// Null when the header does not say, as while the command still runs.
     static int? ExitCode(string output) {
@@ -37,11 +49,10 @@ static class CodexOutputHeader {
         return null;
     }
 
-    /// A script still running has no outcome; a later `wait` gets the rest of it.
-    static string Script(string output) => Lines(output).FirstOrDefault() switch {
+    static string? Script(string output) => Lines(output).FirstOrDefault() switch {
         "Script completed" => ToolTerms.Outcome.Succeeded,
         "Script failed"    => ToolTerms.Outcome.Failed,
-        _                  => ToolTerms.Outcome.Unknown,
+        _                  => null,
     };
 
     /// None at all unless the header is closed.

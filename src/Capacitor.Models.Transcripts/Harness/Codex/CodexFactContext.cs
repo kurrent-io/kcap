@@ -14,7 +14,13 @@ public sealed class CodexFactContext : FactContext {
     /// Codex writes a call's structured outcome within a few lines of its output.
     internal BoundedMap<CodexAnswered> Results { get; } = new(256);
 
+    /// Calls whose id stands for a later one now, by <see cref="EarlierKey"/>.
+    internal BoundedMap<CodexEarlierCall> Earlier { get; } = new(256);
+
+    /// How calls that nothing here asked for ended, until their output comes.
     internal BoundedMap<CodexEvidence> Evidence { get; } = new(64);
+
+    internal static string EarlierKey(string turn, string callId) => $"{turn}/{callId}";
 
     public override string Save() => JsonSerializer.Serialize(new CodexFactState {
         Version          = CodexFactState.CurrentVersion,
@@ -26,6 +32,7 @@ public sealed class CodexFactContext : FactContext {
         AssignedSearches = Recording.AssignedWebSearchCallIds.Count > 0 ? Recording.AssignedWebSearchCallIds : null,
         OpenCalls        = OpenCalls.Save(),
         Results          = Results.Save(),
+        Earlier          = Earlier.Save(),
         Evidence         = Evidence.Save(),
     }, CodexFactJsonContext.Default.CodexFactState);
 
@@ -48,6 +55,7 @@ public sealed class CodexFactContext : FactContext {
 
         context.OpenCalls.Load(state.OpenCalls);
         context.Results.Load(state.Results);
+        context.Earlier.Load(state.Earlier);
         context.Evidence.Load(state.Evidence);
         return context;
     }

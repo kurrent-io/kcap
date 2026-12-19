@@ -16,6 +16,7 @@ public sealed record CodexFactState {
     public Dictionary<Guid, string>?          AssignedSearches { get; init; }
     public Dictionary<string, CodexOpenCall>? OpenCalls        { get; init; }
     public Dictionary<string, CodexAnswered>? Results          { get; init; }
+    public Dictionary<string, CodexEarlierCall>? Earlier       { get; init; }
     public Dictionary<string, CodexEvidence>? Evidence         { get; init; }
 }
 

@@ -1,7 +1,7 @@
 using Capacitor.Models.Transcripts.Facts;
 using Capacitor.Models.Transcripts.Replay;
 using Capacitor.Models.Transcripts.Tests.Unit.Facts;
-using Capacitor.Models.Transcripts.Tools;
+using Capacitor.Models.Transcripts.Tools; using TUnit.Assertions.Enums;
 
 namespace Capacitor.Models.Transcripts.Tests.Unit.Harness.Codex;
 
@@ -45,12 +45,25 @@ public class CodexFactsTests {
         await Assert.That((use.Result.Outcome, use.Result.Details!.ExitCode, use.Result.Details.DurationMs)).IsEqualTo((ToolTerms.Outcome.Failed, 2, 40u));
     }
 
+    /// Which lines above an output are a header is only known once its call says which tool wrote it.
+    [Test]
+    [Arguments("exec_command", "cmd", @"Process exited with code 2\nOutput:\nno", ToolTerms.Outcome.Failed)]
+    [Arguments("exec", "input", @"Script completed\nOutput:\nok", ToolTerms.Outcome.Succeeded)]
+    [Arguments("update_plan", "plan", @"Process exited with code 2\nOutput:\nno", ToolTerms.Outcome.Unknown)]
+    public async Task An_output_written_before_its_call_ends_it_as_its_header_says(string tool, string argument, string output, string outcome) {
+        var call = Line(2, "response_item", $$$"""{"type":"function_call","name":"{{{tool}}}","arguments":"{\"{{{argument}}}\":\"x\"}","call_id":"c1"}""");
+        var use  = FactSource.Read("codex", Output(1, "c1", output), call).Uses.Single();
+
+        await Assert.That((use.Call!.ToolName, use.Result!.Outcome)).IsEqualTo((tool, outcome));
+        await Assert.That(use.Result.Details?.HasExitCode == true).IsEqualTo(tool == "exec_command");
+    }
+
     /// Until the source ends, an output written first may belong to an earlier call with the same id.
     [Test]
     public async Task An_output_with_no_call_does_not_take_the_evidence_of_a_later_one() {
-        var uses = FactSource.Read("codex", Output(1, "c1", "stray"), Command(2, "c1", "cat a.cs"), Ended(3, "c1", 2, 40), Output(4, "c1", "no such file")).Uses;
+        var uses = FactSource.Read("codex", Output(1, "c1", @"Process exited with code 0\nOutput:\nstray"), Command(2, "c1", "cat a.cs"), Ended(3, "c1", 2, 40), Output(4, "c1", "no such file")).Uses;
 
-        await Assert.That(uses.Select(u => (u.Result!.Body, u.Result.Outcome!))).IsEquivalentTo([("stray", ToolTerms.Outcome.Unknown), ("no such file", ToolTerms.Outcome.Failed)]);
+        await Assert.That(uses.Select(u => (u.Result!.Body, u.Result.Outcome!))).IsEquivalentTo([("Process exited with code 0\nOutput:\nstray", ToolTerms.Outcome.Unknown), ("no such file", ToolTerms.Outcome.Failed)]);
     }
 
     [Test]
@@ -97,10 +110,51 @@ public class CodexFactsTests {
     }
 
     [Test]
-    public async Task However_many_calls_wait_for_an_output_each_keeps_how_it_ended() {
-        string[] lines = [.. Enumerable.Range(0, 70).SelectMany(i => (string[])[Command(1, $"c{i}", $"make {i}"), Ended(2, $"c{i}", 0, 10)])];
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task However_many_calls_wait_for_an_output_each_keeps_how_it_ended(bool withOutputs) {
+        var calls = Enumerable.Range(0, 70).ToList();
+        string[] lines = [
+            .. calls.SelectMany(i => (string[])[Command(1, $"c{i}", $"make {i}"), Ended(2, $"c{i}", 0, 10)]),
+            .. withOutputs ? calls.Select(i => Output(3, $"c{i}", $"made {i}")) : [],
+        ];
 
-        await Assert.That(FactSource.Read("codex", lines).Uses.Count(u => u.Result?.Outcome == ToolTerms.Outcome.Succeeded)).IsEqualTo(70);
+        await Assert.That(FactSource.Read("codex", lines).Uses.Select(u => (u.Call?.CallId, u.Result?.Outcome, u.Result?.Body))).IsEquivalentTo(
+            calls.Select(i => ((string?)$"c{i}", (string?)ToolTerms.Outcome.Succeeded, (string?)(withOutputs ? $"made {i}" : ""))));
+    }
+
+    static string EndedIn(int second, string turn, string callId, int exitCode) =>
+        Line(second, "event_msg", $$"""{"type":"exec_command_end","turn_id":"{{turn}}","call_id":"{{callId}}","exit_code":{{exitCode}},"status":"failed"}""");
+
+    static string CompletedCommand(int second, string turn, string callId, int exitCode) =>
+        Completed(second, turn, $$"""{"type":"CommandExecution","id":"{{callId}}","command":["make"],"status":"failed","exit_code":{{exitCode}}}""");
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_late_ending_finds_its_call_after_the_id_is_used_again(bool secondIsAnswered) {
+        string[] lines = [
+            Turn(1, "T1"), Command(2, "c1", "cat a.cs"), Output(3, "c1", "started"), Turn(4, "T2"), Command(5, "c1", "cat b.cs"),
+            .. secondIsAnswered ? (string[])[Output(6, "c1", @"Process exited with code 0\nOutput:\nb")] : [],
+        ];
+
+        foreach (var ending in (string[][])[[EndedIn(7, "T1", "c1", 2)], [CompletedCommand(7, "T1", "c1", 2)], [EndedIn(7, "T1", "c1", 2), CompletedCommand(8, "T1", "c1", 2)]]) {
+            var uses = FactSource.Read("codex", [.. lines, .. ending]).Uses;
+
+            await Assert.That(uses.Select(u => u.Call!.Operations.Single().FileRead.Path)).IsEquivalentTo(["a.cs", "b.cs"], CollectionOrdering.Matching);
+            await Assert.That((uses[0].Result!.Outcome, uses[0].Result!.Details!.ExitCode)).IsEqualTo((ToolTerms.Outcome.Failed, 2));
+            await Assert.That(uses[1].Result?.Outcome).IsEqualTo(secondIsAnswered ? ToolTerms.Outcome.Succeeded : null);
+        }
+    }
+
+    /// Two calls wait under one id, so the ending is nobody's; it must not become a call of its own either.
+    [Test]
+    public async Task A_late_ending_of_a_call_without_output_makes_no_other_call() {
+        var uses = FactSource.Read("codex",
+            Turn(1, "T1"), Command(2, "c1", "cat a.cs"), Turn(3, "T2"), Command(4, "c1", "cat b.cs"), CompletedCommand(5, "T1", "c1", 2), EndedIn(6, "T1", "c1", 2)).Uses;
+
+        await Assert.That(uses.Count(u => u.Call is not null)).IsEqualTo(2);
+        await Assert.That(uses.Single(u => u.Call is null).Result!.Outcome).IsEqualTo(ToolTerms.Outcome.Failed);
     }
 
     [Test]
