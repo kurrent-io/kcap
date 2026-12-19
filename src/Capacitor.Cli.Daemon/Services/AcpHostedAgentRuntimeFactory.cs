@@ -477,6 +477,15 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
             ? null
             : CancellationTokenSource.CreateLinkedTokenSource(ct, launchCap.Token);
 
+        // Before disposal, which keeps the reviewer's directory while the child is still running.
+        async Task TerminateReviewerAsync() {
+            try {
+                await acpProcess.TerminateAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            } catch (Exception ex) {
+                _logger.LogDebug(ex, "ACP: failed to stop the {Vendor} reviewer of a failed launch.", descriptor.Vendor);
+            }
+        }
+
         try {
             await runtime.StartAsync(
                 ctx.Worktree.Path,
@@ -491,16 +500,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                                                 && !ct.IsCancellationRequested) {
             LogSurfaceOnceIfEstablished();
 
-            // Terminate EXPLICITLY, and before disposal. Disposal alone is not a reap — it releases
-            // our handles, which for a child that is alive and silent (the shape this branch exists
-            // for) leaves it running. Caught by the alive-but-silent test, which asserted termination
-            // rather than just the coded error.
-            try {
-                await acpProcess.TerminateAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-            } catch (Exception termEx) {
-                _logger.LogDebug(termEx,
-                    "ACP: failed to reap {Vendor} reviewer after its launch deadline expired.", descriptor.Vendor);
-            }
+            await TerminateReviewerAsync().ConfigureAwait(false);
 
             // Only after the child is gone: deleting under a live child leaves it writing into an
             // unlinked path. The directory holds review state, so this is disposal, not disk hygiene.
@@ -523,6 +523,8 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         } catch (Exception ex) {
             // An established session is a fact the record must keep even though the launch failed.
             LogSurfaceOnceIfEstablished();
+
+            if (launchCap is not null) await TerminateReviewerAsync().ConfigureAwait(false);
 
             // The runtime owns both the connection and the process; dispose on a failed handshake
             // so a half-started child process is never leaked.

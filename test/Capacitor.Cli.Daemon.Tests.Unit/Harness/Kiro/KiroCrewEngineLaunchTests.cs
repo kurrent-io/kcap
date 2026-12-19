@@ -3,6 +3,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Daemon.Acp;
+using Capacitor.Cli.Daemon.Harness.Kiro;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Acp;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -170,9 +171,11 @@ public class KiroCrewEngineLaunchTests {
             return asked == broken ? JsonElement.Parse("""{"effect":"ask"}""") : AnswerAsConfined(method, p);
         };
 
+        var home    = CreateReviewerHome();
         var refused = await Assert.That(async () => await StartReviewAsync(fake)).Throws<InvalidOperationException>();
 
         await Assert.That(refused!.Message).StartsWith("kiro_reviewer_profile_not_applied:");
+        await Assert.That(Directory.Exists(home)).IsFalse();
         await Assert.That(fake.ReceivedCalls.Select(c => c.Method)).DoesNotContain("session/prompt");
     }
 
@@ -208,6 +211,7 @@ public class KiroCrewEngineLaunchTests {
         using var cts = new CancellationTokenSource(HangGuard);
         var run  = fake.RunAsync(cts.Token);
         var time = new FakeTimeProvider();
+        var home = CreateReviewerHome();
 
         var launch = StartReviewAsync(fake, new(), cts.Token, time);
         await LimitsCheckedAsync(fake, launch, cts.Token);
@@ -220,6 +224,7 @@ public class KiroCrewEngineLaunchTests {
 
         var failed = await Assert.That(async () => await launch.WaitAsync(HangGuard)).Throws<Exception>();
         await Assert.That(failed!.Message).Contains("kiro_reviewer_result_channel_unavailable:");
+        await Assert.That(Directory.Exists(home)).IsFalse();
         await Assert.That(fake.ReceivedCalls.Select(c => c.Method)).DoesNotContain("session/prompt");
 
         await cts.CancelAsync();
@@ -275,6 +280,9 @@ public class KiroCrewEngineLaunchTests {
     Task<HostedRuntimeStart> StartReviewAsync(FakeAcpAgent fake, FakeAcpProcess process, CancellationToken ct, TimeProvider? time = null) =>
         Factory(Config(), () => Engine, _ => (fake.ClientWriteStream, fake.ClientReadStream, process), time: time)
             .StartAsync(Ctx("review this", isReviewFlow: true), ct);
+
+    /// <summary>The home a real spawn makes for the launch <see cref="Ctx"/> describes.</summary>
+    string CreateReviewerHome() => KiroReviewerHome.Create(Daemons.Store.StateDirectory("test-daemon"), "epoch-1", "agent-1");
 
     static async Task LimitsCheckedAsync(FakeAcpAgent fake, Task launch, CancellationToken ct) {
         while (!launch.IsCompleted && fake.ReceivedCalls.Count(c => c.Method == "_kiro/permissions/explain") < 4) await Task.Delay(10, ct);
