@@ -322,6 +322,8 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     readonly AcpAnnouncedToolCalls? _announcedToolCalls;
     readonly string? _requiredSessionMode;
 
+    readonly Func<AcpConnection, string, string, CancellationToken, Task>? _applyReviewerProfile;
+
     // A subagent's ACP sessionId → the agent id its events carry. Entries stay after it finishes, so a
     // straggling update is still not mistaken for the hosted agent's own.
     readonly ConcurrentDictionary<string, string> _subagentAgentIds = new(StringComparer.Ordinal);
@@ -528,6 +530,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             AcpQuestionProtocol?                                                            questionProtocol = null,
             AcpFailedCommandReader?                                                         failedCommandReader = null,
             string?                                                                         requiredSessionMode = null,
+            Func<AcpConnection, string, string, CancellationToken, Task>?                   applyReviewerProfile = null,
             bool                                                                            onCrewEngine = false
         ) {
         _onCrewEngine = onCrewEngine;
@@ -538,6 +541,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         _questionProtocol = questionProtocol;
         _failedCommandReader = failedCommandReader;
         _requiredSessionMode = requiredSessionMode;
+        _applyReviewerProfile = applyReviewerProfile;
         _announcedToolCalls = completesPermissionToolCall ? new AcpAnnouncedToolCalls() : null;
         _policySnapshot = policySnapshot;
         _firstOutputDeadline = firstOutputDeadline;
@@ -1021,9 +1025,20 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         // WAITS when a model was requested and the vendor's selector RPC hangs.
         ResolvedModel = await RunHandshakeStageAsync(
                 "model_set",
-                stageCt => _modelSelector.TrySelectAsync(connection, _sessionId!, modelSource, requestedModel, _logger, stageCt),
+                async stageCt => {
+                    var model = await _modelSelector.TrySelectAsync(connection, _sessionId!, modelSource, requestedModel, _logger, stageCt).ConfigureAwait(false);
+
+                    // Last before the first prompt, so nothing can loosen the session after its limits are confirmed.
+                    if (_applyReviewerProfile is { } apply)
+                        await apply(connection, _sessionId!, cwd, stageCt).ConfigureAwait(false);
+
+                    return model;
+                },
                 ct)
             .ConfigureAwait(false);
+
+        if (_applyReviewerProfile is not null && _mcpSurfaceMonitor is { } surface)
+            await surface.WaitForResultChannelAsync(_timeProvider, ct).ConfigureAwait(false);
 
         // Default launch (nothing requested): no selection ran, so report the vendor's CURRENT model
         // from the handshake — the same "show the running model" the desktop rail gets from Pi. Only
@@ -1416,8 +1431,14 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 turn.Written?.TrySetException(ex);
                 _logger.LogDebug(ex, "ACP: session/prompt turn faulted; flushing this turn's partial buffer.");
 
-                if (ex is AcpRpcException rpc)
-                    promptError = (_onCrewEngine ? KiroCrewEngineLaunch.SignInMessage(rpc) : null) ?? rpc.Message;
+                if (ex is AcpRpcException rpc) {
+                    var signIn = _onCrewEngine ? KiroCrewEngineLaunch.SignInMessage(rpc) : null;
+                    promptError = signIn ?? rpc.Message;
+
+                    // Nobody reads a reviewer's chat, and no later turn can succeed.
+                    if (_isReviewFlow && signIn is not null)
+                        HandleMcpSurfaceViolation($"kiro_reviewer_not_signed_in: {signIn}");
+                }
             } finally {
                 // The flush is KEPT on the crash path — under
                 // skip-whole-replay nothing is ever re-emitted from replay, so the flushed partial

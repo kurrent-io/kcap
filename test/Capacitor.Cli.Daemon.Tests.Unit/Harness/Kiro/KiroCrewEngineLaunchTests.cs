@@ -3,9 +3,11 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Daemon.Acp;
+using Capacitor.Cli.Daemon.Harness.Kiro;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Acp;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Kiro;
 
@@ -32,8 +34,8 @@ public class KiroCrewEngineLaunchTests {
     static AcpHostedAgentRuntimeFactory Factory(
             DaemonConfig config, Func<KiroCrewEngine?>? findCrewEngine,
             Func<RuntimeStartContext, (Stream, Stream, IAcpProcess)>? connectionSource = null,
-            Func<string, string?>? resolveVendorVersion = null, KiroCrewEngineCopies? crewEngineCopies = null) => new(
-        AcpVendorDescriptors.Kiro, config, NullLoggerFactory.Instance, new StubServerConnection(), TimeProvider.System,
+            Func<string, string?>? resolveVendorVersion = null, KiroCrewEngineCopies? crewEngineCopies = null, TimeProvider? time = null) => new(
+        AcpVendorDescriptors.Kiro, config, NullLoggerFactory.Instance, new StubServerConnection(), time ?? TimeProvider.System,
         connectionSource, resolveVendorVersion, findCrewEngine: findCrewEngine, crewEngineCopies: crewEngineCopies);
 
     RuntimeStartContext Ctx(string prompt = "", string? model = null, bool isReviewFlow = false) =>
@@ -90,22 +92,223 @@ public class KiroCrewEngineLaunchTests {
             .IsEqualTo(KiroCrewEngineTree.NodePath(copyable ? Path.Combine(copies, version) : folder));
     }
 
-    /// <summary>The engine cannot pre-trust a reviewer's tools, so an affirmed <c>kiro-cli</c> version must not
-    /// let a review through on it.</summary>
+    /// <summary>No version has to be recorded first: every review launch checks the engine's limits itself.</summary>
     [Test]
-    public async Task An_unattended_reviewer_is_refused_on_crews_engine() {
+    public async Task Crews_engine_is_offered_as_a_reviewer_unless_the_operator_switched_kiro_off() {
+        await Assert.That(Factory(Config(), () => Engine).DescribeUnattendedSupport()).IsEqualTo(new UnattendedSupport(true, null));
+
         var config = Config();
-        AcpHostedAgentRuntimeFactory.VersionStoreFor(config, "kiro").Affirm("2.16.0");
-        var factory = Factory(config, () => Engine,
-            _ => throw new InvalidOperationException("A refused reviewer must not spawn a process."), _ => "2.16.0");
+        config.KiroUnattendedReviewerEnabled = false;
+        var factory = Factory(config, () => Engine, _ => throw new InvalidOperationException("A refused reviewer must not spawn a process."));
 
         var support = factory.DescribeUnattendedSupport();
-        await Assert.That(support.Supported).IsFalse();
-        await Assert.That(support.ProbeFailed).IsFalse();
-        await Assert.That(support.WithheldReason!).StartsWith("kiro_reviewer_needs_kiro_cli:");
-
+        await Assert.That(support.WithheldReason!).StartsWith("kiro_unattended_reviewer_disabled");
         var refused = await Assert.That(async () => await factory.StartAsync(Ctx(isReviewFlow: true), CancellationToken.None)).Throws<InvalidOperationException>();
         await Assert.That(refused!.Message).IsEqualTo(support.WithheldReason);
+    }
+
+    [Test]
+    public async Task Only_a_review_runs_the_engine_with_an_untrusted_workspace_and_its_own_home() {
+        foreach (var review in (bool[])[true, false]) {
+            var psi = AcpHostedAgentRuntimeFactory.BuildProcessStartInfo(AcpVendorDescriptors.Kiro, Config(), Ctx(isReviewFlow: review), crewEngine: Engine);
+
+            await Assert.That(psi.ArgumentList).IsEquivalentTo((string[])[
+                "--experimental-wasm-modules", "/crew/acp-server.js", "--transport=stdio", .. review ? ["--workspace-trust=untrusted"] : (string[])[]]);
+            await Assert.That(psi.Environment.TryGetValue("KIRO_HOME", out var home) && home!.StartsWith(Daemons.Store.StateDirectory("test-daemon"), StringComparison.Ordinal)).IsEqualTo(review);
+        }
+    }
+
+    /// <summary>The limits are sent with the session, switched on and confirmed before the first prompt.</summary>
+    [Test]
+    public async Task A_review_is_prompted_only_after_the_engine_confirms_the_reviewer_profile() {
+        await using var fake = new FakeAcpAgent();
+        fake.VendorMethod = AnswerAsConfined;
+        await StartReviewAsync(fake);
+
+        var calls = fake.ReceivedCalls;
+        await Assert.That(calls.Select(c => c.Method).Distinct()).IsEquivalentTo((string[])[
+            "initialize", "session/new", "session/set_mode", "_kiro/permissions/explain", "session/prompt"]);
+        await Assert.That(calls[^1].Method).IsEqualTo("session/prompt");
+
+        var created = calls.Single(c => c.Method == "session/new").Params!.Value;
+        var channel = created.GetProperty("mcpServers")[0].GetProperty("name").GetString()!;
+        var profile = created.GetProperty("_meta").GetProperty("kiro").GetProperty("customAgents")[0];
+
+        await Assert.That(calls.Single(c => c.Method == "session/set_mode").Params!.Value.GetProperty("modeId").GetString())
+            .IsEqualTo(profile.GetProperty("id").GetString());
+        // A branch can ship a profile of its own; one it can name could replace this one.
+        await Assert.That(profile.GetProperty("id").GetString()!).Contains(channel);
+        await Assert.That(profile.GetProperty("tools").EnumerateArray().Select(t => t.GetString()!)).IsEquivalentTo((string[])[
+            "read_file", "list_directory", "file_search", "grep_search", $"@{channel}"]);
+        await Assert.That(profile.GetProperty("includeMcpJson").GetBoolean()).IsFalse();
+        await Assert.That(profile.GetProperty("includePowers").GetBoolean()).IsFalse();
+
+        var rules = profile.GetProperty("permissions").GetProperty("rules").EnumerateArray().Select(r => r.GetRawText()).ToArray();
+        foreach (var capability in (string[])["fs_write", "shell", "web_fetch", "web_search", "subagent", "skill", "power", "context", "diagnostics", "workflow", "sessions"])
+            await Assert.That(rules).Contains($$"""{"capability":"{{capability}}","effect":"deny"}""");
+        await Assert.That(rules).Contains("""{"capability":"fs_read","effect":"deny","match":["**"],"exclude":["./**"]}""");
+        await Assert.That(rules).Contains("""{"capability":"fs_read","effect":"allow","match":["./**"]}""");
+        var tools = KcapMcpRegistry.ReservedResultChannelUnattendedSafeTools.Order(StringComparer.Ordinal).Select(tool => $"\"{channel}/{tool}\"");
+        await Assert.That(rules).Contains($$"""{"capability":"mcp","effect":"allow","match":[{{string.Join(',', tools)}}]}""");
+    }
+
+    /// <summary>The engine answers a switch to a profile it dropped as a success, and then runs without limits.</summary>
+    [Test]
+    [Arguments("shell")]
+    [Arguments("fs_write")]
+    [Arguments("outside")]
+    [Arguments("inside")]
+    [Arguments("unknown method")]
+    public async Task A_review_whose_limits_are_not_in_force_is_never_prompted(string broken) {
+        await using var fake = new FakeAcpAgent();
+        fake.VendorMethod = (method, p) => {
+            if (method != "_kiro/permissions/explain") return AnswerAsConfined(method, p);
+            if (broken == "unknown method") return null;
+
+            var capability = p!.Value.GetProperty("capability").GetString();
+            var asked      = capability != "fs_read" ? capability : IsInside(p) ? "inside" : "outside";
+
+            return asked == broken ? JsonElement.Parse("""{"effect":"ask"}""") : AnswerAsConfined(method, p);
+        };
+
+        var home    = CreateReviewerHome();
+        var refused = await Assert.That(async () => await StartReviewAsync(fake)).Throws<InvalidOperationException>();
+
+        await Assert.That(refused!.Message).StartsWith("kiro_reviewer_profile_not_applied:");
+        await Assert.That(Directory.Exists(home)).IsFalse();
+        await Assert.That(fake.ReceivedCalls.Select(c => c.Method)).DoesNotContain("session/prompt");
+    }
+
+    /// <summary>The engine starts a turn without the servers still connecting, and that turn could not report.</summary>
+    [Test]
+    public async Task A_review_is_prompted_only_once_its_result_channel_has_started() {
+        await using var fake = new FakeAcpAgent();
+        fake.VendorMethod = AnswerAsConfined;
+        using var cts = new CancellationTokenSource(HangGuard);
+        var run = fake.RunAsync(cts.Token);
+
+        var launch = StartReviewAsync(fake, new(), cts.Token);
+        await LimitsCheckedAsync(fake, launch, cts.Token);
+        await ReportResultChannelAsync(fake, "connecting");
+
+        await Task.WhenAny(launch, Task.Delay(300, cts.Token));
+        await Assert.That(launch.IsCompleted).IsFalse();
+        await Assert.That(fake.ReceivedCalls.Select(c => c.Method)).DoesNotContain("session/prompt");
+
+        await ReportResultChannelAsync(fake, "connected");
+        await (await launch.WaitAsync(HangGuard)).Runtime.DisposeAsync();
+
+        await cts.CancelAsync();
+        try { await run.WaitAsync(HangGuard); } catch (OperationCanceledException) { }
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_review_whose_result_channel_never_starts_fails_with_the_reason(bool reported) {
+        await using var fake = new FakeAcpAgent();
+        fake.VendorMethod = AnswerAsConfined;
+        using var cts = new CancellationTokenSource(HangGuard);
+        var run  = fake.RunAsync(cts.Token);
+        var time = new FakeTimeProvider();
+        var home = CreateReviewerHome();
+
+        var launch = StartReviewAsync(fake, new(), cts.Token, time);
+        await LimitsCheckedAsync(fake, launch, cts.Token);
+
+        if (reported) await ReportResultChannelAsync(fake, "failed");
+        while (!reported && !launch.IsCompleted) {
+            time.Advance(TimeSpan.FromSeconds(5));
+            await Task.Delay(10, cts.Token);
+        }
+
+        var failed = await Assert.That(async () => await launch.WaitAsync(HangGuard)).Throws<Exception>();
+        await Assert.That(failed!.Message).Contains("kiro_reviewer_result_channel_unavailable:");
+        await Assert.That(Directory.Exists(home)).IsFalse();
+        await Assert.That(fake.ReceivedCalls.Select(c => c.Method)).DoesNotContain("session/prompt");
+
+        await cts.CancelAsync();
+        try { await run.WaitAsync(HangGuard); } catch (OperationCanceledException) { }
+    }
+
+    /// <summary>Nobody reads a reviewer's chat, so its round would wait for a result that cannot come.</summary>
+    [Test]
+    public async Task A_signed_out_reviewer_is_stopped_with_the_ways_to_sign_in() {
+        await using var fake = new FakeAcpAgent();
+        fake.VendorMethod = AnswerAsConfined;
+        SignedOut(fake);
+        using var cts = new CancellationTokenSource();
+        var run = fake.RunAsync(cts.Token);
+
+        var process = new FakeAcpProcess();
+        var runtime = await LaunchReviewAsync(fake, process, cts.Token);
+        await process.WaitForExitAsync().WaitAsync(HangGuard);
+        await runtime.DisposeAsync();
+
+        await Assert.That(runtime.Verdict!.Reason).StartsWith("kiro_reviewer_not_signed_in:");
+        await Assert.That(runtime.Verdict!.Reason).Contains("KIRO_API_KEY");
+
+        await cts.CancelAsync();
+        try { await run.WaitAsync(HangGuard); } catch (OperationCanceledException) { }
+    }
+
+    [Test]
+    public async Task The_advertised_version_is_that_of_the_agent_a_launch_would_run() {
+        await Assert.That(((IHostedAgentRuntimeFactory)Factory(Config(), () => Engine)).AdvertisedCliVersion(_ => null)).IsEqualTo(Engine.Version);
+
+        Tmp.CreateExecutable(Path.Combine("bin", OperatingSystem.IsWindows() ? "kiro-cli.exe" : "kiro-cli"), "");
+        await Assert.That(((IHostedAgentRuntimeFactory)Factory(Config(), () => Engine)).AdvertisedCliVersion(_ => "3.13.0")).IsEqualTo("3.13.0");
+    }
+
+    bool IsInside(JsonElement? p) =>
+        Path.GetFullPath(p!.Value.GetProperty("resource").GetString()!).StartsWith(Tmp.Path + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+
+    JsonElement? AnswerAsConfined(string method, JsonElement? p) => method switch {
+        "session/set_mode"           => JsonElement.Parse("{}"),
+        "_kiro/permissions/explain"  => JsonElement.Parse(
+            p!.Value.GetProperty("capability").GetString() == "fs_read" && IsInside(p) ? """{"effect":"allow"}""" : """{"effect":"deny"}"""),
+        _                            => null,
+    };
+
+    static Task ReportResultChannelAsync(FakeAcpAgent fake, string status) {
+        var channel = fake.ReceivedCalls.Single(c => c.Method == "session/new").Params!.Value.GetProperty("mcpServers")[0].GetProperty("name").GetString();
+
+        return fake.WriteRawFrameAsync(JsonElement.Parse(
+            $$$"""{"jsonrpc":"2.0","method":"_kiro/mcp/status","params":{"servers":[{"name":"{{{channel}}}","status":"{{{status}}}"}]}}"""), CancellationToken.None);
+    }
+
+    Task<HostedRuntimeStart> StartReviewAsync(FakeAcpAgent fake, FakeAcpProcess process, CancellationToken ct, TimeProvider? time = null) =>
+        Factory(Config(), () => Engine, _ => (fake.ClientWriteStream, fake.ClientReadStream, process), time: time)
+            .StartAsync(Ctx("review this", isReviewFlow: true), ct);
+
+    /// <summary>The home a real spawn makes for the launch <see cref="Ctx"/> describes.</summary>
+    string CreateReviewerHome() => KiroReviewerHome.Create(Daemons.Store.StateDirectory("test-daemon"), "epoch-1", "agent-1");
+
+    static async Task LimitsCheckedAsync(FakeAcpAgent fake, Task launch, CancellationToken ct) {
+        while (!launch.IsCompleted && fake.ReceivedCalls.Count(c => c.Method == "_kiro/permissions/explain") < 4) await Task.Delay(10, ct);
+    }
+
+    async Task<AcpHostedAgentRuntime> LaunchReviewAsync(FakeAcpAgent fake, FakeAcpProcess process, CancellationToken ct) {
+        var launch = StartReviewAsync(fake, process, ct);
+        await LimitsCheckedAsync(fake, launch, ct).WaitAsync(HangGuard, ct);
+        if (!launch.IsCompleted) await ReportResultChannelAsync(fake, "connected");
+
+        return (AcpHostedAgentRuntime)(await launch.WaitAsync(HangGuard, ct)).Runtime;
+    }
+
+    async Task StartReviewAsync(FakeAcpAgent fake) {
+        using var cts = new CancellationTokenSource();
+        var run = fake.RunAsync(cts.Token);
+
+        try {
+            var runtime = await LaunchReviewAsync(fake, new(), cts.Token);
+            while ((await runtime.Envelopes.ReadAsync().AsTask().WaitAsync(HangGuard)).Kind != AcpEventKind.AssistantText) { }
+            await runtime.TerminateAsync(HangGuard);
+            await runtime.DisposeAsync();
+        } finally {
+            await cts.CancelAsync();
+            try { await run.WaitAsync(HangGuard); } catch (OperationCanceledException) { }
+        }
     }
 
     async Task<(FakeAcpAgent Fake, string Note)> RunTurnAsync(Func<KiroCrewEngine?>? findCrewEngine, string? model, Action<FakeAcpAgent> arrange) {
