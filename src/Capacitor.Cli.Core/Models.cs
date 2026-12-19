@@ -1248,6 +1248,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(ReportInputUnconfirmedRequest))]
 [JsonSerializable(typeof(bool))]
 [JsonSerializable(typeof(AgentStatusChanged))]
+[JsonSerializable(typeof(ReportAgentCommandsArgs))]
 [JsonSerializable(typeof(ReportAgentTerminalDialogArgs))]
 [JsonSerializable(typeof(AgentUnregistered))]
 [JsonSerializable(typeof(LaunchFailed))]
