@@ -690,6 +690,11 @@ internal partial class AgentOrchestrator {
             return;
         }
 
+        if (!launcher.IsAvailable()) {
+            await FrameCodec.WriteAsync(stream, LocalFrame.Error(NotInstalled(vendor)), ct);
+            return;
+        }
+
         if (!Directory.Exists(cwd)) {
             await FrameCodec.WriteAsync(stream, LocalFrame.Error($"Directory does not exist: {cwd}"), ct);
             return;

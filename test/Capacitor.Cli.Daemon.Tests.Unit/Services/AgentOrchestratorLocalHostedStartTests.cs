@@ -93,6 +93,20 @@ public class AgentOrchestratorLocalHostedStartTests : IAsyncDisposable {
         await Assert.That(orch.GetAgentForTest(FrameCodec.Attached(frames[0]).agentId)!.ActivityClock.AwaitingInput).IsFalse();
     }
 
+    /// <summary>Without this the terminal gets the operating system's own error for a program it cannot find.</summary>
+    [Test]
+    public async Task A_terminal_vendor_that_is_not_installed_is_refused_by_name() {
+        var pty = new SpyPtyProcessFactory();
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            _server, pty, new Dictionary<string, IHostedAgentLauncher> { ["claude"] = new SpyHostedAgentLauncher("claude", cliPath: "claude") { Available = false } },
+            allowedRepoPath: Tmp.PathTo("elsewhere"));
+
+        var refusal = await RefusalOf(StartAsync(orch, Tmp.CreateDir("project"), [], vendor: "claude"));
+
+        await Assert.That(refusal).StartsWith("claude is not installed where this daemon can find it.");
+        await Assert.That(pty.SpawnCalls).IsEqualTo(0);
+    }
+
     [Test]
     public async Task Worktree_starts_in_one_the_daemon_owns() {
         using var repo = GitRepo.CreateWithCommit();
