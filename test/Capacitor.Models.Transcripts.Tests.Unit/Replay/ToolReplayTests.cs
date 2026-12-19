@@ -153,6 +153,34 @@ public class ToolReplayTests {
         await Assert.That(combined.Extensions.Keys).IsEquivalentTo(["codex"]);
     }
 
+    static string InTurn(string? turn) => turn is null ? "{}" : $$$"""{"codex":{"turn_id":"{{{turn}}}"}}""";
+
+    [Test]
+    [Arguments(null, null, true)]
+    [Arguments("T1", "T1", true)]
+    [Arguments("T1", "T2", false)]
+    [Arguments("T1", null, false)]
+    [Arguments(null, "T1", false)]
+    public async Task A_result_answers_a_call_that_names_the_same_turn(string? made, string? answered, bool isAnswer) {
+        var call   = Call("call", [$$"""{"call_id":"c1","tool_name":"Read","arguments":{},"extensions":{{InTurn(made)}} }"""]);
+        var result = Event("result", CanonicalEventTypes.ToolResultReceived, $$"""{"call_id":"c1","result":"a","extensions":{{InTurn(answered)}} }""");
+
+        foreach (var events in (CanonicalEvent[][])[[call, result], [result, call]]) {
+            var uses = Read(events).Uses;
+
+            await Assert.That(uses.Single(u => u.Call is not null).Result?.Body).IsEqualTo(isAnswer ? "a" : null);
+            await Assert.That(uses.Select(u => u.Gap)).IsEquivalentTo(isAnswer ? (ToolUseGap[])[ToolUseGap.None] : [ToolUseGap.None, ToolUseGap.NoCall]);
+        }
+    }
+
+    [Test]
+    public async Task A_correction_does_not_say_whose_a_result_is() {
+        var corrected = Amend("late", "result", $""" "outcome":"failed","extensions":{InTurn("T2")} """);
+
+        foreach (var events in (CanonicalEvent[][])[[Result("result", "c1"), corrected, Call("call", "c1")], [Call("call", "c1"), Result("result", "c1"), corrected]])
+            await Assert.That(Read(events).Uses.Single().Result!.Outcome).IsEqualTo("failed");
+    }
+
     static bool IsSet(FieldDescriptor field, ToolResultDetails details) => field.Accessor.HasValue(details);
 
     [Test]

@@ -14,13 +14,13 @@ public sealed class CodexFactContext : FactContext {
     /// Codex writes a call's structured outcome within a few lines of its output.
     internal BoundedMap<CodexAnswered> Results { get; } = new(256);
 
-    /// Calls whose id stands for a later one now, by <see cref="EarlierKey"/>.
+    /// Calls whose id stands for another one now, by <see cref="EarlierKey"/>.
     internal BoundedMap<CodexEarlierCall> Earlier { get; } = new(256);
 
     /// How calls that nothing here asked for ended, until their output comes.
     internal BoundedMap<CodexEvidence> Evidence { get; } = new(64);
 
-    internal static string EarlierKey(string turn, string callId) => $"{turn}/{callId}";
+    internal static string EarlierKey(string? turn, string callId) => $"{turn}/{callId}";
 
     public override string Save() => JsonSerializer.Serialize(new CodexFactState {
         Version          = CodexFactState.CurrentVersion,

@@ -7,22 +7,16 @@ namespace Capacitor.Models.Transcripts.Harness.Codex;
 
 /// How a call ended, from a record other than its output. Held until the output comes, so that the two make one result.
 /// <paramref name="Json"/> is a `ToolResultAmended` without its target, <paramref name="HasOutput"/> set when the record
-/// carried output this leaves out, <paramref name="Turn"/> only while no call with its id has been seen.
-public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? RecordTimestamp, string Json, bool HasOutput, string? Turn = null) {
-    internal static CodexEvidence Of(CodexRecord record, ToolResultAmended evidence, bool hasOutput) =>
-        new(record.Id, record.At, record.Timestamp, evidence.ToString(), hasOutput);
-
-    /// The same evidence with the turn it names, for a result whose call has not been seen: a reader that has only the
-    /// events would otherwise give the result to the next call with its id.
-    internal CodexEvidence InTurn(string? turn) {
-        if (turn is null) return this;
-
-        var evidence = Read();
-        CodexExtension.Merge(evidence.Extensions, CodexExtension.InTurn(turn));
-        return this with { Json = evidence.ToString(), Turn = turn };
-    }
+/// carried output this leaves out.
+/// <param name="ItemType">The item it ended.</param>
+/// <param name="Turn">The turn it names; null when it names none.</param>
+public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? RecordTimestamp, string Json, bool HasOutput, string ItemType, string? Turn) {
+    internal static CodexEvidence Of(CodexRecord record, ToolResultAmended evidence, bool hasOutput, string itemType, string? turn) =>
+        new(record.Id, record.At, record.Timestamp, evidence.ToString(), hasOutput, itemType, turn);
 
     internal ToolResultAmended Read() => ToolResultAmended.Parser.ParseJson(Json);
+
+    internal CodexRecord Record => new(RecordId, At, RecordTimestamp);
 
     /// Completes a result whose own text says less. A refusal the text states outright is the stronger statement.
     internal void Complete(ToolResultReceived result) {
@@ -39,13 +33,20 @@ public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? Rec
         if (more.Outcome != ToolTerms.Outcome.Unknown && !IsRefusal(evidence.Outcome)) evidence.Outcome = more.Outcome;
         if (more.Details is { } details) evidence.Details = ToolResultCorrection.Merge(evidence.Details, details);
         foreach (var (slug, block) in more.Extensions) evidence.Extensions[slug] = block;
-        return this with { Json = evidence.ToString(), HasOutput = HasOutput || later.HasOutput };
+        return this with {
+            Json      = evidence.ToString(),
+            HasOutput = HasOutput || later.HasOutput,
+            // A command that is a patch ends as both, and no tool that only patches does.
+            ItemType  = ItemType == CodexItem.Command ? ItemType : later.ItemType,
+            Turn      = Turn ?? later.Turn,
+        };
     }
 
     /// The result of a call whose output never came, or that has none: an item Codex ran inside a script.
-    internal CanonicalEvent Result(string callId) {
+    internal CanonicalEvent Result(string callId, CodexCallScope scope) {
         var result = new ToolResultReceived { CallId = callId, Outcome = ToolTerms.Outcome.Unknown, Origin = ToolTerms.Origin.Reported };
         Complete(result);
+        CodexExtension.InTurn(result.Extensions, scope.NamedTurn);
         if (HasOutput) (result.Details ??= new()).OutputTruncated = true;
         return FactEvents.Result(result, TranscriptIds.CodexCompletion(RecordId), At, RecordTimestamp);
     }

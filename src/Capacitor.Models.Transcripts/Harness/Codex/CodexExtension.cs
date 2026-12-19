@@ -15,8 +15,8 @@ public static class CodexExtension {
     public const string Patch        = "patch";
     public const string Task         = "task";
 
-    /// The turn of a result whose call has not been seen, and of a later call that uses its id and is not the one it answers.
-    /// Nothing else tells a reader that the two do not belong together.
+    /// The turn of a call whose id something else has already, and of its result; and of a result that came before any call
+    /// it could answer. Nothing else tells a reader which of the calls with an id a result belongs to.
     public const string TurnId = TurnEvidence.Field;
 
     /// A user message's field, as CodexUserMessageExtension packs it.
@@ -30,10 +30,12 @@ public static class CodexExtension {
         return block;
     }
 
-    public static Struct InTurn(string turn) {
+    internal static void InTurn(MapField<string, Struct> extensions, string? turn) {
+        if (turn is null) return;
+
         var block = new Struct();
         block.Fields[TurnId] = Value.ForString(turn);
-        return block;
+        Merge(extensions, block);
     }
 
     /// Shallow-merges the block's fields over the slug's, creating the slug when absent.

@@ -21,7 +21,7 @@ sealed class SourceJoin {
                 case AssistantToolCallsGenerated p:
                     for (var slot = 0; slot < p.ToolCalls.Count; slot++) {
                         var call = p.ToolCalls[slot];
-                        var row  = new Row(new(log.Source, evt.EventId, slot), evt) { Call = ToolFactView.Of(call) };
+                        var row  = new Row(new(log.Source, evt.EventId, slot), evt) { Call = ToolFactView.Of(call), Turn = TurnEvidence.Of(call.Extensions) };
                         _rows.Add(row);
                         if (call.CallId.Length == 0) row.Gap = ToolUseGap.NoCallId;
                         else History(call.CallId).Request(row);
@@ -29,7 +29,7 @@ sealed class SourceJoin {
 
                     break;
                 case ToolResultReceived p:
-                    var answer = new Row(new(log.Source, evt.EventId, 0), evt) { Result = evt };
+                    var answer = new Row(new(log.Source, evt.EventId, 0), evt) { Result = evt, Turn = TurnEvidence.Of(p.Extensions) };
                     if (p.CallId.Length == 0) answer.Gap = ToolUseGap.NoCallId;
                     var answered = p.CallId.Length == 0 ? null : History(p.CallId).Answer(answer);
                     if (answered is null) _rows.Add(answer);
@@ -42,9 +42,7 @@ sealed class SourceJoin {
                     break;
             }
 
-        var turns = TurnEvidence.OfResults(log.Events);
-        foreach (var id in ids.Values)
-            foreach (var paired in id.Settle(row => row.Call is { } call ? TurnEvidence.Of(call.Extensions) : turns.GetValueOrDefault(row.Key.EventId))) _rows.Remove(paired);
+        foreach (var paired in ids.Values.SelectMany(h => h.Settle())) _rows.Remove(paired);
         foreach (var report in ids.Values.SelectMany(h => h.Unplaced)) references.Unresolve(log.Source, report, null, "call_id");
         foreach (var row in _rows)
             if (row.Result is { } result) _byResult[result.EventId] = row;
@@ -108,6 +106,7 @@ sealed class SourceJoin {
         public ToolUseKey           Key        => key;
         public CanonicalEvent       Event      => evt;
         public ToolCallInfo?        Call       { get; init; }
+        public string?              Turn       { get; init; }
         public CanonicalEvent?      Result     { get; set; }
         public CanonicalEvent?      Progress   { get; set; }
         public ToolUseGap           Gap        { get; set; }

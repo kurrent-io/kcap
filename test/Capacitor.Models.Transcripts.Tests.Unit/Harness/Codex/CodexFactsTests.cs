@@ -229,7 +229,8 @@ public class CodexFactsTests {
     [Arguments(true)]
     public async Task An_output_that_ended_in_one_turn_does_not_answer_a_call_of_another(bool secondIsAnswered) {
         foreach (var first in (string[][])[
-            [Output(1, "c1", "a"), EndedIn(2, "T1", "c1", 2)], [EndedIn(1, "T1", "c1", 2), Output(2, "c1", "a")], [Output(1, "c1", "a"), EndedIn(2, "T1", "c1", 2), CompletedCommand(2, "T1", "c1", 2)],
+            [Output(1, "c1", "a")], [Output(1, "c1", "a"), EndedIn(2, "T1", "c1", 2)], [EndedIn(1, "T1", "c1", 2), Output(2, "c1", "a")],
+            [Output(1, "c1", "a"), EndedIn(2, "T1", "c1", 2), CompletedCommand(2, "T1", "c1", 2)],
         ]) {
             string[] lines = [
                 Turn(0, "T1"), .. first, Turn(3, "T2"), Command(4, "c1", "cat b.cs"),
@@ -244,14 +245,89 @@ public class CodexFactsTests {
         }
     }
 
-    /// Two calls wait under one id, so the ending is nobody's; it must not become a call of its own either.
     [Test]
-    public async Task A_late_ending_of_a_call_without_output_makes_no_other_call() {
+    public async Task A_late_ending_settles_the_call_of_its_turn_that_got_no_output() {
         var uses = FactSource.Read("codex",
             Turn(1, "T1"), Command(2, "c1", "cat a.cs"), Turn(3, "T2"), Command(4, "c1", "cat b.cs"), CompletedCommand(5, "T1", "c1", 2), EndedIn(6, "T1", "c1", 2)).Uses;
 
-        await Assert.That(uses.Count(u => u.Call is not null)).IsEqualTo(2);
-        await Assert.That(uses.Single(u => u.Call is null).Result!.Outcome).IsEqualTo(ToolTerms.Outcome.Failed);
+        await Assert.That(uses.Select(u => (u.Call?.Operations.Single().FileRead.Path, u.Result?.Outcome, u.Gap))).IsEquivalentTo(
+            [((string?)"a.cs", (string?)ToolTerms.Outcome.Failed, ToolUseGap.None), ("b.cs", null, ToolUseGap.None)], CollectionOrdering.Matching);
+    }
+
+    static string OutputOf(int second, string turn, string callId, string output) => Line(second, "response_item",
+        $$$"""{"type":"function_call_output","call_id":"{{{callId}}}","output":"{{{output}}}","internal_chat_message_metadata_passthrough":{"turn_id":"{{{turn}}}"}}""");
+
+    /// The ending names no turn, so it is the last call's, whichever was answered last.
+    [Test]
+    [Arguments("T1", "T2")]
+    [Arguments("T2", "T1")]
+    public async Task An_output_answers_the_call_of_the_turn_it_names(string first, string second) {
+        var uses = FactSource.Read("codex",
+            Turn(1, "T1"), Command(2, "c1", "cat T1"), Turn(3, "T2"), Command(4, "c1", "cat T2"), OutputOf(5, first, "c1", first), OutputOf(6, second, "c1", second), Ended(7, "c1", 3, 10)).Uses;
+
+        await Assert.That(uses.Select(u => (u.Call?.Operations.Single().FileRead.Path, u.Result?.Body, u.Result?.Details?.ExitCode))).IsEquivalentTo(
+            [((string?)"T1", (string?)"T1", (int?)null), ("T2", "T2", 3)]);
+    }
+
+    [Test]
+    public async Task Another_output_of_a_turn_does_not_take_how_its_call_ended() {
+        var uses = FactSource.Read("codex",
+            Turn(1, "T1"), Command(2, "c1", "cat a.cs"), Output(3, "c1", "a"), Turn(4, "T2"), Command(5, "c1", "cat b.cs"), OutputOf(6, "T1", "c1", "again"), EndedIn(7, "T1", "c1", 2)).Uses;
+
+        await Assert.That(uses.Select(u => (u.Call?.Operations.Single().FileRead.Path, u.Result?.Body, u.Result?.Outcome))).IsEquivalentTo(
+            [((string?)"a.cs", (string?)"a", (string?)ToolTerms.Outcome.Failed), ("b.cs", null, null), (null, "again", ToolTerms.Outcome.Unknown)]);
+    }
+
+    /// A correction replaces the whole block that also names the turn.
+    [Test]
+    public async Task A_result_names_its_turn_after_a_correction_too() {
+        var ended = Line(3, "event_msg", """{"type":"exec_command_end","turn_id":"T1","call_id":"c1","exit_code":2,"status":"failed","stderr":"boom"}""");
+
+        var block = FactSource.Read("codex", Turn(1, "T1"), Output(2, "c1", "a"), ended).Uses.Single().Result!.Extensions["codex"].Fields;
+
+        await Assert.That((block["turn_id"].StringValue, block["exec"].StructValue.Fields["stderr"].StringValue)).IsEqualTo(("T1", "boom"));
+    }
+
+    /// The turn an output names can be one whose call was never recorded, while another call waits under its id.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_output_that_names_another_turn_leaves_the_open_call_waiting(bool isAnswered) {
+        var uses = FactSource.Read("codex", [Turn(1, "T2"), Command(2, "c1", "cat b.cs"), OutputOf(3, "T1", "c1", "a"), .. isAnswered ? (string[])[Output(4, "c1", "b")] : []]).Uses;
+
+        await Assert.That(uses.Select(u => (u.Call?.CallId, u.Result?.Body, u.Gap))).IsEquivalentTo([((string?)"c1", isAnswered ? "b" : null, ToolUseGap.None), (null, "a", ToolUseGap.NoCall)]);
+    }
+
+    [Test]
+    public async Task An_output_stays_of_its_turn_however_much_comes_before_the_id_is_used_again() {
+        var uses = FactSource.Read("codex", [
+            Turn(1, "T1"), Output(2, "c1", "a"), .. Enumerable.Range(0, 300).Select(i => Output(3, $"other{i}", "x")), Turn(4, "T2"), Command(5, "c1", "cat b.cs"),
+        ]).Uses;
+
+        await Assert.That(uses.Single(u => u.Call is not null).Result).IsNull();
+        await Assert.That(uses.Single(u => u.Result?.Body == "a").Gap).IsEqualTo(ToolUseGap.NoCall);
+    }
+
+    [Test]
+    [Arguments("T1")]
+    [Arguments("T2")]
+    public async Task Two_calls_with_one_id_in_one_turn_share_what_comes_for_either(string turn) {
+        var uses = FactSource.Read("codex",
+            Turn(1, "T1"), Command(2, "c1", "cat first.cs"), Output(3, "c1", "first"), Turn(4, turn), Command(5, "c1", "cat a.cs"), Command(6, "c1", "cat b.cs"), OutputOf(7, turn, "c1", "x")).Uses;
+
+        await Assert.That(uses.Select(u => (u.Call is null, u.Result?.Body, u.Gap))).IsEquivalentTo(
+            [(false, (string?)"first", ToolUseGap.None), (false, null, ToolUseGap.SharedCallId), (false, null, ToolUseGap.SharedCallId), (true, "x", ToolUseGap.SharedCallId)], CollectionOrdering.Matching);
+    }
+
+    /// The patch's own call was never recorded, so what it changed is not what another tool with its id did.
+    [Test]
+    public async Task What_ended_before_a_call_of_another_kind_is_not_how_that_call_ended() {
+        var patched = Line(2, "event_msg", """{"type":"patch_apply_end","turn_id":"T1","call_id":"c1","success":false,"changes":{"a.cs":{"type":"add","content":"a"}} }""");
+        var look    = Line(3, "response_item", """{"type":"function_call","name":"view_image","arguments":"{\"path\":\"a.png\"}","call_id":"c1"}""");
+
+        var result = FactSource.Read("codex", Turn(1, "T1"), patched, look, Output(4, "c1", "shown")).Uses.Single().Result!;
+
+        await Assert.That((result.Body, result.Outcome, result.Details?.AppliedChanges is null)).IsEqualTo(("shown", ToolTerms.Outcome.Unknown, true));
     }
 
     [Test]
