@@ -1099,7 +1099,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
 
     /// <summary>How every hub payload to and from the server is serialized.</summary>
     internal static void ConfigureHubPayload(JsonSerializerOptions options) {
-        options.TypeInfoResolverChain.Insert(0, CapacitorJsonContext.Default);
+        options.TypeInfoResolver     = CapacitorJsonContext.Default;
         options.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
     }
 
