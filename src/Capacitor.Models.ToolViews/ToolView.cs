@@ -31,6 +31,9 @@ public sealed record ToolView(ToolUseKey Key, ToolRowState State, ToolRowCategor
     /// The files it asked for, each once.
     public IReadOnlyList<string> Files { get; init; } = [];
 
+    /// The files the result says it changed; null when the result does not say.
+    public IReadOnlyList<string>? Changed { get; init; }
+
     /// The call this one ran inside.
     public ToolUseKey? Parent { get; init; }
 

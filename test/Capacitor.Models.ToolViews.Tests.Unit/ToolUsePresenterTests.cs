@@ -156,7 +156,28 @@ public class ToolUsePresenterTests {
             Example("A remote decision precedes a delayed pipeline").Single(),
         };
 
-        await Assert.That(ToolUsePresenter.Summarize(rows)).IsEqualTo("Read a file, edited 2 files, ran a command · 2 failed");
+        await Assert.That(ToolUsePresenter.Summarize(rows)).IsEqualTo("Read a file, tried to edit 2 files, ran a command · 2 failed");
+    }
+
+    /// A count of files edited is of the files that were.
+    [Test]
+    public async Task A_group_says_what_was_done_apart_from_what_was_tried() {
+        static ToolView Patched(string outcome, string? changes) =>
+            Row(Patch, Event("result", CanonicalEventTypes.ToolResultReceived, $$"""{"call_id":"c1","outcome":"{{outcome}}"{{(changes is null ? "" : $",\"details\":{{\"applied_changes\":{{\"items\":[{changes}]}}}}")}}}"""));
+
+        const string one = """{"op":"edit","path":"a.cs"}""";
+        var denied = Patched("denied", "");
+        var part   = Patched("failed", one);
+
+        await Assert.That(ToolUsePresenter.Summarize([denied])).IsEqualTo("Tried to edit 2 files · 1 denied");
+        await Assert.That(ToolUsePresenter.Summarize([part])).IsEqualTo("Edited a file · 1 failed");
+        await Assert.That(ToolUsePresenter.Summarize([part, denied])).IsEqualTo("Edited a file · 1 failed · 1 denied");
+        await Assert.That(ToolUsePresenter.Summarize([Patched("succeeded", null)])).IsEqualTo("Edited 2 files");
+        await Assert.That(ToolUsePresenter.Summarize([Patched("succeeded", one)])).IsEqualTo("Edited a file");
+
+        var command = Example("A remote decision precedes a delayed pipeline").Single();
+        await Assert.That(ToolUsePresenter.Summarize([command])).IsEqualTo("Ran a command · 1 failed");
+        await Assert.That(ToolUsePresenter.Summarize([command with { State = ToolRowState.Denied }])).IsEqualTo("Tried to run a command · 1 denied");
     }
 
     [Test]
