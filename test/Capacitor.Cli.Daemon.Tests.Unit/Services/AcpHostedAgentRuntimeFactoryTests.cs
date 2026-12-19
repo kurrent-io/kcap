@@ -850,6 +850,20 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
         ])).IsTrue();
     }
 
+    /// <summary>Cursor refuses a session in a folder it doesn't trust. Only the owner's own start trusts the repository
+    /// for it: never a launch someone or something else started, and never a PR's checkout.</summary>
+    [Test]
+    [Arguments(true, false, new[] { "acp", "--trust" })]
+    [Arguments(false, false, new[] { "acp" })]
+    [Arguments(true, true, new[] { "acp" })]
+    public async Task Cursor_trusts_the_workspace_only_when_the_owner_started_the_agent(bool startedByOwner, bool isReview, string[] argv) {
+        var psi = AcpHostedAgentRuntimeFactory.BuildProcessStartInfo(
+            AcpVendorDescriptors.Cursor, new DaemonConfig(),
+            MakeContext("agent-1") with { StartedByOwner = startedByOwner, IsReview = isReview });
+
+        await Assert.That(psi.ArgumentList).IsEquivalentTo(argv);
+    }
+
     /// <summary>Defense-in-depth — even though the orchestrator's
     /// <c>UnattendedLaunchPolicy</c> is expected to reject a review-flow launch for a vendor that
     /// doesn't support it before the factory ever runs, <c>BuildProcessStartInfo</c> refuses to

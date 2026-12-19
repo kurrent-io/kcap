@@ -32,7 +32,8 @@ internal partial class AgentOrchestrator {
             RepoPath: cwd, Tools: null, AttachmentIds: null, Vendor: vendor,
             // A derived title is cut from the last argument alone; the launch derives its own from the whole prompt.
             Title: startTitle is { Derived: false } title ? title.Text : null,
-            AccountId: accountId);
+            AccountId: accountId,
+            StartedByOwner: true);
         var local = new LocalLaunch(work);
 
         using var launch = TrackCancellableLaunch(cmd.AgentId, cmd.Kind);
