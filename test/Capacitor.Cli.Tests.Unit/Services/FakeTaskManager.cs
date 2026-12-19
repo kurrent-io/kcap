@@ -12,6 +12,9 @@ sealed class FakeTaskManager : IServiceManager {
     public bool RefuseUninstall;
     public bool RefuseInstall;
     public bool DaemonStopFails;
+    /// <summary>What <see cref="CaptureUnit"/> answers for an installed task; null stands for one that cannot be read.</summary>
+    public IUnitCapture? Capture;
+    public bool RefusePutBack;
 
     public string Describe() => "fake task";
     public string UnitDirectory => "";
@@ -30,6 +33,19 @@ sealed class FakeTaskManager : IServiceManager {
             return false;
         }
         Installed.Add(spec.ServiceId);
+        error = null;
+        return true;
+    }
+
+    public IUnitCapture? CaptureUnit(string serviceId) => Installed.Contains(serviceId) ? Capture : null;
+
+    public bool PutBackUnit(string serviceId, IUnitCapture capture, out string? error) {
+        Calls.Add($"put back {serviceId}");
+        if (RefusePutBack || !ReferenceEquals(capture, Capture)) {
+            error = "access is denied";
+            return false;
+        }
+        Installed.Add(serviceId);
         error = null;
         return true;
     }

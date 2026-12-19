@@ -120,6 +120,8 @@ sealed class WindowsServiceManager(
         var previous = enrollments.Read();
         var task = tasks?.TryListInstalled()?.Contains(spec.ServiceId) == true;
         var taskRan = task && TaskRunning(spec.ServiceId);
+        // Read before the retire deletes it: a refused enroll puts back the task that was there, not one built from this install.
+        var captured = task ? tasks!.CaptureUnit(spec.ServiceId) : null;
 
         // Retiring the task alone ends its daemon with schtasks /End, a kill that also ends its agents. Stopped
         // first, it exits 0, which ends the task's loop, and the service's daemon resumes the kept agents. One
@@ -154,8 +156,7 @@ sealed class WindowsServiceManager(
             // A same-name enrollment points at this same file, so it gets its own contents back too
             if (previousEnvironment is not null) _write(file.Path, previousEnvironment);
             else File.Delete(file.Path);
-            if (task && !tasks!.Install(spec, taskRan, out var restoreError))
-                error += $"; restoring the Scheduled Task also failed: {restoreError}";
+            if (task) error += RestoreTask(spec, captured, taskRan);
             return false;
         }
 
@@ -175,6 +176,18 @@ sealed class WindowsServiceManager(
 
         error = null;
         return true;
+    }
+
+    /// <summary>Empty once the retired task is back; otherwise what went wrong, to append to the error. A task that
+    /// could not be captured is registered from this install's spec, the only definition left.</summary>
+    string RestoreTask(ServiceSpec spec, IUnitCapture? captured, bool start) {
+        if (captured is null)
+            return tasks!.Install(spec, start, out var installError) ? "" : $"; restoring the Scheduled Task also failed: {installError}";
+
+        if (!tasks!.PutBackUnit(spec.ServiceId, captured, out var putBackError))
+            return $"; restoring the Scheduled Task also failed: {putBackError}";
+
+        return !start || tasks.Start(spec.ServiceId, out var startError) ? "" : $"; starting the restored Scheduled Task failed: {startError}";
     }
 
     bool TaskRunning(string serviceId) {
