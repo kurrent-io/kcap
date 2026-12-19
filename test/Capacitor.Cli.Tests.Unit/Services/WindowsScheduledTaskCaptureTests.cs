@@ -23,7 +23,8 @@ public class WindowsScheduledTaskCaptureTests {
     string TaskXml() =>
         WindowsTaskUnit.TaskXml(new ServiceSpec("laptop", "d", "l", new Dictionary<string, string>(), []), Wrapper, @"PC\u");
 
-    WindowsScheduledTaskServiceManager Manager(string taskXml, bool createFails = false) => new(
+    /// <param name="retired">True once the task has been retired: every query of it fails, and a listing leaves it out.</param>
+    WindowsScheduledTaskServiceManager Manager(string taskXml, bool createFails = false, Func<bool>? retired = null) => new(
         Config.Root,
         writeUnit: (path, content, encoding) => {
             _log.Add("write");
@@ -33,12 +34,33 @@ public class WindowsScheduledTaskCaptureTests {
         schtasks: args => {
             _log.Add(args[0] == "/Query" && args.Contains("/XML") ? "/Query /XML" : args[0]);
             return args switch {
+                ["/Query", "/FO", "LIST"] when retired?.Invoke() == true => (0, "", ""),
+                ["/Query" or "/End", ..] when retired?.Invoke() == true  => (1, "", "ERROR: The system cannot find the file specified."),
                 ["/Query", .., "/XML"] => (0, taskXml, ""),
                 ["/Query", ..]         => (0, "Status: Ready", ""),
                 ["/Create", ..] when createFails => (1, "", "ERROR: access is denied."),
                 _                      => (0, "", ""),
             };
         });
+
+    /// <summary>A hand-over to the Windows service retires the task before the service answers, so the task it puts
+    /// back on a refusal is no longer registered and has no daemon to end.</summary>
+    [Test]
+    public async Task A_captured_task_comes_back_after_it_was_retired() {
+        Install(Old);
+        var retired  = false;
+        var manager  = Manager(TaskXml(), retired: () => retired);
+        var captured = manager.CaptureUnit("laptop");
+        File.Delete(Wrapper);
+        retired = true;
+
+        var restored = manager.PutBackUnit("laptop", captured!, out var error);
+
+        await Assert.That(error).IsNull();
+        await Assert.That(restored).IsTrue();
+        await Assert.That(File.Exists(Wrapper)).IsTrue();
+        await Assert.That(_log).Contains("/Create");
+    }
 
     [Test]
     public async Task A_captured_task_comes_back_byte_for_byte_with_its_daemon_ended_first() {
