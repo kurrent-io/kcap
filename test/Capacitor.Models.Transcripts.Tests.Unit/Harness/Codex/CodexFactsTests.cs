@@ -58,6 +58,19 @@ public class CodexFactsTests {
         await Assert.That(use.Result.Details?.HasExitCode == true).IsEqualTo(tool == "exec_command");
     }
 
+    /// The lines are the server's own text, whatever its tool is called.
+    [Test]
+    public async Task What_a_server_returns_is_not_read_as_a_header_of_a_tool_of_Codex() {
+        var call   = Line(1, "response_item", """{"type":"function_call","namespace":"mcp__logs__","name":"exec_command","arguments":"{}","call_id":"c1"}""");
+        var output = Output(2, "c1", @"Process exited with code 2\nOutput:\nexample");
+
+        foreach (var lines in (string[][])[[call, output], [output, call]]) {
+            var result = FactSource.Read("codex", lines).Uses.Single().Result!;
+
+            await Assert.That((result.Outcome, result.Details?.HasExitCode == true)).IsEqualTo((ToolTerms.Outcome.Unknown, false));
+        }
+    }
+
     /// Until the source ends, an output written first may belong to an earlier call with the same id.
     [Test]
     public async Task An_output_with_no_call_does_not_take_the_evidence_of_a_later_one() {

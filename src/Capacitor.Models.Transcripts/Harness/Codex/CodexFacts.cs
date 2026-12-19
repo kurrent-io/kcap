@@ -80,7 +80,7 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
             var history = context.History(call.CallId);
             // Nothing tells two calls of one turn apart, so what is known settles the one before while it is the only one.
             foreach (var open in history.OpenIn(turn)) Complete(call.CallId, open, events);
-            var made = history.Request(name ?? call.ToolName, CodexItem.TypeFor(name ?? call.ToolName, ns), turn);
+            var made = history.Request(call.ToolName, CodexItem.TypeFor(name ?? call.ToolName, ns), turn);
             CodexExtension.InTurn(call.Extensions, made.NamedTurn);
             context.Keep(call.CallId, history);
         }
