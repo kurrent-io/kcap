@@ -74,12 +74,14 @@ public static class ToolUsePresenter {
         string Verb(string past, string plain) => isDone ? past : $"Tried to {plain}";
     }
 
-    /// A change the result confirms was made however the call ended. A command or a tool that failed still ran.
+    /// A change the result confirms was made however the call ended; an edit whose result names none was made only if it
+    /// succeeded. A command or a tool that failed still ran.
     static bool IsDone(ToolView row) => row.State switch {
         _ when row.Changed is { } changed && (changed.Count > 0 || row.Category == ToolRowCategory.Edit) => changed.Count > 0,
         ToolRowState.Failed                          => row.Category is ToolRowCategory.Command or ToolRowCategory.Mcp or ToolRowCategory.Other,
         ToolRowState.Denied or ToolRowState.Cancelled => false,
-        _                                            => true,
+        ToolRowState.Succeeded                       => true,
+        _                                            => row.Category != ToolRowCategory.Edit,
     };
 
     static string Count(string verb, int count, string one, string many) => count == 1 ? $"{verb} {one}" : $"{verb} {count} {many}";

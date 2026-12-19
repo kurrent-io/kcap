@@ -174,6 +174,9 @@ public class ToolUsePresenterTests {
         await Assert.That(ToolUsePresenter.Summarize([part, denied])).IsEqualTo("Edited a file · 1 failed · 1 denied");
         await Assert.That(ToolUsePresenter.Summarize([Patched("succeeded", null)])).IsEqualTo("Edited 2 files");
         await Assert.That(ToolUsePresenter.Summarize([Patched("succeeded", one)])).IsEqualTo("Edited a file");
+        await Assert.That(ToolUsePresenter.Summarize([Patched("unknown", null)])).IsEqualTo("Tried to edit 2 files");
+        await Assert.That(ToolUsePresenter.Summarize([Patched("unknown", one)])).IsEqualTo("Edited a file");
+        await Assert.That(ToolUsePresenter.Summarize([Row(Patch)])).IsEqualTo("Tried to edit 2 files").Because("nothing says that it finished");
 
         var command = Example("A remote decision precedes a delayed pipeline").Single();
         await Assert.That(ToolUsePresenter.Summarize([command])).IsEqualTo("Ran a command · 1 failed");
