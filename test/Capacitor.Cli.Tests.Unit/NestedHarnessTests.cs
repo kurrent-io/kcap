@@ -21,6 +21,10 @@ public class NestedHarnessTests {
     [Arguments(true, new[] { "claude", "claude", "kcap" })]
     // native codex -> codex's npm shim -> kcap: one agent, launched through its own shim
     [Arguments(false, new[] { "codex", "node|codex", "kcap" })]
+    // native copilot -> copilot's npm launcher -> kcap-daemon: a hosted Copilot, one agent
+    [Arguments(false, new[] { "copilot", "node|copilot", "kcap-daemon" })]
+    // copilot -> its npm launcher -> zsh -> copilot -> its npm launcher -> kcap-daemon: a Copilot a hosted one runs
+    [Arguments(true, new[] { "copilot", "node|copilot", "zsh", "copilot", "node|copilot", "kcap-daemon" })]
     // native claude -> claude under node -> kcap: a native agent a Node-run one of the same vendor started directly
     [Arguments(true, new[] { "claude", "node|claude", "kcap" })]
     // gemini -> gemini -> kcap: an agent that runs under node, started directly by another

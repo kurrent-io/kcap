@@ -124,6 +124,10 @@ internal sealed record AcpVendorDescriptor {
     /// vendor that reports it on its own extension method. Null for every vendor that does not.</summary>
     public Func<Core.Acp.AcpNotification, IReadOnlyList<Core.AcpEventEnvelope>>? TurnUsageReader { get; }
 
+    /// <summary>Whether the <c>usage</c> on this vendor's <c>session/prompt</c> response is the total for its
+    /// process so far rather than the turn's own. A probe needs two turns to tell them apart.</summary>
+    public bool PromptUsageIsRunningTotal { get; }
+
     /// <summary>Reads a subagent's start or finish from a vendor notification, for a vendor that runs
     /// subagents as child sessions on the same connection. Null for every vendor that does not, whose
     /// updates all belong to the hosted agent.</summary>
@@ -166,6 +170,7 @@ internal sealed record AcpVendorDescriptor {
             UnattendedToolAdmitter?     ToolAdmitter = null,
             Func<Core.Acp.AcpNotification, IReadOnlyList<Core.AcpEventEnvelope>>?
                                         TurnUsageReader = null,
+            bool                        PromptUsageIsRunningTotal = false,
             Func<Core.Acp.AcpNotification, AcpSubagentSignal?>?
                                         SubagentReader = null,
             AcpQuestionProtocol?        QuestionProtocol = null,
@@ -231,6 +236,7 @@ internal sealed record AcpVendorDescriptor {
         this.SessionNewMeta = SessionNewMeta;
         this.ToolAdmitter   = ToolAdmitter;
         this.TurnUsageReader = TurnUsageReader;
+        this.PromptUsageIsRunningTotal = PromptUsageIsRunningTotal;
         this.SubagentReader  = SubagentReader;
         this.QuestionProtocol = QuestionProtocol;
         this.CompletesPermissionToolCall = CompletesPermissionToolCall;
@@ -300,6 +306,7 @@ internal static class AcpVendorDescriptors {
         Argv:                ["--acp", "--stdio"],
         UnattendedTrustArgv: ["--allow-all-tools", "--no-ask-user", "--no-custom-instructions", "--disable-builtin-mcps"],
         SupportsUnattended:  true,
+        PromptUsageIsRunningTotal: true,
         ModelSelector:       ConfigOptionModelSelector.Instance,
         SupportsMcpServers:  false,
         ReviewFlowMcpTransport: AcpReviewFlowMcpTransport.CopilotAdditionalConfig,
