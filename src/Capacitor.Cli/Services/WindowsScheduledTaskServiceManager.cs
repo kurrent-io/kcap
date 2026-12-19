@@ -303,10 +303,12 @@ sealed class WindowsScheduledTaskServiceManager(
 
         var (endCode, _, endErr) = _schtasks(WindowsTaskUnit.EndArgs(serviceId));
         // /End fails for a task that is not running. Going ahead takes a query that succeeds and shows it
-        // stopped: one still running, or one that cannot be read, keeps its registration and wrapper.
+        // stopped, or a listing that shows the task gone, as it is when a retired one is put back: one still
+        // running, or one that cannot be read, keeps its registration and wrapper.
         if (endCode != 0) {
             var (stateCode, state, _) = _schtasks(WindowsTaskUnit.QueryArgs(serviceId));
-            if (stateCode != 0 || WindowsTaskUnit.StatusFromQuery(stateCode, state) == ServiceState.Running) {
+            var stopped = stateCode == 0 ? WindowsTaskUnit.StatusFromQuery(stateCode, state) != ServiceState.Running : ConfirmedAbsent(serviceId);
+            if (!stopped) {
                 error = $"schtasks /End failed (exit {endCode}): {endErr.Trim()}";
                 return false;
             }

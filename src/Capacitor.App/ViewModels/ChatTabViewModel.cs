@@ -147,6 +147,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     readonly Dictionary<SenderLabel, ReceiptCandidates> _observedReceipts = [];
     readonly Dictionary<Guid, ReceiptCandidates> _unboundReceipts = [];
     const string DiscardFailedNotice = "Could not discard this attempt. Try again.";
+    internal const string DiscardHeldNotice = "The session already has this message, so it can no longer be discarded.";
     bool _discardBusy;
     string? _root;
 
@@ -1611,8 +1612,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             try {
                 var discarded = await _input.DiscardQueuedAsync(id, _lifetimeToken);
                 if (_lifetimeToken.IsCancellationRequested) return;
-                if (discarded != QueuedDiscard.Kept) {
-                    if (_intakeNotice.Value == DiscardFailedNotice) Notice(null);
+                if (discarded is QueuedDiscard.Discarded or QueuedDiscard.Taken) {
+                    if (_intakeNotice.Value is DiscardFailedNotice or DiscardHeldNotice) Notice(null);
                     if (discarded == QueuedDiscard.Taken) {
                         // One line is owed: the agent has this attempt, and those it replaced may never have arrived.
                         // Its line may have been read while the server answered; a delivered listing reads none.
@@ -1623,7 +1624,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                         }
                     }
                     RetireDiscarded(message);
-                } else if (_queueKey == queueKey) Notice(DiscardFailedNotice);
+                } else if (_queueKey == queueKey) Notice(discarded == QueuedDiscard.Held ? DiscardHeldNotice : DiscardFailedNotice);
             } finally {
                 _discardBusy = false;
                 if (!_lifetimeToken.IsCancellationRequested) RefreshQueuedSend();
