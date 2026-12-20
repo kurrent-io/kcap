@@ -18,10 +18,10 @@ public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? Rec
 
     internal CodexRecord Record => new(RecordId, At, RecordTimestamp);
 
-    /// Completes a result whose own text says less. A refusal the text states outright is the stronger statement.
+    /// Completes a result whose own text says less.
     internal void Complete(ToolResultReceived result) {
         var evidence = Read();
-        if (evidence.Outcome != ToolTerms.Outcome.Unknown && !IsRefusal(result.Outcome)) result.Outcome = evidence.Outcome;
+        result.Outcome = VerdictOf(result.Outcome, result.Details).With(VerdictOf(evidence.Outcome, evidence.Details)).Outcome;
         if (evidence.Details is { } details) result.Details = ToolResultCorrection.Merge(result.Details, details);
         foreach (var (slug, block) in evidence.Extensions) result.Extensions[slug] = block;
     }
@@ -30,7 +30,7 @@ public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? Rec
     internal CodexEvidence With(CodexEvidence later) {
         var evidence = Read();
         var more     = later.Read();
-        if (more.Outcome != ToolTerms.Outcome.Unknown && !IsRefusal(evidence.Outcome)) evidence.Outcome = more.Outcome;
+        evidence.Outcome = VerdictOf(evidence.Outcome, evidence.Details).With(VerdictOf(more.Outcome, more.Details)).Outcome;
         if (more.Details is { } details) evidence.Details = ToolResultCorrection.Merge(evidence.Details, details);
         foreach (var (slug, block) in more.Extensions) evidence.Extensions[slug] = block;
         return this with {
@@ -54,5 +54,5 @@ public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? Rec
         return FactEvents.Result(result, TranscriptIds.CodexCompletion(RecordId), At, RecordTimestamp);
     }
 
-    internal static bool IsRefusal(string outcome) => outcome is ToolTerms.Outcome.Denied or ToolTerms.Outcome.Cancelled;
+    internal static CodexVerdict VerdictOf(string outcome, ToolResultDetails? details) => new(outcome, details?.HasExitCode == true);
 }

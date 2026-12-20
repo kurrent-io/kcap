@@ -1,7 +1,9 @@
 using Capacitor.Models.Transcripts.Facts;
 using Capacitor.Models.Transcripts.Replay;
 using Capacitor.Models.Transcripts.Tests.Unit.Facts;
-using Capacitor.Models.Transcripts.Tools; using TUnit.Assertions.Enums;
+using Capacitor.Models.Transcripts.Tools;
+using Kurrent.Agent.Schema.Events;
+using TUnit.Assertions.Enums;
 
 namespace Capacitor.Models.Transcripts.Tests.Unit.Harness.Codex;
 
@@ -235,6 +237,32 @@ public class CodexFactsTests {
 
             await Assert.That((result.Outcome, result.Details!.HasExitCode, result.Details.AppliedChanges?.Items.Count)).IsEqualTo((ToolTerms.Outcome.Succeeded, true, 1));
         }
+    }
+
+    /// What a command changed, and that it completed, do not say that it worked. Its exit code does, and says so whatever a
+    /// patch it made came to.
+    [Test]
+    [Arguments(2, true, ToolTerms.Outcome.Failed)]
+    [Arguments(0, false, ToolTerms.Outcome.Succeeded)]
+    [Arguments(null, true, ToolTerms.Outcome.Failed)]
+    public async Task A_command_ends_as_its_exit_code_says_in_any_order(int? exitCode, bool isPatched, string outcome) {
+        string[] lines = [
+            Command(1, "c1", "apply_patch"), Output(2, "c1", exitCode is 2 ? @"Process exited with code 2\nOutput:\nno" : "no"),
+            Line(3, "event_msg", $$"""{"type":"patch_apply_end","turn_id":"T1","call_id":"c1","success":{{(isPatched ? "true" : "false")}},"changes":{"a.cs":{"type":"add","content":"a"} } }"""),
+            Completed(4, "T1", $$"""{"type":"CommandExecution","id":"c1","command":["make"],"status":"{{(exitCode is null ? "failed" : "completed")}}"}"""),
+            .. exitCode is { } code ? (string[])[EndedIn(5, "T1", "c1", code)] : [],
+        ];
+
+        // An item that comes before the request records a call of its own.
+        foreach (var order in Orders(lines).Where(o => Array.IndexOf(o, lines[0]) < Array.IndexOf(o, lines[3]))) {
+            var result = FactSource.Read("codex", [Turn(0, "T1"), .. order]).Uses.Single().Result!;
+
+            await Assert.That((result.Outcome, result.Details?.HasExitCode == true ? result.Details.ExitCode : (int?)null, result.Details?.AppliedChanges?.Items.Count))
+                .IsEqualTo((outcome, exitCode, isPatched ? 1 : (int?)null)).Because(string.Join(", ", order.Select(l => Array.IndexOf(lines, l))));
+        }
+
+        static IEnumerable<string[]> Orders(string[] lines) =>
+            lines.Length < 2 ? [lines] : lines.SelectMany((first, i) => Orders([.. lines[..i], .. lines[(i + 1)..]]).Select(rest => (string[])[first, .. rest]));
     }
 
     /// The ending names the turn of a call that was never recorded, so the output it ends is not the later call's.
@@ -615,6 +643,25 @@ public class CodexFactsTests {
         static string Counted(int second, int tokens) => Line(second, "event_msg", $$$"""{"type":"token_count","info":{"last_token_usage":{"input_tokens":{{{tokens}}} } } }""");
     }
 
+    /// Each copy is compared with the last lines read, and is one of them itself.
+    [Test]
+    public async Task A_line_written_again_and_again_is_one_record() {
+        var lines = new List<string> { Output(0, "c1", "once") };
+        for (var line = 1; line <= 600; line++) lines.Add(line % 200 == 0 ? lines[0] : Output(line % 60, $"other{line}", ""));
+
+        await Assert.That(new FactSource(FactProjection.For("codex")!).All(lines).Count(e => e.Payload is ToolResultReceived { Result: "once" })).IsEqualTo(1);
+    }
+
+    /// With no id there is nothing to find a call by, and a reader refuses a reference beside it.
+    [Test]
+    public async Task Records_with_no_call_id_name_no_other() {
+        string[] lines = [Output(1, "", "a"), Command(2, "", "cat a.cs"), Output(3, "", "b"), Command(4, "", "cat b.cs"), Output(5, "", "c")];
+
+        foreach (var evt in new FactSource(FactProjection.For("codex")!).All(lines))
+            await Assert.That((evt.Payload.ToString()!.Contains("kcap_pair"), ToolFactCheck.Fault(evt.Payload, evt.EventId))).IsEqualTo((false, null));
+        await Assert.That(FactSource.Read("codex", lines).Uses.Select(u => u.Gap).Distinct()).IsEquivalentTo([ToolUseGap.NoCallId]);
+    }
+
     /// Codex makes the change itself when a command is a patch, and then records both endings.
     [Test]
     [Arguments(false)]
@@ -673,6 +720,18 @@ public class CodexFactsTests {
 
         var ended = FactSource.Read("codex", Command(1, "c1", "make"), Output(2, "c1", output), Ended(3, "c1", 1, 10)).Uses.Single();
         await Assert.That(ended.Result!.Outcome).IsEqualTo(outcome == ToolTerms.Outcome.Unknown ? ToolTerms.Outcome.Failed : outcome);
+    }
+
+    /// What was refused made no other end, whatever else is recorded of it.
+    [Test]
+    public async Task A_refusal_stands_in_any_order() {
+        var refused = Line(2, "event_msg", """{"type":"exec_command_end","turn_id":"T1","call_id":"c1","status":"declined"}""");
+        var patched = Line(3, "event_msg", """{"type":"patch_apply_end","turn_id":"T1","call_id":"c1","success":false}""");
+        var ended   = EndedIn(4, "T1", "c1", 2);
+
+        foreach (var lines in (string[][])[[refused, patched, ended], [patched, refused, ended], [ended, patched, refused]])
+            foreach (var order in (string[][])[[Output(5, "c1", "no"), .. lines], [.. lines, Output(5, "c1", "no")]])
+                await Assert.That(FactSource.Read("codex", [Turn(0, "T1"), Command(1, "c1", "make"), .. order]).Uses.Single().Result!.Outcome).IsEqualTo(ToolTerms.Outcome.Denied);
     }
 
     /// Text under the header is the command's own, so it cannot say how the command ended.

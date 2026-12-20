@@ -8,8 +8,8 @@ public sealed class CodexFactContext : FactContext {
 
     const int MaxLines = 256;
 
-    /// The ids of the last lines read.
-    Queue<Guid> Lines { get; } = new();
+    /// The ids of the last lines read, each once and in the order they were last written.
+    List<Guid> Lines { get; } = [];
 
     /// The turn the source is in.
     internal string? Turn { get; set; }
@@ -22,11 +22,10 @@ public sealed class CodexFactContext : FactContext {
 
     /// False for a line that was read already. One written twice is one record, so a copy must change nothing kept here.
     internal bool Reads(Guid line) {
-        if (Lines.Contains(line)) return false;
-
-        if (Lines.Count == MaxLines) Lines.Dequeue();
-        Lines.Enqueue(line);
-        return true;
+        var isCopy = Lines.Remove(line);
+        if (Lines.Count == MaxLines) Lines.RemoveAt(0);
+        Lines.Add(line);
+        return !isCopy;
     }
 
     internal CodexCallHistory History(string callId) => Open[callId] ?? Settled[callId] ?? new();
@@ -56,7 +55,7 @@ public sealed class CodexFactContext : FactContext {
 
         var context   = new CodexFactContext { Turn = state.Turn };
         var recording = context.Recording;
-        foreach (var line in state.Lines ?? []) context.Lines.Enqueue(line);
+        context.Lines.AddRange(state.Lines ?? []);
         recording.Model            = state.Model;
         recording.ClusterFinalized = state.ClusterFinalized == true;
         foreach (var member in state.Cluster ?? []) recording.Cluster.Add(new(member.EventId, member.EventType, member.ToolName));

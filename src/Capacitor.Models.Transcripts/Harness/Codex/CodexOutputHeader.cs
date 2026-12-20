@@ -25,8 +25,6 @@ static class CodexOutputHeader {
     /// What the header says once the tool is known, as a correction of the output's result; null when it adds nothing.
     public static ToolResultAmended? Amendment(string tool, CodexHeader header) {
         var (outcome, details) = Outcome(tool, header.ExitCode, header.Script, header.Status);
-        if (header.Ended) return details is null ? null : new() { Details = details };
-
         return outcome == Outcome(null, header.ExitCode, header.Script, header.Status).Outcome && details is null ? null : new() { Outcome = outcome, Details = details };
     }
 
@@ -36,6 +34,8 @@ static class CodexOutputHeader {
         "exec" or "wait" when script is not null => (script, null),
         "shell" or "shell_command" or "exec_command" or "local_shell" or "container.exec" or "write_stdin" when exitCode is { } exit
             => (exit == 0 ? ToolTerms.Outcome.Succeeded : ToolTerms.Outcome.Failed, new() { ExitCode = exit }),
+        // A script says itself how it ended, but the line may be another tool's own text.
+        null when script == ToolTerms.Outcome.Succeeded => (ToolTerms.Outcome.Unknown, null),
         _ when status == "failed" => (ToolTerms.Outcome.Failed, null),
         // A script's call completes while the script still runs; a later `wait` gets the rest.
         not (null or "exec" or "wait") when status == "completed" => (ToolTerms.Outcome.Succeeded, null),

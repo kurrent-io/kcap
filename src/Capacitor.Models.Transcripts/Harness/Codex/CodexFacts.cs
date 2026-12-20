@@ -114,11 +114,13 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
     }
 
     static CodexAnswered Answered(CanonicalEvent result, CodexHeader? header = null) =>
-        new(result.EventId, CodexEvidence.IsRefusal(((ToolResultReceived)result.Payload).Outcome), header);
+        new(result.EventId, VerdictOf((ToolResultReceived)result.Payload), header);
+
+    static CodexVerdict VerdictOf(ToolResultReceived result) => CodexEvidence.VerdictOf(result.Outcome, result.Details);
 
     static void Settle(ToolResultReceived result, CanonicalEvent evt, JsonElement? payload, CodexFactContext context) {
         var history = context.History(result.CallId);
-        var call    = history.Output(TurnOf(payload), context.Turn);
+        var call    = result.CallId.Length > 0 ? history.Output(TurnOf(payload), context.Turn) : null;
         CodexHeader? header = null;
 
         if (payload is { } search && search.Str("type") == "web_search_call") {
@@ -174,10 +176,11 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
 
     static List<CanonicalEvent> Amend(string callId, CodexCall call, ToolResultAmended amendment, CodexRecord record) {
         var answered = call.Result!;
-        if (answered.Refused || amendment.Outcome == ToolTerms.Outcome.Unknown) amendment.ClearOutcome();
+        var verdict  = answered.Verdict.With(CodexEvidence.VerdictOf(amendment.Outcome, amendment.Details));
+        if (verdict.Outcome != amendment.Outcome || verdict.Outcome == ToolTerms.Outcome.Unknown) amendment.ClearOutcome();
         if (amendment is { HasOutcome: false, Details: null, Extensions.Count: 0 }) return [];
 
-        call.Result = answered with { Refused = answered.Refused || CodexEvidence.IsRefusal(amendment.Outcome), Header = answered.Header?.Beside(amendment) };
+        call.Result = answered with { Verdict = verdict, Header = answered.Header?.Beside(amendment) };
         return [FactEvents.Amend(record.Id, callId, answered.EventId, record.At, record.Timestamp, amendment)];
     }
 
