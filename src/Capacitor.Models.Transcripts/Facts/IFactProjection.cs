@@ -7,7 +7,8 @@ namespace Capacitor.Models.Transcripts.Facts;
 /// <see cref="CanonicalEvent.Usage"/> is ever set. Nothing here knows about batches: the facts are the same wherever the
 /// recorder cuts the stream.
 /// A context remembers only so much, so a line repeated long after can give its facts again: the same ids, but maybe
-/// another time or reference to a call. The fact appended first stands.
+/// another time or reference to a call. The fact appended first stands. To read a source again from further back, restore
+/// the state that was saved there.
 public interface IFactProjection {
     FactContext CreateContext(string sessionId, string? agentId);
 

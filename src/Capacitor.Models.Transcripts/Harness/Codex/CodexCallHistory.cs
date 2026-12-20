@@ -3,7 +3,8 @@ namespace Capacitor.Models.Transcripts.Harness.Codex;
 /// Everything recorded under one call id. The id alone does not say which call a record is of: Codex can use it again in a
 /// later turn, and an item that is another call can have it.
 public sealed class CodexCallHistory {
-    const int MaxWhole = 16;
+    const int MaxWhole     = 16;
+    const int MaxEndingIds = 64;
 
     /// In the order they were first seen, by a request or by an output.
     public List<CodexCall> Calls { get; init; } = [];
@@ -11,10 +12,18 @@ public sealed class CodexCallHistory {
     /// How calls ended of which nothing else was seen yet, one for each turn.
     public List<CodexEvidence> Endings { get; init; } = [];
 
+    /// The last records of how a call ended, whatever became of them: a copy of one can look like the ending of another call.
+    public List<Guid> EndingIds { get; init; } = [];
+
     /// Whether a record is still to come that only this can tell what it goes with.
     internal bool Waits => Endings.Count > 0 || Calls.Exists(c => !c.IsWhole);
 
-    internal bool Has(Guid record) => Calls.Exists(c => c.EventId == record || c.Early?.EventId == record || c.Result?.EventId == record);
+    internal bool Has(Guid record) => EndingIds.Contains(record) || Calls.Exists(c => c.EventId == record || c.Early?.EventId == record || c.Result?.EventId == record);
+
+    internal void Remember(CodexEvidence ending) {
+        if (EndingIds.Count == MaxEndingIds) EndingIds.RemoveAt(0);
+        EndingIds.Add(ending.RecordId);
+    }
 
     internal IEnumerable<CodexCall> OpenIn(string? turn) => Calls.Where(c => c.IsOpen && c.Turn == turn);
 

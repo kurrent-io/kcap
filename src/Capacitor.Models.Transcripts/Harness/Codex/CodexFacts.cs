@@ -163,6 +163,7 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         var history = context.History(callId);
         var call    = history.Find(evidence.ItemType, evidence.Turn, context.Turn);
         var events  = call is not null ? End(callId, call, evidence) : history.Hold(evidence, context.Turn) ? [] : Lone(callId, [evidence]);
+        history.Remember(evidence);
         context.Keep(callId, history);
         return ProjectionResult.Of(events);
     }
@@ -200,7 +201,9 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         if (history.Find(item.CallType, turn, context.Turn) is { } known) {
             if (result is null) return ProjectionResult.Empty;
 
-            var events = End(item.Id, known, CodexEvidence.Of(record, CodexEndFacts.Item(item, result), hasOutput: result.Result.Length > 0, item.CallType, turn));
+            var evidence = CodexEvidence.Of(record, CodexEndFacts.Item(item, result), hasOutput: result.Result.Length > 0, item.CallType, turn);
+            var events   = End(item.Id, known, evidence);
+            history.Remember(evidence);
             context.Keep(item.Id, history);
             return ProjectionResult.Of(events);
         }

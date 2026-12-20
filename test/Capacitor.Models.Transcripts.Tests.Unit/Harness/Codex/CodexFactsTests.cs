@@ -694,6 +694,22 @@ public class CodexFactsTests {
         }
     }
 
+    /// The call with its id that is known by then is another one.
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task An_ending_delivered_again_much_later_ends_no_other_call(bool wasOfACall) {
+        var ending = Ended(1, "c1", 2, 10);
+        string[] lines = [
+            .. wasOfACall ? (string[])[Command(0, "c1", "cat a.cs"), ending, Output(2, "c1", "a"), Turn(3, "T2")] : [ending],
+            Command(4, "c1", "cat b.cs"), Output(5, "c1", "b"), .. Enumerable.Range(1, 200).SelectMany(i => Answered($"T{i}", $"other{i}")),
+        ];
+
+        await Assert.That(Facts([.. lines, ending])).IsEquivalentTo(Facts(lines), CollectionOrdering.Matching);
+    }
+
+    static List<string> Facts(string[] lines, bool restarts = false) => [.. new FactSource(FactProjection.For("codex")!, restarts: restarts).All(lines).Select(e => $"{e.EventId} {e.Payload}")];
+
     /// Others with its id that still wait are not among the calls a bound may drop it for.
     [Test]
     public async Task A_late_ending_finds_its_call_while_many_others_wait_with_its_id() {
@@ -896,13 +912,11 @@ public class CodexFactsTests {
             Ended(7, "c1", 2, 10), Output(8, "c1", "no"), CompletedCommand(9, "T1", "c2", 3), Turn(10, "T2"), Command(11, "c1", "cat c.cs"), Counted(12, 30),
             Output(13, "c1", @"Process exited with code 0\nOutput:\nc"), EndedIn(14, "T1", "c1", 2),
         ];
-        var once = Projected(lines);
+        var once = Facts(lines, restarts: true);
 
         for (var line = 0; line < lines.Length; line++)
             for (var after = line; after < lines.Length; after++)
-                await Assert.That(Projected([.. lines[..(after + 1)], lines[line], .. lines[(after + 1)..]])).IsEquivalentTo(once, CollectionOrdering.Matching).Because($"line {line} is there again after line {after}");
-
-        static List<string> Projected(string[] lines) => [.. new FactSource(FactProjection.For("codex")!).All(lines).Select(e => $"{e.EventId} {e.Payload}")];
+                await Assert.That(Facts([.. lines[..(after + 1)], lines[line], .. lines[(after + 1)..]], restarts: true)).IsEquivalentTo(once, CollectionOrdering.Matching).Because($"line {line} is there again after line {after}");
     }
 
     /// Each copy is compared with the last lines read, and is one of them itself.
