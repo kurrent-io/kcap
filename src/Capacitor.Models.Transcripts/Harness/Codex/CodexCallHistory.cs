@@ -94,7 +94,7 @@ public sealed class CodexCallHistory {
                 return null;
         }
 
-        var ended = Among(Endings, e => e.Turn, turn, current) is [var only] ? only : null;
+        var ended = Among(Endings, e => e.Turn ?? e.HeldIn, turn, current) is [var only] ? only : null;
         Endings.RemoveAll(e => e == ended);
         var output = new CodexCall { Turn = turn ?? ended?.Turn ?? current, ItemType = ended?.ItemType, Ended = ended };
         Calls.Add(output);
