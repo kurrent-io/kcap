@@ -131,6 +131,7 @@ public class ToolFactCheckTests {
     public async Task A_correction_and_a_charge_name_what_they_are_about() {
         await Assert.That(Fault(Amend("late", "result", """ "outcome":"failed" """))).IsNull();
         await Assert.That(Fault(Amend("late", "result", """ "details":{} """))).IsEqualTo("empty_amendment");
+        await Assert.That(Fault(Amend("late", "result", $$""" "extensions":{"kcap_pair":{"call_event_id":"{{Id("call")}}" } } """))).IsEqualTo("call_event_id");
         await Assert.That(Fault(Amend("late", "late", """ "outcome":"failed" """))).IsEqualTo("target_event_id");
 
         await Assert.That(Fault(Usage("charge", 5, "text", "thinking"))).IsNull();
@@ -140,6 +141,33 @@ public class ToolFactCheckTests {
         ((Kurrent.Agent.Schema.Events.UsageApplied)elsewhere.Payload).AnchorEventId = Id("other").ToString();
         await Assert.That(Fault(elsewhere)).IsEqualTo("usage_anchor");
     }
+
+    /// Only a result can say that there is no other: a call without one before it says nothing.
+    [Test]
+    [Arguments(""" "9c0a7c3e-5d0f-4f6e-8a55-0f2b8a1c7d11" """, true, true)]
+    [Arguments(""" "" """, true, false)]
+    [Arguments(""" "itself" """, false, false)]
+    [Arguments(""" "the one before" """, false, false)]
+    [Arguments("7", false, false)]
+    public async Task A_result_and_a_call_name_each_other_by_event(string other, bool ofResult, bool ofCall) {
+        var result = $$"""{"call_event_id":{{other.Replace("itself", Id("result").ToString())}} }""";
+        var call   = $$"""{"result_event_id":{{other.Replace("itself", Id("call").ToString())}} }""";
+
+        await Assert.That((OfResult(Pair(result)), OfCall(Pair(call)))).IsEqualTo((ofResult ? null : "call_event_id", ofCall ? null : "result_event_id"));
+    }
+
+    [Test]
+    [Arguments("{}")]
+    [Arguments("""{"call_event_id":"9c0a7c3e-5d0f-4f6e-8a55-0f2b8a1c7d11","result_event_id":"9c0a7c3e-5d0f-4f6e-8a55-0f2b8a1c7d11"}""")]
+    public async Task What_names_the_other_says_nothing_else(string pair) =>
+        await Assert.That((OfResult(Pair(pair)), OfCall(Pair(pair)))).IsEqualTo(("call_event_id", "result_event_id"));
+
+    static string Pair(string pair) => $$""" "extensions":{"kcap_pair":{{pair}} } """;
+
+    /// Only kcap's own block says it, so the same words in a vendor's are the vendor's.
+    [Test]
+    public async Task A_block_of_a_vendor_may_hold_anything() =>
+        await Assert.That(OfResult(""" "extensions":{"codex":{"call_event_id":"the one before"}} """)).IsNull();
 
     /// A payload written before the typed fields has none, and must stay admissible.
     [Test]

@@ -4,10 +4,12 @@ using Google.Protobuf.WellKnownTypes;
 
 namespace Capacitor.Models.Transcripts.Replay;
 
-/// Which call a result answers, where their call id does not say: one of the two names the other's event in its vendor's
-/// block, because the schema has no field for it. Only a record's own block counts: a correction changes what a result says,
-/// never whose it is.
-static class PairEvidence {
+/// Which call a result answers, where their call id does not say: one of the two names the other's event. The schema has no
+/// field for it, so it is a block of kcap's own, which no vendor's block can stand for. Only a record's own block counts: a
+/// correction changes what a result says, never whose it is.
+public static class PairEvidence {
+    public const string Slug = "kcap_pair";
+
     /// On a result, the event of its call. Empty when its call was not recorded before it.
     public const string Call = "call_event_id";
 
@@ -16,6 +18,14 @@ static class PairEvidence {
 
     /// Null when it names none, and the empty id when it says that there is none or names nothing that can be one.
     public static Guid? Of(MapField<string, Struct> extensions, string field) =>
-        extensions.Values.Select(b => b.Value(field)).FirstOrDefault(v => v is { HasStringValue: true }) is not { } named ? null
+        extensions.GetValueOrDefault(Slug)?.Value(field) is not { HasStringValue: true } named ? null
         : Guid.TryParse(named.StringValue, out var id) ? id : Guid.Empty;
+
+    internal static void Name(MapField<string, Struct> extensions, string field, string? eventId) {
+        if (eventId is null) return;
+
+        var block = new Struct();
+        block.Fields[field] = Value.ForString(eventId);
+        extensions[Slug] = block;
+    }
 }

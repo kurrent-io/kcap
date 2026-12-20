@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
-using Capacitor.Models.Transcripts.Replay;
 using Google.Protobuf.Collections;
 using Google.Protobuf.WellKnownTypes;
 
@@ -24,15 +23,6 @@ public static class CodexExtension {
         var block = new Struct();
         block.Fields[field] = Value.ForStruct(Pack(record, info));
         return block;
-    }
-
-    /// Names the event of the other half of a call, under a field of <see cref="PairEvidence"/>.
-    internal static void Name(MapField<string, Struct> extensions, string field, string? eventId) {
-        if (eventId is null) return;
-
-        var block = new Struct();
-        block.Fields[field] = Value.ForString(eventId);
-        Merge(extensions, block);
     }
 
     /// Shallow-merges the block's fields over the slug's, creating the slug when absent.

@@ -49,7 +49,7 @@ public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? Rec
     internal CanonicalEvent Result(string callId, string? call) {
         var result = new ToolResultReceived { CallId = callId, Outcome = ToolTerms.Outcome.Unknown, Origin = ToolTerms.Origin.Reported };
         Complete(result);
-        CodexExtension.Name(result.Extensions, PairEvidence.Call, call);
+        PairEvidence.Name(result.Extensions, PairEvidence.Call, call);
         if (HasOutput) (result.Details ??= new()).OutputTruncated = true;
         return FactEvents.Result(result, TranscriptIds.CodexCompletion(RecordId), At, RecordTimestamp);
     }

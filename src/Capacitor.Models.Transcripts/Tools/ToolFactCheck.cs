@@ -1,4 +1,7 @@
 using System.Text.Json;
+using Capacitor.Models.Transcripts.Replay;
+using Google.Protobuf.Collections;
+using Google.Protobuf.WellKnownTypes;
 using Kurrent.Agent.Schema.Events;
 
 namespace Capacitor.Models.Transcripts.Tools;
@@ -13,7 +16,7 @@ public static class ToolFactCheck {
     /// A short reason for the first fault, fit for a log or a metric: it never quotes the payload. Null when there is none.
     public static string? Fault(object payload, Guid eventId) => payload switch {
         AssistantToolCallsGenerated p                  => Calls(p, eventId),
-        ToolResultReceived p                           => Result(p),
+        ToolResultReceived p                           => Result(p, eventId),
         ToolProgressReported p                         => p.CallId.Length == 0 ? "call_id" : p.Timestamp is null ? "timestamp" : null,
         ToolResultAmended p                            => Amendment(p, eventId),
         Kurrent.Agent.Schema.Events.UsageApplied p     => Usage(p, eventId),
@@ -28,6 +31,7 @@ public static class ToolFactCheck {
             if (Call(call) is { } fault) return fault;
             if (call.Invocation?.Mcp is { HasServerKey: true }) return "server_key";
             if (call.Invocation?.ParentCall is { } parent && parent.CallIndex >= slot && IsEvent(parent.CallEventId, eventId)) return "parent_call";
+            if (!IsPair(call.Extensions, PairEvidence.Result, eventId)) return PairEvidence.Result;
 
             added += ToolBudget.Added(call);
         }
@@ -127,7 +131,8 @@ public static class ToolFactCheck {
         return named ? null : "mcp";
     }
 
-    static string? Result(ToolResultReceived payload) {
+    static string? Result(ToolResultReceived payload, Guid eventId) {
+        if (!IsPair(payload.Extensions, PairEvidence.Call, eventId)) return PairEvidence.Call;
         if (payload.HasOutcome && payload.Outcome.Length == 0) return "outcome";
         if (payload.HasOrigin && payload.Origin.Length == 0) return "origin";
         if (payload.Details is not { } details) return null;
@@ -157,6 +162,7 @@ public static class ToolFactCheck {
     static string? Amendment(ToolResultAmended payload, Guid eventId) {
         if (!Guid.TryParse(payload.TargetEventId, out var target) || target == eventId) return "target_event_id";
         if (payload.Timestamp is null) return "timestamp";
+        if (payload.Extensions.ContainsKey(PairEvidence.Slug)) return PairEvidence.Call;
         if (payload.HasOutcome && payload.Outcome.Length == 0) return "outcome";
 
         var details = payload.Details is { } d && d.CalculateSize() > 0;
@@ -192,6 +198,14 @@ public static class ToolFactCheck {
     static bool AreDistinct(IEnumerable<string> ids) {
         var seen = new HashSet<string>();
         return ids.All(id => id.Length > 0 && seen.Add(id));
+    }
+
+    /// Only a result can say that it names none: a call without one before it says nothing.
+    static bool IsPair(MapField<string, Struct> extensions, string field, Guid eventId) {
+        if (!extensions.TryGetValue(PairEvidence.Slug, out var block)) return true;
+        if (block.Fields.Count != 1 || block.Value(field) is not { HasStringValue: true } named) return false;
+
+        return named.StringValue.Length == 0 ? field == PairEvidence.Call : Guid.TryParse(named.StringValue, out var id) && id != eventId;
     }
 
     static bool IsEvent(string id, Guid eventId) => Guid.TryParse(id, out var parsed) && parsed == eventId;

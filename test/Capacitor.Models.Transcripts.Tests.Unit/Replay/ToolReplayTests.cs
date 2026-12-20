@@ -153,7 +153,7 @@ public class ToolReplayTests {
         await Assert.That(combined.Extensions.Keys).IsEquivalentTo(["codex"]);
     }
 
-    static string Naming(string field, string? other) => other is null ? "{}" : $$$"""{"codex":{"{{{field}}}":"{{{(other.Length > 0 ? Id(other) : "")}}}"}}""";
+    static string Naming(string field, string? other) => other is null ? "{}" : $$$"""{"kcap_pair":{"{{{field}}}":"{{{(other.Length > 0 ? Id(other) : "")}}}"}}""";
 
     static CanonicalEvent CallNaming(string name, string? result) =>
         Call(name, [$$"""{"call_id":"c1","tool_name":"Read","arguments":{},"extensions":{{Naming("result_event_id", result)}} }"""]);
@@ -203,8 +203,11 @@ public class ToolReplayTests {
     public async Task A_correction_does_not_say_whose_a_result_is() {
         var corrected = Amend("late", "result", $""" "outcome":"failed","extensions":{Naming("call_event_id", "other")} """);
 
-        foreach (var events in (CanonicalEvent[][])[[Result("result", "c1"), corrected, Call("call", "c1")], [Call("call", "c1"), Result("result", "c1"), corrected]])
-            await Assert.That(Read(events).Uses.Single().Result!.Outcome).IsEqualTo("failed");
+        foreach (var events in (CanonicalEvent[][])[[Result("result", "c1"), corrected, Call("call", "c1")], [Call("call", "c1"), Result("result", "c1"), corrected]]) {
+            var read = Read(events);
+
+            await Assert.That((read.Uses.Single().Result!.Outcome, read.Rejected.Single().EventId)).IsEqualTo((ToolTerms.Outcome.Succeeded, Id("late")));
+        }
     }
 
     static bool IsSet(FieldDescriptor field, ToolResultDetails details) => field.Accessor.HasValue(details);

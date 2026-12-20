@@ -41,6 +41,9 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         var events = new List<CanonicalEvent>();
         foreach (var evt in recorded.Events) {
             switch (evt.Payload) {
+                case AssistantToolCallsGenerated calls when calls.ToolCalls.Any(c => context.History(c.CallId).Has(evt.EventId)):
+                case ToolResultReceived repeated when context.History(repeated.CallId).Has(evt.EventId):
+                    break;
                 case AssistantToolCallsGenerated calls:
                     Describe(calls, evt, payload, events, context);
                     events.Add(evt);
@@ -83,7 +86,7 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
             foreach (var open in history.OpenIn(turn)) Complete(call.CallId, open, history, events);
             var made = new CodexCall { EventId = evt.EventId, Tool = call.ToolName, ItemType = CodexItem.TypeFor(name ?? call.ToolName, ns), Turn = turn };
             history.Request(made);
-            CodexExtension.Name(call.Extensions, PairEvidence.Result, made.Early?.EventId.ToString());
+            PairEvidence.Name(call.Extensions, PairEvidence.Result, made.Early?.EventId.ToString());
             context.Keep(call.CallId, history);
         }
 
@@ -105,15 +108,14 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
             }
             if (ended is not null) events.AddRange(End(callId, call, ended));
         } else if (ended is not null) {
-            var of     = history.NameOf(call);
-            var result = ended.Result(callId, of);
-            call.Answer(Answered(result, of));
+            var result = ended.Result(callId, history.NameOf(call));
+            call.Answer(Answered(result));
             events.Add(result);
         }
     }
 
-    static CodexAnswered Answered(CanonicalEvent result, string? call, CodexHeader? header = null) =>
-        new(result.EventId, call, CodexEvidence.IsRefusal(((ToolResultReceived)result.Payload).Outcome), header);
+    static CodexAnswered Answered(CanonicalEvent result, CodexHeader? header = null) =>
+        new(result.EventId, CodexEvidence.IsRefusal(((ToolResultReceived)result.Payload).Outcome), header);
 
     static void Settle(ToolResultReceived result, CanonicalEvent evt, JsonElement? payload, CodexFactContext context) {
         var history = context.History(result.CallId);
@@ -144,9 +146,8 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
             header = header?.Beside(ended.Read());
         }
 
-        var of = history.NameOf(call);
-        CodexExtension.Name(result.Extensions, PairEvidence.Call, of);
-        call.Answer(Answered(evt, of, header));
+        PairEvidence.Name(result.Extensions, PairEvidence.Call, history.NameOf(call));
+        call.Answer(Answered(evt, header));
         context.Keep(result.CallId, history);
     }
 
@@ -156,7 +157,7 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         var history = context.History(callId);
         var call    = history.Find(evidence.ItemType, evidence.Turn, context.Turn);
         var events  = call is null ? [] : End(callId, call, evidence);
-        if (call is null) history.Hold(evidence);
+        if (call is null) history.Hold(evidence, context.Turn);
         context.Keep(callId, history);
         return ProjectionResult.Of(events);
     }
@@ -177,9 +178,6 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         if (answered.Refused || amendment.Outcome == ToolTerms.Outcome.Unknown) amendment.ClearOutcome();
         if (amendment is { HasOutcome: false, Details: null, Extensions.Count: 0 }) return [];
 
-        // A corrected block replaces the result's whole, what it says of its call included.
-        if (amendment.Extensions.ContainsKey(CodexExtension.Slug)) CodexExtension.Name(amendment.Extensions, PairEvidence.Call, answered.Call);
-
         call.Result = answered with { Refused = answered.Refused || CodexEvidence.IsRefusal(amendment.Outcome), Header = answered.Header?.Beside(amendment) };
         return [FactEvents.Amend(record.Id, callId, answered.EventId, record.At, record.Timestamp, amendment)];
     }
@@ -187,8 +185,10 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
     static ProjectionResult Item(CodexItem item, string? turn, CodexRecord record, CodexFactContext context) {
         if (!item.IsCall || item.Id.Length == 0) return ProjectionResult.Empty;
 
-        var result  = CodexItemFacts.Result(item);
         var history = context.History(item.Id);
+        if (history.Has(record.Id)) return ProjectionResult.Empty;
+
+        var result = CodexItemFacts.Result(item);
         if (history.Find(item.CallType, turn, context.Turn) is { } known) {
             if (result is null) return ProjectionResult.Empty;
 
@@ -198,8 +198,8 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         }
 
         var info = CodexItemFacts.Call(item);
-        var made = new CodexCall { EventId = record.Id, Tool = info.ToolName, ItemType = item.CallType, Turn = turn };
-        history.Add(made);
+        var made = new CodexCall { EventId = record.Id, Tool = info.ToolName, ItemType = item.CallType, Turn = turn ?? context.Turn };
+        history.Enter(made);
 
         var call = new AssistantToolCallsGenerated { Timestamp = Timestamp.FromDateTimeOffset(record.At) };
         call.ToolCalls.Add(info);
@@ -207,10 +207,10 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
 
         List<CanonicalEvent> recorded = [new(CanonicalEventTypes.AssistantToolCallsGenerated, call, record.Id, record.At, record.Timestamp)];
         if (result is not null) {
-            var of = history.NameOf(made);
-            CodexExtension.Name(result.Extensions, PairEvidence.Call, of);
+            made.Ended?.Complete(result);
+            PairEvidence.Name(result.Extensions, PairEvidence.Call, history.NameOf(made));
             var ended = FactEvents.Result(result, TranscriptIds.CodexCompletion(record.Id), record.At.AddTicks(1), record.Timestamp);
-            made.Answer(Answered(ended, of));
+            made.Answer(Answered(ended));
             recorded.Add(ended);
         }
 

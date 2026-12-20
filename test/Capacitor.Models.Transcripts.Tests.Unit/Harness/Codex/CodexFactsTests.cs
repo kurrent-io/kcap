@@ -393,17 +393,17 @@ public class CodexFactsTests {
             [((string?)"a.cs", (string?)"a", (string?)ToolTerms.Outcome.Failed), ("b.cs", null, null), (null, "again", ToolTerms.Outcome.Unknown)]);
     }
 
-    /// A correction replaces the whole block that also says whose the result is.
+    /// The correction writes the result's block of the vendor's, which must not be the one that says whose the result is.
     [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task A_result_names_its_call_after_a_correction_too(bool isCalled) {
         var ended = Line(5, "event_msg", """{"type":"exec_command_end","turn_id":"T1","call_id":"c1","exit_code":2,"status":"failed","stderr":"boom"}""");
 
-        var use   = FactSource.Read("codex", [Turn(1, "T0"), Command(1, "c1", "ls"), Output(1, "c1", "b"), Turn(2, "T1"), .. isCalled ? (string[])[Command(3, "c1", "make")] : [], Output(4, "c1", "a"), ended]).Uses.Single(u => u.Result?.Body == "a");
-        var block = use.Result!.Extensions["codex"].Fields;
+        var use = FactSource.Read("codex", [Turn(1, "T0"), Command(1, "c1", "ls"), Output(1, "c1", "b"), Turn(2, "T1"), .. isCalled ? (string[])[Command(3, "c1", "make")] : [], Output(4, "c1", "a"), ended]).Uses.Single(u => u.Result?.Body == "a");
+        var of  = use.Result!.Extensions;
 
-        await Assert.That((block["call_event_id"].StringValue, block["exec"].StructValue.Fields["stderr"].StringValue)).IsEqualTo((isCalled ? use.Key.EventId.ToString() : "", "boom"));
+        await Assert.That((of["kcap_pair"].Fields["call_event_id"].StringValue, of["codex"].Fields["exec"].StructValue.Fields["stderr"].StringValue)).IsEqualTo((isCalled ? use.Key.EventId.ToString() : "", "boom"));
     }
 
     /// The turn an output names can be one whose call was never recorded, while another call waits under its id.
@@ -530,12 +530,64 @@ public class CodexFactsTests {
 
     /// The item says the command completed, and its ending that it failed.
     [Test]
-    public async Task An_ending_corrects_the_result_of_a_call_only_an_item_recorded() {
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_ending_corrects_the_result_of_a_call_only_an_item_recorded(bool isEarly) {
         var item = Completed(2, "T1", """{"type":"CommandExecution","id":"c1","command":["make"],"status":"completed","aggregated_output":"text"}""");
 
-        var use = FactSource.Read("codex", Turn(1, "T1"), item, EndedIn(3, "T1", "c1", 2)).Uses.Single();
+        var use = FactSource.Read("codex", [Turn(1, "T1"), .. isEarly ? (string[])[EndedIn(1, "T1", "c1", 2), item] : [item, EndedIn(3, "T1", "c1", 2)]]).Uses.Single();
 
         await Assert.That((use.Result?.Body, use.Result?.Outcome, use.Result?.Details?.ExitCode)).IsEqualTo(("text", "failed", 2));
+    }
+
+    [Test]
+    public async Task An_item_that_names_no_turn_is_of_the_current_one() {
+        var first = Line(2, "event_msg", """{"type":"item_completed","item":{"type":"CommandExecution","id":"c1","command":["cat","a.cs"],"status":"completed","aggregated_output":"a","exit_code":0}}""");
+
+        var uses = FactSource.Read("codex", Turn(1, "T1"), first, Turn(3, "T2"), CompletedCommand(4, "T2", "c1", 2)).Uses;
+
+        await Assert.That(uses.Select(u => (u.Result?.Body, u.Result?.Details?.ExitCode))).IsEquivalentTo([((string?)"a", (int?)0), ("", 2)], CollectionOrdering.Matching);
+    }
+
+    /// Nothing says which of the two is the call's.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_call_takes_neither_of_two_outputs_that_came_before_it(bool isFailedFirst) {
+        string[] outputs = [Output(2, "c1", @"Process exited with code 0\nOutput:\na"), Output(3, "c1", @"Process exited with code 2\nOutput:\nb")];
+
+        var uses = FactSource.Read("codex", [Turn(1, "T1"), .. isFailedFirst ? outputs.Reverse() : outputs, Command(4, "c1", "cat a.cs")]).Uses;
+
+        await Assert.That(uses.Select(u => (u.Call is null, u.Result is null, u.Gap))).IsEquivalentTo([(true, false, ToolUseGap.NoCall), (true, false, ToolUseGap.NoCall), (false, true, ToolUseGap.None)]);
+    }
+
+    [Test]
+    [Arguments(true, 2)]
+    [Arguments(false, null)]
+    public async Task An_ending_that_names_no_turn_adds_to_the_one_of_the_current_turn(bool isCurrent, int? failed) {
+        string[] endings = [EndedIn(2, "T1", "c1", 0), EndedIn(3, "T2", "c1", 0), Ended(4, "c1", 2, 10)];
+        string[] calls   = [OutputOf(5, "T3", "c1", "c"), CommandOf(5, "T1", "c1", "cat a.cs"), OutputOf(6, "T1", "c1", "a"), CommandOf(7, "T2", "c1", "cat b.cs"), OutputOf(8, "T2", "c1", "b")];
+
+        var uses = FactSource.Read("codex", [.. isCurrent ? (string[])[Turn(1, "T1")] : [], .. endings, .. calls]).Uses;
+
+        await Assert.That(uses.Select(u => (u.Result?.Body, u.Result?.Details?.ExitCode))).IsEquivalentTo([((string?)"c", (int?)null), ("a", failed ?? 0), ("b", 0)], CollectionOrdering.Matching);
+    }
+
+    /// A line written twice is one record, whose copies have one event id.
+    [Test]
+    public async Task A_line_written_twice_changes_nothing() {
+        string[] lines = [
+            Turn(1, "T1"), Output(2, "c1", "early"), Command(3, "c1", "cat a.cs"), Command(4, "c1", "cat b.cs"),
+            Output(5, "c1", @"Process exited with code 2\nOutput:\nno"), CompletedCommand(6, "T1", "c2", 3), EndedIn(7, "T1", "c1", 2),
+        ];
+        var once = Projected(lines);
+
+        for (var line = 1; line < lines.Length; line++)
+            for (var after = line; after < lines.Length; after++)
+                await Assert.That(Projected([.. lines[..(after + 1)], lines[line], .. lines[(after + 1)..]])).IsEquivalentTo(once, CollectionOrdering.Matching).Because($"line {line} is there again after line {after}");
+
+        static List<string> Projected(string[] lines) =>
+            [.. new FactSource(FactProjection.For("codex")!).All(lines).Select(e => $"{e.EventId} {e.Payload}").Distinct()];
     }
 
     /// Codex makes the change itself when a command is a patch, and then records both endings.
