@@ -194,6 +194,19 @@ public class ToolReplayTests {
     public async Task A_result_that_came_first_is_of_neither_of_two_calls() =>
         await Assert.That(Read(Result("result", "c1"), Call("a", "c1"), Call("b", "c1")).Uses.Where(u => u.Call is not null).Select(u => u.State)).IsEquivalentTo([ToolUseState.Pending, ToolUseState.Pending]);
 
+    /// An earlier call can have had the id, and what came first can be of that one.
+    [Test]
+    public async Task On_a_page_what_came_before_a_call_is_its_own_only_when_one_names_the_other() {
+        var page = ReadPage(Progress("half", "c1"), Result("result", "c1"), Call("call", "c1"));
+
+        await Assert.That(page.Uses.Select(u => (u.Call is null, u.Result?.Body, u.Progress?.Content, u.Gap))).IsEquivalentTo(
+            [(true, (string?)"result", (string?)null, ToolUseGap.NoCall), (false, null, null, ToolUseGap.None)], CollectionOrdering.Matching);
+        await Assert.That(page.Unresolved.Single().EventId).IsEqualTo(Id("half"));
+
+        foreach (var events in (CanonicalEvent[][])[[ResultNaming("result", ""), CallNaming("call", "result")], [ResultNaming("result", "call"), CallNaming("call", null)], [Call("call", "c1"), Result("result", "c1")]])
+            await Assert.That(ReadPage(events).Uses.Single().Result?.Body).IsEqualTo("result");
+    }
+
     [Test]
     public async Task Each_result_answers_the_call_it_names_while_others_wait() {
         var uses = Read(CallNaming("a", null), CallNaming("b", null), CallNaming("c", null), Progress("half", "c1"), ResultNaming("of b", "b"), ResultNaming("of none", ""), ResultNaming("of a", "a"), ResultNaming("of b again", "b")).Uses;
@@ -396,6 +409,25 @@ public class ToolReplayTests {
         var reused = Read(ask, yes, Call("first", "c1"), Result("result", "c1"), Call("second", "c1"));
         await Assert.That(reused.Interrupts.Single().Call).IsNull();
         await Assert.That(reused.Uses.SelectMany(u => u.Interrupts)).IsEmpty();
+    }
+
+    /// An earlier call can have had the id, and a decision from before this one can be about that.
+    [Test]
+    public async Task On_a_page_an_approval_is_about_a_call_before_it() {
+        var ask  = Event("ask", CanonicalEventTypes.InterruptIssued, """{"request_id":"r1","kind":"permission","call_id":"c1"}""");
+        var copy = Event("copy", CanonicalEventTypes.InterruptIssued, """{"request_id":"r1","kind":"permission","call_id":"c1","agent_id":"a"}""");
+        var call = Call("call", "c1");
+
+        await Assert.That(ReadPage(ask, call).Interrupts.Single().Call).IsNull();
+        await Assert.That(ReadPage(call, ask).Interrupts.Single().Call?.EventId).IsEqualTo(Id("call"));
+
+        var replay = new ToolReplay();
+        replay.Add(Root, copy);
+        replay.Add(Child("a"), call);
+        await Assert.That(replay.Read().Interrupts.Single().Call?.EventId).IsEqualTo(Id("call"));
+
+        replay.SetStart(Child("a"), SourceStart.Cut);
+        await Assert.That(replay.Read().Interrupts.Single().Call).IsNull();
     }
 
     /// The slot and the id name different calls, so nothing says which one was approved.

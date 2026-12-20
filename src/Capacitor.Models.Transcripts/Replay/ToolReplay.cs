@@ -12,6 +12,9 @@ public sealed class ToolReplay {
         foreach (var evt in events) log.Add(evt);
     }
 
+    /// Says what comes before the source's first event. A page from the middle of a recording has to say that it is one.
+    public void SetStart(RecordingSource source, SourceStart start) => Log(source).Start = start;
+
     /// Says what follows the source's last event. Until then more may come.
     public void SetEnd(RecordingSource source, SourceEnd end) => Log(source).End = end;
 

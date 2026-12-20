@@ -58,6 +58,14 @@ public static class RecordedEvents {
         return replay.Read();
     }
 
+    /// Reads events from after the source's start, as a page of a longer history has them.
+    public static ToolHistory ReadPage(params CanonicalEvent[] events) {
+        var replay = new ToolReplay();
+        replay.Add(Root, events);
+        replay.SetStart(Root, SourceStart.Cut);
+        return replay.Read();
+    }
+
     /// One of the histories the tool-use design publishes. Skill inventories and loads belong to another reader and are
     /// passed over, as a reader passes over any event it does not know.
     public static ToolHistory DesignExample(string scenario) {

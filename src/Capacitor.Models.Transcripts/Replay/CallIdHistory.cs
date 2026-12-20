@@ -61,13 +61,15 @@ sealed class CallIdHistory {
     /// Joins halves that arrived in the wrong order, once the whole history is known: a result whose call names it, and those
     /// that name nothing when there is one call and one result, so no other pair is possible. Returns the rows that are now
     /// part of their call's.
-    public List<Row> Settle() {
-        if (_calls == 1 && _open is [var waiting] && _early.Count > 0) waiting.Progress ??= _early[^1];
+    /// <param name="start">After a cut one, what came before the only call here can be of an earlier one that isn't.</param>
+    public List<Row> Settle(SourceStart start) {
+        var isOnlyCall = _calls == 1 && start == SourceStart.Whole;
+        if (isOnlyCall && _open is [var waiting] && _early.Count > 0) waiting.Progress ??= _early[^1];
         else Unplaced.AddRange(_early);
 
         foreach (var call in _open.ToList()) {
             var early = _orphans.Find(r => r.Names == Guid.Empty && call.Names == r.Key.EventId);
-            if (early is null && _calls == 1 && call.Names is null && _orphans.FindAll(r => r.Names is null) is [var only]) early = only;
+            if (early is null && isOnlyCall && call.Names is null && _orphans.FindAll(r => r.Names is null) is [var only]) early = only;
             if (early is not null) Join(call, early);
         }
 

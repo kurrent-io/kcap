@@ -52,7 +52,7 @@ static class InterruptJoin {
             return null;
         }
 
-        if (!issued.HasCallEventId) return issued.HasCallId && joins.TryGetValue(asked, out var join) ? join.OnlyCall(issued.CallId) : null;
+        if (!issued.HasCallEventId) return issued.HasCallId && joins.TryGetValue(asked, out var join) ? join.OnlyCall(issued.CallId, interrupt.EventId) : null;
 
         var target = Guid.Parse(issued.CallEventId);
         if (references.Log(asked) is not { } log) {

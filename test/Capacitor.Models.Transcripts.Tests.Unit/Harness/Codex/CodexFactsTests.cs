@@ -350,6 +350,17 @@ public class CodexFactsTests {
         await Assert.That(uses[^1].Result?.Outcome).IsEqualTo(ToolTerms.Outcome.Succeeded);
     }
 
+    /// The first result was written while its item alone had the id, so it doesn't name its call.
+    [Test]
+    public async Task A_page_without_the_first_call_does_not_give_its_result_to_a_later_item_with_the_id() {
+        var events = new FactSource(FactProjection.ForHosted("codex")!).All([
+            Hosted("started", "T1", "c1", "inProgress"), Hosted("completed", "T1", "c1", "failed"), Hosted("started", "T2", "c1", "inProgress"),
+        ]);
+
+        await Assert.That(RecordedEvents.ReadPage([.. events.Skip(1)]).Uses.Select(u => (u.Call is null, u.Result?.Outcome))).IsEquivalentTo(
+            [(true, (string?)ToolTerms.Outcome.Failed), (false, null)], CollectionOrdering.Matching);
+    }
+
     /// The item is long forgotten, so its call comes again as well, and the result names the call.
     [Test]
     public async Task An_item_reported_again_long_after_it_ended_changes_nothing() {

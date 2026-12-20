@@ -44,7 +44,7 @@ sealed class SourceJoin {
             }
         }
 
-        foreach (var paired in ids.Values.SelectMany(h => h.Settle())) _rows.Remove(paired);
+        foreach (var paired in ids.Values.SelectMany(h => h.Settle(log.Start))) _rows.Remove(paired);
         foreach (var report in ids.Values.SelectMany(h => h.Unplaced)) references.Unresolve(log.Source, report, null, "call_id");
         foreach (var row in _rows)
             if (row.Result is { } result) _byResult[result.EventId] = row;
@@ -59,8 +59,10 @@ sealed class SourceJoin {
         }
     }
 
-    /// The one call that ever had this id here; null when there is none or several.
-    public ToolUseKey? OnlyCall(string callId) => _calls[callId].Take(2).ToList() is [var only] ? only.Key : null;
+    /// The one call that ever had this id here; null when there is none or several. When the source's start is cut an earlier
+    /// call can have had it too, so then it is only one from before <paramref name="evt"/>.
+    public ToolUseKey? OnlyCall(string callId, Guid evt) =>
+        _calls[callId].Take(2).ToList() is [var only] && (_log.Start == SourceStart.Whole || _log.IsBefore(only.Key.EventId, evt)) ? only.Key : null;
 
     public IEnumerable<ToolUse> Uses(IReadOnlyList<ToolInterrupt> interrupts) {
         var parents = ParentLinks.Read(_log, _references);
