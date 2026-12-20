@@ -21,7 +21,9 @@ static class ClaudeToolRequests {
         "WebSearch"    => ToolRequest.Native(AcpToolKind.Search, arguments.Str("query") is { } query ? ToolOperations.SearchWeb(query) : null),
         "ToolSearch"   => ToolRequest.Native(AcpToolKind.Search, arguments.Str("query") is { } query ? ToolOperations.SearchTools(query) : null),
         "Skill"        => Native(name, (arguments.Str("skill") ?? arguments.Str("command")) is { } skill ? ToolOperations.Skill(skill) : null),
-        "Task" or "Agent" => Native(name, ToolOperations.Agent(ToolTerms.AgentAction.Spawn)),
+        "Task" or "Agent" => Native(name, arguments.Str("resume") is { } agent
+            ? ToolOperations.Agent(ToolTerms.AgentAction.Resume, agent)
+            : ToolOperations.Agent(ToolTerms.AgentAction.Spawn)),
         "SendMessage"  => Native(name, ToolOperations.Agent(ToolTerms.AgentAction.Message)),
         "TodoWrite"    => Native(name, ToolOperations.Plan(ToolTerms.Plan.Replace)),
         "TaskCreate"   => Native(name, ToolOperations.Plan(ToolTerms.Plan.Create)),

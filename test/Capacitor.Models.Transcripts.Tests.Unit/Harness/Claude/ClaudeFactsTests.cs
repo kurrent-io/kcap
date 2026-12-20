@@ -55,6 +55,18 @@ public class ClaudeFactsTests {
     }
 
     [Test]
+    [Arguments("""{"prompt":"go"}""", ToolTerms.AgentAction.Spawn, null)]
+    [Arguments("""{"prompt":"go","resume":""}""", ToolTerms.AgentAction.Spawn, null)]
+    [Arguments("""{"prompt":"go","resume":"a1b2"}""", ToolTerms.AgentAction.Resume, "a1b2")]
+    public async Task An_agent_call_that_names_an_agent_resumes_it(string input, string action, string? agent) {
+        foreach (var name in (string[])["Task", "Agent"]) {
+            var asked = FactSource.Read("claude", Call(1, "m1", "t1", name, input)).Uses.Single().Call!.Operations.Single().Agent;
+
+            await Assert.That((asked.Action, asked.AgentIds.SingleOrDefault())).IsEqualTo((action, agent));
+        }
+    }
+
+    [Test]
     [Arguments("The user doesn't want to proceed with this tool use. The tool use was rejected.", null, ToolTerms.Outcome.Denied)]
     [Arguments("Permission for this action was denied by the Claude Code auto mode classifier. Reason: risky", null, ToolTerms.Outcome.Denied)]
     [Arguments("Permission denied by hook", null, ToolTerms.Outcome.Denied)]
