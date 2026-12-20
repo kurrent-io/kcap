@@ -5,9 +5,10 @@ namespace Capacitor.Models.Transcripts.Tools;
 /// The options of one command that leave its meaning alone. Any other option makes the command unreadable.
 /// <param name="Flags">Short options without a value, one letter each.</param>
 /// <param name="Values">Short options that take one.</param>
-sealed record ShellOptions(string Flags, string Values, FrozenSet<string> LongFlags, FrozenSet<string> LongValues) {
-    public static ShellOptions Of(string flags, string values, string longFlags = "", string longValues = "") =>
-        new(flags, values, Names(longFlags), Names(longValues));
+/// <param name="LongChoices">Long options that stand alone or take a value after an equals sign, and only there.</param>
+sealed record ShellOptions(string Flags, string Values, FrozenSet<string> LongFlags, FrozenSet<string> LongValues, FrozenSet<string> LongChoices) {
+    public static ShellOptions Of(string flags, string values, string longFlags = "", string longValues = "", string longChoices = "") =>
+        new(flags, values, Names(longFlags), Names(longValues), Names(longChoices));
 
     static FrozenSet<string> Names(string names) => names.Split(' ', StringSplitOptions.RemoveEmptyEntries).ToFrozenSet(StringComparer.Ordinal);
 
@@ -40,7 +41,7 @@ sealed record ShellOptions(string Flags, string Values, FrozenSet<string> LongFl
 
         if (LongValues.Contains(name)) {
             if (value is null && !rest.TryDequeue(out value)) return false;
-        } else if (!LongFlags.Contains(name)) return false;
+        } else if (!LongChoices.Contains(name) && !(value is null && LongFlags.Contains(name))) return false;
 
         options.Add((name, value));
         return true;

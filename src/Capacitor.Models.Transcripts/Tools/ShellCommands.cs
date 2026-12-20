@@ -15,14 +15,14 @@ static partial class ShellCommands {
     static readonly ShellOptions HeadOrTail = ShellOptions.Of("qv", "nc", "quiet silent verbose", "lines bytes");
 
     static readonly ShellOptions Ls = ShellOptions.Of("1aAbBcCdFgGhHiklLmnopqrRsStuUxX", "",
-        "all almost-all author classify color directory file-type full-time group-directories-first human-readable inode "
-      + "numeric-uid-gid recursive reverse si size", "sort time time-style");
+        "all almost-all author directory file-type full-time group-directories-first human-readable inode numeric-uid-gid recursive "
+      + "reverse si size", "sort time time-style", "classify color");
 
     static readonly ShellOptions Grep = ShellOptions.Of("0123456789abcEFGhHiIlLnoPqrRsUvwx", "ABCem",
-        "basic-regexp color colour count extended-regexp files-with-matches files-without-match fixed-strings ignore-case invert-match "
+        "basic-regexp count extended-regexp files-with-matches files-without-match fixed-strings ignore-case invert-match "
       + "line-number line-regexp no-filename no-ignore-case no-messages only-matching perl-regexp quiet recursive dereference-recursive "
       + "silent text with-filename word-regexp",
-        "after-context before-context context exclude exclude-dir include max-count regexp");
+        "after-context before-context context exclude exclude-dir include max-count regexp", "color colour");
 
     static readonly ShellOptions Rg = ShellOptions.Of("0abcFHiIlLnNopPqsSuUvwx.", "ABCdeEgjmMtT",
         "case-sensitive column count count-matches files files-with-matches files-without-match fixed-strings follow heading hidden "
