@@ -112,7 +112,7 @@ public class AgentOrchestratorLookupTests {
 
         var reply = await orch.QueryCommandsAsync(new CommandsQueryDto(Vendor: "claude", Directory: repo), local: true, CancellationToken.None);
 
-        await Assert.That(reply.Commands.Select(c => c.Name)).IsEquivalentTo([$"in {repo}"]);
+        await Assert.That(reply.Commands.Select(c => c.Name)).IsEquivalentTo([$"in {Tmp.GetResolvedPath("repo")}"]);
         await Assert.That(reply.Reason).IsNull();
     }
 
