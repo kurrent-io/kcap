@@ -176,11 +176,34 @@ public class ToolUsePresenterTests {
         await Assert.That(ToolUsePresenter.Summarize([Patched("succeeded", one)])).IsEqualTo("Edited a file");
         await Assert.That(ToolUsePresenter.Summarize([Patched("unknown", null)])).IsEqualTo("Tried to edit 2 files");
         await Assert.That(ToolUsePresenter.Summarize([Patched("unknown", one)])).IsEqualTo("Edited a file");
-        await Assert.That(ToolUsePresenter.Summarize([Row(Patch)])).IsEqualTo("Tried to edit 2 files").Because("nothing says that it finished");
+        await Assert.That(ToolUsePresenter.Summarize([Row(SourceEnd.Ended, Patch)])).IsEqualTo("Tried to edit 2 files · 1 without a result").Because("nothing says that it finished");
 
         var command = Example("A remote decision precedes a delayed pipeline").Single();
         await Assert.That(ToolUsePresenter.Summarize([command])).IsEqualTo("Ran a command · 1 failed");
         await Assert.That(ToolUsePresenter.Summarize([command with { State = ToolRowState.Denied }])).IsEqualTo("Tried to run a command · 1 denied");
+    }
+
+    [Test]
+    public async Task A_group_never_reports_a_call_still_running_as_done() {
+        const string plan = """{"call_id":"c1","tool_name":"TodoWrite","tool_kind":"other","invocation":{"via":"native"},"operations":[{"tool_kind":"other","plan_update":{"action":"replace"}}]}""";
+        var read   = Row(ReadFile, Result("one", "c1"));
+        var failed = Row(ReadFile.Replace("a.cs", "b.cs", StringComparison.Ordinal), Result("two", "c1", "failed"));
+
+        await Assert.That(ToolUsePresenter.Summarize([Row(ReadFile)])).IsEqualTo("Reading a file");
+        await Assert.That(ToolUsePresenter.Summarize([Row(Patch), Row(plan)])).IsEqualTo("Editing 2 files, updating the plan");
+        await Assert.That(ToolUsePresenter.Summarize([read, Row(ReadFile)])).IsEqualTo("Read a file · 1 running");
+        await Assert.That(ToolUsePresenter.Summarize([failed, Row(ReadFile)])).IsEqualTo("Reading a file · 1 failed");
+        await Assert.That(ToolUsePresenter.Summarize([read, Row(plan)])).IsEqualTo("Read a file, updating the plan");
+    }
+
+    [Test]
+    [Arguments(SourceEnd.Ended)]
+    [Arguments(SourceEnd.Cut)]
+    public async Task A_group_says_how_many_calls_have_no_result(SourceEnd end) {
+        var read = Row(ReadFile, Result("one", "c1"));
+
+        await Assert.That(ToolUsePresenter.Summarize([Row(end, ReadFile)])).IsEqualTo("Read a file · 1 without a result");
+        await Assert.That(ToolUsePresenter.Summarize([read, Row(end, ReadFile), Row(end, Patch), Row(ReadFile, Result("two", "c1", "failed"))])).IsEqualTo("Read a file, tried to edit 2 files · 1 failed · 2 without a result");
     }
 
     [Test]

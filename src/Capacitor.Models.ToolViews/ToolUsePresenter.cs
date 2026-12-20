@@ -37,41 +37,47 @@ public static class ToolUsePresenter {
         };
     }
 
-    /// One line for a run of rows: what they did by category, in the order each first appears, and how many did not work.
-    /// A category in which nothing was done says what was tried.
+    /// One line for a run of rows: what they did by category, in the order each first appears, then how many did not work or
+    /// have no result. A category in which nothing was done says what is being done, or else what was tried.
     public static string Summarize(IReadOnlyList<ToolView> rows) {
         var parts = rows.GroupBy(r => r.Category).Select(g => Phrase(g.Key, [.. g])).ToList();
         for (var i = 1; i < parts.Count; i++) parts[i] = char.ToLowerInvariant(parts[i][0]) + parts[i][1..];
 
-        (ToolRowState State, string Word)[] endings = [(ToolRowState.Failed, "failed"), (ToolRowState.Denied, "denied"), (ToolRowState.Cancelled, "cancelled")];
-        return string.Join(" · ", endings
-            .Select(e => (e.Word, Count: rows.Count(r => r.State == e.State)))
+        (string Word, int Count)[] counts = [
+            ("running", rows.GroupBy(r => r.Category).Where(g => g.Any(IsDone)).Sum(g => g.Count(r => r.State == ToolRowState.Pending))),
+            ("failed", rows.Count(r => r.State == ToolRowState.Failed)),
+            ("denied", rows.Count(r => r.State == ToolRowState.Denied)),
+            ("cancelled", rows.Count(r => r.State == ToolRowState.Cancelled)),
+            ("without a result", rows.Count(r => r.State is ToolRowState.Missing or ToolRowState.Unavailable)),
+        ];
+        return string.Join(" · ", counts
             .Where(e => e.Count > 0)
             .Select(e => $"{e.Count} {e.Word}")
             .Prepend(string.Join(", ", parts)));
     }
 
     static string Phrase(ToolRowCategory category, IReadOnlyList<ToolView> rows) {
-        var done   = rows.Where(IsDone).ToList();
-        var isDone = done.Count > 0;
-        var calls  = isDone ? done.Count : rows.Count;
-        var files  = Math.Max(1, (isDone ? done.SelectMany(r => r.Changed ?? r.Files) : rows.SelectMany(r => r.Files)).Distinct(StringComparer.Ordinal).Count());
+        var done    = rows.Where(IsDone).ToList();
+        var running = rows.Where(r => r.State == ToolRowState.Pending).ToList();
+        var told    = done.Count > 0 ? done : running.Count > 0 ? running : rows;
+        var calls   = told.Count;
+        var files   = Math.Max(1, told.SelectMany(r => done.Count > 0 ? r.Changed ?? r.Files : r.Files).Distinct(StringComparer.Ordinal).Count());
 
         return category switch {
-            ToolRowCategory.Read      => Count(Verb("Read", "read"), files, "a file", "files"),
-            ToolRowCategory.Edit      => Count(Verb("Edited", "edit"), files, "a file", "files"),
-            ToolRowCategory.Command   => Count(Verb("Ran", "run"), calls, "a command", "commands"),
-            ToolRowCategory.Search    => Verb("Searched", "search") + " files",
-            ToolRowCategory.WebSearch => Verb("Searched", "search") + " the web",
-            ToolRowCategory.Fetch     => Count(Verb("Fetched", "fetch"), calls, "a page", "pages"),
-            ToolRowCategory.Skill     => Count(Verb("Requested", "request"), calls, "a skill", "skills"),
-            ToolRowCategory.Agent     => Verb("Worked", "work") + " with agents",
-            ToolRowCategory.Plan      => Verb("Updated", "update") + " the plan",
-            ToolRowCategory.Question  => Count(Verb("Asked", "ask"), calls, "a question", "questions"),
-            _                         => Count(Verb("Called", "call"), calls, "a tool", "tools"),
+            ToolRowCategory.Read      => Count(Verb("Read", "Reading", "read"), files, "a file", "files"),
+            ToolRowCategory.Edit      => Count(Verb("Edited", "Editing", "edit"), files, "a file", "files"),
+            ToolRowCategory.Command   => Count(Verb("Ran", "Running", "run"), calls, "a command", "commands"),
+            ToolRowCategory.Search    => Verb("Searched", "Searching", "search") + " files",
+            ToolRowCategory.WebSearch => Verb("Searched", "Searching", "search") + " the web",
+            ToolRowCategory.Fetch     => Count(Verb("Fetched", "Fetching", "fetch"), calls, "a page", "pages"),
+            ToolRowCategory.Skill     => Count(Verb("Requested", "Requesting", "request"), calls, "a skill", "skills"),
+            ToolRowCategory.Agent     => Verb("Worked", "Working", "work") + " with agents",
+            ToolRowCategory.Plan      => Verb("Updated", "Updating", "update") + " the plan",
+            ToolRowCategory.Question  => Count(Verb("Asked", "Asking", "ask"), calls, "a question", "questions"),
+            _                         => Count(Verb("Called", "Calling", "call"), calls, "a tool", "tools"),
         };
 
-        string Verb(string past, string plain) => isDone ? past : $"Tried to {plain}";
+        string Verb(string past, string present, string plain) => done.Count > 0 ? past : running.Count > 0 ? present : $"Tried to {plain}";
     }
 
     /// A change the result confirms was made however the call ended; an edit whose result names none was made only if it
@@ -79,7 +85,7 @@ public static class ToolUsePresenter {
     static bool IsDone(ToolView row) => row.State switch {
         _ when row.Changed is { } changed && (changed.Count > 0 || row.Category == ToolRowCategory.Edit) => changed.Count > 0,
         ToolRowState.Failed                          => row.Category is ToolRowCategory.Command or ToolRowCategory.Mcp or ToolRowCategory.Other,
-        ToolRowState.Denied or ToolRowState.Cancelled => false,
+        ToolRowState.Denied or ToolRowState.Cancelled or ToolRowState.Pending => false,
         ToolRowState.Succeeded                       => true,
         _                                            => row.Category != ToolRowCategory.Edit,
     };
