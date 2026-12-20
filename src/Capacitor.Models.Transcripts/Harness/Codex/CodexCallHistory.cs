@@ -14,6 +14,8 @@ public sealed class CodexCallHistory {
     /// Whether a record is still to come that only this can tell what it goes with.
     internal bool Waits => Endings.Count > 0 || Calls.Exists(c => !c.IsWhole);
 
+    internal bool Has(Guid record) => Calls.Exists(c => c.EventId == record || c.Early?.EventId == record || c.Result?.EventId == record);
+
     internal IEnumerable<CodexCall> OpenIn(string? turn) => Calls.Where(c => c.IsOpen && c.Turn == turn);
 
     /// What a result says of its call. Nothing when no other has had the id, because the id says it then, and that there is
@@ -63,7 +65,7 @@ public sealed class CodexCallHistory {
         call.Ended = Endings.FindLast(e => e.Turn is not null && e.Turn == call.Turn && call.Covers(e.ItemType));
         // One that names no turn ended something before this call, and nothing after it.
         Endings.RemoveAll(e => e == call.Ended || e.Turn is null);
-        Add(call);
+        Calls.Add(call);
     }
 
     /// The call an output answers, which is one of its own when none is waiting; null when several are and nothing says
@@ -82,7 +84,7 @@ public sealed class CodexCallHistory {
         var ended = Among(Endings, e => e.Turn, turn, current) is [var only] ? only : null;
         Endings.RemoveAll(e => e == ended);
         var output = new CodexCall { Turn = turn ?? ended?.Turn ?? current, ItemType = ended?.ItemType, Ended = ended };
-        Add(output);
+        Calls.Add(output);
         return output;
     }
 
@@ -103,9 +105,8 @@ public sealed class CodexCallHistory {
         Endings.Add(ending);
     }
 
-    /// Past the bound the oldest whole call goes, and never one that waits for its request or its output.
-    void Add(CodexCall call) {
-        if (Calls.Count >= MaxWhole && Calls.Find(c => c.IsWhole) is { } whole) Calls.Remove(whole);
-        Calls.Add(call);
+    /// Forgets the oldest whole calls past the bound, and none that waits for its request or its output.
+    internal void Trim() {
+        for (var excess = Calls.Count(c => c.IsWhole) - MaxWhole; excess > 0; excess--) Calls.Remove(Calls.Find(c => c.IsWhole)!);
     }
 }

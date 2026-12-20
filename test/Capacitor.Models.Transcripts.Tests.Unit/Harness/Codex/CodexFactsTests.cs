@@ -548,20 +548,25 @@ public class CodexFactsTests {
 
     /// Only what still waits for its other half may make it grow.
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task What_is_saved_stops_growing_with_calls_that_have_their_output(bool haveOneId) {
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    public async Task What_is_saved_stops_growing_with_calls_that_have_their_output(bool haveOneId, bool allWaitedAtOnce) {
         await Assert.That(Saved(900)).IsLessThan(Saved(300) + 1000);
 
         int Saved(int turns) {
             var projection = FactProjection.For("codex")!;
             var context    = projection.CreateContext("sess", null);
             var number     = 0;
-            foreach (var line in Enumerable.Range(0, turns).SelectMany(t => Whole(t, $"T{t}", haveOneId ? "c1" : $"c{t}"))) projection.Project(line, ++number, FactSource.Received, context);
+            var calls      = Enumerable.Range(0, turns).Select(t => Whole(t, $"T{t}", haveOneId ? "c1" : $"c{t}")).ToList();
+            foreach (var line in allWaitedAtOnce ? calls.SelectMany(c => c[..2]).Concat(calls.SelectMany(c => c[2..])) : calls.SelectMany(c => c))
+                projection.Project(line, ++number, FactSource.Received, context);
             return context.Save().Length;
         }
 
-        static string[] Whole(int number, string turn, string callId) => [CommandOf(1, turn, callId, "ls"), OutputOf(2, turn, callId, "a"), EndedIn(3, turn, callId, 2), Counted(4, number + 1)];
+        static string[] Whole(int number, string turn, string callId) =>
+            [CommandOf(1, turn, callId, "ls"), Counted(2, number + 1), OutputOf(3, turn, callId, "a"), EndedIn(4, turn, callId, 2)];
     }
 
     [Test]
@@ -656,11 +661,31 @@ public class CodexFactsTests {
     [Arguments(300, false)]
     [Arguments(20, true)]
     public async Task An_output_waits_for_its_call_however_much_comes_between(int others, bool haveItsId) {
-        var uses = AfterOthers([OutputOf(1, "T0", "c1", "a")], others, i => [CommandOf(2, $"T{i}", IdOf(i), "ls"), OutputOf(2, $"T{i}", IdOf(i), "b")], CommandOf(3, "T0", "c1", "cat a.cs"));
+        var uses = AfterOthers([OutputOf(1, "T0", "c1", "a")], others, i => Answered($"T{i}", haveItsId ? "c1" : $"other{i}"), CommandOf(3, "T0", "c1", "cat a.cs"));
 
         await Assert.That(uses.Single(u => u.Call?.Operations.SingleOrDefault()?.FileRead?.Path == "a.cs").Result?.Body).IsEqualTo("a");
+    }
 
-        string IdOf(int i) => haveItsId ? "c1" : $"other{i}";
+    static string[] Answered(string turn, string callId) => [CommandOf(2, turn, callId, "ls"), OutputOf(2, turn, callId, "b")];
+
+    /// The last lines read do not have its id any more.
+    [Test]
+    public async Task What_waits_is_known_when_it_is_delivered_again_much_later() {
+        var (command, output) = (CommandOf(1, "T0", "c1", "cat a.cs"), OutputOf(3, "T0", "c1", "a"));
+
+        foreach (var (first, last) in (IReadOnlyList<(string, string)>)[(command, output), (output, command)]) {
+            var uses = AfterOthers([first], 300, i => Answered($"T{i}", $"other{i}"), first, last);
+
+            await Assert.That(uses.Single(u => u.Call?.Operations.SingleOrDefault()?.FileRead?.Path == "a.cs").Result?.Body).IsEqualTo("a");
+        }
+    }
+
+    /// Others with its id that still wait are not among the calls a bound may drop it for.
+    [Test]
+    public async Task A_late_ending_finds_its_call_while_many_others_wait_with_its_id() {
+        var uses = AfterOthers([], 20, i => [CommandOf(1, $"T{i}", "c1", "ls")], OutputOf(2, "T1", "c1", "a"), CommandOf(3, "T21", "c1", "ls"), EndedIn(4, "T1", "c1", 2));
+
+        await Assert.That(uses.Single(u => u.Result is not null).Result!.Details?.ExitCode).IsEqualTo(2);
     }
 
     [Test]

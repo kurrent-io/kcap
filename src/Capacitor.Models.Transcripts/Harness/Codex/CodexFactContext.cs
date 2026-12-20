@@ -23,17 +23,21 @@ public sealed class CodexFactContext : FactContext {
     internal BoundedMap<CodexCallHistory> Settled { get; } = new(256);
 
     /// False for a line that was read already. One written twice is one record, so a copy must change nothing kept here.
-    internal bool Reads(Guid line) {
+    /// <param name="callId">The call it names. While that is kept, a copy is known however late it comes.</param>
+    internal bool Reads(Guid line, string? callId) {
         var isCopy = Lines.Remove(line);
         if (Lines.Count == MaxLines) Lines.RemoveAt(0);
         Lines.Add(line);
-        return !isCopy;
+        return !isCopy && (callId is null || Find(callId)?.Has(line) != true);
     }
 
-    internal CodexCallHistory History(string callId) => Waiting.GetValueOrDefault(callId) ?? Settled[callId] ?? new();
+    CodexCallHistory? Find(string callId) => Waiting.GetValueOrDefault(callId) ?? Settled[callId];
+
+    internal CodexCallHistory History(string callId) => Find(callId) ?? new();
 
     /// Puts back what <see cref="History"/> gave out, where it belongs now.
     internal void Keep(string callId, CodexCallHistory history) {
+        history.Trim();
         if (history.Waits) {
             Settled.Remove(callId);
             Waiting[callId] = history;

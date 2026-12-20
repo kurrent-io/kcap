@@ -21,9 +21,9 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
 
     protected override ProjectionResult Project(JsonElement root, FactLine line, CodexFactContext context) {
         var record = CodexRecord.Of(line.Text, root.Str("timestamp"), line.ReceivedAt);
-        if (!context.Reads(record.Id)) return ProjectionResult.Empty;
-
         var payload = root.Obj("payload");
+        if (!context.Reads(record.Id, payload?.Str("call_id") ?? payload?.Obj("item")?.Str("id"))) return ProjectionResult.Empty;
+
         if ((root.Str("type") == "turn_context" || payload?.Str("type") == "task_started") && payload?.Str("turn_id") is { } turn) context.Turn = turn;
 
         if (root.Str("type") == "event_msg" && payload is { } message) {
