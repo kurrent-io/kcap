@@ -350,6 +350,21 @@ public class CodexFactsTests {
         await Assert.That(uses[^1].Result?.Outcome).IsEqualTo(ToolTerms.Outcome.Succeeded);
     }
 
+    /// The item is long forgotten, so its call comes again as well, and the result names the call.
+    [Test]
+    public async Task An_item_reported_again_long_after_it_ended_changes_nothing() {
+        var source = new FactSource(FactProjection.ForHosted("codex")!, restarts: false);
+        var ended  = Hosted("completed", "T1", "c1", "completed");
+        var first  = source.All([Hosted("started", "T1", "c1", "inProgress"), ended, .. Enumerable.Range(0, 600).Select(i => Hosted("started", "T2", $"other{i}", "inProgress"))]);
+        var again  = source.Project(ended).Events;
+
+        await Assert.That(again.Select(e => e.EventId)).IsEquivalentTo(first.Take(2).Select(e => e.EventId), CollectionOrdering.Matching);
+        await Assert.That(again[1].Payload).IsNotEqualTo(first[1].Payload);
+        await Assert.That(Rows([.. first, .. again])).IsEquivalentTo(Rows([.. first]), CollectionOrdering.Matching);
+
+        static IEnumerable<string> Rows(CanonicalEvent[] events) => RecordedEvents.Read(events).Uses.Select(u => $"{u.Key} {u.At:O} {u.State} {u.Result?.At:O} {u.Result?.Outcome}");
+    }
+
     [Test]
     public async Task An_item_whose_id_is_its_own_says_nothing_more_of_its_call() {
         var events = new FactSource(FactProjection.ForHosted("codex")!).All([

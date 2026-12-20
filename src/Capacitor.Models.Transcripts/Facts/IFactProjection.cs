@@ -6,6 +6,8 @@ namespace Capacitor.Models.Transcripts.Facts;
 /// `ToolResultAmended`, a charge as a `UsageApplied`. So neither <see cref="ProjectionResult.Amendments"/> nor
 /// <see cref="CanonicalEvent.Usage"/> is ever set. Nothing here knows about batches: the facts are the same wherever the
 /// recorder cuts the stream.
+/// A context remembers only so much, so a line repeated long after can give its facts again: the same ids, but maybe
+/// another time or reference to a call. The fact appended first stands.
 public interface IFactProjection {
     FactContext CreateContext(string sessionId, string? agentId);
 
