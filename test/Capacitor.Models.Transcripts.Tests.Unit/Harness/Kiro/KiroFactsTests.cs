@@ -29,6 +29,24 @@ public class KiroFactsTests {
         await Assert.That(source.Project(Call("b", 2, "completed", "other.cs")).Rejected).IsNotNull();
     }
 
+    /// Nothing of a refused line was recorded, so the next line that says the same is the first to say it.
+    [Test]
+    public async Task A_refused_line_does_not_hide_what_it_said_from_a_later_one() {
+        static string Results(params (string CallId, string Text)[] said) {
+            var blocks = said.Select(r => $$$"""{"kind":"toolResult","data":{"toolUseId":"{{{r.CallId}}}","content":[{"kind":"text","data":"{{{r.Text}}}"}],"status":"success"}}""");
+            return $$$"""{"version":"v1","kind":"ToolResults","data":{"content":[{{{string.Join(",", blocks)}}}]}}""";
+        }
+
+        var source = new FactSource(FactProjection.For("kiro")!);
+        await Assert.That(source.Project(Results(("c2", "two"))).Events.Count).IsEqualTo(1);
+
+        await Assert.That(source.Project(Results(("c1", "one"), ("c2", "other"))).Rejected).IsNotNull();
+        await Assert.That(source.Project(Results(("c1", "one"), ("c2", "two"))).Events.Select(e => ((Kurrent.Agent.Schema.Events.ToolResultReceived)e.Payload).Result)).IsEquivalentTo(["one"]);
+        await Assert.That(source.Project(Results(("c1", "one"), ("c2", "two"))).Events).IsEmpty();
+        await Assert.That(source.Project(Results(("c3", "three"), ("c3", "other"))).Rejected).IsNotNull();
+        await Assert.That(source.Project(Results(("c3", "other"))).Events.Count).IsEqualTo(1);
+    }
+
     [Test]
     public async Task A_read_of_a_file_and_a_listing_in_one_call_keeps_both_in_order() {
         const string args = """{"operations":[{"mode":"File","path":"README.md"},{"mode":"Directory","path":"src"}]}""";

@@ -22,12 +22,15 @@ public sealed class KiroFacts : LineFactProjection<KiroFactContext> {
         var recorded = KiroTranscriptEvents.Project(root, line.Text, context.Recording);
         if (recorded.Events.Count == 0) return recorded;
 
+        var said = recorded.Events.Where(e => e.Payload is AssistantToolCallsGenerated or ToolResultReceived).ToLookup(Key, Said);
+        // An event is not revised, and the id has no room for a second one.
+        if (said.Any(s => s.Distinct().Skip(1).Any() || context.Seen.Contains(s.Key) && context.Seen[s.Key] != s.First()))
+            return ProjectionResult.Reject("a tool call or result was written again with other content");
+
         var events = new List<CanonicalEvent>();
         foreach (var evt in recorded.Events) {
             switch (evt.Payload) {
-                case AssistantToolCallsGenerated or ToolResultReceived when IsRepeat(evt, context, out var changed):
-                    // An event is not revised, and the id has no room for a second one.
-                    if (changed) return ProjectionResult.Reject("a tool call or result was written again with other content");
+                case AssistantToolCallsGenerated or ToolResultReceived when IsRepeat(evt, said, context):
                     continue;
                 case AssistantToolCallsGenerated calls:
                     foreach (var call in calls.ToolCalls) KiroToolRequests.Of(call.ToolName, call.Arguments).ApplyTo(call);
@@ -48,21 +51,22 @@ public sealed class KiroFacts : LineFactProjection<KiroFactContext> {
         return ProjectionResult.Of(events);
     }
 
-    static bool IsRepeat(CanonicalEvent evt, KiroFactContext context, out bool changed) {
-        // The time differs on every writing of the same call.
-        var said = evt.Payload switch {
-            AssistantToolCallsGenerated calls => calls.ToolCalls[0].ToString(),
-            ToolResultReceived result         => $"{result.Result}\n{result.Extensions}",
-            _                                 => "",
-        };
+    static bool IsRepeat(CanonicalEvent evt, ILookup<string, Guid> said, KiroFactContext context) {
+        var key = Key(evt);
+        if (context.Seen.Contains(key)) return true;
 
-        var key  = evt.EventId.ToString("N");
-        var hash = TranscriptIds.Hash(Encoding.UTF8.GetBytes(said));
-        var seen = context.Seen.Contains(key);
-        changed = seen && context.Seen[key] != hash;
-        if (!seen) context.Seen.Set(key, hash);
-        return seen;
+        context.Seen.Set(key, said[key].First());
+        return false;
     }
+
+    static string Key(CanonicalEvent evt) => evt.EventId.ToString("N");
+
+    /// What a call or a result says, hashed, without its time, which differs on every writing of the same one.
+    static Guid Said(CanonicalEvent evt) => TranscriptIds.Hash(Encoding.UTF8.GetBytes(evt.Payload switch {
+        AssistantToolCallsGenerated calls => calls.ToolCalls[0].ToString(),
+        ToolResultReceived result         => $"{result.Result}\n{result.Extensions}",
+        _                                 => "",
+    }));
 
     static void Settle(ToolResultReceived result) {
         var status = result.Extensions.TryGetValue(KiroExtension.Slug, out var block) ? block.Fields["status"].StringValue : null;
