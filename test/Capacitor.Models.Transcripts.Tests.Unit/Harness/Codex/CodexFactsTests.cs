@@ -305,6 +305,19 @@ public class CodexFactsTests {
         }
     }
 
+    [Test]
+    [Arguments(4294967, 295, 4294967295u)]
+    [Arguments(4294967, 296, null)]
+    [Arguments(4294968, 1, null)]
+    public async Task The_longest_duration_that_fits_is_kept(int seconds, int milliseconds, uint? expected) {
+        var ended   = Line(3, "event_msg", $$"""{"type":"exec_command_end","call_id":"c1","exit_code":0,"duration":{"secs":{{seconds}},"nanos":{{milliseconds}}000000} }""");
+        var details = FactSource.Read("codex", Command(1, "c1", "make"), Output(2, "c1", "ok"), ended).Uses.Single().Result!.Details!;
+
+        uint? duration = details.HasDurationMs ? details.DurationMs : null;
+
+        await Assert.That(duration).IsEqualTo(expected);
+    }
+
     /// Nothing tells which of two records is right, so the one that reports a failure is kept, with its own code.
     [Test]
     [Arguments(2, 0, 0, 2)]

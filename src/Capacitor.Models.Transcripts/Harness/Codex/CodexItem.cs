@@ -67,7 +67,7 @@ readonly record struct CodexItem(JsonElement Json) {
 
     /// A duration as Rust writes one, in whole seconds and the nanoseconds over.
     public static uint? Milliseconds(JsonElement? duration) =>
-        duration is { } given && given.Num("secs") is >= 0 and < uint.MaxValue / 1000 and var seconds ? Count(seconds * 1000 + (given.Num("nanos") ?? 0) / 1_000_000) : null;
+        duration is { } given && given.Num("secs") is >= 0 and <= uint.MaxValue / 1000 and var seconds ? Count(seconds * 1000 + (given.Num("nanos") ?? 0) / 1_000_000) : null;
 
     static uint? Count(long? value) => value is >= 0 and <= uint.MaxValue ? (uint)value.Value : null;
 }
