@@ -337,6 +337,20 @@ public class CodexFactsTests {
     }
 
     [Test]
+    public async Task An_item_id_used_again_long_after_an_item_that_never_ended_ends_its_own() {
+        var source = new FactSource(FactProjection.ForHosted("codex")!, restarts: false);
+        var uses   = RecordedEvents.Read([.. source.All([
+            Hosted("started", "T1", "c1", "inProgress"),
+            .. Enumerable.Range(0, 600).Select(i => Hosted("started", "T2", $"other{i}", "inProgress")),
+            Hosted("started", "T3", "c1", "inProgress"), Hosted("completed", "T3", "c1", "completed"),
+        ])]).Uses;
+
+        await Assert.That(uses.Count).IsEqualTo(602);
+        await Assert.That(uses[0].Result).IsNull();
+        await Assert.That(uses[^1].Result?.Outcome).IsEqualTo(ToolTerms.Outcome.Succeeded);
+    }
+
+    [Test]
     public async Task An_item_whose_id_is_its_own_says_nothing_more_of_its_call() {
         var events = new FactSource(FactProjection.ForHosted("codex")!).All([
             Hosted("started", "T1", "c1", "inProgress"), Hosted("started", "T1", "c2", "inProgress"), Hosted("completed", "T1", "c1", "completed"),

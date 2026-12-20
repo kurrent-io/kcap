@@ -26,4 +26,7 @@ public sealed class BoundedMap<T>(int capacity) {
     }
 
     public IEnumerable<KeyValuePair<string, T>> Entries => _entries;
+
+    /// True when an entry may have been dropped, so that an id it does not have can still have been seen.
+    public bool IsFull => _entries.Count >= capacity;
 }

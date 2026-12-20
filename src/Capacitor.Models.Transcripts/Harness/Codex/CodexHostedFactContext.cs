@@ -10,8 +10,8 @@ public sealed class CodexHostedFactContext : FactContext {
 
     internal static string KeyOf(string turn, string item) => $"{turn}:{item}";
 
-    /// True when items of more than one turn had this id.
-    internal bool IsShared(string item) => Items.Entries.Count(e => e.Key.AsSpan(e.Key.IndexOf(':') + 1).SequenceEqual(item)) > 1;
+    /// True when items of more than one turn had this id, or may have had it.
+    internal bool MayBeShared(string item) => Items.IsFull || Items.Entries.Count(e => e.Key.AsSpan(e.Key.IndexOf(':') + 1).SequenceEqual(item)) > 1;
 
     public override string Save() => JsonSerializer.Serialize(new CodexHostedFactState {
         Version = CodexHostedFactState.CurrentVersion, Items = Items.Save(),

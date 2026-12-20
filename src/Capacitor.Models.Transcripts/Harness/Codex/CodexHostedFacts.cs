@@ -54,7 +54,7 @@ public sealed class CodexHostedFacts : LineFactProjection<CodexHostedFactContext
 
         if (ended && CodexItemFacts.Result(item) is { } result) {
             // A reader pairs by the id alone, which says whose result this is only while one item has it.
-            if (context.IsShared(item.Id)) PairEvidence.Name(result.Extensions, PairEvidence.Call, callId.ToString());
+            if (context.MayBeShared(item.Id)) PairEvidence.Name(result.Extensions, PairEvidence.Call, callId.ToString());
             events.Add(FactEvents.Result(result, TranscriptIds.CodexItem(thread, turn, item.Id, "result"), seen ? at : at.AddTicks(1), recordTimestamp: null));
         }
 
