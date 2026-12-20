@@ -25,6 +25,9 @@ public sealed class CodexCall {
 
     public CodexAnswered? Result { get; set; }
 
+    /// Its place among the whole calls of its id, in the order they became whole; null until it is.
+    public int? Place { get; set; }
+
     internal bool IsAsked => EventId is not null;
 
     internal bool IsOpen => IsAsked && Result is null;

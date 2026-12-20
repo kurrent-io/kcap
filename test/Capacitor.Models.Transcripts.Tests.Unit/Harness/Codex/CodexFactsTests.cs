@@ -694,6 +694,24 @@ public class CodexFactsTests {
         }
     }
 
+    /// It was asked before all of them, and got its output after them.
+    [Test]
+    public async Task A_late_ending_finds_the_call_that_got_its_output_last() {
+        var uses = AfterOthers([CommandOf(1, "T0", "c1", "cat a.cs")], 20, i => Answered($"T{i}", "c1"), OutputOf(3, "T0", "c1", "a"), EndedIn(4, "T0", "c1", 2));
+
+        await Assert.That(uses[0].Result!.Details?.ExitCode).IsEqualTo(2);
+    }
+
+    /// Its id was used before all the others too.
+    [Test]
+    public async Task A_late_ending_finds_the_item_that_was_written_last() {
+        var uses = AfterOthers(
+            [CompletedCommand(1, "T0", "c1", 2)], 255, i => Answered($"T{i}", $"other{i}"),
+            [Turn(3, "T900"), CompletedCommand(4, "T900", "c1", 2), .. Answered("T900", "other900"), Ended(5, "c1", 2, 10)]);
+
+        await Assert.That(uses.Single(u => u.Result?.Details?.HasDurationMs == true).Call?.CallId).IsEqualTo("c1");
+    }
+
     /// The call with its id that is known by then is another one.
     [Test]
     [Arguments(true)]

@@ -120,8 +120,11 @@ public sealed class CodexCallHistory {
         return true;
     }
 
-    /// Forgets the oldest whole calls past the bound, and none that waits for its request or its output.
+    /// Forgets the calls that have been whole for longest past the bound, as a late ending comes soon after its output. None
+    /// that waits for its request or its output goes.
     internal void Trim() {
-        for (var excess = Calls.Count(c => c.IsWhole) - MaxWhole; excess > 0; excess--) Calls.Remove(Calls.Find(c => c.IsWhole)!);
+        var whole = Calls.FindAll(c => c.IsWhole);
+        foreach (var call in whole) call.Place ??= 1 + (whole.Max(c => c.Place) ?? 0);
+        foreach (var call in whole.OrderBy(c => c.Place).SkipLast(MaxWhole)) Calls.Remove(call);
     }
 }

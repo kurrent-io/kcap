@@ -19,7 +19,7 @@ public sealed class CodexFactContext : FactContext {
     /// what comes later is of no call, and a later call with its id looks like the only one.
     internal OrderedDictionary<string, CodexCallHistory> Waiting { get; } = new(StringComparer.Ordinal);
 
-    /// The other ones, for a late ending: Codex writes it within a few lines of the output.
+    /// The other ones, the last used last, for a late ending: Codex writes it within a few lines of the output.
     internal BoundedMap<CodexCallHistory> Settled { get; } = new(256);
 
     /// False for a line that was read already. One written twice is one record, so a copy must change nothing kept here.
@@ -38,8 +38,8 @@ public sealed class CodexFactContext : FactContext {
     /// Puts back what <see cref="History"/> gave out, where it belongs now.
     internal void Keep(string callId, CodexCallHistory history) {
         history.Trim();
+        Settled.Remove(callId);
         if (history.Waits) {
-            Settled.Remove(callId);
             Waiting[callId] = history;
         } else {
             Waiting.Remove(callId);
