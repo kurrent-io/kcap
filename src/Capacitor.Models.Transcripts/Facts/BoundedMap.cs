@@ -14,8 +14,6 @@ public sealed class BoundedMap<T>(int capacity) {
         _entries[id] = value;
     }
 
-    public bool Remove(string id, out T? value) => _entries.Remove(id, out value);
-
     public void Remove(string id) => _entries.Remove(id);
 
     /// Null when empty, so that a saved state leaves it out.
