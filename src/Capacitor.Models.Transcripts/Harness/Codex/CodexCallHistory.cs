@@ -103,8 +103,9 @@ public sealed class CodexCallHistory {
         Endings.Add(ending);
     }
 
+    /// Past the bound the oldest call that has its output goes, and none when all of them wait.
     void Add(CodexCall call) {
-        if (Calls.Count == MaxCalls) Calls.RemoveAt(0);
+        if (Calls.Count >= MaxCalls && Calls.Find(c => !c.IsOpen) is { } answered) Calls.Remove(answered);
         Calls.Add(call);
     }
 }

@@ -15,8 +15,9 @@ public sealed class CodexFactContext : FactContext {
     /// The turn the source is in.
     internal string? Turn { get; set; }
 
-    /// By call id, while a call with it still waits for its output.
-    internal BoundedMap<CodexCallHistory> Open { get; } = new(512);
+    /// By call id, while a call with it still waits for its output. Unbounded: with one forgotten, its output is of no call,
+    /// and a later call with its id looks like the only one.
+    internal OrderedDictionary<string, CodexCallHistory> Open { get; } = new(StringComparer.Ordinal);
 
     /// The other ones. Codex writes a call's structured outcome within a few lines of its output.
     internal BoundedMap<CodexCallHistory> Settled { get; } = new(256);
@@ -29,13 +30,17 @@ public sealed class CodexFactContext : FactContext {
         return !isCopy;
     }
 
-    internal CodexCallHistory History(string callId) => Open[callId] ?? Settled[callId] ?? new();
+    internal CodexCallHistory History(string callId) => Open.GetValueOrDefault(callId) ?? Settled[callId] ?? new();
 
     /// Puts back what <see cref="History"/> gave out, where it belongs now.
     internal void Keep(string callId, CodexCallHistory history) {
-        var (now, before) = history.IsOpen ? (Open, Settled) : (Settled, Open);
-        before.Remove(callId);
-        now.Set(callId, history);
+        if (history.IsOpen) {
+            Settled.Remove(callId);
+            Open[callId] = history;
+        } else {
+            Open.Remove(callId);
+            Settled.Set(callId, history);
+        }
     }
 
     public override string Save() => JsonSerializer.Serialize(new CodexFactState {
@@ -47,7 +52,7 @@ public sealed class CodexFactContext : FactContext {
         ClusterFinalized = Recording.ClusterFinalized ? true : null,
         PendingSearches  = Recording.PendingWebSearchCallIds.Count > 0 ? [.. Recording.PendingWebSearchCallIds] : null,
         AssignedSearches = Recording.AssignedWebSearchCallIds.Count > 0 ? Recording.AssignedWebSearchCallIds : null,
-        Open             = Open.Save(),
+        Open             = Open.Count > 0 ? new(Open) : null,
         Settled          = Settled.Save(),
     }, CodexFactJsonContext.Default.CodexFactState);
 
@@ -69,7 +74,7 @@ public sealed class CodexFactContext : FactContext {
             recording.EnqueuedWebSearchCallIds.Add(id);
         }
 
-        context.Open.Load(state.Open);
+        foreach (var (id, history) in state.Open ?? []) context.Open[id] = history;
         context.Settled.Load(state.Settled);
         return context;
     }

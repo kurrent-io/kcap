@@ -624,6 +624,30 @@ public class CodexFactsTests {
             await Assert.That(RecordedEvents.ReadPage([.. events.Skip(start)]).Uses.Single(u => u.Result is not null).Call).IsNull().Because($"from event {start}");
     }
 
+    [Test]
+    [Arguments(600, false)]
+    [Arguments(20, true)]
+    public async Task A_call_gets_its_output_however_many_wait_after_it(int others, bool haveItsId) {
+        string[] lines = [
+            CommandOf(1, "T0", "c1", "cat a.cs"), .. Enumerable.Range(1, others).Select(i => CommandOf(2, $"T{i}", haveItsId ? "c1" : $"other{i}", "ls")), OutputOf(3, "T0", "c1", "a"),
+        ];
+        var uses = RecordedEvents.Read([.. new FactSource(FactProjection.For("codex")!, restarts: false).All(lines)]).Uses;
+
+        await Assert.That(uses.Count).IsEqualTo(others + 1);
+        await Assert.That(uses[0].Result?.Body).IsEqualTo("a");
+    }
+
+    /// With the first call forgotten the output would seem to be the second one's, which only a page without the first shows.
+    [Test]
+    public async Task An_output_stays_of_neither_call_however_many_wait_between_them() {
+        var events = new FactSource(FactProjection.For("codex")!, restarts: false).All([
+            CommandOf(1, "T1", "c1", "cat a.cs"), .. Enumerable.Range(0, 600).Select(i => CommandOf(2, "T2", $"other{i}", "ls")), CommandOf(3, "T3", "c1", "cat b.cs"), Turn(4, "T4"), Output(5, "c1", "x"),
+        ]);
+
+        foreach (var uses in (IReadOnlyList<ToolUse>[])[RecordedEvents.Read([.. events]).Uses, RecordedEvents.ReadPage([.. events.Skip(1)]).Uses])
+            await Assert.That(uses.Single(u => u.Result is not null).Call).IsNull();
+    }
+
     static string Patched(int second, string callId) => Patched(second, "T1", callId);
 
     static string Patched(int second, string turn, string callId) =>

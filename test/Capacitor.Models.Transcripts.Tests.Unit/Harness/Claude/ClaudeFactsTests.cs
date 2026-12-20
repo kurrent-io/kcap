@@ -113,4 +113,15 @@ public class ClaudeFactsTests {
 
         await Assert.That(use.Result!.Outcome).IsEqualTo(ToolTerms.Outcome.Unknown);
     }
+
+    /// Only the call names the tool, and only a command's result has an exit code.
+    [Test]
+    public async Task A_call_keeps_its_tool_however_many_wait_after_it() {
+        string[] lines = [
+            Call(1, "m1", "c1", "Bash", """{"command":"make"}"""), .. Enumerable.Range(2, 600).Select(i => Call(i, $"m{i}", $"c{i}")), Result(700, Block("c1", "Exit code 2", isError: true)),
+        ];
+        var uses = RecordedEvents.Read([.. new FactSource(FactProjection.For("claude")!, restarts: false).All(lines)]).Uses;
+
+        await Assert.That(uses[0].Result!.Details?.ExitCode).IsEqualTo(2);
+    }
 }

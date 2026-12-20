@@ -9,8 +9,8 @@ public sealed class ClaudeFactContext(string sessionId) : FactContext {
 
     internal ClaudeTranscriptContext Recording { get; } = new(sessionId);
 
-    /// The tool behind each call still without a result: only the call names it.
-    internal BoundedMap<string> OpenCalls { get; } = new(512);
+    /// The tool behind each call still without a result, however many there are: only the call names it.
+    internal Dictionary<string, string> OpenCalls { get; } = new(StringComparer.Ordinal);
 
     internal ClaudeOpenResponse? Response { get; set; }
 
@@ -28,7 +28,7 @@ public sealed class ClaudeFactContext(string sessionId) : FactContext {
         OpenLine         = Recording.OpenLine is { } line ? [.. line] : null,
         Answered         = Recording.Answered is { } answered ? [.. answered] : null,
         Retractions      = Recording.Retractions,
-        OpenCalls        = OpenCalls.Save(),
+        OpenCalls        = OpenCalls.Count > 0 ? OpenCalls : null,
         Response         = Response,
         ChargedResponses = ChargedResponses.Count > 0 ? [.. ChargedResponses] : null,
     }, ClaudeFactJsonContext.Default.ClaudeFactState);
@@ -42,7 +42,7 @@ public sealed class ClaudeFactContext(string sessionId) : FactContext {
         if (state.OpenLine is { } line) recording.OpenLine             = new(line, StringComparer.OrdinalIgnoreCase);
         if (state.Answered is { } answered) recording.Answered         = [.. answered];
         recording.Retractions = state.Retractions;
-        context.OpenCalls.Load(state.OpenCalls);
+        foreach (var (id, tool) in state.OpenCalls ?? []) context.OpenCalls[id] = tool;
         foreach (var id in state.ChargedResponses ?? []) context.ChargedResponses.Enqueue(id);
         return context;
     }

@@ -44,7 +44,7 @@ public sealed class ClaudeFacts : LineFactProjection<ClaudeFactContext> {
     static void Describe(AssistantToolCallsGenerated calls, ClaudeFactContext context) {
         foreach (var call in calls.ToolCalls) {
             ClaudeToolRequests.Of(call.ToolName, call.Arguments).ApplyTo(call);
-            context.OpenCalls.Set(call.CallId, call.ToolName);
+            context.OpenCalls[call.CallId] = call.ToolName;
         }
 
         ToolBudget.Fit(calls);
