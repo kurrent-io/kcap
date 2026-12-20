@@ -218,12 +218,14 @@ public class ToolReplayTests {
             CollectionOrdering.Matching);
     }
 
-    /// A name that can be no event's is neither that of the call nor the word that there is none.
+    /// A name that can be no event's is neither that of the call, nor the word that there is none, nor no word at all.
     [Test]
-    [Arguments("bad")]
-    [Arguments("00000000-0000-0000-0000-000000000000")]
-    public async Task A_result_that_names_what_can_be_no_event_answers_nothing(string name) {
-        var result = Event("result", CanonicalEventTypes.ToolResultReceived, $$"""{"call_id":"c1","result":"result","extensions":{"kcap_pair":{"call_event_id":"{{name}}"} } }""");
+    [Arguments("""{"call_event_id":"bad"}""")]
+    [Arguments("""{"call_event_id":"00000000-0000-0000-0000-000000000000"}""")]
+    [Arguments("""{"call_event_id":42}""")]
+    [Arguments("{}")]
+    public async Task A_result_that_names_what_can_be_no_event_answers_nothing(string pair) {
+        var result = Event("result", CanonicalEventTypes.ToolResultReceived, $$"""{"call_id":"c1","result":"result","extensions":{"kcap_pair":{{pair}} } }""");
 
         foreach (var events in (CanonicalEvent[][])[[result, CallNaming("call", "result")], [CallNaming("call", null), result]])
             await Assert.That(Read(events).Uses.Select(u => u.Gap)).IsEquivalentTo([ToolUseGap.None, ToolUseGap.NoCall]);
