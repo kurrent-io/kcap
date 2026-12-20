@@ -714,6 +714,16 @@ public class CodexFactsTests {
         await Assert.That(uses.Select(u => (u.Call is null, u.Result!.Details?.ExitCode, u.Result.Details?.AppliedChanges is null))).IsEquivalentTo([(false, (int?)2, false)]);
     }
 
+    /// The ending came in the current turn and is of no call that is known, so a call of that turn with the id is still to
+    /// come, and the output can be its own.
+    [Test]
+    public async Task An_output_is_not_given_to_a_call_of_an_earlier_turn_while_an_ending_of_this_one_waits() {
+        var uses = FactSource.Read("codex", Turn(1, "T1"), Look(2, "c1"), Turn(3, "T2"), Ended(4, "c1", 2, 10), Output(5, "c1", "out"), Command(6, "c1", "make")).Uses;
+
+        await Assert.That(uses.Select(u => (u.Call?.ToolName, u.Result?.Body, u.Result?.Details?.ExitCode))).IsEquivalentTo(
+            [((string?)"view_image", (string?)null, (int?)null), ("exec_command", "out", 2)]);
+    }
+
     [Test]
     public async Task Endings_that_name_no_turn_stay_apart_when_the_source_was_in_two() {
         var uses = FactSource.Read("codex", Turn(1, "T1"), Ended(2, "c1", 2, 10), Turn(3, "T2"), Ended(4, "c1", 1, 20)).Uses;

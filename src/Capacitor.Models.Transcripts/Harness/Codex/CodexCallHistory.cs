@@ -39,10 +39,10 @@ public sealed class CodexCallHistory {
     }
 
     /// The calls a record can be of. A record that names no turn is of none of another turn while an ending of the current
-    /// one waits: the current turn has a call with this id that was not seen yet.
+    /// one waits, or one that came in it: the current turn has a call with this id that was not seen yet.
     List<CodexCall> CallsOf(Predicate<CodexCall> kind, string? turn, string? current) {
         var calls = Among(Calls.FindAll(kind), c => c.Turn, turn, current);
-        return turn is null && current is not null && calls.TrueForAll(c => c.Turn != current) && Endings.Exists(e => e.Turn == current) ? [] : calls;
+        return turn is null && current is not null && calls.TrueForAll(c => c.Turn != current) && Endings.Exists(e => (e.Turn ?? e.HeldIn) == current) ? [] : calls;
     }
 
     /// The call a record of how one ended is of, or null when it is of none that is known or nothing says which. The last
