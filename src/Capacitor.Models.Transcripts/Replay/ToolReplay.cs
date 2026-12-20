@@ -15,8 +15,8 @@ public sealed class ToolReplay {
     /// Says what follows the source's last event. Until then more may come.
     public void SetEnd(RecordingSource source, SourceEnd end) => Log(source).End = end;
 
-    /// Everything known so far. A later event can still answer, correct or link what an earlier reading returned; it keeps
-    /// its key.
+    /// Everything known so far. A later event can still answer, correct or link what an earlier reading returned. A call keeps
+    /// its key. A result with no call has its own until the call comes, and is then part of the call's row.
     public ToolHistory Read() {
         var references = new ReplayReferences(source => _sources.GetValueOrDefault(source), _sources.Values);
         var joins      = _sources.ToDictionary(s => s.Key, s => new SourceJoin(s.Value, references));

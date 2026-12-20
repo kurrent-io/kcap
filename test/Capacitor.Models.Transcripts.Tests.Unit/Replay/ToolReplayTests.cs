@@ -343,6 +343,35 @@ public class ToolReplayTests {
     }
 
     [Test]
+    [Arguments("missing", false)]
+    [Arguments("root call", true)]
+    public async Task A_reference_that_cannot_be_followed_is_reported_where_it_was_recorded(string target, bool isWrong) {
+        var replay = new ToolReplay();
+        replay.Add(Root, [
+            Call("root call", "c1"),
+            Event("ask", CanonicalEventTypes.InterruptIssued, $$"""{"request_id":"r1","kind":"permission","call_event_id":"{{target}}","call_index":0,"agent_id":"child"}"""),
+        ]);
+        replay.Add(Child("child"), Call("child call", "c2"));
+        var history = replay.Read();
+
+        await Assert.That((isWrong ? history.Rejected : history.Unresolved).Single().Source).IsEqualTo(Root);
+    }
+
+    /// With its call a result is the call's row. On its own it has only its own event to go by.
+    [Test]
+    public async Task A_row_keeps_its_key_once_its_call_is_known() {
+        var replay = new ToolReplay();
+        replay.Add(Root, Result("result", "c1"));
+        await Assert.That(replay.Read().Uses.Single().Key.EventId).IsEqualTo(Id("result"));
+
+        replay.Add(Root, Call("call", "c1"));
+        await Assert.That(replay.Read().Uses.Single().Key.EventId).IsEqualTo(Id("call"));
+
+        replay.Add(Root, Amend("late", "result", """ "outcome":"failed" """));
+        await Assert.That(replay.Read().Uses.Single().Key.EventId).IsEqualTo(Id("call"));
+    }
+
+    [Test]
     public async Task An_approval_neither_answers_the_call_nor_is_guessed_for_a_reused_id() {
         var ask = Event("ask", CanonicalEventTypes.InterruptIssued, """{"request_id":"r1","kind":"permission","call_id":"c1"}""");
         var yes = Event("yes", CanonicalEventTypes.InterruptResolved, """{"request_id":"r1","outcome":"allow"}""");

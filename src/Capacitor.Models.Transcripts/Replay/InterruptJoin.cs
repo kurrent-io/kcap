@@ -60,7 +60,7 @@ static class InterruptJoin {
             return null;
         }
 
-        if (references.Target(log, evt, target, "call_event_id") is null) return null;
+        if (references.Target(log, evt, target, "call_event_id", interrupt.Source) is null) return null;
         if (log.Call(target, issued.CallIndex) is not { } call) references.Reject(interrupt.Source, evt, target, "call_event_id: no such call");
         else if (issued.HasCallId && log.CallId(call) != issued.CallId) references.Reject(interrupt.Source, evt, target, "call_id: another call");
         else return call;

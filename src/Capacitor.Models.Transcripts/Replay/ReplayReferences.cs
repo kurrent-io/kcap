@@ -18,11 +18,12 @@ sealed class ReplayReferences(Func<RecordingSource, SourceLog?> log, IReadOnlyCo
 
     /// The target event when it is in <paramref name="source"/>. Otherwise records why not: an event is never taken from
     /// another source, where it can only be a mistake.
-    public CanonicalEvent? Target(SourceLog source, CanonicalEvent evt, Guid target, string field) {
+    /// <param name="recordedIn">The source <paramref name="evt"/> is in, when that is another one.</param>
+    public CanonicalEvent? Target(SourceLog source, CanonicalEvent evt, Guid target, string field, RecordingSource? recordedIn = null) {
         if (source.Find(target) is { } found) return found;
 
-        if (all.Any(other => other != source && other.Find(target) is not null)) Reject(source.Source, evt, target, $"{field}: other source");
-        else Unresolve(source.Source, evt, target, field);
+        if (all.Any(other => other != source && other.Find(target) is not null)) Reject(recordedIn ?? source.Source, evt, target, $"{field}: other source");
+        else Unresolve(recordedIn ?? source.Source, evt, target, field);
         return null;
     }
 }
