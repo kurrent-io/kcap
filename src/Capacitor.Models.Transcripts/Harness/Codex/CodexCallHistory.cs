@@ -82,7 +82,8 @@ public sealed class CodexCallHistory {
     }
 
     /// The call an output answers, which is one of its own when none is waiting; null when several are and nothing says
-    /// which.
+    /// which. One of its own takes a held ending only of its turn, which is the current one when it names none, or of no
+    /// known turn.
     /// <param name="turn">The turn the output names.</param>
     /// <param name="current">The turn the source is in.</param>
     internal CodexCall? Output(string? turn, string? current) {
@@ -94,7 +95,7 @@ public sealed class CodexCallHistory {
                 return null;
         }
 
-        var ended = Among(Endings, e => e.Turn ?? e.HeldIn, turn, current) is [var only] ? only : null;
+        var ended = Among(Endings, e => e.Turn ?? e.HeldIn, turn ?? current, current) is [var only] ? only : null;
         Endings.RemoveAll(e => e == ended);
         var output = new CodexCall { Turn = turn ?? ended?.Turn ?? current, ItemType = ended?.ItemType, Ended = ended };
         Calls.Add(output);

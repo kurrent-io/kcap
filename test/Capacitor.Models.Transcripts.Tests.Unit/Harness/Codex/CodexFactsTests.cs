@@ -724,13 +724,15 @@ public class CodexFactsTests {
             [((string?)"view_image", (string?)null, (int?)null), ("exec_command", "out", 2)]);
     }
 
-    /// The ending names no turn and came while the source was in another one than the output names.
+    /// The ending names no turn and came while the source was in another one than the output is of.
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task An_output_that_names_its_turn_does_not_take_an_ending_that_came_in_another(bool turnBegins) {
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    [Arguments(true, false)]
+    public async Task An_output_does_not_take_an_ending_that_came_in_another_turn(bool turnBegins, bool namesTurn) {
         string[] begins = turnBegins ? [Turn(3, "T2")] : [];
-        var uses = FactSource.Read("codex", [Turn(1, "T1"), Ended(2, "c1", 2, 10), .. begins, OutputOf(4, "T2", "c1", "b"), CommandOf(5, "T2", "c1", "cat b.cs")]).Uses;
+        string[] call   = namesTurn ? [OutputOf(4, "T2", "c1", "b"), CommandOf(5, "T2", "c1", "cat b.cs")] : [Output(4, "c1", "b"), Command(5, "c1", "cat b.cs")];
+        var uses = FactSource.Read("codex", [Turn(1, "T1"), Ended(2, "c1", 2, 10), .. begins, .. call]).Uses;
 
         await Assert.That(uses.Select(u => (u.Call is null, u.Result?.Body, u.Result?.Details?.ExitCode))).IsEquivalentTo(
             [(false, (string?)"b", (int?)null), (true, "", 2)]);
