@@ -20,11 +20,13 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
     protected override CodexFactContext? Load(string sessionId, string? agentId, string saved) => CodexFactContext.Load(saved);
 
     protected override ProjectionResult Project(JsonElement root, FactLine line, CodexFactContext context) {
+        var record = CodexRecord.Of(line.Text, root.Str("timestamp"), line.ReceivedAt);
+        if (!context.Reads(record.Id)) return ProjectionResult.Empty;
+
         var payload = root.Obj("payload");
         if ((root.Str("type") == "turn_context" || payload?.Str("type") == "task_started") && payload?.Str("turn_id") is { } turn) context.Turn = turn;
 
         if (root.Str("type") == "event_msg" && payload is { } message) {
-            var record = CodexRecord.Of(line.Text, root.Str("timestamp"), line.ReceivedAt);
             switch (message.Str("type")) {
                 case "exec_command_end": return Ended(message, CodexEvidence.Of(record, CodexEndFacts.Command(message), hasOutput: false, CodexItem.Command, message.Str("turn_id")), context);
                 case "patch_apply_end":  return Ended(message, CodexEvidence.Of(record, CodexEndFacts.Patch(message), hasOutput: false, CodexItem.Files, message.Str("turn_id")), context);
@@ -41,9 +43,6 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         var events = new List<CanonicalEvent>();
         foreach (var evt in recorded.Events) {
             switch (evt.Payload) {
-                case AssistantToolCallsGenerated calls when calls.ToolCalls.Any(c => context.History(c.CallId).Has(evt.EventId)):
-                case ToolResultReceived repeated when context.History(repeated.CallId).Has(evt.EventId):
-                    break;
                 case AssistantToolCallsGenerated calls:
                     Describe(calls, evt, payload, events, context);
                     events.Add(evt);
@@ -185,10 +184,10 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
     static ProjectionResult Item(CodexItem item, string? turn, CodexRecord record, CodexFactContext context) {
         if (!item.IsCall || item.Id.Length == 0) return ProjectionResult.Empty;
 
+        // An item can be a call of its own, and a call is of the current turn unless it names another.
+        turn ??= context.Turn;
         var history = context.History(item.Id);
-        if (history.Has(record.Id)) return ProjectionResult.Empty;
-
-        var result = CodexItemFacts.Result(item);
+        var result  = CodexItemFacts.Result(item);
         if (history.Find(item.CallType, turn, context.Turn) is { } known) {
             if (result is null) return ProjectionResult.Empty;
 
@@ -198,7 +197,7 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         }
 
         var info = CodexItemFacts.Call(item);
-        var made = new CodexCall { EventId = record.Id, Tool = info.ToolName, ItemType = item.CallType, Turn = turn ?? context.Turn };
+        var made = new CodexCall { EventId = record.Id, Tool = info.ToolName, ItemType = item.CallType, Turn = turn };
         history.Enter(made);
 
         var call = new AssistantToolCallsGenerated { Timestamp = Timestamp.FromDateTimeOffset(record.At) };
@@ -207,6 +206,7 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
 
         List<CanonicalEvent> recorded = [new(CanonicalEventTypes.AssistantToolCallsGenerated, call, record.Id, record.At, record.Timestamp)];
         if (result is not null) {
+            // The ending's own record outranks the item, as it does when it comes after the item.
             made.Ended?.Complete(result);
             PairEvidence.Name(result.Extensions, PairEvidence.Call, history.NameOf(made));
             var ended = FactEvents.Result(result, TranscriptIds.CodexCompletion(record.Id), record.At.AddTicks(1), record.Timestamp);

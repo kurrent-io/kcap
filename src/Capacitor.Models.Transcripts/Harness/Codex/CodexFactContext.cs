@@ -6,6 +6,11 @@ namespace Capacitor.Models.Transcripts.Harness.Codex;
 public sealed class CodexFactContext : FactContext {
     internal CodexRolloutContext Recording { get; } = new();
 
+    const int MaxLines = 256;
+
+    /// The ids of the last lines read.
+    Queue<Guid> Lines { get; } = new();
+
     /// The turn the source is in.
     internal string? Turn { get; set; }
 
@@ -14,6 +19,15 @@ public sealed class CodexFactContext : FactContext {
 
     /// The other ones. Codex writes a call's structured outcome within a few lines of its output.
     internal BoundedMap<CodexCallHistory> Settled { get; } = new(256);
+
+    /// False for a line that was read already. One written twice is one record, so a copy must change nothing kept here.
+    internal bool Reads(Guid line) {
+        if (Lines.Contains(line)) return false;
+
+        if (Lines.Count == MaxLines) Lines.Dequeue();
+        Lines.Enqueue(line);
+        return true;
+    }
 
     internal CodexCallHistory History(string callId) => Open[callId] ?? Settled[callId] ?? new();
 
@@ -26,6 +40,7 @@ public sealed class CodexFactContext : FactContext {
 
     public override string Save() => JsonSerializer.Serialize(new CodexFactState {
         Version          = CodexFactState.CurrentVersion,
+        Lines            = Lines.Count > 0 ? [.. Lines] : null,
         Model            = Recording.Model,
         Turn             = Turn,
         Cluster          = Recording.Cluster.Count > 0 ? [.. Recording.Cluster.Select(m => new CodexClusterState(m.EventId, m.EventType, m.ToolName))] : null,
@@ -41,6 +56,7 @@ public sealed class CodexFactContext : FactContext {
 
         var context   = new CodexFactContext { Turn = state.Turn };
         var recording = context.Recording;
+        foreach (var line in state.Lines ?? []) context.Lines.Enqueue(line);
         recording.Model            = state.Model;
         recording.ClusterFinalized = state.ClusterFinalized == true;
         foreach (var member in state.Cluster ?? []) recording.Cluster.Add(new(member.EventId, member.EventType, member.ToolName));

@@ -168,6 +168,8 @@ public class ToolReplayTests {
     [Arguments(null, "", false)]
     [Arguments(null, "other", false)]
     [Arguments("other", null, false)]
+    [Arguments("result", null, false)]
+    [Arguments("result", "other", false)]
     public async Task A_result_that_came_first_answers_the_only_call_unless_either_names_another(string? result, string? call, bool isAnswer) {
         var uses = Read(ResultNaming("result", call), CallNaming("call", result)).Uses;
 
@@ -193,10 +195,15 @@ public class ToolReplayTests {
     [Arguments(false)]
     [Arguments(true)]
     public async Task A_call_has_the_early_result_it_names_until_one_of_its_own_comes(bool hasItsOwn) {
-        var uses = Read([ResultNaming("first", ""), ResultNaming("second", ""), CallNaming("call", "first"), .. hasItsOwn ? (CanonicalEvent[])[ResultNaming("own", null)] : []]).Uses;
+        CanonicalEvent[] early = [ResultNaming("first", ""), ResultNaming("second", "")];
+        var call = CallNaming("call", "first");
 
-        await Assert.That(uses.Single(u => u.Call is not null).Result?.Body).IsEqualTo(hasItsOwn ? "own" : "first");
-        await Assert.That(uses.Where(u => u.Call is null).Select(u => u.Result!.Body)).IsEquivalentTo(hasItsOwn ? (string[])["first", "second"] : ["second"]);
+        foreach (var events in hasItsOwn ? (CanonicalEvent[][])[[.. early, call, ResultNaming("own", null)], [.. early, ResultNaming("own", "call"), call]] : [[.. early, call]]) {
+            var uses = Read(events).Uses;
+
+            await Assert.That(uses.Single(u => u.Call is not null).Result?.Body).IsEqualTo(hasItsOwn ? "own" : "first");
+            await Assert.That(uses.Where(u => u.Call is null).Select(u => u.Result!.Body)).IsEquivalentTo(hasItsOwn ? (string[])["first", "second"] : ["second"]);
+        }
     }
 
     [Test]

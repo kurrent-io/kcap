@@ -8,6 +8,7 @@ public sealed record CodexFactState {
     public const int CurrentVersion = 1;
 
     public required int                          Version          { get; init; }
+    public IReadOnlyList<Guid>?                  Lines            { get; init; }
     public string?                               Model            { get; init; }
     public string?                               Turn             { get; init; }
     public IReadOnlyList<CodexClusterState>?     Cluster          { get; init; }

@@ -60,7 +60,8 @@ sealed class CallIdHistory {
 
         var paired = new List<Row>();
         foreach (var call in _open.ToList()) {
-            var early = _orphans.Find(r => r.Names == call.Key.EventId || call.Names == r.Key.EventId);
+            // A result the call names may be another's, so one that names the call goes before it.
+            var early = _orphans.Find(r => r.Names == call.Key.EventId) ?? _orphans.Find(r => r.Names == Guid.Empty && call.Names == r.Key.EventId);
             if (early is null && _calls == 1 && call.Names is null && _orphans.FindAll(r => r.Names is null) is [var only]) early = only;
             if (early is null) continue;
 

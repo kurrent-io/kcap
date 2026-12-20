@@ -373,7 +373,7 @@ public class CodexFactsTests {
 
     [Test]
     public async Task What_is_saved_stops_growing_when_one_id_is_used_for_everything() {
-        await Assert.That(Saved(400)).IsLessThan(Saved(40) + 200);
+        await Assert.That(Saved(600)).IsLessThan(Saved(200) + 200);
 
         static int Saved(int turns) {
             var projection = FactProjection.For("codex")!;
@@ -441,8 +441,10 @@ public class CodexFactsTests {
             [(false, (string?)"first", ToolUseGap.None), (false, null, ToolUseGap.SharedCallId), (false, null, ToolUseGap.SharedCallId), (true, "x", ToolUseGap.SharedCallId)], CollectionOrdering.Matching);
     }
 
-    static string Patched(int second, string callId) =>
-        Line(second, "event_msg", $$$"""{"type":"patch_apply_end","turn_id":"T1","call_id":"{{{callId}}}","success":true,"changes":{"a.cs":{"type":"add","content":"a"}} }""");
+    static string Patched(int second, string callId) => Patched(second, "T1", callId);
+
+    static string Patched(int second, string turn, string callId) =>
+        Line(second, "event_msg", $$$"""{"type":"patch_apply_end","turn_id":"{{{turn}}}","call_id":"{{{callId}}}","success":true,"changes":{"a.cs":{"type":"add","content":"a"}} }""");
 
     static string Look(int second, string callId) =>
         Line(second, "response_item", $$$"""{"type":"function_call","name":"view_image","arguments":"{\"path\":\"a.png\"}","call_id":"{{{callId}}}"}""");
@@ -541,12 +543,32 @@ public class CodexFactsTests {
     }
 
     [Test]
-    public async Task An_item_that_names_no_turn_is_of_the_current_one() {
-        var first = Line(2, "event_msg", """{"type":"item_completed","item":{"type":"CommandExecution","id":"c1","command":["cat","a.cs"],"status":"completed","aggregated_output":"a","exit_code":0}}""");
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    [Arguments(false, false)]
+    public async Task An_item_that_names_no_turn_is_of_the_current_one(bool firstNamesIt, bool secondNamesIt) {
+        var uses = FactSource.Read("codex", Turn(1, "T1"), Ran(2, firstNamesIt ? "T1" : null, "a", 0), Turn(3, "T2"), Ran(4, secondNamesIt ? "T2" : null, "b", 2)).Uses;
 
-        var uses = FactSource.Read("codex", Turn(1, "T1"), first, Turn(3, "T2"), CompletedCommand(4, "T2", "c1", 2)).Uses;
+        await Assert.That(uses.Select(u => (u.Call?.ToolName, u.Result?.Body, u.Result?.Details?.ExitCode))).IsEquivalentTo(
+            [((string?)"CommandExecution", (string?)"a", (int?)0), ("CommandExecution", "b", 2)], CollectionOrdering.Matching);
 
-        await Assert.That(uses.Select(u => (u.Result?.Body, u.Result?.Details?.ExitCode))).IsEquivalentTo([((string?)"a", (int?)0), ("", 2)], CollectionOrdering.Matching);
+        static string Ran(int second, string? turn, string output, int exitCode) => Line(second, "event_msg",
+            $$$"""{"type":"item_completed",{{{(turn is null ? "" : $"\"turn_id\":\"{turn}\",")}}}"item":{"type":"CommandExecution","id":"c1","command":["cat"],"status":"{{{(exitCode == 0 ? "completed" : "failed")}}}","aggregated_output":"{{{output}}}","exit_code":{{{exitCode}}} } }""");
+    }
+
+    /// An ending of the current turn waits for a call with that id, so what comes there for the id is that call's and not
+    /// an earlier turn's.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_record_that_names_no_turn_is_of_the_call_the_current_turn_waits_for(bool isAnswered) {
+        string[] before = [Turn(1, "T1"), Command(2, "c1", "cat a.cs"), .. isAnswered ? (string[])[Output(3, "c1", "a")] : [], Turn(4, "T2"), Patched(5, "T2", "c1")];
+
+        var ended = FactSource.Read("codex", [.. before, Ended(6, "c1", 2, 10), CommandOf(7, "T2", "c1", "cat b.cs"), OutputOf(8, "T2", "c1", "b")]).Uses;
+        await Assert.That(ended.Select(u => (u.Result?.Body, u.Result?.Details?.HasExitCode == true))).IsEquivalentTo([(isAnswered ? "a" : null, false), ("b", true)], CollectionOrdering.Matching);
+
+        var answered = FactSource.Read("codex", [.. before, Output(6, "c1", "b"), CommandOf(7, "T2", "c1", "cat b.cs")]).Uses;
+        await Assert.That(answered.Select(u => (u.Result?.Body, u.Result?.Details?.AppliedChanges is null))).IsEquivalentTo([(isAnswered ? "a" : null, true), ("b", false)], CollectionOrdering.Matching);
     }
 
     /// Nothing says which of the two is the call's.
@@ -573,21 +595,24 @@ public class CodexFactsTests {
         await Assert.That(uses.Select(u => (u.Result?.Body, u.Result?.Details?.ExitCode))).IsEquivalentTo([((string?)"c", (int?)null), ("a", failed ?? 0), ("b", 0)], CollectionOrdering.Matching);
     }
 
-    /// A line written twice is one record, whose copies have one event id.
+    /// A line written twice is one record. Read as two, its copy can end another call, or open a response that takes the
+    /// charge of the next one.
     [Test]
     public async Task A_line_written_twice_changes_nothing() {
         string[] lines = [
-            Turn(1, "T1"), Output(2, "c1", "early"), Command(3, "c1", "cat a.cs"), Command(4, "c1", "cat b.cs"),
-            Output(5, "c1", @"Process exited with code 2\nOutput:\nno"), CompletedCommand(6, "T1", "c2", 3), EndedIn(7, "T1", "c1", 2),
+            Turn(1, "T1"), Output(2, "c1", "early"), Command(3, "c1", "cat a.cs"), Counted(4, 10), Command(5, "c1", "cat b.cs"), Counted(6, 20),
+            Ended(7, "c1", 2, 10), Output(8, "c1", "no"), CompletedCommand(9, "T1", "c2", 3), Turn(10, "T2"), Command(11, "c1", "cat c.cs"), Counted(12, 30),
+            Output(13, "c1", @"Process exited with code 0\nOutput:\nc"), EndedIn(14, "T1", "c1", 2),
         ];
         var once = Projected(lines);
 
-        for (var line = 1; line < lines.Length; line++)
+        for (var line = 0; line < lines.Length; line++)
             for (var after = line; after < lines.Length; after++)
                 await Assert.That(Projected([.. lines[..(after + 1)], lines[line], .. lines[(after + 1)..]])).IsEquivalentTo(once, CollectionOrdering.Matching).Because($"line {line} is there again after line {after}");
 
-        static List<string> Projected(string[] lines) =>
-            [.. new FactSource(FactProjection.For("codex")!).All(lines).Select(e => $"{e.EventId} {e.Payload}").Distinct()];
+        static List<string> Projected(string[] lines) => [.. new FactSource(FactProjection.For("codex")!).All(lines).Select(e => $"{e.EventId} {e.Payload}")];
+
+        static string Counted(int second, int tokens) => Line(second, "event_msg", $$$"""{"type":"token_count","info":{"last_token_usage":{"input_tokens":{{{tokens}}} } } }""");
     }
 
     /// Codex makes the change itself when a command is a patch, and then records both endings.

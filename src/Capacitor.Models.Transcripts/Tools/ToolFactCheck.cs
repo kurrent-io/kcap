@@ -61,7 +61,7 @@ public static class ToolFactCheck {
         if (invocation.HasLanguage && invocation.Language.Length == 0) return "language";
         if (invocation.HasWorkingDirectory && (invocation.WorkingDirectory.Length == 0 || ToolBudget.IsLong(invocation.WorkingDirectory))) return "working_directory";
         if (invocation.Mcp is { } mcp && Endpoint(mcp) is { } fault) return fault;
-        if (invocation.ParentCall is { } parent && !(parent.HasCallEventId && parent.HasCallIndex && Guid.TryParse(parent.CallEventId, out _))) return "parent_call";
+        if (invocation.ParentCall is { } parent && !(parent.HasCallEventId && parent.HasCallIndex && Names(parent.CallEventId, out _))) return "parent_call";
         if (invocation.Inputs.Count > ToolBudget.MaxInputs) return "inputs";
 
         return First(invocation.Inputs, input => Input(call, input)) ?? (invocation.Inputs.Count > 0 && RanTextCheck.IsHidden(call) ? "inputs" : null);
@@ -160,7 +160,7 @@ public static class ToolFactCheck {
     }
 
     static string? Amendment(ToolResultAmended payload, Guid eventId) {
-        if (!Guid.TryParse(payload.TargetEventId, out var target) || target == eventId) return "target_event_id";
+        if (!Names(payload.TargetEventId, out var target) || target == eventId) return "target_event_id";
         if (payload.Timestamp is null) return "timestamp";
         if (payload.Extensions.ContainsKey(PairEvidence.Slug)) return PairEvidence.Call;
         if (payload.HasOutcome && payload.Outcome.Length == 0) return "outcome";
@@ -180,7 +180,7 @@ public static class ToolFactCheck {
 
         var targets = new HashSet<Guid>();
         foreach (var target in payload.Targets)
-            if (!Guid.TryParse(target.EventId, out var id) || id == eventId || !targets.Add(id)) return "usage_target";
+            if (!Names(target.EventId, out var id) || id == eventId || !targets.Add(id)) return "usage_target";
 
         if (payload.Targets.Count(t => !t.IsEcho) != 1) return "usage_target";
 
@@ -189,7 +189,7 @@ public static class ToolFactCheck {
 
     static string? Interrupt(InterruptIssued payload) {
         if (payload.HasCallId && payload.CallId.Length == 0) return "call_id";
-        if (payload.HasCallEventId != payload.HasCallIndex || payload.HasCallEventId && !Guid.TryParse(payload.CallEventId, out _)) return "call_event_id";
+        if (payload.HasCallEventId != payload.HasCallIndex || payload.HasCallEventId && !Names(payload.CallEventId, out _)) return "call_event_id";
         if (!AreDistinct(payload.Questions.Select(q => q.Id))) return "questions";
 
         return payload.Questions.All(q => AreDistinct(q.Options.Select(o => o.Id))) ? null : "questions";
@@ -205,8 +205,11 @@ public static class ToolFactCheck {
         if (!extensions.TryGetValue(PairEvidence.Slug, out var block)) return true;
         if (block.Fields.Count != 1 || block.Value(field) is not { HasStringValue: true } named) return false;
 
-        return named.StringValue.Length == 0 ? field == PairEvidence.Call : Guid.TryParse(named.StringValue, out var id) && id != eventId;
+        return named.StringValue.Length == 0 ? field == PairEvidence.Call : Names(named.StringValue, out var id) && id != eventId;
     }
+
+    /// No event has the empty id, and a reader takes it for a reference that names nothing.
+    static bool Names(string text, out Guid id) => Guid.TryParse(text, out id) && id != Guid.Empty;
 
     static bool IsEvent(string id, Guid eventId) => Guid.TryParse(id, out var parsed) && parsed == eventId;
 

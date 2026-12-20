@@ -15,9 +15,6 @@ public sealed class CodexCallHistory {
 
     internal IEnumerable<CodexCall> OpenIn(string? turn) => Calls.Where(c => c.IsOpen && c.Turn == turn);
 
-    /// Whether the event is one of these already: a line written twice is one record.
-    internal bool Has(Guid eventId) => Calls.Exists(c => c.EventId == eventId || c.Result?.EventId == eventId || c.Early?.EventId == eventId);
-
     /// What a result says of its call. Nothing when no other has had the id, because the id says it then, and that there is
     /// none when no request was seen.
     internal string? NameOf(CodexCall call) => call.EventId is not { } id ? "" : Calls.Count == 1 ? null : id.ToString();
@@ -29,12 +26,19 @@ public sealed class CodexCallHistory {
         return same.Count > 0 ? same : turn is null ? known : known.FindAll(k => turnOf(k) is null);
     }
 
+    /// The calls a record can be of. A record that names no turn is of none of another turn while an ending of the current
+    /// one waits: the current turn has a call with this id that was not seen yet.
+    List<CodexCall> CallsOf(Predicate<CodexCall> kind, string? turn, string? current) {
+        var calls = Among(Calls.FindAll(kind), c => c.Turn, turn, current);
+        return turn is null && current is not null && calls.TrueForAll(c => c.Turn != current) && Endings.Exists(e => e.Turn == current) ? [] : calls;
+    }
+
     /// The call a record of how one ended is of, or null when it is of none that is known or nothing says which. The last
     /// one is it among calls of one turn, and never between turns.
     /// <param name="turn">The turn the record names.</param>
     /// <param name="current">The turn the source is in.</param>
     internal CodexCall? Find(string itemType, string? turn, string? current) {
-        var calls = Among(Calls.FindAll(c => c.Covers(itemType)), c => c.Turn, turn, current);
+        var calls = CallsOf(c => c.Covers(itemType), turn, current);
         if (calls.Count == 0 || calls.Exists(c => c.Turn != calls[0].Turn) || calls.Count > 1 && turn is not null && calls[0].Turn is null) return null;
 
         var call = calls.FindLast(c => c.IsAsked) ?? calls[^1];
@@ -66,7 +70,7 @@ public sealed class CodexCallHistory {
     /// <param name="turn">The turn the output names.</param>
     /// <param name="current">The turn the source is in.</param>
     internal CodexCall? Output(string? turn, string? current) {
-        switch (Among(Calls.FindAll(c => c.IsOpen), c => c.Turn, turn, current)) {
+        switch (CallsOf(c => c.IsOpen, turn, current)) {
             case [var call]:
                 call.Turn ??= turn;
                 return call;
@@ -85,7 +89,7 @@ public sealed class CodexCallHistory {
     /// that comes when it can be of a call that is known, or of more than one that is not.
     /// <param name="current">The turn the source is in.</param>
     internal void Hold(CodexEvidence ending, string? current) {
-        if (ending.Turn is null && Calls.Exists(c => c.Covers(ending.ItemType))) return;
+        if (ending.Turn is null && CallsOf(c => c.Covers(ending.ItemType), null, current).Count > 0) return;
 
         switch (Among(Endings, e => e.Turn, ending.Turn, current)) {
             case [var same]:

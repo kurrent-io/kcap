@@ -142,12 +142,30 @@ public class ToolFactCheckTests {
         await Assert.That(Fault(elsewhere)).IsEqualTo("usage_anchor");
     }
 
+    [Test]
+    public async Task The_empty_id_names_no_event() {
+        var none = Guid.Empty.ToString();
+
+        var nested = Call("call", ["""{"call_id":"b","tool_name":"t","invocation":{"parent_call":{"call_event_id":"other","call_index":0}} }"""]);
+        ((AssistantToolCallsGenerated)nested.Payload).ToolCalls[0].Invocation.ParentCall.CallEventId = none;
+        await Assert.That(Fault(nested)).IsEqualTo("parent_call");
+
+        var late = Amend("late", "result", """ "outcome":"failed" """);
+        ((ToolResultAmended)late.Payload).TargetEventId = none;
+        await Assert.That(Fault(late)).IsEqualTo("target_event_id");
+
+        var charge = Usage("charge", 5, "text", "thinking");
+        ((Kurrent.Agent.Schema.Events.UsageApplied)charge.Payload).Targets[1].EventId = none;
+        await Assert.That(Fault(charge)).IsEqualTo("usage_target");
+    }
+
     /// Only a result can say that there is no other: a call without one before it says nothing.
     [Test]
     [Arguments(""" "9c0a7c3e-5d0f-4f6e-8a55-0f2b8a1c7d11" """, true, true)]
     [Arguments(""" "" """, true, false)]
     [Arguments(""" "itself" """, false, false)]
     [Arguments(""" "the one before" """, false, false)]
+    [Arguments(""" "00000000-0000-0000-0000-000000000000" """, false, false)]
     [Arguments("7", false, false)]
     public async Task A_result_and_a_call_name_each_other_by_event(string other, bool ofResult, bool ofCall) {
         var result = $$"""{"call_event_id":{{other.Replace("itself", Id("result").ToString())}} }""";
