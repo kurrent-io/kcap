@@ -46,12 +46,13 @@ public class AntigravityFactsTests {
 
     [Test]
     public async Task However_many_steps_run_at_once_each_ends_the_call_it_was_progress_on() {
-        const int count = 100;
+        const int count = 600;
         var running = Enumerable.Range(1, count).Select(i => Step(i, "RUNNING", $"{i}"));
         var ended   = Enumerable.Range(1, count).Select(i => Step(i, "DONE", $"{i}"));
-        var uses    = FactSource.Read("antigravity", [Calls(0, count), .. running, .. ended]).Uses;
+        var uses    = FactSource.Read("antigravity", [Calls(0, count + 1), .. running, .. ended]).Uses;
 
         await Assert.That(uses.Select(u => (u.Progress?.Content, u.Result?.Body)).Distinct().Count(u => u.Content is not null && u.Content == u.Body)).IsEqualTo(count);
+        await Assert.That(uses.Count(u => u.Result is null)).IsEqualTo(1);
     }
 
     /// A call that is never answered leaves nothing behind that could push out what is known of one still running.

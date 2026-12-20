@@ -29,7 +29,7 @@ public sealed class AntigravityFacts : LineFactProjection<AntigravityFactContext
         var isTool    = root.Str("type") is { } type and not ("USER_INPUT" or "PLANNER_RESPONSE" or "USAGE") && AntigravityTranscriptEvents.CanProject(type);
 
         if (isTool && place is not null) {
-            if (context.RunningSteps[place] is { } running) recording.PairedCallIds[stepId] = running;
+            if (context.RunningSteps.GetValueOrDefault(place) is { } running) recording.PairedCallIds[stepId] = running;
             // The step as it runs was waiting for its call; the step as it ends answers the same one.
             recording.Held.RemoveAll(h => h.Step == root.Num("step_index") && AntigravityToolOutcomes.IsOpen(context.HeldSteps.GetValueOrDefault(h.EventId)?.Status));
         }
@@ -74,7 +74,7 @@ public sealed class AntigravityFacts : LineFactProjection<AntigravityFactContext
     }
 
     static CanonicalEvent Progress(ToolResultReceived result, CanonicalEvent evt, AntigravityToolStep step, AntigravityFactContext context) {
-        if (step.Place is { } place) context.RunningSteps.Set(place, result.CallId);
+        if (step.Place is { } place) context.RunningSteps[place] = result.CallId;
 
         var progress = new ToolProgressReported { CallId = result.CallId, Timestamp = result.Timestamp };
         if (result.Result.Length > 0) progress.Content = result.Result;

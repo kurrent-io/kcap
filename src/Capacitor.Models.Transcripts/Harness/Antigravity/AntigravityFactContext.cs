@@ -18,8 +18,9 @@ public sealed class AntigravityFactContext(string idScope) : FactContext {
     /// The calls not answered yet that run a command.
     internal HashSet<string> Commands { get; } = new(StringComparer.Ordinal);
 
-    /// The call each step still running answers, by its place in the conversation.
-    internal BoundedMap<string> RunningSteps { get; } = new(512);
+    /// The call each step still running answers, by its place in the conversation. A step whose call is forgotten would end
+    /// another one.
+    internal Dictionary<string, string> RunningSteps { get; } = new(StringComparer.Ordinal);
 
     /// Drops what no later step can ask for, and what the recording projection keeps only for a line delivered twice, which
     /// a fact source does not do.
@@ -35,7 +36,7 @@ public sealed class AntigravityFactContext(string idScope) : FactContext {
         }
 
         foreach (var claimed in HeldSteps.Keys.Except(Recording.HeldResultIds).ToList()) HeldSteps.Remove(claimed);
-        Commands.IntersectWith(Recording.PendingCallIds.Concat(RunningSteps.Entries.Select(r => r.Value)));
+        Commands.IntersectWith(Recording.PendingCallIds.Concat(RunningSteps.Values));
         TrimBoundaries(Recording.BoundarySteps);
     }
 
@@ -61,7 +62,7 @@ public sealed class AntigravityFactContext(string idScope) : FactContext {
         UsageRows     = UsageRows.Save()?.Keys.ToList(),
         HeldSteps     = HeldSteps.Count > 0 ? HeldSteps : null,
         Commands      = Commands.Count > 0 ? [.. Commands] : null,
-        RunningSteps  = RunningSteps.Save(),
+        RunningSteps  = RunningSteps.Count > 0 ? RunningSteps : null,
     }, AntigravityFactJsonContext.Default.AntigravityFactState);
 
     internal static AntigravityFactContext? Load(string idScope, string saved) {
@@ -83,7 +84,7 @@ public sealed class AntigravityFactContext(string idScope) : FactContext {
         foreach (var row in state.UsageRows ?? []) context.UsageRows.Set(row, true);
         foreach (var (held, step) in state.HeldSteps ?? []) context.HeldSteps[held] = step;
         context.Commands.UnionWith(state.Commands ?? []);
-        context.RunningSteps.Load(state.RunningSteps);
+        foreach (var (place, call) in state.RunningSteps ?? []) context.RunningSteps[place] = call;
         return context;
     }
 }
