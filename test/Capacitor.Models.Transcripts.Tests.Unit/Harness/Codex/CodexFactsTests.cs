@@ -318,6 +318,33 @@ public class CodexFactsTests {
         await Assert.That(duration).IsEqualTo(expected);
     }
 
+    static string Hosted(string method, string turn, string id, string status) =>
+        $$$"""{"method":"item/{{{method}}}","params":{"threadId":"t","turnId":"{{{turn}}}","item":{"type":"commandExecution","id":"{{{id}}}","command":"make","status":"{{{status}}}"} }}""";
+
+    /// Only a turn makes an item's id its own, and a reader sees the id alone.
+    [Test]
+    public async Task An_item_id_used_again_in_a_later_turn_ends_the_item_of_its_own_turn() {
+        string[] lines = [
+            Hosted("started", "T1", "c1", "inProgress"), Hosted("started", "T2", "c1", "inProgress"),
+            Hosted("completed", "T2", "c1", "completed"), Hosted("completed", "T1", "c1", "failed"),
+        ];
+        var uses = RecordedEvents.Read([.. new FactSource(FactProjection.ForHosted("codex")!).All(lines)]).Uses;
+
+        await Assert.That(uses.Select(u => u.Result!.Outcome!)).IsEquivalentTo([ToolTerms.Outcome.Failed, ToolTerms.Outcome.Succeeded], CollectionOrdering.Matching);
+
+        var unstarted = RecordedEvents.Read([.. new FactSource(FactProjection.ForHosted("codex")!).All([lines[0], lines[2], lines[3]])]).Uses;
+        await Assert.That(unstarted.Select(u => u.Result!.Outcome!)).IsEquivalentTo([ToolTerms.Outcome.Failed, ToolTerms.Outcome.Succeeded], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task An_item_whose_id_is_its_own_says_nothing_more_of_its_call() {
+        var events = new FactSource(FactProjection.ForHosted("codex")!).All([
+            Hosted("started", "T1", "c1", "inProgress"), Hosted("started", "T1", "c2", "inProgress"), Hosted("completed", "T1", "c1", "completed"),
+        ]);
+
+        await Assert.That(events.Select(e => e.Payload).OfType<ToolResultReceived>().Single().Extensions).IsEmpty();
+    }
+
     /// Nothing tells which of two records is right, so the one that reports a failure is kept, with its own code.
     [Test]
     [Arguments(2, 0, 0, 2)]

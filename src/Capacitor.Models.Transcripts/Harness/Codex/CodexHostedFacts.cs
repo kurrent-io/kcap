@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Capacitor.Models.Transcripts.Facts;
+using Capacitor.Models.Transcripts.Replay;
 using Capacitor.Models.Transcripts.Tools;
 using Google.Protobuf.WellKnownTypes;
 using Kurrent.Agent.Schema.Events;
@@ -35,22 +36,27 @@ public sealed class CodexHostedFacts : LineFactProjection<CodexHostedFactContext
         var item = new CodexItem(json);
         if (!item.IsCall || item.Id.Length == 0 || notification.Str("threadId") is not { } thread || notification.Str("turnId") is not { } turn) return ProjectionResult.Empty;
 
-        var key   = $"{turn}:{item.Id}";
+        var key   = CodexHostedFactContext.KeyOf(turn, item.Id);
         var seen  = context.Items.Contains(key);
         var ended = method == "item/completed";
         if (seen && (context.Items[key] || !ended)) return ProjectionResult.Empty;
 
         context.Items.Set(key, ended);
         var at     = Time(notification.Num(ended ? "completedAtMs" : "startedAtMs"), line.ReceivedAt);
+        var callId = TranscriptIds.CodexItem(thread, turn, item.Id, "call");
         var events = new List<CanonicalEvent>();
         if (!seen) {
             var call = new AssistantToolCallsGenerated { Timestamp = Timestamp.FromDateTimeOffset(at) };
             call.ToolCalls.Add(CodexItemFacts.Call(item));
             ToolBudget.Fit(call);
-            events.Add(new(CanonicalEventTypes.AssistantToolCallsGenerated, call, TranscriptIds.CodexItem(thread, turn, item.Id, "call"), at));
+            events.Add(new(CanonicalEventTypes.AssistantToolCallsGenerated, call, callId, at));
         }
-        if (ended && CodexItemFacts.Result(item) is { } result)
+
+        if (ended && CodexItemFacts.Result(item) is { } result) {
+            // A reader pairs by the id alone, which says whose result this is only while one item has it.
+            if (context.IsShared(item.Id)) PairEvidence.Name(result.Extensions, PairEvidence.Call, callId.ToString());
             events.Add(FactEvents.Result(result, TranscriptIds.CodexItem(thread, turn, item.Id, "result"), seen ? at : at.AddTicks(1), recordTimestamp: null));
+        }
 
         return ProjectionResult.Of(events);
     }

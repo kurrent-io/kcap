@@ -8,6 +8,11 @@ public sealed class CodexHostedFactContext : FactContext {
     /// Every item seen, by turn and id, and whether it has ended. The app server reports an item again after a reconnect.
     internal BoundedMap<bool> Items { get; } = new(512);
 
+    internal static string KeyOf(string turn, string item) => $"{turn}:{item}";
+
+    /// True when items of more than one turn had this id.
+    internal bool IsShared(string item) => Items.Entries.Count(e => e.Key.AsSpan(e.Key.IndexOf(':') + 1).SequenceEqual(item)) > 1;
+
     public override string Save() => JsonSerializer.Serialize(new CodexHostedFactState {
         Version = CodexHostedFactState.CurrentVersion, Items = Items.Save(),
     }, CodexHostedFactJsonContext.Default.CodexHostedFactState);
