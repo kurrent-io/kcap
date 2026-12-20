@@ -67,6 +67,8 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         var events = new List<CanonicalEvent>();
         foreach (var (callId, history) in context.Waiting.ToList()) {
             foreach (var call in history.Calls.Where(c => c.IsOpen)) Complete(callId, call, history, events);
+            events.AddRange(Lone(callId, history.Endings));
+            history.Endings.Clear();
             context.Keep(callId, history);
         }
 
@@ -84,7 +86,7 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
             // Nothing tells two calls of one turn apart, so what is known settles the one before while it is the only one.
             foreach (var open in history.OpenIn(turn)) Complete(call.CallId, open, history, events);
             var made = new CodexCall { EventId = evt.EventId, Tool = call.ToolName, ItemType = CodexItem.TypeFor(name ?? call.ToolName, ns), Turn = turn };
-            history.Request(made);
+            events.AddRange(Lone(call.CallId, history.Request(made)));
             PairEvidence.Name(call.Extensions, PairEvidence.Result, made.Early?.EventId.ToString());
             context.Keep(call.CallId, history);
         }
@@ -112,6 +114,9 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
             events.Add(result);
         }
     }
+
+    /// How something ended that nothing else tells of, or nothing says of what.
+    static List<CanonicalEvent> Lone(string callId, IEnumerable<CodexEvidence> endings) => [.. endings.Select(e => e.Result(callId, ""))];
 
     static CodexAnswered Answered(CanonicalEvent evt, CodexHeader? header = null) {
         var result = (ToolResultReceived)evt.Payload;
@@ -157,8 +162,7 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
 
         var history = context.History(callId);
         var call    = history.Find(evidence.ItemType, evidence.Turn, context.Turn);
-        var events  = call is null ? [] : End(callId, call, evidence);
-        if (call is null) history.Hold(evidence, context.Turn);
+        var events  = call is not null ? End(callId, call, evidence) : history.Hold(evidence, context.Turn) ? [] : Lone(callId, [evidence]);
         context.Keep(callId, history);
         return ProjectionResult.Of(events);
     }
@@ -203,13 +207,13 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
 
         var info = CodexItemFacts.Call(item);
         var made = new CodexCall { EventId = record.Id, Tool = info.ToolName, ItemType = item.CallType, Turn = turn };
-        history.Enter(made);
+        var lone = history.Enter(made);
 
         var call = new AssistantToolCallsGenerated { Timestamp = Timestamp.FromDateTimeOffset(record.At) };
         call.ToolCalls.Add(info);
         ToolBudget.Fit(call);
 
-        List<CanonicalEvent> recorded = [new(CanonicalEventTypes.AssistantToolCallsGenerated, call, record.Id, record.At, record.Timestamp)];
+        List<CanonicalEvent> recorded = [.. Lone(item.Id, lone), new(CanonicalEventTypes.AssistantToolCallsGenerated, call, record.Id, record.At, record.Timestamp)];
         if (result is not null) {
             // The ending's own record outranks the item, as it does when it comes after the item.
             made.Ended?.Complete(result);

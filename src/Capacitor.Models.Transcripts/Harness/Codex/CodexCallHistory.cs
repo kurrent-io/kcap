@@ -51,21 +51,25 @@ public sealed class CodexCallHistory {
 
     /// A new call takes the output that came before it only when it is the one that can be its own: they are of one turn,
     /// and its tool can end as the output did.
-    internal void Request(CodexCall call) {
+    /// <returns>As <see cref="Enter"/>.</returns>
+    internal IReadOnlyList<CodexEvidence> Request(CodexCall call) {
         if (Calls.FindAll(call.MayHave) is [var earlier]) {
             Calls.Remove(earlier);
             call.Early = earlier.Result;
         }
 
-        Enter(call);
+        return Enter(call);
     }
 
     /// A new call takes the ending that came before it and names its turn, when its tool can end so.
-    internal void Enter(CodexCall call) {
+    /// <returns>The endings that can be of nothing any more. One that names no turn ended something before this call, and
+    /// nothing after it.</returns>
+    internal IReadOnlyList<CodexEvidence> Enter(CodexCall call) {
         call.Ended = Endings.FindLast(e => e.Turn is not null && e.Turn == call.Turn && call.Covers(e.ItemType));
-        // One that names no turn ended something before this call, and nothing after it.
+        var lone = Endings.FindAll(e => e.Turn is null);
         Endings.RemoveAll(e => e == call.Ended || e.Turn is null);
         Calls.Add(call);
+        return lone;
     }
 
     /// The call an output answers, which is one of its own when none is waiting; null when several are and nothing says
@@ -88,21 +92,23 @@ public sealed class CodexCallHistory {
         return output;
     }
 
-    /// Keeps how a call ended that is not known, for when its request or its output comes. One that names no turn is of none
-    /// that comes when it can be of a call that is known, or of more than one that is not.
+    /// Keeps how a call ended that is not known, for when its request or its output comes.
     /// <param name="current">The turn the source is in.</param>
-    internal void Hold(CodexEvidence ending, string? current) {
-        if (ending.Turn is null && CallsOf(c => c.Covers(ending.ItemType), null, current).Count > 0) return;
+    /// <returns>False when it is of none that comes: it names no turn, and can be of a call that is known or of more than one
+    /// that is not.</returns>
+    internal bool Hold(CodexEvidence ending, string? current) {
+        if (ending.Turn is null && CallsOf(c => c.Covers(ending.ItemType), null, current).Count > 0) return false;
 
         switch (Among(Endings, e => e.Turn, ending.Turn, current)) {
             case [var same]:
                 Endings[Endings.IndexOf(same)] = same.With(ending);
-                return;
+                return true;
             case [_, ..]:
-                return;
+                return false;
         }
 
         Endings.Add(ending);
+        return true;
     }
 
     /// Forgets the oldest whole calls past the bound, and none that waits for its request or its output.

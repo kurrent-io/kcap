@@ -471,7 +471,7 @@ public class CodexFactsTests {
 
             IEnumerable<(string?, string?, int?)> Expected(int first, string call) {
                 var (asked, answered, ended) = (order.Contains(first), order.Contains(first + 1), order.Contains(first + 2));
-                return asked || answered ? [(asked ? call : null, answered ? call : ended ? "" : null, ended ? int.Parse(call) : null)] : [];
+                return asked || answered || ended ? [(asked ? call : null, answered ? call : ended ? "" : null, ended ? int.Parse(call) : null)] : [];
             }
         }
 
@@ -526,7 +526,21 @@ public class CodexFactsTests {
     public async Task An_ending_that_names_no_turn_is_of_nothing_that_comes_after_the_next_call() {
         var uses = FactSource.Read("codex", Ended(1, "c1", 2, 10), Command(2, "c1", "cat a.cs"), Output(3, "c1", "a"), Output(4, "c1", "b")).Uses;
 
-        await Assert.That(uses.Select(u => (u.Result!.Body, u.Result.Details?.HasExitCode == true))).IsEquivalentTo([("a", false), ("b", false)]);
+        await Assert.That(uses.Select(u => (u.Call is null, u.Result!.Body, u.Result.Details?.ExitCode))).IsEquivalentTo([(false, "a", null), (true, "b", null), (true, "", (int?)2)]);
+    }
+
+    /// It can be of either call, and so is of none.
+    [Test]
+    public async Task An_ending_that_several_can_have_is_a_result_of_no_call() {
+        string[] calls = [CommandOf(1, "T1", "c1", "cat a.cs"), CommandOf(2, "T2", "c1", "cat b.cs")];
+        string[] held  = [EndedIn(1, "T1", "c1", 1), EndedIn(2, "T2", "c1", 1)];
+
+        foreach (var before in (string[][])[calls, held]) {
+            var uses = FactSource.Read("codex", [.. before, Ended(3, "c1", 2, 10)]).Uses;
+
+            await Assert.That(uses.Where(u => u.Result?.Details?.ExitCode == 2).Select(u => u.Call is null)).IsEquivalentTo([true]);
+            await Assert.That(uses.Count).IsEqualTo(3);
+        }
     }
 
     [Test]
@@ -695,7 +709,22 @@ public class CodexFactsTests {
         var uses = AfterOthers(
             [EndedIn(1, "T0", "c1", 2)], others, i => [EndedIn(2, $"T{i}", haveItsId ? "c1" : $"other{i}", 1)], CommandOf(3, "T0", "c1", "cat a.cs"), OutputOf(4, "T0", "c1", "a"));
 
-        await Assert.That(uses.Single().Result?.Details?.ExitCode).IsEqualTo(2);
+        await Assert.That(uses.Single(u => u.Call is not null).Result?.Details?.ExitCode).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task An_ending_that_nothing_came_for_is_a_result_of_no_call_once_the_source_ends() {
+        var projection = FactProjection.For("codex")!;
+        var context    = projection.CreateContext("sess", null);
+        var ending     = Line(1, "event_msg", """{"type":"exec_command_end","turn_id":"T1","call_id":"c1","exit_code":2,"status":"failed","stderr":"boom"}""");
+        IReadOnlyList<CanonicalEvent> events = [.. projection.Project(ending, 1, FactSource.Received, context).Events, .. projection.Finish(context)];
+
+        var use = RecordedEvents.Read([.. events]).Uses.Single();
+        await Assert.That((use.Call, use.Result!.Outcome, use.Result.Details.ExitCode)).IsEqualTo((null, ToolTerms.Outcome.Failed, 2));
+        await Assert.That(events.Single().Payload.ToString()).Contains("boom");
+        // Its text is in the history now, which is where it can be deleted.
+        await Assert.That(context.Save()).DoesNotContain("boom");
+        await Assert.That(projection.Finish(context)).IsEmpty();
     }
 
     static IReadOnlyList<ToolUse> AfterOthers(string[] first, int others, Func<int, string[]> other, params string[] last) =>
@@ -712,9 +741,10 @@ public class CodexFactsTests {
     /// The patch's own call was never recorded, so what it changed is not what another tool with its id did.
     [Test]
     public async Task What_ended_before_a_call_of_another_kind_is_not_how_that_call_ended() {
-        var result = FactSource.Read("codex", Turn(1, "T1"), Patched(2, "c1"), Look(3, "c1"), Output(4, "c1", "shown")).Uses.Single().Result!;
+        var uses = FactSource.Read("codex", Turn(1, "T1"), Patched(2, "c1"), Look(3, "c1"), Output(4, "c1", "shown")).Uses;
 
-        await Assert.That((result.Body, result.Outcome, result.Details?.AppliedChanges is null)).IsEqualTo(("shown", ToolTerms.Outcome.Unknown, true));
+        await Assert.That(uses.Select(u => (u.Call?.ToolName, u.Result!.Body, u.Result.Outcome, u.Result.Details?.AppliedChanges is null))).IsEquivalentTo(
+            [((string?)"view_image", "shown", (string?)ToolTerms.Outcome.Unknown, true), (null, "", ToolTerms.Outcome.Succeeded, false)]);
     }
 
     [Test]
@@ -763,7 +793,7 @@ public class CodexFactsTests {
         await Assert.That(answered.Select(u => (u.Call?.Operations.Single().FileRead.Path, u.Result?.Body))).IsEquivalentTo(expected);
 
         var ended = FactSource.Read("codex", [.. calls, Ended(5, "c1", 2, 10), OutputOf(6, "T1", "c1", "a"), OutputOf(7, "T2", "c1", "b"), Output(8, "c1", "c")]).Uses;
-        await Assert.That(ended.Select(u => (u.Result?.Body, u.Result?.Details?.HasExitCode == true))).IsEquivalentTo([("a", false), ("b", false), ((string?)"c", false)]);
+        await Assert.That(ended.Select(u => (u.Result!.Body, u.Result.Details?.ExitCode))).IsEquivalentTo([("a", null), ("b", null), ("c", null), ("", (int?)2)]);
     }
 
     [Test]
@@ -771,14 +801,14 @@ public class CodexFactsTests {
         var uses = FactSource.Read("codex",
             Command(1, "c1", "cat a.cs"), Output(2, "c1", "a"), Command(3, "c1", "cat b.cs"), Output(4, "c1", "b"), EndedIn(5, "T1", "c1", 2)).Uses;
 
-        await Assert.That(uses.Select(u => (u.Result?.Body, u.Result?.Details?.HasExitCode == true))).IsEquivalentTo([((string?)"a", false), ("b", false)]);
+        await Assert.That(uses.Select(u => (u.Call is null, u.Result!.Body, u.Result.Details?.ExitCode))).IsEquivalentTo([(false, "a", null), (false, "b", null), (true, "", (int?)2)]);
     }
 
     [Test]
     public async Task An_output_of_no_known_turn_has_neither_of_two_endings() {
-        var use = FactSource.Read("codex", EndedIn(1, "T1", "c1", 0), EndedIn(2, "T2", "c1", 2), Output(3, "c1", "a")).Uses.Single();
+        var uses = FactSource.Read("codex", EndedIn(1, "T1", "c1", 0), EndedIn(2, "T2", "c1", 2), Output(3, "c1", "a")).Uses;
 
-        await Assert.That((use.Result?.Body, use.Result?.Details?.HasExitCode == true)).IsEqualTo(("a", false));
+        await Assert.That(uses.Select(u => (u.Result!.Body, u.Result.Details?.ExitCode))).IsEquivalentTo([("a", null), ("", (int?)0), ("", 2)]);
     }
 
     [Test]
@@ -845,15 +875,16 @@ public class CodexFactsTests {
     }
 
     [Test]
-    [Arguments(true, 2)]
-    [Arguments(false, null)]
-    public async Task An_ending_that_names_no_turn_adds_to_the_one_of_the_current_turn(bool isCurrent, int? failed) {
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task An_ending_that_names_no_turn_adds_to_the_one_of_the_current_turn(bool isCurrent) {
         string[] endings = [EndedIn(2, "T1", "c1", 0), EndedIn(3, "T2", "c1", 0), Ended(4, "c1", 2, 10)];
         string[] calls   = [OutputOf(5, "T3", "c1", "c"), CommandOf(5, "T1", "c1", "cat a.cs"), OutputOf(6, "T1", "c1", "a"), CommandOf(7, "T2", "c1", "cat b.cs"), OutputOf(8, "T2", "c1", "b")];
 
         var uses = FactSource.Read("codex", [.. isCurrent ? (string[])[Turn(1, "T1")] : [], .. endings, .. calls]).Uses;
 
-        await Assert.That(uses.Select(u => (u.Result?.Body, u.Result?.Details?.ExitCode))).IsEquivalentTo([((string?)"c", (int?)null), ("a", failed ?? 0), ("b", 0)], CollectionOrdering.Matching);
+        (string, int?)[] expected = isCurrent ? [("c", null), ("a", 2), ("b", 0)] : [("", 2), ("c", null), ("a", 0), ("b", 0)];
+        await Assert.That(uses.Select(u => (u.Result!.Body, u.Result.Details?.ExitCode))).IsEquivalentTo(expected, CollectionOrdering.Matching);
     }
 
     /// A line written twice is one record. Read as two, its copy can end another call, or open a response that takes the
