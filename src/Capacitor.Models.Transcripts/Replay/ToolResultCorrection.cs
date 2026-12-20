@@ -1,4 +1,6 @@
 using Capacitor.Models.Transcripts.Tools;
+using Google.Protobuf.Collections;
+using Google.Protobuf.WellKnownTypes;
 using Kurrent.Agent.Schema.Events;
 
 namespace Capacitor.Models.Transcripts.Replay;
@@ -7,8 +9,8 @@ namespace Capacitor.Models.Transcripts.Replay;
 /// history and a server's totals agree.
 public static class ToolResultCorrection {
     /// The result as <paramref name="amendments"/> leave it, in their order, or the recorded one itself when there are none.
-    /// The body and the call never change. Each field of the details replaces the known one whole, lists included, and so does
-    /// each extension block. Details that the outcome or the body contradicts are left out.
+    /// The body and the call never change. Each field of the details and of an extension block replaces the known one whole,
+    /// lists included. Details that the outcome or the body contradicts are left out.
     public static ToolResultReceived Apply(ToolResultReceived recorded, IReadOnlyList<ToolResultAmended> amendments) {
         var result = amendments.Aggregate(recorded, Correct);
         var shown  = ToolFactView.Of(result.Details, OutcomeOf(result), result.Result);
@@ -26,7 +28,7 @@ public static class ToolResultCorrection {
         foreach (var amendment in amendments) {
             if (amendment.HasOutcome) combined.Outcome = amendment.Outcome;
             if (amendment.Details is { } evidence) combined.Details = Merge(combined.Details, evidence);
-            foreach (var (slug, block) in amendment.Extensions) combined.Extensions[slug] = block.Clone();
+            Merge(combined.Extensions, amendment.Extensions);
         }
 
         return combined;
@@ -42,7 +44,7 @@ public static class ToolResultCorrection {
         var result = known.Clone();
         if (amendment.HasOutcome) result.Outcome = amendment.Outcome;
         if (amendment.Details is { } evidence) result.Details = Merge(result.Details, evidence);
-        foreach (var (slug, block) in amendment.Extensions) result.Extensions[slug] = block.Clone();
+        Merge(result.Extensions, amendment.Extensions);
         return result;
     }
 
@@ -62,5 +64,12 @@ public static class ToolResultCorrection {
         if (evidence.Mcp is { } mcp) known.Mcp                           = mcp.Clone();
         if (evidence.McpResult is { } result) known.McpResult            = result.Clone();
         return known;
+    }
+
+    internal static void Merge(MapField<string, Struct> known, MapField<string, Struct> evidence) {
+        foreach (var (slug, block) in evidence) {
+            if (known.TryGetValue(slug, out var before)) before.Fields.MergeFrom(block.Clone().Fields);
+            else known[slug] = block.Clone();
+        }
     }
 }

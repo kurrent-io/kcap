@@ -22,7 +22,7 @@ public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? Rec
     internal void Complete(ToolResultReceived result) {
         var evidence = Read();
         (result.Outcome, result.Details) = Join((result.Outcome, result.Details), evidence);
-        foreach (var (slug, block) in evidence.Extensions) result.Extensions[slug] = block;
+        ToolResultCorrection.Merge(result.Extensions, evidence.Extensions);
     }
 
     /// Another record of the same ending, added by the rule a reader adds it by when the output has come already.
@@ -30,7 +30,7 @@ public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? Rec
         var evidence = Read();
         var more     = later.Read();
         (evidence.Outcome, evidence.Details) = Join((evidence.Outcome, evidence.Details), more);
-        foreach (var (slug, block) in more.Extensions) evidence.Extensions[slug] = block;
+        ToolResultCorrection.Merge(evidence.Extensions, more.Extensions);
         return this with {
             Json      = evidence.ToString(),
             HasOutput = HasOutput || later.HasOutput,

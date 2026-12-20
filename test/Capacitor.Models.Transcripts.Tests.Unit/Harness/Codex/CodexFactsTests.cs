@@ -264,6 +264,23 @@ public class CodexFactsTests {
         }
     }
 
+    /// Each record has evidence the other lacks, and no typed field for it.
+    [Test]
+    public async Task A_command_that_patches_keeps_what_both_of_its_endings_say_in_any_order() {
+        string[] lines = [
+            Output(2, "c1", "no"),
+            Line(3, "event_msg", """{"type":"patch_apply_end","turn_id":"T1","call_id":"c1","success":true,"changes":{"a.cs":{"type":"add","content":"text"} } }"""),
+            Line(4, "event_msg", """{"type":"exec_command_end","turn_id":"T1","call_id":"c1","exit_code":2,"status":"failed","stderr":"boom"}"""),
+        ];
+
+        foreach (var order in Orders(lines)) {
+            var said = FactSource.Read("codex", [Turn(0, "T1"), Command(1, "c1", "apply_patch"), .. order]).Uses.Single().Result!.Extensions["codex"].Fields;
+
+            await Assert.That(said.Keys).IsEquivalentTo(["exec", "patch"]).Because(string.Join(", ", order.Select(l => Array.IndexOf(lines, l))));
+            await Assert.That(said["exec"].StructValue.Fields["stderr"].StringValue).IsEqualTo("boom");
+        }
+    }
+
     /// A server refuses an event over the budget, and with it every event behind it. Records that fit on their own need not
     /// fit together.
     [Test]

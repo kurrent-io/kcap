@@ -89,11 +89,11 @@ public class ToolReplayTests {
         var result = Read(
             Call("call", "c1"),
             Event("result", CanonicalEventTypes.ToolResultReceived, """
-                {"call_id":"c1","outcome":"unknown","origin":"reported","result":"body","extensions":{"codex":{"a":1},"other":{"b":2}},
+                {"call_id":"c1","outcome":"unknown","origin":"reported","result":"body","extensions":{"codex":{"a":1,"b":2},"other":{"b":2}},
                  "details":{"duration_ms":0,"applied_changes":{"items":[{"op":"edit","path":"a.cs"},{"op":"edit","path":"b.cs"}]}}}
                 """),
             Amend("first", "result", """ "outcome":"failed","details":{"exit_code":1} """),
-            Amend("second", "result", """ "details":{"exit_code":0,"applied_changes":{"items":[{"op":"delete","path":"c.cs"}]}},"extensions":{"codex":{"c":3}} """)
+            Amend("second", "result", """ "details":{"exit_code":0,"applied_changes":{"items":[{"op":"delete","path":"c.cs"}]}},"extensions":{"codex":{"b":5,"c":3}} """)
         ).Uses.Single().Result!;
 
         await Assert.That(result.Outcome).IsEqualTo(ToolTerms.Outcome.Failed);
@@ -101,7 +101,7 @@ public class ToolReplayTests {
         await Assert.That(result.Details!.HasDurationMs && result.Details.DurationMs == 0).IsTrue();
         await Assert.That(result.Details.ExitCode).IsEqualTo(0);
         await Assert.That(result.Details.AppliedChanges.Items.Single().Path).IsEqualTo("c.cs");
-        await Assert.That(result.Extensions["codex"].Fields.Keys).IsEquivalentTo(["c"]);
+        await Assert.That(result.Extensions["codex"].Fields.Select(f => (f.Key, f.Value.NumberValue))).IsEquivalentTo([("a", 1d), ("b", 5d), ("c", 3d)]);
         await Assert.That(result.Extensions["other"].Fields.Keys).IsEquivalentTo(["b"]);
         await Assert.That(result.Amendments).IsEquivalentTo([Id("first"), Id("second")], CollectionOrdering.Matching);
     }
