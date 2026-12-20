@@ -108,9 +108,11 @@ public sealed class CodexCallHistory {
     internal bool Hold(CodexEvidence ending, string? current) {
         if (ending.Turn is null && CallsOf(c => c.Covers(ending.ItemType), null, current).Count > 0) return false;
 
-        switch (Among(Endings, e => e.Turn, ending.Turn, current)) {
-            case [var same]:
-                Endings[Endings.IndexOf(same)] = same.With(ending);
+        // Two endings are one only when they are of the same turn, which one that names none is of when the source is in it.
+        var same = (ending.Turn ?? current) is { } turn ? Endings.FindAll(e => e.Turn == turn || ending.Turn is null && e.Turn is null) : Endings;
+        switch (same) {
+            case [var one]:
+                Endings[Endings.IndexOf(one)] = one.With(ending);
                 return true;
             case [_, ..]:
                 return false;

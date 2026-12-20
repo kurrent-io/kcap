@@ -694,6 +694,14 @@ public class CodexFactsTests {
         }
     }
 
+    /// The second ending is of the current turn as far as anything says, and that is another one than the first names.
+    [Test]
+    public async Task Endings_of_two_turns_stay_apart_while_neither_has_a_call() {
+        var uses = FactSource.Read("codex", EndedIn(1, "T1", "c1", 0), Turn(2, "T2"), Ended(3, "c1", 2, 10), CommandOf(4, "T1", "c1", "cat a.cs"), OutputOf(5, "T1", "c1", "a")).Uses;
+
+        await Assert.That(uses.Select(u => (u.Call is null, u.Result!.Details?.ExitCode, u.Result.Details?.HasDurationMs == true))).IsEquivalentTo([(false, (int?)0, false), (true, 2, true)]);
+    }
+
     /// It was asked before all of them, and got its output after them.
     [Test]
     public async Task A_late_ending_finds_the_call_that_got_its_output_last() {
