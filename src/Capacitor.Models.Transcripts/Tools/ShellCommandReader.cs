@@ -41,7 +41,7 @@ public static class ShellCommandReader {
     static string? Script(string[] words) =>
         words is [var shell, "-c" or "-lc", var script] && ShellCommands.NameOf(shell) is { } name && ShellCommands.IsPosixShell(name) ? script : null;
 
-    static IReadOnlyList<ToolOperation>? Pipeline(IReadOnlyList<string[]> commands) {
+    static List<ToolOperation>? Pipeline(IReadOnlyList<string[]> commands) {
         if (ShellCommands.Source(commands[0]) is not { } first) return null;
 
         var operations = new List<ToolOperation>(first);

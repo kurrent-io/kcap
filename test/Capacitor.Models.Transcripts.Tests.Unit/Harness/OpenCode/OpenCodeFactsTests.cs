@@ -8,7 +8,7 @@ public class OpenCodeFactsTests {
         $$$"""{"info":{"role":"assistant","parentID":"msg_u","modelID":"m","providerID":"p","tokens":{"input":100,"output":{{{output}}},"reasoning":0,"cache":{"read":0,"write":0}},"time":{"created":1782242800000,"completed":1782242802500},"finish":"stop","id":"msg_a","sessionID":"ses"},"parts":[{{{parts}}}]}""";
 
     static string Tool(string status, string tail, string id = "prt_1") =>
-        $$$"""{"type":"tool","tool":"bash","callID":"{{{id}}}","id":"{{{id}}}","sessionID":"ses","messageID":"msg_a","state":{"status":"{{{status}}}","input":{"command":"cat a.cs"},{{{tail}}},"time":{"start":1782242800000,"end":1782242801000} } }""";
+        $$"""{"type":"tool","tool":"bash","callID":"{{id}}","id":"{{id}}","sessionID":"ses","messageID":"msg_a","state":{"status":"{{status}}","input":{"command":"cat a.cs"},{{tail}},"time":{"start":1782242800000,"end":1782242801000} } }""";
 
     [Test]
     public async Task A_message_sent_again_with_more_in_it_is_charged_once() {

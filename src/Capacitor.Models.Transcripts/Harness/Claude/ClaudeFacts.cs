@@ -65,7 +65,7 @@ public sealed class ClaudeFacts : LineFactProjection<ClaudeFactContext> {
         }
     }
 
-    static IReadOnlyList<CanonicalEvent> Charge(JsonElement root, List<CanonicalEvent> events, ClaudeFactContext context) {
+    static List<CanonicalEvent> Charge(JsonElement root, List<CanonicalEvent> events, ClaudeFactContext context) {
         var message = root.Obj("message")!.Value;
         var usage   = ClaudeTranscriptEvents.UsageOf(message);
 

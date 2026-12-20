@@ -10,13 +10,14 @@ public static class ToolFactView {
         if (ToolFactCheck.Call(recorded) is not { } fault) return recorded;
 
         var call = recorded.Clone();
-        for (string? next = fault; next is not null; next = ToolFactCheck.Call(call))
-            if (!Drop(call, next)) {
-                call.Operations.Clear();
-                call.Invocation = null;
-                call.ClearToolKind();
-                break;
-            }
+        for (string? next = fault; next is not null; next = ToolFactCheck.Call(call)) {
+            if (Drop(call, next)) continue;
+
+            call.Operations.Clear();
+            call.Invocation = null;
+            call.ClearToolKind();
+            break;
+        }
 
         (call.Invocation ??= new()).Partial = true;
         return call;

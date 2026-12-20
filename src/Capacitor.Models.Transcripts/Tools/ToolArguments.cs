@@ -13,9 +13,9 @@ public static class ToolArguments {
 
         /// A whole number.
         public long? Num(string key) =>
-            arguments.Value(key) is { KindCase: Google.Protobuf.WellKnownTypes.Value.KindOneofCase.NumberValue } value
-         && value.NumberValue is >= -9007199254740991 and <= 9007199254740991 && double.IsInteger(value.NumberValue)
-                ? (long)value.NumberValue
+            arguments.Value(key) is { KindCase: Google.Protobuf.WellKnownTypes.Value.KindOneofCase.NumberValue, NumberValue: >= -9007199254740991 and <= 9007199254740991 and var number }
+         && double.IsInteger(number)
+                ? (long)number
                 : null;
 
         public bool? Bool(string key) =>

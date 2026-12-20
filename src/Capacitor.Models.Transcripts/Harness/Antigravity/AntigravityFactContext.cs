@@ -23,18 +23,17 @@ public sealed class AntigravityFactContext(string idScope) : FactContext {
 
     /// Drops what the recording projection keeps only for a line delivered twice, which a fact source does not do.
     internal void Trim() {
-        var recording = Recording;
-        recording.Claimed.Clear();
-        recording.PairedCallIds.Clear();
-        recording.UsageTimes.Clear();
-        recording.HeldResultIds.IntersectWith(recording.Held.Select(h => h.EventId));
-        recording.QueuedCallIds.IntersectWith(recording.PendingCallIds);
-        foreach (var answered in recording.CallSteps.Keys.Except(recording.PendingCallIds).ToList()) {
-            recording.CallSteps.Remove(answered);
-            recording.CallPlanners.Remove(answered);
+        Recording.Claimed.Clear();
+        Recording.PairedCallIds.Clear();
+        Recording.UsageTimes.Clear();
+        Recording.HeldResultIds.IntersectWith(Recording.Held.Select(h => h.EventId));
+        Recording.QueuedCallIds.IntersectWith(Recording.PendingCallIds);
+        foreach (var answered in Recording.CallSteps.Keys.Except(Recording.PendingCallIds).ToList()) {
+            Recording.CallSteps.Remove(answered);
+            Recording.CallPlanners.Remove(answered);
         }
 
-        while (recording.BoundarySteps.Count > MaxBoundaries) recording.BoundarySteps.Remove(recording.BoundarySteps.Min);
+        while (Recording.BoundarySteps.Count > MaxBoundaries) Recording.BoundarySteps.Remove(Recording.BoundarySteps.Min);
     }
 
     public override string Save() => JsonSerializer.Serialize(new AntigravityFactState {

@@ -62,10 +62,9 @@ static class CodexEndFacts {
 
         var diffs = new List<Value>();
         foreach (var file in files.EnumerateObject()) {
-            var diff = new Struct();
-            diff.Fields["file_path"] = Value.ForString(file.Name);
+            var diff = new Struct { Fields = { ["file_path"] = Value.ForString(file.Name) } };
             if (file.Value.Str("unified_diff") is { } unified) diff.Fields["unified_diff"] = Value.ForString(unified);
-            if (file.Value.Str("content") is { } content) diff.Fields["content"]           = Value.ForString(content);
+            if (file.Value.Str("content") is { } content) diff.Fields["content"] = Value.ForString(content);
             if (diff.Fields.Count > 1) diffs.Add(Value.ForStruct(diff));
         }
 
@@ -76,9 +75,7 @@ static class CodexEndFacts {
     static ToolResultAmended With(ToolResultAmended evidence, string field, Struct block) {
         if (block.Fields.Count == 0) return evidence;
 
-        var extension = new Struct();
-        extension.Fields[field]                  = Value.ForStruct(block);
-        evidence.Extensions[CodexExtension.Slug] = extension;
+        evidence.Extensions[CodexExtension.Slug] = new() { Fields = { [field] = Value.ForStruct(block) } };
         return evidence;
     }
 }

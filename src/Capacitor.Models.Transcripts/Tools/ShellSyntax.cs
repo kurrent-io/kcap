@@ -25,7 +25,7 @@ static class ShellSyntax {
         int            _words;
         int            _at;
 
-        public IReadOnlyList<IReadOnlyList<string[]>>? Run() {
+        public List<IReadOnlyList<string[]>>? Run() {
             while (_at < script.Length)
                 if (!Step(script[_at])) return null;
 
@@ -52,7 +52,6 @@ static class ShellSyntax {
                 case '>':
                     return SilencedErrors();
                 case '$' or '`' or ';' or '&' or '<' or '(' or ')' or '*' or '?' or '[' or '{' or '}' or '!':
-                    return false;
                 case '~' or '#' or '=' when !_inWord:
                     return false;
                 default:
@@ -80,7 +79,6 @@ static class ShellSyntax {
                         _at++;
                         return _inWord = _quoted = true;
                     case '`':
-                        return false;
                     // A dollar that starts no expansion, as at the end of a pattern, stands for itself.
                     case '$' when Peek(1) is not ('"' or ' ' or '|' or ')'):
                         return false;

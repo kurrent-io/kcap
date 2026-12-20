@@ -13,7 +13,7 @@ static class InterruptJoin {
         var resolved = new Dictionary<RequestKey, (RecordingSource Source, CanonicalEvent Event)>();
 
         foreach (var log in logs)
-            foreach (var evt in log.Events)
+            foreach (var evt in log.Events) {
                 switch (evt.Payload) {
                     case InterruptIssued { RequestId.Length: > 0 } p:
                         var issued = new ToolInterrupt(log.Source, evt.EventId, p);
@@ -30,6 +30,7 @@ static class InterruptJoin {
                         references.Reject(log.Source, evt, null, "request_id");
                         break;
                 }
+            }
 
         foreach (var (key, (source, evt)) in resolved)
             if (!asked.ContainsKey(key)) references.Unresolve(source, evt, null, "request_id");

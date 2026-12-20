@@ -104,24 +104,15 @@ static class CodexItemFacts {
         return arguments;
     }
 
-    static ToolRequest Request(CodexItem item, Struct arguments) {
-        switch (item.Type) {
-            case CodexItem.Mcp:
-                return ToolRequest.McpCall(Endpoint(item));
-            case CodexItem.Command:
-                return CodexToolRequests.Command(arguments, "command", item.Cwd);
-            case CodexItem.Files:
-                return ToolRequest.Native(AcpToolKind.Edit, [.. (CodexFileChanges.Read(item.Json.Prop("changes")) ?? []).Select(c => ToolOperations.Change(c.Op, c.Path, c.HasTo ? c.To : null))]);
-            case CodexItem.Image:
-                return ToolRequest.Native(AcpToolKind.Read, arguments.Str("path") is { } path ? ToolOperations.ViewMedia(path) : null);
-            case CodexItem.Collab:
-                return CodexToolRequests.Agent(item.Json.Str("tool") ?? "", arguments.Strings("receiverThreadIds") ?? []);
-            case CodexItem.Dynamic:
-                return ToolRequest.Opaque(AcpToolKind.Other);
-            default:
-                return CodexToolRequests.WebSearch(arguments.Obj("action"), arguments.Str("query"));
-        }
-    }
+    static ToolRequest Request(CodexItem item, Struct arguments) => item.Type switch {
+        CodexItem.Mcp     => ToolRequest.McpCall(Endpoint(item)),
+        CodexItem.Command => CodexToolRequests.Command(arguments, "command", item.Cwd),
+        CodexItem.Files   => ToolRequest.Native(AcpToolKind.Edit, [.. (CodexFileChanges.Read(item.Json.Prop("changes")) ?? []).Select(c => ToolOperations.Change(c.Op, c.Path, c.HasTo ? c.To : null))]),
+        CodexItem.Image   => ToolRequest.Native(AcpToolKind.Read, arguments.Str("path") is { } path ? ToolOperations.ViewMedia(path) : null),
+        CodexItem.Collab  => CodexToolRequests.Agent(item.Json.Str("tool") ?? "", arguments.Strings("receiverThreadIds") ?? []),
+        CodexItem.Dynamic => ToolRequest.Opaque(AcpToolKind.Other),
+        _                 => CodexToolRequests.WebSearch(arguments.Obj("action"), arguments.Str("query")),
+    };
 
     public static ToolMcpEndpoint? Endpoint(CodexItem item) {
         if (item.Json.Str("server") is not { Length: > 0 } server || item.Json.Str("tool") is not { Length: > 0 } tool) return null;

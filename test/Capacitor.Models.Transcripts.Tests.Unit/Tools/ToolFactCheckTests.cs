@@ -110,11 +110,11 @@ public class ToolFactCheckTests {
 
     [Test]
     public async Task A_call_is_inside_an_earlier_one_never_itself() {
-        static CanonicalEvent Pair(int parent) => Call("call", [
-            """{"call_id":"a","tool_name":"t"}""", $$$"""{"call_id":"b","tool_name":"t","invocation":{"parent_call":{"call_event_id":"call","call_index":{{{parent}}}}} }"""]);
+        static CanonicalEvent Nested(int parent) => Call("call",
+            """{"call_id":"a","tool_name":"t"}""", $$"""{"call_id":"b","tool_name":"t","invocation":{"parent_call":{"call_event_id":"call","call_index":{{parent}} } } }""");
 
-        await Assert.That(Fault(Pair(0))).IsNull();
-        await Assert.That(Fault(Pair(1))).IsEqualTo("parent_call");
+        await Assert.That(Fault(Nested(0))).IsNull();
+        await Assert.That(Fault(Nested(1))).IsEqualTo("parent_call");
     }
 
     [Test]

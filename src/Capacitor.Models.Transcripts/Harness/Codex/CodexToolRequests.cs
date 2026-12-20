@@ -65,12 +65,12 @@ static class CodexToolRequests {
 
     public static ToolRequest Agent(string tool, IEnumerable<string> agentIds) => ToolRequest.Native(AcpToolKind.Other, tool switch {
         // The agent a spawn starts is part of its answer.
-        "spawn_agent" or "spawnAgent"                              => ToolOperations.Agent(ToolTerms.Agent.Spawn),
-        "send_input" or "send_message" or "followup_task" or "sendInput" => ToolOperations.Agent(ToolTerms.Agent.Message, agentIds),
-        "wait" or "wait_agent"                                     => ToolOperations.Agent(ToolTerms.Agent.Wait, agentIds),
-        "resume_agent" or "resumeAgent"                            => ToolOperations.Agent(ToolTerms.Agent.Resume, agentIds),
-        "close_agent" or "closeAgent"                              => ToolOperations.Agent(ToolTerms.Agent.Close, agentIds),
-        "list_agents"                                              => ToolOperations.Agent(ToolTerms.Agent.List),
+        "spawn_agent" or "spawnAgent"                              => ToolOperations.Agent(ToolTerms.AgentAction.Spawn),
+        "send_input" or "send_message" or "followup_task" or "sendInput" => ToolOperations.Agent(ToolTerms.AgentAction.Message, agentIds),
+        "wait" or "wait_agent"                                     => ToolOperations.Agent(ToolTerms.AgentAction.Wait, agentIds),
+        "resume_agent" or "resumeAgent"                            => ToolOperations.Agent(ToolTerms.AgentAction.Resume, agentIds),
+        "close_agent" or "closeAgent"                              => ToolOperations.Agent(ToolTerms.AgentAction.Close, agentIds),
+        "list_agents"                                              => ToolOperations.Agent(ToolTerms.AgentAction.List),
         _                                                          => null,
     });
 

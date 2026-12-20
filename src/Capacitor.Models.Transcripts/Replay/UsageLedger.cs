@@ -34,9 +34,10 @@ static class UsageLedger {
         }
 
         // An attribution says whose the tokens are, so the same tokens on one of its events are not another charge.
-        foreach (var evt in log.Events)
+        foreach (var evt in log.Events) {
             if (Recorded(evt) is { } usage && !usage.Targets.Append(evt.EventId).Any(attributed.Contains))
                 charges.Add(new(log.Source, evt.EventId, usage.Tokens) { Charged = IsAssistant(evt) ? evt.EventId : usage.Targets.Cast<Guid?>().FirstOrDefault() });
+        }
 
         return charges;
     }

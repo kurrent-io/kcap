@@ -1,5 +1,6 @@
 using Capacitor.Models.Transcripts.Replay;
 using Capacitor.Models.Transcripts.Tools;
+using Google.Protobuf.Collections;
 using Kurrent.Agent.Schema.Events;
 using Target = Kurrent.Agent.Schema.Events.ToolOperation.TargetOneofCase;
 
@@ -27,7 +28,7 @@ static class ToolPhrases {
     }
 
     /// Null for a mixed request, which is shown as the execution it is. A kind with no target says as much as no operation.
-    static ToolPhrase? Operations(IReadOnlyList<ToolOperation> operations, string kind) {
+    static ToolPhrase? Operations(RepeatedField<ToolOperation> operations, string kind) {
         var targets = operations.Select(o => o.TargetCase).Distinct().ToList();
         if (targets is not [var target] || target == Target.None || kind == AcpToolKind.Execute) return null;
 
@@ -70,12 +71,12 @@ static class ToolPhrases {
     static string? Place(ToolFileQuery query) => query.Path.Length > 0 ? query.Path : query.Pattern.Length > 0 ? query.Pattern : null;
 
     static ToolPhrase Agent(string action) => action switch {
-        ToolTerms.Agent.Spawn   => new(ToolRowCategory.Agent, "Started an agent", "Starting an agent", "Agent start"),
-        ToolTerms.Agent.Message => new(ToolRowCategory.Agent, "Messaged an agent", "Messaging an agent", "Agent message"),
-        ToolTerms.Agent.List    => new(ToolRowCategory.Agent, "Listed the agents", "Listing the agents", "Agent listing"),
-        ToolTerms.Agent.Wait    => new(ToolRowCategory.Agent, "Waited for an agent", "Waiting for an agent", "Agent wait"),
-        ToolTerms.Agent.Resume  => new(ToolRowCategory.Agent, "Resumed an agent", "Resuming an agent", "Agent resume"),
-        ToolTerms.Agent.Close   => new(ToolRowCategory.Agent, "Closed an agent", "Closing an agent", "Agent close"),
+        ToolTerms.AgentAction.Spawn   => new(ToolRowCategory.Agent, "Started an agent", "Starting an agent", "Agent start"),
+        ToolTerms.AgentAction.Message => new(ToolRowCategory.Agent, "Messaged an agent", "Messaging an agent", "Agent message"),
+        ToolTerms.AgentAction.List    => new(ToolRowCategory.Agent, "Listed the agents", "Listing the agents", "Agent listing"),
+        ToolTerms.AgentAction.Wait    => new(ToolRowCategory.Agent, "Waited for an agent", "Waiting for an agent", "Agent wait"),
+        ToolTerms.AgentAction.Resume  => new(ToolRowCategory.Agent, "Resumed an agent", "Resuming an agent", "Agent resume"),
+        ToolTerms.AgentAction.Close   => new(ToolRowCategory.Agent, "Closed an agent", "Closing an agent", "Agent close"),
         _                       => new(ToolRowCategory.Agent, "Used an agent", "Using an agent", "Agent request"),
     };
 

@@ -9,7 +9,7 @@ public class KiroFactsTests {
         $$"""{"id":"{{id}}","timestamp":"2026-12-15T12:00:{{second:00}}.000Z","sessionId":"s","payload":{{payload}}}""";
 
     static string Call(string id, int second, string status, string path = "a.cs") => Kas(id, second,
-        $$$"""{"type":"tool_call","toolCallId":"c1","toolName":"read_file","args":{"path":"{{{path}}}"},"status":"{{{status}}}"}""");
+        $$"""{"type":"tool_call","toolCallId":"c1","toolName":"read_file","args":{"path":"{{path}}"},"status":"{{status}}"}""");
 
     static string Result(string success) => Kas("r", 9, $$"""{"type":"tool_result","toolCallId":"c1","content":"text"{{success}}}""");
 

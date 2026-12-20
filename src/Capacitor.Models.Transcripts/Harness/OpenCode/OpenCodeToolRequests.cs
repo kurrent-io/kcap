@@ -33,8 +33,8 @@ static class OpenCodeToolRequests {
     /// A call that names a session it started before goes on with that one.
     static ToolOperation Agent(Struct? arguments) =>
         (arguments.Str("sessionID") ?? arguments.Str("task_id")) is { } existing
-            ? ToolOperations.Agent(ToolTerms.Agent.Message, existing)
-            : ToolOperations.Agent(ToolTerms.Agent.Spawn);
+            ? ToolOperations.Agent(ToolTerms.AgentAction.Message, existing)
+            : ToolOperations.Agent(ToolTerms.AgentAction.Spawn);
 
     static ToolRequest Native(string name, params IReadOnlyList<ToolOperation?> operations) => ToolRequest.Native(OpenCodeToolKinds.Of(name), operations);
 

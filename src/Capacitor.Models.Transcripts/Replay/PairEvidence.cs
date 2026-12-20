@@ -28,10 +28,6 @@ public static class PairEvidence {
         : Guid.TryParse(named.StringValue, out var id) && id != Guid.Empty ? id : NoEvent;
 
     internal static void Name(MapField<string, Struct> extensions, string field, string? eventId) {
-        if (eventId is null) return;
-
-        var block = new Struct();
-        block.Fields[field] = Value.ForString(eventId);
-        extensions[Slug] = block;
+        if (eventId is not null) extensions[Slug] = new() { Fields = { [field] = Value.ForString(eventId) } };
     }
 }

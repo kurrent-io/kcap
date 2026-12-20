@@ -11,7 +11,7 @@ public class CodexFactsTests {
     static string Line(int second, string type, string payload) => $$"""{"timestamp":"2026-12-15T12:00:{{second:00}}.000Z","type":"{{type}}","payload":{{payload}}}""";
 
     static string Command(int second, string callId, string command) =>
-        Line(second, "response_item", $$$"""{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"{{{command}}}\"}","call_id":"{{{callId}}}"}""");
+        Line(second, "response_item", $$"""{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"{{command}}\"}","call_id":"{{callId}}"}""");
 
     static string Output(int second, string callId, string output) => Line(second, "response_item", $$"""{"type":"function_call_output","call_id":"{{callId}}","output":"{{output}}"}""");
 
@@ -53,7 +53,7 @@ public class CodexFactsTests {
     [Arguments("exec", "input", @"Script completed\nOutput:\nok", ToolTerms.Outcome.Succeeded)]
     [Arguments("update_plan", "plan", @"Process exited with code 2\nOutput:\nno", ToolTerms.Outcome.Unknown)]
     public async Task An_output_written_before_its_call_ends_it_as_its_header_says(string tool, string argument, string output, string outcome) {
-        var call = Line(2, "response_item", $$$"""{"type":"function_call","name":"{{{tool}}}","arguments":"{\"{{{argument}}}\":\"x\"}","call_id":"c1"}""");
+        var call = Line(2, "response_item", $$"""{"type":"function_call","name":"{{tool}}","arguments":"{\"{{argument}}\":\"x\"}","call_id":"c1"}""");
         var use  = FactSource.Read("codex", Output(1, "c1", output), call).Uses.Single();
 
         await Assert.That((use.Call!.ToolName, use.Result!.Outcome)).IsEqualTo((tool, outcome));
@@ -204,7 +204,7 @@ public class CodexFactsTests {
     [Arguments("update_plan", "plan", @"Script running with cell ID 1\nOutput:\n", "completed", ToolTerms.Outcome.Succeeded)]
     [Arguments("exec_command", "cmd", @"Process exited with code 2\nOutput:\n", "completed", ToolTerms.Outcome.Failed)]
     public async Task A_status_reads_the_same_on_either_side_of_its_call(string tool, string argument, string output, string status, string outcome) {
-        var call   = Line(1, "response_item", $$$"""{"type":"function_call","name":"{{{tool}}}","arguments":"{\"{{{argument}}}\":\"x\"}","call_id":"c1"}""");
+        var call   = Line(1, "response_item", $$"""{"type":"function_call","name":"{{tool}}","arguments":"{\"{{argument}}\":\"x\"}","call_id":"c1"}""");
         var answer = Line(2, "response_item", $$"""{"type":"function_call_output","call_id":"c1","status":"{{status}}","output":"{{output}}"}""");
 
         foreach (var lines in (string[][])[[call, answer], [answer, call]])
@@ -253,12 +253,14 @@ public class CodexFactsTests {
             .. exitCode is { } code ? (string[])[EndedIn(5, "T1", "c1", code)] : [],
         ];
 
+        int? changes = isPatched ? 1 : null;
+
         // An item that comes before the request records a call of its own.
         foreach (var order in Orders(lines).Where(o => Array.IndexOf(o, lines[0]) < Array.IndexOf(o, lines[3]))) {
-            var result = FactSource.Read("codex", [Turn(0, "T1"), .. order]).Uses.Single().Result!;
+            var  result = FactSource.Read("codex", [Turn(0, "T1"), .. order]).Uses.Single().Result!;
+            int? ended  = result.Details is { HasExitCode: true } details ? details.ExitCode : null;
 
-            await Assert.That((result.Outcome, result.Details?.HasExitCode == true ? result.Details.ExitCode : (int?)null, result.Details?.AppliedChanges?.Items.Count))
-                .IsEqualTo((outcome, exitCode, isPatched ? 1 : (int?)null)).Because(string.Join(", ", order.Select(l => Array.IndexOf(lines, l))));
+            await Assert.That((result.Outcome, ended, result.Details?.AppliedChanges?.Items.Count)).IsEqualTo((outcome, exitCode, changes)).Because(string.Join(", ", order.Select(l => Array.IndexOf(lines, l))));
         }
     }
 
@@ -341,7 +343,7 @@ public class CodexFactsTests {
         ];
         var wrong = new List<string>();
 
-        foreach (var order in Orders([.. Enumerable.Range(0, lines.Length)])) {
+        foreach (var order in Partial([.. Enumerable.Range(0, lines.Length)])) {
             var uses = FactSource.Read("codex", [.. order.Select(i => lines[i])]).Uses
                 .Select(u => (u.Call?.Operations.Single().FileRead.Path, u.Result?.Body, u.Result?.Details?.ExitCode));
             if (!Expected(0, "1").Concat(Expected(3, "2")).ToHashSet().SetEquals(uses)) wrong.Add(string.Join(' ', order));
@@ -354,7 +356,7 @@ public class CodexFactsTests {
 
         await Assert.That(wrong).IsEmpty();
 
-        static IEnumerable<int[]> Orders(int[] records) => records.SelectMany(first => Orders([.. records.Where(r => r != first)]).Select(rest => (int[])[first, .. rest])).Prepend([]);
+        static IEnumerable<int[]> Partial(int[] records) => records.SelectMany(first => Partial([.. records.Where(r => r != first)]).Select(rest => (int[])[first, .. rest])).Prepend([]);
     }
 
     /// Nothing says which turn the second call is of, and that is less than what is known of the first.
@@ -388,7 +390,8 @@ public class CodexFactsTests {
 
         var uses = FactSource.Read("codex", Turn(1, "T1"), looked, Turn(3, "T2"), Command(4, "c1", "cat b.cs"), OutputOf(5, "T2", "c1", "b")).Uses;
 
-        await Assert.That(uses.Select(u => (u.Call?.ToolName, u.Result?.Body, u.Gap))).IsEquivalentTo([((string?)"ImageView", (string?)null, ToolUseGap.None), ("exec_command", "b", ToolUseGap.None)]);
+        (string?, string?, ToolUseGap)[] expected = [("ImageView", null, ToolUseGap.None), ("exec_command", "b", ToolUseGap.None)];
+        await Assert.That(uses.Select(u => (u.Call?.ToolName, u.Result?.Body, u.Gap))).IsEquivalentTo(expected);
     }
 
     [Test]
@@ -496,7 +499,7 @@ public class CodexFactsTests {
         Line(second, "event_msg", $$$"""{"type":"patch_apply_end","turn_id":"{{{turn}}}","call_id":"{{{callId}}}","success":true,"changes":{"a.cs":{"type":"add","content":"a"}} }""");
 
     static string Look(int second, string callId) =>
-        Line(second, "response_item", $$$"""{"type":"function_call","name":"view_image","arguments":"{\"path\":\"a.png\"}","call_id":"{{{callId}}}"}""");
+        Line(second, "response_item", $$"""{"type":"function_call","name":"view_image","arguments":"{\"path\":\"a.png\"}","call_id":"{{callId}}"}""");
 
     /// The patch's own call was never recorded, so what it changed is not what another tool with its id did.
     [Test]
@@ -548,7 +551,8 @@ public class CodexFactsTests {
         string[] calls = [Turn(1, "T1"), Command(2, "c1", "cat a.cs"), CommandOf(3, "T2", "c1", "cat b.cs"), Turn(4, "T3")];
 
         var answered = FactSource.Read("codex", [.. calls, Output(5, "c1", "a"), OutputOf(6, "T2", "c1", "b")]).Uses;
-        await Assert.That(answered.Select(u => (u.Call?.Operations.Single().FileRead.Path, u.Result?.Body))).IsEquivalentTo([((string?)"a.cs", (string?)null), ("b.cs", "b"), (null, "a")]);
+        (string?, string?)[] expected = [("a.cs", null), ("b.cs", "b"), (null, "a")];
+        await Assert.That(answered.Select(u => (u.Call?.Operations.Single().FileRead.Path, u.Result?.Body))).IsEquivalentTo(expected);
 
         var ended = FactSource.Read("codex", [.. calls, Ended(5, "c1", 2, 10), OutputOf(6, "T1", "c1", "a"), OutputOf(7, "T2", "c1", "b"), Output(8, "c1", "c")]).Uses;
         await Assert.That(ended.Select(u => (u.Result?.Body, u.Result?.Details?.HasExitCode == true))).IsEquivalentTo([("a", false), ("b", false), ((string?)"c", false)]);
@@ -602,7 +606,7 @@ public class CodexFactsTests {
             [((string?)"CommandExecution", (string?)"a", (int?)0), ("CommandExecution", "b", 2)], CollectionOrdering.Matching);
 
         static string Ran(int second, string? turn, string output, int exitCode) => Line(second, "event_msg",
-            $$$"""{"type":"item_completed",{{{(turn is null ? "" : $"\"turn_id\":\"{turn}\",")}}}"item":{"type":"CommandExecution","id":"c1","command":["cat"],"status":"{{{(exitCode == 0 ? "completed" : "failed")}}}","aggregated_output":"{{{output}}}","exit_code":{{{exitCode}}} } }""");
+            $$"""{"type":"item_completed",{{(turn is null ? "" : $"\"turn_id\":\"{turn}\",")}}"item":{"type":"CommandExecution","id":"c1","command":["cat"],"status":"{{(exitCode == 0 ? "completed" : "failed")}}","aggregated_output":"{{output}}","exit_code":{{exitCode}} } }""");
     }
 
     /// An ending of the current turn waits for a call with that id, so what comes there for the id is that call's and not
@@ -661,7 +665,7 @@ public class CodexFactsTests {
 
         static List<string> Projected(string[] lines) => [.. new FactSource(FactProjection.For("codex")!).All(lines).Select(e => $"{e.EventId} {e.Payload}")];
 
-        static string Counted(int second, int tokens) => Line(second, "event_msg", $$$"""{"type":"token_count","info":{"last_token_usage":{"input_tokens":{{{tokens}}} } } }""");
+        static string Counted(int second, int tokens) => Line(second, "event_msg", $$"""{"type":"token_count","info":{"last_token_usage":{"input_tokens":{{tokens}} } } }""");
     }
 
     /// Each copy is compared with the last lines read, and is one of them itself.
@@ -754,9 +758,10 @@ public class CodexFactsTests {
             Output(6, "c1", "no"),
         ];
 
-        foreach (var order in Orders(lines))
+        foreach (var order in Orders(lines)) {
             await Assert.That(FactSource.Read("codex", [Turn(0, "T1"), Command(1, "c1", "make"), .. order]).Uses.Single().Result!.Outcome).IsEqualTo(ToolTerms.Outcome.Denied)
                 .Because(string.Join(", ", order.Select(l => Array.IndexOf(lines, l))));
+        }
     }
 
     [Test]

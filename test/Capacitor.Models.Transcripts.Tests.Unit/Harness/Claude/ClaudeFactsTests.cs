@@ -65,8 +65,10 @@ public class ClaudeFactsTests {
     public async Task An_error_says_whether_it_ran(string body, string? report, string outcome) {
         var result = FactSource.Read("claude", Call(1, "m1", "t1", "Bash", """{"command":"make"}"""), Result(2, Block("t1", body, isError: true), report)).Uses.Single().Result!;
 
+        int? exitCode = result.Details is { HasExitCode: true } details ? details.ExitCode : null;
+
         await Assert.That(result.Outcome).IsEqualTo(outcome);
-        await Assert.That(result.Details?.HasExitCode == true ? result.Details.ExitCode : (int?)null).IsEqualTo(outcome == ToolTerms.Outcome.Failed ? 3 : null);
+        await Assert.That(exitCode).IsEqualTo(outcome == ToolTerms.Outcome.Failed ? 3 : null);
     }
 
     [Test]

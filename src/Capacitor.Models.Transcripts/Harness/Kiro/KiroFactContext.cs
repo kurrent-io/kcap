@@ -17,8 +17,7 @@ public sealed class KiroFactContext(string sessionId, string idScope) : FactCont
     internal static KiroFactContext? Load(string sessionId, string idScope, string saved) {
         if (JsonSerializer.Deserialize(saved, KiroFactJsonContext.Default.KiroFactState) is not { Version: KiroFactState.CurrentVersion } state) return null;
 
-        var context = new KiroFactContext(sessionId, idScope);
-        context.Recording.LastPromptAt = state.LastPromptAt;
+        var context = new KiroFactContext(sessionId, idScope) { Recording = { LastPromptAt = state.LastPromptAt } };
         context.Seen.Load(state.Seen);
         return context;
     }

@@ -234,7 +234,7 @@ public class ToolReplayTests {
     [Test]
     public async Task A_result_that_names_an_event_with_its_id_in_two_slots_answers_neither() {
         const string slot = """{"call_id":"c1","tool_name":"Read","arguments":{} }""";
-        var call = Call("call", [slot, slot]);
+        var call = Call("call", slot, slot);
 
         foreach (var events in (CanonicalEvent[][])[[call, ResultNaming("result", "call")], [ResultNaming("result", "call"), call]])
             await Assert.That(Read(events).Uses.Where(u => u.Call is not null).Select(u => u.Result)).IsEquivalentTo([(ToolUseResult?)null, null]);
@@ -282,7 +282,7 @@ public class ToolReplayTests {
     [Test]
     public async Task A_parent_must_be_a_call_that_is_there_and_not_inside_its_own_child() {
         static string Inside(string callId, string parent, int slot) =>
-            $$$"""{"call_id":"{{{callId}}}","tool_name":"t","invocation":{"parent_call":{"call_event_id":"{{{parent}}}","call_index":{{{slot}}} } } }""";
+            $$"""{"call_id":"{{callId}}","tool_name":"t","invocation":{"parent_call":{"call_event_id":"{{parent}}","call_index":{{slot}} } } }""";
 
         var history = Read(
             Call("outer", "o"), Call("inner", [Inside("i", "outer", 0)]), Call("beyond", [Inside("b", "outer", 1)]), Call("early", [Inside("e", "nowhere", 0)]),
@@ -372,7 +372,7 @@ public class ToolReplayTests {
     [Test]
     public async Task Two_names_for_an_endpoint_are_shown_and_grouped_under_neither() {
         static CanonicalEvent Mcp(string server) =>
-            Call("call", [$$$"""{"call_id":"c1","tool_name":"mcp__{{{server}}}__get","tool_kind":"other","invocation":{"via":"mcp","mcp":{"server":"{{{server}}}","tool":"get","server_key":"key","provenance":"name_parsed"} } }"""]);
+            Call("call", [$$"""{"call_id":"c1","tool_name":"mcp__{{server}}__get","tool_kind":"other","invocation":{"via":"mcp","mcp":{"server":"{{server}}","tool":"get","server_key":"key","provenance":"name_parsed"} } }"""]);
         var reported = Event("result", CanonicalEventTypes.ToolResultReceived, """{"call_id":"c1","details":{"mcp":{"server":"my.plans","tool":"get","provenance":"harness_reported"}}}""");
 
         var same = Read(Mcp("my_plans"), reported).Uses.Single().Endpoint!;

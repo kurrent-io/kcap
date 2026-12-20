@@ -31,8 +31,8 @@ public sealed class AntigravityEngineFacts : LineFactProjection<AntigravityEngin
             return ProjectionResult.Empty;
         }
 
-        if (root.Str("trajectoryId") is not { } trajectory || root.Obj("mainTrajectoryUpdate")?.Obj("stepsUpdate") is not { } update) return ProjectionResult.Empty;
-        if (update.Arr("indices") is not { } indices || update.Arr("steps") is not { } steps) return ProjectionResult.Empty;
+        if (root.Str("trajectoryId") is not { } trajectory || root.Obj("mainTrajectoryUpdate")?.Obj("stepsUpdate") is not { } update
+         || update.Arr("indices") is not { } indices || update.Arr("steps") is not { } steps) return ProjectionResult.Empty;
 
         var events = new List<CanonicalEvent>();
         foreach (var (index, step) in indices.EnumerateArray().Zip(steps.EnumerateArray())) {
@@ -94,8 +94,7 @@ public sealed class AntigravityEngineFacts : LineFactProjection<AntigravityEngin
         var (tool, arguments) = AntigravityToolNames.Translate(name, argumentsJson);
         translated = tool != name;
 
-        var call = new ToolCallInfo { CallId = callId, ToolName = tool };
-        if (Arguments(arguments) is { } given) call.Arguments = given;
+        var call = new ToolCallInfo { CallId = callId, ToolName = tool, Arguments = Arguments(arguments) };
         AntigravityToolRequests.Of(name, Arguments(argumentsJson), call.Arguments).ApplyTo(call);
         return call;
     }

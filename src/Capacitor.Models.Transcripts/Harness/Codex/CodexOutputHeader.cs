@@ -12,9 +12,8 @@ static class CodexOutputHeader {
     /// What an output's own text, and a status recorded with it, say about how the call ended.
     public static (string Outcome, ToolResultDetails? Details) Outcome(string? tool, string output, string? status) {
         if (output.StartsWith("aborted by user after ", StringComparison.Ordinal) && !output.Contains('\n')) return (ToolTerms.Outcome.Cancelled, null);
-        if (output is "exec command rejected by user" or "patch rejected by user") return (ToolTerms.Outcome.Denied, null);
 
-        return Outcome(tool, ExitCode(output), Script(output), status);
+        return output is "exec command rejected by user" or "patch rejected by user" ? (ToolTerms.Outcome.Denied, null) : Outcome(tool, ExitCode(output), Script(output), status);
     }
 
     /// Kept for an output whose tool is not known yet; null when nothing about it can say how the call ended.
@@ -44,9 +43,10 @@ static class CodexOutputHeader {
 
     /// Null when the header does not say, as while the command still runs.
     static int? ExitCode(string output) {
-        foreach (var line in Lines(output))
+        foreach (var line in Lines(output)) {
             if ((After(line, "Process exited with code ") ?? After(line, "Exit code: ")) is { } code
              && int.TryParse(code, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var exit)) return exit;
+        }
 
         return null;
     }
@@ -61,7 +61,7 @@ static class CodexOutputHeader {
     static List<string> Lines(string output) {
         var lines = new List<string>();
         foreach (var line in output.AsSpan().EnumerateLines()) {
-            if (line.SequenceEqual("Output:")) return lines;
+            if (line is "Output:") return lines;
             if (lines.Count == MaxLines) break;
             lines.Add(line.ToString());
         }

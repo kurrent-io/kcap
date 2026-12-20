@@ -61,7 +61,7 @@ public static class ToolFactCheck {
         if (invocation.HasLanguage && invocation.Language.Length == 0) return "language";
         if (invocation.HasWorkingDirectory && (invocation.WorkingDirectory.Length == 0 || ToolBudget.IsLong(invocation.WorkingDirectory))) return "working_directory";
         if (invocation.Mcp is { } mcp && Endpoint(mcp) is { } fault) return fault;
-        if (invocation.ParentCall is { } parent && !(parent.HasCallEventId && parent.HasCallIndex && Names(parent.CallEventId, out _))) return "parent_call";
+        if (invocation.ParentCall is { } parent && !(parent is { HasCallEventId: true, HasCallIndex: true } && Names(parent.CallEventId, out _))) return "parent_call";
         if (invocation.Inputs.Count > ToolBudget.MaxInputs) return "inputs";
 
         return First(invocation.Inputs, input => Input(call, input)) ?? (invocation.Inputs.Count > 0 && RanTextCheck.IsHidden(call) ? "inputs" : null);
@@ -83,8 +83,7 @@ public static class ToolFactCheck {
     }
 
     static string? Target(ToolOperation operation) => operation.TargetCase switch {
-        ToolOperation.TargetOneofCase.FileRead => operation.FileRead is { Path.Length: > 0 } read
-            && !(read.HasFirstLine && read.FirstLine == 0) && !(read.HasLimit && read.Limit == 0) ? null : "file_read",
+        ToolOperation.TargetOneofCase.FileRead => operation.FileRead is { Path.Length: > 0 } and not { HasFirstLine: true, FirstLine: 0 } and not { HasLimit: true, Limit: 0 } ? null : "file_read",
         ToolOperation.TargetOneofCase.FileChange      => Change(operation.FileChange),
         ToolOperation.TargetOneofCase.FileSearch      => operation.FileSearch.Query.Length > 0 ? null : "file_search",
         ToolOperation.TargetOneofCase.FileList        => operation.FileList.HasQuery ? "file_list" : null,

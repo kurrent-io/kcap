@@ -79,9 +79,11 @@ public static class RecordedEvents {
     static void Name(JsonNode node) {
         switch (node) {
             case JsonObject obj:
-                foreach (var (key, value) in obj.ToList())
+                foreach (var (key, value) in obj.ToList()) {
                     if (value is JsonValue text && References.Contains(key)) obj[key] = Id(text.GetValue<string>()).ToString();
                     else if (value is not null && key is not ("arguments" or "extensions")) Name(value);
+                }
+
                 break;
             case JsonArray list:
                 foreach (var item in list) if (item is not null) Name(item);

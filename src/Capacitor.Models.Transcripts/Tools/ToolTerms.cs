@@ -36,7 +36,7 @@ public static class ToolTerms {
         public const string Move   = "move";
     }
 
-    public static class Agent {
+    public static class AgentAction {
         public const string Spawn   = "spawn";
         public const string Message = "message";
         public const string List    = "list";

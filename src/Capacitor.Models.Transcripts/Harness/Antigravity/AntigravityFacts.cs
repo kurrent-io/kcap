@@ -26,7 +26,7 @@ public sealed class AntigravityFacts : LineFactProjection<AntigravityFactContext
         var status    = root.Str("status");
         var stepId    = TranscriptIds.AntigravityStep(line.Text);
         var place     = root.Num("step_index")?.ToString(CultureInfo.InvariantCulture);
-        var isTool    = root.Str("type") is { } type && type is not ("USER_INPUT" or "PLANNER_RESPONSE" or "USAGE") && AntigravityTranscriptEvents.CanProject(type);
+        var isTool    = root.Str("type") is { } type and not ("USER_INPUT" or "PLANNER_RESPONSE" or "USAGE") && AntigravityTranscriptEvents.CanProject(type);
 
         if (isTool && place is not null) {
             if (context.RunningSteps[place] is { } running) recording.PairedCallIds[stepId] = running;

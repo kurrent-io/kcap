@@ -61,7 +61,7 @@ public class CapturedSourcesTests {
 
             foreach (var fact in facts) {
                 await Assert.That(ToolFactCheck.Fault(fact.Payload, fact.EventId)).IsNull().Because(Written(fact));
-                await Assert.That(fact.Usage is null && !fact.UsageIsEcho && fact.CacheCreationTokens is null).IsTrue().Because("a charge is a fact of its own");
+                await Assert.That(fact is { Usage: null, UsageIsEcho: false, CacheCreationTokens: null }).IsTrue().Because("a charge is a fact of its own");
 
                 var back = CanonicalEventJson.TryParse(fact.EventType, CanonicalEventJson.Write(fact.Payload))!;
                 await Assert.That(CanonicalEventJson.Write(back)).IsEqualTo(CanonicalEventJson.Write(fact.Payload));

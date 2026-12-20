@@ -16,7 +16,7 @@ sealed class SourceJoin {
         _references = references;
 
         var ids = new Dictionary<string, CallIdHistory>(StringComparer.Ordinal);
-        foreach (var evt in log.Events)
+        foreach (var evt in log.Events) {
             switch (evt.Payload) {
                 case AssistantToolCallsGenerated p:
                     for (var slot = 0; slot < p.ToolCalls.Count; slot++) {
@@ -42,6 +42,7 @@ sealed class SourceJoin {
                     History(p.CallId).Report(evt);
                     break;
             }
+        }
 
         foreach (var paired in ids.Values.SelectMany(h => h.Settle())) _rows.Remove(paired);
         foreach (var report in ids.Values.SelectMany(h => h.Unplaced)) references.Unresolve(log.Source, report, null, "call_id");

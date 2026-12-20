@@ -96,7 +96,7 @@ static partial class ShellCommands {
 
     static bool IsFile(string operand) => operand.Length > 0 && operand != "-";
 
-    static IReadOnlyList<string>? Files(ShellArguments? arguments) =>
+    static string[]? Files(ShellArguments? arguments) =>
         arguments is { Operands.Length: > 0 } && arguments.Operands.All(IsFile) ? arguments.Operands : null;
 
     static ShellArguments? Counted(string name, string[] words) {
