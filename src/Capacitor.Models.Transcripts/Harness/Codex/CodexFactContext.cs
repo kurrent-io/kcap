@@ -6,6 +6,7 @@ namespace Capacitor.Models.Transcripts.Harness.Codex;
 public sealed class CodexFactContext : FactContext {
     internal CodexRolloutContext Recording { get; } = new();
 
+    /// Codex never writes the same line twice, so a copy is one delivered again soon after the first.
     const int MaxLines = 256;
 
     /// The ids of the last lines read, each once and in the order they were last written.
