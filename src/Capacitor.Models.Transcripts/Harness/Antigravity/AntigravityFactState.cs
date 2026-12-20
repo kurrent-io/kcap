@@ -12,7 +12,7 @@ sealed record AntigravityFactState {
     public IReadOnlyList<AntigravityPendingCall>?   PendingCalls  { get; init; }
     public IReadOnlyList<long>?                     Boundaries    { get; init; }
     public IReadOnlyList<AntigravityHeldResult>?    Held          { get; init; }
-    public Dictionary<string, AntigravityToolStep>? HeldSteps     { get; init; }
+    public Dictionary<Guid, AntigravityToolStep>?   HeldSteps     { get; init; }
     public IReadOnlyList<string>?                   UsageRows     { get; init; }
     public Dictionary<string, string>?              RunningSteps  { get; init; }
     public IReadOnlyList<string>?                   Commands      { get; init; }

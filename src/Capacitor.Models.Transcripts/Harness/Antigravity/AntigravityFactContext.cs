@@ -13,15 +13,16 @@ public sealed class AntigravityFactContext(string idScope) : FactContext {
     internal BoundedMap<bool> UsageRows { get; } = new(512);
 
     /// The step of each result waiting for its call, by its event id.
-    internal BoundedMap<AntigravityToolStep> HeldSteps { get; } = new(256);
+    internal Dictionary<Guid, AntigravityToolStep> HeldSteps { get; } = [];
 
     /// The calls not answered yet that run a command.
-    internal BoundedMap<bool> Commands { get; } = new(256);
+    internal HashSet<string> Commands { get; } = new(StringComparer.Ordinal);
 
     /// The call each step still running answers, by its place in the conversation.
-    internal BoundedMap<string> RunningSteps { get; } = new(64);
+    internal BoundedMap<string> RunningSteps { get; } = new(512);
 
-    /// Drops what the recording projection keeps only for a line delivered twice, which a fact source does not do.
+    /// Drops what no later step can ask for, and what the recording projection keeps only for a line delivered twice, which
+    /// a fact source does not do.
     internal void Trim() {
         Recording.Claimed.Clear();
         Recording.PairedCallIds.Clear();
@@ -33,7 +34,20 @@ public sealed class AntigravityFactContext(string idScope) : FactContext {
             Recording.CallPlanners.Remove(answered);
         }
 
-        while (Recording.BoundarySteps.Count > MaxBoundaries) Recording.BoundarySteps.Remove(Recording.BoundarySteps.Min);
+        foreach (var claimed in HeldSteps.Keys.Except(Recording.HeldResultIds).ToList()) HeldSteps.Remove(claimed);
+        Commands.IntersectWith(Recording.PendingCallIds.Concat(RunningSteps.Entries.Select(r => r.Value)));
+        TrimBoundaries(Recording.BoundarySteps);
+    }
+
+    /// The first one after a waiting call and the last one before a held result say which of the two can belong together, so
+    /// those stay however old they are.
+    void TrimBoundaries(SortedSet<long> steps) {
+        if (steps.Count <= MaxBoundaries) return;
+
+        var kept = steps.Reverse().Take(MaxBoundaries).ToHashSet();
+        foreach (var call in Recording.PendingCallIds.Select(id => Recording.CallSteps[id]).Where(s => s < long.MaxValue)) kept.Add(steps.GetViewBetween(call + 1, long.MaxValue).Min);
+        foreach (var held in Recording.Held.Where(h => h.Step > long.MinValue)) kept.Add(steps.GetViewBetween(long.MinValue, held.Step - 1).Max);
+        steps.IntersectWith(kept);
     }
 
     public override string Save() => JsonSerializer.Serialize(new AntigravityFactState {
@@ -45,8 +59,8 @@ public sealed class AntigravityFactContext(string idScope) : FactContext {
         Boundaries    = Recording.BoundarySteps.Count > 0 ? [.. Recording.BoundarySteps] : null,
         Held          = Recording.Held.Count > 0 ? Recording.Held : null,
         UsageRows     = UsageRows.Save()?.Keys.ToList(),
-        HeldSteps     = HeldSteps.Save(),
-        Commands      = Commands.Save()?.Keys.ToList(),
+        HeldSteps     = HeldSteps.Count > 0 ? HeldSteps : null,
+        Commands      = Commands.Count > 0 ? [.. Commands] : null,
         RunningSteps  = RunningSteps.Save(),
     }, AntigravityFactJsonContext.Default.AntigravityFactState);
 
@@ -67,8 +81,8 @@ public sealed class AntigravityFactContext(string idScope) : FactContext {
         recording.Held = [.. state.Held ?? []];
         recording.HeldResultIds.UnionWith(recording.Held.Select(h => h.EventId));
         foreach (var row in state.UsageRows ?? []) context.UsageRows.Set(row, true);
-        context.HeldSteps.Load(state.HeldSteps);
-        foreach (var call in state.Commands ?? []) context.Commands.Set(call, true);
+        foreach (var (held, step) in state.HeldSteps ?? []) context.HeldSteps[held] = step;
+        context.Commands.UnionWith(state.Commands ?? []);
         context.RunningSteps.Load(state.RunningSteps);
         return context;
     }
