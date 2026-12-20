@@ -7,8 +7,7 @@ public enum ToolUseGap {
     /// The record carries no call id.
     NoCallId,
 
-    /// Two calls with the same id, and no turn that tells them apart, were open at once, so neither a result nor a progress
-    /// report can be given to one.
+    /// A result or a progress report came while two calls with its id were open, and does not say which it is of.
     SharedCallId,
 
     /// A result that no call in its source is waiting for.

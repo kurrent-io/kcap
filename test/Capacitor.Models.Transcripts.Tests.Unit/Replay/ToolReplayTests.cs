@@ -153,41 +153,55 @@ public class ToolReplayTests {
         await Assert.That(combined.Extensions.Keys).IsEquivalentTo(["codex"]);
     }
 
-    static string InTurn(string? turn) => turn is null ? "{}" : $$$"""{"codex":{"turn_id":"{{{turn}}}"}}""";
+    static string Naming(string field, string? other) => other is null ? "{}" : $$$"""{"codex":{"{{{field}}}":"{{{(other.Length > 0 ? Id(other) : "")}}}"}}""";
+
+    static CanonicalEvent CallNaming(string name, string? result) =>
+        Call(name, [$$"""{"call_id":"c1","tool_name":"Read","arguments":{},"extensions":{{Naming("result_event_id", result)}} }"""]);
+
+    static CanonicalEvent ResultNaming(string name, string? call) =>
+        Event(name, CanonicalEventTypes.ToolResultReceived, $$"""{"call_id":"c1","result":"{{name}}","extensions":{{Naming("call_event_id", call)}} }""");
 
     [Test]
     [Arguments(null, null, true)]
-    [Arguments("T1", "T1", true)]
-    [Arguments("T1", "T2", false)]
-    [Arguments("T1", null, false)]
-    [Arguments(null, "T1", false)]
-    public async Task A_result_answers_a_call_that_names_the_same_turn(string? made, string? answered, bool isAnswer) {
-        var call   = Call("call", [$$"""{"call_id":"c1","tool_name":"Read","arguments":{},"extensions":{{InTurn(made)}} }"""]);
-        var result = Event("result", CanonicalEventTypes.ToolResultReceived, $$"""{"call_id":"c1","result":"a","extensions":{{InTurn(answered)}} }""");
+    [Arguments(null, "call", true)]
+    [Arguments("result", "", true)]
+    [Arguments(null, "", false)]
+    [Arguments(null, "other", false)]
+    [Arguments("other", null, false)]
+    public async Task A_result_that_came_first_answers_the_only_call_unless_either_names_another(string? result, string? call, bool isAnswer) {
+        var uses = Read(ResultNaming("result", call), CallNaming("call", result)).Uses;
 
-        foreach (var events in (CanonicalEvent[][])[[call, result], [result, call]]) {
-            var uses = Read(events).Uses;
-
-            await Assert.That(uses.Single(u => u.Call is not null).Result?.Body).IsEqualTo(isAnswer ? "a" : null);
-            await Assert.That(uses.Select(u => u.Gap)).IsEquivalentTo(isAnswer ? (ToolUseGap[])[ToolUseGap.None] : [ToolUseGap.None, ToolUseGap.NoCall]);
-        }
+        await Assert.That(uses.Single(u => u.Call is not null).Result?.Body).IsEqualTo(isAnswer ? "result" : null);
+        await Assert.That(uses.Select(u => u.Gap)).IsEquivalentTo(isAnswer ? (ToolUseGap[])[ToolUseGap.None] : [ToolUseGap.None, ToolUseGap.NoCall]);
     }
 
     [Test]
-    [Arguments("T2", true)]
-    [Arguments("T1", false)]
-    public async Task A_result_that_came_first_answers_a_call_when_it_is_the_only_one_of_its_turn(string turn, bool isAnswer) {
-        var uses = Read(Early("first", "T1"), Early("second", "T2"), Early("third", "T1"), Call("call", [$$"""{"call_id":"c1","tool_name":"Read","arguments":{},"extensions":{{InTurn(turn)}} }"""])).Uses;
+    public async Task A_result_that_came_first_is_of_neither_of_two_calls() =>
+        await Assert.That(Read(Result("result", "c1"), Call("a", "c1"), Call("b", "c1")).Uses.Where(u => u.Call is not null).Select(u => u.State)).IsEquivalentTo([ToolUseState.Pending, ToolUseState.Pending]);
 
-        await Assert.That(uses.Single(u => u.Call is not null).Result?.Body).IsEqualTo(isAnswer ? "second" : null);
-        await Assert.That(uses.Count(u => u.Gap == ToolUseGap.NoCall)).IsEqualTo(isAnswer ? 2 : 3);
+    [Test]
+    public async Task Each_result_answers_the_call_it_names_while_others_wait() {
+        var uses = Read(CallNaming("a", null), CallNaming("b", null), CallNaming("c", null), Progress("half", "c1"), ResultNaming("of b", "b"), ResultNaming("of none", ""), ResultNaming("of a", "a"), ResultNaming("of b again", "b")).Uses;
 
-        static CanonicalEvent Early(string name, string turn) => Event(name, CanonicalEventTypes.ToolResultReceived, $$"""{"call_id":"c1","result":"{{name}}","extensions":{{InTurn(turn)}} }""");
+        await Assert.That(uses.Select(u => (u.Call is null, u.Result?.Body, u.Gap))).IsEquivalentTo(
+            [(false, "of a", ToolUseGap.None), (false, "of b", ToolUseGap.None), (false, null, ToolUseGap.SharedCallId), (true, "of none", ToolUseGap.NoCall), (true, (string?)"of b again", ToolUseGap.NoCall)],
+            CollectionOrdering.Matching);
+    }
+
+    /// The one a call names may not be its own, which only another result of it tells.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_call_has_the_early_result_it_names_until_one_of_its_own_comes(bool hasItsOwn) {
+        var uses = Read([ResultNaming("first", ""), ResultNaming("second", ""), CallNaming("call", "first"), .. hasItsOwn ? (CanonicalEvent[])[ResultNaming("own", null)] : []]).Uses;
+
+        await Assert.That(uses.Single(u => u.Call is not null).Result?.Body).IsEqualTo(hasItsOwn ? "own" : "first");
+        await Assert.That(uses.Where(u => u.Call is null).Select(u => u.Result!.Body)).IsEquivalentTo(hasItsOwn ? (string[])["first", "second"] : ["second"]);
     }
 
     [Test]
     public async Task A_correction_does_not_say_whose_a_result_is() {
-        var corrected = Amend("late", "result", $""" "outcome":"failed","extensions":{InTurn("T2")} """);
+        var corrected = Amend("late", "result", $""" "outcome":"failed","extensions":{Naming("call_event_id", "other")} """);
 
         foreach (var events in (CanonicalEvent[][])[[Result("result", "c1"), corrected, Call("call", "c1")], [Call("call", "c1"), Result("result", "c1"), corrected]])
             await Assert.That(Read(events).Uses.Single().Result!.Outcome).IsEqualTo("failed");

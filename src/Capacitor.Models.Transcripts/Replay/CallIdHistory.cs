@@ -2,9 +2,9 @@ using Row = Capacitor.Models.Transcripts.Replay.SourceJoin.Row;
 
 namespace Capacitor.Models.Transcripts.Replay;
 
-/// What one source recorded under one call id and one turn, in stream order. A record that names a turn is never of a call
-/// that names another or none, so each turn is a history of its own. A result belongs to the one call waiting for it; when
-/// two are, or none is, nothing says whose it is.
+/// What one source recorded under one call id, in stream order. A call and a result belong together when one names the
+/// other's event. When neither names any, the result is of the one call waiting for it; when two are, nothing says whose it
+/// is.
 sealed class CallIdHistory {
     readonly List<Row>            _open    = [];
     readonly List<Row>            _orphans = [];
@@ -18,43 +18,67 @@ sealed class CallIdHistory {
     public void Request(Row call) {
         _calls++;
         _open.Add(call);
-        if (_open.Count > 1) foreach (var row in _open) row.Gap = ToolUseGap.SharedCallId;
     }
 
     /// The call the result answers, or null when it stays a row of its own.
     public Row? Answer(Row result) {
-        if (_open is [var call]) {
-            call.Result = result.Result;
-            call.Gap    = ToolUseGap.None;
-            _open.Clear();
+        var call = result.Names is { } named ? _open.Find(c => c.Key.EventId == named) : _open is [var only] ? only : null;
+        if (call is not null) {
+            Pair(call, result);
             return call;
         }
 
-        result.Gap = _open.Count == 0 ? ToolUseGap.NoCall : ToolUseGap.SharedCallId;
-        if (_open.Count == 0) _orphans.Add(result);
+        if (result.Names is null && _open.Count > 0) {
+            Share();
+            result.Gap = ToolUseGap.SharedCallId;
+        } else {
+            result.Gap = ToolUseGap.NoCall;
+            _orphans.Add(result);
+        }
+
         return null;
     }
 
     /// Progress never replaces a final result, so one that arrives late is dropped.
     public void Report(CanonicalEvent progress) {
-        if (_open is [var call]) call.Progress = progress;
-        else if (_open.Count > 1) Unplaced.Add(progress);
-        else if (_calls == 0) _early.Add(progress);
+        if (_open is [var call]) {
+            call.Progress = progress;
+        } else if (_open.Count > 1) {
+            Share();
+            Unplaced.Add(progress);
+        } else if (_calls == 0) {
+            _early.Add(progress);
+        }
     }
 
-    /// Joins halves that arrived in the wrong order, once the whole history is known: only when it has one call and one
-    /// result, so no other pair is possible. Returns the rows that are now part of their call's.
-    public IEnumerable<Row> Settle() {
-        if (_calls == 1 && _open is [var call]) {
-            if (_early.Count > 0) call.Progress ??= _early[^1];
-            if (_orphans is [var early]) {
-                call.Result = early.Result;
-                return [early];
-            }
-        } else {
-            Unplaced.AddRange(_early);
+    /// Joins halves that arrived in the wrong order, once the whole history is known: those that name each other, and those
+    /// that name nothing when there is one call and one result, so no other pair is possible. Returns the rows that are now
+    /// part of their call's.
+    public List<Row> Settle() {
+        if (_calls == 1 && _open is [var waiting] && _early.Count > 0) waiting.Progress ??= _early[^1];
+        else Unplaced.AddRange(_early);
+
+        var paired = new List<Row>();
+        foreach (var call in _open.ToList()) {
+            var early = _orphans.Find(r => r.Names == call.Key.EventId || call.Names == r.Key.EventId);
+            if (early is null && _calls == 1 && call.Names is null && _orphans.FindAll(r => r.Names is null) is [var only]) early = only;
+            if (early is null) continue;
+
+            Pair(call, early);
+            _orphans.Remove(early);
+            paired.Add(early);
         }
 
-        return [];
+        return paired;
+    }
+
+    void Pair(Row call, Row result) {
+        call.Result = result.Result;
+        call.Gap    = ToolUseGap.None;
+        _open.Remove(call);
+    }
+
+    void Share() {
+        foreach (var call in _open) call.Gap = ToolUseGap.SharedCallId;
     }
 }

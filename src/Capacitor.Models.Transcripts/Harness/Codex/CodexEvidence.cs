@@ -45,10 +45,11 @@ public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? Rec
     internal static string KindOf(string? first, string second) => first == CodexItem.Command ? first : second;
 
     /// The result of a call whose output never came, or that has none: an item Codex ran inside a script.
-    internal CanonicalEvent Result(string callId, CodexCall call) {
+    /// <param name="call">What it says of its call, as <see cref="PairEvidence.Call"/>.</param>
+    internal CanonicalEvent Result(string callId, string? call) {
         var result = new ToolResultReceived { CallId = callId, Outcome = ToolTerms.Outcome.Unknown, Origin = ToolTerms.Origin.Reported };
         Complete(result);
-        CodexExtension.InTurn(result.Extensions, call.NamedTurn);
+        CodexExtension.Name(result.Extensions, PairEvidence.Call, call);
         if (HasOutput) (result.Details ??= new()).OutputTruncated = true;
         return FactEvents.Result(result, TranscriptIds.CodexCompletion(RecordId), At, RecordTimestamp);
     }

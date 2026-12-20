@@ -15,11 +15,6 @@ public static class CodexExtension {
     public const string Patch        = "patch";
     public const string Task         = "task";
 
-    /// The turn of a call whose id another one had before, or that an output came before, and of its result; and of an output
-    /// that no call was waiting for. Nothing else tells a reader which of the calls with an id a result belongs to. Empty
-    /// when the turn is not known, which is still another answer than none.
-    public const string TurnId = TurnEvidence.Field;
-
     /// A user message's field, as CodexUserMessageExtension packs it.
     public const string ContentItemKinds = "content_item_kinds";
 
@@ -31,11 +26,12 @@ public static class CodexExtension {
         return block;
     }
 
-    internal static void InTurn(MapField<string, Struct> extensions, string? turn) {
-        if (turn is null) return;
+    /// Names the event of the other half of a call, under a field of <see cref="PairEvidence"/>.
+    internal static void Name(MapField<string, Struct> extensions, string field, string? eventId) {
+        if (eventId is null) return;
 
         var block = new Struct();
-        block.Fields[TurnId] = Value.ForString(turn);
+        block.Fields[field] = Value.ForString(eventId);
         Merge(extensions, block);
     }
 

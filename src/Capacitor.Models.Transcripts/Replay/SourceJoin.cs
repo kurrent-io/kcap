@@ -1,6 +1,4 @@
 using Capacitor.Models.Transcripts.Tools;
-using Google.Protobuf.Collections;
-using Google.Protobuf.WellKnownTypes;
 using Kurrent.Agent.Schema.Events;
 
 namespace Capacitor.Models.Transcripts.Replay;
@@ -17,30 +15,30 @@ sealed class SourceJoin {
         _log        = log;
         _references = references;
 
-        var ids = new Dictionary<(string CallId, string? Turn), CallIdHistory>();
+        var ids = new Dictionary<string, CallIdHistory>(StringComparer.Ordinal);
         foreach (var evt in log.Events)
             switch (evt.Payload) {
                 case AssistantToolCallsGenerated p:
                     for (var slot = 0; slot < p.ToolCalls.Count; slot++) {
                         var call = p.ToolCalls[slot];
-                        var row  = new Row(new(log.Source, evt.EventId, slot), evt) { Call = ToolFactView.Of(call) };
+                        var row  = new Row(new(log.Source, evt.EventId, slot), evt) { Call = ToolFactView.Of(call), Names = PairEvidence.Of(call.Extensions, PairEvidence.Result) };
                         _rows.Add(row);
                         if (call.CallId.Length == 0) row.Gap = ToolUseGap.NoCallId;
-                        else History(call.CallId, call.Extensions).Request(row);
+                        else History(call.CallId).Request(row);
                     }
 
                     break;
                 case ToolResultReceived p:
-                    var answer = new Row(new(log.Source, evt.EventId, 0), evt) { Result = evt };
+                    var answer = new Row(new(log.Source, evt.EventId, 0), evt) { Result = evt, Names = PairEvidence.Of(p.Extensions, PairEvidence.Call) };
                     if (p.CallId.Length == 0) answer.Gap = ToolUseGap.NoCallId;
-                    var answered = p.CallId.Length == 0 ? null : History(p.CallId, p.Extensions).Answer(answer);
+                    var answered = p.CallId.Length == 0 ? null : History(p.CallId).Answer(answer);
                     if (answered is null) _rows.Add(answer);
                     break;
                 case ToolProgressReported p when ToolFactCheck.Fault(p, evt.EventId) is { } fault:
                     references.Reject(log.Source, evt, null, fault);
                     break;
                 case ToolProgressReported p:
-                    History(p.CallId, p.Extensions).Report(evt);
+                    History(p.CallId).Report(evt);
                     break;
             }
 
@@ -53,9 +51,8 @@ sealed class SourceJoin {
         Amend();
         return;
 
-        CallIdHistory History(string callId, MapField<string, Struct> extensions) {
-            var key = (callId, TurnEvidence.Of(extensions));
-            if (!ids.TryGetValue(key, out var history)) ids[key] = history = new();
+        CallIdHistory History(string callId) {
+            if (!ids.TryGetValue(callId, out var history)) ids[callId] = history = new();
             return history;
         }
     }
@@ -109,6 +106,8 @@ sealed class SourceJoin {
         public ToolUseKey           Key        => key;
         public CanonicalEvent       Event      => evt;
         public ToolCallInfo?        Call       { get; init; }
+        /// The event its own record says is the other half; the empty id when it says that there is none.
+        public Guid?                Names      { get; init; }
         public CanonicalEvent?      Result     { get; set; }
         public CanonicalEvent?      Progress   { get; set; }
         public ToolUseGap           Gap        { get; set; }
