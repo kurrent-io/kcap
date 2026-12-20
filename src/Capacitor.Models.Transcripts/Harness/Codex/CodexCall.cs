@@ -29,6 +29,9 @@ public sealed class CodexCall {
 
     internal bool IsOpen => IsAsked && Result is null;
 
+    /// Both its request and its output have come.
+    internal bool IsWhole => IsAsked && Result is not null;
+
     /// Whether a record of <paramref name="itemType"/> can be about the call.
     internal bool Covers(string itemType) =>
         ItemType is null || ItemType == itemType

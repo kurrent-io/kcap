@@ -544,17 +544,24 @@ public class CodexFactsTests {
         await Assert.That(uses.Select(u => (u.Call?.Operations.Single().FileRead.Path, u.Result?.Body))).IsEquivalentTo([((string?)"a.cs", (string?)"a"), ("b.cs", "b")]);
     }
 
-    [Test]
-    public async Task What_is_saved_stops_growing_when_one_id_is_used_for_everything() {
-        await Assert.That(Saved(600)).IsLessThan(Saved(200) + 200);
+    static string Counted(int second, int tokens) => Line(second, "event_msg", $$"""{"type":"token_count","info":{"last_token_usage":{"input_tokens":{{tokens}} } } }""");
 
-        static int Saved(int turns) {
+    /// Only what still waits for its other half may make it grow.
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task What_is_saved_stops_growing_with_calls_that_have_their_output(bool haveOneId) {
+        await Assert.That(Saved(900)).IsLessThan(Saved(300) + 1000);
+
+        int Saved(int turns) {
             var projection = FactProjection.For("codex")!;
             var context    = projection.CreateContext("sess", null);
             var number     = 0;
-            foreach (var line in Enumerable.Range(0, turns).SelectMany(t => (string[])[OutputOf(1, $"T{t}", "c1", "a"), EndedIn(2, $"U{t}", "c1", 2)])) projection.Project(line, ++number, FactSource.Received, context);
+            foreach (var line in Enumerable.Range(0, turns).SelectMany(t => Whole(t, $"T{t}", haveOneId ? "c1" : $"c{t}"))) projection.Project(line, ++number, FactSource.Received, context);
             return context.Save().Length;
         }
+
+        static string[] Whole(int number, string turn, string callId) => [CommandOf(1, turn, callId, "ls"), OutputOf(2, turn, callId, "a"), EndedIn(3, turn, callId, 2), Counted(4, number + 1)];
     }
 
     [Test]
@@ -628,10 +635,7 @@ public class CodexFactsTests {
     [Arguments(600, false)]
     [Arguments(20, true)]
     public async Task A_call_gets_its_output_however_many_wait_after_it(int others, bool haveItsId) {
-        string[] lines = [
-            CommandOf(1, "T0", "c1", "cat a.cs"), .. Enumerable.Range(1, others).Select(i => CommandOf(2, $"T{i}", haveItsId ? "c1" : $"other{i}", "ls")), OutputOf(3, "T0", "c1", "a"),
-        ];
-        var uses = RecordedEvents.Read([.. new FactSource(FactProjection.For("codex")!, restarts: false).All(lines)]).Uses;
+        var uses = AfterOthers([CommandOf(1, "T0", "c1", "cat a.cs")], others, i => [CommandOf(2, $"T{i}", haveItsId ? "c1" : $"other{i}", "ls")], OutputOf(3, "T0", "c1", "a"));
 
         await Assert.That(uses.Count).IsEqualTo(others + 1);
         await Assert.That(uses[0].Result?.Body).IsEqualTo("a");
@@ -647,6 +651,30 @@ public class CodexFactsTests {
         foreach (var uses in (IReadOnlyList<ToolUse>[])[RecordedEvents.Read([.. events]).Uses, RecordedEvents.ReadPage([.. events.Skip(1)]).Uses])
             await Assert.That(uses.Single(u => u.Result is not null).Call).IsNull();
     }
+
+    [Test]
+    [Arguments(300, false)]
+    [Arguments(20, true)]
+    public async Task An_output_waits_for_its_call_however_much_comes_between(int others, bool haveItsId) {
+        var uses = AfterOthers([OutputOf(1, "T0", "c1", "a")], others, i => [CommandOf(2, $"T{i}", IdOf(i), "ls"), OutputOf(2, $"T{i}", IdOf(i), "b")], CommandOf(3, "T0", "c1", "cat a.cs"));
+
+        await Assert.That(uses.Single(u => u.Call?.Operations.SingleOrDefault()?.FileRead?.Path == "a.cs").Result?.Body).IsEqualTo("a");
+
+        string IdOf(int i) => haveItsId ? "c1" : $"other{i}";
+    }
+
+    [Test]
+    [Arguments(300, false)]
+    [Arguments(20, true)]
+    public async Task How_a_call_ended_waits_for_it_however_much_comes_between(int others, bool haveItsId) {
+        var uses = AfterOthers(
+            [EndedIn(1, "T0", "c1", 2)], others, i => [EndedIn(2, $"T{i}", haveItsId ? "c1" : $"other{i}", 1)], CommandOf(3, "T0", "c1", "cat a.cs"), OutputOf(4, "T0", "c1", "a"));
+
+        await Assert.That(uses.Single().Result?.Details?.ExitCode).IsEqualTo(2);
+    }
+
+    static IReadOnlyList<ToolUse> AfterOthers(string[] first, int others, Func<int, string[]> other, params string[] last) =>
+        RecordedEvents.Read([.. new FactSource(FactProjection.For("codex")!, restarts: false).All([.. first, .. Enumerable.Range(1, others).SelectMany(other), .. last])]).Uses;
 
     static string Patched(int second, string callId) => Patched(second, "T1", callId);
 
@@ -819,8 +847,6 @@ public class CodexFactsTests {
                 await Assert.That(Projected([.. lines[..(after + 1)], lines[line], .. lines[(after + 1)..]])).IsEquivalentTo(once, CollectionOrdering.Matching).Because($"line {line} is there again after line {after}");
 
         static List<string> Projected(string[] lines) => [.. new FactSource(FactProjection.For("codex")!).All(lines).Select(e => $"{e.EventId} {e.Payload}")];
-
-        static string Counted(int second, int tokens) => Line(second, "event_msg", $$"""{"type":"token_count","info":{"last_token_usage":{"input_tokens":{{tokens}} } } }""");
     }
 
     /// Each copy is compared with the last lines read, and is one of them itself.

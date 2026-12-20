@@ -15,7 +15,7 @@ public sealed record CodexFactState {
     public bool?                                 ClusterFinalized { get; init; }
     public IReadOnlyList<string>?                PendingSearches  { get; init; }
     public Dictionary<Guid, string>?             AssignedSearches { get; init; }
-    public Dictionary<string, CodexCallHistory>? Open             { get; init; }
+    public Dictionary<string, CodexCallHistory>? Waiting          { get; init; }
     public Dictionary<string, CodexCallHistory>? Settled          { get; init; }
 }
 

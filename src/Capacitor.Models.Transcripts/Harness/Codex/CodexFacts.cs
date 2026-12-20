@@ -65,7 +65,7 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
 
     protected override IReadOnlyList<CanonicalEvent> Finish(CodexFactContext context) {
         var events = new List<CanonicalEvent>();
-        foreach (var (callId, history) in context.Open.ToList()) {
+        foreach (var (callId, history) in context.Waiting.ToList()) {
             foreach (var call in history.Calls.Where(c => c.IsOpen)) Complete(callId, call, history, events);
             context.Keep(callId, history);
         }

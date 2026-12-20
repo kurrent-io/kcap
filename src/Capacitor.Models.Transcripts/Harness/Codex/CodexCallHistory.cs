@@ -3,7 +3,7 @@ namespace Capacitor.Models.Transcripts.Harness.Codex;
 /// Everything recorded under one call id. The id alone does not say which call a record is of: Codex can use it again in a
 /// later turn, and an item that is another call can have it.
 public sealed class CodexCallHistory {
-    const int MaxCalls = 16;
+    const int MaxWhole = 16;
 
     /// In the order they were first seen, by a request or by an output.
     public List<CodexCall> Calls { get; init; } = [];
@@ -11,7 +11,8 @@ public sealed class CodexCallHistory {
     /// How calls ended of which nothing else was seen yet, one for each turn.
     public List<CodexEvidence> Endings { get; init; } = [];
 
-    internal bool IsOpen => Calls.Exists(c => c.IsOpen);
+    /// Whether a record is still to come that only this can tell what it goes with.
+    internal bool Waits => Endings.Count > 0 || Calls.Exists(c => !c.IsWhole);
 
     internal IEnumerable<CodexCall> OpenIn(string? turn) => Calls.Where(c => c.IsOpen && c.Turn == turn);
 
@@ -99,13 +100,12 @@ public sealed class CodexCallHistory {
                 return;
         }
 
-        if (Endings.Count == MaxCalls) Endings.RemoveAt(0);
         Endings.Add(ending);
     }
 
-    /// Past the bound the oldest call that has its output goes, and none when all of them wait.
+    /// Past the bound the oldest whole call goes, and never one that waits for its request or its output.
     void Add(CodexCall call) {
-        if (Calls.Count >= MaxCalls && Calls.Find(c => !c.IsOpen) is { } answered) Calls.Remove(answered);
+        if (Calls.Count >= MaxWhole && Calls.Find(c => c.IsWhole) is { } whole) Calls.Remove(whole);
         Calls.Add(call);
     }
 }

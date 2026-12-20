@@ -15,11 +15,11 @@ public sealed class CodexFactContext : FactContext {
     /// The turn the source is in.
     internal string? Turn { get; set; }
 
-    /// By call id, while a call with it still waits for its output. Unbounded: with one forgotten, its output is of no call,
-    /// and a later call with its id looks like the only one.
-    internal OrderedDictionary<string, CodexCallHistory> Open { get; } = new(StringComparer.Ordinal);
+    /// By call id, while a request, an output or an ending with it waits for what goes with it. Unbounded: with one forgotten
+    /// what comes later is of no call, and a later call with its id looks like the only one.
+    internal OrderedDictionary<string, CodexCallHistory> Waiting { get; } = new(StringComparer.Ordinal);
 
-    /// The other ones. Codex writes a call's structured outcome within a few lines of its output.
+    /// The other ones, for a late ending: Codex writes it within a few lines of the output.
     internal BoundedMap<CodexCallHistory> Settled { get; } = new(256);
 
     /// False for a line that was read already. One written twice is one record, so a copy must change nothing kept here.
@@ -30,15 +30,15 @@ public sealed class CodexFactContext : FactContext {
         return !isCopy;
     }
 
-    internal CodexCallHistory History(string callId) => Open.GetValueOrDefault(callId) ?? Settled[callId] ?? new();
+    internal CodexCallHistory History(string callId) => Waiting.GetValueOrDefault(callId) ?? Settled[callId] ?? new();
 
     /// Puts back what <see cref="History"/> gave out, where it belongs now.
     internal void Keep(string callId, CodexCallHistory history) {
-        if (history.IsOpen) {
+        if (history.Waits) {
             Settled.Remove(callId);
-            Open[callId] = history;
+            Waiting[callId] = history;
         } else {
-            Open.Remove(callId);
+            Waiting.Remove(callId);
             Settled.Set(callId, history);
         }
     }
@@ -52,7 +52,7 @@ public sealed class CodexFactContext : FactContext {
         ClusterFinalized = Recording.ClusterFinalized ? true : null,
         PendingSearches  = Recording.PendingWebSearchCallIds.Count > 0 ? [.. Recording.PendingWebSearchCallIds] : null,
         AssignedSearches = Recording.AssignedWebSearchCallIds.Count > 0 ? Recording.AssignedWebSearchCallIds : null,
-        Open             = Open.Count > 0 ? new(Open) : null,
+        Waiting          = Waiting.Count > 0 ? new(Waiting) : null,
         Settled          = Settled.Save(),
     }, CodexFactJsonContext.Default.CodexFactState);
 
@@ -74,7 +74,7 @@ public sealed class CodexFactContext : FactContext {
             recording.EnqueuedWebSearchCallIds.Add(id);
         }
 
-        foreach (var (id, history) in state.Open ?? []) context.Open[id] = history;
+        foreach (var (id, history) in state.Waiting ?? []) context.Waiting[id] = history;
         context.Settled.Load(state.Settled);
         return context;
     }
