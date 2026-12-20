@@ -21,8 +21,7 @@ public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? Rec
     /// Completes a result whose own text says less.
     internal void Complete(ToolResultReceived result) {
         var evidence = Read();
-        result.Outcome = VerdictOf(result.Outcome, result.Details).With(VerdictOf(evidence.Outcome, evidence.Details)).Outcome;
-        if (evidence.Details is { } details) result.Details = ToolResultCorrection.Merge(result.Details, details);
+        (result.Outcome, result.Details) = Join((result.Outcome, result.Details), evidence);
         foreach (var (slug, block) in evidence.Extensions) result.Extensions[slug] = block;
     }
 
@@ -30,8 +29,7 @@ public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? Rec
     internal CodexEvidence With(CodexEvidence later) {
         var evidence = Read();
         var more     = later.Read();
-        evidence.Outcome = VerdictOf(evidence.Outcome, evidence.Details).With(VerdictOf(more.Outcome, more.Details)).Outcome;
-        if (more.Details is { } details) evidence.Details = ToolResultCorrection.Merge(evidence.Details, details);
+        (evidence.Outcome, evidence.Details) = Join((evidence.Outcome, evidence.Details), more);
         foreach (var (slug, block) in more.Extensions) evidence.Extensions[slug] = block;
         return this with {
             Json      = evidence.ToString(),
@@ -54,5 +52,10 @@ public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? Rec
         return FactEvents.Result(result, TranscriptIds.CodexCompletion(RecordId), At, RecordTimestamp);
     }
 
-    internal static CodexVerdict VerdictOf(string outcome, ToolResultDetails? details) => new(outcome, details?.HasExitCode == true);
+    static (string, ToolResultDetails?) Join((string Outcome, ToolResultDetails? Details) known, ToolResultAmended more) {
+        var verdict = CodexVerdict.Of(known.Outcome, known.Details).With(CodexVerdict.Of(more.Outcome, more.Details));
+        var details = more.Details is { } added ? ToolResultCorrection.Merge(known.Details, added) : known.Details;
+        if (verdict.ExitCode is { } exit) details!.ExitCode = exit;
+        return (verdict.Outcome, details);
+    }
 }

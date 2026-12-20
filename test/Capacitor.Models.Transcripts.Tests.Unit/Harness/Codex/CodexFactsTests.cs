@@ -142,7 +142,7 @@ public class CodexFactsTests {
         Line(second, "event_msg", $$"""{"type":"exec_command_end","turn_id":"{{turn}}","call_id":"{{callId}}","exit_code":{{exitCode}},"status":"failed"}""");
 
     static string CompletedCommand(int second, string turn, string callId, int exitCode) =>
-        Completed(second, turn, $$"""{"type":"CommandExecution","id":"{{callId}}","command":["make"],"status":"failed","exit_code":{{exitCode}}}""");
+        Completed(second, turn, $$"""{"type":"CommandExecution","id":"{{callId}}","command":["make"],"status":"{{(exitCode == 0 ? "completed" : "failed")}}","exit_code":{{exitCode}}}""");
 
     [Test]
     [Arguments(false)]
@@ -260,10 +260,31 @@ public class CodexFactsTests {
             await Assert.That((result.Outcome, result.Details?.HasExitCode == true ? result.Details.ExitCode : (int?)null, result.Details?.AppliedChanges?.Items.Count))
                 .IsEqualTo((outcome, exitCode, isPatched ? 1 : (int?)null)).Because(string.Join(", ", order.Select(l => Array.IndexOf(lines, l))));
         }
-
-        static IEnumerable<string[]> Orders(string[] lines) =>
-            lines.Length < 2 ? [lines] : lines.SelectMany((first, i) => Orders([.. lines[..i], .. lines[(i + 1)..]]).Select(rest => (string[])[first, .. rest]));
     }
+
+    /// Nothing tells which of two records is right, so the one that reports a failure is kept, with its own code.
+    [Test]
+    [Arguments(2, 0, 0, 2)]
+    [Arguments(0, 2, 0, 2)]
+    [Arguments(0, 0, 2, 2)]
+    [Arguments(0, 2, 3, 3)]
+    [Arguments(0, -1, 0, -1)]
+    [Arguments(0, 0, 0, 0)]
+    public async Task Records_with_different_exit_codes_come_to_the_same_in_any_order(int header, int ending, int item, int exitCode) {
+        string[] lines = [
+            Command(1, "c1", "make"), Output(2, "c1", $@"Process exited with code {header}\nOutput:\nno"), EndedIn(3, "T1", "c1", ending), CompletedCommand(4, "T1", "c1", item),
+        ];
+
+        foreach (var order in Orders(lines).Where(o => Array.IndexOf(o, lines[0]) < Array.IndexOf(o, lines[3]))) {
+            var result = FactSource.Read("codex", [Turn(0, "T1"), .. order]).Uses.Single().Result!;
+
+            await Assert.That((result.Outcome, result.Details!.ExitCode)).IsEqualTo((exitCode == 0 ? ToolTerms.Outcome.Succeeded : ToolTerms.Outcome.Failed, exitCode))
+                .Because(string.Join(", ", order.Select(l => Array.IndexOf(lines, l))));
+        }
+    }
+
+    static IEnumerable<string[]> Orders(string[] lines) =>
+        lines.Length < 2 ? [lines] : lines.SelectMany((first, i) => Orders([.. lines[..i], .. lines[(i + 1)..]]).Select(rest => (string[])[first, .. rest]));
 
     /// The ending names the turn of a call that was never recorded, so the output it ends is not the later call's.
     [Test]
@@ -725,13 +746,25 @@ public class CodexFactsTests {
     /// What was refused made no other end, whatever else is recorded of it.
     [Test]
     public async Task A_refusal_stands_in_any_order() {
-        var refused = Line(2, "event_msg", """{"type":"exec_command_end","turn_id":"T1","call_id":"c1","status":"declined"}""");
-        var patched = Line(3, "event_msg", """{"type":"patch_apply_end","turn_id":"T1","call_id":"c1","success":false}""");
-        var ended   = EndedIn(4, "T1", "c1", 2);
+        string[] lines = [
+            Line(2, "event_msg", """{"type":"exec_command_end","turn_id":"T1","call_id":"c1","status":"declined"}"""),
+            Line(3, "event_msg", """{"type":"patch_apply_end","turn_id":"T1","call_id":"c1","success":false}"""),
+            EndedIn(4, "T1", "c1", 2),
+            Completed(5, "T1", """{"type":"CommandExecution","id":"c1","command":["make"],"status":"cancelled"}"""),
+            Output(6, "c1", "no"),
+        ];
 
-        foreach (var lines in (string[][])[[refused, patched, ended], [patched, refused, ended], [ended, patched, refused]])
-            foreach (var order in (string[][])[[Output(5, "c1", "no"), .. lines], [.. lines, Output(5, "c1", "no")]])
-                await Assert.That(FactSource.Read("codex", [Turn(0, "T1"), Command(1, "c1", "make"), .. order]).Uses.Single().Result!.Outcome).IsEqualTo(ToolTerms.Outcome.Denied);
+        foreach (var order in Orders(lines))
+            await Assert.That(FactSource.Read("codex", [Turn(0, "T1"), Command(1, "c1", "make"), .. order]).Uses.Single().Result!.Outcome).IsEqualTo(ToolTerms.Outcome.Denied)
+                .Because(string.Join(", ", order.Select(l => Array.IndexOf(lines, l))));
+    }
+
+    [Test]
+    public async Task An_ending_that_says_what_the_output_said_corrects_nothing() {
+        var events = new FactSource(FactProjection.For("codex")!).All([Turn(0, "T1"), Command(1, "c1", "make"), Output(2, "c1", @"Process exited with code 2\nOutput:\nno"), EndedIn(3, "T1", "c1", 2)]);
+
+        await Assert.That(events.Count(e => e.EventType == CanonicalEventTypes.ToolResultReceived)).IsEqualTo(1);
+        await Assert.That(events.Any(e => e.EventType == CanonicalEventTypes.ToolResultAmended)).IsFalse();
     }
 
     /// Text under the header is the command's own, so it cannot say how the command ended.

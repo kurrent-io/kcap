@@ -113,10 +113,10 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
         }
     }
 
-    static CodexAnswered Answered(CanonicalEvent result, CodexHeader? header = null) =>
-        new(result.EventId, VerdictOf((ToolResultReceived)result.Payload), header);
-
-    static CodexVerdict VerdictOf(ToolResultReceived result) => CodexEvidence.VerdictOf(result.Outcome, result.Details);
+    static CodexAnswered Answered(CanonicalEvent evt, CodexHeader? header = null) {
+        var result = (ToolResultReceived)evt.Payload;
+        return new(evt.EventId, CodexVerdict.Of(result.Outcome, result.Details), header);
+    }
 
     static void Settle(ToolResultReceived result, CanonicalEvent evt, JsonElement? payload, CodexFactContext context) {
         var history = context.History(result.CallId);
@@ -142,11 +142,7 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
 
         if (call is null) return;
 
-        if (call.Ended is { } ended) {
-            ended.Complete(result);
-            header = header?.Beside(ended.Read());
-        }
-
+        call.Ended?.Complete(result);
         PairEvidence.Name(result.Extensions, PairEvidence.Call, history.NameOf(call));
         call.Answer(Answered(evt, header));
         context.Keep(result.CallId, history);
@@ -176,11 +172,13 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
 
     static List<CanonicalEvent> Amend(string callId, CodexCall call, ToolResultAmended amendment, CodexRecord record) {
         var answered = call.Result!;
-        var verdict  = answered.Verdict.With(CodexEvidence.VerdictOf(amendment.Outcome, amendment.Details));
-        if (verdict.Outcome != amendment.Outcome || verdict.Outcome == ToolTerms.Outcome.Unknown) amendment.ClearOutcome();
+        var verdict  = answered.Verdict.With(CodexVerdict.Of(amendment.Outcome, amendment.Details));
+        if (verdict.Outcome == answered.Verdict.Outcome) amendment.ClearOutcome();
+        if (verdict.ExitCode == answered.Verdict.ExitCode) amendment.Details?.ClearExitCode();
+        if (amendment.Details?.CalculateSize() == 0) amendment.Details = null;
         if (amendment is { HasOutcome: false, Details: null, Extensions.Count: 0 }) return [];
 
-        call.Result = answered with { Verdict = verdict, Header = answered.Header?.Beside(amendment) };
+        call.Result = answered with { Verdict = verdict };
         return [FactEvents.Amend(record.Id, callId, answered.EventId, record.At, record.Timestamp, amendment)];
     }
 
