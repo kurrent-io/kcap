@@ -94,7 +94,7 @@ public class AntigravityFactsTests {
     /// A prompt between a call and a result says that the result is not the call's, however much came after it.
     [Test]
     public async Task A_result_never_answers_a_call_from_before_an_old_prompt() {
-        var prompts = Enumerable.Range(4, 100).Select(Prompt);
+        string[] prompts = [.. Enumerable.Range(4, 100).Select(Prompt)];
 
         await Assert.That(FactSource.Read("antigravity", [Calls(0, 1), Prompt(2), .. prompts, Step(3, "DONE", "text")]).Uses.Single().Result).IsNull();
         await Assert.That(FactSource.Read("antigravity", [Step(3, "DONE", "text"), Prompt(2), .. prompts, Calls(0, 1)]).Uses.Single().Result).IsNull();
