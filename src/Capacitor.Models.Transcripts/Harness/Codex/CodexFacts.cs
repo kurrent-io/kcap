@@ -140,7 +140,11 @@ public sealed class CodexFacts : LineFactProjection<CodexFactContext> {
             if (tool is null) header = CodexOutputHeader.Read(result.Result, status, evt.Timestamp, evt.RecordTimestamp);
         }
 
-        if (call is null) return;
+        if (call is null) {
+            // Several calls wait for it. A reader that has only one of them would give it to that one.
+            if (result.CallId.Length > 0) PairEvidence.Name(result.Extensions, PairEvidence.Call, "");
+            return;
+        }
 
         call.Ended?.Complete(result);
         PairEvidence.Name(result.Extensions, PairEvidence.Call, history.NameOf(call));

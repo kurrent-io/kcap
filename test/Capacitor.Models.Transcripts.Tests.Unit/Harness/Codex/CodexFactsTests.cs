@@ -606,12 +606,22 @@ public class CodexFactsTests {
     [Test]
     [Arguments("T1")]
     [Arguments("T2")]
-    public async Task Two_calls_with_one_id_in_one_turn_share_what_comes_for_either(string turn) {
+    public async Task Two_calls_with_one_id_in_one_turn_are_not_given_what_is_of_either(string turn) {
         var uses = FactSource.Read("codex",
             Turn(1, "T1"), Command(2, "c1", "cat first.cs"), Output(3, "c1", "first"), Turn(4, turn), Command(5, "c1", "cat a.cs"), Command(6, "c1", "cat b.cs"), OutputOf(7, turn, "c1", "x")).Uses;
 
         await Assert.That(uses.Select(u => (u.Call is null, u.Result?.Body, u.Gap))).IsEquivalentTo(
-            [(false, (string?)"first", ToolUseGap.None), (false, null, ToolUseGap.SharedCallId), (false, null, ToolUseGap.SharedCallId), (true, "x", ToolUseGap.SharedCallId)], CollectionOrdering.Matching);
+            [(false, (string?)"first", ToolUseGap.None), (false, null, ToolUseGap.None), (false, null, ToolUseGap.None), (true, "x", ToolUseGap.NoCall)], CollectionOrdering.Matching);
+    }
+
+    /// A page can have only one of the two calls, and then the output must not become that one's.
+    [Test]
+    public async Task An_output_of_one_of_two_waiting_calls_is_given_to_neither_on_any_page() {
+        var events = new FactSource(FactProjection.For("codex")!).All([Turn(1, "T1"), Command(2, "c1", "cat a.cs"), Command(3, "c1", "cat b.cs"), Output(4, "c1", "x")]);
+
+        await Assert.That(events.Count).IsEqualTo(3);
+        for (var start = 0; start < events.Count; start++)
+            await Assert.That(RecordedEvents.ReadPage([.. events.Skip(start)]).Uses.Single(u => u.Result is not null).Call).IsNull().Because($"from event {start}");
     }
 
     static string Patched(int second, string callId) => Patched(second, "T1", callId);

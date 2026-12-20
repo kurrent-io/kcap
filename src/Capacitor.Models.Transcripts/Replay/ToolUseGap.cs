@@ -10,6 +10,6 @@ public enum ToolUseGap {
     /// A result or a progress report came while two calls with its id were open, and does not say which it is of.
     SharedCallId,
 
-    /// A result that no call in its source is waiting for.
+    /// A result that is known to be of no call in its source.
     NoCall,
 }

@@ -10,7 +10,7 @@ namespace Capacitor.Models.Transcripts.Replay;
 public static class PairEvidence {
     public const string Slug = "kcap_pair";
 
-    /// On a result, the event of its call. Empty when its call was not recorded before it.
+    /// On a result, the event of its call. Empty when its call was not recorded before it, or when several that were can be it.
     public const string Call = "call_event_id";
 
     /// On a call, the event of a result that came before it.
