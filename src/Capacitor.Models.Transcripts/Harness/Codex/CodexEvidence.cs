@@ -11,6 +11,10 @@ namespace Capacitor.Models.Transcripts.Harness.Codex;
 /// <param name="ItemType">The item it ended.</param>
 /// <param name="Turn">The turn it names; null when it names none.</param>
 public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? RecordTimestamp, string Json, bool HasOutput, string ItemType, string? Turn) {
+    /// The turn the source was in when one that names none was held. It keeps it apart from endings of other turns, and
+    /// says nothing of which call it is of.
+    public string? HeldIn { get; init; }
+
     internal static CodexEvidence Of(CodexRecord record, ToolResultAmended evidence, bool hasOutput, string itemType, string? turn) =>
         new(record.Id, record.At, record.Timestamp, evidence.ToString(), hasOutput, itemType, turn);
 

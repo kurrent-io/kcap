@@ -109,7 +109,7 @@ public sealed class CodexCallHistory {
         if (ending.Turn is null && CallsOf(c => c.Covers(ending.ItemType), null, current).Count > 0) return false;
 
         // Two endings are one only when they are of the same turn, which one that names none is of when the source is in it.
-        var same = (ending.Turn ?? current) is { } turn ? Endings.FindAll(e => e.Turn == turn || ending.Turn is null && e.Turn is null) : Endings;
+        var same = (ending.Turn ?? current) is { } turn ? Endings.FindAll(e => (e.Turn ?? e.HeldIn) is { } held ? held == turn : ending.Turn is null) : Endings;
         switch (same) {
             case [var one]:
                 Endings[Endings.IndexOf(one)] = one.With(ending);
@@ -118,7 +118,7 @@ public sealed class CodexCallHistory {
                 return false;
         }
 
-        Endings.Add(ending);
+        Endings.Add(ending.Turn is null ? ending with { HeldIn = current } : ending);
         return true;
     }
 

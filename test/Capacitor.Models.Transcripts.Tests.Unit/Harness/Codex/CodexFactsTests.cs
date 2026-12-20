@@ -702,6 +702,25 @@ public class CodexFactsTests {
         await Assert.That(uses.Select(u => (u.Call is null, u.Result!.Details?.ExitCode, u.Result.Details?.HasDurationMs == true))).IsEquivalentTo([(false, (int?)0, false), (true, 2, true)]);
     }
 
+    /// The first names no turn, and the source was in the one the second names.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Endings_of_one_turn_are_one_in_either_order(bool namedFirst) {
+        string[] endings = [Ended(2, "c1", 2, 10), Patched(3, "T1", "c1")];
+
+        var uses = FactSource.Read("codex", [Turn(1, "T1"), .. namedFirst ? endings.Reverse() : endings, CommandOf(4, "T1", "c1", "make"), OutputOf(5, "T1", "c1", "a")]).Uses;
+
+        await Assert.That(uses.Select(u => (u.Call is null, u.Result!.Details?.ExitCode, u.Result.Details?.AppliedChanges is null))).IsEquivalentTo([(false, (int?)2, false)]);
+    }
+
+    [Test]
+    public async Task Endings_that_name_no_turn_stay_apart_when_the_source_was_in_two() {
+        var uses = FactSource.Read("codex", Turn(1, "T1"), Ended(2, "c1", 2, 10), Turn(3, "T2"), Ended(4, "c1", 1, 20)).Uses;
+
+        await Assert.That(uses.Select(u => (u.Call is null, u.Result!.Details?.ExitCode))).IsEquivalentTo([(true, (int?)2), (true, 1)]);
+    }
+
     /// It was asked before all of them, and got its output after them.
     [Test]
     public async Task A_late_ending_finds_the_call_that_got_its_output_last() {
