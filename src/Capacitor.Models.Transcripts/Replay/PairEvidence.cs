@@ -16,10 +16,12 @@ public static class PairEvidence {
     /// On a call, the event of a result that came before it.
     public const string Result = "result_event_id";
 
-    /// Null when it names none, and the empty id when it says that there is none or names nothing that can be one.
+    /// Null when it says nothing, and the empty id when it says that there is none. A name that can be no event's is
+    /// <see cref="Guid.AllBitsSet"/>, which none has either.
     public static Guid? Of(MapField<string, Struct> extensions, string field) =>
         extensions.GetValueOrDefault(Slug)?.Value(field) is not { HasStringValue: true } named ? null
-        : Guid.TryParse(named.StringValue, out var id) ? id : Guid.Empty;
+        : named.StringValue.Length == 0 ? Guid.Empty
+        : Guid.TryParse(named.StringValue, out var id) && id != Guid.Empty ? id : Guid.AllBitsSet;
 
     internal static void Name(MapField<string, Struct> extensions, string field, string? eventId) {
         if (eventId is null) return;

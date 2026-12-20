@@ -206,6 +206,38 @@ public class ToolReplayTests {
         }
     }
 
+    /// One that names nothing may be another call's, so it does not take the place of one that says whose it is.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_call_keeps_the_result_that_named_it_before_it_came(bool isUsedAgain) {
+        CanonicalEvent[] events = [ResultNaming("own", "a"), CallNaming("a", null), ResultNaming("other", null), .. isUsedAgain ? (CanonicalEvent[])[CallNaming("b", null)] : []];
+
+        await Assert.That(Read(events).Uses.Select(u => (u.Call is null, u.Result?.Body, u.Gap))).IsEquivalentTo(
+            [(false, (string?)"own", ToolUseGap.None), (true, "other", ToolUseGap.NoCall), .. isUsedAgain ? ((bool, string?, ToolUseGap)[])[(false, null, ToolUseGap.None)] : []],
+            CollectionOrdering.Matching);
+    }
+
+    /// A name that can be no event's is neither that of the call nor the word that there is none.
+    [Test]
+    [Arguments("bad")]
+    [Arguments("00000000-0000-0000-0000-000000000000")]
+    public async Task A_result_that_names_what_can_be_no_event_answers_nothing(string name) {
+        var result = Event("result", CanonicalEventTypes.ToolResultReceived, $$"""{"call_id":"c1","result":"result","extensions":{"kcap_pair":{"call_event_id":"{{name}}"} } }""");
+
+        foreach (var events in (CanonicalEvent[][])[[result, CallNaming("call", "result")], [CallNaming("call", null), result]])
+            await Assert.That(Read(events).Uses.Select(u => u.Gap)).IsEquivalentTo([ToolUseGap.None, ToolUseGap.NoCall]);
+    }
+
+    [Test]
+    public async Task A_result_that_names_an_event_with_its_id_in_two_slots_answers_neither() {
+        const string slot = """{"call_id":"c1","tool_name":"Read","arguments":{} }""";
+        var call = Call("call", [slot, slot]);
+
+        foreach (var events in (CanonicalEvent[][])[[call, ResultNaming("result", "call")], [ResultNaming("result", "call"), call]])
+            await Assert.That(Read(events).Uses.Where(u => u.Call is not null).Select(u => u.Result)).IsEquivalentTo([(ToolUseResult?)null, null]);
+    }
+
     [Test]
     public async Task A_correction_does_not_say_whose_a_result_is() {
         var corrected = Amend("late", "result", $""" "outcome":"failed","extensions":{Naming("call_event_id", "other")} """);

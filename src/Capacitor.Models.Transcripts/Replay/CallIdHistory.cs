@@ -8,6 +8,7 @@ namespace Capacitor.Models.Transcripts.Replay;
 sealed class CallIdHistory {
     readonly List<Row>            _open    = [];
     readonly List<Row>            _orphans = [];
+    readonly List<Row>            _paired  = [];
     readonly List<CanonicalEvent> _early   = [];
 
     int _calls;
@@ -20,9 +21,15 @@ sealed class CallIdHistory {
         _open.Add(call);
     }
 
+    /// Gives the calls of one event the results that named it before it came. One that comes after it and names no call is
+    /// then of another.
+    public void Claim(Guid callEvent) {
+        if (_open.FindAll(c => c.Key.EventId == callEvent) is [var call] && _orphans.Find(r => r.Names == callEvent) is { } result) Join(call, result);
+    }
+
     /// The call the result answers, or null when it stays a row of its own.
     public Row? Answer(Row result) {
-        var call = result.Names is { } named ? _open.Find(c => c.Key.EventId == named) : _open is [var only] ? only : null;
+        var call = (result.Names is { } named ? _open.FindAll(c => c.Key.EventId == named) : _open) is [var only] ? only : null;
         if (call is not null) {
             Pair(call, result);
             return call;
@@ -51,26 +58,26 @@ sealed class CallIdHistory {
         }
     }
 
-    /// Joins halves that arrived in the wrong order, once the whole history is known: those that name each other, and those
+    /// Joins halves that arrived in the wrong order, once the whole history is known: a result whose call names it, and those
     /// that name nothing when there is one call and one result, so no other pair is possible. Returns the rows that are now
     /// part of their call's.
     public List<Row> Settle() {
         if (_calls == 1 && _open is [var waiting] && _early.Count > 0) waiting.Progress ??= _early[^1];
         else Unplaced.AddRange(_early);
 
-        var paired = new List<Row>();
         foreach (var call in _open.ToList()) {
-            // A result the call names may be another's, so one that names the call goes before it.
-            var early = _orphans.Find(r => r.Names == call.Key.EventId) ?? _orphans.Find(r => r.Names == Guid.Empty && call.Names == r.Key.EventId);
+            var early = _orphans.Find(r => r.Names == Guid.Empty && call.Names == r.Key.EventId);
             if (early is null && _calls == 1 && call.Names is null && _orphans.FindAll(r => r.Names is null) is [var only]) early = only;
-            if (early is null) continue;
-
-            Pair(call, early);
-            _orphans.Remove(early);
-            paired.Add(early);
+            if (early is not null) Join(call, early);
         }
 
-        return paired;
+        return _paired;
+    }
+
+    void Join(Row call, Row early) {
+        Pair(call, early);
+        _orphans.Remove(early);
+        _paired.Add(early);
     }
 
     void Pair(Row call, Row result) {

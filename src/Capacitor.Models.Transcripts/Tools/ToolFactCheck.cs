@@ -31,7 +31,7 @@ public static class ToolFactCheck {
             if (Call(call) is { } fault) return fault;
             if (call.Invocation?.Mcp is { HasServerKey: true }) return "server_key";
             if (call.Invocation?.ParentCall is { } parent && parent.CallIndex >= slot && IsEvent(parent.CallEventId, eventId)) return "parent_call";
-            if (!IsPair(call.Extensions, PairEvidence.Result, eventId)) return PairEvidence.Result;
+            if (!IsPair(call.Extensions, PairEvidence.Result, call.CallId, eventId)) return PairEvidence.Result;
 
             added += ToolBudget.Added(call);
         }
@@ -132,7 +132,7 @@ public static class ToolFactCheck {
     }
 
     static string? Result(ToolResultReceived payload, Guid eventId) {
-        if (!IsPair(payload.Extensions, PairEvidence.Call, eventId)) return PairEvidence.Call;
+        if (!IsPair(payload.Extensions, PairEvidence.Call, payload.CallId, eventId)) return PairEvidence.Call;
         if (payload.HasOutcome && payload.Outcome.Length == 0) return "outcome";
         if (payload.HasOrigin && payload.Origin.Length == 0) return "origin";
         if (payload.Details is not { } details) return null;
@@ -200,10 +200,11 @@ public static class ToolFactCheck {
         return ids.All(id => id.Length > 0 && seen.Add(id));
     }
 
-    /// Only a result can say that it names none: a call without one before it says nothing.
-    static bool IsPair(MapField<string, Struct> extensions, string field, Guid eventId) {
+    /// Only a result can say that it names none: a call without one before it says nothing. Two records that share no more
+    /// than the lack of a call id are not a pair.
+    static bool IsPair(MapField<string, Struct> extensions, string field, string callId, Guid eventId) {
         if (!extensions.TryGetValue(PairEvidence.Slug, out var block)) return true;
-        if (block.Fields.Count != 1 || block.Value(field) is not { HasStringValue: true } named) return false;
+        if (callId.Length == 0 || block.Fields.Count != 1 || block.Value(field) is not { HasStringValue: true } named) return false;
 
         return named.StringValue.Length == 0 ? field == PairEvidence.Call : Names(named.StringValue, out var id) && id != eventId;
     }

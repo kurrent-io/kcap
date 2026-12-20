@@ -180,6 +180,15 @@ public class ToolFactCheckTests {
     public async Task What_names_the_other_says_nothing_else(string pair) =>
         await Assert.That((OfResult(Pair(pair)), OfCall(Pair(pair)))).IsEqualTo(("call_event_id", "result_event_id"));
 
+    /// Two records that share only the lack of an id are not a pair, so there is none to name.
+    [Test]
+    public async Task What_has_no_call_id_names_no_other() {
+        var result = Event("result", CanonicalEventTypes.ToolResultReceived, $$"""{"call_id":"",{{Pair($$"""{"call_event_id":"{{Id("call")}}"}""")}} }""");
+        var call   = Call("call", [$$"""{"call_id":"","tool_name":"t",{{Pair($$"""{"result_event_id":"{{Id("result")}}"}""")}} }"""]);
+
+        await Assert.That((Fault(result), Fault(call))).IsEqualTo(("call_event_id", "result_event_id"));
+    }
+
     static string Pair(string pair) => $$""" "extensions":{"kcap_pair":{{pair}} } """;
 
     /// Only kcap's own block says it, so the same words in a vendor's are the vendor's.

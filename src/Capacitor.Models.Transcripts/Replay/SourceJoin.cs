@@ -27,6 +27,7 @@ sealed class SourceJoin {
                         else History(call.CallId).Request(row);
                     }
 
+                    foreach (var id in p.ToolCalls.Select(c => c.CallId).Where(id => id.Length > 0).Distinct()) History(id).Claim(evt.EventId);
                     break;
                 case ToolResultReceived p:
                     var answer = new Row(new(log.Source, evt.EventId, 0), evt) { Result = evt, Names = PairEvidence.Of(p.Extensions, PairEvidence.Call) };
