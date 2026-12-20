@@ -137,6 +137,19 @@ public class ToolReplayTests {
         await Assert.That(ToolResultCorrection.Apply(result, [late]).Details.McpResult is null).IsEqualTo(fault is not null);
     }
 
+    /// Each event kept to its own size. What they come to together is nobody's to refuse.
+    [Test]
+    public async Task A_correction_to_a_long_list_of_changes_leaves_the_list() {
+        var details = new ToolResultDetails { AppliedChanges = new() { Items = { Enumerable.Range(0, 400).Select(i => ToolOperations.FileChange(ToolTerms.Change.Edit, $"{i}.cs")) } } };
+        ToolBudget.Fit(details);
+        var result = new ToolResultReceived { CallId = "c1", Outcome = ToolTerms.Outcome.Failed, Details = details };
+        var late   = (ToolResultAmended)Amend("late", "result", $$""" "details":{"mcp":{"server":"{{new string('s', ToolBudget.MaxAddedBytes - 200)}}","tool":"t"} } """).Payload;
+
+        await Assert.That(ToolFactCheck.Fault(result, Id("result")) ?? ToolFactCheck.Fault(late, Id("late"))).IsNull();
+        await Assert.That(ToolResultCorrection.Fault(result, late)).IsNull();
+        await Assert.That(ToolResultCorrection.Apply(result, [late]).Details.AppliedChanges?.Items.Count).IsEqualTo(details.AppliedChanges.Items.Count);
+    }
+
     [Test]
     public async Task Corrections_combined_change_a_result_as_they_do_one_by_one() {
         var result = (ToolResultReceived)Event("result", CanonicalEventTypes.ToolResultReceived,

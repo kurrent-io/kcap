@@ -51,7 +51,11 @@ static class CodexEndFacts {
             if (answer.CalculateSize() == 0) evidence.Details.McpResult = null;
         }
 
-        if (item.Type == CodexItem.Mcp && CodexItemFacts.Endpoint(item) is { } endpoint) (evidence.Details ??= new()).Mcp = endpoint;
+        if (item.Type == CodexItem.Mcp && CodexItemFacts.Endpoint(item) is { } endpoint) {
+            (evidence.Details ??= new()).Mcp = endpoint;
+            ToolBudget.Fit(evidence.Details);
+        }
+
         return item.Type == CodexItem.Files ? With(evidence, CodexExtension.Patch, Diffs(item.Json.Prop("changes"))) : evidence;
     }
 

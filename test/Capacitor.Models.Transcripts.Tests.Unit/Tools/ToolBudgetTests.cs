@@ -104,6 +104,76 @@ public class ToolBudgetTests {
         await Assert.That(ToolFactCheck.Fault(payload, Guid.NewGuid())).IsNull();
     }
 
+    /// A server refuses an event over the budget, and with it every event behind it.
+    [Test]
+    [Arguments(9_000, 1)]
+    [Arguments(900, 20)]
+    public async Task An_address_that_does_not_fit_is_left_out_of_the_call(int length, int calls) {
+        static ToolCallInfo Read(string uri) {
+            var call = new ToolCallInfo { CallId = "c1", ToolName = "ReadMcpResourceTool", Arguments = new() { Fields = { ["uri"] = Value.ForString(uri) } } };
+            (ToolRequest.McpCall(McpEndpoints.Resource("docs", uri)) with { Kind = AcpToolKind.Read }).ApplyTo(call);
+            return call;
+        }
+
+        var uri     = "docs://" + new string('a', length);
+        var payload = Fitted([.. Enumerable.Range(0, calls).Select(_ => Read(uri))]);
+
+        await Assert.That(ToolFactCheck.Fault(payload, Guid.NewGuid())).IsNull();
+        await Assert.That(payload.ToolCalls.Where(c => c.Invocation.Mcp is null)).IsNotEmpty().And.All(c => c.Invocation is { Partial: true, Via: ToolTerms.Via.Mcp });
+        await Assert.That(payload.ToolCalls.Select(c => c.Arguments.Fields["uri"].StringValue).Distinct()).IsEquivalentTo([uri]);
+        await Assert.That(payload.ToolCalls.Count(c => c.Invocation.Mcp is not null)).IsEqualTo(calls == 1 ? 0 : 7);
+    }
+
+    /// A harness can put any word the model wrote where a language belongs.
+    [Test]
+    public async Task A_word_that_does_not_fit_takes_the_rest_of_the_invocation_with_it() {
+        var call = new ToolCallInfo { CallId = "c1", ToolName = "ctx_execute", ToolKind = AcpToolKind.Execute, Invocation = new() { Via = ToolTerms.Via.Code, Language = new('x', 9_000) } };
+        var payload = Fitted(call);
+
+        await Assert.That(ToolFactCheck.Fault(payload, Guid.NewGuid())).IsNull();
+        await Assert.That(payload.ToolCalls[0].Invocation).IsEqualTo(new() { Partial = true });
+    }
+
+    [Test]
+    public async Task A_folder_too_long_to_show_leaves_the_call_marked() {
+        var call = new ToolCallInfo { CallId = "c1", ToolName = "Bash", Arguments = new() { Fields = { ["command"] = Value.ForString("make") } } };
+        ToolRequest.Shell("make", "command", new('d', ToolBudget.MaxTargetLength + 1)).ApplyTo(call);
+
+        var invocation = Fitted(call).ToolCalls[0].Invocation;
+
+        await Assert.That((invocation.HasWorkingDirectory, invocation.Partial)).IsEqualTo((false, true));
+    }
+
+    /// The mark that a list was cut is part of what it adds.
+    [Test]
+    public async Task Changes_that_were_cut_fit_with_their_mark() {
+        for (var length = 900; length < 1_020; length++) {
+            var details = new ToolResultDetails { AppliedChanges = new() { Items = { Enumerable.Range(0, 16).Select(_ => ToolOperations.FileChange(ToolTerms.Change.Edit, new('p', length))) } } };
+            ToolBudget.Fit(details);
+
+            await Assert.That((details.Partial, ToolBudget.Added(details) <= ToolBudget.MaxAddedBytes)).IsEqualTo((true, true)).Because($"{length}");
+        }
+    }
+
+    [Test]
+    public async Task An_endpoint_that_does_not_fit_is_left_out_of_the_result() {
+        var details = new ToolResultDetails { ExitCode = 2, Mcp = McpEndpoints.Reported("docs", new('t', 9_000)) };
+        ToolBudget.Fit(details);
+
+        await Assert.That(details).IsEqualTo(new() { ExitCode = 2, Partial = true });
+    }
+
+    [Test]
+    public async Task A_long_list_of_changes_is_cut_before_the_endpoint_goes() {
+        var endpoint = McpEndpoints.Reported("docs", "edit");
+        var details  = new ToolResultDetails { Mcp = endpoint, AppliedChanges = new() { Items = { Enumerable.Range(0, 16).Select(_ => ToolOperations.FileChange(ToolTerms.Change.Edit, new('p', 900))) } } };
+        ToolBudget.Fit(details);
+
+        await Assert.That(details.Mcp).IsEqualTo(endpoint);
+        await Assert.That(details.AppliedChanges.Items).IsNotEmpty();
+        await Assert.That(ToolBudget.Added(details)).IsLessThanOrEqualTo(ToolBudget.MaxAddedBytes);
+    }
+
     [Test]
     public async Task Changes_that_do_not_fit_never_become_a_claim_that_nothing_changed() {
         var details = new ToolResultDetails { AppliedChanges = new() { Items = { ToolOperations.FileChange(ToolTerms.Change.Edit, new('p', ToolBudget.MaxTargetLength + 1)) } } };

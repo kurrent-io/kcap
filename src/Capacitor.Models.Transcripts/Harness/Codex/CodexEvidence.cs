@@ -56,6 +56,7 @@ public sealed record CodexEvidence(Guid RecordId, DateTimeOffset At, string? Rec
         var verdict = CodexVerdict.Of(known.Outcome, known.Details).With(CodexVerdict.Of(more.Outcome, more.Details));
         var details = more.Details is { } added ? ToolResultCorrection.Merge(known.Details, added) : known.Details;
         if (verdict.ExitCode is { } exit) details!.ExitCode = exit;
+        if (details is not null) ToolBudget.Fit(details);
         return (verdict.Outcome, details);
     }
 }

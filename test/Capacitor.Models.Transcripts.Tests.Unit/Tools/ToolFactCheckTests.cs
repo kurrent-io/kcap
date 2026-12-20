@@ -128,6 +128,17 @@ public class ToolFactCheckTests {
     public async Task A_result_agrees_with_its_details(string fields, string? fault) => await Assert.That(OfResult(fields)).IsEqualTo(fault);
 
     [Test]
+    [Arguments(1, null)]
+    [Arguments(9, "size")]
+    public async Task What_a_result_or_a_correction_adds_is_bounded(int changes, string? fault) {
+        var items  = string.Join(",", Enumerable.Repeat($$"""{"op":"edit","path":"{{new string('p', 1_000)}}"}""", changes));
+        var fields = $$$""" "details":{"applied_changes":{"items":[{{{items}}}]}} """;
+
+        await Assert.That(OfResult(fields)).IsEqualTo(fault);
+        await Assert.That(Fault(Amend("late", "result", fields))).IsEqualTo(fault);
+    }
+
+    [Test]
     public async Task A_correction_and_a_charge_name_what_they_are_about() {
         await Assert.That(Fault(Amend("late", "result", """ "outcome":"failed" """))).IsNull();
         await Assert.That(Fault(Amend("late", "result", """ "details":{} """))).IsEqualTo("empty_amendment");

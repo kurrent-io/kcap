@@ -264,6 +264,30 @@ public class CodexFactsTests {
         }
     }
 
+    /// A server refuses an event over the budget, and with it every event behind it. Records that fit on their own need not
+    /// fit together.
+    [Test]
+    public async Task However_much_is_recorded_of_an_ending_each_event_stays_in_its_budget() {
+        var mcp = Line(1, "response_item", """{"type":"function_call","namespace":"mcp__docs__","name":"get","arguments":"{}","call_id":"c1"}""");
+        await AssertFits(mcp, Output(2, "c1", "text"), Completed(3, "T1", $$"""{"type":"McpToolCall","id":"c1","server":"docs","tool":"{{new string('t', 9_000)}}","status":"completed"}"""));
+
+        for (var length = 900; length < 1_020; length++) {
+            var changes = string.Join(",", Enumerable.Range(0, 16).Select(i => $$"""  "{{i:00}}{{new string('p', length)}}":{"type":"add"} """));
+            var patched = Line(2, "event_msg", $$"""{"type":"patch_apply_end","turn_id":"T1","call_id":"c1","success":true,"changes":{ {{changes}} } }""");
+            var printed = Completed(3, "T1", """{"type":"CommandExecution","id":"c1","command":["make"],"status":"completed","aggregated_output":"text"}""");
+
+            await AssertFits(Command(1, "c1", "apply_patch"), patched, Ended(3, "c1", 2, 40), Output(4, "c1", "no"));
+            await AssertFits(Command(1, "c1", "apply_patch"), patched, printed);
+        }
+
+        static async Task AssertFits(params string[] lines) {
+            var events = new FactSource(FactProjection.For("codex")!).All([Turn(0, "T1"), .. lines]);
+
+            await Assert.That(events.Select(e => ToolFactCheck.Fault(e.Payload, e.EventId)).OfType<string>()).IsEmpty();
+            await Assert.That(RecordedEvents.Read([.. events]).Uses.Single().Result!.Details!.Partial).IsTrue();
+        }
+    }
+
     /// Nothing tells which of two records is right, so the one that reports a failure is kept, with its own code.
     [Test]
     [Arguments(2, 0, 0, 2)]

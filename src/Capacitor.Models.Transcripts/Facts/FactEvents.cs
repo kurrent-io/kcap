@@ -31,6 +31,7 @@ static class FactEvents {
     }
 
     public static CanonicalEvent Result(ToolResultReceived result, Guid id, DateTimeOffset at, string? recordTimestamp) {
+        if (result.Details is { } details) Tools.ToolBudget.Fit(details);
         result.Timestamp = Timestamp.FromDateTimeOffset(at);
         return new(CanonicalEventTypes.ToolResultReceived, result, id, at, recordTimestamp);
     }

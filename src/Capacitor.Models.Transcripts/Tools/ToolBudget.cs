@@ -25,9 +25,7 @@ public static class ToolBudget {
         while (sizes.Sum() > MaxAddedBytes) {
             var largest = Array.IndexOf(sizes, sizes.Max());
             var call    = calls.ToolCalls[largest];
-            if (call.Operations.Count > 0) KeepOperations(call, call.Operations.Count / 2);
-            else KeepInputs(call.Invocation, call.Invocation.Inputs.Count / 2);
-
+            Cut(call);
             MarkPartial(call);
             var size = Added(call);
             if (size == sizes[largest]) return;
@@ -37,10 +35,15 @@ public static class ToolBudget {
 
     /// Applied changes are cut from the end; the list then no longer claims to be all of them.
     public static void Fit(ToolResultDetails details) {
+        if (details.Mcp is not null && Added(With(details, [])) > MaxAddedBytes) {
+            details.Mcp     = null;
+            details.Partial = true;
+        }
+
         if (details.AppliedChanges is not { } changes) return;
 
         var fits = changes.Items.Where(c => !IsLong(c.Path) && !IsLong(c.To)).ToList();
-        while (fits.Count > 0 && Added(details, fits) > MaxAddedBytes) fits.RemoveRange(fits.Count / 2, fits.Count - fits.Count / 2);
+        while (fits.Count > 0 && Added(With(details, fits)) > MaxAddedBytes) fits.RemoveRange(fits.Count / 2, fits.Count - fits.Count / 2);
         if (fits.Count == changes.Items.Count) return;
 
         details.Partial = true;
@@ -56,10 +59,11 @@ public static class ToolBudget {
 
     public static int Added(ToolResultDetails details) => Size(details);
 
-    static int Added(ToolResultDetails details, IEnumerable<ToolFileChange> changes) {
+    static ToolResultDetails With(ToolResultDetails details, IReadOnlyCollection<ToolFileChange> changes) {
         var kept = details.Clone();
-        kept.AppliedChanges = new() { Items = { changes } };
-        return Size(kept);
+        if (changes.Count < (details.AppliedChanges?.Items.Count ?? 0)) kept.Partial = true;
+        kept.AppliedChanges = changes.Count > 0 ? new() { Items = { changes } } : null;
+        return kept;
     }
 
     static int Size(IMessage? message) => message is null ? 0 : Encoding.UTF8.GetByteCount(Formatter.Format(message));
@@ -84,7 +88,11 @@ public static class ToolBudget {
         }
 
         if (call.Invocation is { } invocation) {
-            if (IsLong(invocation.WorkingDirectory)) invocation.ClearWorkingDirectory();
+            if (IsLong(invocation.WorkingDirectory)) {
+                invocation.ClearWorkingDirectory();
+                partial = true;
+            }
+
             if (invocation.Inputs.Count > MaxInputs) {
                 KeepInputs(invocation, MaxInputs);
                 partial = true;
@@ -92,6 +100,14 @@ public static class ToolBudget {
         }
 
         if (partial) MarkPartial(call);
+    }
+
+    /// Takes away some of what a call adds, until only the mark is left.
+    static void Cut(ToolCallInfo call) {
+        if (call.Operations.Count > 0) KeepOperations(call, call.Operations.Count / 2);
+        else if (call.Invocation is { Inputs.Count: > 0 } read) KeepInputs(read, read.Inputs.Count / 2);
+        else if (call.Invocation is { Mcp: not null } sent) sent.Mcp = null;
+        else call.Invocation = null;
     }
 
     static void MarkPartial(ToolCallInfo call) => (call.Invocation ??= new()).Partial = true;

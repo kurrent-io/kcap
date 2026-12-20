@@ -136,8 +136,11 @@ public static class ToolFactCheck {
         if (payload.HasOrigin && payload.Origin.Length == 0) return "origin";
         if (payload.Details is not { } details) return null;
 
-        return details.Mcp is { HasServerKey: true } ? "server_key" : Details(details, payload.HasOutcome ? payload.Outcome : null, payload.Result);
+        return details.Mcp is { HasServerKey: true } ? "server_key" : Details(details, payload.HasOutcome ? payload.Outcome : null, payload.Result) ?? Size(details);
     }
+
+    /// Of what one event adds. A result with its corrections can come to more.
+    static string? Size(ToolResultDetails details) => ToolBudget.Added(details) > ToolBudget.MaxAddedBytes ? "size" : null;
 
     /// The same for a result's details, beside the outcome and the body they describe.
     public static string? Details(ToolResultDetails details, string? outcome, string body) =>
@@ -153,9 +156,7 @@ public static class ToolFactCheck {
             if (result is { HasIsError: true, ErrorKind: ToolTerms.McpError.Protocol or ToolTerms.McpError.Transport }) return "is_error";
         }
 
-        if (details.AppliedChanges is { } changes && First(changes.Items, Change) is not null) return "applied_changes";
-
-        return ToolBudget.Added(details) > ToolBudget.MaxAddedBytes ? "size" : null;
+        return details.AppliedChanges is { } changes && First(changes.Items, Change) is not null ? "applied_changes" : null;
     }
 
     static string? Amendment(ToolResultAmended payload, Guid eventId) {
@@ -169,7 +170,7 @@ public static class ToolFactCheck {
 
         if (!details) return null;
 
-        return payload.Details.Mcp is { HasServerKey: true } ? "server_key" : Details(payload.Details, payload.HasOutcome ? payload.Outcome : null);
+        return payload.Details.Mcp is { HasServerKey: true } ? "server_key" : Details(payload.Details, payload.HasOutcome ? payload.Outcome : null) ?? Size(payload.Details);
     }
 
     static string? Usage(Kurrent.Agent.Schema.Events.UsageApplied payload, Guid eventId) {
