@@ -227,7 +227,7 @@ public class ToolReplayTests {
     public async Task A_result_that_names_what_can_be_no_event_answers_nothing(string pair) {
         var result = Event("result", CanonicalEventTypes.ToolResultReceived, $$"""{"call_id":"c1","result":"result","extensions":{"kcap_pair":{{pair}} } }""");
 
-        foreach (var events in (CanonicalEvent[][])[[result, CallNaming("call", "result")], [CallNaming("call", null), result]])
+        foreach (var events in (CanonicalEvent[][])[[result, CallNaming("call", "result")], [CallNaming("call", null), result], [CallNaming("call", null) with { EventId = Guid.AllBitsSet }, result]])
             await Assert.That(Read(events).Uses.Select(u => u.Gap)).IsEquivalentTo([ToolUseGap.None, ToolUseGap.NoCall]);
     }
 
