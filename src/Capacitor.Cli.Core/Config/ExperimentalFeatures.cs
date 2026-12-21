@@ -14,7 +14,7 @@ public static class ExperimentalFeatures {
         "Open kcap Pages inside the desktop app instead of the browser, where interactive pages can be answered. macOS, and Windows with the WebView2 runtime.",
         AppliesLive: true,
         DesktopAppOnly: true,
-        OnByDefault: false);
+        OnByDefault: true);
 
     public static ExperimentalFeature LauncherNextWork { get; } = new(
         "launcher-next-work",
