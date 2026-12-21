@@ -483,7 +483,7 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
         _dto = dto;
         RaiseCompactState();
         // The chat reads a local agent's transcript by its path and a remote one by its session id.
-        if (Artefacts is not null) Artefacts.TranscriptKey = _isRemote ? dto.SessionId : dto.TranscriptPath;
+        Artefacts?.TranscriptKey = _isRemote ? dto.SessionId : dto.TranscriptPath;
         UpdateFacts(dto);
         HasAgent = true;
         this.RaisePropertyChanged(nameof(ShowsPeople));

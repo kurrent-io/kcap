@@ -32,8 +32,8 @@ static class WizardFunnel {
         // and the enabler is idle.
         daemon.Scan((Ran: false, State: default(WizardDaemonState)), (acc, d) => (acc.Ran || d.Busy, d))
             .CombineLatest(closed, (d, isClosed) =>
-                d.State.Satisfied                         ? (Result: EventResult.Success, d.State)
-              : isClosed && d.Ran && !d.State.Busy        ? (Result: EventResult.Error, d.State)
+                d.State.Satisfied                                 ? (Result: EventResult.Success, d.State)
+              : isClosed && d is { Ran: true, State.Busy: false } ? (Result: EventResult.Error, d.State)
               : ((EventResult Result, WizardDaemonState State)?)null)
             .Where(settled => settled is not null)
             .Take(1)

@@ -14,7 +14,7 @@ public static class AttachmentFiles {
     };
 
     public static string ContentTypeFor(string fileName) =>
-        ContentTypes.TryGetValue(Path.GetExtension(fileName), out var type) ? type : "application/octet-stream";
+        ContentTypes.GetValueOrDefault(Path.GetExtension(fileName), "application/octet-stream");
 
     /// Null when the stream runs past the cap; reading stops at cap + 1 bytes.
     public static async Task<byte[]?> ReadCappedAsync(Stream stream, CancellationToken ct) {

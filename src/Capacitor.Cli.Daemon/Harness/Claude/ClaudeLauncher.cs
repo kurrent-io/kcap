@@ -250,9 +250,7 @@ internal sealed partial class ClaudeLauncher(
     string BuildReviewFlowMcpConfig(LauncherContext ctx) {
         if (string.IsNullOrWhiteSpace(config.ServerUrl) || string.IsNullOrWhiteSpace(config.CapacitorPath)) return EmptyMcpConfig;
 
-        var argsNode = new JsonArray();
-        argsNode.Add((JsonNode?)"mcp");
-        argsNode.Add((JsonNode?)"flow-result");
+        var argsNode = new JsonArray((JsonNode?)"mcp", (JsonNode?)"flow-result");
 
         var server = new JsonObject {
             ["command"] = config.CapacitorPath,

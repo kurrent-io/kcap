@@ -154,9 +154,10 @@ public sealed class ManagedSettings {
         Overlay(node, _doc);
 
         var applied = node.Deserialize(ProfileConfigJsonContext.Default.ProfileConfig)!;
-        foreach (var (name, profile) in applied.Profiles.ToList())
+        foreach (var (name, profile) in applied.Profiles.ToList()) {
             if (ProfileKeys(name) is { Count: > 0 } keys)
                 applied.Profiles[name] = profile with { ManagedKeys = ManagedProfileKeys.Of(keys) };
+        }
 
         return applied with { Managed = this };
     }

@@ -1781,7 +1781,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _liveSubagents = info.LiveSubagents;
         _daemonWorkingSince = info.WorkingSince;
         if (!_feedReleased) _runs.SessionOver = info.Ended;
-        if (_planActivity is not null) _planActivity.SessionOver = info.Ended;
+        _planActivity?.SessionOver = info.Ended;
         AgentTasks.SessionOver = info.Ended;
         // A foreign row is the server's answer for one session. Moving to another — or to none,
         // where no snapshot can ever arrive to retire it — leaves nothing to keep it honest.

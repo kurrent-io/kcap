@@ -12,7 +12,7 @@ namespace Capacitor.Cli;
 /// with <c>kcap status</c>'s own version line so the two surfaces don't double-print.
 /// </summary>
 internal static class UpdateNotice {
-    static readonly object _gate = new();
+    static readonly Lock _gate = new();
 
     static Task<UpdateCommand.UpdateCheckResult?>? _sharedCheck;
 

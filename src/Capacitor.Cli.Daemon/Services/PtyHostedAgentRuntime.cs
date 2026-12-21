@@ -808,7 +808,7 @@ internal sealed partial class PtyHostedAgentRuntime(
         inputLog is { } log && PersonRows.IsPersonText(text, vendor) ? log.AppendPending(author, text) : null;
 
     // With no log nothing is written for the author, so it needs no agent.
-    InputAuthor Dispatched(Guid dispatchId) => _agentId is { } agent ? InputAuthor.Dispatch(dispatchId, agent) : InputAuthor.Daemon;
+    InputAuthor Dispatched(Guid dispatchId) => _agentId is not null ? InputAuthor.Dispatch(dispatchId, _agentId) : InputAuthor.Daemon;
 
     // A paste that never started has no row coming. One that started and then failed may still produce one, or may sit
     // in the composer until something else submits it, so nobody can say which row is whose after it.

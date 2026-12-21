@@ -83,7 +83,7 @@ public sealed class AuthenticatedServerReads<TChannel> : IAsyncDisposable where 
     }
     async Task<T> ReadCoreAsync<T>(Func<TChannel, CancellationToken, Task<T>> read, Func<T, bool> signedOut, T noAuth, T disposed, CancellationToken ct) {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _dispose.Token);
-        if (_profiles is null || _profiles.Resolution.ServerUrl is not { Length: > 0 } url) return noAuth;
+        if (_profiles?.Resolution.ServerUrl is not { Length: > 0 } url) return noAuth;
         Lease? lease = null;
         try {
             lease = await BorrowAsync(url, linked.Token).ConfigureAwait(false);
@@ -102,7 +102,7 @@ public sealed class AuthenticatedServerReads<TChannel> : IAsyncDisposable where 
             lock (_lock) {
                 if (_lease is { Retired: false } live && live.Url == url) { live.Borrowers++; return live; }
                 old = _lease;
-                if (old is not null) old.Retired = true;
+                old?.Retired = true;
                 _lease = null;
                 generation = _generation;
             }
@@ -131,7 +131,7 @@ public sealed class AuthenticatedServerReads<TChannel> : IAsyncDisposable where 
             _generation++;
             lease = _lease;
             _lease = null;
-            if (lease is not null) lease.Retired = true;
+            lease?.Retired = true;
         }
         if (lease is not null) DisposeIfUnused(lease);
     }
@@ -156,7 +156,7 @@ public sealed class AuthenticatedServerReads<TChannel> : IAsyncDisposable where 
             active = _active.ToArray();
             lease = _lease;
             _lease = null;
-            if (lease is not null) lease.Retired = true;
+            lease?.Retired = true;
         }
         _dispose.Cancel();
         await Task.WhenAll(active).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);

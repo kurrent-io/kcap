@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
@@ -59,7 +60,7 @@ public sealed class FlowRunLedger(ConfigRoot config, TimeProvider time) {
             var entries = new List<Entry>();
             foreach (var row in rows.OfType<JsonObject>()) {
                 if (Text(row, "flow_run_id") is not { } flowRunId || Text(row, "workspace") is not { } workspace
-                    || !DateTimeOffset.TryParse(Text(row, "started_at"), out var startedAt)
+                    || !DateTimeOffset.TryParse(Text(row, "started_at"), CultureInfo.InvariantCulture, DateTimeStyles.None, out var startedAt)
                     || now - startedAt > Retention)
                     continue;
                 entries.Add(new(flowRunId, workspace, startedAt));

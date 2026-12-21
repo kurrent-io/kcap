@@ -27,7 +27,7 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
                 if ((evt["payload"] ?? evt["data"]) is not JsonObject body) continue;
                 if (AtifExporter.Text(body, "agent_id") is not { Length: > 0 } id || !seen.Add(id)) continue;
                 if (!includeSubagents) {
-                    excluded.Add((JsonNode)JsonValue.Create(id)!);
+                    excluded.Add((JsonNode)JsonValue.Create(id));
                     continue;
                 }
                 children.Add((JsonNode)await ReadTrajectory(id, depth + 1));

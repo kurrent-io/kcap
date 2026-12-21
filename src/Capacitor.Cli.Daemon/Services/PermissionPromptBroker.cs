@@ -61,7 +61,7 @@ internal sealed class PermissionPromptBroker {
     readonly List<AllowedCall> _allowedCalls = [];
     readonly Dictionary<(string AgentId, string SessionId, string? SubagentId), DateTimeOffset?> _overflowed = [];
     const int MaxAllowedCallsPerTurn = 64;
-    readonly object _gate = new();
+    readonly Lock _gate = new();
     long _seq;
 
     public bool HasSubscriber => !_subscribers.IsEmpty;

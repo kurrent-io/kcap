@@ -518,7 +518,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         var firstTurn = true;
 
         try {
-            if (_firstTurnRelease is { } release) await release.Task.WaitAsync(ownerCt).ConfigureAwait(false);
+            if (_firstTurnRelease is not null) await _firstTurnRelease.Task.WaitAsync(ownerCt).ConfigureAwait(false);
 
             while (await _pendingTurns.Reader.WaitToReadAsync(ownerCt).ConfigureAwait(false)) {
                 while (_pendingTurns.Reader.TryRead(out var turn)) {

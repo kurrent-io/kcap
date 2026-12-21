@@ -101,7 +101,7 @@ internal sealed class LaunchConsentIpc(
             // A rules ARRAY ELEMENT can also be null (e.g. "rules":[null]) — still valid JSON,
             // still deserializes without throwing — so check for a null element before touching
             // r.Action on it, or this throws an uncaught NullReferenceException instead.
-            if (dto is null || dto.Default is null || dto.Rules is null || dto.Rules.Any(r => r is null || r.Action is null)) {
+            if (dto?.Default is null || dto.Rules is null || dto.Rules.Any(r => r?.Action is null)) {
                 ack = new ConsentAckDto(false, "malformed policy payload", null);
             } else {
                 var def = dto.Default switch {

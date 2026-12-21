@@ -48,8 +48,7 @@ sealed unsafe class WindowsServerHost : IDaemonHost<ServerEnrollment> {
     /// matched by lying anywhere under <c>bin</c>, itself resolved as the user</summary>
     public IRunningDaemon? FindRunning(SessionUser user, ServerEnrollment enrollment) {
         using var token = UserToken.ForSession(user.SessionId);
-        if (token is null) return null;
-        var bin = token.Impersonate(() => FinalPath(Path.Combine(enrollment.Root, "bin")));
+        var bin = token?.Impersonate(() => FinalPath(Path.Combine(enrollment.Root, "bin")));
         if (bin is null) return null;
         var within = bin.TrimEnd('\\') + @"\";
 

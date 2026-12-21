@@ -2601,7 +2601,7 @@ sealed class SetupCommand(
             }
 
             if (poll % WorkspaceProgressEvery == 0)
-                await Console.Out.WriteLineAsync($"  Still waiting ({(time.GetUtcNow() - started):m\\:ss} of {budget:m\\:ss})…", CancellationToken.None);
+                await Console.Out.WriteLineAsync($@"  Still waiting ({(time.GetUtcNow() - started):m\:ss} of {budget:m\:ss})…", CancellationToken.None);
         }
 
         // Console rather than AnsiConsole so the command survives being copied: Spectre hard-wraps.

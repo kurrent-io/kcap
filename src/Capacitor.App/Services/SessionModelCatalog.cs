@@ -54,7 +54,7 @@ public sealed class SessionModelCatalog {
         var machine = host.IsLocal ? _local
             : host is { DaemonName: { } name, OwnerUserId: { } owner } && _remote.TryGetValue((owner, name), out var found) ? found
             : (_server, null);
-        var listed = accountId is { } id && machine.ByAccount?.TryGetValue(id, out var account) == true ? account
+        var listed = accountId is not null && machine.ByAccount?.TryGetValue(accountId, out var account) == true ? account
             : machine.Merged.GetValueOrDefault(vendor);
         return HostedHarnessCatalog.ModelLabelFor(vendor, model ?? "", listed);
     }

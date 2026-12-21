@@ -114,8 +114,8 @@ internal static class TranscriptFileClassification {
                 };
         }
 
-        if (excludeBeforeProbeAsync is { } exclude
-         && await exclude(new() {
+        if (excludeBeforeProbeAsync is not null
+         && await excludeBeforeProbeAsync(new() {
                 SessionId = sessionId, FilePath = filePath, EncodedCwd = encodedCwd,
                 Meta = meta, Status = ImportCommand.ClassificationStatus.New, Vendor = vendor,
             }) is { } excluded) {

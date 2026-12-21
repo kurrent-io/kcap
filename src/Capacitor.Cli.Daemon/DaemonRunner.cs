@@ -1686,7 +1686,7 @@ public static partial class DaemonRunner {
     /// wrote. A switch over every harness, so a new one does not compile until its policy is decided.
     /// </summary>
     internal static string? LauncherPolicyVersion(string vendor, bool codexAppServer) =>
-        HarnessNames.From(vendor) switch {
+        HarnessId.From(vendor) switch {
             HarnessId.Claude      => ClaudeLauncherPolicyVersion,
             HarnessId.Cursor      => CursorLauncherPolicyVersion,
             HarnessId.Codex       => codexAppServer ? CodexAppServerLauncherPolicyVersion : CodexLauncherPolicyVersion,
@@ -1764,7 +1764,7 @@ public static partial class DaemonRunner {
         return capabilities;
     }
 
-    static bool IsCodex(string vendor) => HarnessNames.From(vendor) == HarnessId.Codex;
+    static bool IsCodex(string vendor) => HarnessId.From(vendor) == HarnessId.Codex;
 
     /// <summary>The model-list command of an ACP vendor whose CLI has one.</summary>
     internal static ICliModelList? CliModelListFor(HarnessId harness, HarnessRegistry harnesses) => harness switch {
@@ -1783,12 +1783,12 @@ public static partial class DaemonRunner {
             ILoggerFactory loggerFactory, Action requestRefresh) {
         if (harness is not HarnessId.MistralVibe) return null;
 
-        var logger = loggerFactory.CreateLogger<Harness.MistralVibe.MistralVibeModelProbe>();
-        return new Harness.MistralVibe.MistralVibeModelProbe(
+        var logger = loggerFactory.CreateLogger<MistralVibeModelProbe>();
+        return new MistralVibeModelProbe(
             harnesses.Of<Core.Harness.MistralVibe.MistralVibeHarness>().Paths,
             CliModelListProbe.DirectoryFor(config.Store.StateDirectory(config.Name), harness.VendorId),
             time, logger,
-            Harness.MistralVibe.MistralVibeModelProbe.RealProcess(config.Binaries, logger, time),
+            MistralVibeModelProbe.RealProcess(config.Binaries, logger, time),
             requestRefresh);
     }
 

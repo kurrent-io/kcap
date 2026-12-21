@@ -19,35 +19,37 @@ public static class CopilotExtension {
             string? producer       = null,
             string? source         = null
         ) {
-        var block = new Struct();
-        block.Fields["cwd"]             = Text(cwd);
-        block.Fields["git_root"]        = Text(gitRoot);
-        block.Fields["branch"]          = Text(branch);
-        block.Fields["repository"]      = Text(repository);
-        block.Fields["repository_host"] = Text(repositoryHost);
-        block.Fields["host_type"]       = Text(hostType);
-        block.Fields["copilot_version"] = Text(copilotVersion);
-        block.Fields["producer"]        = Text(producer);
-        block.Fields["source"]          = Text(source);
-        return block;
+        return new Struct {
+            Fields = {
+                ["cwd"]             = Text(cwd),
+                ["git_root"]        = Text(gitRoot),
+                ["branch"]          = Text(branch),
+                ["repository"]      = Text(repository),
+                ["repository_host"] = Text(repositoryHost),
+                ["host_type"]       = Text(hostType),
+                ["copilot_version"] = Text(copilotVersion),
+                ["producer"]        = Text(producer),
+                ["source"]          = Text(source),
+            },
+        };
     }
 
     /// On a subagent's prompt, reply, thinking or tool call: Copilot inlines a subagent's lines in its parent's
     /// transcript, tagged with this id.
     public static Struct Turn(string agentId) {
-        var block = new Struct();
-        block.Fields["agent_id"] = Value.ForString(agentId);
-        return block;
+        return new Struct { Fields = { ["agent_id"] = Value.ForString(agentId) } };
     }
 
     /// On a tool result: the outcome flag, the human-facing detail when it differs from the result, and the
     /// subagent that ran the tool.
     public static Struct ToolResult(bool? success, string? detailedContent, string? agentId) {
-        var block = new Struct();
-        block.Fields["success"]          = success is { } s ? Value.ForBool(s) : Value.ForNull();
-        block.Fields["detailed_content"] = Text(detailedContent);
-        block.Fields["agent_id"]         = Text(agentId);
-        return block;
+        return new Struct {
+            Fields = {
+                ["success"]          = success is { } s ? Value.ForBool(s) : Value.ForNull(),
+                ["detailed_content"] = Text(detailedContent),
+                ["agent_id"]         = Text(agentId),
+            },
+        };
     }
 
     static Value Text(string? text) => text is null ? Value.ForNull() : Value.ForString(text);

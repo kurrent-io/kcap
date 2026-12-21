@@ -22,7 +22,7 @@ public sealed class DesktopWindowLifecycle : IDisposable {
         _setDockVisibility = setDockVisibility;
         // IsVisible changes before the native Show call, so the Dock policy is restored before
         // AppKit activates the window. Opened is too late for that ordering.
-        _visibilitySubscription = Window.IsVisibleProperty.Changed.AddClassHandler<Window>((window, _) => OnVisibilityChanged(window));
+        _visibilitySubscription = Visual.IsVisibleProperty.Changed.AddClassHandler<Window>((window, _) => OnVisibilityChanged(window));
         if (_activation is not null) _activation.Activated += OnActivated;
     }
 

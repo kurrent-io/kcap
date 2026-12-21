@@ -27,8 +27,6 @@ public sealed class TelemetryClient(
     CancellationTokenSource?         _sending;
     bool                             _legacyCleared;
 
-    readonly TimeProvider _clock = timeProvider;
-
     /// <summary>How long after a send fails to reach the host every flush spools instead of trying:
     /// a blocked network then costs one connect timeout per window rather than one per command.</summary>
     internal static readonly TimeSpan UnreachableBackoff = TimeSpan.FromMinutes(15);
@@ -56,9 +54,9 @@ public sealed class TelemetryClient(
 
     public async Task<bool> SendAlone(TelemetryEvent e, string distinctId, TimeSpan budget) {
         try {
-            var start = _clock.GetTimestamp();
+            var start = timeProvider.GetTimestamp();
             if (ResolveRelay() is { } target) {
-                var batches = TelemetryRelayPayload.BuildBatches([e], distinctId, TelemetryCatalog.Current, _clock.GetUtcNow());
+                var batches = TelemetryRelayPayload.BuildBatches([e], distinctId, TelemetryCatalog.Current, timeProvider.GetUtcNow());
                 if (batches.Count == 0) return false;
 
                 var (outcome, _) = await PostRelayBatchesAsync(target, batches, distinctId, start, budget, registerSending: false);
@@ -66,12 +64,12 @@ public sealed class TelemetryClient(
                 if (outcome is RelayOutcome.Refused or RelayOutcome.Failed or RelayOutcome.Stopped) return false;
             }
 
-            var remaining = budget - _clock.GetElapsedTime(start);
+            var remaining = budget - timeProvider.GetElapsedTime(start);
             if (remaining <= TimeSpan.Zero) return false;
             if (PostHogPayload.Build([e], token, distinctId, TelemetryCatalog.Current) is not { } body) return false;
 
             using var http    = new HttpClient(handler, disposeHandler: false) { Timeout = remaining };
-            using var cts     = new CancellationTokenSource(remaining, _clock);
+            using var cts     = new CancellationTokenSource(remaining, timeProvider);
             using var content = new StringContent(body, Encoding.UTF8);
             content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
             using var response = await http.PostAsync($"{endpoint.TrimEnd('/')}/batch/", content, cts.Token);
@@ -84,7 +82,7 @@ public sealed class TelemetryClient(
 
     TelemetryRelayTarget? ResolveRelay() {
         if (relay?.Invoke() is not { } target) return null;
-        if (relayState is not null && relayState.IsUnsupported(target.ServerUrl, _clock.GetUtcNow())) return null;
+        if (relayState is not null && relayState.IsUnsupported(target.ServerUrl, timeProvider.GetUtcNow())) return null;
         return target;
     }
 
@@ -96,11 +94,11 @@ public sealed class TelemetryClient(
         var anyDelivered = false;
 
         for (var i = 0; i < batches.Count; i++) {
-            var remaining = budget - _clock.GetElapsedTime(start);
+            var remaining = budget - timeProvider.GetElapsedTime(start);
             if (remaining <= TimeSpan.Zero) return (RelayOutcome.Failed, i);
 
             using var http = new HttpClient(handler, disposeHandler: false) { Timeout = remaining };
-            using var cts  = new CancellationTokenSource(remaining, _clock);
+            using var cts  = new CancellationTokenSource(remaining, timeProvider);
 
             if (registerSending) {
                 var saved     = consent?.Invoke();
@@ -133,8 +131,8 @@ public sealed class TelemetryClient(
                         Withdraw();
                         return (RelayOutcome.Stopped, i);
                     }
-                    if (!cts.IsCancellationRequested || _clock.GetElapsedTime(start) >= budget)
-                        spool.MarkUnreachable(_clock.GetUtcNow());
+                    if (!cts.IsCancellationRequested || timeProvider.GetElapsedTime(start) >= budget)
+                        spool.MarkUnreachable(timeProvider.GetUtcNow());
                 }
                 return (RelayOutcome.Failed, i);
             } finally {
@@ -167,7 +165,7 @@ public sealed class TelemetryClient(
                 if (i > 0) return (RelayOutcome.Failed, i);
 
                 if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed) {
-                    relayState?.MarkUnsupported(target.ServerUrl, _clock.GetUtcNow() + TelemetryRelayState.UnsupportedTtl);
+                    relayState?.MarkUnsupported(target.ServerUrl, timeProvider.GetUtcNow() + TelemetryRelayState.UnsupportedTtl);
                     return (RelayOutcome.Fallback, 0);
                 }
 
@@ -257,7 +255,7 @@ public sealed class TelemetryClient(
     /// one could clear events another had just spilled. Waiting for an earlier flush counts against
     /// the budget, and a flush whose wait used it all spills its queue without draining the spool.</summary>
     public Task<bool> FlushAsync(string distinctId, TimeSpan budget) {
-        var start = _clock.GetTimestamp();
+        var start = timeProvider.GetTimestamp();
 
         lock (_flushLock) {
             var prior = _lastFlush;
@@ -280,7 +278,7 @@ public sealed class TelemetryClient(
             _queue.Clear();
         }
 
-        if (_clock.GetElapsedTime(start) >= budget) {
+        if (timeProvider.GetElapsedTime(start) >= budget) {
             Spill(queued);
             return false;
         }
@@ -296,14 +294,14 @@ public sealed class TelemetryClient(
 
             if (pending.Count == 0) return true;
 
-            if (spool.UnreachableSince() is { } since && _clock.GetUtcNow() - since is var age
+            if (spool.UnreachableSince() is { } since && timeProvider.GetUtcNow() - since is var age
              && age >= TimeSpan.Zero && age < UnreachableBackoff) {
                 Spill(queued);
                 return false;
             }
 
             if (ResolveRelay() is { } target) {
-                var batches = TelemetryRelayPayload.BuildBatches(pending, distinctId, TelemetryCatalog.Current, _clock.GetUtcNow());
+                var batches = TelemetryRelayPayload.BuildBatches(pending, distinctId, TelemetryCatalog.Current, timeProvider.GetUtcNow());
                 if (batches.Count == 0) {
                     spool.Clear();
                     return true;
@@ -355,14 +353,14 @@ public sealed class TelemetryClient(
             // HTTP phase gets any of it. If that alone exhausted it, a request could not finish
             // in time regardless of how it's timed out — spill instead of starting one that has
             // no chance of completing within budget.
-            var remaining = budget - _clock.GetElapsedTime(start);
+            var remaining = budget - timeProvider.GetElapsedTime(start);
             if (remaining <= TimeSpan.Zero) {
                 Spill(queued);
                 return false;
             }
 
             using var http = new HttpClient(handler, disposeHandler: false) { Timeout = remaining };
-            using var cts  = new CancellationTokenSource(remaining, _clock);
+            using var cts  = new CancellationTokenSource(remaining, timeProvider);
             using var content = new StringContent(body, Encoding.UTF8);
             content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
 
@@ -387,10 +385,10 @@ public sealed class TelemetryClient(
             HttpResponseMessage response;
             try {
                 response = await http.PostAsync($"{endpoint.TrimEnd('/')}/batch/", content, cts.Token);
-            } catch when (!cts.IsCancellationRequested || _clock.GetElapsedTime(start) >= budget) {
+            } catch when (!cts.IsCancellationRequested || timeProvider.GetElapsedTime(start) >= budget) {
                 // Anything but a send a discard or a withdrawn consent cancelled: the connect bound, a
                 // refusal, a name that does not resolve, or a host too slow for the budget.
-                spool.MarkUnreachable(_clock.GetUtcNow());
+                spool.MarkUnreachable(timeProvider.GetUtcNow());
                 throw;
             } finally {
                 lock (_discardLock) _sending = null;

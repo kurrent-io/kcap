@@ -1676,7 +1676,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
     }
 
     static string ConsumerNames(IEnumerable<string> consumers) =>
-        string.Join(", ", consumers.Select(c => HarnessNames.From(c) is { } id
+        string.Join(", ", consumers.Select(c => HarnessId.From(c) is { } id
             ? HarnessRegistry.LabelOf(id)
             : c == SharedSkillsConsumers.Explicit ? "the standalone `kcap plugin install --skills`" : c));
 

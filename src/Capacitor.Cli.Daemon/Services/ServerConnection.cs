@@ -6,6 +6,7 @@ using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Eval.Contracts;
+using Capacitor.Cli.Core.Files;
 using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.Resume;
 using Capacitor.Cli.Core.Http;
@@ -133,7 +134,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     public Func<CommandsQueryDto, Task<CommandsQueryReplyDto>>? QueryCommandsHandler { get; set; }
 
     /// <summary>Answers the server's <c>QueryFiles</c>, a file search it passes on.</summary>
-    public Func<FilesQueryDto, Task<Capacitor.Cli.Core.Files.FileSearchResult>>? QueryFilesHandler { get; set; }
+    public Func<FilesQueryDto, Task<FileSearchResult>>? QueryFilesHandler { get; set; }
 
     /// <summary>
     /// Callback invoked at <see cref="RegisterDaemonAsync"/> time to snapshot the
@@ -422,8 +423,8 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         // returned when the orchestrator hasn't wired the handler yet (e.g. early startup).
         _hub.On<CommandsQueryDto, CommandsQueryReplyDto>("QueryCommands",
             query => QueryCommandsHandler?.Invoke(query) ?? Task.FromResult(new CommandsQueryReplyDto([], AgentLookupIpc.NotReported)));
-        _hub.On<FilesQueryDto, Capacitor.Cli.Core.Files.FileSearchResult>("QueryFiles",
-            query => QueryFilesHandler?.Invoke(query) ?? Task.FromResult(new Capacitor.Cli.Core.Files.FileSearchResult([], AgentLookupIpc.NotReported)));
+        _hub.On<FilesQueryDto, FileSearchResult>("QueryFiles",
+            query => QueryFilesHandler?.Invoke(query) ?? Task.FromResult(new FileSearchResult([], AgentLookupIpc.NotReported)));
 
         _hub.On<string, BorrowProbeResult>("ProbeBorrowSource",
             path => ProbeBorrowSourceHandler?.Invoke(path)

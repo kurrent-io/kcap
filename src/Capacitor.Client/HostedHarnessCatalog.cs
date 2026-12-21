@@ -58,7 +58,7 @@ public static class HostedHarnessCatalog {
             .Select(h => new HarnessOption(
                 h.VendorId,
                 h.Label,
-                TransportFamilies.TryGetValue(h.VendorId, out var family) ? family : "rpc",
+                TransportFamilies.GetValueOrDefault(h.VendorId, "rpc"),
                 advertised?.Contains(h.VendorId) ?? true))
             .ToList();
 
@@ -261,7 +261,7 @@ public static class HostedHarnessCatalog {
     /// Family for a vendor token, unmapped defaulting to "rpc" — the shared seam so
     /// the workspace never duplicates the private map.
     public static string FamilyFor(string vendor) =>
-        TransportFamilies.TryGetValue(vendor, out var family) ? family : "rpc";
+        TransportFamilies.GetValueOrDefault(vendor, "rpc");
 
     /// The Terminal-tab gate: the daemon's has_terminal when present, the vendor
     /// family guess when an older daemon sent null.

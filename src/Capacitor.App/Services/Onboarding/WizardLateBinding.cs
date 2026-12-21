@@ -1,5 +1,6 @@
 using Capacitor.App.Services.LocalSetup;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Files;
 using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.LocalIpc;
 
@@ -55,7 +56,7 @@ public sealed class LateBoundLocalControlOps(Func<ILocalControlOps> bind) : ILoc
 
     public Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) => bind().QueryCommandsAsync(query, ct);
 
-    public Task<Capacitor.Cli.Core.Files.FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) => bind().QueryFilesAsync(query, ct);
+    public Task<FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) => bind().QueryFilesAsync(query, ct);
 }
 
 /// <summary>

@@ -171,7 +171,7 @@ public sealed class InboxItemViewModel : ReactiveObject {
 
     // The evidence-list shape: only unlinked code runs and whitespace gaps, shown as a column so paths stay readable.
     static InboxLine Line(IReadOnlyList<NotificationRunDto> line, Func<string, string?> resolve) {
-        var evidence = line.Any(r => r.Style == "code" && r.Url is null)
+        var evidence = line.Any(r => r is { Style: "code", Url: null })
                     && line.All(r => r.Url is null && (r.Style == "code" || (r.Style == "plain" && string.IsNullOrWhiteSpace(r.Text))));
         return evidence
             ? new InboxLine([], line.Where(r => r.Style == "code").Select(r => r.Text).ToList())

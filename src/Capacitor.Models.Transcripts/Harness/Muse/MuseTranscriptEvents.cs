@@ -148,8 +148,10 @@ public sealed class MuseTranscriptEvents : ITranscriptProjection {
             if (r.Str("tool_call_id") is not { Length: > 0 } callId) continue;
 
             var text   = r.Str("text") ?? "";
-            var result = new ToolResultReceived { CallId = callId, Result = text, Timestamp = envelope.PayloadTime(events.Count) };
-            result.Extensions[MuseExtension.Slug] = MuseExtension.ToolResult(text);
+            var result = new ToolResultReceived {
+                CallId = callId, Result = text, Timestamp = envelope.PayloadTime(events.Count),
+                Extensions = { [MuseExtension.Slug] = MuseExtension.ToolResult(text) },
+            };
 
             events.Add(envelope.Event(result, TranscriptIds.MuseToolResult(streamId, recordId, index), ticks: events.Count));
         }

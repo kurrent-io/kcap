@@ -148,7 +148,7 @@ internal static class AtifExporter {
                 // Canonical total includes cached input across vendors; input alone does not.
                 var total = Count(usage, "total_tokens");
                 var output = Count(usage, "output_tokens");
-                if (total is not null && output is not null && total >= output) metrics["prompt_tokens"] = total - output;
+                if (total >= output) metrics["prompt_tokens"] = total - output;
                 if (output is not null) metrics["completion_tokens"] = output;
                 if (Count(usage, "cached_input_tokens") is { } cached) metrics["cached_tokens"] = cached;
                 metrics["extra"] = new JsonObject { ["kcap_usage"] = UsageEcho(usage), ["cache_creation_input_tokens"] = evt["cache_creation_tokens"]?.DeepClone() };
@@ -191,7 +191,7 @@ internal static class AtifExporter {
     /// written as recorded, since there is no better name for it.
     static string AgentName(JsonObject metadata) => Text(metadata, "vendor") switch {
         null => "unknown",
-        { } vendor => HarnessNames.From(vendor) is { } id ? HarnessRegistry.LabelOf(id) : vendor,
+        { } vendor => HarnessId.From(vendor) is { } id ? HarnessRegistry.LabelOf(id) : vendor,
     };
 
     /// The recorded object without the keys the ATIF fields beside it already carry. The recorded call id

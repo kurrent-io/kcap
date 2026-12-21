@@ -71,11 +71,11 @@ internal static partial class UnixPtyInterop {
 
     [LibraryImport("libc", SetLastError = true)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial nint read(int fd, byte[] buf, nint count);
+    public static partial nint read(int fd, [Out] byte[] buf, nint count);
 
     [LibraryImport("libc", SetLastError = true)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    public static partial nint write(int fd, byte[] buf, nint count);
+    public static partial nint write(int fd, [In] byte[] buf, nint count);
 
     [LibraryImport("libc", SetLastError = true)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -134,7 +134,7 @@ internal static partial class UnixPtyInterop {
     [LibraryImport("libpty_shim", EntryPoint = "pty_preflight", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial int pty_preflight(
-        string exeAbsPath, string?[] origArgv, string?[] envp, int execveatSupported, out IntPtr outPlan);
+        string exeAbsPath, [In] string?[] origArgv, [In] string?[] envp, int execveatSupported, out IntPtr outPlan);
 
     [LibraryImport("libpty_shim", EntryPoint = "pty_plan_contained")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
@@ -146,7 +146,7 @@ internal static partial class UnixPtyInterop {
 
     [LibraryImport("libc", SetLastError = true)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    internal static partial int pipe(int[] fds);
+    internal static partial int pipe([Out] int[] fds);
 
     // access(2): the permission-CLASS-aware executability test execvp itself uses to pick the first
     // runnable PATH candidate — owner vs group vs other bits, ACLs, and noexec mounts all factored
@@ -165,7 +165,7 @@ internal static partial class UnixPtyInterop {
     [LibraryImport("libpty_shim", EntryPoint = "pty_spawn", StringMarshalling = StringMarshalling.Utf8)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
     internal static partial int pty_spawn(
-        IntPtr plan, string?[] envp, string cwd, ushort rows, ushort cols,
+        IntPtr plan, [In] string?[] envp, string cwd, ushort rows, ushort cols,
         int expectedParent, int cancelFd, out PtySpawnResult result);
 
     // macOS-only export (see pty_shim.h) — no compile-time guard needed on the C# side, since

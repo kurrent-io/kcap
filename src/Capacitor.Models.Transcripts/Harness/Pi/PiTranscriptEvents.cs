@@ -74,8 +74,10 @@ public sealed class PiTranscriptEvents : ITranscriptProjection {
     /// The header is keyed by the session id written in it, not the stream's: the stream's is the canonical form,
     /// so the two can differ.
     static CanonicalEvent Session(JsonElement root, PiLineEntry entry) {
-        var started = new SessionStarted { Timestamp = Timestamp.FromDateTimeOffset(entry.At) };
-        started.Extensions[PiExtension.Slug] = PiExtension.Session(root.Str("cwd"), (int?)root.Num("version"), root.Str("parentSession"));
+        var started = new SessionStarted {
+            Timestamp = Timestamp.FromDateTimeOffset(entry.At),
+            Extensions = { [PiExtension.Slug] = PiExtension.Session(root.Str("cwd"), (int?)root.Num("version"), root.Str("parentSession")) },
+        };
 
         var id = root.Str("id") is { Length: > 0 } sessionId
             ? TranscriptIds.PiEntry(sessionId, "session", "SessionStarted")
@@ -93,9 +95,13 @@ public sealed class PiTranscriptEvents : ITranscriptProjection {
     static IReadOnlyList<CanonicalEvent> BranchSummary(JsonElement root, PiLineEntry entry) {
         if (root.Str("summary") is not { } summary || string.IsNullOrWhiteSpace(summary)) return [];
 
-        var text = new AssistantTextGenerated { Content = summary, Timestamp = Timestamp.FromDateTimeOffset(entry.At) };
-        text.Extensions[PiExtension.Slug] = PiExtension.BranchSummary(
-            root.Str("fromId"), entry.ParentId, summary, Present(root.Prop("details")), root.Bool("fromHook"));
+        var text = new AssistantTextGenerated {
+            Content = summary, Timestamp = Timestamp.FromDateTimeOffset(entry.At),
+            Extensions = {
+                [PiExtension.Slug] = PiExtension.BranchSummary(
+                    root.Str("fromId"), entry.ParentId, summary, Present(root.Prop("details")), root.Bool("fromHook")),
+            },
+        };
 
         return [entry.Event(text, entry.Id("branch_summary"))];
     }
@@ -109,8 +115,10 @@ public sealed class PiTranscriptEvents : ITranscriptProjection {
         if (root.Str("customType") is not { Length: > 0 } customType) return [];
         if (ContentText(root.Prop("content")) is not { Length: > 0 } text) return [];
 
-        var received = new UserMessageReceived { Content = text, Timestamp = Timestamp.FromDateTimeOffset(entry.At) };
-        received.Extensions[PiExtension.Slug] = PiExtension.Custom(customType, root.Bool("display"), Present(root.Prop("details")));
+        var received = new UserMessageReceived {
+            Content = text, Timestamp = Timestamp.FromDateTimeOffset(entry.At),
+            Extensions = { [PiExtension.Slug] = PiExtension.Custom(customType, root.Bool("display"), Present(root.Prop("details"))) },
+        };
 
         return [entry.Event(received, entry.Id("custom_message"))];
     }

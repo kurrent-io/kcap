@@ -235,11 +235,13 @@ public sealed class DaemonLifecycleController : IAsyncDisposable {
     /// failed attach, else null. The snapshot outlives a dropped attach, so it is never read once one fails.
     public string? AttachedDaemonVersion {
         get {
-            lock (_lock) return _lastObserved.State switch {
-                AttachState.Connected   => Volatile.Read(ref _latestDaemon)?.Version,
-                AttachState.Unreachable => _unreachableVersion,
-                _                       => null,
-            };
+            lock (_lock) {
+                return _lastObserved.State switch {
+                    AttachState.Connected   => Volatile.Read(ref _latestDaemon)?.Version,
+                    AttachState.Unreachable => _unreachableVersion,
+                    _                       => null,
+                };
+            }
         }
     }
 

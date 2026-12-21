@@ -71,7 +71,7 @@ public sealed record ClaudeMemoryFile(string FileName, string? Name, string? Des
 
     static string Unquote(string value) {
         if (value is ['"', .., '"'])
-            return value[1..^1].Replace("\\\"", "\"").Replace("\\\\", "\\");
+            return value[1..^1].Replace("\\\"", "\"").Replace(@"\\", "\\");
 
         if (value is ['\'', .., '\''])
             return value[1..^1].Replace("''", "'");

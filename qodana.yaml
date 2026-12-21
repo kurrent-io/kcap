@@ -29,6 +29,15 @@ exclude:
   - name: RedundantPatternParentheses
   # A collection expression is often harder to read than the `.ToArray()`, `new[] { … }` or initializer it replaces
   - name: UseCollectionExpression
+  # An early return or a run of `if`s often reads better than one `return` expression or a `switch`
+  - name: ConvertIfStatementToReturnStatement
+  - name: ConvertIfStatementToSwitchStatement
+  # A loop is as readable as the LINQ query it would become, and allocates no iterator or closure
+  - name: LoopCanBeConvertedToQuery
+  - name: ForeachCanBeConvertedToQueryUsingAnotherGetEnumerator
+  - name: ForeachCanBePartlyConvertedToQueryUsingAnotherGetEnumerator
+  # An explicit constructor stays allowed
+  - name: ConvertToPrimaryConstructor
   # Tests spell out the default values they assert on, and a sync or uncancellable call there only
   # costs test time
   - name: RedundantArgumentDefaultValue

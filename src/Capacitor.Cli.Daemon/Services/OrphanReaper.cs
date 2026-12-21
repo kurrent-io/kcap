@@ -34,7 +34,7 @@ internal sealed class OrphanReaper(
     // unguarded read could tear. A dedicated gate around just the field's get/set makes each access
     // atomic; the sweep is single-flight (only the reap thread ever writes), so the read-modify-write at
     // the enumeration-failure seam needs no wider critical section.
-    readonly object _discoveryGate = new();
+    readonly Lock _discoveryGate = new();
 
     /// <summary>The recordless-survivor env-marker-scan
     /// status, advertised on the daemon's startup-completeness signals. Seeded per-platform:

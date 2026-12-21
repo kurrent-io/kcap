@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Frozen;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -2663,7 +2664,7 @@ class ImportCommand(
 
                     if (meta.FirstTimestamp is null
                      && root.Str("timestamp") is { } tsStr
-                     && DateTimeOffset.TryParse(tsStr, out var ts)) {
+                     && DateTimeOffset.TryParse(tsStr, CultureInfo.InvariantCulture, DateTimeStyles.None, out var ts)) {
                         meta.FirstTimestamp = ts;
                     }
 
@@ -2719,7 +2720,7 @@ class ImportCommand(
                     using var doc  = JsonDocument.Parse(tail[i]);
                     var       root = doc.RootElement;
 
-                    if (root.Str("timestamp") is { } tsStr && DateTimeOffset.TryParse(tsStr, out var ts)) {
+                    if (root.Str("timestamp") is { } tsStr && DateTimeOffset.TryParse(tsStr, CultureInfo.InvariantCulture, DateTimeStyles.None, out var ts)) {
                         return ts;
                     }
                 } catch (JsonException) { }
@@ -2879,7 +2880,7 @@ class ImportCommand(
                             meta.SessionId = payload.Str("id");
 
                             if (payload.Str("timestamp") is { } tsStr
-                             && DateTimeOffset.TryParse(tsStr, out var ts)) {
+                             && DateTimeOffset.TryParse(tsStr, CultureInfo.InvariantCulture, DateTimeStyles.None, out var ts)) {
                                 meta.FirstTimestamp = ts;
                             }
 
@@ -4173,8 +4174,7 @@ class ImportCommand(
             CancellationToken                  ct
         ) {
         var loaded = sessions
-            .Where(s => s.Status == ClassificationStatus.AlreadyLoaded
-                     && s.Vendor is HarnessId.Claude or HarnessId.Codex
+            .Where(s => s is { Status: ClassificationStatus.AlreadyLoaded, Vendor: HarnessId.Claude or HarnessId.Codex }
                      && !string.IsNullOrEmpty(s.FilePath))
             .ToList();
         if (loaded.Count == 0) return;

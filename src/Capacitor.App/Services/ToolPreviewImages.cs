@@ -10,7 +10,7 @@ namespace Capacitor.App.Services;
 internal sealed class ToolPreviewImages : IDisposable {
     internal const int MaxBytes = 20 * 1024 * 1024;
     const int MaxEntries = 8;
-    static readonly object Gate = new();
+    static readonly Lock Gate = new();
     static readonly Dictionary<string, ToolPreviewImages> Cache = new(StringComparer.Ordinal);
     readonly object _source;
     readonly long _length;

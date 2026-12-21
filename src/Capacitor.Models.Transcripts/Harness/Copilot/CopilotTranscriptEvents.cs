@@ -158,16 +158,20 @@ public sealed partial class CopilotTranscriptEvents : ITranscriptProjection {
 
     static ProjectionResult SessionStart(JsonElement data, Envelope e) {
         var context = data.Obj("context");
-        var started = new SessionStarted { Timestamp = Timestamp.FromDateTimeOffset(e.At) };
-        started.Extensions[CopilotExtension.Slug] = CopilotExtension.Session(
-            cwd:            context?.Str("cwd"),
-            gitRoot:        context?.Str("gitRoot"),
-            branch:         context?.Str("branch"),
-            repository:     context?.Str("repository"),
-            repositoryHost: context?.Str("repositoryHost"),
-            hostType:       context?.Str("hostType"),
-            copilotVersion: data.Str("copilotVersion"),
-            producer:       data.Str("producer"));
+        var started = new SessionStarted {
+            Timestamp = Timestamp.FromDateTimeOffset(e.At),
+            Extensions = {
+                [CopilotExtension.Slug] = CopilotExtension.Session(
+                    cwd:            context?.Str("cwd"),
+                    gitRoot:        context?.Str("gitRoot"),
+                    branch:         context?.Str("branch"),
+                    repository:     context?.Str("repository"),
+                    repositoryHost: context?.Str("repositoryHost"),
+                    hostType:       context?.Str("hostType"),
+                    copilotVersion: data.Str("copilotVersion"),
+                    producer:       data.Str("producer")),
+            },
+        };
 
         return One(started, e.Id, e);
     }
@@ -186,8 +190,10 @@ public sealed partial class CopilotTranscriptEvents : ITranscriptProjection {
         var fork   = Canonical(match.Groups["fork"].Value);
         if (fork != ctx.SessionId || parent == fork) return ProjectionResult.Empty;
 
-        var started = new SessionStarted { Timestamp = Timestamp.FromDateTimeOffset(e.At), PreviousSessionId = parent };
-        started.Extensions[CopilotExtension.Slug] = CopilotExtension.Session(source: "fork");
+        var started = new SessionStarted {
+            Timestamp = Timestamp.FromDateTimeOffset(e.At), PreviousSessionId = parent,
+            Extensions = { [CopilotExtension.Slug] = CopilotExtension.Session(source: "fork") },
+        };
         ctx.IsFork = true;
 
         return ProjectionResult.Of([Event(started, e.Id, e.At, e.RecordTs) with { VendorMetadata = ForkMarker }]);
@@ -201,8 +207,10 @@ public sealed partial class CopilotTranscriptEvents : ITranscriptProjection {
         var local = Canonical(named);
         if (local == ctx.SessionId) return ProjectionResult.Empty;
 
-        var started = new SessionStarted { Timestamp = Timestamp.FromDateTimeOffset(e.At), PreviousSessionId = local };
-        started.Extensions[CopilotExtension.Slug] = CopilotExtension.Session(source: "move");
+        var started = new SessionStarted {
+            Timestamp = Timestamp.FromDateTimeOffset(e.At), PreviousSessionId = local,
+            Extensions = { [CopilotExtension.Slug] = CopilotExtension.Session(source: "move") },
+        };
 
         return ProjectionResult.Of([Event(started, e.Id, e.At, e.RecordTs) with { VendorMetadata = MoveMarker }]);
     }
