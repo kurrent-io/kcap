@@ -27,10 +27,11 @@ internal sealed class DaemonExitWatch(DaemonStore store, string daemonName) {
         }
     }
 
-    // The file's own token is kept: sampling one now could describe a later process given the same pid.
+    // The file's own token is kept, since one sampled now could describe a later process given the same pid. A token in
+    // an older daemon's format cannot be compared, so only then is one sampled.
     (bool Known, int? LivePid) ReadFile() {
         var (known, token, livePid) = DaemonPidLiveness.Read(store, daemonName);
-        if (livePid is { } pid) Remember(pid, token ?? ProcessStartToken.ForPid(pid));
+        if (livePid is { } pid) Remember(pid, token is not null && ProcessStartToken.Matches(pid, token) is not null ? token : ProcessStartToken.ForPid(pid));
         return (known, livePid);
     }
 
