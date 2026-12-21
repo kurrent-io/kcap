@@ -125,12 +125,7 @@ public static class ClaudePluginInstaller {
     /// plugin will load: a wrong yes holds the launch prompt with a warning and the terminal in
     /// view, while a wrong no can lose it to a first-run screen with no sign at all.</summary>
     public static bool RunsHooks(string settingsPath, string projectDir) {
-        JsonObject?[] project = [
-            ReadSettings(RepositoryLocalSettings(projectDir)),
-            ReadSettings(Path.Combine(projectDir, ".claude", "settings.local.json")),
-            ReadSettings(Path.Combine(projectDir, ".claude", "settings.json"))
-        ];
-
+        var project = ProjectSettings(projectDir);
         JsonObject?[] user = [ReadSettings(settingsPath)];
 
         if (Nearest([.. project, .. user], scope => scope["disableAllHooks"]) == true) return false;
@@ -148,6 +143,17 @@ public static class ClaudePluginInstaller {
 
         return false;
     }
+
+    /// <summary>True when <c>disableAllHooks</c> stops every hook in <paramref name="projectDir"/>, the one
+    /// setting that also stops a plugin loaded with <c>--plugin-dir</c>.</summary>
+    public static bool HooksDisabled(string settingsPath, string projectDir) =>
+        Nearest([.. ProjectSettings(projectDir), ReadSettings(settingsPath)], scope => scope["disableAllHooks"]) == true;
+
+    static JsonObject?[] ProjectSettings(string projectDir) => [
+        ReadSettings(RepositoryLocalSettings(projectDir)),
+        ReadSettings(Path.Combine(projectDir, ".claude", "settings.local.json")),
+        ReadSettings(Path.Combine(projectDir, ".claude", "settings.json"))
+    ];
 
     /// <summary>Claude keeps a repository's local settings at its root, the main checkout's for a
     /// worktree, wherever a session starts. Windows keeps them in the starting directory.</summary>
