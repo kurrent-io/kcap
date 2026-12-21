@@ -6,6 +6,7 @@ using Avalonia.Media.Immutable;
 using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using SkiaSharp;
 
 namespace Capacitor.App.Views;
@@ -49,6 +50,7 @@ public sealed class BackdropBlur : Control {
         AvaloniaProperty.Register<BackdropBlur, bool>(nameof(UseCanvasInDark));
 
     static readonly HashSet<BackdropBlur> Attached = [];
+    static int _softwareNoted;
 
     static BackdropBlur() =>
         AffectsRender<BackdropBlur>(KindProperty, CornerRadiusProperty, TintOpacityProperty, UseCanvasInDarkProperty);
@@ -295,6 +297,9 @@ public sealed class BackdropBlur : Control {
             // Offscreen snapshots (e.g. WorkspaceSwitchCover's RenderTargetBitmap) have no GPU GrContext;
             // skip expensive CPU Gaussian SaveLayer convolutions so session switching stays instantaneous.
             var gpu = lease.GrContext is not null;
+            // Those stills are drawn on the UI thread; a window that paints without a GPU does so on the render thread.
+            if (!gpu && !Dispatcher.UIThread.CheckAccess() && Interlocked.Exchange(ref _softwareNoted, 1) == 0)
+                Dispatcher.UIThread.Post(DesktopModernChrome.NoteSoftwareRendering);
             if (Kind == BackdropBlurKind.Card) RenderCard(canvas, skRect, CornerRadius, skTint, Dark, gpu);
             else RenderEdge(canvas, skRect, skTint, top: Kind == BackdropBlurKind.TopEdge, gpu);
         }
