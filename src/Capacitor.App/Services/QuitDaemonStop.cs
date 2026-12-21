@@ -6,7 +6,9 @@ namespace Capacitor.App.Services;
 /// <summary>Stops the daemon for an app that is about to quit, through the mutation lane and whatever supervises it.
 /// The app's own recovery is held off from the request on, and for good once the daemon has stopped: an ensure would
 /// start it again under the quit.</summary>
-public sealed class QuitDaemonStop(DaemonMutationLane lane, IKcapCli cli, string daemonName, Func<DaemonPresence> presence, TimeProvider time) {
+public sealed class QuitDaemonStop(
+        DaemonMutationLane lane, IKcapCli cli, string daemonName, Func<DaemonPresence> presence, AgentResumeCheck agents,
+        TimeProvider time) {
     /// <summary>The daemon's own teardown takes up to about 18 s, and can still be running when the stop returns.</summary>
     internal TimeSpan ExitWait { get; init; } = TimeSpan.FromSeconds(30);
     static readonly TimeSpan ExitPoll = TimeSpan.FromMilliseconds(200);
@@ -15,8 +17,7 @@ public sealed class QuitDaemonStop(DaemonMutationLane lane, IKcapCli cli, string
 
     public bool HoldsRecovery => _holdsRecovery;
 
-    /// <summary>True only once no daemon process is left; false when the stop failed or could not be confirmed.</summary>
-    public async Task<bool> StopAsync() {
+    public async Task<QuitStopResult> StopAsync() {
         _holdsRecovery = true;
         var stopped = false;
         try {
@@ -29,7 +30,7 @@ public sealed class QuitDaemonStop(DaemonMutationLane lane, IKcapCli cli, string
         } finally {
             _holdsRecovery = stopped;
         }
-        return stopped;
+        return stopped ? new QuitStopResult(true, agents.AfterStop()) : QuitStopResult.Failed;
     }
 
     async Task<MutationOutcome> StopInLaneAsync(CancellationToken ct) {
@@ -37,6 +38,7 @@ public sealed class QuitDaemonStop(DaemonMutationLane lane, IKcapCli cli, string
         var state = service is null ? ServiceState.Unknown : ServiceStateClassifier.Parse(service.State);
         // Read before the stop, which removes the pid file this learns the process from.
         var before = presence();
+        agents.BeforeStop();
         // An installed service is stopped even with no process: launchd may be waiting to restart one that crashed.
         if (state is not ServiceState.NotInstalled || before is DaemonPresence.MayBeRunning) {
             var result = await cli.DaemonStopAsync(supervised: state is ServiceState.Running or ServiceState.Installed, ct).ConfigureAwait(false);

@@ -12,17 +12,22 @@ public partial class QuitAndStopDaemonWindow : ReactiveWindow<QuitAndStopDaemonV
     public QuitAndStopDaemonWindow() {
         InitializeComponent();
 
-        // A focused button presses itself on Enter whether or not it is the default. Space still presses it.
-        StopButton.AddHandler(KeyDownEvent, (_, e) => e.Handled |= e.Key is Key.Enter, RoutingStrategies.Tunnel);
+        // A focused button presses itself on Enter whether or not it is the default. Space still presses it, and Enter
+        // may quit once the daemon has stopped.
+        StopButton.AddHandler(KeyDownEvent, (_, e) => e.Handled |= e.Key is Key.Enter && ViewModel?.NotResuming is null, RoutingStrategies.Tunnel);
 
         this.WhenActivated(disposables => {
             ViewModel?.CloseRequested.Subscribe(_ => Close()).DisposeWith(disposables);
         });
     }
 
-    // Only the user's own close is held while the stop runs; a quit closes the window either way.
+    // Only the user's own close is held; a quit closes the window either way.
     protected override void OnClosing(WindowClosingEventArgs e) {
         if (e.CloseReason == WindowCloseReason.WindowClosing && ViewModel?.IsStopping == true) e.Cancel = true;
+        if (e.CloseReason == WindowCloseReason.WindowClosing && ViewModel is { NotResuming: not null } stopped) {
+            e.Cancel = true;
+            stopped.QuitAfterStop();
+        }
         base.OnClosing(e);
     }
 

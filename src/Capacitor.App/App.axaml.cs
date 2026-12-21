@@ -1287,7 +1287,8 @@ public partial class App : Application {
                 lock (lifecycleAttention) if (ReferenceEquals(lifecycleAttention.Value, message)) lifecycleAttention.OnNext(null);
             },
             lane.RunAsync, profiles?.Resolution, () => lane.IsRetired(service.DaemonName) || lane.RestartRequired, lane.CliVersionAsync, probe);
-        var quitDaemonStop = new QuitDaemonStop(lane, lifecycleCli, service.DaemonName, daemonExit.Read, _time);
+        var quitDaemonStop = new QuitDaemonStop(lane, lifecycleCli, service.DaemonName, daemonExit.Read,
+            new AgentResumeCheck(_daemonStore, service.DaemonName, service.Status, service.Snapshots), _time);
         lifecycle.RestartExpected = () => quitDaemonStop.HoldsRecovery || expectedRestart.Expected;
         lifecycle.Start();
         _lifecycle = lifecycle;
