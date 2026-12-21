@@ -237,12 +237,10 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
         IEnumerable<NextWorkFocusItem> all = [.. focus.Waiting, .. focus.Picks, .. focus.More, .. focus.Notes, .. focus.Quiet];
         var newKeys  = NextWorkLaneLogic.NewKeys(all.SelectMany(i => i.Folded.Prepend(i.Row)), _previousKeys);
 
-        NextWorkCardViewModel Card(NextWorkFocusItem i) {
-            return new NextWorkCardViewModel(this, i, newKeys.Contains(i.Row.TargetKey) || i.Folded.Any(f => newKeys.Contains(f.TargetKey)),
-                snapshot.RepoNames, _canLaunch) {
+        NextWorkCardViewModel Card(NextWorkFocusItem i) =>
+            new(this, i, newKeys.Contains(i.Row.TargetKey) || i.Folded.Any(f => newKeys.Contains(f.TargetKey)), snapshot.RepoNames, _canLaunch) {
                 IsFilled = string.Equals(i.Row.TargetKey, _filledKey, StringComparison.Ordinal),
             };
-        }
 
         var next = focus.Waiting.Concat(focus.Picks).ToList();
         Cards     = [.. next.Take(MaxRows).Select(Card)];
@@ -381,7 +379,7 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
         }
     }
 
-    NextWorkLaunchCheckoutDto? Preferred(IReadOnlyList<NextWorkLaunchCheckoutDto>? checkouts) =>
+    NextWorkLaunchCheckoutDto? Preferred(List<NextWorkLaunchCheckoutDto>? checkouts) =>
         checkouts is not { Count: > 0 } ? null
         : checkouts.FirstOrDefault(c => string.Equals(c.DaemonName, _localDaemon, StringComparison.Ordinal)) ?? checkouts[0];
 

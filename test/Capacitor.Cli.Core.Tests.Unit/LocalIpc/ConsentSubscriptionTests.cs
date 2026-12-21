@@ -41,7 +41,7 @@ public class ConsentSubscriptionTests {
         public async ValueTask DisposeAsync() {
             _cts.Cancel();
             _listener.Dispose();
-            if (_accept is not null) { try { await _accept; } catch { /* ignored */ } }
+            try { await _accept; } catch { /* ignored */ }
         }
     }
 

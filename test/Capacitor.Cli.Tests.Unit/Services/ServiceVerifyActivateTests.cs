@@ -43,7 +43,6 @@ public class ServiceVerifyActivateTests {
         public string UnitPath(string serviceId) => LaunchdUnit.PlistPath(home, serviceId);
         public readonly List<string> Calls = [];
         public bool OldUnitInstalled;
-        readonly bool OldLabelLoaded = true;
         bool NewLoaded;
         public bool Bootstrapped;
         public bool BootstrapStarts = true;
@@ -61,9 +60,9 @@ public class ServiceVerifyActivateTests {
 
         public ServiceQuery Query(string serviceId, TimeSpan timeout) {
             if (serviceId == OldId)
-                return !OldUnitInstalled ? new ServiceQuery(LabelProbe.Absent, false, ServiceState.NotInstalled, null, null)
-                    : OldLabelLoaded ? new ServiceQuery(LabelProbe.Loaded, true, ServiceState.Running, "/x/kcap-daemon", 1111)
-                    : new ServiceQuery(LabelProbe.Absent, true, ServiceState.Installed, "/x/kcap-daemon", null);
+                return OldUnitInstalled
+                    ? new ServiceQuery(LabelProbe.Loaded, true, ServiceState.Running, "/x/kcap-daemon", 1111)
+                    : new ServiceQuery(LabelProbe.Absent, false, ServiceState.NotInstalled, null, null);
             return Bootstrapped || NewLoaded
                 ? new ServiceQuery(LabelProbe.Loaded, true, ServiceState.Running, "/x/kcap-daemon", 4242)
                 : new ServiceQuery(LabelProbe.Absent, false, ServiceState.NotInstalled, null, null);

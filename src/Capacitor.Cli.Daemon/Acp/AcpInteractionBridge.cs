@@ -389,9 +389,8 @@ internal sealed partial class AcpInteractionBridge(
         }
 
         if (unattendedPolicy == AcpUnattendedInteractionPolicy.RejectAndContinue) {
-            var admitted = admissionMatcher is not null
-                ? admissionMatcher(parsed.ToolCall, admittedToolIds ?? EmptyAdmitted)
-                : IsAnnouncedAsAdmitted(parsed.ToolCall);
+            var admitted = admissionMatcher?.Invoke(parsed.ToolCall, admittedToolIds ?? EmptyAdmitted)
+                ?? IsAnnouncedAsAdmitted(parsed.ToolCall);
 
             if (admitted && TrySelectLeastPrivilegeAllow(options) is { } injectedChoice) {
                 LogUnattendedAutoApproved(
