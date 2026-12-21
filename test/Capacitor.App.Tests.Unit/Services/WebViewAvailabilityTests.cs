@@ -7,7 +7,7 @@ namespace Capacitor.App.Tests.Unit.Services;
 /// Pages render in-app on macOS, and on Windows where the WebView2 runtime is installed; Linux
 /// always opens them in the browser.
 public class WebViewAvailabilityTests {
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task Webview_is_offered_on_macos() {
         await Assert.That(new WebViewAvailability().IsAvailable).IsTrue();
     }
