@@ -72,7 +72,7 @@
                         <TextBlock x:Name="SelectorTitle" Text="{Binding CurrentTitle}" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" MaxWidth="420"
                                    TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{StaticResource KcapTextBrush}" />
                         <TextBlock Grid.Column="1" Text="{Binding CurrentKind}" FontSize="{StaticResource KcapFontSizeCaption}" Foreground="{StaticResource KcapFaintBrush}"
-                                   VerticalAlignment="Center" />
+                                   VerticalAlignment="Top" Margin="0,2,0,0" />
                         <views:AppIcon Grid.Column="2" Kind="ChevronDown" Size="12" VerticalAlignment="Center" />
                     </Grid>
                     <Button.Flyout>
