@@ -50,6 +50,8 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
     bool    _tenantChoiceMade;
     bool    _statusIsReady;
     bool    _expireAfterRun;
+    // Set from the start of a departure until the step is entered again or the move is refused, so nothing starts behind it.
+    bool    _leaving;
 
     CancellationTokenSource? _signUpClock;
     DateTimeOffset?          _webSignUpOpenedAt;
@@ -306,6 +308,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
     }
 
     public Task OnEnterAsync(CancellationToken ct) {
+        _leaving = false;
         if (!Satisfied && !Busy) {
             SetStatus(ReadyStatus(), isError: false, ReadyDetail());
             _statusIsReady = true;
@@ -334,6 +337,8 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
     internal static string SignUpUrl(string signupBase) => $"{signupBase.TrimEnd('/')}/get-started?tier=team&via=desktop";
 
     void OpenSignUp() {
+        if (_leaving) return;
+
         try {
             _urlOpener.Open(_signUpUrl);
             var openedAt = _time.GetUtcNow();
@@ -417,6 +422,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
     /// moves. Forward is refused while a quarantine notice is up.
     /// </summary>
     public async Task<bool> CanLeaveAsync(WizardNavigation direction, CancellationToken ct) {
+        _leaving = true;
         _attempt?.Cancel();
 
         if (_run is { } run) {
@@ -431,6 +437,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
         var leaving = direction == WizardNavigation.Back || Satisfied && QuarantineNotice is null;
         // A refused move leaves the user on the wait, so its clock keeps running.
         if (leaving) StopSignUpClock();
+        else _leaving = false;
         if (leaving && direction == WizardNavigation.Back) {
             _webSignUpOpenedAt = null;
             await RememberWebSignUpAsync(null).ConfigureAwait(true);
@@ -442,7 +449,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
     /// The command's body, reachable directly so a re-entrant call can be asserted as a no-op.
     internal Task SignInAsync() {
         // Busy is set before RunAsync's first await, so a re-entrant call never displaces _run.
-        if (Busy) return Task.CompletedTask;
+        if (Busy || _leaving) return Task.CompletedTask;
 
         var runId = ++_runId;
         var run = RunAsync(runId);
@@ -470,7 +477,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
             isError: false,
             "Complete authorization there, then return here. This window updates on its own.");
 
-        var completed = false;
+        bool completed;
         try {
             AuthAttempt attempt;
 
@@ -618,7 +625,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
     }
 
     Task StartAsync(ConnectChoice choice, bool device) {
-        if (Busy) return Task.CompletedTask;
+        if (Busy || _leaving) return Task.CompletedTask;
 
         Connect.Choice        = choice;
         Connect.UseDeviceCode = device;

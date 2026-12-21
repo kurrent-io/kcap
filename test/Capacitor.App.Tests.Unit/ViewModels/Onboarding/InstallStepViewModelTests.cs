@@ -924,7 +924,7 @@ public class InstallStepViewModelTests {
                     return Task.FromResult<LocalEmbeddingModelManifest?>(Offered);
                 },
                 repairClients: async ct => {
-                    using var _ = ct.Register(() => repairCancelled = true);
+                    await using var _ = ct.Register(() => repairCancelled = true);
                     repairStarted.TrySetResult();
                     return await finishRepair.Task;
                 });

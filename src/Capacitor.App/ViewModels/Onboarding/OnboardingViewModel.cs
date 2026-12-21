@@ -346,12 +346,13 @@ public sealed class OnboardingViewModel : ReactiveObject {
         return true;
     }
 
+    // The window can close while a step is still leaving; entering the next one then would start work nobody sees.
     async Task NavigateAsync(WizardNavigation direction) {
         if (_navigating || Closed || !StepVisible) return;
         Navigating = true;
         try {
             if (direction == WizardNavigation.Back && PreviousShownIndex() < 0) return;
-            if (!await SafeCanLeaveAsync(Current, direction)) return;
+            if (!await SafeCanLeaveAsync(Current, direction) || Closed) return;
 
             if (direction == WizardNavigation.Next && _index == Steps.Count - 1) {
                 RequestClose();
@@ -377,7 +378,7 @@ public sealed class OnboardingViewModel : ReactiveObject {
     async Task GoToAsync(int target) {
         try {
             var direction = target < _index ? WizardNavigation.Back : WizardNavigation.Next;
-            if (!await SafeCanLeaveAsync(Current, direction)) return;
+            if (!await SafeCanLeaveAsync(Current, direction) || Closed) return;
 
             await MoveToAsync(target);
         } finally {

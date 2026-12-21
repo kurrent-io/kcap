@@ -1,4 +1,5 @@
 using ReactiveUnit = System.Reactive.Unit;
+using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Threading;
@@ -460,6 +461,34 @@ public class OnboardingViewModelTests {
         });
 
         await Assert.That(currentId).IsEqualTo(WizardStepId.SignIn); // exactly one transition, no double-increment
+    }
+
+    /// Leaving can wait on real work, such as an install. A window closed during that wait has already
+    /// cleaned up, so the next step must not be entered and start its own.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Closing_while_a_step_is_leaving_enters_no_other_step(bool jump) {
+        var (currentId, entered) = await AvaloniaSession.DispatchAsync(async () => {
+            var gate = new TaskCompletionSource<bool>();
+            var harnesses = new FakeWizardStep(WizardStepId.Harnesses) { CanLeave = (_, _) => gate.Task };
+            var history = new FakeWizardStep(WizardStepId.Import);
+            var vm = new OnboardingViewModel([harnesses, history, new FakeWizardStep(WizardStepId.Done)]);
+            await vm.PendingEnterForTesting;
+
+            var settled = vm.WhenAnyValue(x => x.Navigating).Skip(1).FirstAsync(busy => !busy).ToTask();
+            if (jump) vm.TryGoTo(WizardStepId.Import);
+            else _ = vm.NextCommand.Execute().ToTask();
+            vm.RequestClose();
+            gate.SetResult(true);
+            await settled;
+
+            return (vm.Current.Id, history.EnterCount);
+        });
+
+        await Assert.That(currentId).IsEqualTo(WizardStepId.Harnesses);
+        await Assert.That(entered).IsEqualTo(0);
     }
 
     /// The busy gate also drives canExecute itself — a real bound Button disables for all three

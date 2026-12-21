@@ -36,7 +36,12 @@ public class SignInStepViewModelTests {
         public AppState State = new();
         public int Updates;
 
-        public Task<AppState> LoadAsync() => Task.FromResult(State);
+        public Task LoadGate = Task.CompletedTask;
+
+        public async Task<AppState> LoadAsync() {
+            await LoadGate;
+            return State;
+        }
 
         public Task<bool> UpdateAsync(Func<AppState, AppState> mutate) {
             Updates++;
@@ -724,6 +729,39 @@ public class SignInStepViewModelTests {
 
         await Assert.That(afterOpen).IsNotNull();
         await Assert.That(afterBack).IsNull();
+    }
+
+    /// Back clears the remembered sign-up from the store before the wizard moves. The pane is still up
+    /// for that wait, so neither a new sign-in nor a reopened browser may start behind it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Nothing_starts_while_Back_waits_on_the_store_and_a_later_visit_signs_in_again() {
+        var (runsWhileLeaving, opensWhileLeaving, rememberedAfterBack, runsAfterReturn) = await AvaloniaSession.DispatchAsync(async () => {
+            using var h = new Harness { SigningUp = true };
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            var opensBefore = h.Opener.Opened.Count;
+
+            var gate = new TaskCompletionSource();
+            h.AppState.LoadGate = gate.Task;
+            var leaving = h.Vm.CanLeaveAsync(WizardNavigation.Back, CancellationToken.None);
+            await h.Vm.ContinueAfterSignUpCommand.Execute().ToTask();
+            await h.Vm.ReopenSignUpCommand.Execute().ToTask();
+            var runs = h.Runs;
+            var opens = h.Opener.Opened.Count - opensBefore;
+            gate.SetResult();
+            await leaving;
+            var remembered = h.AppState.State.WebSignUpOpenedAt;
+
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            await h.Vm.ContinueAfterSignUpCommand.Execute().ToTask();
+
+            return (runs, opens, remembered, h.Runs);
+        });
+
+        await Assert.That(runsWhileLeaving).IsEqualTo(0);
+        await Assert.That(opensWhileLeaving).IsEqualTo(0);
+        await Assert.That(rememberedAfterBack).IsNull();
+        await Assert.That(runsAfterReturn).IsEqualTo(1);
     }
 
     [Test]
