@@ -11,7 +11,7 @@ namespace Capacitor.App.Tests.Unit.Services;
 public class ExperimentalSwitchTests {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
-    static readonly ExperimentalFeature Feature = ExperimentalFeatures.InAppPages;
+    static readonly ExperimentalFeature Feature = ExperimentalFeatures.LauncherNextWork;
     static readonly string Id = Feature.Id;
 
     [Test]

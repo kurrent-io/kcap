@@ -213,12 +213,16 @@ public class ExperimentalSettingsStoreTests {
     }
 
     [Test]
-    public async Task In_app_pages_is_a_desktop_app_feature_off_by_default() {
-        await Assert.That(ExperimentalFeatures.Find("in-app-pages")).IsEqualTo(ExperimentalFeatures.InAppPages);
-        await Assert.That(ExperimentalFeatures.InAppPages.DesktopAppOnly).IsTrue();
-        await Assert.That(ExperimentalFeatures.InAppPages.OnByDefault).IsFalse();
+    public async Task In_app_pages_is_a_desktop_app_feature_on_by_default_and_can_be_disabled() {
+        var feature = ExperimentalFeatures.InAppPages;
+        await Assert.That(ExperimentalFeatures.Find("in-app-pages")).IsEqualTo(feature);
+        await Assert.That(feature.DesktopAppOnly).IsTrue();
+        await Assert.That(feature.OnByDefault).IsTrue();
         await Assert.That(ExperimentalFeatures.CodexAppServer.DesktopAppOnly).IsFalse();
-        await Assert.That(ExperimentalSettingsRead.Empty.IsOn(ExperimentalFeatures.InAppPages)).IsFalse();
+        await Assert.That(ExperimentalSettingsRead.Empty.IsOn(feature)).IsTrue();
+
+        await Store.SetAsync("work", feature.Id, false, CancellationToken.None);
+        await Assert.That(Store.Load("work").IsOn(feature)).IsFalse();
     }
 
     [Test]
