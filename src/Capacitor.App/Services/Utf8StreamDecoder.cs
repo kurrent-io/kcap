@@ -11,7 +11,7 @@ public sealed class Utf8StreamDecoder {
 
     /// Decodes straight into the result string: a reattach replays a ring of megabytes, and any scratch
     /// buffer between the bytes and the string is another copy of it. Delivery is strictly sequential.
-    public unsafe string Decode(ReadOnlySpan<byte> bytes) {
+    public string Decode(ReadOnlySpan<byte> bytes) {
         if (bytes.IsEmpty) return "";
         var count = _decoder.GetCharCount(bytes, flush: false);
         if (count == 0) {
@@ -19,10 +19,14 @@ public sealed class Utf8StreamDecoder {
             _decoder.GetChars(bytes, Span<char>.Empty, flush: false);
             return "";
         }
-        fixed (byte* source = bytes) {
-            return string.Create(count, (Source: (IntPtr)source, bytes.Length, _decoder), static (destination, state) =>
-                state._decoder.GetChars(new ReadOnlySpan<byte>((byte*)state.Source, state.Length), destination, flush: false));
-        }
+        return string.Create(count, new Input(_decoder, bytes), static (destination, input) =>
+            input.Decoder.GetChars(input.Bytes, destination, flush: false));
+    }
+
+    /// Carries the span into <c>string.Create</c>'s callback, which neither a tuple nor a closure can.
+    readonly ref struct Input(Decoder decoder, ReadOnlySpan<byte> bytes) {
+        public readonly Decoder Decoder = decoder;
+        public readonly ReadOnlySpan<byte> Bytes = bytes;
     }
 
     /// Bytes per piece: at most as many characters, so every piece stays under the 85 KB large-object threshold.
