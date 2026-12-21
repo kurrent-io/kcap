@@ -53,7 +53,11 @@ sealed class McpArtefactsServer(ConfigRoot config, ProfileContext profiles, Toke
         "Put the link in your reply every time; when your harness has a " +
         "browser tool, also open the link there, and never open a system browser for it. " +
         "The page is served under a sandbox that cannot reach the network: inline every style, script " +
-        "and image as a data URI, because an external URL will silently render as nothing. A page " +
+        "and image as a data URI, because an external URL will silently render as nothing. Colour the " +
+        "page with the viewer's theme: use the --kcap-* custom properties the server defines for it " +
+        "(var(--kcap-bg), var(--kcap-fg), var(--kcap-surface) and the rest get_page_guide lists), " +
+        "never fixed colours, " +
+        "which look wrong in the other theme. A page " +
         "is private to its owner, and publishing never shares it. To let other people open it, share it " +
         "with the kcap-sharing tools by the object_key the page's record carries; a record without an " +
         "object_key comes from a server kcap cannot share through, so tell the user to share it from the " +
@@ -523,7 +527,9 @@ sealed class McpArtefactsServer(ConfigRoot config, ProfileContext profiles, Toke
             "Make the artifact, page, report or dashboard the user asked for: publish a self-contained "
           + "HTML page and get back its link and object_key. "
           + "The page runs sandboxed with no network access, so inline every style, script and image as a "
-          + "data URI. Pass the page as 'html' or name a local file with 'path'. It is private to you "
+          + "data URI. Colour it with the viewer's theme through the --kcap-* custom properties, such as "
+          + "var(--kcap-bg) and var(--kcap-fg), never fixed colours; get_page_guide lists them. "
+          + "Pass the page as 'html' or name a local file with 'path'. It is private to you "
           + "until you share it with the kcap-sharing tools. Use update_id to publish a revision of a page you already "
           + "published — the URL stays the same. Before publishing a page with a response_schema, call get_page_guide. "
           + "Give the page a kind: when the user has not named one, ask them, suggesting the kind that fits. When you "
@@ -551,9 +557,10 @@ sealed class McpArtefactsServer(ConfigRoot config, ProfileContext profiles, Toke
             }, ["title"]), McpToolAnnotations.Additive),
 
         new("get_page_guide",
-            "How a page people answer sends its answers: the messages between the sandboxed page and the "
-          + "viewer, the rules every answer is checked against, and a worked example. Read it before you "
-          + "publish a page with a response_schema; a page built without it renders, but its answers are lost.",
+            "How a page follows the viewer's theme, and how a page people answer sends its answers: the "
+          + "--kcap-* colour and type tokens, the messages between the sandboxed page and the viewer, the "
+          + "rules every answer is checked against, and a worked example. Read it before you publish a page "
+          + "with a response_schema; a page built without it renders, but its answers are lost.",
             new("object", new(), []), McpToolAnnotations.Read),
 
         new("list_my_pages",
