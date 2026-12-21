@@ -51,7 +51,7 @@ public class AppStartupTests {
         var isVisible = await AvaloniaSession.DispatchAsync(() => {
             var service = new FakeDaemonClientService();
             var (actions, notifier) = NewActions(service);
-            var window = AppUnderTest.BuildAndShowMainWindow(service, Config.Root, AppState(), actions, notifier, new FakeTicker(), CancellationToken.None, TestActivity.New(), new NeverLaunchClient(), TimeProvider.System);
+            var window = AppUnderTest.BuildAndShowMainWindow(service, Config.Root, AppState(), actions, notifier, new FakeTicker(), TestActivity.New(), new NeverLaunchClient(), TimeProvider.System);
             Dispatcher.UIThread.RunJobs(); // flush the deferred Loaded post (diagnostic parity with the smoke test)
 
             var visible = window.IsVisible;
@@ -84,7 +84,7 @@ public class AppStartupTests {
             var service = new FakeDaemonClientService();
             var (actions, notifier) = NewActions(service);
             var window = AppUnderTest.BuildAndShowMainWindow(
-                service, Config.Root, appState, actions, notifier, new FakeTicker(), CancellationToken.None,
+                service, Config.Root, appState, actions, notifier, new FakeTicker(),
                 TestActivity.New(), new NeverLaunchClient(), TimeProvider.System, adopt: (onboarding, savedState));
             Dispatcher.UIThread.RunJobs();
 
@@ -115,7 +115,7 @@ public class AppStartupTests {
             var service = new FakeDaemonClientService();
             var (actions, notifier) = NewActions(service);
             var window = AppUnderTest.BuildAndShowMainWindow(service, Config.Root, appState, actions, notifier, new FakeTicker(),
-                CancellationToken.None, TestActivity.New(), new NeverLaunchClient(), TimeProvider.System, state: handed);
+                TestActivity.New(), new NeverLaunchClient(), TimeProvider.System, state: handed);
             Dispatcher.UIThread.RunJobs();
             var result = (window.Width, window.Height);
             window.Close();
@@ -135,7 +135,7 @@ public class AppStartupTests {
         var placement = await AvaloniaSession.DispatchAsync(() => {
             var service = new FakeDaemonClientService();
             var (actions, notifier) = NewActions(service);
-            var window = AppUnderTest.BuildAndShowMainWindow(service, Config.Root, appState, actions, notifier, new FakeTicker(), CancellationToken.None, TestActivity.New(), new NeverLaunchClient(), TimeProvider.System);
+            var window = AppUnderTest.BuildAndShowMainWindow(service, Config.Root, appState, actions, notifier, new FakeTicker(), TestActivity.New(), new NeverLaunchClient(), TimeProvider.System);
             Dispatcher.UIThread.RunJobs();
             var result = (window.Width, window.Height, window.Position.X, window.Position.Y);
             window.Close();
@@ -161,7 +161,7 @@ public class AppStartupTests {
         var restoredWidth = await AvaloniaSession.DispatchAsync(() => {
             var service = new FakeDaemonClientService();
             var (actions, notifier) = NewActions(service);
-            var window = AppUnderTest.BuildAndShowMainWindow(service, Config.Root, handed, actions, notifier, new FakeTicker(), CancellationToken.None, TestActivity.New(), new NeverLaunchClient(), TimeProvider.System);
+            var window = AppUnderTest.BuildAndShowMainWindow(service, Config.Root, handed, actions, notifier, new FakeTicker(), TestActivity.New(), new NeverLaunchClient(), TimeProvider.System);
             Dispatcher.UIThread.RunJobs();
             var width = window.Width;
             window.Close(); // closing saves the placement, position included
@@ -204,7 +204,7 @@ public class AppStartupTests {
                 localMachineId: null, appServerUrl: null, TimeProvider.System);
 
             var window = AppUnderTest.BuildAndShowMainWindow(
-                service, Config.Root, AppState(), actions, notifier, new FakeTicker(), CancellationToken.None, TestActivity.New(),
+                service, Config.Root, AppState(), actions, notifier, new FakeTicker(), TestActivity.New(),
                 new NeverLaunchClient(), TimeProvider.System, directory: directory, remoteAgents: remoteAgents, lane: lane);
             Dispatcher.UIThread.RunJobs(); // ReactiveWindow<T>'s Loaded->Activator.Activate() wiring
 
@@ -242,7 +242,7 @@ public class AppStartupTests {
             var attach = new FakeTerminalAttachClientFactory();
 
             var window = AppUnderTest.BuildAndShowMainWindow(
-                service, Config.Root, AppState(), actions, notifier, new FakeTicker(), CancellationToken.None, TestActivity.New(),
+                service, Config.Root, AppState(), actions, notifier, new FakeTicker(), TestActivity.New(),
                 new AcceptingLaunchClient(agentId), TimeProvider.System, lane: lane,
                 workspaceFactory: id => new WorkspaceViewModel(
                     id, service, actions, attach.Factory, () => new FakeTerminalSurface(), TimeProvider.System, new RecordingOpener(),

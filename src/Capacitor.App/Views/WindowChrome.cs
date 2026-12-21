@@ -74,7 +74,7 @@ public static class WindowChrome {
 
     static Border? DragStrip(Panel panel) =>
         panel.Children.OfType<Border>().FirstOrDefault(border =>
-            border.VerticalAlignment == VerticalAlignment.Top && border.Height > 0);
+            border is { VerticalAlignment: VerticalAlignment.Top, Height: > 0 });
 
     /// A pane header stands in for the title bar under Classic only; Modern's islands float below their own drag strip.
     public static void BeginHeaderDrag(Visual host, PointerPressedEventArgs e) {

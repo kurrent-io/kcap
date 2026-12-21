@@ -1960,6 +1960,7 @@ public class RemoteSessionViewModelTests {
             await Assert.That(vm.Chat.ShowsComposer).IsFalse();
             await Assert.That(vm.Chat.ReadOnlyNotice).IsEqualTo(RemoteSessionViewModel.EndedNote);
             await Assert.That(vm.RepoLabelText).IsEqualTo("kurrent-io/kcap-cli · Alexey");
+            await Assert.That(vm.WindowTitleLabel).IsEqualTo("kurrent-io/kcap-cli");
             await Assert.That(h.Lane.ChatSubscribes).Contains("s1");
             await Assert.That(ended).IsFalse();
             await vm.TeardownAsync();
@@ -2384,6 +2385,7 @@ public class RemoteSessionViewModelTests {
             var hosted = h.Build(Harness.Row(vendor: "claude"));
             await Assert.That(hosted.StopLabel).IsEqualTo("Stop");
             await Assert.That(hosted.RepoLabelText).Contains("on work-mac");
+            await Assert.That(hosted.WindowTitleLabel).DoesNotContain("work-mac");
             await Assert.That(hosted.ShowsTerminalTab).IsTrue();
             await hosted.TeardownAsync();
         });

@@ -81,14 +81,13 @@ public partial class SettingsWindow : Window {
     }
 
     void ApplyChromeHeight() {
-        ChromeStrip.Height = (Classes.Contains(global::Capacitor.App.DesktopModernChrome.ModernClass) ? ModernChromeHeight : UnscaledChromeHeight) * _scale;
+        ChromeStrip.Height = (Classes.Contains(DesktopModernChrome.ModernClass) ? ModernChromeHeight : UnscaledChromeHeight) * _scale;
         ApplyTitleOpacity();
     }
 
     // Classic's compact page title occupies this band once the page scrolls; Modern's band stays empty.
     void ApplyTitleOpacity() {
-        if (_windowTitle is null) return;
-        _windowTitle.Opacity = Classes.Contains(global::Capacitor.App.DesktopModernChrome.ModernClass) ? 1 : 1 - _compactProgress;
+        _windowTitle?.Opacity = Classes.Contains(DesktopModernChrome.ModernClass) ? 1 : 1 - _compactProgress;
     }
 
     /// Call before Show(): opens centred over <paramref name="owner"/>, on the screen it is on and

@@ -8,13 +8,11 @@ static class AppWindowTitle {
 
     public static string? Prefixed(string? title) => Prefixed(Prefix, title);
 
-    internal static string? Prefixed(string prefix, string? title) {
-        if (string.IsNullOrEmpty(title)) return null;
-        if (title is "kcap" or "kcap Desktop") return prefix;
-        if (title.StartsWith("kcap — ", StringComparison.Ordinal))
-            return string.Concat(prefix, title.AsSpan("kcap".Length));
-        if (title == "kcap Update") return $"{prefix} — Update";
-        if (title == "About kcap") return $"{prefix} — About";
-        return null;
-    }
+    internal static string? Prefixed(string prefix, string? title) => title switch {
+        "kcap" or "kcap Desktop" => prefix,
+        "kcap Update" => $"{prefix} — Update",
+        "About kcap" => $"{prefix} — About",
+        not null when title.StartsWith("kcap — ", StringComparison.Ordinal) => string.Concat(prefix, title.AsSpan("kcap".Length)),
+        _ => null,
+    };
 }

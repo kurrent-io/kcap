@@ -512,17 +512,17 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
     void ShowInstanceTitle() {
         var prefix = AppWindowTitle.Prefix;
         SetWindowTitle(prefix);
-        _windowTitle = System.Reactive.Linq.Observable.Switch(this.WhenAnyValue(x => x.ViewModel)
+        _windowTitle = Observable.Switch(this.WhenAnyValue(x => x.ViewModel)
                 .Select(vm => vm is null
                     ? Observable.Return<string?>(null)
-                    : System.Reactive.Linq.Observable.Switch(vm.WhenAnyValue(x => x.CurrentWorkspace).Select(CheckoutOf))))
+                    : Observable.Switch(vm.WhenAnyValue(x => x.CurrentWorkspace).Select(CheckoutOf))))
             .ObserveOn(RxSchedulers.MainThreadScheduler)
             .Subscribe(place => SetWindowTitle(FormatTitle(prefix, place)));
         var modern = Observable.FromEventPattern<NotifyCollectionChangedEventHandler, NotifyCollectionChangedEventArgs>(
                 h => Classes.CollectionChanged += h, h => Classes.CollectionChanged -= h)
             .Select(_ => IsModern)
             .StartWith(IsModern);
-        var coversBand = System.Reactive.Linq.Observable.Switch(this.WhenAnyValue(x => x.ViewModel)
+        var coversBand = Observable.Switch(this.WhenAnyValue(x => x.ViewModel)
                 .Select(vm => vm is null
                     ? Observable.Return(false)
                     : vm.WhenAnyValue(x => x.IsSearchOpen)))
@@ -542,7 +542,7 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
 
     static IObservable<string?> CheckoutOf(ISessionWorkspace? workspace) => workspace switch {
         WorkspaceViewModel local => local.WhenAnyValue(x => x.RepoLabelText),
-        RemoteSessionViewModel remote => remote.WhenAnyValue(x => x.RepoLabelText),
+        RemoteSessionViewModel remote => remote.WhenAnyValue(x => x.WindowTitleLabel),
         _ => Observable.Return<string?>(null),
     };
 

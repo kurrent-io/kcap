@@ -1684,7 +1684,7 @@ public partial class App : Application {
         _coordinator = new MainWindowCoordinator(
             () => TrackStartupMarks(() => TrackNoticeWindow(notifier, TrackViewedAgent(BuildAndShowMainWindow(
                 shownService, _config, _appState, actions, notifier, ticker,
-                _shutdown.Token, activity, launch, _time, lifecycle.StartActionAsync,
+                activity, launch, _time, lifecycle.StartActionAsync,
                 lifecycleStatus, _navigation, _workspaceTeardown.Track, BuildWorkspace,
                 // The tenant slug the rail footer shows — profiles are named after it at sign-in.
                 tenantName: profiles?.Resolution?.ProfileName, agentsWithPending: agentsWithPending,
@@ -1724,7 +1724,7 @@ public partial class App : Application {
                 inboxSignInCompleted: serverClients.SignInCompleted,
                 desktopSwitchMayChange: _experimentalSaved.Merge(
                     WindowBase.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault()).Select(_ => Unit.Default)),
-                usage: _usage)))),
+                usage: _usage, shutdownToken: _shutdown.Token)))),
             releaseWorkspace: window => {
                 if (ReferenceEquals(_coordinator?.Window, window)) mainWindowShown.OnNext(false);
                 (window.DataContext as MainWindowViewModel)?.CloseWorkspace();
@@ -2722,7 +2722,7 @@ public partial class App : Application {
     internal static MainWindow BuildAndShowMainWindow(
             IDaemonClientService service, ConfigRoot config, IAppStateStore appState,
             AgentActionService actions, IAppNotifier notifier, ITicker ticker,
-            CancellationToken shutdownToken, ActivityViewModel activity, ILaunchClient launch,
+            ActivityViewModel activity, ILaunchClient launch,
             TimeProvider time,
             Func<CancellationToken, Task>? startAction = null,
             IObservable<string?>? lifecycleStatus = null,
@@ -2764,7 +2764,8 @@ public partial class App : Application {
             IInboxApi? inbox = null,
             IObservable<Unit>? inboxSignInCompleted = null,
             IObservable<SessionModelCatalog>? sessionModels = null,
-            IObservable<Unit>? desktopSwitchMayChange = null, DesktopUsage? usage = null) {
+            IObservable<Unit>? desktopSwitchMayChange = null, DesktopUsage? usage = null,
+            CancellationToken shutdownToken = default) {
         // Notifier is set on the WINDOW (the toast overlay), not the ViewModel — the toast
         // is a View-level concern (WindowNotificationManager lives on MainWindow) independent of
         // the VM's WhenActivated-scoped projections.
@@ -2803,10 +2804,9 @@ public partial class App : Application {
             localCheckout: checkouts.FindAsync, preferredVendor: () => homeRef?.SelectedVendor);
         // Connecting is when the snapshot first becomes readable; the interval keeps an idle launcher current, as a
         // web Home tab is kept current by its live nudges.
-        nextWorkBand?.WatchRefreshes(Observable.Merge(
-                (lane?.Status ?? Observable.Never<ServerLaneStatus>()).Select(s => s.State).DistinctUntilChanged()
-                    .Where(s => s == ServerLaneState.Connected).Select(_ => Unit.Default),
-                Observable.Interval(TimeSpan.FromMinutes(2)).Select(_ => Unit.Default))
+        nextWorkBand?.WatchRefreshes((lane?.Status ?? Observable.Never<ServerLaneStatus>()).Select(s => s.State).DistinctUntilChanged()
+            .Where(s => s == ServerLaneState.Connected).Select(_ => Unit.Default)
+            .Merge(Observable.Interval(TimeSpan.FromMinutes(2)).Select(_ => Unit.Default))
             .ObserveOn(RxSchedulers.MainThreadScheduler));
         var home = new HomeViewModel(
             service, appState,
