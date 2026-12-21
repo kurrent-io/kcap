@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Markup.Xaml.Styling;
 using Avalonia.Styling;
 using Avalonia.Threading;
@@ -45,6 +46,58 @@ public class PulseClockTests {
         });
         await Assert.That(whileActive).IsEqualTo(clock).Within(0.05);
         await Assert.That(afterStop).IsEqualTo(1.0);
+    }
+
+    /// Glass blurs only what is repainted, so a pulse over it has to repaint all of it, along with the glass
+    /// that repaint reaches; other glass keeps its last paint.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_pulse_over_glass_repaints_all_of_that_glass_and_no_other() {
+        var (header, overlapping, apart) = await WithMotionEnabledAsync(() => {
+            using var appearance = new AppearanceScope();
+            appearance.Apply(DesktopTheme.Light, DesktopLookAndFeel.Modern, reduceMotion: false);
+            static BackdropBlur Glass(double x, double y) => new() {
+                Width = 100, Height = 40, Margin = new Thickness(x, y, 0, 0), CornerRadius = default,
+                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top,
+            };
+            var marker = new Border {
+                Width = 10, Height = 10, Margin = new Thickness(5, 5, 0, 0),
+                HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top,
+            };
+            // Glass reads the brush only when it paints, so its colour tells whether it has painted since the change.
+            var surface = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Colors.Red);
+            var window = new Window {
+                Width = 300, Height = 200,
+                Content = new Panel { Children = { Glass(0, 0), Glass(80, 20), Glass(0, 120), marker } },
+            };
+            window.Resources["KcapSurfaceBrush"] = surface;
+            window.Show();
+            try {
+                PulseClock.SetIsActive(marker, true);
+                AppearanceScope.Pump(window);
+                surface.Color = Avalonia.Media.Colors.Lime;
+                PulseClock.Tick();
+                using var frame = window.CaptureRenderedFrame()!;
+                bool Repainted(int x, int y) => Pixel(frame, x, y) is { G: > 200, R: < 100 };
+                return (Repainted(70, 10), Repainted(170, 50), Repainted(50, 150));
+            } finally {
+                PulseClock.SetIsActive(marker, false);
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        });
+        await Assert.That(header).IsTrue();
+        await Assert.That(overlapping).IsTrue();
+        await Assert.That(apart).IsFalse();
+    }
+
+    static Avalonia.Media.Color Pixel(Avalonia.Media.Imaging.WriteableBitmap frame, int x, int y) {
+        using var pixels = frame.Lock();
+        var value = System.Runtime.InteropServices.Marshal.ReadInt32(pixels.Address, y * pixels.RowBytes + x * 4);
+        var (first, green, third) = ((byte)value, (byte)(value >> 8), (byte)(value >> 16));
+        return pixels.Format == Avalonia.Platform.PixelFormat.Rgba8888
+            ? Avalonia.Media.Color.FromRgb(first, green, third)
+            : Avalonia.Media.Color.FromRgb(third, green, first);
     }
 
     /// A collapsed section keeps its rows attached with IsVisible false, so an active marker there

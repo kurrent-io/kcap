@@ -48,6 +48,8 @@ public sealed class BackdropBlur : Control {
     public static readonly StyledProperty<bool> UseCanvasInDarkProperty =
         AvaloniaProperty.Register<BackdropBlur, bool>(nameof(UseCanvasInDark));
 
+    static readonly HashSet<BackdropBlur> Attached = [];
+
     static BackdropBlur() =>
         AffectsRender<BackdropBlur>(KindProperty, CornerRadiusProperty, TintOpacityProperty, UseCanvasInDarkProperty);
 
@@ -78,6 +80,42 @@ public sealed class BackdropBlur : Control {
         get => GetValue(UseCanvasInDarkProperty);
         set => SetValue(UseCanvasInDarkProperty, value);
     }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
+        base.OnAttachedToVisualTree(e);
+        Attached.Add(this);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e) {
+        Attached.Remove(this);
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    /// Repaints in full all glass that <paramref name="visual"/> is about to repaint a patch of. The blur reads
+    /// only what is repainted, so a patch blurred on its own shows as a box against the glass around it. Call it
+    /// in the same UI turn as the change: a frame later, the box would flash instead.
+    internal static void RepaintGlassAround(Visual visual) {
+        foreach (var glass in GlassAround(visual)) glass.InvalidateVisual();
+    }
+
+    /// Glass that overlaps <paramref name="visual"/>, and glass overlapping that glass, which its repaint patches in turn.
+    internal static IReadOnlyCollection<BackdropBlur> GlassAround(Visual visual) {
+        if (Attached.Count == 0 || TopLevel.GetTopLevel(visual) is not { } root) return [];
+        List<BackdropBlur>? found = null;
+        for (var next = -1; next < (found?.Count ?? 0); next++) {
+            var source = next < 0 ? visual : found![next];
+            foreach (var glass in Attached) {
+                if (glass.IsEffectivelyVisible && found?.Contains(glass) != true
+                        && ReferenceEquals(TopLevel.GetTopLevel(glass), root) && Overlaps(source, glass))
+                    (found ??= []).Add(glass);
+            }
+        }
+        return found ?? (IReadOnlyCollection<BackdropBlur>)[];
+    }
+
+    static bool Overlaps(Visual visual, BackdropBlur glass) =>
+        visual.TransformToVisual(glass) is { } toGlass
+        && new Rect(visual.Bounds.Size).TransformToAABB(toGlass).Intersects(new Rect(glass.Bounds.Size));
 
     public override void Render(DrawingContext context) {
         base.Render(context);

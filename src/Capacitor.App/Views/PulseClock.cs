@@ -89,8 +89,10 @@ public static class PulseClock {
         var showing = false;
         foreach (var visual in Active) {
             if (!IsShowing(visual)) continue;
-            visual.Opacity = opacity;
             showing = true;
+            if (visual.Opacity == opacity) continue;
+            visual.Opacity = opacity;
+            BackdropBlur.RepaintGlassAround(visual);
         }
         if (showing && !still) {
             _timer ??= new DispatcherTimer(TickInterval, DispatcherPriority.Render, (_, _) => Tick());
