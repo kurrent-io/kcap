@@ -662,7 +662,7 @@ public class WorkContextViewSmokeTests {
             // A screen reader hears the row's state with its name, but not its ticking duration, which would
             // re-announce a focused row every second.
             var row = host.Runs.Rows.Single(r => r.CanOpen);
-            await Assert.That(Avalonia.Automation.AutomationProperties.GetName(RowButtons(host.Find<ItemsControl>("RunningSubagentList")).Single(b => b.IsEnabled)))
+            await Assert.That(AutomationProperties.GetName(RowButtons(host.Find<ItemsControl>("RunningSubagentList")).Single(b => b.IsEnabled)))
                 .IsEqualTo($"{row.Name}, running");
 
             await host.Vm.ToggleSubagentsCommand.Execute();

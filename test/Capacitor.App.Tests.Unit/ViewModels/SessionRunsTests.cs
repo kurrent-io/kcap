@@ -1,3 +1,4 @@
+using System.Globalization;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness.Claude;
@@ -17,7 +18,7 @@ public class SessionRunsTests {
     static ChatProjectionResult Signals(params RunSignal[] signals) => new([], [], signals);
 
     static ChatProjectionResult Result(string callId, bool isError = false, DateTimeOffset? at = null) =>
-        new([new AcpEventEnvelope(Kind: AcpEventKind.ToolResult, ToolCallId: callId, ToolIsError: isError, TimestampIso: at?.ToString("O"))], [], []);
+        new([new AcpEventEnvelope(Kind: AcpEventKind.ToolResult, ToolCallId: callId, ToolIsError: isError, TimestampIso: at?.ToString("O", CultureInfo.InvariantCulture))], [], []);
 
     static ChatProjectionResult Mixed(IReadOnlyList<AcpEventEnvelope> envelopes, params RunSignal[] signals) => new(envelopes, [], signals);
 

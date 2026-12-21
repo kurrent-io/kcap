@@ -542,10 +542,11 @@ public class ProfilesSettingsViewModelTests {
 
     [Test]
     public Task A_failed_switch_keeps_its_report_when_the_config_has_become_unreadable() => AvaloniaSession.RunOnUiAsync(async () => {
-        var fake = new SwitchFake();
-        fake.Outcome = _ => {
-            File.WriteAllText(AppConfig.GetConfigPath(Config.Root), "{ not json");
-            return new MutationOutcome.Failed(VerifyExitCodes.ReadinessTimeout, null, RecoverySurface.Attention) { Activation = ActivationEvidence.Unknown };
+        var fake = new SwitchFake {
+            Outcome = _ => {
+                File.WriteAllText(AppConfig.GetConfigPath(Config.Root), "{ not json");
+                return new MutationOutcome.Failed(VerifyExitCodes.ReadinessTimeout, null, RecoverySurface.Attention) { Activation = ActivationEvidence.Unknown };
+            },
         };
         using var vm = MakeSwitching(await SeedSwitch(), fake.Services());
 
@@ -558,10 +559,11 @@ public class ProfilesSettingsViewModelTests {
     [Test]
     public Task An_agent_that_starts_during_the_capability_probe_stops_the_switch() => AvaloniaSession.RunOnUiAsync(async () => {
         var daemon = IdleDaemon();
-        var fake = new SwitchFake();
-        fake.DuringProbe = () => {
-            daemon.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap(active: 1, profile: "work"));
-            Dispatcher.UIThread.RunJobs();
+        var fake = new SwitchFake {
+            DuringProbe = () => {
+                daemon.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap(active: 1, profile: "work"));
+                Dispatcher.UIThread.RunJobs();
+            },
         };
         using var vm = MakeSwitching(await SeedSwitch(), fake.Services(), daemon);
 

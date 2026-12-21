@@ -56,7 +56,7 @@ public class ClaudeHookSteeringSettledTests {
     public async Task A_finished_tool_is_reported_to_the_steering_daemon(string eventName) {
         await using var daemon = FakeSteeringSocket.Replying(SocketPath, 200, "{}");
 
-        var exit = await RunAsync(HostedAgent.Terminal, eventName, extraFields: $$""","tool_use_id":"toolu_01X","agent_id":"{{Sub}}" """);
+        var exit = await RunAsync(HostedAgent.Terminal, eventName, extraFields: $""","tool_use_id":"toolu_01X","agent_id":"{Sub}" """);
 
         await Assert.That(exit).IsEqualTo(0);
 
@@ -96,8 +96,8 @@ public class ClaudeHookSteeringSettledTests {
         await using var daemon = FakeSteeringSocket.Replying(SocketPath, 200, "{}");
 
         await RunAsync(HostedAgent.Terminal, "Stop");
-        await RunAsync(HostedAgent.Terminal, "SubagentStop", extraFields: $$""","agent_id":"{{Sub}}" """);
-        await RunAsync(HostedAgent.Terminal, "Stop", extraFields: $$""","agent_id":"{{Sub}}" """);
+        await RunAsync(HostedAgent.Terminal, "SubagentStop", extraFields: $""","agent_id":"{Sub}" """);
+        await RunAsync(HostedAgent.Terminal, "Stop", extraFields: $""","agent_id":"{Sub}" """);
 
         var sent = daemon.Requests.ToArray();
         await Assert.That(sent.Select(r => r.Path)).IsEquivalentTo(["/settled", "/settled"]);

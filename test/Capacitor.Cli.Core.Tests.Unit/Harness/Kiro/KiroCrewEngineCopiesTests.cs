@@ -62,7 +62,7 @@ public class KiroCrewEngineCopiesTests {
 
         copies.GetOrCreate(Crew("2.0.0"));
 
-        await Assert.That(Directory.GetDirectories(Root).Select(folder => Path.GetFileName(folder)!)).IsEquivalentTo(["2.0.0"]);
+        await Assert.That(Directory.GetDirectories(Root).Select(folder => Path.GetFileName(folder))).IsEquivalentTo(["2.0.0"]);
     }
 
     /// <summary>An agent started before Crew's update still loads scripts from the older copy.</summary>
@@ -73,7 +73,7 @@ public class KiroCrewEngineCopiesTests {
         var copies = new KiroCrewEngineCopies(Root);
         var old    = copies.GetOrCreate(Crew("1.0.0"));
 
-        using (File.Open(old.NodePath, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+        await using (File.Open(old.NodePath, FileMode.Open, FileAccess.Read, FileShare.Read)) {
             copies.GetOrCreate(Crew("2.0.0"));
             await Assert.That(KiroCrewEngine.Read(old.Folder)).IsEqualTo(old);
         }

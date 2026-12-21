@@ -18,7 +18,7 @@ public class LocalIntelligenceStepTests {
         readonly Queue<string> _choices = new(choices);
 
         public List<IReadOnlyList<string>> Offered { get; } = [];
-        string? TypedKey { get; } = "typed";
+        static string? TypedKey => "typed";
         public bool Outcomes { get; init; } = true;
         public int OutcomeQuestions { get; private set; }
 

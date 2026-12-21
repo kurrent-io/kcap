@@ -65,7 +65,7 @@ public partial class ChatTabViewSmokeTests {
     // The short tail leaves its preceding tall reply unmeasured until the reader scrolls up.
     static string[] UnevenHistory(int sentences = 1) {
         var paragraph = string.Join(" ", Enumerable.Repeat("A longer reply whose paragraphs wrap across the chat column.", sentences));
-        var prose = string.Join("\\n\\n", Enumerable.Repeat(paragraph, 20));
+        var prose = string.Join(@"\n\n", Enumerable.Repeat(paragraph, 20));
         var tall = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"" + prose + "\"}]}}";
         return Enumerable.Range(0, 60).SelectMany(_ => new[] { tall, UserLine, UserLine, UserLine, UserLine, UserLine })
             .Concat([UserLine, UserLine]).ToArray();
@@ -328,7 +328,7 @@ public partial class ChatTabViewSmokeTests {
             await WaitUntilAsync(() => chat.Items.Count == 700, what: "the last page");
             Settle();
             await Assert.That(TextOf(chat.Items[0])).IsEqualTo("message 0");
-            await Assert.That(feed!.HasOlder).IsFalse();
+            await Assert.That(feed.HasOlder).IsFalse();
             await Assert.That(Panel().Reserve).IsEqualTo(0);
 
             // A scroll asked for right after rows go in above lands where it was asked to, not where the
@@ -1199,7 +1199,7 @@ public partial class ChatTabViewSmokeTests {
         await RunOnUiAsync(async () => {
             var host = new Host();
             try {
-                var code = ThinkingLine.Replace("weighing it", "```\\nhello world\\n```");
+                var code = ThinkingLine.Replace("weighing it", @"```\nhello world\n```");
                 var path = Tmp.CreateFile("padding-selection.jsonl", Enumerable.Repeat(UserLine, 20).Append(code).ToArray());
                 await host.LoadAsync(path);
                 var markdown = host.View.GetVisualDescendants().OfType<MarkdownView>().Single(v => v.Classes.Contains("thinking"));
@@ -3198,7 +3198,7 @@ public partial class ChatTabViewSmokeTests {
                 var rebound = recycled.GetVisualDescendants().OfType<ChatMessageRow>().Single();
                 await Assert.That(rebound).IsSameReferenceAs(first);
                 await Assert.That(rebound.AccessibleMetadata).IsEqualTo("You · Replacement 0");
-                await Assert.That(rebound.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "synthetic.png" && t.IsEffectivelyVisible)).IsFalse();
+                await Assert.That(rebound.GetVisualDescendants().OfType<TextBlock>().Any(t => t is { Text: "synthetic.png", IsEffectivelyVisible: true })).IsFalse();
 
                 rows.AddRange(replacements.Skip(1));
                 host.Settle();
@@ -3896,7 +3896,7 @@ public partial class ChatTabViewSmokeTests {
             await host.LoadAsync(path);
             await Assert.That(host.AtBottom()).IsTrue();
 
-            var reply = string.Join("\\n\\n", Enumerable.Range(1, 25).Select(i => $"Paragraph {i} of a long reply."));
+            var reply = string.Join(@"\n\n", Enumerable.Range(1, 25).Select(i => $"Paragraph {i} of a long reply."));
             File.AppendAllLines(path, ["{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"" + reply + "\"}]}}"]);
             host.Time.Advance(ChatTabViewModel.PollInterval);
             await (host.Chat.PendingReadForTesting ?? Task.CompletedTask);
@@ -4129,7 +4129,7 @@ public partial class ChatTabViewSmokeTests {
                     await host.LoadAsync(Tmp.CreateFile($"links-{messages}.jsonl", [.. Enumerable.Repeat(AssistantLinkLine, messages)]));
                     host.Settle();
                     var items = host.View.GetVisualDescendants().OfType<ItemsControl>().Single(c => c.Name == "ChatItems");
-                    var first = items.GetVisualDescendants().OfType<Control>().First(c => c.Focusable && c.IsEffectivelyVisible);
+                    var first = items.GetVisualDescendants().OfType<Control>().First(c => c is { Focusable: true, IsEffectivelyVisible: true });
                     first.Focus(NavigationMethod.Tab);
                     host.Press(PhysicalKey.ArrowDown);
                     var moved = host.Window.FocusManager?.GetFocusedElement() is Control now && !ReferenceEquals(now, first)
@@ -4258,10 +4258,10 @@ public partial class ChatTabViewSmokeTests {
                 Click(host, host.Composer);
                 host.Permissions.Add(PermissionEntries.Question("q1",
                     toolInputJson: """{"questions":[{"question":"Pick","options":[{"label":"Ship it"},{"label":"Wait"}]}]}"""));
-                await WaitUntilAsync(() => host.Window.FocusManager?.GetFocusedElement() is Button b
-                    && b.DataContext is QuestionOptionViewModel { Label: "Ship it" }, what: "focus on the first option");
+                await WaitUntilAsync(() => host.Window.FocusManager?.GetFocusedElement()
+                    is Button { DataContext: QuestionOptionViewModel { Label: "Ship it" } }, what: "focus on the first option");
 
-                var first = (Button)host.Window.FocusManager!.GetFocusedElement()!;
+                var first = (Button)host.Window.FocusManager.GetFocusedElement()!;
                 await Assert.That(first.Classes.Contains(":focus-visible")).IsFalse();
                 host.Press(PhysicalKey.ArrowDown);
                 await Assert.That(host.Window.FocusManager.GetFocusedElement()).IsSameReferenceAs(Option(host, "Wait"));
@@ -4475,7 +4475,7 @@ public partial class ChatTabViewSmokeTests {
     public async Task A_question_card_arriving_and_retiring_keeps_the_reader_at_the_bottom() {
         await RunOnUiAsync(async () => {
             var host = new Host();
-            var prose = string.Join("\\n\\n", Enumerable.Range(1, 60).Select(i => $"Paragraph {i} of a long reply that wraps across the column."));
+            var prose = string.Join(@"\n\n", Enumerable.Range(1, 60).Select(i => $"Paragraph {i} of a long reply that wraps across the column."));
             var tall = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"" + prose + "\"}]}}";
             const string question = """{"questions":[{"question":"Pick","options":[{"label":"A"},{"label":"B"}]}]}""";
             const string ask = $$$"""{"type":"assistant","message":{"content":[{"type":"tool_use","id":"q-tool","name":"AskUserQuestion","input":{{{question}}}}]}}""";
@@ -4513,7 +4513,7 @@ public partial class ChatTabViewSmokeTests {
         await RunOnUiAsync(async () => {
             var host = new Host();
             try {
-                var prose = string.Join("\\n\\n", Enumerable.Range(1, 60).Select(i => $"Paragraph {i} of a long reply that wraps across the column."));
+                var prose = string.Join(@"\n\n", Enumerable.Range(1, 60).Select(i => $"Paragraph {i} of a long reply that wraps across the column."));
                 var tall = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"" + prose + "\"}]}}";
                 const string question = """{"questions":[{"question":"Pick","options":[{"label":"A"},{"label":"B"}]}]}""";
                 const string ask = $$$"""{"type":"assistant","message":{"content":[{"type":"tool_use","id":"q-tool","name":"AskUserQuestion","input":{{{question}}}}]}}""";
@@ -4547,7 +4547,7 @@ public partial class ChatTabViewSmokeTests {
     public async Task Answering_a_series_question_keeps_the_reader_at_the_bottom() {
         await RunOnUiAsync(async () => {
             var host = new Host();
-            var prose = string.Join("\\n\\n", Enumerable.Range(1, 60).Select(i => $"Paragraph {i} of a long reply that wraps across the column."));
+            var prose = string.Join(@"\n\n", Enumerable.Range(1, 60).Select(i => $"Paragraph {i} of a long reply that wraps across the column."));
             var tall = "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"text\",\"text\":\"" + prose + "\"}]}}";
             var tags = string.Join(",", Enumerable.Range(1, 8).Select(i =>
                 $$"""{"label":"Tag {{i}}","description":"A longer description of tag {{i}} that wraps across the column and adds height."}"""));

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using Capacitor.Models.Transcripts.Harness.Copilot;
 using Kurrent.Agent.Schema.Events;
@@ -73,7 +74,7 @@ public class CopilotMoveTests {
     [Test]
     public async Task A_rebuilt_context_drops_the_history_sent_again() {
         var ctx = Context();
-        ctx.Seed(isFork: false, transcriptStart: DateTimeOffset.Parse("2026-11-18T17:51:27.399Z"), movedFromLocal: true, moveMarked: true, movedHistoryEndsAtLine: FirstResume);
+        ctx.Seed(isFork: false, transcriptStart: DateTimeOffset.Parse("2026-11-18T17:51:27.399Z", CultureInfo.InvariantCulture), movedFromLocal: true, moveMarked: true, movedHistoryEndsAtLine: FirstResume);
 
         await Assert.That(Prompts(Project(Corpus().Skip(1), ctx, first: 1))).IsEquivalentTo(new[] { MovedTurn });
     }
@@ -82,7 +83,7 @@ public class CopilotMoveTests {
     [Test]
     public async Task A_rebuilt_context_with_no_recorded_end_holds_back_to_the_resume() {
         var ctx = Context();
-        ctx.Seed(isFork: false, transcriptStart: DateTimeOffset.Parse("2026-11-18T17:51:27.399Z"), movedFromLocal: true);
+        ctx.Seed(isFork: false, transcriptStart: DateTimeOffset.Parse("2026-11-18T17:51:27.399Z", CultureInfo.InvariantCulture), movedFromLocal: true);
 
         await Assert.That(Prompts(Project(Corpus().Skip(1), ctx, first: 1))).IsEquivalentTo(new[] { MovedTurn });
     }
@@ -92,7 +93,7 @@ public class CopilotMoveTests {
     [Test]
     public async Task A_marker_reaching_a_context_rebuilt_inside_the_history_ends_it() {
         var ctx = Context();
-        ctx.Seed(isFork: false, transcriptStart: DateTimeOffset.Parse("2026-11-18T17:51:27.399Z"), movedFromLocal: true);
+        ctx.Seed(isFork: false, transcriptStart: DateTimeOffset.Parse("2026-11-18T17:51:27.399Z", CultureInfo.InvariantCulture), movedFromLocal: true);
 
         var events = Project([Marker(LocalId), .. Corpus()[(FirstResume + 1)..]], ctx, first: FirstResume + 1);
 

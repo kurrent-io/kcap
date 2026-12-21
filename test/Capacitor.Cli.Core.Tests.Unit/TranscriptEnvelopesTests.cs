@@ -92,8 +92,7 @@ public class TranscriptEnvelopesTests {
 
     [Test]
     public async Task A_non_finite_number_in_a_struct_writes_as_null() {
-        var s = new Struct();
-        s.Fields["n"] = Value.ForNumber(double.PositiveInfinity);
+        var s = new Struct { Fields = { ["n"] = Value.ForNumber(double.PositiveInfinity) } };
         await Assert.That(TranscriptEnvelopes.CompactJson(s)).IsEqualTo("""{"n":null}""");
     }
 }

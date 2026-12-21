@@ -20,7 +20,7 @@ public class HtmlBlockRuleTests {
     [Test]
     public async Task Inline_content_becomes_a_paragraph_with_collapsed_whitespace() {
         const string markdown = "<b>\nbold   text\n</b>";
-        await Assert.That(Trees.Shape(markdown)).IsEqualTo("doc(html('<b>\\nbold   text\\n</b>'))");
+        await Assert.That(Trees.Shape(markdown)).IsEqualTo(@"doc(html('<b>\nbold   text\n</b>'))");
         await Assert.That(Trees.Dump(markdown)).IsEqualTo("doc(p(em*2('bold text')))");
     }
 

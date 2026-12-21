@@ -648,7 +648,7 @@ public class CodexLauncherTests {
         // writer then emits it as a basic (double-quoted) key, so backslashes are escaped
         // per spec (\ → \\); match the escaped form so this holds on Windows too (both are
         // no-ops on POSIX paths).
-        var escapedWorktree = CodexPaths.NormalizeProjectKey(worktree).Replace("\\", "\\\\");
+        var escapedWorktree = CodexPaths.NormalizeProjectKey(worktree).Replace("\\", @"\\");
         await Assert.That(configToml).Contains($"\"{escapedWorktree}\"");
         await Assert.That(configToml).Contains("trust_level = \"trusted\"");
     }
@@ -727,7 +727,7 @@ public class CodexLauncherTests {
 
     [Test]
     public async Task BuildArgs_review_toml_escapes_quotes_and_backslashes_in_command() {
-        var ctx = NewReviewCtx("p", "C:\\Program Files\\kcap\\kcap.exe", "https://srv");
+        var ctx = NewReviewCtx("p", @"C:\Program Files\kcap\kcap.exe", "https://srv");
         var joined = string.Join(' ', NewLauncher().BuildArgs(ctx).Args);
         await Assert.That(joined).Contains("mcp_servers.kcap-review.command=\"C:\\\\Program Files\\\\kcap\\\\kcap.exe\"");
     }

@@ -37,7 +37,7 @@ public class AntigravityEngineLaunchTests {
         public AntigravityAppEngine? Engine = Installed;
         public int                   Finds;
         public bool                  SignedIn = true;
-        public string                Models   = Catalog;
+        readonly string       Models   = Catalog;
         public HomeSnapshot?         AtStart;
 
         /// <summary>Answers a call in place of the healthy engine when it returns non-null.</summary>

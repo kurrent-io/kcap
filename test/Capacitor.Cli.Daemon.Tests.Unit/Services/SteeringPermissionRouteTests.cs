@@ -159,7 +159,7 @@ public class SteeringPermissionRouteTests {
         using var hook = await rig.SendAsync(Prompt, cts.Token);
         await rig.WaitHeldAsync();
         using var settled = await rig.SendAsync(
-            $$$"""{"session_id":"{{{Canonical}}}","tool_use_id":"toolu_1","tool_name":"Bash","tool_input":{"command":"ls"},"sent_at":{{{SentNow()}}}}""",
+            $$"""{"session_id":"{{Canonical}}","tool_use_id":"toolu_1","tool_name":"Bash","tool_input":{"command":"ls"},"sent_at":{{SentNow()}}}""",
             cts.Token, "/settled");
 
         await Assert.That(await AnswerOf(settled, cts.Token)).IsEqualTo(("200", "{}"));
@@ -229,7 +229,7 @@ public class SteeringPermissionRouteTests {
         using var hook = await rig.SendAsync(Prompt, cts.Token);
         await rig.WaitHeldAsync();
         using var settled = await rig.SendAsync(
-            $$$"""{"session_id":"{{{Canonical}}}","tool_use_id":"toolu_1","tool_name":"Bash","tool_input":{"command":"ls"},"sent_at":{{{SentNow()}}}}""",
+            $$"""{"session_id":"{{Canonical}}","tool_use_id":"toolu_1","tool_name":"Bash","tool_input":{"command":"ls"},"sent_at":{{SentNow()}}}""",
             cts.Token, "/settled");
 
         await Assert.That(await AnswerOf(settled, cts.Token)).IsEqualTo(("200", "{}"));
@@ -338,7 +338,7 @@ public class SteeringPermissionRouteTests {
         using var second = await rig.SendAsync(Prompt, cts.Token);
         await rig.WaitHeldAsync();
         using var settled = await rig.SendAsync(
-            $$$"""{"session_id":"{{{Canonical}}}","tool_use_id":"toolu_1","tool_name":"Bash","tool_input":{"command":"ls"},"sent_at":{{{SentNow()}}}}""",
+            $$"""{"session_id":"{{Canonical}}","tool_use_id":"toolu_1","tool_name":"Bash","tool_input":{"command":"ls"},"sent_at":{{SentNow()}}}""",
             cts.Token, "/settled");
 
         await Assert.That(await AnswerOf(settled, cts.Token)).IsEqualTo(("200", "{}"));

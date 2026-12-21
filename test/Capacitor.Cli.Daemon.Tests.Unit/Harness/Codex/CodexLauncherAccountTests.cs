@@ -79,7 +79,7 @@ public class CodexLauncherAccountTests {
         NewLauncher().Prepare(Ctx(source, worktree, Account(accountDir)));
 
         var configToml = File.ReadAllText(account.ConfigToml);
-        await Assert.That(configToml).Contains($"\"{CodexPaths.NormalizeProjectKey(worktree).Replace("\\", "\\\\")}\"");
+        await Assert.That(configToml).Contains($"\"{CodexPaths.NormalizeProjectKey(worktree).Replace("\\", @"\\")}\"");
         await Assert.That(configToml).Contains("trust_level = \"trusted\"");
         await Assert.That(File.Exists(EnvironmentLayout.ConfigToml)).IsFalse();
     }

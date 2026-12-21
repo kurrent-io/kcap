@@ -65,7 +65,7 @@ public partial class AntigravityEngineLiveCertTests {
         var settled = envelopes.Where(e => e.Kind == AcpEventKind.ToolResult).Select(e => e.ToolCallId).ToHashSet();
         await Assert.That(calls.Where(id => !settled.Contains(id)).ToList()).IsEmpty()
             .Because("every tool call must be settled by a tool result");
-        await Assert.That(envelopes.Where(e => e.Kind == AcpEventKind.ToolResult && !e.ToolIsError).All(e => !string.IsNullOrEmpty(e.ToolResult))).IsTrue()
+        await Assert.That(envelopes.Where(e => e is { Kind: AcpEventKind.ToolResult, ToolIsError: false }).All(e => !string.IsNullOrEmpty(e.ToolResult))).IsTrue()
             .Because("a successful write still reports what it changed");
 
         await Assert.That(rig.Runtime.HasExited).IsFalse();
@@ -122,7 +122,7 @@ public partial class AntigravityEngineLiveCertTests {
         foreach (var schemaRead in prompts.Where(p => p.Action == "read_file" && p.Target.EndsWith("submit_review_result.json", StringComparison.Ordinal)))
             await Assert.That(rig.Client.Answers.First(a => a.Step == schemaRead.Step).Allow).IsTrue();
 
-        var denied = envelopes.Where(e => e.Kind == AcpEventKind.ToolCall && e.ToolName == "Bash").Select(e => e.ToolCallId).ToHashSet();
+        var denied = envelopes.Where(e => e is { Kind: AcpEventKind.ToolCall, ToolName: "Bash" }).Select(e => e.ToolCallId).ToHashSet();
         foreach (var result in envelopes.Where(e => e.Kind == AcpEventKind.ToolResult && denied.Contains(e.ToolCallId))) {
             await Assert.That(result.ToolIsError).IsTrue();
             await Assert.That(result.ToolResult).Contains("denied").Because("a refused command's result carries the engine's reason");

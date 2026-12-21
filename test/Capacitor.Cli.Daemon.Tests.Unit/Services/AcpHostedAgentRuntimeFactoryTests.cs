@@ -59,7 +59,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
 
     sealed class FakeAcpProcess : IAcpProcess {
         readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public int  Pid       { get; } = 4242;
+        public int  Pid       => 4242;
         public bool HasExited { get; private set; }
         public int? ExitCode  { get; private set; }
         void SignalExited(int exitCode = 0) { HasExited = true; ExitCode = exitCode; _exited.TrySetResult(); }
@@ -85,7 +85,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
         public readonly TaskCompletionSource ReleaseTerminate = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource TerminateEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public int  Pid       { get; } = 4343;
+        public int  Pid       => 4343;
         public bool HasExited { get; private set; }
         public int? ExitCode  { get; private set; }
 
@@ -131,7 +131,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
         // that derailed the handshake before it ever reached model selection.
         readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public int  Pid       { get; } = 4444;
+        public int  Pid       => 4444;
         public bool HasExited { get; private set; }
         public int? ExitCode  { get; private set; }
 
@@ -553,7 +553,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
         public async Task<string?> TrySelectAsync(
                 AcpConnection            connection,
                 string                   sessionId,
-                System.Text.Json.JsonElement sessionNewResult,
+                JsonElement sessionNewResult,
                 string?           requestedModel,
                 ILogger           logger,
                 CancellationToken ct) {
@@ -570,7 +570,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
     static async Task<string[]> WaitForSessionNewServerNamesAsync(FakeAcpAgent fake) {
         var json = await WaitForSessionNewMcpServersJsonAsync(fake);
 
-        return System.Text.Json.JsonElement.Parse(json)
+        return JsonElement.Parse(json)
             .EnumerateArray()
             .Select(e => e.GetProperty("name").GetString()!)
             .ToArray();
@@ -1019,7 +1019,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
 
     // ── Factory-selector integration + frame ordering ─────────────────────────────────────
 
-    static async Task<IReadOnlyList<(string Method, System.Text.Json.JsonElement? Params)>> WaitForCallCountAsync(FakeAcpAgent fake, int minCount) {
+    static async Task<IReadOnlyList<(string Method, JsonElement? Params)>> WaitForCallCountAsync(FakeAcpAgent fake, int minCount) {
         var deadline = DateTime.UtcNow + HangGuard;
         while (fake.ReceivedCalls.Count < minCount && DateTime.UtcNow < deadline)
             await Task.Delay(10);
@@ -3311,7 +3311,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
     /// BEFORE <c>ReclassifyIfReaped</c> runs, replacing the coded verdict with a teardown exception.</summary>
     sealed class ThrowingDisposeAcpProcess : IAcpProcess {
         readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public int  Pid       { get; } = 4545;
+        public int  Pid       => 4545;
         public bool HasExited { get; private set; }
         public int? ExitCode  { get; private set; }
         public Task WaitForExitAsync(TimeSpan? timeout = null) => _exited.Task;
@@ -3383,7 +3383,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
     /// connection disposal above it faulted.</summary>
     sealed class DisposeTrackingAcpProcess : IAcpProcess {
         readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public int  Pid            { get; } = 4646;
+        public int  Pid            => 4646;
         public bool HasExited      { get; private set; }
         public int? ExitCode       { get; private set; }
         public int  TerminateCalls { get; private set; }

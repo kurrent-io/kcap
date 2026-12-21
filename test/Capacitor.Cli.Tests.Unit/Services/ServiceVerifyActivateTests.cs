@@ -43,8 +43,8 @@ public class ServiceVerifyActivateTests {
         public string UnitPath(string serviceId) => LaunchdUnit.PlistPath(home, serviceId);
         public readonly List<string> Calls = [];
         public bool OldUnitInstalled;
-        public bool OldLabelLoaded = true;
-        public bool NewLoaded;
+        readonly bool OldLabelLoaded = true;
+        bool NewLoaded;
         public bool Bootstrapped;
         public bool BootstrapStarts = true;
 

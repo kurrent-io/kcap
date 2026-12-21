@@ -700,7 +700,7 @@ public class RailSessionViewModelTests {
             Repo = repoName is null ? null : new() { Hash = "h", Owner = "kurrent-io", Name = repoName },
         }, hostedPresentation: hosted);
 
-    static Microsoft.Extensions.Time.Testing.FakeTimeProvider At(DateTime utc) => new(new DateTimeOffset(utc));
+    static FakeTimeProvider At(DateTime utc) => new(new DateTimeOffset(utc));
 
     [Test]
     [NotInParallel("AvaloniaSession")]

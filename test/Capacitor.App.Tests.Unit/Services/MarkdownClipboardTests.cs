@@ -77,7 +77,7 @@ public class MarkdownClipboardTests {
         var html = Html("line one\nline two in C:\\Users\\me\\.config", MarkdownFlavor.Prompt);
 
         await Assert.That(html).Contains("line one<br />");
-        await Assert.That(html).Contains("C:\\Users\\me\\.config");
+        await Assert.That(html).Contains(@"C:\Users\me\.config");
     }
 
     [Test]

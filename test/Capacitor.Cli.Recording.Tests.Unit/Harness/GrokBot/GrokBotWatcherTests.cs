@@ -38,8 +38,8 @@ public class GrokBotWatcherTests {
 
     /// <summary>A store holding one chat of two entries, both far older than the gap.</summary>
     GrokBotWatchOptions OneOldChat(bool dryRun = false) {
-        var entries = """{"kind":"message","id":"t0u","role":"user","content":"hi","timestampMs":1790595500000,"seq":1},"""
-                    + """{"kind":"send-message","id":"t0s0","message":{"type":"text","content":"hello"},"timestampMs":1790595501000,"seq":2}""";
+        const string entries = """{"kind":"message","id":"t0u","role":"user","content":"hi","timestampMs":1790595500000,"seq":1},"""
+                             + """{"kind":"send-message","id":"t0s0","message":{"type":"text","content":"hello"},"timestampMs":1790595501000,"seq":2}""";
 
         Tmp.CreateFile(["chats", GrokBotChatFile.NameOfChat(Chat)],
             "{\"schemaVersion\":1,\"value\":{\"entries\":[" + entries + "]}}");

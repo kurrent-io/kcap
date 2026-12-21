@@ -3033,7 +3033,7 @@ public class CodingAgentsStepTests {
 
         public bool    LegacyCleanupCalled  { get; private set; }
         public string? LegacyCleanupArg     { get; private set; }
-        bool    LegacyCleanupReturns { get; } = true;
+        static bool    LegacyCleanupReturns => true;
 
         public bool                   EnableCodexNetworkCalled  { get; private set; }
         public CodexConfigToml.Change EnableCodexNetworkReturns { get; init; } = CodexConfigToml.Change.Updated;
@@ -3051,7 +3051,7 @@ public class CodingAgentsStepTests {
         public AgentInstructionsWriter.Change InstallCopilotInstructionsReturns { get; init; } = AgentInstructionsWriter.Change.Updated;
 
         public bool         EnableCopilotToolSearchCalled  { get; private set; }
-        SettingsEdit EnableCopilotToolSearchReturns { get; } = SettingsEdit.Changed;
+        static SettingsEdit EnableCopilotToolSearchReturns => SettingsEdit.Changed;
 
         public bool                     RegisterGeminiMcpCalled  { get; private set; }
         public JsonMcpConfigWriter.Change RegisterGeminiMcpReturns { get; init; } = JsonMcpConfigWriter.Change.Updated;
@@ -3060,10 +3060,10 @@ public class CodingAgentsStepTests {
         public AgentInstructionsWriter.Change InstallGeminiInstructionsReturns { get; init; } = AgentInstructionsWriter.Change.Updated;
 
         public bool                     RegisterAntigravityMcpCalled  { get; private set; }
-        JsonMcpConfigWriter.Change RegisterAntigravityMcpReturns { get; } = JsonMcpConfigWriter.Change.Updated;
+        static JsonMcpConfigWriter.Change RegisterAntigravityMcpReturns => JsonMcpConfigWriter.Change.Updated;
 
         public bool                          InstallAntigravityInstructionsCalled  { get; private set; }
-        AgentInstructionsWriter.Change InstallAntigravityInstructionsReturns { get; } = AgentInstructionsWriter.Change.Updated;
+        static AgentInstructionsWriter.Change InstallAntigravityInstructionsReturns => AgentInstructionsWriter.Change.Updated;
 
         // Every InstallAgentSkills(src,dst) call (the single AgentSkillsArgs only keeps the last) — so
         // tests can assert WHICH skills dirs got written (e.g. ~/.gemini/skills vs ~/.agents/skills).
@@ -3073,7 +3073,7 @@ public class CodingAgentsStepTests {
         public JsonMcpConfigWriter.Change RegisterOpenCodeMcpReturns { get; init; } = JsonMcpConfigWriter.Change.Updated;
 
         public bool                          InstallOpenCodeInstructionsCalled  { get; private set; }
-        AgentInstructionsWriter.Change InstallOpenCodeInstructionsReturns { get; } = AgentInstructionsWriter.Change.Updated;
+        static AgentInstructionsWriter.Change InstallOpenCodeInstructionsReturns => AgentInstructionsWriter.Change.Updated;
 
         public bool                     RegisterKiroMcpCalled  { get; private set; }
         public JsonMcpConfigWriter.Change RegisterKiroMcpReturns { get; init; } = JsonMcpConfigWriter.Change.Updated;

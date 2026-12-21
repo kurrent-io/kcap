@@ -213,7 +213,7 @@ public class EngineStepTranslatorTests {
 
         var running = translator.Apply(StepFrame("CORTEX_STEP_STATUS_RUNNING", "CORTEX_STEP_TYPE_GENERIC", Call));
         var done = translator.Apply(StepFrame("CORTEX_STEP_STATUS_ERROR", "CORTEX_STEP_TYPE_RUN_COMMAND",
-            Call + ",'runCommand':{'exitCode':1,'combinedOutput':{'full':'Created At: x\\nCompleted At: y\\nCommand exited with code 1.\\n\\nboom'}}"));
+            Call + @",'runCommand':{'exitCode':1,'combinedOutput':{'full':'Created At: x\nCompleted At: y\nCommand exited with code 1.\n\nboom'}}"));
 
         await Assert.That(running.Count).IsEqualTo(0);
         await Assert.That(done.Count).IsEqualTo(1);
@@ -352,7 +352,7 @@ public class EngineStepTranslatorTests {
 
         var envelopes = translator.Apply(StepFrame("CORTEX_STEP_STATUS_ERROR", "CORTEX_STEP_TYPE_RUN_COMMAND",
             "'metadata':{'toolCall':{'id':'c4','name':'run_command','argumentsJson':'{}'}},"
-          + "'error':{'shortError':'permission check failed for unsandboxed \\'touch m.txt\\': user denied permission to run command',"
+          + @"'error':{'shortError':'permission check failed for unsandboxed \'touch m.txt\': user denied permission to run command',"
           + "'fullError':'full reason'},"
           + "'runCommand':{'commandLine':'touch m.txt','proposedCommandLine':'touch m.txt','blocking':true,'combinedOutput':{}}"));
 

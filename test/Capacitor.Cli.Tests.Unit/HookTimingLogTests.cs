@@ -71,7 +71,7 @@ public class HookTimingLogTests {
 
         var lines = Lines(path);
         await Assert.That(lines.Length).IsEqualTo(1);
-        await Assert.That(lines[0]).EndsWith("[--claude\\r\\nforged]");
+        await Assert.That(lines[0]).EndsWith(@"[--claude\r\nforged]");
     }
 
     [Test]
