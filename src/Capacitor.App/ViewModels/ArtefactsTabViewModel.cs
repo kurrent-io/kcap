@@ -27,7 +27,6 @@ public sealed class ArtefactsTabViewModel : ReactiveObject {
     readonly IPageViewer? _injectedViewer;
     readonly InAppPageViewer? _inAppViewer;
     readonly BrowserPageViewer? _browserViewer;
-    readonly Func<bool>? _inAppPages;
     readonly IPageContentSource? _pageContent;
     readonly PageLinkRouter? _pageLinks;
     CancellationTokenSource? _viewerLifetime;
@@ -147,12 +146,6 @@ public sealed class ArtefactsTabViewModel : ReactiveObject {
     public bool CanStepPrevious => StepTarget(-1) is not null;
     public bool CanStepNext => StepTarget(1) is not null;
 
-    /// The in-app switch raises nothing when it flips, so the bar asks again before it is used.
-    public void RefreshSteps() {
-        this.RaisePropertyChanged(nameof(CanStepPrevious));
-        this.RaisePropertyChanged(nameof(CanStepNext));
-    }
-
     public bool ShowsReaderNote => Reader is null && PageViewer is null;
 
     /// The transcript the listed session is read from, in the chat's terms; a published page is cited
@@ -165,7 +158,6 @@ public sealed class ArtefactsTabViewModel : ReactiveObject {
         get;
         set {
             this.RaiseAndSetIfChanged(ref field, value);
-            RefreshSteps();
             OpenFirst();
         }
     }
@@ -188,7 +180,7 @@ public sealed class ArtefactsTabViewModel : ReactiveObject {
 
     public ArtefactsTabViewModel(IPlanArtifactSource? source, PlanActivity activity, TimeProvider time, Func<string, Stream?>? openWorkingCopy = null,
             IUrlOpener? opener = null, IPageViewer? pageViewer = null, IPageContentSource? pageContent = null,
-            PageLinkRouter? pageLinks = null, IWebViewAvailability? webView = null, Func<bool>? inAppPages = null) {
+            PageLinkRouter? pageLinks = null, IWebViewAvailability? webView = null) {
         _source = source;
         _opener = opener;
         _pageContent = pageContent;
@@ -232,7 +224,6 @@ public sealed class ArtefactsTabViewModel : ReactiveObject {
         _inAppViewer = source is not null && pageContent is not null && opener is not null && webView?.IsAvailable == true
             ? new InAppPageViewer(this) : null;
         _browserViewer = opener is null ? null : new BrowserPageViewer(opener);
-        _inAppPages = inAppPages;
         OpenPageCommand = ReactiveCommand.Create<PageRow>(row => OpenInViewer(row.Id, row.Url));
         TogglePagesCommand = ReactiveCommand.Create(() => { if (PagesOverflow) PagesExpanded = !PagesExpanded; });
         PreviousCommand = ReactiveCommand.Create(() => Step(-1), this.WhenAnyValue(vm => vm.CanStepPrevious));
@@ -305,16 +296,9 @@ public sealed class ArtefactsTabViewModel : ReactiveObject {
         else if (_opener is not null) LinkPolicy.Open(_opener, url);
     }
 
-    /// The experimental switch is read on every call, so turning it off takes effect at the next open.
-    IPageViewer? CurrentViewer() =>
-        _injectedViewer ?? (_inAppViewer is not null && _inAppPages?.Invoke() == true ? _inAppViewer : _browserViewer);
+    IPageViewer? CurrentViewer() => _injectedViewer ?? (IPageViewer?)_inAppViewer ?? _browserViewer;
 
-    void OpenInViewer(string pageId, string url) {
-        var viewer = CurrentViewer();
-        // A page shown before the switch went off closes rather than sit beside the browser's copy.
-        if (viewer is not InAppPageViewer) ClosePage();
-        viewer?.Open(pageId, url);
-    }
+    void OpenInViewer(string pageId, string url) => CurrentViewer()?.Open(pageId, url);
 
     /// Shows the page in the right pane and asks for the tab. Opening the page already shown reads it again only after a failed read.
     internal void OpenPage(string pageId, string browserUrl) {

@@ -195,13 +195,13 @@ public class ExperimentalCommandTests {
 
     [Test]
     public async Task List_labels_a_desktop_app_feature_instead_of_asking_the_daemon() {
-        await new ExperimentalSettingsStore(new ConfigRoot(Tmp.Path, ManagedSource.None)).SetAsync("default", "in-app-pages", true, CancellationToken.None);
+        await new ExperimentalSettingsStore(new ConfigRoot(Tmp.Path, ManagedSource.None)).SetAsync("default", "launcher-next-work", true, CancellationToken.None);
 
         var (exit, output, _) = await RunWith(
             Resolutions.None(new ConfigRoot(Tmp.Path, ManagedSource.None)), (_, _) => Running(Status([Feature(false, false)])), ExperimentalFeatures.All);
 
         await Assert.That(exit).IsEqualTo(0);
-        await Assert.That(output).Contains($"in-app-pages  on  {ExperimentalCommand.DesktopAppOnlyText}");
+        await Assert.That(output).Contains($"launcher-next-work  on  {ExperimentalCommand.DesktopAppOnlyText}");
         var daemonFeature = output.Split('\n').Single(line => line.StartsWith($"{Id}  ", StringComparison.Ordinal));
         await Assert.That(daemonFeature).DoesNotContain(ExperimentalCommand.DesktopAppOnlyText);
     }
@@ -209,12 +209,12 @@ public class ExperimentalCommandTests {
     /// A value saved before desktop-only features were app-wide still belongs to its profile alone.
     [Test]
     public async Task List_labels_an_older_desktop_app_value_as_this_profiles() {
-        Tmp.CreateFile(ExperimentalSettingsStore.FileName, """{"default":{"in-app-pages":true}}""");
+        Tmp.CreateFile(ExperimentalSettingsStore.FileName, """{"default":{"launcher-next-work":true}}""");
 
         var (exit, output, _) = await Run(_ => NotRunning);
 
         await Assert.That(exit).IsEqualTo(0);
-        await Assert.That(output).Contains($"in-app-pages  on  {ExperimentalCommand.DesktopAppOnlyThisProfileText}");
+        await Assert.That(output).Contains($"launcher-next-work  on  {ExperimentalCommand.DesktopAppOnlyThisProfileText}");
         await Assert.That(output).DoesNotContain(ExperimentalCommand.AllProfilesText);
     }
 
@@ -222,12 +222,12 @@ public class ExperimentalCommandTests {
     public async Task Enabling_a_desktop_app_feature_saves_it_without_waiting_on_the_daemon() {
         var probes = 0;
 
-        var (exit, output, _) = await Run(_ => { probes++; return NotRunning; }, "enable", "in-app-pages");
+        var (exit, output, _) = await Run(_ => { probes++; return NotRunning; }, "enable", "launcher-next-work");
 
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(output).Contains(ExperimentalCommand.AppliesInDesktopAppText);
         await Assert.That(probes).IsEqualTo(0);
-        await Assert.That(new ExperimentalSettingsStore(new ConfigRoot(Tmp.Path, ManagedSource.None)).Load("default").IsEnabled("in-app-pages")).IsTrue();
+        await Assert.That(new ExperimentalSettingsStore(new ConfigRoot(Tmp.Path, ManagedSource.None)).Load("default").IsEnabled("launcher-next-work")).IsTrue();
     }
 
     [Test]
