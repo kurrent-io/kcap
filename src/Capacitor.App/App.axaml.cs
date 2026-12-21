@@ -2800,13 +2800,11 @@ public partial class App : Application {
             openUrl: openUrl, openSession: sessionId => vm?.OpenSession(sessionId, AgentOrigin.Server), notify: notifier.Notify,
             launched: _ => notifier.Notify("Agent starting. It shows in the sidebar once its daemon picks it up."),
             localDaemon: service.DaemonName,
-            fill: fill => homeRef?.FillFromNextWorkAsync(fill) ?? Task.CompletedTask,
+            fill: (fill, stillCurrent) => homeRef?.FillFromNextWorkAsync(fill, stillCurrent) ?? Task.CompletedTask,
             localCheckout: checkouts.FindAsync, preferredVendor: () => homeRef?.SelectedVendor);
-        // Connecting is when the snapshot first becomes readable; the interval keeps an idle launcher current, as a
-        // web Home tab is kept current by its live nudges.
-        nextWorkBand?.WatchRefreshes((lane?.Status ?? Observable.Never<ServerLaneStatus>()).Select(s => s.State).DistinctUntilChanged()
-            .Where(s => s == ServerLaneState.Connected).Select(_ => Unit.Default)
-            .Merge(Observable.Interval(TimeSpan.FromMinutes(2)).Select(_ => Unit.Default))
+        // The interval keeps an idle launcher current, as a web Home tab is kept current by its live nudges.
+        nextWorkBand?.WatchLane((lane?.Status ?? Observable.Never<ServerLaneStatus>()).ObserveOn(RxSchedulers.MainThreadScheduler));
+        nextWorkBand?.WatchRefreshes(Observable.Interval(TimeSpan.FromMinutes(2)).Select(_ => Unit.Default)
             .ObserveOn(RxSchedulers.MainThreadScheduler));
         var home = new HomeViewModel(
             service, appState,
