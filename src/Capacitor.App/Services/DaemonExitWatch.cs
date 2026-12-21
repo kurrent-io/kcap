@@ -10,14 +10,14 @@ internal sealed class DaemonExitWatch(DaemonStore store, string daemonName) {
 
     /// <param name="pid">A process that answered as this daemon; null when it did not say.</param>
     public void Saw(int? pid) {
-        if (pid is not { } id) return;
-        var token = ProcessStartToken.ForPid(id);
-        lock (_lock) _seen[id] = token;
+        if (pid is { } id) Remember(id, ProcessStartToken.ForPid(id));
     }
 
+    /// <summary>The pid the daemon's pid file names, while that process is alive; null otherwise.</summary>
+    public int? LivePid() => ReadFile().LivePid;
+
     public DaemonPresence Read() {
-        var file = DaemonPidLiveness.Read(store, daemonName);
-        Saw(file.LivePid);
+        var file = ReadFile();
         if (!file.Known || file.LivePid is not null) return DaemonPresence.MayBeRunning;
 
         lock (_lock) {
@@ -25,5 +25,16 @@ internal sealed class DaemonExitWatch(DaemonStore store, string daemonName) {
                 if (!DaemonPidLiveness.IsAlive(pid, token)) _seen.Remove(pid);
             return _seen.Count == 0 ? DaemonPresence.Gone : DaemonPresence.Ending;
         }
+    }
+
+    // The file's own token is kept: sampling one now could describe a later process given the same pid.
+    (bool Known, int? LivePid) ReadFile() {
+        var (known, token, livePid) = DaemonPidLiveness.Read(store, daemonName);
+        if (livePid is { } pid) Remember(pid, token ?? ProcessStartToken.ForPid(pid));
+        return (known, livePid);
+    }
+
+    void Remember(int pid, string? token) {
+        lock (_lock) _seen[pid] = token;
     }
 }

@@ -30,7 +30,7 @@ public class DaemonExitWatchTests {
         var watch = new DaemonExitWatch(Daemons.Store, Name);
         if (seenInFile) {
             WritePid($"{Environment.ProcessId}\n{ProcessStartToken.ForCurrent()}\n");
-            await Assert.That(watch.Read()).IsEqualTo(DaemonPresence.MayBeRunning);
+            await Assert.That(watch.LivePid()).IsEqualTo(Environment.ProcessId);
             File.Delete(Daemons.Store.PidPath(Name));
         } else {
             watch.Saw(Environment.ProcessId);

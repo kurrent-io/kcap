@@ -1260,11 +1260,13 @@ public partial class App : Application {
         _restartPending = restartPending;
         // The window is built before the nudge that fills this, which exists only in a run finishing an update.
         var daemonOnOtherInstall = new BehaviorSubject<DaemonOnOtherInstall?>(null);
+        var daemonExit = new DaemonExitWatch(_daemonStore, service.DaemonName);
+        service.Status.Subscribe(status => daemonExit.Saw(status.Identity?.Pid));
         // The surfaces show this status; the lifecycle controller keeps acting on the service's own.
         var expectedRestart = new ExpectedDaemonRestart(service.Status, restartPending.Pending, AppJustUpdated, service.RestartLoopAsync, _time,
             (expected, lasted) => LifecycleLog.Write("daemon_outage_ended", ("expected", expected ? "true" : "false"),
                 ("seconds", lasted.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)), ("after_update", _postUpdate is null ? null : "true")),
-            livePid: () => DaemonPidLiveness.LivePid(_daemonStore, service.DaemonName), appStartsDaemon: () => _postUpdate?.DaemonStopped == true);
+            livePid: daemonExit.LivePid, appStartsDaemon: () => _postUpdate?.DaemonStopped == true);
         _expectedRestart = expectedRestart;
         var shownService = new StatusOverlayDaemonClientService(service, expectedRestart.Status);
 
@@ -1285,8 +1287,6 @@ public partial class App : Application {
                 lock (lifecycleAttention) if (ReferenceEquals(lifecycleAttention.Value, message)) lifecycleAttention.OnNext(null);
             },
             lane.RunAsync, profiles?.Resolution, () => lane.IsRetired(service.DaemonName) || lane.RestartRequired, lane.CliVersionAsync, probe);
-        var daemonExit = new DaemonExitWatch(_daemonStore, service.DaemonName);
-        service.Status.Subscribe(status => daemonExit.Saw(status.Identity?.Pid));
         var quitDaemonStop = new QuitDaemonStop(lane, lifecycleCli, service.DaemonName, daemonExit.Read, _time);
         lifecycle.RestartExpected = () => quitDaemonStop.HoldsRecovery || expectedRestart.Expected;
         lifecycle.Start();

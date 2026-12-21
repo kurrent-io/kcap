@@ -17,20 +17,21 @@ public static class DaemonPidLiveness {
     public static int? LivePid(DaemonStore store, string daemonName) => Read(store, daemonName).LivePid;
 
     /// Known is false when the file is there but cannot be read or parsed, so it says nothing about a daemon.
-    internal static (bool Known, int? LivePid) Read(DaemonStore store, string daemonName) {
+    internal static (bool Known, string? Token, int? LivePid) Read(DaemonStore store, string daemonName) {
         string[] lines;
         try {
             using var stream = new FileStream(store.PidPath(daemonName), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(stream);
             lines = reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         } catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) {
-            return (true, null);
+            return (true, null, null);
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-            return (false, null);
+            return (false, null, null);
         }
 
-        if (lines.Length == 0 || !int.TryParse(lines[0], out var pid) || pid <= 0) return (false, null);
-        return (true, IsAlive(pid, lines.Length > 1 ? lines[1] : null) ? pid : null);
+        if (lines.Length == 0 || !int.TryParse(lines[0], out var pid) || pid <= 0) return (false, null, null);
+        var token = lines.Length > 1 ? lines[1] : null;
+        return (true, token, IsAlive(pid, token) ? pid : null);
     }
 
     /// <param name="token">The process's start token, which tells it from a later one given the same pid; null when
