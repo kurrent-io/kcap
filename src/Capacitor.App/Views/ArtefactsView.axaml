@@ -56,7 +56,7 @@
         </Style>
     </UserControl.Styles>
     <Grid RowDefinitions="Auto,*">
-        <Border x:Name="SelectorBar" IsVisible="{Binding HasAny}" PointerEntered="OnSelectorBarUsed" PointerMoved="OnSelectorBarUsed" GotFocus="OnSelectorBarUsed" Background="Transparent" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,0,1" Padding="16,8">
+        <Border x:Name="SelectorBar" IsVisible="{Binding HasAny}" Background="Transparent" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,0,1" Padding="16,8">
             <DockPanel>
             <Button x:Name="OpenInBrowser" DockPanel.Dock="Right" Margin="12,0,0,0" Classes="kcapGhost" Content="Open in browser"
                     IsVisible="{Binding PageViewer, Converter={x:Static ObjectConverters.IsNotNull}}"
