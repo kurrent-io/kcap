@@ -71,7 +71,7 @@ public class SignInStepViewModelTests {
         public Func<ConnectIntent, CancellationToken, Task<AuthResult>> Operation =
             (_, _) => Task.FromResult<AuthResult>(Committed());
 
-        public Harness() {
+        public Harness(bool reauth = false) {
             Claims = new ConsentFlipClaims(_config.Root);
 
             var bridges = new WizardBridges(action => action(), CliTelemetry.Disabled(TimeProvider.System), AuthEndpoints.Defaults);
@@ -84,7 +84,8 @@ public class SignInStepViewModelTests {
                 return Operation(intent, ct);
             });
             Vm = new SignInStepViewModel(
-                Service, Connect, bridges, Claims, AppState, Opener, time: Time, signingUp: () => SigningUp);
+                Service, Connect, bridges, Claims, AppState, Opener, time: Time,
+                signingUp: reauth ? null : () => SigningUp);
         }
 
         public string ClaimsPath => _config.PathTo("consent-flip-claims.json");
@@ -820,6 +821,27 @@ public class SignInStepViewModelTests {
 
         await Assert.That(early).IsEqualTo(0);
         await Assert.That(late).IsEqualTo(1);
+    }
+
+    /// The re-auth dialog runs the same step over the same app state, and no sign-up of its own.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Leaving_the_reauth_dialog_keeps_the_sign_up_setup_is_waiting_on(bool signedIn) {
+        var (opened, remembered) = await AvaloniaSession.DispatchAsync(async () => {
+            using var h = new Harness(reauth: true);
+            var opened = h.Time.GetUtcNow();
+            await h.AppState.UpdateAsync(state => state with { WebSignUpOpenedAt = opened });
+
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            if (signedIn) await h.SignIn();
+            await h.Vm.CanLeaveAsync(WizardNavigation.Back, CancellationToken.None);
+
+            return (opened, h.AppState.State.WebSignUpOpenedAt);
+        });
+
+        await Assert.That(remembered).IsEqualTo(opened);
     }
 
     [Test]

@@ -52,6 +52,7 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
     bool    _expireAfterRun;
     // Set from the start of a departure until the step is entered again or the move is refused, so nothing starts behind it.
     bool    _leaving;
+    readonly bool _ownsWebSignUp;
 
     CancellationTokenSource? _signUpClock;
     DateTimeOffset?          _webSignUpOpenedAt;
@@ -68,11 +69,13 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
             TimeProvider?        time = null,
             // True while this run is on the local path, where there is nothing to sign in to.
             Func<bool>?          passThrough = null,
-            // True while this run is on the cloud path, where the workspace is created in the browser.
+            // True while this run is on the cloud path, where the workspace is created in the browser. Null where
+            // no sign-up can start, as in the re-auth dialog, which then leaves setup's remembered one alone.
             Func<bool>?          signingUp = null) {
         _time            = time ?? TimeProvider.System;
         _passThrough     = passThrough;
         _signingUp       = signingUp ?? (() => false);
+        _ownsWebSignUp   = signingUp is not null;
         _signUpUrl       = SignUpUrl(bridges.Endpoints.SignupUrl);
         _service         = service;
         Connect         = connect;
@@ -356,6 +359,8 @@ public sealed class SignInStepViewModel : ReactiveObject, IWizardStep {
         _ = RememberWebSignUpAsync(openedAt, expected);
 
     async Task RememberWebSignUpAsync(DateTimeOffset? openedAt, DateTimeOffset? expected = null) {
+        if (!_ownsWebSignUp) return;
+
         try {
             if (openedAt is null && (await _appState.LoadAsync().ConfigureAwait(false)).WebSignUpOpenedAt is null) return;
 
