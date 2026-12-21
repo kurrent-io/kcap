@@ -109,7 +109,7 @@
 
                 <ProgressBar Height="3" MinHeight="3" CornerRadius="2" Minimum="0" Maximum="100"
                              Value="{Binding DownloadPercent}" icons:BusyIndicator.IsBusy="{Binding DownloadIndeterminate}"
-                             Background="{StaticResource KcapBorderBrush}" Foreground="{StaticResource KcapPrimaryBrush}"
+                             Background="{StaticResource KcapProgressTrackBrush}" Foreground="{StaticResource KcapPrimaryBrush}"
                              IsVisible="{Binding DownloadBarVisible}" />
 
                 <StackPanel Spacing="6" DataContext="{Binding Progress.Embeddings}" x:DataType="services:LocalEmbeddingProgress">
@@ -118,7 +118,7 @@
                         <ProgressBar Height="3" MinHeight="3" CornerRadius="2" Minimum="0" Maximum="1"
                                      Value="{Binding PullFraction, FallbackValue=0, TargetNullValue=0}"
                                      icons:BusyIndicator.IsBusy="{Binding PullFraction, Converter={x:Static ObjectConverters.IsNull}}"
-                                     Background="{StaticResource KcapBorderBrush}" Foreground="{StaticResource KcapPrimaryBrush}" />
+                                     Background="{StaticResource KcapProgressTrackBrush}" Foreground="{StaticResource KcapPrimaryBrush}" />
                     </StackPanel>
                     <TextBlock x:Name="EmbeddingSummaryText" Classes="onboardingDetail" TextWrapping="Wrap" Text="{Binding Summary}"
                                IsVisible="{Binding Summary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />

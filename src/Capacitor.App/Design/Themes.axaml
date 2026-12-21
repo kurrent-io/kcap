@@ -70,6 +70,8 @@
         <Color x:Key="KcapTextSelectionBrush">#BFD1F2</Color>
         <!-- Washed over the text it selects at KcapTranscriptSelectionOpacity, so it is saturated to show through. -->
         <Color x:Key="KcapTranscriptSelectionBrush">#315AA3</Color>
+        <!-- Unfilled part of a progress bar: 3:1 against both the card behind it and the KcapPrimaryBrush fill. -->
+        <Color x:Key="KcapProgressTrackBrush">#8C8498</Color>
         <Color x:Key="KcapNavigatorTrackBrush">#E5E1ED</Color>
         <Color x:Key="KcapNavigatorViewportFillBrush">#ECE8F4</Color>
         <Color x:Key="KcapNavigatorMarkBrush">#7B7488</Color>
@@ -160,6 +162,7 @@
         <Color x:Key="KcapFindCurrentBrush">#304151</Color>
         <Color x:Key="KcapTextSelectionBrush">#314D71</Color>
         <Color x:Key="KcapTranscriptSelectionBrush">#97C3F2</Color>
+        <Color x:Key="KcapProgressTrackBrush">#76787F</Color>
         <Color x:Key="KcapNavigatorTrackBrush">#33353C</Color>
         <Color x:Key="KcapNavigatorViewportFillBrush">#353840</Color>
         <Color x:Key="KcapNavigatorMarkBrush">#9EA2AD</Color>
