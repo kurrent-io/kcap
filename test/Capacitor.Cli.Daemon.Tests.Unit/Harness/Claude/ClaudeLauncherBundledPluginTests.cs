@@ -62,6 +62,16 @@ public class ClaudeLauncherBundledPluginTests {
         await Assert.That(Launcher(plugin).HooksWired(Ctx())).IsFalse();
     }
 
+    /// <summary>Claude files the <c>--plugin-dir</c> copy as <c>kcap@inline</c>; turning that id off stops it, so with no
+    /// installed copy nothing would fire the SessionStart a wired launch waits for.</summary>
+    [Test]
+    public async Task Turning_off_the_session_plugin_counts_as_unwired_without_an_installed_copy() {
+        var plugin = Plugin();
+        Home.CreateFile(Path.GetRelativePath(Home.Path, UserSettings), """{"enabledPlugins":{"kcap@inline":false}}""");
+
+        await Assert.That(Launcher(plugin).HooksWired(Ctx())).IsFalse();
+    }
+
     [Test]
     public async Task A_review_flow_launch_keeps_its_own_plugin_set() {
         var args = Launcher(Plugin()).BuildArgs(Ctx(reviewFlow: true)).Args;

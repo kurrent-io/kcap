@@ -38,6 +38,14 @@ public class PluginPathTests {
         await Assert.That(KcapPluginLocation.ForExecutable(executable, custom.Path)).IsEqualTo(custom.Path);
     }
 
+    /// <summary>The path goes to an agent that resolves anything but a full path from its own directory.</summary>
+    [Test]
+    public async Task An_override_comes_back_as_a_full_path() {
+        var custom = Tmp.CreateDir("custom");
+
+        await Assert.That(KcapPluginLocation.ForExecutable(null, Path.Combine(custom.Path, "..", "custom"))).IsEqualTo(custom.Path);
+    }
+
     [Test]
     [Arguments("wrapper/node_modules/@kurrent/kcap-osx-arm64/bin/kcap", "wrapper/kcap")]
     [Arguments("node_modules/@kurrent/kcap-osx-arm64/bin/kcap", "node_modules/@kurrent/kcap/kcap")]

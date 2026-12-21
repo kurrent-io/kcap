@@ -101,14 +101,13 @@ internal sealed partial class ClaudeLauncher(
     public bool HooksWired(LauncherContext ctx) {
         var settings = PathsFor(ctx.Account).UserSettings;
 
-        return BundledPlugin(ctx) is not null
-            ? !ClaudePluginInstaller.HooksDisabled(settings, ctx.Worktree.Path)
-            : ClaudePluginInstaller.RunsHooks(settings, ctx.Worktree.Path);
+        return BundledPlugin(ctx) is not null && ClaudePluginInstaller.RunsSessionPluginHooks(settings, ctx.Worktree.Path)
+            || ClaudePluginInstaller.RunsHooks(settings, ctx.Worktree.Path);
     }
 
     /// <summary>The plugin an interactive launch loads with <c>--plugin-dir</c>. For that session it replaces an
-    /// installed kcap plugin rather than running beside it, and a project that turns kcap off does not stop it,
-    /// so the agent records whatever the user's plugin settings say. Reviewers keep the MCP boundary their own
+    /// installed kcap plugin rather than running beside it, and settings that turn the installed copy off do not
+    /// stop it; turning off <c>kcap@inline</c> does, and is honoured. Reviewers keep the MCP boundary their own
     /// flags draw.</summary>
     string? BundledPlugin(LauncherContext ctx) =>
         ctx is { IsReview: false, IsReviewFlow: false } && config.KcapPluginPath is { } plugin

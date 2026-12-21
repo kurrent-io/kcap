@@ -144,10 +144,17 @@ public static class ClaudePluginInstaller {
         return false;
     }
 
-    /// <summary>True when <c>disableAllHooks</c> stops every hook in <paramref name="projectDir"/>, the one
-    /// setting that also stops a plugin loaded with <c>--plugin-dir</c>.</summary>
-    public static bool HooksDisabled(string settingsPath, string projectDir) =>
-        Nearest([.. ProjectSettings(projectDir), ReadSettings(settingsPath)], scope => scope["disableAllHooks"]) == true;
+    /// <summary>True when Claude will run the hooks of the kcap plugin loaded with <c>--plugin-dir</c> in
+    /// <paramref name="projectDir"/>. Claude files that plugin as <c>kcap@inline</c>, so only that id or
+    /// <c>disableAllHooks</c> stops it; the ids of an installed copy do not.</summary>
+    public static bool RunsSessionPluginHooks(string settingsPath, string projectDir) {
+        JsonObject?[] scopes = [.. ProjectSettings(projectDir), ReadSettings(settingsPath)];
+
+        return Nearest(scopes, scope => scope["disableAllHooks"]) != true
+            && Nearest(scopes, scope => (scope["enabledPlugins"] as JsonObject)?[SessionPluginKey]) != false;
+    }
+
+    const string SessionPluginKey = "kcap@inline";
 
     static JsonObject?[] ProjectSettings(string projectDir) => [
         ReadSettings(RepositoryLocalSettings(projectDir)),

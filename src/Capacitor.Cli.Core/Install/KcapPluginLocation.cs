@@ -3,8 +3,9 @@ namespace Capacitor.Cli.Core.Install;
 /// <summary>Where the agent plugin that ships with a <c>kcap</c> binary lives, for each way kcap is installed.</summary>
 public static class KcapPluginLocation {
     public static string? ForExecutable(string? exePath, string? overrideDir = null) {
+        // Absolute, because the agent it is handed to resolves a relative path from its own directory.
         if (!string.IsNullOrWhiteSpace(overrideDir) && Directory.Exists(overrideDir)) {
-            return overrideDir;
+            return Path.GetFullPath(overrideDir);
         }
 
         if (exePath is null) return null;
