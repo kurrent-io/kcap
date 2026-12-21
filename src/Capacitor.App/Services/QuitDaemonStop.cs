@@ -36,8 +36,8 @@ public sealed class QuitDaemonStop(DaemonMutationLane lane, IKcapCli cli, string
     async Task<MutationOutcome> StopInLaneAsync(CancellationToken ct) {
         var service = await cli.ServiceStatusAsync(ct).ConfigureAwait(false);
         var state = service is null ? ServiceState.Unknown : ServiceStateClassifier.Parse(service.State);
-        if (state is ServiceState.NotInstalled or ServiceState.Installed && livePid() is null)
-            return new MutationOutcome.Succeeded();
+        // An installed service is stopped even with no process: launchd may be waiting to restart one that crashed.
+        if (state is ServiceState.NotInstalled && livePid() is null) return new MutationOutcome.Succeeded();
 
         var result = await cli.DaemonStopAsync(supervised: state is ServiceState.Running or ServiceState.Installed, ct).ConfigureAwait(false);
         if (result.TimedOut || result.ExitCode != 0) {

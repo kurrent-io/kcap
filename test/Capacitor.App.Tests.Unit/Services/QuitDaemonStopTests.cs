@@ -17,9 +17,11 @@ public class QuitDaemonStopTests {
         public Task<ObservedEvidence?> ObserveAsync(MutationRequest request, CancellationToken ct) => Task.FromResult<ObservedEvidence?>(null);
     }
 
-    DaemonMutationLane Lane() =>
+    DaemonMutationLane Lane(FakeKcapCli? executor = null) =>
         new(Daemons.Store, new FakeLoginShellProbe(), new OutcomeChannel(), () => "/opt/kcap/bin/kcap",
-            (_, path) => new FakeKcapCli { CliPath = path }, _ => new NoObservation(), TimeProvider.System);
+            (_, path) => executor ?? new FakeKcapCli { CliPath = path }, _ => new NoObservation(), TimeProvider.System) {
+            Classify = (_, _, _, _, _, _, _) => Task.FromResult<MutationOutcome>(new MutationOutcome.Succeeded()),
+        };
 
     static FakeKcapCli Cli(DaemonProcess daemon, string state, int exitCode = 0, bool ends = true) => new() {
         StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(
@@ -88,14 +90,51 @@ public class QuitDaemonStopTests {
         await Assert.That(await stop.StopAsync().WaitAsync(QuitDaemonStop.ExitWait + Bounded)).IsFalse();
     }
 
+    /// A crashed daemon has no process while launchd waits to start it again, so only its manager can stop it.
     [Test]
-    public async Task With_no_daemon_running_there_is_nothing_to_stop() {
+    [Arguments("installed", 1)]
+    [Arguments("not_installed", 0)]
+    public async Task With_no_process_only_an_installed_service_is_stopped(string state, int stops) {
         var daemon = new DaemonProcess { Pid = null };
         await using var lane = Lane();
-        var cli = Cli(daemon, "installed");
+        var cli = Cli(daemon, state);
         var stop = new QuitDaemonStop(lane, cli, "daemon-a", () => daemon.Pid, TimeProvider.System);
 
         await Assert.That(await stop.StopAsync().WaitAsync(Bounded)).IsTrue();
-        await Assert.That(cli.DaemonStopCalls).IsEmpty();
+        await Assert.That(cli.DaemonStopCalls.Count).IsEqualTo(stops);
+    }
+
+    /// The start is queued while the stop runs, as an ensure that began before the quit does.
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_start_behind_the_stop_runs_only_when_the_stop_failed(bool stopped) {
+        var daemon = new DaemonProcess();
+        var executor = new FakeKcapCli();
+        await using var lane = Lane(executor);
+        var cli = Cli(daemon, "running");
+        var release = new TaskCompletionSource<ProcessResult>();
+        var stopping = new TaskCompletionSource();
+        cli.DaemonStopBehavior = (_, _) => {
+            stopping.SetResult();
+            return release.Task;
+        };
+        var stop = new QuitDaemonStop(lane, cli, "daemon-a", () => daemon.Pid, TimeProvider.System);
+        var start = new MutationRequest(MutationVerb.StartVerified, "default", "https://cap.example.test", "daemon-a");
+
+        var quitting = stop.StopAsync();
+        await stopping.Task.WaitAsync(Bounded);
+        var queued = lane.RunAsync(start, CancellationToken.None);
+        if (stopped) daemon.Pid = null;
+        release.SetResult(new ProcessResult(stopped ? 0 : 1, "", "", false));
+
+        await Assert.That(await quitting.WaitAsync(Bounded)).IsEqualTo(stopped);
+        if (stopped) {
+            await Assert.That(async () => await queued.WaitAsync(Bounded)).Throws<OperationCanceledException>();
+            await Assert.That(async () => await lane.RunAsync(start, CancellationToken.None).WaitAsync(Bounded)).Throws<OperationCanceledException>();
+        } else {
+            await queued.WaitAsync(Bounded);
+        }
+        await Assert.That(executor.StartVerifiedCallCount).IsEqualTo(stopped ? 0 : 1);
     }
 }
