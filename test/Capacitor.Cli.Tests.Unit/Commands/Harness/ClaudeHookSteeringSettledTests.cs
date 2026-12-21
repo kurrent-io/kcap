@@ -131,7 +131,8 @@ public class ClaudeHookSteeringSettledTests {
 
         await Assert.That(await run.WaitAsync(TimeSpan.FromSeconds(30))).IsEqualTo(0);
         await Assert.That(daemon.Requests.Count).IsEqualTo(1);
-        await Assert.That(watch.Elapsed).IsGreaterThanOrEqualTo(TimeSpan.FromSeconds(1));
+        // The cap's timer counts whole milliseconds, so it can fire a fraction of one before the stopwatch reads 1s.
+        await Assert.That(watch.Elapsed).IsGreaterThanOrEqualTo(TimeSpan.FromSeconds(1) - TimeSpan.FromMilliseconds(20));
     }
 
     [Test]
