@@ -30,7 +30,7 @@ public static class ResumeEndFence {
                     return null;
                 }
 
-                return Stamp(entry, endingSession, soft) is (var session, var stampSoft)
+                return Stamp(entry, endingSession, soft) is var (session, stampSoft)
                     ? entry with {
                         EndCommittedAt      = time.GetUtcNow(),
                         EndCommittedEpoch   = endingEpoch,

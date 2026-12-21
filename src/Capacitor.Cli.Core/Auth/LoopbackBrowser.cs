@@ -24,9 +24,7 @@ public sealed class LoopbackBrowser(
         IAuthProgress?      progress    = null,
         string?             hint        = null,
         ILoopbackJoin?      join        = null) : IBrowser, IDisposable {
-    readonly IBrowserLauncher _launcher = launcher;
     readonly IAuthProgress  _progress    = progress ?? ConsoleAuthProgress.Instance;
-    readonly ILoopbackJoin? _join        = join;
 
     HttpListener? _listener;
     Task?         _drain;
@@ -64,7 +62,7 @@ public sealed class LoopbackBrowser(
             //
             // INSIDE the try: the listener is already bound, so a throw escaping before it holds the port
             // for the life of the process — harmless in a CLI about to exit, a real leak in the desktop app.
-            if (!_launcher.TryOpen(options.StartUrl)) throw new BrowserLaunchException();
+            if (!launcher.TryOpen(options.StartUrl)) throw new BrowserLaunchException();
 
             _progress.BrowserOpening(options.StartUrl);
             if (hint is not null) _progress.Notice(hint);
@@ -252,7 +250,7 @@ public sealed class LoopbackBrowser(
     // any more than it can break authentication.
     bool Accepted(HttpListenerContext ctx) {
         try {
-            return _join?.Accept(ctx.Request.Url?.Query ?? "") == true;
+            return join?.Accept(ctx.Request.Url?.Query ?? "") == true;
         } catch {
             return false;
         }
@@ -262,7 +260,7 @@ public sealed class LoopbackBrowser(
     // nothing else.
     string? SafeFirstHop(int port) {
         try {
-            return _join?.FirstHopUrl(port);
+            return join?.FirstHopUrl(port);
         } catch {
             return null;
         }

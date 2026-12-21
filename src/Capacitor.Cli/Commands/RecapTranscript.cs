@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Capacitor.Cli.Core;
@@ -126,7 +127,7 @@ static class RecapTranscript {
             foreach (var turn in doc.RootElement.EnumerateArray()) {
                 if (turn.Num("turn_index") is not { } index || index is < 0 or > int.MaxValue) continue;
 
-                DateTimeOffset? lastEventAt = turn.Str("last_event_at") is { } ended && DateTimeOffset.TryParse(ended, out var at)
+                DateTimeOffset? lastEventAt = turn.Str("last_event_at") is { } ended && DateTimeOffset.TryParse(ended, CultureInfo.InvariantCulture, DateTimeStyles.None, out var at)
                     ? at
                     : null;
 

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -74,13 +75,13 @@ public static class CopilotMovedChat {
 
             if (type == "session.resume") {
                 return new History(cwd, at, prompt, number, Str(record?["id"]),
-                    DateTimeOffset.TryParse(Str(record?["timestamp"]), out var resumed) ? resumed : DateTimeOffset.UnixEpoch);
+                    DateTimeOffset.TryParse(Str(record?["timestamp"]), CultureInfo.InvariantCulture, DateTimeStyles.None, out var resumed) ? resumed : DateTimeOffset.UnixEpoch);
             }
 
             // Only the first prompt carries the Local request's time, so one that cannot be read leaves nothing to match.
             if (type == "user.message" && !seenPrompt) {
                 seenPrompt = true;
-                if (Str(data?["content"]) is { } content && DateTimeOffset.TryParse(Str(record?["timestamp"]), out var time)) {
+                if (Str(data?["content"]) is { } content && DateTimeOffset.TryParse(Str(record?["timestamp"]), CultureInfo.InvariantCulture, DateTimeStyles.None, out var time)) {
                     prompt = content;
                     at     = time.ToUnixTimeMilliseconds();
                 }

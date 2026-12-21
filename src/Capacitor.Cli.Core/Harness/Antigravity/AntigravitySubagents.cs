@@ -84,7 +84,7 @@ public static class AntigravitySubagents {
 
     /// <summary>Parent conversation id for a child, or null when it is a root / unlinked.</summary>
     public static string? ResolveParent(string childConversationId, AntigravityPaths paths) =>
-        BuildParentMap(paths).TryGetValue(childConversationId, out var parent) ? parent : null;
+        BuildParentMap(paths).GetValueOrDefault(childConversationId);
 
     /// <summary>
     /// Walks parent links up to the top-level ancestor (a conversation with no parent), so a

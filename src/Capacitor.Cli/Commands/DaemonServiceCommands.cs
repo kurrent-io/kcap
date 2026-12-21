@@ -548,7 +548,7 @@ sealed class DaemonServiceCommands(
         // Under this install's own directory, with the file an update removed: another install's task is that
         // install's, and one whose daemon is still there needs nothing.
         bool Stale(string? binary) =>
-            binary is { } path && !File.Exists(path) && IsUnder(path, install, ignoreCase: true);
+            binary is not null && !File.Exists(binary) && IsUnder(binary, install, ignoreCase: true);
 
         foreach (var unit in units) {
             try {

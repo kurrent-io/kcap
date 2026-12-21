@@ -20,8 +20,8 @@ public sealed class Utf8StreamDecoder {
             return "";
         }
         fixed (byte* source = bytes) {
-            return string.Create(count, ((IntPtr)source, bytes.Length, _decoder), static (destination, state) =>
-                state._decoder.GetChars(new ReadOnlySpan<byte>((byte*)state.Item1, state.Item2), destination, flush: false));
+            return string.Create(count, (Source: (IntPtr)source, bytes.Length, _decoder), static (destination, state) =>
+                state._decoder.GetChars(new ReadOnlySpan<byte>((byte*)state.Source, state.Length), destination, flush: false));
         }
     }
 

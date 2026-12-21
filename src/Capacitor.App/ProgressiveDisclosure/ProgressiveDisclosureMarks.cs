@@ -55,13 +55,14 @@ public sealed class ProgressiveDisclosureMarks : IMarkdownExtension {
 
     /// Leaf blocks in reading order.
     static IEnumerable<LeafBlock> Leaves(ContainerBlock container) {
-        foreach (var block in container.ToArray())
+        foreach (var block in container.ToArray()) {
             switch (block) {
                 case LeafBlock leaf: yield return leaf; break;
                 case ContainerBlock nested:
                     foreach (var inner in Leaves(nested)) yield return inner;
                     break;
             }
+        }
     }
 
     /// Which opens, numbered in reading order, are closed anywhere in the document.
@@ -92,13 +93,14 @@ public sealed class ProgressiveDisclosureMarks : IMarkdownExtension {
 
     /// The literals the walk splits, in the same order.
     static IEnumerable<LiteralInline> Literals(ContainerInline container) {
-        foreach (var child in container)
+        foreach (var child in container) {
             switch (child) {
                 case LiteralInline literal: yield return literal; break;
                 case ContainerInline nested and not LinkInline { IsImage: true }:
                     foreach (var inner in Literals(nested)) yield return inner;
                     break;
             }
+        }
     }
 
     static IEnumerable<(char Mark, int Run)> Runs(string text) {

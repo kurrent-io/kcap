@@ -47,7 +47,7 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
     // source itself is disposed, but a token value obtained earlier stays safely readable/storable.
     readonly CancellationToken _lifetimeToken;
 
-    readonly object _gate = new();
+    readonly Lock _gate = new();
     ActionSlot? _owned;
     readonly List<ActionSlot> _queue = [];
     readonly HashSet<string> _retiredServiceIds = new(StringComparer.Ordinal);
@@ -743,7 +743,7 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
 
     // The executor's synthetic refusal never spawned the CLI; any other result came from a CLI that may have written.
     static ActivationEvidence ActivationEvidenceOf(MutationRequest request, ProcessResult result) {
-        if (!result.TimedOut && result.ExitCode == VerifyExitCodes.RetireRefused && result.Stdout.Length == 0
+        if (result is { TimedOut: false, ExitCode: VerifyExitCodes.RetireRefused, Stdout.Length: 0 }
             && result.Stderr.Trim() == KcapCli.CliUnsupportedLine)
             return ActivationEvidence.NotActivated;
         foreach (var line in result.Stdout.Split('\n')) {

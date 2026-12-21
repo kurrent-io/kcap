@@ -724,7 +724,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     // In production the null window does not exist at all (publication happens in this constructor, before
     // any handler is wired), so the barrier is defence-in-depth; the deferred-publication test seam is
     // what makes it observable.
-    readonly object _domainLock = new();
+    readonly Lock _domainLock = new();
     int _inlineInFlight;
     TaskCompletionSource? _inlineDrained;
 
@@ -958,7 +958,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         _subagents       = subagents;
         _recorder        = recorder;
         _attachments     = attachments;
-        if (attachments is not null) attachments.Hosts = Hosts;
+        attachments?.Hosts = Hosts;
         AccountsSnapshot = accounts is null ? static () => null : () => accounts.Current;
         _readings        = readings;
         _admission = admissionFence ?? new AdmissionFence(
@@ -1606,7 +1606,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     // claims the on-disk nudge throttle stamp — that would starve the hook/CLI nudge surfaces.
     // BuildStatusReport only reads the cache (stays pure); the send path refreshes.
     static readonly TimeSpan HarnessInventoryTtl = TimeSpan.FromHours(6);
-    readonly object _harnessInventoryGate = new();
+    readonly Lock _harnessInventoryGate = new();
     HarnessInventory? _harnessInventory;
     DateTimeOffset _harnessInventoryEvaluatedAt;
 
@@ -3195,7 +3195,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
             // A failure, not a rejection: the refusal reaches the caller by name, never as a generic rejection.
             if (resolution.Refusal is { } refusal) {
-                if (resume is not null) resume.AccountRefusal = refusal;
+                resume?.AccountRefusal = refusal;
                 await FailLaunchAsync(refusal);
 
                 return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
@@ -4545,8 +4545,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             }
 
             // Before the end: a transcript line landing behind it would reactivate the session.
-            if (_recorder is { } recorder) await recorder.FinishAgentAsync(agent.Id, RecordingDrainBudget);
-            if (_subagents is { } subagents) await subagents.FinishAgentAsync(agent.Id, RecordingDrainBudget);
+            if (_recorder is not null) await _recorder.FinishAgentAsync(agent.Id, RecordingDrainBudget);
+            if (_subagents is not null) await _subagents.FinishAgentAsync(agent.Id, RecordingDrainBudget);
 
             // Tell the server to end the AgentSession. Claude doesn't reliably fire
             // its own session-end hook on SIGTERM/exit, so without this call the
@@ -5330,7 +5330,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// An attachment refusal's or a terminal-only command's wording is what the sender can act on. Every other drop
     /// stays the stable token: wake-ups classify on that set.
     static string ReportedDropReason(InputDeliveryOutcome outcome) =>
-        outcome.Reason == SendInputDropReason.DeliveryFailed && outcome.Error is { } error && IsActionableDrop(error)
+        outcome is { Reason: SendInputDropReason.DeliveryFailed, Error: { } error } && IsActionableDrop(error)
             ? error
             : outcome.Reason!;
 
@@ -6786,7 +6786,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             }
         }
 
-        if (_attachments is { } attachments) await attachments.ReRegisterAsync();
+        if (_attachments is not null) await _attachments.ReRegisterAsync();
 
         // NOTE: the settlement lost-ack re-delivery is deliberately NOT here — this hook runs inside the
         // registration bracket BEFORE readiness is restored, so CommandAckAsync would drop every ack. It
@@ -7205,8 +7205,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         }
 
         // Before the project link goes. Finalization has done this already on every path but a failed launch's.
-        if (_recorder is { } recorder) await recorder.FinishAgentAsync(agentId, RecordingDrainBudget);
-        if (_subagents is { } subagents) await subagents.FinishAgentAsync(agentId, RecordingDrainBudget);
+        if (_recorder is not null) await _recorder.FinishAgentAsync(agentId, RecordingDrainBudget);
+        if (_subagents is not null) await _subagents.FinishAgentAsync(agentId, RecordingDrainBudget);
 
         // One decision for every step below, read under the ledger lock: a shutdown's mark that took the lock before the
         // latch has set its flag by now, and one that takes it after sees the latch and keeps nothing.

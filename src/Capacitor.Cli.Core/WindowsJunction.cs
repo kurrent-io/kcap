@@ -85,6 +85,6 @@ internal static partial class WindowsJunction {
     [LibraryImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool DeviceIoControl(
-        SafeFileHandle device, uint ioControlCode, byte[] inBuffer, uint inBufferSize,
+        SafeFileHandle device, uint ioControlCode, [In] byte[] inBuffer, uint inBufferSize,
         nint outBuffer, uint outBufferSize, out uint bytesReturned, nint overlapped);
 }

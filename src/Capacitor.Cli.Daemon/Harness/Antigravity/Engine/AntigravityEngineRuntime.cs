@@ -246,7 +246,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         var ct = _ownerCts.Token;
 
         try {
-            if (_firstTurnRelease is { } release) await release.Task.WaitAsync(ct).ConfigureAwait(false);
+            if (_firstTurnRelease is not null) await _firstTurnRelease.Task.WaitAsync(ct).ConfigureAwait(false);
 
             while (await _pendingTurns.Reader.WaitToReadAsync(ct).ConfigureAwait(false)) {
                 while (_pendingTurns.Reader.TryRead(out var turn)) {
@@ -387,7 +387,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
                 lock (_stateLock) {
                     // A run the stream reported while a message that never landed held the turn is the engine's own:
                     // it stays the turn until its IDLE, and an Escape held for the message applies to it.
-                    if (ReferenceEquals(_turn, turn) && turn.SawRunning && !turn.Accepted && !_terminal) {
+                    if (ReferenceEquals(_turn, turn) && turn is { SawRunning: true, Accepted: false } && !_terminal) {
                         turn.SelfStarted = true;
                         turn.Accepted    = true;
                         adoptedCancel    = turn.InterruptWanted ? BeginCancelLocked(turn) : null;

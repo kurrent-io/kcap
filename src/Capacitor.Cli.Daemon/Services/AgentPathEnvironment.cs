@@ -6,7 +6,7 @@ namespace Capacitor.Cli.Daemon.Services;
 /// <summary>The daemon user's current terminal PATH, shared by discovery and child processes.</summary>
 internal sealed class AgentPathEnvironment(IProcessRunner runner, TimeProvider? time = null) {
     static readonly TimeSpan TotalProbeTimeout = TimeSpan.FromSeconds(12);
-    readonly object _probeLock = new();
+    readonly Lock _probeLock = new();
     Task<string?>? _pendingProbe;
     // Reusing the refreshed PATH as the next probe's input grows it on every poll when a startup
     // file prepends a directory. Always start the shell from the original service environment.

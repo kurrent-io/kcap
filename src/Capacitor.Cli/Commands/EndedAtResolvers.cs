@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Capacitor.Cli.Commands;
@@ -36,7 +37,7 @@ internal static class EndedAtResolvers {
                      && t.ValueKind == JsonValueKind.String && t.GetString() == "session.shutdown"
                      && doc.RootElement.TryGetProperty("timestamp", out var ts)
                      && ts.ValueKind == JsonValueKind.String
-                     && DateTimeOffset.TryParse(ts.GetString(), out var parsed))
+                     && DateTimeOffset.TryParse(ts.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
                         shutdown = parsed;
                 } catch (JsonException) { }
             }
@@ -51,7 +52,7 @@ internal static class EndedAtResolvers {
             using var doc = JsonDocument.Parse(line);
             return doc.RootElement.TryGetProperty(field, out var ts)
                 && ts.ValueKind == JsonValueKind.String
-                && DateTimeOffset.TryParse(ts.GetString(), out var parsed)
+                && DateTimeOffset.TryParse(ts.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)
                 ? parsed : null;
         } catch (JsonException) {
             return null;

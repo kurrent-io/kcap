@@ -167,7 +167,7 @@ public partial class ChatTabView {
         ChatItems.Focus(method);
 
         bool TryFocus(Control control) =>
-            control.IsEffectivelyVisible && control.IsEffectivelyEnabled && control.Focus(method);
+            control is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true } && control.Focus(method);
     }
 
     void OnTranscriptPress(object? sender, PointerPressedEventArgs e) {
@@ -311,7 +311,7 @@ public partial class ChatTabView {
         }
         if (e.KeyModifiers != KeyModifiers.Shift) {
             // Restore a row action so the bubbling Up/Down handler can navigate from it.
-            if (ChatItems.IsFocused && e.KeyModifiers == KeyModifiers.None && e.Key is Key.Up or Key.Down) {
+            if (ChatItems.IsFocused && e is { KeyModifiers: KeyModifiers.None, Key: Key.Up or Key.Down }) {
                 var readingIndex = range.Focus is { } cursor ? range.IndexOf(cursor) : ChatItems.ItemCount - 1;
                 ClearTranscriptSelection();
                 FocusReadingAction(readingIndex);

@@ -61,7 +61,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             this.RaiseAndSetIfChanged(ref _selectedSessionKey, value);
             _selectedSessionKeyChanges.OnNext(value);
             _stateFilter.OnNext(StateFilter());
-            _sessions?.Keep(value is { } key && key.StartsWith("server:", StringComparison.Ordinal) ? key["server:".Length..] : null);
+            _sessions?.Keep(value is not null && value.StartsWith("server:", StringComparison.Ordinal) ? value["server:".Length..] : null);
         }
     }
 
@@ -75,7 +75,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             this.RaiseAndSetIfChanged(ref _scope, value);
             this.RaisePropertyChanged(nameof(IsMine));
             this.RaisePropertyChanged(nameof(IsTeam));
-            if (_sessions is not null) _sessions.Scope = value;
+            _sessions?.Scope = value;
             this.RaisePropertyChanged(nameof(FiltersDiffer));
             this.RaisePropertyChanged(nameof(HasNarrowingFilters));
             Persist();
@@ -263,9 +263,10 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     // A vendor this build does not offer is dropped: it could never be shown again from the list.
     HashSet<string> KnownHarnesses(IEnumerable<string>? vendors) {
         var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var vendor in vendors ?? [])
+        foreach (var vendor in vendors ?? []) {
             if (Harnesses.FirstOrDefault(h => string.Equals(h.Vendor, vendor, StringComparison.OrdinalIgnoreCase)) is { } option)
                 known.Add(option.Vendor);
+        }
         return known;
     }
 
@@ -372,7 +373,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         _hiddenHarnesses = KnownHarnesses(initial.HiddenHarnesses);
         foreach (var option in Harnesses) option.Sync(IsShown(option));
         _today = LocalDay(_time.GetUtcNow());
-        if (sessions is not null) sessions.Scope = _scope;
+        sessions?.Scope = _scope;
         SetScopeCommand = ReactiveCommand.Create<RailScope>(scope => Scope = scope).DisposeWith(_disposables);
         SetStateCommand = ReactiveCommand.Create<RailState>(state => State = state).DisposeWith(_disposables);
         SetGroupingCommand = ReactiveCommand.Create<RailGrouping>(grouping => Grouping = grouping).DisposeWith(_disposables);

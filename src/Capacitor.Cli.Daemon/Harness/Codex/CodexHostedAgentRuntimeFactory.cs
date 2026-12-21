@@ -229,11 +229,11 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
             emitEnvelopeTranscript: envelopeSourced,
             deferFirstTurn: envelopeSourced,
             agentId: ctx.AgentId,
-            requestInteraction: _connection is { } c ? c.RequestAcpInteractionAsync : null,
+            requestInteraction: _connection is not null ? _connection.RequestAcpInteractionAsync : null,
             approvalTimeout: TimeSpan.FromSeconds(Math.Max(1, _config.CodexAppServerApprovalTimeoutSeconds)),
             policy: PolicySeamFor(ctx, approval),
             account: ctx.Account,
-            postReading: _readings is { } readings ? readings.Post : null);
+            postReading: _readings is not null ? _readings.Post : null);
 
         // StartAsync may spawn a child before it throws (a failed hooks/list, thread/start, or initial
         // turn on the fail-closed paths). The orchestrator never receives a runtime it did not get a

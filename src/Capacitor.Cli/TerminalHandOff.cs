@@ -24,10 +24,10 @@ public sealed class TerminalHandOff(
     /// <summary>Null when the daemon has nothing to end the source with, or nothing to send it to: the hook then starts a
     /// watcher, which has the same server and its own parent monitor.</summary>
     public RecordTerminalSourceDto? Describe(RecordingSource source, bool skipTitle, int? follows) {
-        if (serverUrl is not { Length: > 0 } url || processOf(source.Vendor, follows) is not { } process) return null;
+        if (serverUrl is not { Length: > 0 } || processOf(source.Vendor, follows) is not { } process) return null;
 
         return new RecordTerminalSourceDto(
             source.SessionId, source.AgentId, source.TranscriptPath, source.Vendor, source.Cwd, skipTitle,
-            profile, url, configDir, watcherDir, source.Vendor == "claude" ? claudeHomeOf(source.TranscriptPath) : null, process.Pid, process.StartToken);
+            profile, serverUrl, configDir, watcherDir, source.Vendor == "claude" ? claudeHomeOf(source.TranscriptPath) : null, process.Pid, process.StartToken);
     }
 }

@@ -389,8 +389,8 @@ internal sealed partial class AcpInteractionBridge(
         }
 
         if (unattendedPolicy == AcpUnattendedInteractionPolicy.RejectAndContinue) {
-            var admitted = admissionMatcher is { } matches
-                ? matches(parsed.ToolCall, admittedToolIds ?? EmptyAdmitted)
+            var admitted = admissionMatcher is not null
+                ? admissionMatcher(parsed.ToolCall, admittedToolIds ?? EmptyAdmitted)
                 : IsAnnouncedAsAdmitted(parsed.ToolCall);
 
             if (admitted && TrySelectLeastPrivilegeAllow(options) is { } injectedChoice) {
@@ -445,8 +445,8 @@ internal sealed partial class AcpInteractionBridge(
 
             if (policyAction is { } act && evaluation is { } eval) {
                 var correlationId = TryGetToolCallId(parsed.ToolCall);
-                var judged = eval.Outcome == PolicyOutcome.None && snapshot.JudgeEnabled && policyJudge is { } judge
-                    ? await ConsultJudgeAsync(judge, snapshot, act, parsed.SessionId, ct).ConfigureAwait(false)
+                var judged = eval.Outcome == PolicyOutcome.None && snapshot.JudgeEnabled && policyJudge is not null
+                    ? await ConsultJudgeAsync(policyJudge, snapshot, act, parsed.SessionId, ct).ConfigureAwait(false)
                     : null;
 
                 switch (judged?.Outcome ?? eval.Outcome) {

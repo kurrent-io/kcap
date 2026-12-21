@@ -135,7 +135,7 @@ internal static partial class ProcessIdentity {
     const int KernProcArgs2 = 49;
 
     [LibraryImport("libc", EntryPoint = "sysctl", SetLastError = true)]
-    private static partial int Sysctl(int[] name, uint namelen, byte[]? oldp, ref nuint oldlenp, IntPtr newp, nuint newlen);
+    private static partial int Sysctl([In] int[] name, uint namelen, [Out] byte[]? oldp, ref nuint oldlenp, IntPtr newp, nuint newlen);
 
     /// <summary>Reads <paramref name="pid"/>'s env via <c>sysctl(KERN_PROCARGS2)</c> and returns
     /// <paramref name="key"/>'s value. Buffer layout: <c>[int argc][exec_path\0][\0…][argv[0..argc)\0][env…\0]</c>.

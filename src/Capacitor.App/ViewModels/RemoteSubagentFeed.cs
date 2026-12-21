@@ -28,9 +28,10 @@ internal sealed class RemoteSubagentFeed(
     internal bool ReadingAccessRevoked { get { lock (_copyLock) return _parentDenied || _refused || !(isCurrentSession?.Invoke() ?? true); } }
 
     internal bool CanCopy(int revision) {
-        lock (_copyLock)
+        lock (_copyLock) {
             return _copyAllowed && revision == _copyRevision && (isCurrentSession?.Invoke() ?? true)
                 && _admittedAccount == account?.Invoke();
+        }
     }
 
     void ObserveAccess() {

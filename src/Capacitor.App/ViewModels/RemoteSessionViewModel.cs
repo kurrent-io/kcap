@@ -729,7 +729,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
     /// still qualifies. An attached session submits text alone, and a review participant's daemon
     /// refuses files. A missing launch kind stays attachable: an older server does not send one.
     internal static bool AcceptsAttachments(AgentRow row, IReadOnlyList<DaemonInfo> daemons, string? viewer) =>
-        !row.IsAttached && row.LaunchKind is null or "Default"
+        row is { IsAttached: false, LaunchKind: null or "Default" }
         && viewer is { Length: > 0 } && row is { OwnerUserId: { Length: > 0 } owner, MachineBadge: { } name }
         && daemons.FirstOrDefault(d => d.Name == name && d.OwnerUserId == owner) is { } daemon
         && LaunchAttachments.IsCapable(daemon.Version);

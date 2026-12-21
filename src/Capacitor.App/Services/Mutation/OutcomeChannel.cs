@@ -33,7 +33,7 @@ public sealed class OutcomeChannel {
     // gate check sees `superseded` and winds down.
     sealed class Session;
 
-    readonly object _gate = new();
+    readonly Lock _gate = new();
     readonly LinkedList<Entry> _queue = new();
     TaskCompletionSource _wakeup = NewWakeup();
     Session? _current;

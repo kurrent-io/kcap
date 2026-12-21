@@ -316,7 +316,7 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
     }
 
     /// <summary>Whether this launch reopens a hosted agent's conversation. A reviewer always starts afresh.</summary>
-    internal static bool IsResume(RuntimeStartContext ctx) => !ctx.IsReviewFlow && ctx.ResumeSessionId is not null;
+    internal static bool IsResume(RuntimeStartContext ctx) => ctx is { IsReviewFlow: false, ResumeSessionId: not null };
 
     /// <summary>What a runtime does with its home once its children are confirmed gone: a reviewer's goes, since it
     /// holds review context; a hosted agent's stays for <see cref="AntigravityAgentHome.Release"/>.</summary>
@@ -453,19 +453,19 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
     /// wait, and both only ever change which REASON a launch that already failed reports.
     /// </summary>
     internal static bool LooksLikeAuthFailure(string? diagnostics) =>
-        diagnostics is { Length: > 0 } text
-     && (text.Contains("authentication required", StringComparison.OrdinalIgnoreCase)
-      || text.Contains("log in", StringComparison.OrdinalIgnoreCase)
-      || text.Contains("oauth", StringComparison.OrdinalIgnoreCase));
+        diagnostics is { Length: > 0 }
+     && (diagnostics.Contains("authentication required", StringComparison.OrdinalIgnoreCase)
+      || diagnostics.Contains("log in", StringComparison.OrdinalIgnoreCase)
+      || diagnostics.Contains("oauth", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Whether a child refused <c>--input-format</c>, which agy builds before 1.1.15 do not
     /// have. Go's flag parser names the flag it does not know with one dash or two depending on the
     /// build, so the match is on the name and the verdict rather than the whole line.</summary>
     internal static bool LooksLikeUnknownInputFormat(string? diagnostics) =>
-        diagnostics is { Length: > 0 } text
-     && text.Contains("input-format", StringComparison.OrdinalIgnoreCase)
-     && (text.Contains("not defined", StringComparison.OrdinalIgnoreCase)
-      || text.Contains("unknown flag", StringComparison.OrdinalIgnoreCase));
+        diagnostics is { Length: > 0 }
+     && diagnostics.Contains("input-format", StringComparison.OrdinalIgnoreCase)
+     && (diagnostics.Contains("not defined", StringComparison.OrdinalIgnoreCase)
+      || diagnostics.Contains("unknown flag", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The effective reviewer model — the launch's own override, else the daemon-wide
     /// default. ONE derivation, read by both the argv builder and the runtime's

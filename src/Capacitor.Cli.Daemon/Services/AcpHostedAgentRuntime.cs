@@ -282,7 +282,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     /// Serializes <see cref="EnqueueTurn"/> so a turn's user-message emit, its capacity check, and its
     /// write to <see cref="_pendingTurns"/> are one atomic step: concurrent senders cannot both pass a
     /// stale count and have one write silently dropped, and the emit always precedes the write.
-    readonly object _enqueueLock = new();
+    readonly Lock _enqueueLock = new();
 
     AcpUpdateKind?  _openRunKind;
     StringBuilder?  _openRunText;
