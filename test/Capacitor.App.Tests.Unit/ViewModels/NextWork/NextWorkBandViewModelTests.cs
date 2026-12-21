@@ -365,6 +365,52 @@ public class NextWorkBandViewModelTests {
         await Assert.That(api.Launches).IsEmpty();
     }
 
+    /// New credentials answer before the connection names their account, so the rows cannot wait for it. The composer
+    /// can: signing in again as the same person must not lose the task they picked.
+    [Test]
+    [Arguments("maya", 0)]
+    [Arguments("sam", 1)]
+    public async Task A_sign_in_takes_the_rows_at_once_and_the_picked_task_only_for_another_account(string account, int expected) {
+        var api = Api(Row("wi:a", "work_item", "A-1 Fix it", 2, 1));
+        using var lane = new BehaviorSubject<ServerLaneStatus>(Connected("maya"));
+        using var signIns = new Subject<System.Reactive.Unit>();
+        var changes = 0;
+        using var band = new NextWorkBandViewModel(api, new FakeTimeProvider(Now), accountChanged: () => changes++);
+        band.WatchLane(lane);
+        band.WatchSignIns(signIns);
+        var answer = new TaskCompletionSource();
+        api.SnapshotGate = answer.Task;
+        api.Snapshot = Only(Row("wi:b", "work_item", "B-2 Other", 2, 1));
+
+        signIns.OnNext(System.Reactive.Unit.Default);
+        await Assert.That(band.Cards).IsEmpty();
+        await Assert.That(changes).IsEqualTo(0);
+
+        lane.OnNext(new(ServerLaneState.Connecting));
+        lane.OnNext(Connected(account));
+        answer.SetResult();
+        await Assert.That(band.Cards.Single().Key).IsEqualTo("wi:b");
+        await Assert.That(changes).IsEqualTo(expected);
+    }
+
+    /// Reading the keys seen last time is part of the first refresh, and the account can change during it.
+    [Test]
+    public async Task An_account_change_while_the_seen_keys_load_still_reads_for_the_new_account() {
+        var api = Api(Row("wi:a", "work_item", "A-1 Fix it", 2, 1));
+        var store = new HeldAppStateStore(new AppState());
+        using var lane = new BehaviorSubject<ServerLaneStatus>(Connected("maya"));
+        using var band = Band(api, new NextWorkSeenStore(store, "https://kcap.test"));
+        band.WatchLane(lane);
+
+        api.Snapshot = Only(Row("wi:b", "work_item", "B-2 Other", 2, 1));
+        lane.OnNext(Connected("sam"));
+        await Assert.That(band.Cards).IsEmpty();
+        store.Release();
+
+        await WorkspaceFixtures.WaitUntilAsync(() => band.Cards.Count == 1, what: "the new account's rows");
+        await Assert.That(band.Cards.Single().Key).IsEqualTo("wi:b");
+    }
+
     [Test]
     public async Task Reconnecting_as_the_same_account_keeps_the_rows() {
         var api = Api(Row("wi:a", "work_item", "A-1 Fix it", 2, 1));

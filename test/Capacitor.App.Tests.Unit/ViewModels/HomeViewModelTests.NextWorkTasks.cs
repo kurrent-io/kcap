@@ -156,14 +156,16 @@ public partial class HomeViewModelTests {
     /// Switching the launcher takes time, and the account the task was picked under can go meanwhile.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_pick_whose_account_goes_while_its_checkout_is_selected_leaves_the_composer_alone() {
+    public async Task A_pick_whose_account_goes_while_its_checkout_is_selected_leaves_the_launcher_as_it_was() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             using var vm = Build(out _, out _, Tmp.PathTo("state.json"));
+            var before = Tmp.CreateDir("before").Path;
+            await vm.SelectRepositoryAsync(before);
             var asked = 0;
             await vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", null, true, Tmp.Path, "Recorded context"),
                 stillCurrent: () => asked++ == 0);
 
-            await Assert.That(vm.SelectedRepoPath).IsEqualTo(Tmp.Path);
+            await Assert.That(vm.SelectedRepoPath).IsEqualTo(before);
             await Assert.That(vm.NextWorkSource).IsNull();
         });
     }

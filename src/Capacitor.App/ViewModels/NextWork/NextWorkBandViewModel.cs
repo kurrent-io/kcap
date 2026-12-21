@@ -32,6 +32,7 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
     readonly Func<NextWorkFill, Func<bool>, Task>? _fill;
     readonly Func<string, Task<string?>>? _localCheckout;
     readonly Func<string?>? _preferredVendor;
+    readonly Action? _accountChanged;
 
     NextWorkSnapshot? _snapshot;
     NextWorkSnapshot? _held;
@@ -45,7 +46,10 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
     IDisposable? _lane;
     ServerLaneState? _laneState;
     string? _account;
+    IDisposable? _signIns;
     int _generation;
+    int _readGeneration;
+    bool _readAgain;
 
     bool _unavailable;
     bool _loaded;
@@ -59,7 +63,7 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
             Action<string>? openUrl = null, Action<string>? openSession = null, Action<string>? notify = null,
             Action<string>? launched = null, string? localDaemon = null, bool canLaunch = true, Func<bool>? enabled = null,
             Func<NextWorkFill, Func<bool>, Task>? fill = null, Func<string, Task<string?>>? localCheckout = null,
-            Func<string?>? preferredVendor = null) {
+            Func<string?>? preferredVendor = null, Action? accountChanged = null) {
         _api             = api;
         _time            = time;
         _seen            = seen;
@@ -73,6 +77,7 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
         _fill            = fill;
         _localCheckout   = localCheckout;
         _preferredVendor = preferredVendor;
+        _accountChanged  = accountChanged;
 
         ToggleMoreCommand = ReactiveCommand.Create(() => { MoreExpanded = !MoreExpanded; });
     }
@@ -165,8 +170,21 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
         }
         var switched = _account is not null && !string.Equals(_account, subject, StringComparison.Ordinal);
         _account = subject;
-        if (switched) Retire(unavailable: false);
+        if (switched) {
+            Retire(unavailable: false);
+            _accountChanged?.Invoke();
+        }
         if (connected || switched) RefreshInBackground();
+    }
+
+    /// <summary>Follows completed sign-ins. The new credentials answer from then on, before the connection has named
+    /// their account, so the rows go at once. The caller delivers on the UI thread.</summary>
+    public void WatchSignIns(IObservable<Unit> signIns) {
+        _signIns?.Dispose();
+        _signIns = signIns.Subscribe(_ => {
+            Retire(unavailable: false);
+            RefreshInBackground();
+        });
     }
 
     /// <summary>Forgets everything read for the account that is gone, a snapshot held under the pointer included.</summary>
@@ -184,47 +202,55 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
     public void Dispose() {
         _refreshes?.Dispose();
         _lane?.Dispose();
+        _signIns?.Dispose();
     }
 
     // ---- loading ----------------------------------------------------------------------------------------------
 
-    /// <summary>Reads the snapshot. Overlapping calls collapse into the one already running.</summary>
+    /// <summary>Reads the snapshot. Overlapping calls collapse into the one already running, which reads again if it began
+    /// for an account that has since gone.</summary>
     public async Task RefreshAsync() {
         if (!_enabled()) {
             RaiseStatus();
             return;
         }
-        if (Interlocked.Exchange(ref _refreshing, 1) == 1) return;
+        if (Interlocked.Exchange(ref _refreshing, 1) == 1) {
+            if (_readGeneration != _generation) _readAgain = true;
+            return;
+        }
         try {
-            NextWorkRead<NextWorkSnapshotDto> read;
-            int generation;
-            // An answer for an account that has since gone is thrown away; reconnecting asks again, unless it already has.
             do {
-                generation = _generation;
-                read = await _api.SnapshotAsync(CancellationToken.None);
-            } while (generation != _generation && _laneState == ServerLaneState.Connected);
-            if (generation != _generation) return;
-            switch (read.Kind) {
-                case NextWorkReadKind.Ready when read.Value is { } dto:
-                    _unavailable = false;
-                    _failed = false;
-                    await Accept(NextWorkSnapshot.From(dto), generation);
-                    break;
-                case NextWorkReadKind.SignedOut:
-                    Retire(unavailable: true);
-                    break;
-                case NextWorkReadKind.Unavailable:
-                    _unavailable = true;
-                    break;
-                default:
-                    // A failed read keeps what is on screen and says it could not refresh.
-                    _failed = !_loaded;
-                    break;
-            }
-            RaiseStatus();
+                _readAgain = false;
+                _readGeneration = _generation;
+                await ReadOnceAsync(_readGeneration);
+            } while (_readAgain);
         } finally {
             Volatile.Write(ref _refreshing, 0);
         }
+    }
+
+    async Task ReadOnceAsync(int generation) {
+        var read = await _api.SnapshotAsync(CancellationToken.None);
+        if (generation != _generation) return;
+        switch (read.Kind) {
+            case NextWorkReadKind.Ready when read.Value is { } dto:
+                _unavailable = false;
+                _failed = false;
+                await Accept(NextWorkSnapshot.From(dto), generation);
+                break;
+            case NextWorkReadKind.SignedOut:
+                Retire(unavailable: true);
+                break;
+            case NextWorkReadKind.Unavailable:
+                _unavailable = true;
+                break;
+            case NextWorkReadKind.Failed:
+            default:
+                // A failed read keeps what is on screen and says it could not refresh.
+                _failed = !_loaded;
+                break;
+        }
+        RaiseStatus();
     }
 
     async Task Accept(NextWorkSnapshot snapshot, int generation) {

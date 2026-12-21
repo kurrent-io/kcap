@@ -1721,7 +1721,7 @@ public partial class App : Application {
                 openUrl: url => LinkPolicy.Open(opener, url), pickers: pickers, sessionCli: lifecycleCli,
                 simplifiedSidebarEnabled: () => simplifiedSidebar.IsOn,
                 inbox: string.IsNullOrEmpty(profiles?.Resolution.ServerUrl) ? null : new InboxApi(sessionHttp, profiles),
-                inboxSignInCompleted: serverClients.SignInCompleted,
+                signInCompleted: serverClients.SignInCompleted,
                 desktopSwitchMayChange: _experimentalSaved.Merge(
                     WindowBase.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault()).Select(_ => Unit.Default)),
                 usage: _usage, shutdownToken: _shutdown.Token)))),
@@ -2762,7 +2762,7 @@ public partial class App : Application {
             IKcapCli? sessionCli = null,
             Func<bool>? simplifiedSidebarEnabled = null,
             IInboxApi? inbox = null,
-            IObservable<Unit>? inboxSignInCompleted = null,
+            IObservable<Unit>? signInCompleted = null,
             IObservable<SessionModelCatalog>? sessionModels = null,
             IObservable<Unit>? desktopSwitchMayChange = null, DesktopUsage? usage = null,
             CancellationToken shutdownToken = default) {
@@ -2801,9 +2801,11 @@ public partial class App : Application {
             launched: _ => notifier.Notify("Agent starting. It shows in the sidebar once its daemon picks it up."),
             localDaemon: service.DaemonName,
             fill: (fill, stillCurrent) => homeRef?.FillFromNextWorkAsync(fill, stillCurrent) ?? Task.CompletedTask,
-            localCheckout: checkouts.FindAsync, preferredVendor: () => homeRef?.SelectedVendor);
+            localCheckout: checkouts.FindAsync, preferredVendor: () => homeRef?.SelectedVendor,
+            accountChanged: () => homeRef?.ClearNextWorkSource());
         // The interval keeps an idle launcher current, as a web Home tab is kept current by its live nudges.
         nextWorkBand?.WatchLane((lane?.Status ?? Observable.Never<ServerLaneStatus>()).ObserveOn(RxSchedulers.MainThreadScheduler));
+        nextWorkBand?.WatchSignIns((signInCompleted ?? Observable.Never<Unit>()).ObserveOn(RxSchedulers.MainThreadScheduler));
         nextWorkBand?.WatchRefreshes(Observable.Interval(TimeSpan.FromMinutes(2)).Select(_ => Unit.Default)
             .ObserveOn(RxSchedulers.MainThreadScheduler));
         var home = new HomeViewModel(
@@ -2892,7 +2894,7 @@ public partial class App : Application {
                 settingsWindow.Closed += (_, _) => { inboxSettings = null; settingsVm.Dispose(); };
                 if (railOwner is not null) settingsWindow.Show(railOwner);
                 else settingsWindow.Show();
-            }, time, inboxSignInCompleted);
+            }, time, signInCompleted);
             // One settings window serves one account; reopening it reads the account signed in now.
             inboxBell.AccountChanged += () => inboxSettings?.Close();
         }
