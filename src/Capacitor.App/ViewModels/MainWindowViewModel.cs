@@ -158,7 +158,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     /// <summary>The rail footer's notification bell; null without a server.</summary>
     public Inbox.InboxBellViewModel? Inbox { get; init; }
 
-    /// <summary>True when the <c>simplified-sidebar</c> experimental feature flag is enabled for the active profile.</summary>
+    /// <summary>True when the <c>simplified-sidebar</c> experimental switch is on for this app.</summary>
     public bool SimplifiedRail {
         get;
         set => this.RaiseAndSetIfChanged(ref field, value);

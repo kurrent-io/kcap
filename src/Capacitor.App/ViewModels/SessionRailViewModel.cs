@@ -104,6 +104,8 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             _stateChanges.OnNext(value);
             this.RaisePropertyChanged(nameof(FiltersDiffer));
             this.RaisePropertyChanged(nameof(HasNarrowingFilters));
+            this.RaisePropertyChanged(nameof(HasHidingFilters));
+            this.RaisePropertyChanged(nameof(EmptyText));
             Persist();
         }
     }
@@ -218,6 +220,14 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         }
     }
 
+    /// The active-filter pill's words, which stand alone without the trigger's icon to say what is counted.
+    public string HarnessFilterLabel => HarnessLabel switch {
+        "All" => "All harnesses",
+        "None" => "No harnesses",
+        var label when HasHarnessMark => label,
+        var count => $"{count} harnesses",
+    };
+
     /// The one harness shown, whose mark leads the trigger beside its name; null otherwise.
     public string? HarnessMark =>
         Harnesses.Count - _hiddenHarnesses.Count == 1 ? Harnesses.First(IsShown).Vendor : null;
@@ -254,9 +264,12 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         this.RaisePropertyChanged(nameof(HarnessMark));
         this.RaisePropertyChanged(nameof(HasHarnessMark));
         this.RaisePropertyChanged(nameof(HarnessTip));
+        this.RaisePropertyChanged(nameof(HarnessFilterLabel));
         _stateFilter.OnNext(StateFilter());
         this.RaisePropertyChanged(nameof(FiltersDiffer));
         this.RaisePropertyChanged(nameof(HasNarrowingFilters));
+        this.RaisePropertyChanged(nameof(HasHidingFilters));
+        this.RaisePropertyChanged(nameof(EmptyText));
         Persist();
     }
 
@@ -287,6 +300,12 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         }
     }
 
+    /// True when a status or harness filter can hide sessions the scope holds. Team scope only adds some.
+    public bool HasHidingFilters => _state != RailState.All || IsHarnessNarrowed;
+
+    /// What an empty rail says: whether there is nothing, or the filters hide it.
+    public string EmptyText => HasHidingFilters ? "No sessions match the filters" : "No sessions";
+
     /// Starts collapsed on every launch; never persisted.
     public bool FiltersOpen {
         get;
@@ -301,6 +320,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     public ReactiveCommand<Unit, Unit> ToggleDirectionCommand { get; }
     public ReactiveCommand<Unit, Unit> ToggleAllHarnessesCommand { get; }
     public ReactiveCommand<Unit, Unit> ShowAllHarnessesCommand { get; }
+    public ReactiveCommand<Unit, Unit> ClearHidingFiltersCommand { get; }
     public ReactiveCommand<Unit, Unit> ResetFiltersCommand { get; }
     public ReactiveCommand<Unit, Unit> ResetScopeCommand { get; }
     public ReactiveCommand<Unit, Unit> ClearStateFilterCommand { get; }
@@ -383,6 +403,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         ShowAllHarnessesCommand = ReactiveCommand.Create(() => SetAllHarnessesShown(true)).DisposeWith(_disposables);
         ResetScopeCommand = ReactiveCommand.Create(() => { Scope = RailScope.Mine; }).DisposeWith(_disposables);
         ClearStateFilterCommand = ReactiveCommand.Create(() => { State = RailState.All; }).DisposeWith(_disposables);
+        ClearHidingFiltersCommand = ReactiveCommand.Create(ClearHidingFilters).DisposeWith(_disposables);
         ResetFiltersCommand = ReactiveCommand.Create(ResetFilters).DisposeWith(_disposables);
         ToggleFiltersCommand = ReactiveCommand.Create(() => { FiltersOpen = !FiltersOpen; }).DisposeWith(_disposables);
         OpenPreviousSessionCommand = ReactiveCommand.Create(() => { OpenAdjacent(-1); }).DisposeWith(_disposables);
@@ -564,6 +585,19 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             Grouping = defaults.Grouping;
             Sort = defaults.Sort;
             Descending = defaults.Descending;
+            SetHiddenHarnesses([]);
+        } finally {
+            _applying = false;
+        }
+        Persist();
+    }
+
+    /// Leaves scope, grouping and sort as the user set them.
+    void ClearHidingFilters() {
+        if (_disposables.IsDisposed) return;
+        _applying = true;
+        try {
+            State = RailState.All;
             SetHiddenHarnesses([]);
         } finally {
             _applying = false;

@@ -63,6 +63,12 @@ Between the draft and its actions, one line says why Send is waiting or what wen
 
 Composer feedback, delivery status, the read-only reason and hand-off errors are polite or assertive live regions while visible and fall quiet when their text clears or the view closes. While an input method is composing, Enter, Escape and the / and @ picker leave the preedit text to it.
 
+## Session sidebar
+
+The sidebar's top row holds New, Search and one **View & filters** button; Settings → Experimental turns the row back into the full toolbar and filter drawer. The pane opens beside the sidebar, so the sessions it filters stay in view, and scrolls once it would outgrow the window at the current text size. A dot on the button marks settings that differ from the defaults, and each active scope, status or harness filter also shows as a pill that clears it in one click. When filters leave the list empty, the list says so and offers **Clear filters**, which leaves scope, grouping and sort alone.
+
+A session takes one line until it has something to add: an active status, background work, a wake-up, or where it runs. Rows follow the density setting, and never drop below a 24-DIP target.
+
 ## Focus mode
 
 Window → Toggle Focus Mode, or Enter focus mode in the command palette, temporarily hides the rail and inspector without changing saved pane preferences, and so widens the chat's reading column from 100 to 140 average characters. The column widens whenever the rail and the work context are both hidden, by their own toggles too; Focus mode is not entered automatically, since those toggles save the layout and Focus mode only borrows it. Entering moves keyboard focus to the composer, or to the transcript when the session takes no input. The Exit Focus action takes the rail toggle's place, remains in pane traversal and keeps the attention badge. Exiting restores the panes that fit the current width; focus left in the chat stays there, and focus on Exit Focus returns to where it was before entering. The column and focus follow whichever chat the session shows, a subagent's included. Choosing it from the menu or the palette keeps the composer's selection: the composer keeps it when the menu button or the palette's query takes focus, and a menu opened with the pointer hands focus back to where it was before the press, not to its own button.

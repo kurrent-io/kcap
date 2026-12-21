@@ -35,10 +35,10 @@ public static class ExperimentalFeatures {
     public static ExperimentalFeature SimplifiedSidebar { get; } = new(
         "simplified-sidebar",
         "Simplified session sidebar",
-        "Consolidate the session sidebar's top bar and filters into a compact toolbar and view menu, with quieter group headers and session rows.",
+        "Consolidate the session sidebar's top bar and filters into a compact toolbar and view menu, with quieter group headers and session rows. Turn this off for the full toolbar and filter drawer.",
         AppliesLive: true,
         DesktopAppOnly: true,
-        OnByDefault: false);
+        OnByDefault: true);
 
     public static ExperimentalFeature ChatTurnNavigator { get; } = new(
         "chat-turn-navigator",
