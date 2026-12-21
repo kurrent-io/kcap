@@ -613,6 +613,34 @@ public class AppStartupTests {
         await Assert.That(fake.ShutdownCalls).IsEquivalentTo([0], CollectionOrdering.Matching);
     }
 
+    /// The tray icon is already gone here, so a handler that throws or a window that stays open must not keep the app.
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_confirmed_shutdown_that_throws_or_is_refused_still_exits(bool throws) {
+        var (desktop, fake) = FakeClassicDesktopLifetime.Create();
+        fake.TryShutdownResult = () => throws ? throw new ObjectDisposedException("rail") : false;
+
+        await AppUnderTest.DisposeAndConfirmShutdownAsync(disposeAsync: null, markConfirmed: () => { }, desktop, exitCode: 1);
+
+        await Assert.That(fake.ForcedShutdownCalls).IsEquivalentTo([1], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_shutdown_whose_disposal_fails_still_exits() {
+        var (confirmed, calls) = await AvaloniaSession.DispatchAsync(async () => {
+            var (desktop, fake) = FakeClassicDesktopLifetime.Create();
+            var marked = false;
+            await AppUnderTest.ShutDownEvenIfDisposalFailsAsync(
+                () => Task.FromException(new InvalidOperationException("boom")), () => marked = true, desktop, exitCode: 3);
+            return (marked, fake.ShutdownCalls.ToArray());
+        });
+
+        await Assert.That(confirmed).IsTrue();
+        await Assert.That(calls).IsEquivalentTo([3], CollectionOrdering.Matching);
+    }
+
     // Shutdown awaits DaemonLifecycleController.QuiescedAsync (mutations are never
     // abandoned) but only up to a cap, since an internally-triggered mutation has no shutdown-token
     // wiring of its own. AwaitQuiescedAsync is the seam DisposeAndShutdownAsync wires it

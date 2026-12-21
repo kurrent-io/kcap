@@ -8,6 +8,8 @@ public enum MutationVerb {
     /// Windows: the daemon stops at a turn boundary before the updater replaces its install. Runs only through
     /// DaemonMutationLane.RunExclusiveAsync.
     StopForUpdate,
+    /// The daemon stops for good before the app quits. Runs only through DaemonMutationLane.RunExclusiveAsync.
+    StopForQuit,
     /// macOS: every launchd unit whose daemon lies inside <see cref="MutationRequest.RepointFrom"/> moves onto the daemon
     /// beside the lane's kcap. Its outcome reaches only its caller.
     Repoint

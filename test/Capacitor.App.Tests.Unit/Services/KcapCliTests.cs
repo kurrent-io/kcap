@@ -1009,6 +1009,17 @@ public class KcapCliTests {
     }
 
     [Test]
+    [Arguments(true, "daemon service stop --name daemon-a --keep-agents")]
+    [Arguments(false, "daemon stop --name daemon-a --keep-agents")]
+    public async Task DaemonStopAsync_keeps_the_agents_and_names_the_daemon(bool supervised, string expected) {
+        var runner = new FakeProcessRunner();
+
+        await MakeCli(runner).DaemonStopAsync(supervised, CancellationToken.None);
+
+        await Assert.That(string.Join(' ', runner.SeenArgs!)).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task RepointFromAsync_runs_the_repoint_from_the_old_install() {
         var runner = new FakeProcessRunner();
         var cli = MakeCli(runner);

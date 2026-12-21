@@ -24,6 +24,10 @@ public class FakeClassicDesktopLifetime : DispatchProxy {
     public ShutdownMode ShutdownMode { get; private set; }
     public Window? MainWindow { get; private set; }
     public List<int> ShutdownCalls { get; } = [];
+    /// The exit codes of the Shutdown calls alone, which no window can refuse.
+    public List<int> ForcedShutdownCalls { get; } = [];
+    /// What TryShutdown answers; it may throw, as a ShutdownRequested handler can.
+    public Func<bool> TryShutdownResult { get; set; } = () => true;
 
     protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) {
         switch (targetMethod?.Name) {
@@ -31,8 +35,11 @@ public class FakeClassicDesktopLifetime : DispatchProxy {
             case "set_ShutdownMode": ShutdownMode = (ShutdownMode)args![0]!; return null;
             case "get_MainWindow": return MainWindow;
             case "set_MainWindow": MainWindow = (Window?)args![0]; return null;
-            case "Shutdown": ShutdownCalls.Add(args is [int shutdownCode] ? shutdownCode : 0); return null;
-            case "TryShutdown": ShutdownCalls.Add(args is [int tryShutdownCode] ? tryShutdownCode : 0); return true;
+            case "Shutdown":
+                ShutdownCalls.Add(args is [int shutdownCode] ? shutdownCode : 0);
+                ForcedShutdownCalls.Add(ShutdownCalls[^1]);
+                return null;
+            case "TryShutdown": ShutdownCalls.Add(args is [int tryShutdownCode] ? tryShutdownCode : 0); return TryShutdownResult();
             case "get_Windows": return Array.Empty<Window>();
             case "get_Args": return Array.Empty<string>();
             case "add_ShutdownRequested":

@@ -59,6 +59,7 @@ public sealed class TrayViewModel : ReactiveObject, IDisposable {
     public ReactiveCommand<Unit, Unit> OpenSettingsCommand { get; }
     public ReactiveCommand<Unit, Unit> OpenLaunchApprovalsCommand { get; }
     public ReactiveCommand<Unit, Unit> QuitCommand { get; }
+    public ReactiveCommand<Unit, Unit> QuitAndStopDaemonCommand { get; }
 
     // The tray menu's "Review pending launches…" target; the coordinator itself
     // filters/marshals the raise, so this command is a plain delegate call, same shape as
@@ -106,6 +107,7 @@ public sealed class TrayViewModel : ReactiveObject, IDisposable {
             IObservable<UpdateMenuItem>? updateMenu = null, Func<Task>? updateAction = null,
             IObservable<bool>? restartPending = null, Action? openSettings = null, IObservable<bool>? finishSwitchOffered = null,
             Func<Task>? finishSwitch = null, Action? openLaunchApprovals = null, IObservable<string?>? toolTipHint = null,
+            Action? quitAndStopDaemon = null,
             DesktopUsage? usage = null) {
         _pause = pause;
         var used = usage ?? DesktopUsage.Off;
@@ -144,6 +146,7 @@ public sealed class TrayViewModel : ReactiveObject, IDisposable {
                 Observable.Return(openLaunchApprovals is not null))
             .DisposeWith(_disposables);
         QuitCommand = ReactiveCommand.Create(Reported(TrayActionKind.Quit, quit));
+        QuitAndStopDaemonCommand = ReactiveCommand.Create(Reported(TrayActionKind.QuitAndStopDaemon, quitAndStopDaemon));
         ReviewPendingCommand = ReactiveCommand.Create(Reported(TrayActionKind.ReviewPending, openReviewPrompts));
         InstallShimCommand = ReactiveCommand.CreateFromTask(ReportedAsync(TrayActionKind.InstallCli, installShim));
         UpdateActionCommand = ReactiveCommand.CreateFromTask(() => ReportedAsync(
