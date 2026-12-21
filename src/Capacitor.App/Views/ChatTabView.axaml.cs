@@ -73,7 +73,6 @@ public partial class ChatTabView : UserControl, IHeaderOverlapHost {
 
     public ChatTabView() {
         InitializeComponent();
-        Bind(TurnNavigatorEnabledProperty, this.GetResourceObservable(TurnNavigatorResource));
         _composer = Composer.Attach(ComposerCard, ComposerInput, AttachButton);
         // Tunnel, not bubble: TextBox's own class handler runs first on the bubbling route, where
         // it inserts the newline and marks Enter handled before any instance handler sees it.

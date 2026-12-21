@@ -40,14 +40,6 @@ public static class ExperimentalFeatures {
         DesktopAppOnly: true,
         OnByDefault: false);
 
-    public static ExperimentalFeature ChatTurnNavigator { get; } = new(
-        "chat-turn-navigator",
-        "Transcript turn navigator",
-        "Replace the transcript scrollbar with a map of where turns start and an outline to jump between them. Turn this off for the standard scrollbar.",
-        AppliesLive: true,
-        DesktopAppOnly: true,
-        OnByDefault: false);
-
     public static ExperimentalFeature UnifiedPullRequestReader { get; } = new(
         "unified-pull-request-reader",
         "Unified pull request reader",
@@ -56,7 +48,7 @@ public static class ExperimentalFeatures {
         DesktopAppOnly: true,
         OnByDefault: true);
 
-    public static IReadOnlyList<ExperimentalFeature> All { get; } = [CodexAppServer, InAppPages, LauncherNextWork, ChatMarks, SimplifiedSidebar, ChatTurnNavigator, UnifiedPullRequestReader];
+    public static IReadOnlyList<ExperimentalFeature> All { get; } = [CodexAppServer, InAppPages, LauncherNextWork, ChatMarks, SimplifiedSidebar, UnifiedPullRequestReader];
 
     /// <summary>Ids are matched exactly, case included.</summary>
     public static ExperimentalFeature? Find(string id) =>

@@ -10,7 +10,6 @@ using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Presenters;
-using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Templates;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -56,8 +55,11 @@ public partial class ChatTabViewSmokeTests {
     const string AgentLaunchLine = """{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_A","content":[{"type":"text","text":"Async agent launched successfully."}]}]},"toolUseResult":{"isAsync":true,"status":"async_launched","agentId":"a9f262478e032f427","description":"Map desktop chat UI surfaces","prompt":"go"}}""";
     const string AgentFinishLine = """{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>\n<task-id>a9f262478e032f427</task-id>\n<tool-use-id>toolu_A</tool-use-id>\n<output-file>/tmp/x.output</output-file>\n<status>completed</status>\n<summary>Agent \"Map desktop chat UI surfaces\" finished</summary>\n</task-notification>"}}""";
 
-    // A full-width column still leaves a gutter either side of it.
-    const double Gutters = 2 * ChatReadingColumn.Gutter;
+    // A full-width column still leaves a gutter either side of it, and the navigator keeps its own gutter.
+    const double Gutters = 2 * ChatReadingColumn.Gutter + ChatTurnNavigator.ReservedWidth;
+
+    static Button JumpToLatest(ChatTabView view) =>
+        view.GetVisualDescendants().OfType<ChatTurnNavigator>().Single().Latest;
 
     static string CallLine(int n) => ToolCallLine.Replace("\"t1\"", $"\"t{n}\"");
     static string ResultLine(int n) => ToolResultLine.Replace("\"t1\"", $"\"t{n}\"");
@@ -820,11 +822,16 @@ public partial class ChatTabViewSmokeTests {
             var items = host.View.FindControl<ItemsControl>("ChatItems")!;
             if (down) { WheelUp(host); host.Settle(); }
             var direction = down ? 1 : -1;
-            var target = drag
-                ? (Control)host.Scroll.GetVisualDescendants().OfType<ScrollBar>().Single(bar => bar.Name == "PART_VerticalScrollBar" && ReferenceEquals(bar.TemplatedParent, host.Scroll))
-                    .GetVisualDescendants().OfType<Thumb>().Single()
-                : items;
-            var origin = PresentAndLocate(host, target);
+            Point origin;
+            if (drag) {
+                var navigator = host.View.GetVisualDescendants().OfType<ChatTurnNavigator>().Single();
+                var map = navigator.FindControl<ChatTurnMap>("TurnMap")!;
+                host.Settle();
+                var viewport = map.Viewport()!.Value;
+                origin = map.TranslatePoint(new Point(map.Bounds.Width / 2, viewport.Top + viewport.Height / 2), host.Window)!.Value;
+            } else {
+                origin = PresentAndLocate(host, items);
+            }
             if (drag) { host.Window.MouseMove(origin); host.Window.MouseDown(origin, MouseButton.Left); }
             var previous = host.Scroll.Offset.Y / (host.Scroll.Extent.Height - host.Scroll.Viewport.Height);
             var reversals = new List<string>();
@@ -919,8 +926,8 @@ public partial class ChatTabViewSmokeTests {
         } finally { await host.CloseAsync(); }
     });
 
-    /// The chat fills a narrow pane less its gutters; on a wide one it stops at a measure of the agent's
-    /// prose in characters, whichever reading font is chosen, and centres. The composer shares
+    /// The chat fills a narrow pane less its gutters and the navigator; on a wide one it stops at a measure of the agent's
+    /// prose in characters, whichever reading font is chosen, and centres in the remaining reading area. The composer shares
     /// the column, a user turn keeps to its right edge, and an agent's row starts past the topic rail.
     [Test]
     [Arguments(false)]
@@ -956,7 +963,7 @@ public partial class ChatTabViewSmokeTests {
             async Task LaidOut(double column, double window) {
                 await Assert.That(presenter.Bounds.Width).IsEqualTo(column).Within(1);
                 await Assert.That(composer.Bounds.Width).IsEqualTo(column).Within(1);
-                await Assert.That(Centre(presenter)).IsEqualTo(window / 2).Within(1);
+                await Assert.That(Centre(presenter)).IsEqualTo((window - ChatTurnNavigator.ReservedWidth) / 2).Within(1);
                 await Assert.That(Right(bubble)).IsEqualTo(Right(presenter)).Within(1);
                 await Assert.That(Left(AgentRow())).IsEqualTo(Left(presenter) + ChatVirtualizingPanel.RailWidth).Within(1);
                 await Assert.That(Right(AgentRow())).IsEqualTo(Right(presenter)).Within(1);
@@ -964,7 +971,7 @@ public partial class ChatTabViewSmokeTests {
             host.Settle();
 
             var measure = host.View.ReadingColumn.Measure;
-            await Assert.That(measure).IsLessThan(1600 - 2 * ChatReadingColumn.Gutter);
+            await Assert.That(measure).IsLessThan(1600 - ChatTurnNavigator.ReservedWidth - 2 * ChatReadingColumn.Gutter);
             await LaidOut(measure, 1600);
             var lines = LineLengths();
             await Assert.That(lines.Length).IsGreaterThan(3);
@@ -975,7 +982,7 @@ public partial class ChatTabViewSmokeTests {
             // A pane narrower than the measure gives the chat all of itself but the gutters.
             host.Window.Width = 500;
             host.Settle();
-            await LaidOut(500 - 2 * ChatReadingColumn.Gutter, 500);
+            await LaidOut(500 - ChatTurnNavigator.ReservedWidth - 2 * ChatReadingColumn.Gutter, 500);
             await Assert.That(LineLengths().Max()).IsLessThan(ChatReadingColumn.MeasureCharacters - 10);
 
             host.Window.Width = 1600;
@@ -993,6 +1000,8 @@ public partial class ChatTabViewSmokeTests {
     public Task Wheel_notches_interpolate_across_animation_frames() => RunOnUiAsync(async () => {
         var host = new Host();
         try {
+            // With the navigator attached, reduced motion applies the wheel notch at once.
+            ReducedMotion.OverrideForTesting(false);
             var path = Tmp.CreateFile("smooth-wheel.jsonl", Enumerable.Repeat(UserLine, 40).ToArray());
             await host.LoadAsync(path);
             var items = host.View.FindControl<ItemsControl>("ChatItems")!;
@@ -1022,7 +1031,10 @@ public partial class ChatTabViewSmokeTests {
                 await Assert.That(ys[i]).IsGreaterThanOrEqualTo(ys[i - 1] - 0.01);
             await Assert.That(ys[^1] - startY).IsGreaterThan(49).And.IsLessThan(51);
             await Assert.That(ys.Distinct().Count()).IsGreaterThanOrEqualTo(4);
-        } finally { await host.CloseAsync(); }
+        } finally {
+            ReducedMotion.OverrideForTesting(null);
+            await host.CloseAsync();
+        }
     });
 
     /// Pins follow-tail's whole contract: it tracks the bottom, leaves a reader who scrolled up
@@ -2823,6 +2835,9 @@ public partial class ChatTabViewSmokeTests {
                 var link = MarkdownViewHarness.Paragraphs(lastProse).Single();
                 await Assert.That(link.TextLayout.TextLines.Count).IsGreaterThan(1);
                 _ = PresentAndLocate(host, link);
+                // ScrollToEnd can leave the wrapped link under the composer.
+                link.BringIntoView();
+                host.Settle();
                 var glyph = link.TextLayout.HitTestTextPosition(lead.Length);
                 var linkPoint = link.TranslatePoint(new Point(glyph.X + link.Padding.Left + 2,
                     glyph.Y + link.Padding.Top + glyph.Height / 2), host.Window)!.Value;
