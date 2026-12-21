@@ -6,7 +6,7 @@ namespace Capacitor.Cli.Core.Tests.Unit.Config;
 public class ManagedSourceTests {
     [TempDir] public required TempDir Tmp { get; init; }
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task A_configuration_profile_with_date_and_data_values_still_manages_its_keys() {
         var plist = Tmp.CreateFile("profile.plist", PlistJsonTests.WithDateAndData);
 

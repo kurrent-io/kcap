@@ -8,7 +8,7 @@ using TUnit.Core.Enums;
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
 [ParallelLimiter<SubprocessLimit>]
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 public class CliModelListProbeTests {
     [TempDir] public required TempDir Tmp { get; init; }
 

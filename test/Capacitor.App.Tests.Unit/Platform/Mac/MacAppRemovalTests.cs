@@ -48,7 +48,7 @@ public class MacAppRemovalTests {
         return bundle;
     }
 
-    [Test, RunOn(OS.MacOs), UnsupportedOSPlatform("windows")]
+    [Test, RunOn(OS.MacOS), UnsupportedOSPlatform("windows")]
     public async Task Removes_only_links_into_the_bundle() {
         var bundle = Bundle();
         var other  = Tmp.CreateFile("other-kcap", "");
@@ -73,7 +73,7 @@ public class MacAppRemovalTests {
         await Assert.That(runner.Calls).IsEqualTo(0);
     }
 
-    [Test, RunOn(OS.MacOs), UnsupportedOSPlatform("windows")]
+    [Test, RunOn(OS.MacOS), UnsupportedOSPlatform("windows")]
     public async Task Removes_the_profile_line_with_the_local_bin_link() {
         var bundle = Bundle();
         Tmp.CreateDir("home", ".local", "bin");
@@ -91,7 +91,7 @@ public class MacAppRemovalTests {
     }
 
     /// <summary>The CLI's uninstall runs first and deletes the config directory, inventory included.</summary>
-    [Test, RunOn(OS.MacOs), UnsupportedOSPlatform("windows")]
+    [Test, RunOn(OS.MacOS), UnsupportedOSPlatform("windows")]
     public async Task An_adopted_link_goes_after_the_cli_deleted_the_inventory() {
         var bundle = Bundle();
         var home   = new UserHome(Tmp.CreateDir("home"));
@@ -165,7 +165,7 @@ public class MacAppRemovalTests {
         await Assert.That(MacUpdaterFiles.Resolve(locator, Tmp.PathTo("other.app"), home, Tmp.PathTo("temp"))).IsNull();
     }
 
-    [Test, RunOn(OS.MacOs), UnsupportedOSPlatform("windows")]
+    [Test, RunOn(OS.MacOS), UnsupportedOSPlatform("windows")]
     public async Task Repointed_link_never_reaches_the_admin_prompt() {
         var bundle = Bundle();
         var other  = Tmp.CreateFile("other-kcap", "");
@@ -180,7 +180,7 @@ public class MacAppRemovalTests {
         await Assert.That(runner.Calls).IsEqualTo(0);
     }
 
-    [Test, RunOn(OS.MacOs), UnsupportedOSPlatform("windows")]
+    [Test, RunOn(OS.MacOS), UnsupportedOSPlatform("windows")]
     public async Task Undeletable_link_into_the_bundle_asks_for_admin() {
         var bundle = Bundle();
         Tmp.CreateDir("locked");

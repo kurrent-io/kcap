@@ -175,7 +175,7 @@ public class CopilotPendingEndTests {
     }
 
     /// <summary>A pending end is promoted only with the span close it owes; one that cannot be recorded stays pending.</summary>
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task An_end_whose_span_close_cannot_be_recorded_stays_pending() {
         var transcript = Transcript(Down);
@@ -432,7 +432,7 @@ public class CopilotPendingEndTests {
     /// <summary>A sweep reads the transcript with no lock held, so however long that takes, a watcher writing its end meanwhile
     /// is not refused; the sweep then finds the record changed and leaves it. A named pipe stands in for a transcript whose
     /// read does not finish until the test lets it.</summary>
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     public async Task A_long_transcript_read_does_not_hold_back_a_watchers_write() {
         var transcript = Config.PathTo("events.fifo");
         using (var mkfifo = System.Diagnostics.Process.Start("mkfifo", [transcript])) await mkfifo.WaitForExitAsync();

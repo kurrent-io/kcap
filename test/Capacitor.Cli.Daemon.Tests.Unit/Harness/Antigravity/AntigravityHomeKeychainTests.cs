@@ -13,7 +13,7 @@ public class AntigravityHomeKeychainTests {
     [TempDir] public required TempDir Tmp { get; init; }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task The_private_home_sees_the_user_keychains() {
         var keychains = Tmp.CreateDir("user", "Library", "Keychains");
         keychains.CreateFile("login.keychain-db", "kc");
@@ -40,7 +40,7 @@ public class AntigravityHomeKeychainTests {
     /// <summary>The home is deleted after every launch and by the stale sweep. Following the link there would
     /// delete the user's keychains, so the deletion must remove the link and nothing behind it.</summary>
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task Deleting_the_home_leaves_the_user_keychains_in_place() {
         var keychain = Tmp.CreateFile(["user", "Library", "Keychains", "login.keychain-db"], "kc");
         var stateDir = Tmp.CreateDir("state");

@@ -266,7 +266,7 @@ public partial class RecorderHostTests {
 
     /// <summary>A file the system won't let anyone stamp makes the claim's beat throw for real, and only macOS lets an
     /// unprivileged test do that. The beat failing must cost the source its staleness at worst, never its recording.</summary>
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task A_claim_file_that_refuses_a_beat_does_not_stop_the_recording() {
         var source = Source(Tmp.CreateFile("t.jsonl", $"{Prompt}\n"), "a1");
         Claims.TryTake(source.Key, "daemon", isHosted: true);

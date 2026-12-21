@@ -102,7 +102,7 @@ public class AntigravityModelListTests {
     /// <summary>On a mac agy finds its sign-in through the login keychain under <c>HOME</c>, and the home
     /// persists between probes, so the link is made once.</summary>
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task A_mac_probe_links_the_login_keychain_into_its_home_once() {
         var userHome = Tmp.CreateDir("user").Path;
         Tmp.CreateDir("user", "Library", "Keychains");

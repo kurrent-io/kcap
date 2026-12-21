@@ -72,7 +72,7 @@ public sealed class WorkOSEmulator : IAsyncDisposable {
         // defaults, and without --host 0.0.0.0 it listens on its own loopback.
         var container = await ContainerHostPorts.StartAsync(() => new ContainerBuilder(new DockerImage("ghcr.io/workos/emulate", tag: "0.15.0"))
             .WithPortBinding(ContainerHostPorts.Next(), Port)
-            .WithResourceMapping(Encoding.UTF8.GetBytes(Seed), SeedPath)
+            .WithResourceMapping(Encoding.UTF8.GetBytes(Seed), FilePath.Of(SeedPath))
             .WithCommand("--host", "0.0.0.0", "--seed", SeedPath)
             .WithWaitStrategy(Wait.ForUnixContainer().UntilHttpRequestIsSucceeded(r => r.ForPort(Port).ForPath("/health")))
             .Build(), ct);

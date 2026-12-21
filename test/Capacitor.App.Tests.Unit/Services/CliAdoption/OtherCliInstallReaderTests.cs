@@ -26,7 +26,7 @@ public class OtherCliInstallReaderTests {
 
     Task<OtherCliInstall?> Read(string binary) => OtherCliInstallReader.FromBinaryAsync(binary, _identity, CancellationToken.None);
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task An_npm_platform_binary_reads_as_an_npm_install_with_both_package_folders() {
         var binary = Npm("prefix", nested: false);
 
@@ -43,7 +43,7 @@ public class OtherCliInstallReaderTests {
         await Assert.That(install.Identity).IsNotEmpty();
     }
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task A_nested_npm_layout_owns_only_the_launcher_folder() {
         var install = await Read(Npm("prefix", nested: true));
 
@@ -52,7 +52,7 @@ public class OtherCliInstallReaderTests {
         await Assert.That(install.OwnedEntries[0]).IsEqualTo(install.Root);
     }
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task The_launcher_script_reads_as_the_npm_install_beside_its_platform_binary() {
         Npm("prefix", nested: false);
 
@@ -61,7 +61,7 @@ public class OtherCliInstallReaderTests {
         await Assert.That(install?.Kind).IsEqualTo(OtherCliInstallKind.Npm);
     }
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task A_script_current_link_reads_the_version_it_points_at() {
         Tmp.CreateFile("kcap-home/install.json", "{}");
         Exe("kcap-home/versions/1.0.0/bin/kcap");
@@ -81,13 +81,13 @@ public class OtherCliInstallReaderTests {
         await Assert.That(install.OwnedEntries.SequenceEqual([$"{root}/versions", $"{root}/current", $"{root}/install.json"])).IsTrue();
     }
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task A_homebrew_or_dev_binary_reads_as_nothing() {
         await Assert.That(await Read(Exe("opt/homebrew/Cellar/kcap/1.0.0/bin/kcap"))).IsNull();
         await Assert.That(await Read(Exe("dev/src/Capacitor.Cli/bin/Debug/net10.0/kcap"))).IsNull();
     }
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task An_install_under_a_symlinked_nvm_folder_is_read_through_its_real_path() {
         Npm("real/node/v20", nested: false);
         File.CreateSymbolicLink(Tmp.PathTo(".nvm"), Tmp.GetResolvedPath("real"));
@@ -97,7 +97,7 @@ public class OtherCliInstallReaderTests {
         await Assert.That(install?.Root).IsEqualTo(Tmp.GetResolvedPath("real/node/v20/lib/node_modules/@kurrent/kcap"));
     }
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task A_reinstall_at_the_same_path_has_a_different_identity() {
         var binary = Npm("prefix", nested: false);
         var before = await Read(binary);
@@ -109,7 +109,7 @@ public class OtherCliInstallReaderTests {
         await Assert.That((await Read(binary))!.Identity).IsNotEqualTo(before.Identity);
     }
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     public async Task An_install_without_a_daemon_binary_reads_as_nothing() {
         var binary = Npm("prefix", nested: false);
         File.Delete(Path.Combine(Path.GetDirectoryName(binary)!, "kcap-daemon"));
