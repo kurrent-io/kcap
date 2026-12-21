@@ -49,20 +49,31 @@ public sealed class WorkspaceSwitchCover {
         var scale = TopLevel.GetTopLevel(_pane)?.RenderScaling ?? 1;
         // 96 DPI + synchronous root ScaleTransform avoids Avalonia ImmediateRenderer's double-DPI
         // magnification on offscreen layers (rounded ClipToBounds islands and scroll OpacityMasks).
-        var still = new RenderTargetBitmap(PixelSize.FromSize(size, scale));
-        using (SuppressIslandShadows())
-        using (var context = still.CreateDrawingContext()) {
-            using var scaled = context.PushTransform(Matrix.CreateScale(scale, scale));
-            var bounds = new RelativeRect(size, RelativeUnit.Absolute);
-            var brush = new Avalonia.Media.VisualBrush(_pane) {
-                Stretch = Avalonia.Media.Stretch.None,
-                SourceRect = bounds,
-                DestinationRect = bounds,
-            };
-            context.FillRectangle(brush, new Rect(size));
+        RenderTargetBitmap? still = null;
+        try {
+            still = new RenderTargetBitmap(PixelSize.FromSize(size, scale));
+            Draw(still, size, scale);
+        } catch (Exception ex) {
+            // The cover only hides the swap, so a failed still must not stop the session from opening.
+            still?.Dispose();
+            Console.Error.WriteLine($"kcap: could not draw the session switch cover: {ex.Message}");
+            return;
         }
         _still.Source = still;
         _cover.IsVisible = true;
+    }
+
+    void Draw(RenderTargetBitmap still, Size size, double scale) {
+        using var shadows = SuppressIslandShadows();
+        using var context = still.CreateDrawingContext();
+        using var scaled = context.PushTransform(Matrix.CreateScale(scale, scale));
+        var bounds = new RelativeRect(size, RelativeUnit.Absolute);
+        var brush = new Avalonia.Media.VisualBrush(_pane) {
+            Stretch = Avalonia.Media.Stretch.None,
+            SourceRect = bounds,
+            DestinationRect = bounds,
+        };
+        context.FillRectangle(brush, new Rect(size));
     }
 
     // A still is drawn on the CPU, where Modern's wide island shadows cost several times the rest of the pane.
