@@ -13,7 +13,7 @@ namespace Capacitor.App.ViewModels;
 public sealed class QuitAndStopDaemonViewModel : ReactiveObject, IDisposable {
     internal const string FailedMessage =
         "kcap couldn't confirm that the daemon stopped, so the app is still open. Try again, or choose Quit in the menu to close only the app.";
-    internal const string StoppingMessage = "Stopping the daemon and its agents. This can take up to a minute.";
+    internal const string StoppingMessage = "Stopping the daemon and its agents. This can take a couple of minutes.";
     const string Afterwards =
         "Agents can't start on this computer until the daemon runs again. It starts when you open kcap, and may start when you next sign in.";
 

@@ -629,15 +629,18 @@ public class AppStartupTests {
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task A_shutdown_whose_disposal_fails_still_exits() {
-        var (confirmed, calls) = await AvaloniaSession.DispatchAsync(async () => {
+        var (confirmed, handedOver, calls) = await AvaloniaSession.DispatchAsync(async () => {
             var (desktop, fake) = FakeClassicDesktopLifetime.Create();
             var marked = false;
+            var applied = 0;
             await AppUnderTest.ShutDownEvenIfDisposalFailsAsync(
-                () => Task.FromException(new InvalidOperationException("boom")), () => marked = true, desktop, exitCode: 3);
-            return (marked, fake.ShutdownCalls.ToArray());
+                () => Task.FromException(new InvalidOperationException("boom")), () => marked = true, desktop, exitCode: 3,
+                applyOnExit: () => applied++);
+            return (marked, applied, fake.ShutdownCalls.ToArray());
         });
 
         await Assert.That(confirmed).IsTrue();
+        await Assert.That(handedOver).IsEqualTo(1); // a downloaded update still reaches the updater
         await Assert.That(calls).IsEquivalentTo([3], CollectionOrdering.Matching);
     }
 

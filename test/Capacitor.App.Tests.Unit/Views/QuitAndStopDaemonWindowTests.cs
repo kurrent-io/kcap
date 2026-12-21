@@ -21,10 +21,13 @@ public class QuitAndStopDaemonWindowTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Enter_does_not_stop_the_daemon_and_Escape_closes() => AvaloniaSession.RunOnUiAsync(async () => {
+    [Arguments(false)]
+    [Arguments(true)]
+    public Task Enter_does_not_stop_the_daemon_and_Escape_closes(bool stopFocused) => AvaloniaSession.RunOnUiAsync(async () => {
         var stops = 0;
         var window = Show(() => { stops++; return Task.FromResult(true); });
 
+        if (stopFocused) await Assert.That(window.StopButton.Focus()).IsTrue();
         window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
         Dispatcher.UIThread.RunJobs();
         await Assert.That(stops).IsEqualTo(0);

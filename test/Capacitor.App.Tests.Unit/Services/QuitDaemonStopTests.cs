@@ -41,7 +41,7 @@ public class QuitDaemonStopTests {
         var daemon = new DaemonProcess();
         await using var lane = Lane();
         var cli = Cli(daemon, state);
-        var stop = new QuitDaemonStop(lane, cli, "daemon-a", () => daemon.Pid, TimeProvider.System);
+        var stop = new QuitDaemonStop(lane, cli, "daemon-a", () => daemon.Pid is null, TimeProvider.System);
 
         await Assert.That(await stop.StopAsync().WaitAsync(Bounded)).IsTrue();
         await Assert.That(cli.DaemonStopCalls).IsEquivalentTo([supervised]);
@@ -53,7 +53,7 @@ public class QuitDaemonStopTests {
         var daemon = new DaemonProcess();
         await using var lane = Lane();
         var cli = Cli(daemon, "running");
-        var stop = new QuitDaemonStop(lane, cli, "daemon-a", () => daemon.Pid, TimeProvider.System);
+        var stop = new QuitDaemonStop(lane, cli, "daemon-a", () => daemon.Pid is null, TimeProvider.System);
         var heldDuring = false;
         var end = cli.DaemonStopBehavior;
         cli.DaemonStopBehavior = (supervised, ct) => {
@@ -75,7 +75,7 @@ public class QuitDaemonStopTests {
     public async Task A_refused_stop_is_a_failure_and_gives_recovery_back(bool processGone) {
         var daemon = new DaemonProcess();
         await using var lane = Lane();
-        var stop = new QuitDaemonStop(lane, Cli(daemon, "running", exitCode: 1, ends: processGone), "daemon-a", () => daemon.Pid, TimeProvider.System);
+        var stop = new QuitDaemonStop(lane, Cli(daemon, "running", exitCode: 1, ends: processGone), "daemon-a", () => daemon.Pid is null, TimeProvider.System);
 
         await Assert.That(await stop.StopAsync().WaitAsync(Bounded)).IsFalse();
         await Assert.That(stop.HoldsRecovery).IsFalse();
@@ -85,7 +85,7 @@ public class QuitDaemonStopTests {
     public async Task A_stop_that_leaves_the_process_alive_is_not_confirmed() {
         var daemon = new DaemonProcess();
         await using var lane = Lane();
-        var stop = new QuitDaemonStop(lane, Cli(daemon, "running", ends: false), "daemon-a", () => daemon.Pid, TimeProvider.System);
+        var stop = new QuitDaemonStop(lane, Cli(daemon, "running", ends: false), "daemon-a", () => daemon.Pid is null, TimeProvider.System);
 
         await Assert.That(await stop.StopAsync().WaitAsync(QuitDaemonStop.ExitWait + Bounded)).IsFalse();
     }
@@ -98,10 +98,22 @@ public class QuitDaemonStopTests {
         var daemon = new DaemonProcess { Pid = null };
         await using var lane = Lane();
         var cli = Cli(daemon, state);
-        var stop = new QuitDaemonStop(lane, cli, "daemon-a", () => daemon.Pid, TimeProvider.System);
+        var stop = new QuitDaemonStop(lane, cli, "daemon-a", () => daemon.Pid is null, TimeProvider.System);
 
         await Assert.That(await stop.StopAsync().WaitAsync(Bounded)).IsTrue();
         await Assert.That(cli.DaemonStopCalls.Count).IsEqualTo(stops);
+    }
+
+    /// A pid file that cannot be parsed may belong to a live daemon, so it must not read as nothing to stop.
+    [Test]
+    [Arguments("not a pid", false)]
+    [Arguments("", false)]
+    [Arguments("2147483646\n", true)]
+    [Arguments(null, true)]
+    public async Task Only_a_missing_file_or_a_dead_process_proves_the_daemon_gone(string? pidFile, bool gone) {
+        if (pidFile is not null) Daemons.CreateFile(Path.GetRelativePath(Daemons.Directory, Daemons.Store.PidPath("daemon-a")), pidFile);
+
+        await Assert.That(DaemonPidLiveness.IsGone(Daemons.Store, "daemon-a")).IsEqualTo(gone);
     }
 
     /// The start is queued while the stop runs, as an ensure that began before the quit does.
@@ -119,7 +131,7 @@ public class QuitDaemonStopTests {
             stopping.SetResult();
             return release.Task;
         };
-        var stop = new QuitDaemonStop(lane, cli, "daemon-a", () => daemon.Pid, TimeProvider.System);
+        var stop = new QuitDaemonStop(lane, cli, "daemon-a", () => daemon.Pid is null, TimeProvider.System);
         var start = new MutationRequest(MutationVerb.StartVerified, "default", "https://cap.example.test", "daemon-a");
 
         var quitting = stop.StopAsync();

@@ -1286,7 +1286,7 @@ public partial class App : Application {
             },
             lane.RunAsync, profiles?.Resolution, () => lane.IsRetired(service.DaemonName) || lane.RestartRequired, lane.CliVersionAsync, probe);
         var quitDaemonStop = new QuitDaemonStop(
-            lane, lifecycleCli, service.DaemonName, () => DaemonPidLiveness.LivePid(_daemonStore, service.DaemonName), _time);
+            lane, lifecycleCli, service.DaemonName, () => DaemonPidLiveness.IsGone(_daemonStore, service.DaemonName), _time);
         lifecycle.RestartExpected = () => quitDaemonStop.HoldsRecovery || expectedRestart.Expected;
         lifecycle.Start();
         _lifecycle = lifecycle;
@@ -3733,18 +3733,24 @@ public partial class App : Application {
         if (_shutdownStarted) return Task.CompletedTask;
         _shutdownStarted = true;
         return ShutDownEvenIfDisposalFailsAsync(DisposeAndShutdownAsync, () => _shutdownConfirmed = true,
-            ApplicationLifetime as IClassicDesktopStyleApplicationLifetime, _exitCode);
+            ApplicationLifetime as IClassicDesktopStyleApplicationLifetime, _exitCode, HandOverOnExit);
+    }
+
+    void HandOverOnExit() {
+        LifecycleLog.Write("app_exiting", ("exit_code", _exitCode.ToString(CultureInfo.InvariantCulture)));
+        if (!_setupRestarting && !_uninstalling) _updates?.ApplyPendingOnExit();
     }
 
     // A disposal that fails before the confirmed pass would otherwise leave every later quit cancelled.
     internal static async Task ShutDownEvenIfDisposalFailsAsync(
-            Func<Task> disposeAndShutDown, Action markConfirmed, IClassicDesktopStyleApplicationLifetime? desktop, int exitCode) {
+            Func<Task> disposeAndShutDown, Action markConfirmed, IClassicDesktopStyleApplicationLifetime? desktop, int exitCode,
+            Action? applyOnExit = null) {
         try {
             await disposeAndShutDown();
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap app failed to dispose its services during shutdown: {ex}");
-            markConfirmed();
-            if (desktop is not null) await Dispatcher.UIThread.InvokeAsync(() => ExitProcessLoop(desktop, exitCode));
+            if (desktop is null) markConfirmed();
+            else await Dispatcher.UIThread.InvokeAsync(() => DisposeAndConfirmShutdownAsync(null, markConfirmed, desktop, exitCode, applyOnExit));
         }
     }
 
@@ -3856,10 +3862,7 @@ public partial class App : Application {
                 if (shutdown) {
                     await DisposeUiThenConfirmShutdownAsync(ui,
                         DisposeLifecycleAndServiceAsync, () => _shutdownConfirmed = true, desktop, _exitCode,
-                        applyOnExit: () => {
-                            LifecycleLog.Write("app_exiting", ("exit_code", _exitCode.ToString(CultureInfo.InvariantCulture)));
-                            if (!_setupRestarting && !_uninstalling) _updates?.ApplyPendingOnExit();
-                        });
+                        applyOnExit: HandOverOnExit);
                 } else {
                     await DisposeUiForUninstallAsync(ui, DisposeLifecycleAndServiceAsync);
                 }

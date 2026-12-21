@@ -1,6 +1,7 @@
 using System.Reactive.Disposables.Fluent;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Capacitor.App.ViewModels;
 using ReactiveUI.Avalonia.Reactive;
 using ReactiveUI.Reactive;
@@ -10,6 +11,9 @@ namespace Capacitor.App.Views;
 public partial class QuitAndStopDaemonWindow : ReactiveWindow<QuitAndStopDaemonViewModel> {
     public QuitAndStopDaemonWindow() {
         InitializeComponent();
+
+        // A focused button presses itself on Enter whether or not it is the default. Space still presses it.
+        StopButton.AddHandler(KeyDownEvent, (_, e) => e.Handled |= e.Key is Key.Enter, RoutingStrategies.Tunnel);
 
         this.WhenActivated(disposables => {
             ViewModel?.CloseRequested.Subscribe(_ => Close()).DisposeWith(disposables);
