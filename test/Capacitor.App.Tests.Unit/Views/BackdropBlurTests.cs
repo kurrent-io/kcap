@@ -114,6 +114,35 @@ public class BackdropBlurTests {
         await Assert.That(Math.Abs(afterCaretRedraw.Red - baseline.Red)).IsLessThanOrEqualTo(2);
     }
 
+    /// The header glass sits flush with the island's top edge; the desk above it must not haze into the glass.
+    [Test]
+    [Arguments(true, 1.0f)]
+    [Arguments(true, 2.0f)]
+    [Arguments(false, 1.0f)]
+    [Arguments(false, 2.0f)]
+    public async Task Edge_glass_does_not_pull_in_what_lies_beyond_its_bounds(bool top, float scale) {
+        using var surface = SKSurface.Create(new SKImageInfo(600, 400, SKColorType.Bgra8888, SKAlphaType.Premul));
+        var canvas = surface.Canvas;
+        var desk = new SKColor(0x70, 0x6C, 0x7A, 0xFF);
+        var tint = new SKColor(0xFF, 0xFF, 0xFF, 163);
+        var edgeRect = new SKRect(0, 0, 200, 80);
+
+        canvas.Clear(desk);
+        canvas.Save();
+        canvas.Scale(scale);
+        canvas.Translate(10f, 50f);
+        using (var island = new SKPaint()) {
+            island.Color = SKColors.White;
+            canvas.DrawRect(edgeRect, island);
+        }
+        BackdropBlur.RenderEdge(canvas, edgeRect, tint, top, gpu: true);
+        canvas.Restore();
+
+        var nearEdgeY = (int)MathF.Round((50f + (top ? 2f : 78f)) * scale);
+        var pixel = ReadPixel(surface, (int)MathF.Round(110f * scale), nearEdgeY);
+        await Assert.That((int)pixel.Red).IsGreaterThanOrEqualTo(253);
+    }
+
     [Test]
     public async Task Full_redraw_blurs_backdrop_across_card() {
         using var surface = SKSurface.Create(new SKImageInfo(300, 160, SKColorType.Bgra8888, SKAlphaType.Premul));

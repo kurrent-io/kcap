@@ -14,7 +14,7 @@ namespace Capacitor.App.Views;
 /// Hidden in Classic mode and under higher contrast or reduced transparency via <c>Design/Modern.axaml</c>.
 public sealed class BackdropBlur : Control {
     const float CardSigma = 20f;
-    static readonly SKImageFilter EdgeFilter = SKImageFilter.CreateBlur(24f, 24f, SKShaderTileMode.Clamp);
+    const float EdgeSigma = 24f;
 
     static readonly float[] TopEdgeStops = [0f, 0.54f, 0.75f, 0.90f, 1f];
     static readonly SKColor[] TopEdgeMask = [
@@ -111,6 +111,23 @@ public sealed class BackdropBlur : Control {
         context.Custom(new BlurDrawOperation(new Rect(0, 0, w, h), kind, CornerRadius, tint, dark));
     }
 
+    /// The blur reads only what lies inside this control and the current clip, clamping at that edge. Beyond its
+    /// bounds sit the island rim and the desk, which a wide kernel smears in as a grey haze; outside a partial
+    /// redraw's dirty rect sit the previous frame's pixels, its own text included. Use DeviceClipBounds rather
+    /// than LocalClipBounds: SkCanvas::getLocalClipBounds outsets by 1 device pixel for culling, which reaches
+    /// into an un-repainted 1-DIP border or adjacent glyph and clamps it across the whole kernel.
+    static bool TryBlurSource(SKCanvas canvas, SKRect skRect, out SKRect source) {
+        source = skRect;
+        if (!canvas.GetDeviceClipBounds(out var devClip) || devClip.IsEmpty) return false;
+        if (!canvas.TotalMatrix.TryInvert(out var inverse)) return false;
+        var eps = MathF.Min(0.01f, MathF.Min(devClip.Width, devClip.Height) * 0.25f);
+        var localClip = inverse.MapRect(new SKRect(
+            devClip.Left + eps, devClip.Top + eps, devClip.Right - eps, devClip.Bottom - eps));
+        if (!source.IntersectsWith(localClip)) return false;
+        source.Intersect(localClip);
+        return true;
+    }
+
     internal static void RenderCard(SKCanvas canvas, SKRect skRect, CornerRadius cornerRadius, SKColor skTint, bool dark, bool gpu) {
         var maxRadius = Math.Min(skRect.Width, skRect.Height) * 0.5f;
         float Clamp(double r) => (float)Math.Clamp(r, 0, maxRadius);
@@ -131,19 +148,7 @@ public sealed class BackdropBlur : Control {
             return;
         }
 
-        // A partial redraw clips to its dirty rect, and the blur would otherwise read the previous frame's
-        // pixels outside it — the card's own rim, glow, text and buttons — and smear them into the glass.
-        // Use DeviceClipBounds rather than LocalClipBounds: SkCanvas::getLocalClipBounds outsets by 1 device
-        // pixel for culling, which reaches right into an un-repainted 1-DIP border or adjacent glyph and
-        // clamps it across the whole blur kernel.
-        if (!canvas.GetDeviceClipBounds(out var devClip) || devClip.IsEmpty) return;
-        if (!canvas.TotalMatrix.TryInvert(out var inverse)) return;
-        var eps = MathF.Min(0.01f, MathF.Min(devClip.Width, devClip.Height) * 0.25f);
-        var localClip = inverse.MapRect(new SKRect(
-            devClip.Left + eps, devClip.Top + eps, devClip.Right - eps, devClip.Bottom - eps));
-        var source = skRect;
-        if (!source.IntersectsWith(localClip)) return;
-        source.Intersect(localClip);
+        if (!TryBlurSource(canvas, skRect, out var source)) return;
         using var filter = SKImageFilter.CreateBlur(CardSigma, CardSigma, SKShaderTileMode.Clamp, null, source);
 
         var outer = canvas.Save();
@@ -171,6 +176,55 @@ public sealed class BackdropBlur : Control {
             sheenPaint.Shader = sheenShader;
             sheenPaint.IsAntialias = true;
             canvas.DrawRect(skRect, sheenPaint);
+        }
+
+        canvas.RestoreToCount(layer);
+        canvas.RestoreToCount(outer);
+    }
+
+    internal static void RenderEdge(SKCanvas canvas, SKRect skRect, SKColor skTint, bool top, bool gpu) {
+        var start = top ? new SKPoint(0, 0) : new SKPoint(0, skRect.Height);
+        var end = top ? new SKPoint(0, skRect.Height) : new SKPoint(0, 0);
+        var mask = top ? TopEdgeMask : BottomEdgeMask;
+        var stops = top ? TopEdgeStops : BottomEdgeStops;
+
+        if (!gpu) {
+            var baseAlpha = Math.Max((int)skTint.Alpha, 232);
+            var colors = new SKColor[mask.Length];
+            for (var i = 0; i < mask.Length; i++) {
+                var a = (byte)((baseAlpha * mask[i].Alpha) / 255);
+                colors[i] = new SKColor(skTint.Red, skTint.Green, skTint.Blue, a);
+            }
+            using var fastShader = SKShader.CreateLinearGradient(start, end, colors, stops, SKShaderTileMode.Clamp);
+            using var fastPaint = new SKPaint();
+            fastPaint.Shader = fastShader;
+            fastPaint.IsAntialias = true;
+            canvas.DrawRect(skRect, fastPaint);
+            return;
+        }
+
+        if (!TryBlurSource(canvas, skRect, out var source)) return;
+        using var filter = SKImageFilter.CreateBlur(EdgeSigma, EdgeSigma, SKShaderTileMode.Clamp, null, source);
+
+        var outer = canvas.Save();
+        canvas.ClipRect(skRect);
+
+        var rec = new SKCanvasSaveLayerRec {
+            Bounds = skRect,
+            Backdrop = filter,
+        };
+        var layer = canvas.SaveLayer(rec);
+        using (var tintPaint = new SKPaint()) {
+            tintPaint.Color = skTint;
+            tintPaint.IsAntialias = true;
+            canvas.DrawRect(skRect, tintPaint);
+        }
+
+        using (var maskShader = SKShader.CreateLinearGradient(start, end, mask, stops, SKShaderTileMode.Clamp))
+        using (var maskPaint = new SKPaint()) {
+            maskPaint.Shader = maskShader;
+            maskPaint.BlendMode = SKBlendMode.DstIn;
+            canvas.DrawRect(skRect, maskPaint);
         }
 
         canvas.RestoreToCount(layer);
@@ -205,52 +259,6 @@ public sealed class BackdropBlur : Control {
             var gpu = lease.GrContext is not null;
             if (Kind == BackdropBlurKind.Card) RenderCard(canvas, skRect, CornerRadius, skTint, Dark, gpu);
             else RenderEdge(canvas, skRect, skTint, top: Kind == BackdropBlurKind.TopEdge, gpu);
-        }
-
-        static void RenderEdge(SKCanvas canvas, SKRect skRect, SKColor skTint, bool top, bool gpu) {
-            var start = top ? new SKPoint(0, 0) : new SKPoint(0, skRect.Height);
-            var end = top ? new SKPoint(0, skRect.Height) : new SKPoint(0, 0);
-            var mask = top ? TopEdgeMask : BottomEdgeMask;
-            var stops = top ? TopEdgeStops : BottomEdgeStops;
-
-            if (!gpu) {
-                var baseAlpha = Math.Max((int)skTint.Alpha, 232);
-                var colors = new SKColor[mask.Length];
-                for (var i = 0; i < mask.Length; i++) {
-                    var a = (byte)((baseAlpha * mask[i].Alpha) / 255);
-                    colors[i] = new SKColor(skTint.Red, skTint.Green, skTint.Blue, a);
-                }
-                using var fastShader = SKShader.CreateLinearGradient(start, end, colors, stops, SKShaderTileMode.Clamp);
-                using var fastPaint = new SKPaint();
-                fastPaint.Shader = fastShader;
-                fastPaint.IsAntialias = true;
-                canvas.DrawRect(skRect, fastPaint);
-                return;
-            }
-
-            var outer = canvas.Save();
-            canvas.ClipRect(skRect);
-
-            var rec = new SKCanvasSaveLayerRec {
-                Bounds = skRect,
-                Backdrop = EdgeFilter,
-            };
-            var layer = canvas.SaveLayer(rec);
-            using (var tintPaint = new SKPaint()) {
-                tintPaint.Color = skTint;
-                tintPaint.IsAntialias = true;
-                canvas.DrawRect(skRect, tintPaint);
-            }
-
-            using (var maskShader = SKShader.CreateLinearGradient(start, end, mask, stops, SKShaderTileMode.Clamp))
-            using (var maskPaint = new SKPaint()) {
-                maskPaint.Shader = maskShader;
-                maskPaint.BlendMode = SKBlendMode.DstIn;
-                canvas.DrawRect(skRect, maskPaint);
-            }
-
-            canvas.RestoreToCount(layer);
-            canvas.RestoreToCount(outer);
         }
     }
 }
