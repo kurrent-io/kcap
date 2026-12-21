@@ -93,31 +93,39 @@ public sealed class BackdropBlur : Control {
         base.OnDetachedFromVisualTree(e);
     }
 
-    /// Repaints in full all glass that <paramref name="visual"/> is about to repaint a patch of. The blur reads
+    /// Repaints in full all glass that repainting <paramref name="changed"/> would repaint a patch of. The blur reads
     /// only what is repainted, so a patch blurred on its own shows as a box against the glass around it. Call it
-    /// in the same UI turn as the change: a frame later, the box would flash instead.
-    internal static void RepaintGlassAround(Visual visual) {
-        foreach (var glass in GlassAround(visual)) glass.InvalidateVisual();
-    }
-
-    /// Glass that overlaps <paramref name="visual"/>, and glass overlapping that glass, which its repaint patches in turn.
-    internal static IReadOnlyCollection<BackdropBlur> GlassAround(Visual visual) {
-        if (Attached.Count == 0 || TopLevel.GetTopLevel(visual) is not { } root) return [];
-        List<BackdropBlur>? found = null;
-        for (var next = -1; next < (found?.Count ?? 0); next++) {
-            var source = next < 0 ? visual : found![next];
-            foreach (var glass in Attached) {
-                if (glass.IsEffectivelyVisible && found?.Contains(glass) != true
-                        && ReferenceEquals(TopLevel.GetTopLevel(glass), root) && Overlaps(source, glass))
-                    (found ??= []).Add(glass);
-            }
+    /// once, in the same UI turn as the changes: a frame later, the box would flash instead.
+    internal static void RepaintGlassAround(IEnumerable<Visual> changed) {
+        if (Attached.Count == 0) return;
+        foreach (var window in changed.GroupBy(TopLevel.GetTopLevel)) {
+            if (window.Key is { } root) RepaintGlassAround(root, window);
         }
-        return found ?? (IReadOnlyCollection<BackdropBlur>)[];
     }
 
-    static bool Overlaps(Visual visual, BackdropBlur glass) =>
-        visual.TransformToVisual(glass) is { } toGlass
-        && new Rect(visual.Bounds.Size).TransformToAABB(toGlass).Intersects(new Rect(glass.Bounds.Size));
+    // Avalonia repaints one rectangle around everything that changed in a window, so glass is patched by lying
+    // anywhere in it, touching a changed visual or not, and each glass added can widen it.
+    static void RepaintGlassAround(TopLevel root, IEnumerable<Visual> changed) {
+        var window = new Rect(root.Bounds.Size);
+        Rect? repainted = null;
+        foreach (var visual in changed) {
+            if (AreaIn(root, visual) is { } area && area.Intersects(window)) repainted = repainted?.Union(area) ?? area;
+        }
+        if (repainted is not { } bounds) return;
+
+        var waiting = Attached.Where(glass => glass.IsEffectivelyVisible && ReferenceEquals(TopLevel.GetTopLevel(glass), root)).ToList();
+        for (var i = 0; i < waiting.Count; i++) {
+            // The rectangle is padded by a device pixel and rounded out to whole ones.
+            if (AreaIn(root, waiting[i]) is not { } area || !bounds.Inflate(2).Intersects(area)) continue;
+            waiting[i].InvalidateVisual();
+            waiting.RemoveAt(i);
+            bounds = bounds.Union(area);
+            i = -1;
+        }
+    }
+
+    static Rect? AreaIn(TopLevel root, Visual visual) =>
+        visual.TransformToVisual(root) is { } toRoot ? new Rect(visual.Bounds.Size).TransformToAABB(toRoot) : null;
 
     public override void Render(DrawingContext context) {
         base.Render(context);

@@ -68,6 +68,7 @@ public static class PulseClock {
     static void Stop(Visual visual) {
         if (!Active.Remove(visual)) return;
         visual.ClearValue(Visual.OpacityProperty);
+        BackdropBlur.RepaintGlassAround([visual]);
         Tick();
     }
 
@@ -87,13 +88,15 @@ public static class PulseClock {
         var still = ReducedMotion.IsOn;
         var opacity = still ? 1 : Opacity;
         var showing = false;
+        List<Visual>? changed = null;
         foreach (var visual in Active) {
             if (!IsShowing(visual)) continue;
             showing = true;
-            if (visual.Opacity == opacity) continue;
+            if (Math.Abs(visual.Opacity - opacity) < 0.001) continue;
             visual.Opacity = opacity;
-            BackdropBlur.RepaintGlassAround(visual);
+            (changed ??= []).Add(visual);
         }
+        if (changed is not null) BackdropBlur.RepaintGlassAround(changed);
         if (showing && !still) {
             _timer ??= new DispatcherTimer(TickInterval, DispatcherPriority.Render, (_, _) => Tick());
             _timer.Start();

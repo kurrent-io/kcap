@@ -48,16 +48,19 @@ public class PulseClockTests {
         await Assert.That(afterStop).IsEqualTo(1.0);
     }
 
-    /// Glass blurs only what is repainted, so a pulse over it has to repaint all of it, along with the glass
-    /// that repaint reaches; other glass keeps its last paint.
+    /// Avalonia repaints one rectangle around all that changed, and glass blurs only what is repainted. So a pulse
+    /// over glass has to repaint all the glass that rectangle reaches, overlapping or not; the rest keeps its last
+    /// paint. The change a pulse makes as it stops is no different.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_pulse_over_glass_repaints_all_of_that_glass_and_no_other() {
-        var (header, overlapping, apart) = await WithMotionEnabledAsync(() => {
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_pulse_over_glass_repaints_all_the_glass_its_repaint_reaches_and_no_other(bool stops) {
+        var (header, overlapping, between, apart) = await WithMotionEnabledAsync(() => {
             using var appearance = new AppearanceScope();
             appearance.Apply(DesktopTheme.Light, DesktopLookAndFeel.Modern, reduceMotion: false);
-            static BackdropBlur Glass(double x, double y) => new() {
-                Width = 100, Height = 40, Margin = new Thickness(x, y, 0, 0), CornerRadius = default,
+            static BackdropBlur Glass(double x, double y, double width = 100) => new() {
+                Width = width, Height = 40, Margin = new Thickness(x, y, 0, 0), CornerRadius = default,
                 HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top,
             };
             var marker = new Border {
@@ -67,19 +70,28 @@ public class PulseClockTests {
             // Glass reads the brush only when it paints, so its colour tells whether it has painted since the change.
             var surface = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Colors.Red);
             var window = new Window {
-                Width = 300, Height = 200,
-                Content = new Panel { Children = { Glass(0, 0), Glass(80, 20), Glass(0, 120), marker } },
+                Width = 300, Height = 200, Resources = { ["KcapSurfaceBrush"] = surface },
+                Content = new Panel { Children = { Glass(0, 45, width: 60), Glass(0, 0), Glass(80, 20), Glass(0, 140), marker } },
             };
-            window.Resources["KcapSurfaceBrush"] = surface;
             window.Show();
             try {
                 PulseClock.SetIsActive(marker, true);
-                AppearanceScope.Pump(window);
+                // A new window's first paint can take more than one frame to land, and would pick up the new colour.
+                for (var frames = 0; frames < 50; frames++) {
+                    AppearanceScope.Pump(window);
+                    using var painted = window.CaptureRenderedFrame();
+                    if (painted is not null && Pixel(painted, 50, 170) is { R: > 200, G: < 100 }) break;
+                }
                 surface.Color = Avalonia.Media.Colors.Lime;
-                PulseClock.Tick();
+                if (stops) PulseClock.SetIsActive(marker, false);
+                else {
+                    // Out of the fade's range, so the tick has a change to make wherever the clock is.
+                    marker.Opacity = 0;
+                    PulseClock.Tick();
+                }
                 using var frame = window.CaptureRenderedFrame()!;
                 bool Repainted(int x, int y) => Pixel(frame, x, y) is { G: > 200, R: < 100 };
-                return (Repainted(70, 10), Repainted(170, 50), Repainted(50, 150));
+                return (Repainted(70, 10), Repainted(170, 50), Repainted(30, 75), Repainted(50, 170));
             } finally {
                 PulseClock.SetIsActive(marker, false);
                 window.Close();
@@ -88,6 +100,7 @@ public class PulseClockTests {
         });
         await Assert.That(header).IsTrue();
         await Assert.That(overlapping).IsTrue();
+        await Assert.That(between).IsTrue();
         await Assert.That(apart).IsFalse();
     }
 
