@@ -568,6 +568,10 @@ public class PiRpcHostedAgentRuntimeTests {
 
         await rt.SendUserInputAsync("lands after the end").WaitAsync(HangGuard);
 
+        // The command list asked for once the session is ready runs in the background, and can be between
+        // registering and being faulted here. A parked command never leaves.
+        var started = TimeProvider.System.GetTimestamp();
+        while (rt.PendingCommandCount > 0 && TimeProvider.System.GetElapsedTime(started) < HangGuard) await Task.Delay(10);
         await Assert.That(rt.PendingCommandCount).IsEqualTo(0);
     }
 
