@@ -46,6 +46,9 @@ internal interface IHostedAgentRuntime : IAsyncDisposable {
     /// </summary>
     bool EmitsTerminalOutput { get; }
 
+    /// <summary>The message the agent is writing, for a runtime that sees it before it is finished; null otherwise.</summary>
+    LiveReplies? LiveReplies => null;
+
     /// <summary>Whether a dialog read off the terminal is holding the agent's input. Called on the
     /// output read loop for the chunk it was read from, before the next chunk is read.</summary>
     void NoteTerminalDialog(bool showing) { }
