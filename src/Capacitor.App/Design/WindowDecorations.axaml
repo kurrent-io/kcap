@@ -1,0 +1,12 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <!-- For windows that draw their own title: the drawn title bar keeps its caption buttons and prints no text.
+         The template binds the panel's IsVisible, which outranks a plain style setter: only a selector with a
+         pseudoclass (here :has-titlebar) is applied above it. -->
+    <ControlTheme x:Key="KcapWindowDecorations" TargetType="WindowDrawnDecorations"
+                  BasedOn="{StaticResource {x:Type WindowDrawnDecorations}}">
+        <Style Selector="^:has-titlebar /template/ Panel#PART_TitleTextPanel">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+    </ControlTheme>
+</ResourceDictionary>

@@ -15,7 +15,7 @@
     <!-- Where Avalonia draws the title bar itself it greys out the caption buttons CanMinimize/CanMaximize turn
          off rather than hiding them, full screen included; only Close can act on this dialog. -->
     <Window.WindowDecorationsTheme>
-        <ControlTheme TargetType="WindowDrawnDecorations" BasedOn="{StaticResource {x:Type WindowDrawnDecorations}}">
+        <ControlTheme TargetType="WindowDrawnDecorations" BasedOn="{StaticResource KcapWindowDecorations}">
             <Style Selector="^ /template/ Button:disabled">
                 <Setter Property="IsVisible" Value="False" />
             </Style>

@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Capacitor.App.Platform.Mac;
 
 namespace Capacitor.App.Views;
@@ -39,6 +40,10 @@ public static class WindowChrome {
         if (AppWindowTitle.Prefixed(window.Title) is { } prefixed) window.Title = prefixed;
         if (!window.ExtendClientAreaToDecorationsHint || window.Content is not Panel panel || DragStrip(panel) is not { } strip)
             return null;
+
+        // Where Avalonia draws the title bar itself, it prints the title too.
+        if (window.WindowDecorationsTheme is null && Application.Current!.TryGetResource("KcapWindowDecorations", null, out var theme))
+            window.WindowDecorationsTheme = theme as ControlTheme;
 
         var label = new TextBlock {
             Name = "WindowTitle",

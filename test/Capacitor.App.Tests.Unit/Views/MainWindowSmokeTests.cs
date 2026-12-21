@@ -1155,16 +1155,23 @@ public class MainWindowSmokeTests {
         });
     }
 
-    /// Where Avalonia draws the title bar (Windows, Linux) the main window's decorations theme hides the
-    /// drawn title text, so Title does not print at the top left. The headless platform never draws
+    /// Where Avalonia draws the title bar (Windows, Linux) a window's decorations theme hides the
+    /// drawn title text, so Title does not print beside the title the window draws itself. The headless platform never draws
     /// decorations, so the test realizes them by hand: their parts and template are internal, hence the
     /// reflection. A failing lookup here means Avalonia renamed them, not that the title shows.
     [Test]
+    [Arguments("main")]
+    [Arguments("about")]
+    [Arguments("prompt")]
     [NotInParallel("AvaloniaSession")]
-    public Task The_drawn_title_bar_prints_no_title_text() => AvaloniaSession.RunOnUiAsync(async () => {
+    public Task The_drawn_title_bar_prints_no_title_text(string kind) => AvaloniaSession.RunOnUiAsync(async () => {
         var vm = new MainWindowViewModel(new FakeDaemonClientService(), CancellationToken.None, TestActivity.New(), TimeProvider.System);
-        var main = new MainWindow { DataContext = vm };
-        var decorations = new Avalonia.Controls.Chrome.WindowDrawnDecorations { Theme = main.WindowDecorationsTheme };
+        Window titled = kind switch {
+            "main"  => new MainWindow { DataContext = vm },
+            "about" => new AboutWindow(),
+            _       => new LifecyclePromptWindow(),
+        };
+        var decorations = new Avalonia.Controls.Chrome.WindowDrawnDecorations { Theme = titled.WindowDecorationsTheme };
         const System.Reflection.BindingFlags Members = System.Reflection.BindingFlags.Instance
             | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
         var parts = typeof(Avalonia.Controls.Chrome.WindowDrawnDecorations).GetProperty("EnabledParts", Members)!;
