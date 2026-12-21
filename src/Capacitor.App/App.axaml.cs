@@ -1285,8 +1285,9 @@ public partial class App : Application {
                 lock (lifecycleAttention) if (ReferenceEquals(lifecycleAttention.Value, message)) lifecycleAttention.OnNext(null);
             },
             lane.RunAsync, profiles?.Resolution, () => lane.IsRetired(service.DaemonName) || lane.RestartRequired, lane.CliVersionAsync, probe);
-        var quitDaemonStop = new QuitDaemonStop(
-            lane, lifecycleCli, service.DaemonName, () => DaemonPidLiveness.IsGone(_daemonStore, service.DaemonName), _time);
+        var daemonExit = new DaemonExitWatch(_daemonStore, service.DaemonName);
+        service.Status.Subscribe(status => daemonExit.Saw(status.Identity?.Pid));
+        var quitDaemonStop = new QuitDaemonStop(lane, lifecycleCli, service.DaemonName, daemonExit.Read, _time);
         lifecycle.RestartExpected = () => quitDaemonStop.HoldsRecovery || expectedRestart.Expected;
         lifecycle.Start();
         _lifecycle = lifecycle;
@@ -3733,7 +3734,7 @@ public partial class App : Application {
         if (_shutdownStarted) return Task.CompletedTask;
         _shutdownStarted = true;
         return ShutDownEvenIfDisposalFailsAsync(DisposeAndShutdownAsync, () => _shutdownConfirmed = true,
-            ApplicationLifetime as IClassicDesktopStyleApplicationLifetime, _exitCode, HandOverOnExit);
+            ApplicationLifetime as IClassicDesktopStyleApplicationLifetime, _exitCode, SettleCommittingWorkAsync, HandOverOnExit);
     }
 
     void HandOverOnExit() {
@@ -3744,11 +3745,16 @@ public partial class App : Application {
     // A disposal that fails before the confirmed pass would otherwise leave every later quit cancelled.
     internal static async Task ShutDownEvenIfDisposalFailsAsync(
             Func<Task> disposeAndShutDown, Action markConfirmed, IClassicDesktopStyleApplicationLifetime? desktop, int exitCode,
-            Action? applyOnExit = null) {
+            Func<Task>? settle = null, Action? applyOnExit = null) {
         try {
             await disposeAndShutDown();
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap app failed to dispose its services during shutdown: {ex}");
+            try {
+                if (settle is not null) await Dispatcher.UIThread.InvokeAsync(settle);
+            } catch (Exception settleFailure) {
+                Console.Error.WriteLine($"kcap app failed to settle its running work during shutdown: {settleFailure}");
+            }
             if (desktop is null) markConfirmed();
             else await Dispatcher.UIThread.InvokeAsync(() => DisposeAndConfirmShutdownAsync(null, markConfirmed, desktop, exitCode, applyOnExit));
         }
@@ -3837,17 +3843,7 @@ public partial class App : Application {
         _launchApprovals?.Dispose();
         _menuBar?.SetLaunchApprovalsAction(null);
         if (_feedbackWindow is { } feedbackDialog) feedbackDialog.Close();
-        if (_reauthSettle is { } reauthSettle) await reauthSettle.ConfigureAwait(false);
-
-        await Task.WhenAll(_settingsImports.Select(run => run.CancelAsync())).ConfigureAwait(false);
-
-        // An in-flight sign-in always settles, mutations get a bounded chance
-        // to — both while the UI is still up, before teardown.
-        if (_wizardAuth is not null || _historyImport is not null || _localInstall is not null || _lifecycle is not null
-         || _lane is not null || _localUpgrade is not null || _localSearch is not null)
-            await QuiesceAppAsync(_wizardAuth, _historyImport, _localInstall, _lifecycle, _lane, QuiesceShutdownCap, _time, _localUpgrade,
-                    _localSearch)
-                .ConfigureAwait(false);
+        await SettleCommittingWorkAsync().ConfigureAwait(false);
 
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) {
             // Quiesce may resume on a worker thread. UI disposal and the lifetime's final pass
@@ -3871,6 +3867,22 @@ public partial class App : Application {
             await DisposeLifecycleAndServiceAsync();
             if (shutdown) _shutdownConfirmed = true;
         }
+    }
+
+    // Safe to run again after a disposal that failed partway: what has settled returns at once.
+    async Task SettleCommittingWorkAsync() {
+        if (_signInWindow is { } signIn) signIn.Close();
+        if (_reauthSettle is { } reauthSettle) await reauthSettle.ConfigureAwait(false);
+
+        await Task.WhenAll(_settingsImports.Select(run => run.CancelAsync())).ConfigureAwait(false);
+
+        // An in-flight sign-in always settles, mutations get a bounded chance
+        // to — both while the UI is still up, before teardown.
+        if (_wizardAuth is not null || _historyImport is not null || _localInstall is not null || _lifecycle is not null
+         || _lane is not null || _localUpgrade is not null || _localSearch is not null)
+            await QuiesceAppAsync(_wizardAuth, _historyImport, _localInstall, _lifecycle, _lane, QuiesceShutdownCap, _time, _localUpgrade,
+                    _localSearch)
+                .ConfigureAwait(false);
     }
 
     // Runs after the UI disposables (DisposeUiThenConfirmShutdownAsync), so _home is already gone

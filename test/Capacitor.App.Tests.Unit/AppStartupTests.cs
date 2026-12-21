@@ -633,10 +633,15 @@ public class AppStartupTests {
             var (desktop, fake) = FakeClassicDesktopLifetime.Create();
             var marked = false;
             var applied = 0;
+            var settledBefore = false;
             await AppUnderTest.ShutDownEvenIfDisposalFailsAsync(
                 () => Task.FromException(new InvalidOperationException("boom")), () => marked = true, desktop, exitCode: 3,
+                settle: () => {
+                    settledBefore = !marked && applied == 0;
+                    return Task.FromException(new InvalidOperationException("settle failed"));
+                },
                 applyOnExit: () => applied++);
-            return (marked, applied, fake.ShutdownCalls.ToArray());
+            return (marked && settledBefore, applied, fake.ShutdownCalls.ToArray());
         });
 
         await Assert.That(confirmed).IsTrue();

@@ -11,6 +11,7 @@ public class QuitDaemonStopTests {
 
     sealed class DaemonProcess {
         public int? Pid { get; set; } = 4242;
+        public DaemonPresence Presence() => Pid is null ? DaemonPresence.Gone : DaemonPresence.MayBeRunning;
     }
 
     sealed class NoObservation : IDaemonObservation {
@@ -41,7 +42,7 @@ public class QuitDaemonStopTests {
         var daemon = new DaemonProcess();
         await using var lane = Lane();
         var cli = Cli(daemon, state);
-        var stop = new QuitDaemonStop(lane, cli, "daemon-a", () => daemon.Pid is null, TimeProvider.System);
+        var stop = new QuitDaemonStop(lane, cli, "daemon-a", daemon.Presence, TimeProvider.System);
 
         await Assert.That(await stop.StopAsync().WaitAsync(Bounded)).IsTrue();
         await Assert.That(cli.DaemonStopCalls).IsEquivalentTo([supervised]);
@@ -53,7 +54,7 @@ public class QuitDaemonStopTests {
         var daemon = new DaemonProcess();
         await using var lane = Lane();
         var cli = Cli(daemon, "running");
-        var stop = new QuitDaemonStop(lane, cli, "daemon-a", () => daemon.Pid is null, TimeProvider.System);
+        var stop = new QuitDaemonStop(lane, cli, "daemon-a", daemon.Presence, TimeProvider.System);
         var heldDuring = false;
         var end = cli.DaemonStopBehavior;
         cli.DaemonStopBehavior = (supervised, ct) => {
@@ -75,7 +76,7 @@ public class QuitDaemonStopTests {
     public async Task A_refused_stop_is_a_failure_and_gives_recovery_back(bool processGone) {
         var daemon = new DaemonProcess();
         await using var lane = Lane();
-        var stop = new QuitDaemonStop(lane, Cli(daemon, "running", exitCode: 1, ends: processGone), "daemon-a", () => daemon.Pid is null, TimeProvider.System);
+        var stop = new QuitDaemonStop(lane, Cli(daemon, "running", exitCode: 1, ends: processGone), "daemon-a", daemon.Presence, TimeProvider.System);
 
         await Assert.That(await stop.StopAsync().WaitAsync(Bounded)).IsFalse();
         await Assert.That(stop.HoldsRecovery).IsFalse();
@@ -85,9 +86,11 @@ public class QuitDaemonStopTests {
     public async Task A_stop_that_leaves_the_process_alive_is_not_confirmed() {
         var daemon = new DaemonProcess();
         await using var lane = Lane();
-        var stop = new QuitDaemonStop(lane, Cli(daemon, "running", ends: false), "daemon-a", () => daemon.Pid is null, TimeProvider.System);
+        var stop = new QuitDaemonStop(lane, Cli(daemon, "running", ends: false), "daemon-a", daemon.Presence, TimeProvider.System) {
+            ExitWait = TimeSpan.FromMilliseconds(300),
+        };
 
-        await Assert.That(await stop.StopAsync().WaitAsync(QuitDaemonStop.ExitWait + Bounded)).IsFalse();
+        await Assert.That(await stop.StopAsync().WaitAsync(Bounded)).IsFalse();
     }
 
     /// A crashed daemon has no process while launchd waits to start it again, so only its manager can stop it.
@@ -98,22 +101,28 @@ public class QuitDaemonStopTests {
         var daemon = new DaemonProcess { Pid = null };
         await using var lane = Lane();
         var cli = Cli(daemon, state);
-        var stop = new QuitDaemonStop(lane, cli, "daemon-a", () => daemon.Pid is null, TimeProvider.System);
+        var stop = new QuitDaemonStop(lane, cli, "daemon-a", daemon.Presence, TimeProvider.System);
 
         await Assert.That(await stop.StopAsync().WaitAsync(Bounded)).IsTrue();
         await Assert.That(cli.DaemonStopCalls.Count).IsEqualTo(stops);
     }
 
-    /// A pid file that cannot be parsed may belong to a live daemon, so it must not read as nothing to stop.
+    /// Its pid file is already gone, so a stop command would report that nothing is running.
     [Test]
-    [Arguments("not a pid", false)]
-    [Arguments("", false)]
-    [Arguments("2147483646\n", true)]
-    [Arguments(null, true)]
-    public async Task Only_a_missing_file_or_a_dead_process_proves_the_daemon_gone(string? pidFile, bool gone) {
-        if (pidFile is not null) Daemons.CreateFile(Path.GetRelativePath(Daemons.Directory, Daemons.Store.PidPath("daemon-a")), pidFile);
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_daemon_already_ending_is_waited_for_rather_than_stopped(bool ends) {
+        var daemon = new DaemonProcess();
+        var reads = 0;
+        await using var lane = Lane();
+        var cli = Cli(daemon, "not_installed");
+        var stop = new QuitDaemonStop(lane, cli, "daemon-a",
+            () => ends && ++reads > 2 ? DaemonPresence.Gone : DaemonPresence.Ending, TimeProvider.System) {
+            ExitWait = ends ? Bounded : TimeSpan.FromMilliseconds(300),
+        };
 
-        await Assert.That(DaemonPidLiveness.IsGone(Daemons.Store, "daemon-a")).IsEqualTo(gone);
+        await Assert.That(await stop.StopAsync().WaitAsync(Bounded)).IsEqualTo(ends);
+        await Assert.That(cli.DaemonStopCalls).IsEmpty();
     }
 
     /// The start is queued while the stop runs, as an ensure that began before the quit does.
@@ -131,7 +140,7 @@ public class QuitDaemonStopTests {
             stopping.SetResult();
             return release.Task;
         };
-        var stop = new QuitDaemonStop(lane, cli, "daemon-a", () => daemon.Pid is null, TimeProvider.System);
+        var stop = new QuitDaemonStop(lane, cli, "daemon-a", daemon.Presence, TimeProvider.System);
         var start = new MutationRequest(MutationVerb.StartVerified, "default", "https://cap.example.test", "daemon-a");
 
         var quitting = stop.StopAsync();

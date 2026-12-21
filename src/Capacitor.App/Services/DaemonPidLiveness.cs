@@ -16,11 +16,8 @@ public static class DaemonPidLiveness {
     /// The pid the daemon's pid file names, while that process is alive; null otherwise.
     public static int? LivePid(DaemonStore store, string daemonName) => Read(store, daemonName).LivePid;
 
-    /// Whether the pid file proves no daemon is left: it is missing, or names a process that is not alive. A file that
-    /// cannot be read or parsed proves nothing.
-    public static bool IsGone(DaemonStore store, string daemonName) => Read(store, daemonName) is { Known: true, LivePid: null };
-
-    static (bool Known, int? LivePid) Read(DaemonStore store, string daemonName) {
+    /// Known is false when the file is there but cannot be read or parsed, so it says nothing about a daemon.
+    internal static (bool Known, int? LivePid) Read(DaemonStore store, string daemonName) {
         string[] lines;
         try {
             using var stream = new FileStream(store.PidPath(daemonName), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
@@ -33,13 +30,19 @@ public static class DaemonPidLiveness {
         }
 
         if (lines.Length == 0 || !int.TryParse(lines[0], out var pid) || pid <= 0) return (false, null);
-        if (lines.Length > 1 && ProcessStartToken.Matches(pid, lines[1]) is { } matched) return (true, matched ? pid : null);
+        return (true, IsAlive(pid, lines.Length > 1 ? lines[1] : null) ? pid : null);
+    }
+
+    /// <param name="token">The process's start token, which tells it from a later one given the same pid; null when
+    /// none was recorded.</param>
+    internal static bool IsAlive(int pid, string? token) {
+        if (token is not null && ProcessStartToken.Matches(pid, token) is { } matched) return matched;
 
         try {
             using var process = Process.GetProcessById(pid);
-            return (true, process.HasExited ? null : pid);
+            return !process.HasExited;
         } catch (Exception ex) when (ex is ArgumentException or InvalidOperationException) {
-            return (true, null);
+            return false;
         }
     }
 }

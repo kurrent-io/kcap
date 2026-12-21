@@ -87,7 +87,7 @@ public sealed class QuitAndStopDaemonViewModel : ReactiveObject, IDisposable {
             _    => $"{agents} running agents are stopped, even mid-turn.",
         };
         var later = agents is null or 0 ? ""
-            : resumes ? " Eligible agents resume when the daemon runs again, if auto-resume is on."
+            : resumes ? " Eligible agents resume when the daemon runs again, if auto-resume is on. Any that don't stop in time won't."
             : " This daemon can't resume them, and uncommitted work in their worktrees is lost.";
         return $"{stopped}{later}\n\n{Afterwards}";
     }
