@@ -42,6 +42,29 @@ public class PageContentClientTests {
     }
 
     [Test]
+    [Arguments(null, "Brin")]
+    [Arguments(2, "Ada")]
+    public async Task The_read_names_the_owner_and_who_published_the_version_read(int? version, string publisher) {
+        const string named = """
+            {"artefact":{"artefact_id":"a1","title":"One","owner_user_id":"u1","owner_display_name":"Ada","visibility":"v","latest_version":3,
+            "updated_at":"2026-01-01T00:00:00Z","is_owner":false,"url":"https://server.test/pages/a1"},
+            "versions":[{"version":2,"published_by":"u1","published_by_display_name":"Ada"},{"version":3,"published_by":"u2","published_by_display_name":"Brin"}]}
+            """;
+        var (client, _) = Page(named);
+        var found = (PageContentRead.Found)await client.ReadContentAsync("a1", version, CancellationToken.None);
+        await Assert.That(found.Page.OwnerDisplayName).IsEqualTo("Ada");
+        await Assert.That(found.Published!.PublishedByDisplayName).IsEqualTo(publisher);
+    }
+
+    [Test]
+    public async Task A_server_that_names_nobody_still_reads() {
+        var (client, _) = Page();
+        var found = (PageContentRead.Found)await client.ReadContentAsync("a1", null, CancellationToken.None);
+        await Assert.That(found.Page.OwnerDisplayName).IsNull();
+        await Assert.That(found.Published).IsNull();
+    }
+
+    [Test]
     public async Task An_explicit_version_is_read_instead_of_the_latest() {
         var (client, handler) = Page();
         var read = await client.ReadContentAsync("a1", 2, CancellationToken.None);

@@ -40,6 +40,19 @@ public class PageViewerViewModelTests {
     }
 
     [Test]
+    public async Task The_byline_shows_only_while_the_page_does() {
+        var h = new Harness();
+        h.Source.EnqueueContent(new PageContentRead.Found(Page(), 3, "<p>a</p>"));
+        await Assert.That(h.Vm.Byline).IsNull();
+
+        await h.Vm.LoadAsync(CancellationToken.None);
+        await Assert.That(h.Vm.Byline).IsEqualTo("Published by you");
+
+        h.Vm.SignedOut();
+        await Assert.That(h.Vm.Byline).IsNull();
+    }
+
+    [Test]
     public async Task Every_load_binds_a_fresh_nonce_into_its_host_document() {
         var h = new Harness();
         h.Source.EnqueueContent(new PageContentRead.Found(Page(), 3, "<p>a</p>"), new PageContentRead.Found(Page(), 3, "<p>a</p>"));
