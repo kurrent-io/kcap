@@ -1882,7 +1882,7 @@ public class HandoffComposerViewModelTests {
         await vm.ResumeCommand.Execute().ToTask();
 
         rig.Time.Advance(TimeSpan.FromMinutes(10));
-        await WaitUntilAsync(() => !vm.ResumeOffered && vm.Text == "carry on", what: "the expired resume returning its draft");
+        await WaitUntilAsync(() => vm is { ResumeOffered: false, Text: "carry on" }, what: "the expired resume returning its draft");
 
         rig.Failures.OnNext(new LaunchFailure(LaunchedId, "resume_source_active"));
 

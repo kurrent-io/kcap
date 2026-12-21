@@ -123,7 +123,7 @@ public static class CopilotMovedChat {
     public static string Marker(string movedSessionId, string localSessionId, DateTimeOffset at) => new JsonObject {
         ["type"]      = MarkerType,
         ["id"]        = TranscriptIds.Hash(Encoding.UTF8.GetBytes($"copilot-moved-from:{movedSessionId}:{localSessionId}")).ToString("D"),
-        ["timestamp"] = at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture),
+        ["timestamp"] = at.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", CultureInfo.InvariantCulture),
         ["data"]      = new JsonObject { ["sessionId"] = localSessionId },
     }.ToJsonString();
 

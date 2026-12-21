@@ -121,8 +121,10 @@ public class KiroCrewHookInstallerTests {
 
         KiroCrewHookInstaller.Install(Script, bin);
 
-        var psi = new ProcessStartInfo("/bin/sh", [Script]) { RedirectStandardInput = true, UseShellExecute = false };
-        psi.Environment["PATH"] = "/usr/bin:/bin";
+        var psi = new ProcessStartInfo("/bin/sh", [Script]) {
+            RedirectStandardInput = true, UseShellExecute = false,
+            Environment = { ["PATH"] = "/usr/bin:/bin" },
+        };
 
         using var process = Process.Start(psi)!;
         await process.StandardInput.WriteAsync("""{"hook_event_name":"agentSpawn"}""");
@@ -172,8 +174,10 @@ public class KiroCrewHookInstallerTests {
 
         KiroCrewHookInstaller.Install(Script, bin);
 
-        var psi = new ProcessStartInfo("/bin/sh", [Script]) { RedirectStandardInput = true, UseShellExecute = false, WorkingDirectory = Tmp.Path };
-        psi.Environment["PATH"] = "/usr/bin:/bin";
+        var psi = new ProcessStartInfo("/bin/sh", [Script]) {
+            RedirectStandardInput = true, UseShellExecute = false, WorkingDirectory = Tmp.Path,
+            Environment = { ["PATH"] = "/usr/bin:/bin" },
+        };
 
         using var process = Process.Start(psi)!;
         process.StandardInput.Close();

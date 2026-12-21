@@ -16,7 +16,7 @@ public class DecorationAsciiWriterTests {
     [Test]
     public async Task A_string_has_its_decoration_as_ascii_and_the_rest_as_utf8_without_a_preamble() {
         var (writer, stream) = Open();
-        using var _ = writer;
+        await using var _ = writer;
 
         writer.Write(Decorated);
         writer.Flush();
@@ -27,7 +27,7 @@ public class DecorationAsciiWriterTests {
     [Test]
     public async Task A_span_and_a_line_map_the_same_way() {
         var (writer, stream) = Open();
-        using var _ = writer;
+        await using var _ = writer;
 
         writer.Write(Decorated.AsSpan());
         writer.WriteLine(Decorated);
@@ -41,7 +41,7 @@ public class DecorationAsciiWriterTests {
     [Test]
     public async Task Single_characters_map_and_a_split_surrogate_pair_stays_intact() {
         var (writer, stream) = Open();
-        using var _ = writer;
+        await using var _ = writer;
 
         foreach (var c in Decorated) writer.Write(c);
         writer.Flush();
@@ -51,7 +51,7 @@ public class DecorationAsciiWriterTests {
 
     [Test]
     public async Task It_reports_the_inner_writers_encoding() {
-        using var writer = Open().Writer;
+        await using var writer = Open().Writer;
 
         await Assert.That(writer.Encoding.CodePage).IsEqualTo(65001);
     }

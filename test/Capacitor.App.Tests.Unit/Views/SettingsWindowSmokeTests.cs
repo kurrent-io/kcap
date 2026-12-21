@@ -256,7 +256,7 @@ public class SettingsWindowSmokeTests {
             var rows = tabs.GetVisualDescendants().OfType<Border>().Where(b => b.Name == "AccountRow").ToList();
             string Label(Control row) => row.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "AccountLabel").Text!;
             Border RowOf(string label) => rows.Single(r => Label(r) == label);
-            bool HasPill(Control row) => row.GetVisualDescendants().OfType<Border>().Any(b => b.Name == "AccountDefault" && b.IsEffectivelyVisible);
+            bool HasPill(Control row) => row.GetVisualDescendants().OfType<Border>().Any(b => b is { Name: "AccountDefault", IsEffectivelyVisible: true });
             TextBlock State(Control row) => row.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "AccountState");
             Button? Visible(Control row, string kind) =>
                 row.GetVisualDescendants().OfType<Button>().SingleOrDefault(b => b.Name == kind && b.IsEffectivelyVisible);
@@ -439,7 +439,7 @@ public class SettingsWindowSmokeTests {
             tabs.SelectedItem = window.FindControl<TabItem>("AccountsTab")!;
             Settle(window);
 
-            var menuButton = tabs.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AccountMenu" && b.IsEffectivelyVisible);
+            var menuButton = tabs.GetVisualDescendants().OfType<Button>().Single(b => b is { Name: "AccountMenu", IsEffectivelyVisible: true });
             menuButton.BringIntoView();
             Click(window, menuButton);
             var menu = (Flyout)menuButton.Flyout!;
@@ -689,7 +689,7 @@ public class SettingsWindowSmokeTests {
             else
                 ConfigMutator.Mutate(Config.Root, c => c with { Profiles = new() });
             Click(window, checkbox);
-            await WaitUntilAsync(() => !harnesses.Busy && harnesses.GrokBotMessage is not null);
+            await WaitUntilAsync(() => harnesses is { Busy: false, GrokBotMessage: not null });
             Settle(window);
             await Assert.That(harnesses.GrokBotMessage!).Contains(nextStep);
             await Assert.That(checkbox.IsChecked).IsFalse();
@@ -895,15 +895,15 @@ public class SettingsWindowSmokeTests {
             var classicItem = (ListBoxItem)lookAndFeel.ContainerFromIndex(0)!;
             await Assert.That(classicItem.IsSelected).IsTrue();
             await Assert.That(ControlAutomationPeer.CreatePeerForElement(classicItem).GetName()).IsEqualTo("Classic");
-            await Assert.That(classicItem.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Beta" && t.IsEffectivelyVisible)).IsFalse();
+            await Assert.That(classicItem.GetVisualDescendants().OfType<TextBlock>().Any(t => t is { Text: "Beta", IsEffectivelyVisible: true })).IsFalse();
             await Assert.That(classicItem.Focus(NavigationMethod.Tab)).IsTrue();
             window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
             window.KeyReleaseQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
             Settle(window);
             var modernItem = (ListBoxItem)lookAndFeel.ContainerFromIndex(1)!;
-            await Assert.That(modernItem.IsFocused && modernItem.IsSelected).IsTrue();
+            await Assert.That(modernItem is { IsFocused: true, IsSelected: true }).IsTrue();
             await Assert.That(ControlAutomationPeer.CreatePeerForElement(modernItem).GetName()).IsEqualTo("Modern (Beta)");
-            await Assert.That(modernItem.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Beta" && t.IsEffectivelyVisible)).IsTrue();
+            await Assert.That(modernItem.GetVisualDescendants().OfType<TextBlock>().Any(t => t is { Text: "Beta", IsEffectivelyVisible: true })).IsTrue();
             foreach (var picker in new[] { density, font }) {
                 await Assert.That(picker.Focus(NavigationMethod.Tab)).IsTrue();
                 window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
@@ -959,7 +959,7 @@ public class SettingsWindowSmokeTests {
             window.KeyReleaseQwerty(next, RawInputModifiers.None);
             Settle(window);
             var dark = (ListBoxItem)picker.ContainerFromIndex(2)!;
-            await Assert.That(dark.IsFocused && dark.IsSelected).IsTrue();
+            await Assert.That(dark is { IsFocused: true, IsSelected: true }).IsTrue();
             await Assert.That(scheme.Selected).IsEqualTo(DesktopColorScheme.Dark);
             await Assert.That(ControlAutomationPeer.CreatePeerForElement(dark).GetName()).IsEqualTo("Dark");
             Click(window, picker.ContainerFromIndex(1)!);

@@ -285,14 +285,14 @@ public class UnitWriterExpansionTests {
     /// </summary>
     [Test]
     public async Task Windows_wrapper_doubles_a_trailing_backslash_run() {
-        var spec = Spec() with { ExtraArgs = ["--dir", "C:\\logs\\"] };
+        var spec = Spec() with { ExtraArgs = ["--dir", @"C:\logs\"] };
 
         await Assert.That(WindowsTaskUnit.Wrapper(spec)).Contains("\"C:\\logs\\\\\"");
     }
 
     [Test]
     public async Task Windows_wrapper_leaves_an_interior_backslash_alone() {
-        var spec = Spec() with { ExtraArgs = ["--dir", "C:\\a\\b"] };
+        var spec = Spec() with { ExtraArgs = ["--dir", @"C:\a\b"] };
 
         await Assert.That(WindowsTaskUnit.Wrapper(spec)).Contains("\"C:\\a\\b\"");
     }
@@ -521,7 +521,7 @@ public class UnitWriterExpansionTests {
     [Arguments('\u0001')]
     public async Task Task_xml_rejects_an_xml_illegal_wrapper_path(char bad) {
         var ex = Assert.Throws<InvalidOperationException>(() =>
-            WindowsTaskUnit.TaskXml(Spec(), $"C:\\Users\\a{bad}b\\daemon-service-laptop.cmd"));
+            WindowsTaskUnit.TaskXml(Spec(), $@"C:\Users\a{bad}b\daemon-service-laptop.cmd"));
 
         await Assert.That(ex.Message).Contains("XML 1.0");
     }

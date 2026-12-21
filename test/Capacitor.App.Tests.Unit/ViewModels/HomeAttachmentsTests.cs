@@ -78,7 +78,6 @@ public class HomeAttachmentsTests {
         public BehaviorSubject<ServerLaneStatus> Lane { get; } = new(new ServerLaneStatus(ServerLaneState.Connected));
         public BehaviorSubject<IReadOnlyList<DaemonInfo>> Daemons { get; } = new([]);
         public FakeAgentDirectory Directory { get; } = new();
-        string? ViewerId { get; } = "viewer-1";
         public BehaviorSubject<DaemonListing>? Listing { get; set; }
         public BehaviorSubject<AccountsSnapshotDto?> LocalAccounts { get; } = new(null);
         public CancellationTokenSource Shutdown { get; } = new();
@@ -93,7 +92,7 @@ public class HomeAttachmentsTests {
             Vm = new HomeViewModel(
                 Daemon, new AppStateStore(statePath), launch ?? Launch, () => Task.FromResult<string[]>([]), Time,
                 shutdown: Shutdown.Token,
-                daemons: Daemons, viewerId: _ => Task.FromResult(ViewerId), laneStatus: Lane,
+                daemons: Daemons, viewerId: _ => Task.FromResult<string?>("viewer-1"), laneStatus: Lane,
                 launchFailures: Failures, directory: Directory, uploader: Uploader,
                 listing: Listing, localAccounts: LocalAccounts) { OpenFolderPrivacySettings = openFolderPrivacySettings };
             return Vm;

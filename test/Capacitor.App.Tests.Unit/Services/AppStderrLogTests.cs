@@ -24,7 +24,7 @@ public class AppStderrLogTests {
     [Test]
     public async Task Every_line_reaches_both_stderr_and_the_file_with_a_timestamp() {
         var (log, inner) = Make();
-        using (log) {
+        await using (log) {
             log.WriteLine("Desktop notifications: posted");
             log.Write("partial ");
             log.Write("line\r\n".ToCharArray(), 0, 6);
@@ -43,7 +43,7 @@ public class AppStderrLogTests {
     [Test]
     public async Task The_folder_and_file_are_owner_only() {
         var (log, _) = Make();
-        using (log) log.WriteLine("x");
+        await using (log) log.WriteLine("x");
 
         if (OperatingSystem.IsWindows()) {
             await Assert.That(OwnerOnlyDirectory.Violation(Folder)).IsNull();
@@ -60,7 +60,7 @@ public class AppStderrLogTests {
         Directory.CreateDirectory(config);
         await Run("chmod", "+a", "everyone allow list,search,readattr,read,file_inherit,directory_inherit", config);
         var (log, _) = Make();
-        using (log) log.WriteLine("x");
+        await using (log) log.WriteLine("x");
 
         await Assert.That(await Run("ls", "-led", config)).Contains("everyone allow");
         await Assert.That(await Run("ls", "-led", Folder)).DoesNotContain("allow");
@@ -83,7 +83,7 @@ public class AppStderrLogTests {
         Directory.CreateDirectory(Folder);
         File.SetUnixFileMode(Folder, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
         var (log, inner) = Make();
-        using (log) log.WriteLine("secret");
+        await using (log) log.WriteLine("secret");
 
         await Assert.That(File.Exists(LogPath)).IsFalse();
         await Assert.That(inner.ToString()).Contains("secret");
@@ -97,7 +97,7 @@ public class AppStderrLogTests {
         if (!OperatingSystem.IsWindows())
             File.SetUnixFileMode(cliLogs, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
         var folder = AppStderrLog.FolderIn(config);
-        using (var log = new AppStderrLog(new StringWriter(), folder, new FakeTimeProvider(Now))) log.WriteLine("logged");
+        await using (var log = new AppStderrLog(new StringWriter(), folder, new FakeTimeProvider(Now))) log.WriteLine("logged");
 
         await Assert.That(await File.ReadAllTextAsync(Path.Combine(folder, AppStderrLog.FileName))).Contains("logged");
     }
@@ -106,9 +106,9 @@ public class AppStderrLogTests {
     public async Task A_second_process_leaves_the_file_to_the_first() {
         var (first, _) = Make();
         var (second, secondInner) = Make();
-        using (first) {
+        await using (first) {
             first.WriteLine("one");
-            using (second) second.WriteLine("from the second");
+            await using (second) second.WriteLine("from the second");
             first.WriteLine("two");
         }
 
@@ -121,7 +121,7 @@ public class AppStderrLogTests {
         var time = new FakeTimeProvider(Now);
         var (first, _) = Make();
         var (second, _) = Make(time);
-        using (second) {
+        await using (second) {
             first.WriteLine("from the first");
             first.Dispose();
             second.WriteLine("too soon");
@@ -136,9 +136,9 @@ public class AppStderrLogTests {
 
     [Test]
     public async Task A_full_file_rotates_to_one_previous_copy() {
-        using (Make().Log) { }
+        await using (Make().Log) { }
         await File.WriteAllTextAsync(LogPath, new string('x', (int)AppStderrLog.MaxBytes));
-        using (var log = Make().Log) log.WriteLine("after");
+        await using (var log = Make().Log) log.WriteLine("after");
 
         await Assert.That(new FileInfo(LogPath + ".1").Length).IsEqualTo(AppStderrLog.MaxBytes);
         await Assert.That((await Logged()).Last()).IsEqualTo("after");
@@ -147,7 +147,7 @@ public class AppStderrLogTests {
     [Test]
     public async Task Stopped_it_writes_nothing_more_to_the_file_but_still_to_stderr() {
         var (log, inner) = Make();
-        using (log) {
+        await using (log) {
             log.Stop();
             Directory.Delete(Folder, recursive: true);
             log.WriteLine("after uninstall");
@@ -160,7 +160,7 @@ public class AppStderrLogTests {
     [Test]
     public async Task An_overlong_line_is_cut_at_the_limit() {
         var (log, _) = Make();
-        using (log) log.WriteLine(new string('y', AppStderrLog.MaxLine + 100));
+        await using (log) log.WriteLine(new string('y', AppStderrLog.MaxLine + 100));
 
         await Assert.That((await Logged()).Last()).IsEqualTo(new string('y', AppStderrLog.MaxLine));
     }
@@ -170,7 +170,7 @@ public class AppStderrLogTests {
     [Arguments("😀", 4)]
     public async Task The_limit_counts_utf8_bytes_and_never_splits_a_character(string character, int bytes) {
         var (log, _) = Make();
-        using (log) log.WriteLine("y" + string.Concat(Enumerable.Repeat(character, AppStderrLog.MaxLine)));
+        await using (log) log.WriteLine("y" + string.Concat(Enumerable.Repeat(character, AppStderrLog.MaxLine)));
 
         await Assert.That((await Logged()).Last()).IsEqualTo("y" + string.Concat(Enumerable.Repeat(character, (AppStderrLog.MaxLine - 1) / bytes)));
     }

@@ -319,8 +319,10 @@ public class ChatPromptReceiptTests {
         await h.ReadyAsync();
         const string text = "<agent-message from=\"peer\">\nLiteral example\n</agent-message>";
         await h.SendAsync(text);
-        var fields = new Dictionary<string, object> { ["type"] = "user", ["message"] = new { content = text } };
-        fields[field] = flag ? true : new { kind = "peer" };
+        var fields = new Dictionary<string, object> {
+            ["type"] = "user", ["message"] = new { content = text },
+            [field] = flag ? true : new { kind = "peer" },
+        };
         var chat = TranscriptChat.For("claude")!;
         var receipt = chat.ProjectWithInputs(JsonSerializer.Serialize(fields), 1, Received, chat.CreateContext("s", null));
         await h.DeliverAsync(receipt);

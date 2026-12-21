@@ -59,7 +59,7 @@ public class DesktopAppProbeTests {
         var installed = Directory.Exists("/opt") ? Directory.EnumerateDirectories("/opt").FirstOrDefault() : null;
         Skip.When(installed is null, "nothing is installed under /opt");
 
-        await Assert.That(DesktopAppProbe.FromEnvironment(Home).Finds(Path.GetFileName(installed!))).IsTrue();
+        await Assert.That(DesktopAppProbe.FromEnvironment(Home).Finds(Path.GetFileName(installed))).IsTrue();
     }
 
     [Test]

@@ -23,7 +23,7 @@ public class ProgressiveDisclosureMarksTests {
 
     static string Text(ContainerInline container) {
         var text = new StringBuilder();
-        foreach (var inline in container)
+        foreach (var inline in container) {
             text.Append(inline switch {
                 GradedInline graded => Graded(graded),
                 LiteralInline lit   => lit.Content.ToString(),
@@ -33,6 +33,7 @@ public class ProgressiveDisclosureMarksTests {
                 LineBreakInline     => "\n",
                 _                   => "",
             });
+        }
         return text.ToString();
     }
 

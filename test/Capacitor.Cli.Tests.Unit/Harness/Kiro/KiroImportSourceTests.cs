@@ -116,7 +116,7 @@ public class KiroImportSourceTests {
 
     void SeedKas(string hash, string id, string createdAt, string agentMode, string cwd) {
         Tmp.CreateFile(["sessions", hash, $"sess_{id}", "session.json"],
-            $$$"""{"id":"sess_{{{id}}}","title":"[SESSION CONTEXT -- background reference only, NOT a task to act on","agentMode":"{{{agentMode}}}","workspacePaths":["{{{cwd}}}"],"createdAt":"{{{createdAt}}}","lastModifiedAt":"{{{createdAt}}}","modelId":"gpt-5.6-terra"}""");
+            $$"""{"id":"sess_{{id}}","title":"[SESSION CONTEXT -- background reference only, NOT a task to act on","agentMode":"{{agentMode}}","workspacePaths":["{{cwd}}"],"createdAt":"{{createdAt}}","lastModifiedAt":"{{createdAt}}","modelId":"gpt-5.6-terra"}""");
         Tmp.CreateFile(["sessions", hash, $"sess_{id}", "messages.jsonl"],
             $$$"""{"id":"u-{{{id}}}","timestamp":"{{{createdAt}}}","payload":{"type":"user","content":"hi"}}""" + "\n");
     }
@@ -128,7 +128,7 @@ public class KiroImportSourceTests {
         Tmp.CreateFile(["crew", "session_map.json"],
             $$$"""{"dashboard:chat-3-1797268161":{"sid":"sess_{{{KasChat}}}","provider":"kas","discarded_sid":"{{{CliChat}}}","head_sid":"sess_{{{KasChat}}}"}}""");
         Tmp.CreateFile(["crew", "subagents", "415ecab417135b3a", "state.json"],
-            $$$"""{"id":"415ecab417135b3a","parent_session":"dashboard:chat-3-1797268161","started":1797277921.322103,"session_id":"sess_{{{KasChild}}}","provider":"kas"}""");
+            $$"""{"id":"415ecab417135b3a","parent_session":"dashboard:chat-3-1797268161","started":1797277921.322103,"session_id":"sess_{{KasChild}}","provider":"kas"}""");
     }
 
     KiroImportSource KasSource() =>

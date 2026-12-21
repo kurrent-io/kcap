@@ -40,7 +40,7 @@ public class AgentOrchestratorLocalHostedStartTests : IAsyncDisposable {
 
     static async Task<string> RefusalOf(Task<List<LocalFrame>> start) {
         var frame = await Assert.That(await start).HasSingleItem();
-        await Assert.That(frame!.Type).IsEqualTo(FrameType.Error);
+        await Assert.That(frame.Type).IsEqualTo(FrameType.Error);
 
         return frame.Text;
     }

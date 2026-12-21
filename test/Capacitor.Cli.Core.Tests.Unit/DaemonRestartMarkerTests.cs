@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Capacitor.Cli.Core.Tests.Unit;
 
 public class DaemonRestartMarkerTests {
@@ -30,7 +32,7 @@ public class DaemonRestartMarkerTests {
     [Test]
     public async Task A_line_states_its_reason_and_the_queued_time_once() {
         var when   = new DateTimeOffset(2026, 12, 8, 12, 19, 0, TimeSpan.Zero);
-        var queued = when.LocalDateTime.ToString("yyyy-MM-dd HH:mm");
+        var queued = when.LocalDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
 
         foreach (var reason in new[] { "self-detected", "turn-boundary", "when-idle", "requested" }) {
             var line = new DaemonRestartMarker("1.4.2", reason, when).Describe();

@@ -164,8 +164,7 @@ public class ActivityViewModelTests {
     [NotInParallel("AvaloniaSession")]
     public async Task A_throwing_first_read_settles_loading_and_lets_the_poll_retry() {
         var (loadingBefore, loadedAfterThrow, emptyAfterThrow, readsAfterThrow, readsAfterRetry) = await AvaloniaSession.DispatchAsync(async () => {
-            var reader = new ScriptedReader();
-            reader.ThrowOnce = true;
+            var reader = new ScriptedReader { ThrowOnce = true };
             reader.Set(new ConsentLogReadResult([], true));
             var stat = new ScriptedStat { Key = "k0" };
             var ticker = new FakeTicker();

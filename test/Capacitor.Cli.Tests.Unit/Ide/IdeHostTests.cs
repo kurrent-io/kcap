@@ -101,7 +101,7 @@ public partial class IdeHostTests {
         public Messages Output { get; } = new();
         public IdeHost Ide { get; }
         public LaunchHost Launches { get; }
-        public AgentControlHost Control { get; }
+        AgentControlHost Control { get; }
         public ScriptedLocalControlOps Ops { get; } = new();
         AgentLookup Lookup => field ??= new(Ops, Daemon.Status, Lane);
         public FakeRemoteAgents RemoteAgents { get; } = new();

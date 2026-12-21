@@ -55,7 +55,7 @@ public class AgentAttachClientTests {
 
     sealed class RecordingSink {
         public readonly List<(string Context, Exception Ex)> Entries = [];
-        readonly object _gate = new();
+        readonly Lock _gate = new();
         int MaxConcurrent; int _current;
         public Action<string, Exception> Callback => (c, e) => {
             var now = Interlocked.Increment(ref _current);

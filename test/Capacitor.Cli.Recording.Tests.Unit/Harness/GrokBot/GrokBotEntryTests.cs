@@ -21,7 +21,7 @@ public class GrokBotEntryTests {
     [Arguments("""{"id":"t1u","seq":1,"timestampMs":"soon"}""")]
     [Arguments("""{"id":"t1u","seq":1,"timestampMs":9223372036854775807}""")]
     [Arguments("""{"id":"t1u","seq":1,"timestampMs":-62135596800001}""")]
-    [Arguments("""[]""")]
+    [Arguments("[]")]
     public async Task Entries_missing_identity_ordering_or_a_usable_time_are_skipped(string json) {
         await Assert.That(Parse(json)).IsNull();
     }

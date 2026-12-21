@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Recording.Harness.GrokBot;
 
@@ -26,7 +27,7 @@ public class GrokBotStateStoreTests {
     /// <summary>What one server accepted is still owed to another, and to another profile on the same one.</summary>
     [Test]
     public async Task State_is_kept_apart_per_server_and_profile() {
-        var config = new Capacitor.Cli.Core.ConfigRoot(Tmp.PathTo("config"), ManagedSource.None);
+        var config = new ConfigRoot(Tmp.PathTo("config"), ManagedSource.None);
         var acme   = GrokBotStateStore.For(config, "https://acme.kcap.ai", "default");
 
         acme.Save(new Dictionary<string, GrokBotBotState> { ["a"] = new(42, null) });

@@ -12,8 +12,10 @@ public class ServerConnectionAdvertisementTests {
 
     [Test]
     public async Task DaemonConnect_carries_the_configured_vendor_models() {
-        var config = new DaemonConfig { Name = "test", ServerUrl = "http://127.0.0.1:1", ConfigRoot = Config.Root };
-        config.VendorModels = new(StringComparer.Ordinal) { ["pi"] = [new("p/a", "A · p")] };
+        var config = new DaemonConfig {
+            Name = "test", ServerUrl = "http://127.0.0.1:1", ConfigRoot = Config.Root,
+            VendorModels = new(StringComparer.Ordinal) { ["pi"] = [new("p/a", "A · p")] },
+        };
         await using var conn = new ServerConnection(config, new FixedCredentialSource(), NullLoggerFactory.Instance,
             NullLogger<ServerConnection>.Instance, TimeProvider.System);
 

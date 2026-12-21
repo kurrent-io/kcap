@@ -167,12 +167,14 @@ public class BootRefusalAttributionTests {
 
         // The observed job pid IS this test process's own pid, matching what BootRefusalMarker.TryWrite
         // stamps onto the marker — no need to fake a pid.
-        var manager = new FakeServiceManager(Home) { RunningPid = Environment.ProcessId };
-        manager.OnStart = id => {
-            Directory.CreateDirectory(Daemons.Store.StateDirectory(id));
-            BootRefusalMarker.TryWrite(
-                Daemons.Store, id, "server_expectation_mismatch",
-                "https://s.example", "https://resolved.example", "inst-1", attemptId: null, time: TimeProvider.System);
+        var manager = new FakeServiceManager(Home) {
+            RunningPid = Environment.ProcessId,
+            OnStart = id => {
+                Directory.CreateDirectory(Daemons.Store.StateDirectory(id));
+                BootRefusalMarker.TryWrite(
+                    Daemons.Store, id, "server_expectation_mismatch",
+                    "https://s.example", "https://resolved.example", "inst-1", attemptId: null, time: TimeProvider.System);
+            },
         };
 
         var time = new FakeTimeProvider();
@@ -206,12 +208,14 @@ public class BootRefusalAttributionTests {
         // control socket never exists. IsReadyAsync's own Query call therefore never runs; the
         // job pid can only be observed via the direct per-iteration Query the readiness loop
         // now also issues when hello never resolves a pid.
-        var manager = new FakeServiceManager(Home) { RunningPid = Environment.ProcessId };
-        manager.OnStart = id => {
-            Directory.CreateDirectory(Daemons.Store.StateDirectory(id));
-            BootRefusalMarker.TryWrite(
-                Daemons.Store, id, "server_expectation_mismatch",
-                "https://s.example", "https://resolved.example", "inst-1", attemptId: null, time: TimeProvider.System);
+        var manager = new FakeServiceManager(Home) {
+            RunningPid = Environment.ProcessId,
+            OnStart = id => {
+                Directory.CreateDirectory(Daemons.Store.StateDirectory(id));
+                BootRefusalMarker.TryWrite(
+                    Daemons.Store, id, "server_expectation_mismatch",
+                    "https://s.example", "https://resolved.example", "inst-1", attemptId: null, time: TimeProvider.System);
+            },
         };
 
         var time = new FakeTimeProvider();

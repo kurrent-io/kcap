@@ -29,7 +29,7 @@ public class ProcessArgsTests {
     [Test]
     [Arguments(new[] { "node", "/usr/local/bin/gemini", "--yolo" }, "gemini")]
     [Arguments(new[] { "/usr/bin/node", "--no-warnings", "/usr/lib/node_modules/@google/gemini-cli/dist/index.js" }, "gemini-cli")]
-    [Arguments(new[] { "C:\\Program Files\\nodejs\\node.exe", "C:\\npm\\node_modules\\@google\\gemini-cli\\dist\\index.js" }, "gemini-cli")]
+    [Arguments(new[] { @"C:\Program Files\nodejs\node.exe", @"C:\npm\node_modules\@google\gemini-cli\dist\index.js" }, "gemini-cli")]
     [Arguments(new[] { "/usr/bin/python3", "/usr/local/bin/gemini" }, null)]
     [Arguments(new[] { "node" }, null)]
     [Arguments(new[] { "node", "--require", "/tmp/gemini.js", "/tmp/commit.js" }, null)]

@@ -38,7 +38,7 @@ public class ClaudeHookInputWaitRelayTests {
     /// asserted on the bridge itself, never on the server.
     async Task<int> RunAsync(HostedAgent hosted, string eventName, HookClock? clock = null, TextWriter? stdout = null, string extraFields = "") {
         using var client = new HttpClient(new OkHandler());
-        var payload = $$$"""{"hook_event_name":"{{{eventName}}}","session_id":"{{{Sid}}}","cwd":"/tmp","tool_name":"Bash","tool_input":{"command":"ls"}{{{extraFields}}}}""";
+        var payload = $$"""{"hook_event_name":"{{eventName}}","session_id":"{{Sid}}","cwd":"/tmp","tool_name":"Bash","tool_input":{"command":"ls"}{{extraFields}}}""";
         return await new ClaudeHookCommand(Config.Root, Resolutions.At("http://server.example", Config.Root), clock ?? new HookClock(new FakeTimeProvider()), Home, TestHarnesses.Under(Home), hosted, new FixedCapacitorHttpClient(), TestWatchers.For(Config.Root, Resolutions.At("http://server.example", Config.Root), new FixedCapacitorHttpClient()), SystemProcessStarter.Instance, router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None)
             .HandleWithDeps(new HookSpool(Config.Root, time: TimeProvider.System, server: null), new StringReader(payload), () => Task.FromResult(new AuthAttempt(client, AuthStatus.Ok, null, null)), stdout ?? new StringWriter());
     }

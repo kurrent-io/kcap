@@ -522,9 +522,9 @@ public class AgentOrchestratorLocalAttachTests {
             ActivityClock = new AgentActivityClock(TimeProvider.System),
             CreatedAt     = DateTime.UtcNow,
             LastOutputAt  = DateTime.UtcNow,
-            IsPrivate = false, Status = "Running", CurrentCols = 200, CurrentRows = 50
+            IsPrivate = false, Status = "Running", CurrentCols = 200, CurrentRows = 50,
+            ClientDims    = { [new FakeTerminalSink()] = new AgentInstance.Dim(200, 50) },
         };
-        agent.ClientDims[new FakeTerminalSink()] = new AgentInstance.Dim(200, 50);
         orch.RegisterAgentForTest(agent);
 
         orch.HandleResizeTerminalForTest(new ResizeTerminalCommand("reg-4", 100, 30));
@@ -544,9 +544,9 @@ public class AgentOrchestratorLocalAttachTests {
             ActivityClock = new AgentActivityClock(TimeProvider.System),
             CreatedAt     = DateTime.UtcNow,
             LastOutputAt  = DateTime.UtcNow,
-            IsPrivate = false, Status = "Running", CurrentCols = 150, CurrentRows = 40
+            IsPrivate = false, Status = "Running", CurrentCols = 150, CurrentRows = 40,
+            ClientDims    = { [new FakeTerminalSink()] = new AgentInstance.Dim(150, 40) },
         };
-        agent.ClientDims[new FakeTerminalSink()] = new AgentInstance.Dim(150, 40);
         orch.RegisterAgentForTest(agent);
 
         // A small web viewer attaches and clamps the PTY down.
@@ -571,9 +571,9 @@ public class AgentOrchestratorLocalAttachTests {
             ActivityClock = new AgentActivityClock(TimeProvider.System),
             CreatedAt     = DateTime.UtcNow,
             LastOutputAt  = DateTime.UtcNow,
-            IsPrivate = false, Status = "Running", CurrentCols = 120, CurrentRows = 40
+            IsPrivate = false, Status = "Running", CurrentCols = 120, CurrentRows = 40,
+            ClientDims    = { [new FakeTerminalSink()] = new AgentInstance.Dim(120, 40) },
         };
-        agent.ClientDims[new FakeTerminalSink()] = new AgentInstance.Dim(120, 40);
         orch.RegisterAgentForTest(agent);
 
         // 70000 > ushort.MaxValue — would wrap to 4464 on a raw (ushort) cast. The guard ignores it

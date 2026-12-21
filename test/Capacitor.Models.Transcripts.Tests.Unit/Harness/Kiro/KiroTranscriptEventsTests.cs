@@ -487,7 +487,7 @@ public class KiroTranscriptEventsTests {
     /// <summary>KAS opens every Crew prompt with its session context block, whose marker runs straight on.</summary>
     [Test]
     public async Task A_kas_prompt_is_the_users_request_at_its_own_time_on_its_line_id() {
-        var envelope = "[SESSION CONTEXT -- background reference only, NOT a task to act on.\n[RUNTIME] KiroCrew dashboard\n[END OF SESSION CONTEXT])[CURRENT USER REQUEST -- respond to this]\nRead the README";
+        const string envelope = "[SESSION CONTEXT -- background reference only, NOT a task to act on.\n[RUNTIME] KiroCrew dashboard\n[END OF SESSION CONTEXT])[CURRENT USER REQUEST -- respond to this]\nRead the README";
         var e = E(Kas("u1", $$"""{"type":"user","content":{{JsonSerializer.Serialize(envelope)}},"documents":[],"images":[]}""")).Single();
 
         await Assert.That(((UserMessageReceived)e.Payload).Content).IsEqualTo("Read the README");

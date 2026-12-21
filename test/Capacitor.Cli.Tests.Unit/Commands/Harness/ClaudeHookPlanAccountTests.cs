@@ -39,7 +39,7 @@ public class ClaudeHookPlanAccountTests {
         var handler  = new RecordingHandler();
         var profiles = Resolutions.At("http://localhost", Config.Root);
         var spool    = new HookSpool(Tmp.PathTo("spool"), time: TimeProvider.System);
-        var payload  = $$"""{"hook_event_name":"SessionStart","session_id":"s1","slug":"my-plan","cwd":"{{Tmp.Path.Replace("\\", "\\\\")}}","transcript_path":"{{transcriptPath.Replace("\\", "\\\\")}}"}""";
+        var payload  = $$"""{"hook_event_name":"SessionStart","session_id":"s1","slug":"my-plan","cwd":"{{Tmp.Path.Replace("\\", @"\\")}}","transcript_path":"{{transcriptPath.Replace("\\", @"\\")}}"}""";
 
         // A hook clock that never moves, so the send cannot outlast its budget and spool on a loaded runner. Every
         // request it would bound answers from the handler, so none can hang on the frozen deadline.
