@@ -104,10 +104,13 @@ public class PulseClockTests {
         await Assert.That(apart).IsFalse();
     }
 
-    /// Markers often stop together, such as a session's in the rail and in its header, and one frame shows both.
+    /// Markers often stop together, such as a session's in the rail and in its header, and one frame shows both. A slow
+    /// frame does too when they stop in separate UI turns.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Markers_that_stop_together_repaint_the_glass_lying_between_them() {
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Markers_that_stop_before_one_frame_repaint_the_glass_lying_between_them(bool inSeparateTurns) {
         var repainted = await WithMotionEnabledAsync(() => {
             using var appearance = new AppearanceScope();
             appearance.Apply(DesktopTheme.Light, DesktopLookAndFeel.Modern, reduceMotion: false);
@@ -134,6 +137,8 @@ public class PulseClockTests {
                 }
                 surface.Color = Avalonia.Media.Colors.Lime;
                 PulseClock.SetIsActive(first, false);
+                // Everything queued runs, but no frame is drawn.
+                if (inSeparateTurns) Dispatcher.UIThread.RunJobs();
                 PulseClock.SetIsActive(second, false);
                 using var frame = window.CaptureRenderedFrame()!;
                 return Pixel(frame, 150, 100) is { G: > 200, R: < 100 };

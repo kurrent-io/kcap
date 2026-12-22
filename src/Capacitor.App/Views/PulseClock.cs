@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Rendering.Composition;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.Services;
@@ -21,7 +22,7 @@ public static class PulseClock {
 
     // Active and attached, whether or not visible: hidden ones must be found again when they show.
     static readonly HashSet<Visual> Active = [];
-    static readonly HashSet<Visual> ChangedThisTurn = [];
+    static readonly List<IReadOnlyList<Visual>> Undrawn = [];
     static readonly long Origin = TimeProvider.System.GetTimestamp();
     static DispatcherTimer? _timer;
 
@@ -106,12 +107,20 @@ public static class PulseClock {
         }
     }
 
-    // One frame shows everything changed in a UI turn as one repaint, so glass lying between two markers that changed
-    // in separate calls is patched too. Cleared below render priority, once that frame has been handed over.
-    static void RepaintGlassAround(IEnumerable<Visual> changed) {
-        if (ChangedThisTurn.Count == 0) Dispatcher.UIThread.Post(ChangedThisTurn.Clear, DispatcherPriority.Loaded);
-        ChangedThisTurn.UnionWith(changed);
-        BackdropBlur.RepaintGlassAround(ChangedThisTurn);
+    // Everything changed before a frame is drawn is one repaint, so glass lying between two markers that changed in
+    // separate calls is patched too. A slow frame takes in several UI turns, so a change counts until its own is drawn.
+    static void RepaintGlassAround(IReadOnlyList<Visual> changed) {
+        Undrawn.Add(changed);
+        BackdropBlur.RepaintGlassAround(Undrawn.SelectMany(static visuals => visuals));
+        if (changed.Select(ElementComposition.GetElementVisual).FirstOrDefault(visual => visual is not null) is { } drawn)
+            _ = ForgetOnceDrawnAsync(changed, drawn.Compositor.RequestCompositionBatchCommitAsync().Rendered);
+        else
+            Undrawn.Remove(changed);
+    }
+
+    static async Task ForgetOnceDrawnAsync(IReadOnlyList<Visual> changed, Task drawn) {
+        await drawn.ConfigureAwait(false);
+        Dispatcher.UIThread.Post(() => Undrawn.Remove(changed));
     }
 
     static bool IsShowing(Visual visual) =>
