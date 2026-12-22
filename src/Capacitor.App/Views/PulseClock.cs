@@ -21,6 +21,7 @@ public static class PulseClock {
 
     // Active and attached, whether or not visible: hidden ones must be found again when they show.
     static readonly HashSet<Visual> Active = [];
+    static readonly HashSet<Visual> ChangedThisTurn = [];
     static readonly long Origin = TimeProvider.System.GetTimestamp();
     static DispatcherTimer? _timer;
 
@@ -68,7 +69,7 @@ public static class PulseClock {
     static void Stop(Visual visual) {
         if (!Active.Remove(visual)) return;
         visual.ClearValue(Visual.OpacityProperty);
-        BackdropBlur.RepaintGlassAround([visual]);
+        RepaintGlassAround([visual]);
         Tick();
     }
 
@@ -96,13 +97,21 @@ public static class PulseClock {
             visual.Opacity = opacity;
             (changed ??= []).Add(visual);
         }
-        if (changed is not null) BackdropBlur.RepaintGlassAround(changed);
+        if (changed is not null) RepaintGlassAround(changed);
         if (showing && !still) {
             _timer ??= new DispatcherTimer(TickInterval, DispatcherPriority.Render, (_, _) => Tick());
             _timer.Start();
         } else {
             _timer?.Stop();
         }
+    }
+
+    // One frame shows everything changed in a UI turn as one repaint, so glass lying between two markers that changed
+    // in separate calls is patched too. Cleared below render priority, once that frame has been handed over.
+    static void RepaintGlassAround(IEnumerable<Visual> changed) {
+        if (ChangedThisTurn.Count == 0) Dispatcher.UIThread.Post(ChangedThisTurn.Clear, DispatcherPriority.Loaded);
+        ChangedThisTurn.UnionWith(changed);
+        BackdropBlur.RepaintGlassAround(ChangedThisTurn);
     }
 
     static bool IsShowing(Visual visual) =>

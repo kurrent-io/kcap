@@ -104,6 +104,49 @@ public class PulseClockTests {
         await Assert.That(apart).IsFalse();
     }
 
+    /// Markers often stop together, such as a session's in the rail and in its header, and one frame shows both.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Markers_that_stop_together_repaint_the_glass_lying_between_them() {
+        var repainted = await WithMotionEnabledAsync(() => {
+            using var appearance = new AppearanceScope();
+            appearance.Apply(DesktopTheme.Light, DesktopLookAndFeel.Modern, reduceMotion: false);
+            static T At<T>(T control, double x, double y, double width, double height) where T : Control {
+                (control.Width, control.Height, control.Margin) = (width, height, new Thickness(x, y, 0, 0));
+                control.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
+                control.VerticalAlignment = Avalonia.Layout.VerticalAlignment.Top;
+                return control;
+            }
+            var (first, second) = (At(new Border(), 5, 5, 10, 10), At(new Border(), 280, 180, 10, 10));
+            var surface = new Avalonia.Media.SolidColorBrush(Avalonia.Media.Colors.Red);
+            var window = new Window {
+                Width = 300, Height = 200, Resources = { ["KcapSurfaceBrush"] = surface },
+                Content = new Panel { Children = { At(new BackdropBlur { CornerRadius = default }, 100, 80, 100, 40), first, second } },
+            };
+            window.Show();
+            try {
+                PulseClock.SetIsActive(first, true);
+                PulseClock.SetIsActive(second, true);
+                for (var frames = 0; frames < 50; frames++) {
+                    AppearanceScope.Pump(window);
+                    using var painted = window.CaptureRenderedFrame();
+                    if (painted is not null && Pixel(painted, 150, 100) is { R: > 200, G: < 100 }) break;
+                }
+                surface.Color = Avalonia.Media.Colors.Lime;
+                PulseClock.SetIsActive(first, false);
+                PulseClock.SetIsActive(second, false);
+                using var frame = window.CaptureRenderedFrame()!;
+                return Pixel(frame, 150, 100) is { G: > 200, R: < 100 };
+            } finally {
+                PulseClock.SetIsActive(first, false);
+                PulseClock.SetIsActive(second, false);
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+            }
+        });
+        await Assert.That(repainted).IsTrue();
+    }
+
     static Avalonia.Media.Color Pixel(Avalonia.Media.Imaging.WriteableBitmap frame, int x, int y) {
         using var pixels = frame.Lock();
         var value = System.Runtime.InteropServices.Marshal.ReadInt32(pixels.Address, y * pixels.RowBytes + x * 4);
