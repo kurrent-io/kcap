@@ -11,7 +11,7 @@ public class AgentResumeCheckTests {
 
     readonly FakeDaemonClientService _service = new();
 
-    AgentResumeCheck Check() => new(Daemons.Store, Name, _service.Status, _service.Snapshots);
+    AgentResumeCheck Check() => new(Daemons.Store, Name, _service.Status, TimeProvider.System, _service.Snapshots);
 
     void Write(string id, ResumeState state) => ResumeLedgerStore.For(Daemons.Store, Name).Write(ResumeLedgerEntries.For(id, state));
 
@@ -84,5 +84,45 @@ public class AgentResumeCheckTests {
         Write("a", ResumeState.Interrupted);
 
         await Assert.That(check.AfterStop().Names).IsEquivalentTo(["Claude Code in repo"]);
+    }
+
+    /// The daemon outlived the first attempt, which had already interrupted one agent; another ended on its own since.
+    [Test]
+    public async Task A_retry_with_the_daemon_attached_still_reports_what_the_first_attempt_interrupted() {
+        Attach(Agent("lost"), Agent("ended"), Agent("kept"));
+        using var check = Check();
+        check.BeforeStop();
+        Write("lost", ResumeState.Interrupted);
+        Write("kept", ResumeState.Running);
+        Attach(Agent("lost", "Interrupted"), Agent("kept"));
+
+        check.BeforeStop();
+        Write("kept", ResumeState.Resuming);
+
+        await Assert.That(check.AfterStop().Names).IsEquivalentTo(["lost"]);
+    }
+
+    /// Records that cannot be read before the stop must not pass for nothing running.
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Unreadable_records_before_the_stop_leave_the_result_uncertain(bool readableAfter) {
+        // An exclusive hold fails the read on every platform.
+        Write("held", ResumeState.Running);
+        var held = new FileStream(ResumeLedgerStore.For(Daemons.Store, Name).EntryPath("held"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        await using var release = held;
+        using var check = Check();
+        check.BeforeStop();
+        if (readableAfter) {
+            await held.DisposeAsync();
+            ResumeLedgerStore.For(Daemons.Store, Name).Write(
+                ResumeLedgerEntries.For("a", ResumeState.Interrupted) with { UpdatedAt = DateTimeOffset.UtcNow });
+            Write("older", ResumeState.Interrupted);
+        }
+
+        var result = check.AfterStop();
+
+        await Assert.That(result.Certain).IsFalse();
+        await Assert.That(result.Names.Count).IsEqualTo(readableAfter ? 1 : 0);
     }
 }

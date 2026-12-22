@@ -27,7 +27,7 @@ public class QuitDaemonStopTests {
 
     readonly FakeDaemonClientService _service = new();
 
-    AgentResumeCheck Agents() => new(Daemons.Store, "daemon-a", _service.Status, _service.Snapshots);
+    AgentResumeCheck Agents() => new(Daemons.Store, "daemon-a", _service.Status, TimeProvider.System, _service.Snapshots);
 
     static FakeKcapCli Cli(DaemonProcess daemon, string state, int exitCode = 0, bool ends = true) => new() {
         StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(

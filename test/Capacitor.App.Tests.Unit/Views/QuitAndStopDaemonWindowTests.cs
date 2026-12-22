@@ -68,18 +68,25 @@ public class QuitAndStopDaemonWindowTests {
     public Task Closing_the_notice_or_pressing_Enter_on_it_quits(bool enter) => AvaloniaSession.RunOnUiAsync(async () => {
         var quits = 0;
         var window = Show(() => Task.FromResult(new QuitStopResult(true, new AgentsNotResuming(["a"], true))), () => quits++);
-        using var run = window.ViewModel!.StopCommand.Execute().Subscribe(_ => { });
-        for (var i = 0; i < 50 && window.ViewModel.NotResuming is null; i++) { await Task.Delay(10); Dispatcher.UIThread.RunJobs(); }
-        await Assert.That(quits).IsEqualTo(0);
+        try {
+            using var run = window.ViewModel!.StopCommand.Execute().Subscribe(_ => { });
+            for (var i = 0; i < 50 && window.ViewModel.NotResuming is null; i++) { await Task.Delay(10); Dispatcher.UIThread.RunJobs(); }
+            await Assert.That(quits).IsEqualTo(0);
 
-        if (enter) {
-            window.StopButton.Focus();
-            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
-            Dispatcher.UIThread.RunJobs();
-        } else {
+            if (enter) {
+                window.StopButton.Focus();
+                window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                Dispatcher.UIThread.RunJobs();
+            } else {
+                window.Close();
+            }
+
+            await Assert.That(quits).IsEqualTo(1);
+        } finally {
+            // Without its view model nothing holds the close.
+            window.DataContext = null;
             window.Close();
         }
-
-        await Assert.That(quits).IsEqualTo(1);
+        await Assert.That(window.IsVisible).IsFalse();
     });
 }
