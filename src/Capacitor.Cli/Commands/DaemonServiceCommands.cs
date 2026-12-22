@@ -1363,6 +1363,13 @@ sealed class DaemonServiceCommands(
             : await DaemonShutdownClient.StopAsync(store, id, request, DaemonCommands.StopExitWait, time, CancellationToken.None);
         var exited  = outcome == ShutdownOutcome.Exited || DaemonPidProbe.ValidatedPid(store, id) is null;
 
+        if (!exited && request.Agents == "keep" && manager.StopEndsAgents) {
+            await Console.Error.WriteLineAsync(
+                $"The daemon '{id}' did not finish stopping, and ending it through {manager.Describe()} would lose its agents. "
+              + "Try again shortly, or run it without --keep-agents to stop the daemon and end them.");
+            return 1;
+        }
+
         if (!manager.Stop(id, out var error)) {
             await Console.Error.WriteLineAsync($"Could not stop service '{id}': {error}");
             return 1;

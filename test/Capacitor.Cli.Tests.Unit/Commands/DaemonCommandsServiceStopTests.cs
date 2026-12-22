@@ -48,6 +48,26 @@ public class DaemonCommandsServiceStopTests {
         await Assert.That(ledger.ReadAll().Single() is { State: ResumeState.Interrupted, LastError: "stopped_by_operator" }).IsTrue();
     }
 
+    /// <summary>Such a manager's own stop would delete what the daemon keeps for its next start.</summary>
+    [Test]
+    [Arguments(true, 1)]
+    [Arguments(false, 0)]
+    public async Task A_manager_whose_stop_ends_agents_is_not_asked_to_when_they_are_to_be_kept(bool keep, int expectedExit) {
+        Skip.When(OperatingSystem.IsWindows(), "the control socket is a unix socket");
+        using var child = StartDaemon();
+        var ledger = ResumeLedgerStore.For(Daemons.Store, Name);
+        ledger.Write(ResumeLedgerEntries.For("agent-1", ResumeState.Running));
+        _ = FakeControlSocket.AnswerOnce(Daemons.Store, Name, reply: null);
+        var manager = new RecordingServiceManager(new() { [Name] = "/opt/kcap/kcap-daemon" }) { StopEndsAgents = true };
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var exit = await Commands(manager).Stop(keep ? ["--keep-agents"] : []);
+
+        await Assert.That(exit).IsEqualTo(expectedExit);
+        await Assert.That(manager.Stopped.Count).IsEqualTo(keep ? 0 : 1);
+        await Assert.That(ledger.ReadAll().Single().State).IsEqualTo(keep ? ResumeState.Running : ResumeState.Interrupted);
+    }
+
     /// <summary>A kept agent's process ends with the stop on every platform, so the line says it is relaunched
     /// on its session, and that a turn in flight was cut off rather than kept.</summary>
     [Test]

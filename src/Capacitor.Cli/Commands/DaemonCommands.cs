@@ -385,6 +385,9 @@ public sealed class DaemonCommands(
     /// <summary>The daemon's own stop fits in about 18 s; past this it is killed.</summary>
     internal static readonly TimeSpan StopExitWait = TimeSpan.FromSeconds(30);
 
+    /// <summary>A daemon writes its pid file as soon as it has the lock, so a holder with none by then is not one.</summary>
+    static readonly TimeSpan SuccessorWait = TimeSpan.FromSeconds(2);
+
     async Task<int> StopAsync(string[] args) {
         string? name;
 
@@ -593,9 +596,16 @@ public sealed class DaemonCommands(
         }
 
         // Under the daemon lock, which proves no successor runs: one that does owns the markers and the ledger now.
-        // A process still dying holds it too, and its ledger is marked all the same.
-        if (!TryCleanupMarkersUnderLock(name, MarkInterrupted) && DaemonPidProbe.IsOurDaemon(entry.Pid, entry.StartToken))
-            MarkInterrupted();
+        // The dying process or a `daemon doctor` can hold the lock too, so only a live daemon's pid file says successor.
+        var deadline = time.GetUtcNow() + SuccessorWait;
+        while (!TryCleanupMarkersUnderLock(name, MarkInterrupted)) {
+            if (DaemonPidProbe.ValidatedPid(store, name) is { } holder && holder != entry.Pid) break;
+            if (time.GetUtcNow() >= deadline) {
+                MarkInterrupted();
+                break;
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(100), time);
+        }
 
         return 0;
 

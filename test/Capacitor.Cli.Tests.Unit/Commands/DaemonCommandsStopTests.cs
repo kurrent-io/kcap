@@ -97,18 +97,32 @@ public class DaemonCommandsStopTests {
         await Assert.That(entries.All(e => e is { State: ResumeState.Interrupted, LastError: "stopped_by_operator" })).IsTrue();
     }
 
-    /// <summary>The lock is held by a daemon that took the name over, so the entries are its own.</summary>
+    /// <summary>A live daemon's pid file is what makes the lock's holder a successor, whose entries are its own;
+    /// <c>daemon doctor</c> holds the same lock and owns nothing.</summary>
     [Test]
-    public async Task A_killed_daemons_successor_keeps_its_ledger() {
+    [Arguments(true, ResumeState.Running)]
+    [Arguments(false, ResumeState.Interrupted)]
+    public async Task A_killed_daemons_ledger_is_left_alone_only_for_a_successor(bool successor, ResumeState after) {
         Skip.When(OperatingSystem.IsWindows(), "the control socket is a unix socket");
         using var child = StartDaemon();
+        using var other = DummyProcess.StartSleep(120);
         var ledger = SeedLedger(("agent-1", ResumeState.Running, null));
-        await using var successor = new FileStream(Daemons.Store.LockPath(Name), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        await using var held = new FileStream(Daemons.Store.LockPath(Name), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        var pidFile = $"{other.Pid}\n{ProcessStartToken.ForPid(other.Pid)}\n";
+        // Swapped after the stop has read which process to end, as a successor does.
+        var swapped = SwapPidFileOnceGoneAsync(child, successor ? pidFile : null);
 
         var exit = await Commands(TimeProvider.System).HandleAsync(["daemon", "stop", "--name", Name]);
+        await swapped;
 
         await Assert.That(exit).IsEqualTo(0);
-        await Assert.That(ledger.ReadAll().Single().State).IsEqualTo(ResumeState.Running);
+        await Assert.That(ledger.ReadAll().Single().State).IsEqualTo(after);
+    }
+
+    async Task SwapPidFileOnceGoneAsync(DummyProcess child, string? content) {
+        var identity = PidIdentity.Capture(child.Pid);
+        await PidIdentity.WaitUntilGoneAsync(child.Pid, identity, TimeSpan.FromSeconds(10));
+        if (content is not null) await File.WriteAllTextAsync(Daemons.Store.PidPath(Name), content);
     }
 
     /// <summary>A daemon that predates the shutdown frame closes the connection without answering; the

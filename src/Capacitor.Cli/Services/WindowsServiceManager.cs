@@ -36,6 +36,8 @@ sealed class WindowsServiceManager(
 
     public bool InstallEndsReplacedDaemon => true;
 
+    public bool StopEndsAgents => true;
+
     public static string EnvironmentFilePath(ConfigRoot config, string id) => config.Path($"daemon-service-{id}.env.json");
 
     public IReadOnlyList<GeneratedFile> GenerateFiles(ServiceSpec spec) =>
