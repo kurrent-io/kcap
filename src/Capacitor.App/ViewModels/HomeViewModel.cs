@@ -520,13 +520,20 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// Returns how many repository assignments the switch made.
     async Task<int> SwitchMachineAsync(string name, bool isLocal, Func<bool> stillWanted) {
         if (OnMachine(name, isLocal)) return 0;
-        var resetsRepository = !isLocal || RemoteMachineSelected;
-        await SelectMachineAsync(name, isLocal, stillWanted);
-        return resetsRepository && OnMachine(name, isLocal) ? 1 : 0;
+        // Asked last before a remote switch assigns, so the answer tells this switch from one the user made meanwhile.
+        var assigned = isLocal && RemoteMachineSelected;
+        await SelectMachineAsync(name, isLocal, () => assigned = stillWanted());
+        return assigned ? 1 : 0;
     }
 
+    /// Start waits for it: until it is done the launcher still points at a checkout only the dropped task explained.
+    Task _puttingBack = Task.CompletedTask;
+
     /// Undoes a pick's own selections, and nothing once the user has made another.
-    async Task PutBackAsync(LaunchTarget target, int picks) {
+    Task PutBackAsync(LaunchTarget target, int picks) =>
+        _puttingBack = Task.WhenAll(_puttingBack, PutBackCoreAsync(target, picks));
+
+    async Task PutBackCoreAsync(LaunchTarget target, int picks) {
         if (!SelectionsAre(picks)) return;
         Interlocked.Increment(ref _taskPicksInFlight);
         try {
@@ -1958,8 +1965,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         DaemonInfo? match = null;
         foreach (var d in await OwnRemoteDaemonsAsync())
             if (string.Equals(d.Name, daemonName, StringComparison.Ordinal)) { match = d; break; }
-        if (stillWanted?.Invoke() == false) return;
         if (match is null) return; // not one of the viewer's own daemons — never guess ownership
+        if (stillWanted?.Invoke() == false) return;
 
         var machine = new MachineOption(match.Name, false, match.Connected, match.Platform,
             match.RepoPaths ?? [], match.SupportedVendors, true, match.Version, VendorModelMaps.FromRegistry(match.VendorModels),
@@ -2267,6 +2274,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     internal static bool HasPrompt(string? goal, int stagedFiles) => !string.IsNullOrWhiteSpace(goal) || stagedFiles > 0;
 
     async Task StartAsync() {
+        await _puttingBack;
         // A pending account captures no draft: sending one would launch under a default nobody chose.
         if (!_accountChooser.IsResolved) {
             if (_accountChooser.State == AccountSelectionState.ExplicitInvalid) RefuseAccount(_accountChooser.InvalidReason!);

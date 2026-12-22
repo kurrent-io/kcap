@@ -547,6 +547,42 @@ public class HomeAttachmentsTests {
         });
     }
 
+    /// <summary>Going back asks the server about the machine. A machine the user picks meanwhile stays, with its own
+    /// default repository, and a Start pressed meanwhile waits to run where the launcher ends up.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(true, "/remote/repo")]
+    [Arguments(false, "/studio/prior")]
+    public async Task While_a_forgotten_task_is_undone_a_new_machine_wins_and_a_start_waits(bool picksMachine, string expected) {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            var vm = rig.Start(path);
+            rig.Daemons.OnNext([Machine("studio", null), Machine("box", null)]);
+            await vm.SelectMachineAsync("studio", isLocal: false);
+            await vm.SelectRepositoryAsync("/studio/prior");
+            await vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", "box", false, "/box/a", "Recorded context"));
+            vm.Goal = "g";
+            var viewer = new TaskCompletionSource();
+            rig.ViewerGate = viewer.Task;
+
+            vm.ForgetNextWork();
+            if (picksMachine) {
+                rig.ViewerGate = Task.CompletedTask;
+                await vm.SelectMachineAsync("studio", isLocal: false);
+            }
+            var start = vm.StartCommand.Execute().ToTask();
+            await Assert.That(rig.Launch.Last).IsNull();
+            rig.ViewerGate = Task.CompletedTask;
+            viewer.SetResult();
+            await start;
+
+            await Assert.That(vm.SelectedRepoPath).IsEqualTo(expected);
+            await Assert.That(rig.Launch.Last!.DaemonName).IsEqualTo("studio");
+            await Assert.That(rig.Launch.Last!.RepoPath).IsEqualTo(expected);
+        });
+    }
+
     /// <summary>The same choice made while the account still holds is not lost to the task's machine either, whether the
     /// account goes before the pick ends or not.</summary>
     [Test]
