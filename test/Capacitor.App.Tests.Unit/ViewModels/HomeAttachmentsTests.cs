@@ -583,6 +583,39 @@ public class HomeAttachmentsTests {
         });
     }
 
+    /// <summary>A pick moves the launcher before it shows its task, so a launch sent in between would carry the typed text
+    /// to the task's checkout without the task.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_start_pressed_during_a_pick_waits_for_how_it_ends(bool accountHolds) {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            var vm = rig.Start(path);
+            rig.Daemons.OnNext([Machine("studio", null), Machine("box", null)]);
+            await vm.SelectMachineAsync("studio", isLocal: false);
+            await vm.SelectRepositoryAsync("/studio/prior");
+            vm.Goal = "g";
+            var viewer = new TaskCompletionSource();
+            rig.ViewerGate = viewer.Task;
+            var asked = 0;
+
+            var fill = vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", "box", false, "/box/task", "Recorded context"),
+                stillCurrent: () => ++asked == 1 || accountHolds);
+            var start = vm.StartCommand.Execute().ToTask();
+            rig.ViewerGate = Task.CompletedTask;
+            viewer.SetResult();
+            await fill;
+            await start;
+
+            var sent = rig.Launch.Last!;
+            await Assert.That((sent.DaemonName, sent.RepoPath)).IsEqualTo(accountHolds ? ("box", "/box/task") : ("studio", "/studio/prior"));
+            await Assert.That(sent.Prompt!.Contains("Recorded context", StringComparison.Ordinal)).IsEqualTo(accountHolds);
+        });
+    }
+
     /// <summary>The same choice made while the account still holds is not lost to the task's machine either, whether the
     /// account goes before the pick ends or not.</summary>
     [Test]

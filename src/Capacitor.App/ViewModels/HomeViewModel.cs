@@ -508,7 +508,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         var before = NextWorkSource is null ? null : _beforePick;
         _beforePick = null;
         ClearNextWorkSource();
-        if (before is { } pick) _ = PutBackAsync(pick.Target, pick.Picks);
+        if (before is { } pick) _settlingPicks = Task.WhenAll(_settlingPicks, PutBackAsync(pick.Target, pick.Picks));
     }
 
     bool OnMachine(string name, bool isLocal) =>
@@ -526,14 +526,12 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         return assigned ? 1 : 0;
     }
 
-    /// Start waits for it: until it is done the launcher still points at a checkout only the dropped task explained.
-    Task _puttingBack = Task.CompletedTask;
+    /// Picks and their undoing still under way. Start waits for them: until they end the launcher points at a checkout
+    /// with no task on it to explain it.
+    Task _settlingPicks = Task.CompletedTask;
 
     /// Undoes a pick's own selections, and nothing once the user has made another.
-    Task PutBackAsync(LaunchTarget target, int picks) =>
-        _puttingBack = Task.WhenAll(_puttingBack, PutBackCoreAsync(target, picks));
-
-    async Task PutBackCoreAsync(LaunchTarget target, int picks) {
+    async Task PutBackAsync(LaunchTarget target, int picks) {
         if (!SelectionsAre(picks)) return;
         Interlocked.Increment(ref _taskPicksInFlight);
         try {
@@ -552,7 +550,13 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// composer keeps what it holds, as context for the task.
     /// <paramref name="stillCurrent"/> turns false once the account the task was picked under is gone; the launcher is then left
     /// as it was, since nothing on it would explain the task's checkout.
-    public async Task FillFromNextWorkAsync(NextWork.NextWorkFill fill, Func<bool>? stillCurrent = null) {
+    public Task FillFromNextWorkAsync(NextWork.NextWorkFill fill, Func<bool>? stillCurrent = null) {
+        var filling = FillAsync(fill, stillCurrent);
+        _settlingPicks = Task.WhenAll(_settlingPicks, filling);
+        return filling;
+    }
+
+    async Task FillAsync(NextWork.NextWorkFill fill, Func<bool>? stillCurrent) {
         Interlocked.Increment(ref _taskPicksInFlight);
         try {
             bool Current() => stillCurrent?.Invoke() != false;
@@ -2274,7 +2278,9 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     internal static bool HasPrompt(string? goal, int stagedFiles) => !string.IsNullOrWhiteSpace(goal) || stagedFiles > 0;
 
     async Task StartAsync() {
-        await _puttingBack;
+        // A pick that failed has told its own caller.
+        while (!_settlingPicks.IsCompleted)
+            await _settlingPicks.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
         // A pending account captures no draft: sending one would launch under a default nobody chose.
         if (!_accountChooser.IsResolved) {
             if (_accountChooser.State == AccountSelectionState.ExplicitInvalid) RefuseAccount(_accountChooser.InvalidReason!);
