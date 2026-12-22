@@ -14,11 +14,15 @@ public static class InstallSupportReport {
     const int TailBytes     = 64 * 1024;
     const int MaxLineLength = 500;
 
+    // Built once, on a click: running out of time sends support a mail with no diagnostics, which is worse than a
+    // short wait on a slow machine.
+    static readonly TimeSpan RedactionLimit = TimeSpan.FromSeconds(3);
+
     public static string Build(IReadOnlyList<string> failures, LocalRoot root) {
         var report = ReadReport(failures, root);
         try {
-            var budget = new RedactionBudget(TimeProvider.System, TimeSpan.FromMilliseconds(250));
-            var redacted = SecretRedactor.WatcherPatterns.Redact(report, keyIsSecret: false, budget) ?? report;
+            var budget = new RedactionBudget(TimeProvider.System, RedactionLimit);
+            var redacted = SecretRedactor.InlineRetryPatterns.Redact(report, keyIsSecret: false, budget) ?? report;
             return string.Join('\n', redacted.Split('\n').Select(line =>
                 line.Length > MaxLineLength ? line[..MaxLineLength] + "…" : line));
         } catch (Exception ex) {
