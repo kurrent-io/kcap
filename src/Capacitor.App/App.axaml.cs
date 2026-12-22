@@ -2802,7 +2802,7 @@ public partial class App : Application {
             localDaemon: service.DaemonName,
             fill: (fill, stillCurrent) => homeRef?.FillFromNextWorkAsync(fill, stillCurrent) ?? Task.CompletedTask,
             localCheckout: checkouts.FindAsync, preferredVendor: () => homeRef?.SelectedVendor,
-            accountChanged: () => homeRef?.ClearNextWorkSource());
+            forgetPick: () => homeRef?.ForgetNextWork());
         // The interval keeps an idle launcher current, as a web Home tab is kept current by its live nudges.
         nextWorkBand?.WatchLane((lane?.Status ?? Observable.Never<ServerLaneStatus>()).ObserveOn(RxSchedulers.MainThreadScheduler));
         nextWorkBand?.WatchSignIns((signInCompleted ?? Observable.Never<Unit>()).ObserveOn(RxSchedulers.MainThreadScheduler));

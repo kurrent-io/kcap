@@ -32,7 +32,7 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
     readonly Func<NextWorkFill, Func<bool>, Task>? _fill;
     readonly Func<string, Task<string?>>? _localCheckout;
     readonly Func<string?>? _preferredVendor;
-    readonly Action? _accountChanged;
+    readonly Action? _forgetPick;
 
     NextWorkSnapshot? _snapshot;
     NextWorkSnapshot? _held;
@@ -63,7 +63,7 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
             Action<string>? openUrl = null, Action<string>? openSession = null, Action<string>? notify = null,
             Action<string>? launched = null, string? localDaemon = null, bool canLaunch = true, Func<bool>? enabled = null,
             Func<NextWorkFill, Func<bool>, Task>? fill = null, Func<string, Task<string?>>? localCheckout = null,
-            Func<string?>? preferredVendor = null, Action? accountChanged = null) {
+            Func<string?>? preferredVendor = null, Action? forgetPick = null) {
         _api             = api;
         _time            = time;
         _seen            = seen;
@@ -77,7 +77,7 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
         _fill            = fill;
         _localCheckout   = localCheckout;
         _preferredVendor = preferredVendor;
-        _accountChanged  = accountChanged;
+        _forgetPick      = forgetPick;
 
         ToggleMoreCommand = ReactiveCommand.Create(() => { MoreExpanded = !MoreExpanded; });
     }
@@ -172,17 +172,19 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
         _account = subject;
         if (switched) {
             Retire(unavailable: false);
-            _accountChanged?.Invoke();
+            _forgetPick?.Invoke();
         }
         if (connected || switched) RefreshInBackground();
     }
 
     /// <summary>Follows completed sign-ins. The new credentials answer from then on, before the connection has named
-    /// their account, so the rows go at once. The caller delivers on the UI thread.</summary>
+    /// their account, so the rows and the picked task go at once, even when the same person signs in again. The caller delivers on the
+    /// UI thread.</summary>
     public void WatchSignIns(IObservable<Unit> signIns) {
         _signIns?.Dispose();
         _signIns = signIns.Subscribe(_ => {
             Retire(unavailable: false);
+            _forgetPick?.Invoke();
             RefreshInBackground();
         });
     }

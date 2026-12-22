@@ -452,6 +452,71 @@ public class HomeAttachmentsTests {
         });
     }
 
+    /// <summary>After a sign-in the failed launch still gives back what was typed, but not the task: it may be another
+    /// person's.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Delayed_failure_after_a_sign_in_restores_the_typed_goal_without_the_task() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            await LaunchWithDraftAsync(rig, path, beforeStart: vm =>
+                vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", null, true, "/repo/a", "Recorded context")));
+            var vm = rig.Vm;
+
+            vm.ForgetNextWork();
+            rig.Failures.OnNext(new LaunchFailure(LaunchedId, "boom"));
+
+            await Assert.That(vm.Goal).IsEqualTo("g");
+            await Assert.That(vm.NextWorkSource).IsNull();
+        });
+    }
+
+    /// <summary>The composed prompt holds the task's context, so a sign-in during the upload stops it being sent.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_sign_in_during_the_upload_sends_no_picked_task_and_keeps_what_was_typed() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            await LaunchWithDraftAsync(rig, path,
+                duringUpload: vm => { vm.ForgetNextWork(); return Task.CompletedTask; },
+                beforeStart: vm => vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", null, true, "/repo/a", "Recorded context")));
+
+            await Assert.That(rig.Launch.Last).IsNull();
+            await Assert.That(rig.Vm.StartError).IsEqualTo(HomeViewModel.TaskPickedBeforeSignIn);
+            await Assert.That(rig.Vm.Goal).IsEqualTo("g");
+            await Assert.That(rig.Vm.Tray.Count).IsEqualTo(1);
+        });
+    }
+
+    /// <summary>A dropped pick puts the launcher back, but never pairs one machine with another's repository.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(true, "studio", "/studio/repo")]
+    [Arguments(false, "box", HomeViewModel.ScratchRepoPath)]
+    public async Task A_dropped_pick_returns_to_the_machine_it_left_only_while_that_is_the_viewers(bool stillListed, string machine, string repo) {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            var vm = rig.Start(path);
+            rig.Daemons.OnNext([Machine("studio", null), Machine("box", null)]);
+            await vm.SelectMachineAsync("studio", isLocal: false);
+            await vm.SelectRepositoryAsync("/studio/repo");
+            var asked = 0;
+
+            await vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", "box", false, "/box/task", "Recorded context"), stillCurrent: () => {
+                if (++asked == 1) return true;
+                if (!stillListed) rig.Daemons.OnNext([Machine("box", null)]);
+                return false;
+            });
+
+            await Assert.That(vm.SelectedMachine).IsEqualTo(machine);
+            await Assert.That(vm.SelectedRepoPath).IsEqualTo(repo);
+            await Assert.That(vm.NextWorkSource).IsNull();
+        });
+    }
+
     /// <summary>A task picked after the launch went out is the composer's now: a late failure hands the files back as a
     /// re-attach line and leaves the newer pick, so the next Start cannot relaunch the failed task.</summary>
     [Test]
