@@ -97,6 +97,20 @@ public class DaemonCommandsStopTests {
         await Assert.That(entries.All(e => e is { State: ResumeState.Interrupted, LastError: "stopped_by_operator" })).IsTrue();
     }
 
+    /// <summary>The lock is held by a daemon that took the name over, so the entries are its own.</summary>
+    [Test]
+    public async Task A_killed_daemons_successor_keeps_its_ledger() {
+        Skip.When(OperatingSystem.IsWindows(), "the control socket is a unix socket");
+        using var child = StartDaemon();
+        var ledger = SeedLedger(("agent-1", ResumeState.Running, null));
+        await using var successor = new FileStream(Daemons.Store.LockPath(Name), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+
+        var exit = await Commands(TimeProvider.System).HandleAsync(["daemon", "stop", "--name", Name]);
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(ledger.ReadAll().Single().State).IsEqualTo(ResumeState.Running);
+    }
+
     /// <summary>A daemon that predates the shutdown frame closes the connection without answering; the
     /// stop falls back to the kill at once rather than waiting out the bound.</summary>
     [Test]

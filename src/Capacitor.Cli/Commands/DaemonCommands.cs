@@ -592,16 +592,14 @@ public sealed class DaemonCommands(
             console.Out.WriteLine($"Daemon '{name}' was not running.");
         }
 
-        MarkLedgerInterrupted(store, name, time, console.Error, KeepsSavedResumes(request, outcome));
-
-        // Clean up the killed daemon's markers. The kill was a SIGKILL, so the
-        // daemon's own Dispose never ran. Do it under the flock: if a `daemon
-        // start` raced in after the kill and took the lock, the fresh PID belongs
-        // to the NEW daemon and TryCleanupMarkersUnderLock (correctly) won't touch
-        // it.
-        TryCleanupMarkersUnderLock(name);
+        // Under the daemon lock, which proves no successor runs: one that does owns the markers and the ledger now.
+        // A process still dying holds it too, and its ledger is marked all the same.
+        if (!TryCleanupMarkersUnderLock(name, MarkInterrupted) && DaemonPidProbe.IsOurDaemon(entry.Pid, entry.StartToken))
+            MarkInterrupted();
 
         return 0;
+
+        void MarkInterrupted() => MarkLedgerInterrupted(store, name, time, console.Error, KeepsSavedResumes(request, outcome));
     }
 
     /// <summary>A killed daemon's agents are not resumed, except those <paramref name="where"/> excludes.
@@ -633,7 +631,7 @@ public sealed class DaemonCommands(
     /// <c>doctor --clean</c> owns that. Returns false if a live daemon
     /// holds the flock (caller should treat the name as running).
     /// </summary>
-    bool TryCleanupMarkersUnderLock(string name) {
+    bool TryCleanupMarkersUnderLock(string name, Action? alsoUnderLock = null) {
         FileStream held;
 
         try {
@@ -647,6 +645,7 @@ public sealed class DaemonCommands(
             try { File.Delete(store.PidPath(name)); } catch { /* best-effort */ }
             try { File.Delete(store.RestartPendingPath(name)); } catch { /* best-effort */ }
             DaemonVersionMarker.Delete(store, name);
+            alsoUnderLock?.Invoke();
         }
 
         return true;

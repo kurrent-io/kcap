@@ -77,8 +77,10 @@ public class AgentResumeCheckTests {
     }
 
     [Test]
-    public async Task Without_an_attached_daemon_the_records_say_what_was_running() {
-        Write("a", ResumeState.Running);
+    [Arguments(ResumeState.Running)]
+    [Arguments(ResumeState.Resuming)]
+    public async Task Without_an_attached_daemon_the_records_say_what_was_running(ResumeState before) {
+        Write("a", before);
         using var check = Check();
         check.BeforeStop();
         Write("a", ResumeState.Interrupted);
@@ -100,6 +102,21 @@ public class AgentResumeCheckTests {
         Write("kept", ResumeState.Resuming);
 
         await Assert.That(check.AfterStop().Names).IsEquivalentTo(["lost"]);
+    }
+
+    [Test]
+    public async Task An_agent_launched_after_the_last_snapshot_is_still_reported() {
+        Attach();
+        Write("older", ResumeState.Interrupted);
+        using var check = Check();
+        check.BeforeStop();
+        ResumeLedgerStore.For(Daemons.Store, Name).Write(
+            ResumeLedgerEntries.For("new", ResumeState.Interrupted) with { UpdatedAt = DateTimeOffset.UtcNow });
+
+        var result = check.AfterStop();
+
+        await Assert.That(result.Names.Count).IsEqualTo(1);
+        await Assert.That(result.Certain).IsTrue();
     }
 
     /// Records that cannot be read before the stop must not pass for nothing running.

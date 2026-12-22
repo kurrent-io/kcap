@@ -18,8 +18,9 @@ public sealed class AgentResumeCheck : IDisposable {
     volatile DaemonStatusDto? _snapshot;
     readonly TimeProvider _time;
     IReadOnlyList<Running> _before = [];
-    // When a stop first began without knowing everything that was running.
-    DateTimeOffset? _unknownSince;
+    DateTimeOffset? _firstStop;
+    // Some stop began without its records readable, so what ran then is not fully known.
+    bool _incomplete;
 
     public AgentResumeCheck(
             DaemonStore store, string daemonName, IObservable<AttachStatus> status, TimeProvider time,
@@ -33,6 +34,7 @@ public sealed class AgentResumeCheck : IDisposable {
 
     /// <summary>Notes what runs now, and keeps what an attempt before this one noted and interrupted.</summary>
     public void BeforeStop() {
+        _firstStop ??= _time.GetUtcNow();
         var attached = _attach is { State: AttachState.Connected } ? _snapshot : null;
         IReadOnlyList<Running> live = attached is null ? []
             : [.. attached.Agents.Where(a => a.Status is not ("Interrupted" or "Completed" or "Failed"))
@@ -48,17 +50,15 @@ public sealed class AgentResumeCheck : IDisposable {
             // An agent that ended on its own since the last attempt has no entry left, so it is not named as lost.
             _before = attached is not null
                 ? [.. live.Concat(_before.Where(a => entries.GetValueOrDefault(a.Id)?.State == ResumeState.Interrupted)).DistinctBy(a => a.Id)]
-                : [.. _before.Concat(entries.Values.Where(e => e.State == ResumeState.Running).Select(Recorded)).DistinctBy(a => a.Id)];
+                : [.. _before.Concat(entries.Values.Where(e => e.State != ResumeState.Interrupted).Select(Recorded)).DistinctBy(a => a.Id)];
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             Console.Error.WriteLine($"kcap: the daemon's resume records could not be read before its stop: {ex.Message}");
             _before = [.. live.Concat(_before).DistinctBy(a => a.Id)];
-            _unknownSince ??= _time.GetUtcNow();
+            _incomplete = true;
         }
     }
 
     public AgentsNotResuming AfterStop() {
-        if (_before.Count == 0 && _unknownSince is null) return AgentsNotResuming.None;
-
         Dictionary<string, ResumeLedgerEntry> entries;
         try {
             entries = ReadEntries();
@@ -67,11 +67,10 @@ public sealed class AgentResumeCheck : IDisposable {
             return new AgentsNotResuming([.. _before.Select(a => a.Name)], Certain: false);
         }
 
-        var certain = _unknownSince is null;
-        // Without a full list from before, whatever was interrupted since is what the stop ended.
-        var ended = _unknownSince is { } since
-            ? _before.Concat(entries.Values.Where(e => e.State == ResumeState.Interrupted && e.UpdatedAt >= since).Select(Recorded)).DistinctBy(a => a.Id)
-            : _before;
+        var certain = !_incomplete;
+        // An agent launched after the last snapshot was not noted, but the stop still leaves its entry interrupted.
+        var ended = _before.Concat(entries.Values.Where(e => e.State == ResumeState.Interrupted && e.UpdatedAt >= _firstStop).Select(Recorded))
+            .DistinctBy(a => a.Id);
         var names = new List<string>();
         foreach (var agent in ended) {
             var entry = entries.GetValueOrDefault(agent.Id);
