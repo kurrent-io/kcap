@@ -110,6 +110,35 @@ public class UnifiedPullRequestReaderTests {
     });
 
     [Test]
+    public Task A_jump_to_a_section_that_is_gone_does_not_take_focus_when_it_returns() => RunOnUiAsync(async () => {
+        await using var h = new PullRequestViewTestHost(unified: true);
+        void NextOverview(bool mergeable) => h.Source.OverviewResponses.Enqueue((subject, _) => {
+            var read = h.Source.Overview(subject);
+            return Task.FromResult(read with { Data = read.Data! with { Mergeable = mergeable } });
+        });
+        NextOverview(mergeable: true);
+        await h.ShowAsync();
+        var reader = (UnifiedPullRequestReader)h.ReaderHost!.Content!;
+        var conflicts = reader.FindControl<TextBlock>("ConflictsHeading")!;
+        await Assert.That(conflicts.IsEffectivelyVisible).IsFalse();
+        ((UnifiedPullRequestPage)reader.DataContext!).Jump("conflicts");
+        AppearanceScope.Pump(h.Window);
+        var refresh = reader.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Content, "Refresh"));
+        await Assert.That(refresh.Focus(NavigationMethod.Tab)).IsTrue();
+
+        NextOverview(mergeable: false);
+        h.Time.Advance(TimeSpan.FromSeconds(26));
+        await WorkspaceFixtures.WaitUntilAsync(() => {
+            AppearanceScope.Pump(h.Window);
+            return h.Model is { HasConflicts: true, IsReading: false } && conflicts.IsEffectivelyVisible;
+        }, what: "the conflict");
+        AppearanceScope.Pump(h.Window);
+
+        await Assert.That(conflicts.IsFocused).IsFalse();
+        await Assert.That(refresh.IsFocused).IsTrue();
+    });
+
+    [Test]
     public Task The_disclosure_toggle_tells_hover_press_and_on_apart() => RunOnUiAsync(async () => {
         await using var h = new PullRequestViewTestHost(unified: true);
         await h.ShowAsync();
