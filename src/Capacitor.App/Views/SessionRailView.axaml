@@ -1318,7 +1318,7 @@
                         <TextBlock x:Name="RailEmptyText" Text="{Binding Rail.EmptyText, FallbackValue='No sessions'}" TextWrapping="Wrap"
                                    Foreground="{StaticResource KcapMutedBrush}" />
                         <Button x:Name="RailClearFiltersButton" Classes="kcapLink" Content="Clear filters"
-                                Command="{Binding Rail.ClearHidingFiltersCommand, FallbackValue={x:Null}}"
+                                Command="{Binding Rail.ClearHidingFiltersCommand, FallbackValue={x:Null}}" Click="OnClearFiltersClick"
                                 IsVisible="{Binding Rail.HasHidingFilters, FallbackValue=False}"
                                 HorizontalAlignment="Left" FontSize="{StaticResource KcapFontSizeSmall}" />
                     </StackPanel>

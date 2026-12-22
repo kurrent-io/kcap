@@ -2643,6 +2643,36 @@ public class MainWindowSmokeTests {
         await Assert.That(host.Rail.Groups.SelectMany(g => g.Sessions).Select(s => s.Id)).IsEquivalentTo(["c1"]);
     });
 
+    /// Clear filters hides itself, so the keyboard user who pressed it lands on the filter button, rows or not.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(true, true)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    [Arguments(false, false)]
+    public Task Clearing_the_filters_by_keyboard_keeps_focus_in_the_sidebar(bool simplified, bool hasRows) => AvaloniaSession.RunOnUiAsync(async () => {
+        using var host = new SearchWindowHost();
+        host.Vm.SimplifiedRail = simplified;
+        if (hasRows)
+            host.Directory.Rows.AddOrUpdate(
+                AgentRow.FromLocal(new("c1", "agent", "claude", "/repo", "Running", null, null, null, DateTime.UtcNow, null, null), new RepoIdentity("path:/repo", "repo")));
+        host.Service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, null));
+        host.Rail.State = RailState.Ended;
+        host.Settle();
+        var clear = host.Named<Button>("RailClearFiltersButton");
+        clear.Focus(NavigationMethod.Tab);
+        await Assert.That(clear.IsFocused).IsTrue();
+
+        host.Window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        host.Window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        host.Settle();
+
+        await Assert.That(host.Rail.State).IsEqualTo(RailState.All);
+        await Assert.That(host.Rail.IsEmpty).IsEqualTo(!hasRows);
+        await Assert.That((host.Window.FocusManager.GetFocusedElement() as Control)?.Name)
+            .IsEqualTo(simplified ? "SimplifiedFilterButton" : "RailFilterButton");
+    });
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Custom_list_settings_stay_announced_when_controls_close() => AvaloniaSession.RunOnUiAsync(async () => {

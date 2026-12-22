@@ -168,6 +168,13 @@ public partial class SessionRailView : UserControl {
                 SimplifiedFilterButton.Focus(InputModality.Method());
         });
 
+    // Clearing hides this button whether or not rows come back; the filter trigger is there either way.
+    void OnClearFiltersClick(object? sender, RoutedEventArgs e) =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => {
+            if (sender is InputElement { IsEffectivelyVisible: false })
+                (Classes.Contains("simplified") ? SimplifiedFilterButton : RailFilterButton).Focus(InputModality.Method());
+        });
+
     // An automation Select() checks a radio without running its Command; a pointer click runs both, and the setting is idempotent.
     void OnSimplifiedChoiceChecked(object? sender, RoutedEventArgs e) {
         if (sender is RadioButton { IsChecked: true, Command: { } command } choice && command.CanExecute(choice.CommandParameter))
