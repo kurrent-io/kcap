@@ -496,11 +496,49 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
 
     int _pickGeneration;
 
-    /// Drops the picked task because whoever picked it may no longer be the one signed in. A launch already sent
-    /// does not hand it back either, should it fail.
+    /// Where the launcher was aimed before the picked task moved it, and the selection count once the task had.
+    (LaunchTarget Target, int Picks)? _beforePick;
+
+    readonly record struct LaunchTarget(string Machine, bool Local, string Repo);
+
+    /// Drops the picked task because whoever picked it may no longer be the one signed in, and takes the launcher off
+    /// the checkout it chose. A launch already sent does not hand the task back either, should it fail.
     public void ForgetNextWork() {
         Interlocked.Increment(ref _pickGeneration);
+        var before = NextWorkSource is null ? null : _beforePick;
+        _beforePick = null;
         ClearNextWorkSource();
+        if (before is { } pick) _ = PutBackAsync(pick.Target, pick.Picks);
+    }
+
+    bool OnMachine(string name, bool isLocal) =>
+        string.Equals(SelectedMachine, name, StringComparison.Ordinal) && RemoteMachineSelected == !isLocal;
+
+    /// Every selection assigns the repository once, so any beyond the ones a pick made are the user's own.
+    bool SelectionsAre(int picks) => Volatile.Read(ref _repoPicks) == picks;
+
+    /// Returns how many repository assignments the switch made.
+    async Task<int> SwitchMachineAsync(string name, bool isLocal, Func<bool> stillWanted) {
+        if (OnMachine(name, isLocal)) return 0;
+        var resetsRepository = !isLocal || RemoteMachineSelected;
+        await SelectMachineAsync(name, isLocal, stillWanted);
+        return resetsRepository && OnMachine(name, isLocal) ? 1 : 0;
+    }
+
+    /// Undoes a pick's own selections, and nothing once the user has made another.
+    async Task PutBackAsync(LaunchTarget target, int picks) {
+        if (!SelectionsAre(picks)) return;
+        Interlocked.Increment(ref _taskPicksInFlight);
+        try {
+            picks += await SwitchMachineAsync(target.Machine, target.Local, () => SelectionsAre(picks));
+            if (!SelectionsAre(picks)) return;
+            // The machine can be out of reach now, and its repository names nothing on another.
+            await SelectRepositoryAsync(OnMachine(target.Machine, target.Local) ? target.Repo : ScratchRepoPath);
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap: could not put the launcher back after a dropped task: {ex.Message}");
+        } finally {
+            Interlocked.Decrement(ref _taskPicksInFlight);
+        }
     }
 
     /// Picks a next-work task for the next launch, on the machine and in the checkout it names when it names one. The
@@ -510,31 +548,16 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     public async Task FillFromNextWorkAsync(NextWork.NextWorkFill fill, Func<bool>? stillCurrent = null) {
         Interlocked.Increment(ref _taskPicksInFlight);
         try {
-            var (machine, local, repo) = (SelectedMachine, !RemoteMachineSelected, SelectedRepoPath);
-            // Every selection assigns the repository once, so any beyond the ones made here are the user's own.
-            var ours = Volatile.Read(ref _repoPicks);
-            bool Untouched() => Volatile.Read(ref _repoPicks) == ours;
-            bool OnMachine(string name, bool isLocal) =>
-                string.Equals(SelectedMachine, name, StringComparison.Ordinal) && RemoteMachineSelected == !isLocal;
+            bool Current() => stillCurrent?.Invoke() != false;
+            var picks = Volatile.Read(ref _repoPicks);
+            // Picking over an earlier task goes back past that one's checkout too.
+            var before = NextWorkSource is not null && _beforePick is { } earlier && earlier.Picks == picks
+                ? earlier.Target
+                : new LaunchTarget(SelectedMachine, !RemoteMachineSelected, SelectedRepoPath);
 
-            async Task SwitchAsync(string name, bool isLocal) {
-                if (OnMachine(name, isLocal)) return;
-                var resetsRepository = !isLocal || RemoteMachineSelected;
-                await SelectMachineAsync(name, isLocal);
-                if (resetsRepository && OnMachine(name, isLocal)) ours++;
-            }
-
-            async Task PutBackAsync() {
-                if (!Untouched()) return;
-                await SwitchAsync(machine, local);
-                if (!Untouched()) return;
-                // The machine can be out of reach now, and its repository names nothing on another.
-                await SelectRepositoryAsync(OnMachine(machine, local) ? repo : ScratchRepoPath);
-            }
-
-            if (fill.Machine is { } wanted) await SwitchAsync(wanted, fill.MachineIsLocal);
-            if (stillCurrent?.Invoke() == false) {
-                await PutBackAsync();
+            if (fill.Machine is { } wanted) picks += await SwitchMachineAsync(wanted, fill.MachineIsLocal, Current);
+            if (!Current()) {
+                await PutBackAsync(before, picks);
                 return;
             }
             // A refused switch (a daemon not yet listed as the viewer's) leaves another machine selected, where the task's
@@ -543,13 +566,14 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
                 fill = fill with { Machine = null, RepoPath = null, AwaitsCheckout = true };
             // A repository already chosen for something else is not this task's: left selected, Start would run it there.
             if ((fill.RepoPath ?? (fill.AwaitsCheckout ? ScratchRepoPath : null)) is { } path) {
-                ours++;
+                picks++;
                 await SelectRepositoryAsync(path);
-                if (stillCurrent?.Invoke() == false) {
-                    await PutBackAsync();
+                if (!Current()) {
+                    await PutBackAsync(before, picks);
                     return;
                 }
             }
+            _beforePick = (before, picks);
             NextWorkSource = fill;
         } finally {
             Interlocked.Decrement(ref _taskPicksInFlight);
@@ -1913,7 +1937,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// harness sources to that machine's own advertised set and resets the vendor off one it
     /// cannot host. A remote name that fails the ownership filter is refused outright — the
     /// selection is left exactly as it was, the same as clicking a menu row that was never offered.
-    public async Task SelectMachineAsync(string daemonName, bool isLocal) {
+    /// stillWanted is asked once that lookup is done, before anything changes.
+    public async Task SelectMachineAsync(string daemonName, bool isLocal, Func<bool>? stillWanted = null) {
         if (isLocal) {
             var wasRemote = RemoteMachineSelected;
             SetMachineSelection(daemonName, remote: false);
@@ -1931,6 +1956,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         DaemonInfo? match = null;
         foreach (var d in await OwnRemoteDaemonsAsync())
             if (string.Equals(d.Name, daemonName, StringComparison.Ordinal)) { match = d; break; }
+        if (stillWanted?.Invoke() == false) return;
         if (match is null) return; // not one of the viewer's own daemons — never guess ownership
 
         var machine = new MachineOption(match.Name, false, match.Connected, match.Platform,

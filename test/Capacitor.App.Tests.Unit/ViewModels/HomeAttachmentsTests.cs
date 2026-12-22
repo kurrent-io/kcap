@@ -525,12 +525,14 @@ public class HomeAttachmentsTests {
     /// <summary>The user can choose a repository while a pick is still finding out whether it may switch machine.</summary>
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_dropped_pick_leaves_a_repository_chosen_while_its_machine_was_checked() {
+    [Arguments("viewer-1")]
+    [Arguments("viewer-2")]
+    public async Task A_dropped_pick_leaves_a_repository_chosen_while_its_machine_was_checked(string owner) {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             using var tmp = TempDir.WithPathTo("app-state.json", out var path);
             using var rig = new Rig();
             var vm = rig.Start(path);
-            rig.Daemons.OnNext([Machine("box", null) with { OwnerUserId = "viewer-2" }]);
+            rig.Daemons.OnNext([Machine("box", null) with { OwnerUserId = owner }]);
             await vm.SelectRepositoryAsync("/repo/before");
             var viewer = new TaskCompletionSource();
             rig.ViewerGate = viewer.Task;
@@ -541,6 +543,39 @@ public class HomeAttachmentsTests {
             await fill;
 
             await Assert.That(vm.SelectedRepoPath).IsEqualTo("/repo/chosen");
+            await Assert.That(vm.RemoteMachineSelected).IsFalse();
+        });
+    }
+
+    /// <summary>With the task gone, nothing on the launcher explains its checkout, so the next launch must not run there.
+    /// A repository the user chose after the pick is theirs.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(null, "/studio/repo")]
+    [Arguments("/studio/chosen", "/studio/chosen")]
+    public async Task Forgetting_a_picked_task_takes_the_launcher_off_the_checkout_it_chose(string? chosenSince, string expected) {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            var vm = rig.Start(path);
+            rig.Daemons.OnNext([Machine("studio", null), Machine("box", null)]);
+            await vm.SelectMachineAsync("studio", isLocal: false);
+            await vm.SelectRepositoryAsync("/studio/repo");
+            await vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", "box", false, "/box/a", "Recorded context"));
+            await vm.FillFromNextWorkAsync(new("wi:b", "B-2 Other", "B-2 Other", "box", false, "/box/b", "Recorded context"));
+            await Assert.That(vm.SelectedRepoPath).IsEqualTo("/box/b");
+            if (chosenSince is not null) {
+                await vm.SelectMachineAsync("studio", isLocal: false);
+                await vm.SelectRepositoryAsync(chosenSince);
+            }
+
+            vm.ForgetNextWork();
+
+            // Nobody awaits the way back, which reads the saved choices from disk.
+            var started = System.Diagnostics.Stopwatch.StartNew();
+            while (vm.SelectedRepoPath != expected && started.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(10);
+            await Assert.That(vm.SelectedMachine).IsEqualTo("studio");
+            await Assert.That(vm.SelectedRepoPath).IsEqualTo(expected);
         });
     }
 
