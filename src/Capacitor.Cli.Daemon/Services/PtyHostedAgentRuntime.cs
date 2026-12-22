@@ -24,6 +24,8 @@ namespace Capacitor.Cli.Daemon.Services;
 /// <paramref name="inputLog"/>: the session is recorded here, so each message it writes goes into the log, in the
 /// order of the writes, and anything else that could submit suspends stamping
 /// <paramref name="agentId"/>: the agent this runtime writes for, which a dispatch's entry names; required with a log
+/// <paramref name="resumed"/>: the agent carries on a session, so its prompt box on screen shows it is up as surely as
+/// SessionStart, which a starved CPU can lose on the way
 /// </summary>
 internal sealed partial class PtyHostedAgentRuntime(
         string vendor, IPtyProcess pty, TimeProvider time, bool approvalsDisabled = false,
@@ -32,7 +34,8 @@ internal sealed partial class PtyHostedAgentRuntime(
         bool awaitsSessionStart = false,
         bool confirmsLaunchPrompt = false,
         InputLog? inputLog = null,
-        string? agentId = null) : IHostedAgentRuntime {
+        string? agentId = null,
+        bool resumed = false) : IHostedAgentRuntime {
     readonly string? _agentId = inputLog is null || agentId is { Length: > 0 }
         ? agentId
         : throw new ArgumentException("A recorded session's runtime names the agent its dispatches go to", nameof(agentId));
@@ -490,6 +493,8 @@ internal sealed partial class PtyHostedAgentRuntime(
                 await _sessionStarted.Task.WaitAsync(LaunchPromptPoll, time, ct);
             } catch (TimeoutException) { }
 
+            if (resumed && PromptBoxStands) NoteSessionStarted();
+
             if (time.GetElapsedTime(started) >= LaunchPromptConfirmWait) _overdue.TrySetResult();
         }
     }
@@ -620,6 +625,9 @@ internal sealed partial class PtyHostedAgentRuntime(
             await Task.Delay(quietFor < LaunchPromptQuietWindow ? LaunchPromptQuietWindow - quietFor : LaunchPromptPoll, time, _disposal.Token);
         }
     }
+
+    bool PromptBoxStands =>
+        Volatile.Read(ref _promptShown) == 1 && time.GetElapsedTime(Volatile.Read(ref _promptShownAt)) >= LaunchPromptQuietWindow;
 
     /// <summary>Quiet alone is no proof: Claude can go silent between erasing a dialog and drawing its prompt again. A
     /// turn the dialog interrupted keeps drawing once it is answered, so a prompt box that has stood through the quiet
