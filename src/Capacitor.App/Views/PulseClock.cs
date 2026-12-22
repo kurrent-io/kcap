@@ -109,7 +109,7 @@ public static class PulseClock {
 
     // Everything changed before a frame is drawn is one repaint, so glass lying between two markers that changed in
     // separate calls is patched too. A slow frame takes in several UI turns, so a change, and the glass repainted for
-    // it, counts until its own is drawn.
+    // it, counts until its own is drawn. One skipped because the surface was not ready counts as drawn.
     static void RepaintGlassAround(IReadOnlyList<Visual> changed) {
         var glass = BackdropBlur.RepaintGlassAround(Undrawn.SelectMany(static visuals => visuals).Concat(changed).Distinct());
         if (changed.Select(ElementComposition.GetElementVisual).FirstOrDefault(visual => visual is not null) is not { } drawn) return;

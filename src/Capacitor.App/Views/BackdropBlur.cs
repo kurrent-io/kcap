@@ -116,10 +116,11 @@ public sealed class BackdropBlur : Control {
         }
         if (repainted is not { } bounds) return;
 
+        var padding = 2 / root.RenderScaling;
         var waiting = Attached.Where(glass => glass.IsEffectivelyVisible && ReferenceEquals(TopLevel.GetTopLevel(glass), root)).ToList();
         for (var i = 0; i < waiting.Count; i++) {
-            // The rectangle is padded by a device pixel and rounded out to whole ones.
-            if (AreaIn(root, waiting[i]) is not { } area || !bounds.Inflate(2).Intersects(area)) continue;
+            // The rectangle is padded by a device pixel and rounded out to whole ones, whatever the window's scale.
+            if (AreaIn(root, waiting[i]) is not { } area || !bounds.Inflate(padding).Intersects(area)) continue;
             waiting[i].InvalidateVisual();
             glassRepainted.Add(waiting[i]);
             waiting.RemoveAt(i);
