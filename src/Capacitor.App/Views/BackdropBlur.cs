@@ -95,17 +95,20 @@ public sealed class BackdropBlur : Control {
 
     /// Repaints in full all glass that repainting <paramref name="changed"/> would repaint a patch of. The blur reads
     /// only what is repainted, so a patch blurred on its own shows as a box against the glass around it. Call it
-    /// once, in the same UI turn as the changes: a frame later, the box would flash instead.
-    internal static void RepaintGlassAround(IEnumerable<Visual> changed) {
-        if (Attached.Count == 0) return;
+    /// once, in the same UI turn as the changes: a frame later, the box would flash instead. Returns the glass it
+    /// repaints, which is part of the same frame's change.
+    internal static IReadOnlyList<Visual> RepaintGlassAround(IEnumerable<Visual> changed) {
+        if (Attached.Count == 0) return [];
+        var repainted = new List<Visual>();
         foreach (var window in changed.GroupBy(TopLevel.GetTopLevel)) {
-            if (window.Key is { } root) RepaintGlassAround(root, window);
+            if (window.Key is { } root) RepaintGlassAround(root, window, repainted);
         }
+        return repainted;
     }
 
     // Avalonia repaints one rectangle around everything that changed in a window, so glass is patched by lying
     // anywhere in it, touching a changed visual or not, and each glass added can widen it.
-    static void RepaintGlassAround(TopLevel root, IEnumerable<Visual> changed) {
+    static void RepaintGlassAround(TopLevel root, IEnumerable<Visual> changed, List<Visual> glassRepainted) {
         var window = new Rect(root.Bounds.Size);
         Rect? repainted = null;
         foreach (var visual in changed) {
@@ -118,6 +121,7 @@ public sealed class BackdropBlur : Control {
             // The rectangle is padded by a device pixel and rounded out to whole ones.
             if (AreaIn(root, waiting[i]) is not { } area || !bounds.Inflate(2).Intersects(area)) continue;
             waiting[i].InvalidateVisual();
+            glassRepainted.Add(waiting[i]);
             waiting.RemoveAt(i);
             bounds = bounds.Union(area);
             i = -1;
