@@ -1363,8 +1363,15 @@ internal partial class AgentOrchestrator {
                 // A stop while the entry waited for the lane withdrew it.
                 if (!_resumeCandidates.ContainsKey(entry.AgentId)) return;
 
-                attempt = new ResumeAttempt(ct);
-                _resumeAttempts[entry.AgentId] = attempt;
+                // The stop that killed the predecessor can mark the entry after this daemon has read it.
+                if (TryReadLedger(entry.AgentId) is not { State: ResumeState.Interrupted, LastError: ResumeLedgerStore.StoppedByOperatorReason })
+                    _resumeAttempts[entry.AgentId] = attempt = new ResumeAttempt(ct);
+            }
+
+            if (attempt is null) {
+                LogResumeOutcome(entry.AgentId, DescribeResume(ResumeOutcome.Interrupted, ResumeLedgerStore.StoppedByOperatorReason));
+                if (!entry.Launch.IsPrivate) await ReportResumeFailedAsync(entry, ResumeLedgerStore.StoppedByOperatorReason, null, ct);
+                return;
             }
 
             var outcome = await ResumeEntryAsync(entry, attempt.Token);

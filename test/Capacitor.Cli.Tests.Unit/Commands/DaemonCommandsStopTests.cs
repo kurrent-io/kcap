@@ -24,9 +24,9 @@ public class DaemonCommandsStopTests {
         new(Daemons.Store, Config.Root, Resolutions.None(Config.Root), Home,
             TestHarnesses.All(), TestBinaries.None, time, new StandardStreams(Out, Err, TextReader.Null));
 
-    DummyProcess StartDaemon() {
+    DummyProcess StartDaemon(string instanceId = "") {
         var child = DummyProcess.StartSleep(120);
-        File.WriteAllText(Daemons.Store.PidPath(Name), $"{child.Pid}\n{ProcessStartToken.ForPid(child.Pid)}\n");
+        File.WriteAllText(Daemons.Store.PidPath(Name), $"{child.Pid}\n{ProcessStartToken.ForPid(child.Pid)}\n{instanceId}");
         return child;
     }
 
@@ -110,7 +110,7 @@ public class DaemonCommandsStopTests {
         var ledger = SeedLedger(("left", ResumeState.Running, null), ("taken", ResumeState.Running, null));
         foreach (var entry in ledger.ReadAll()) ledger.Write(entry with { DaemonInstanceId = "killed" });
         _ = FakeControlSocket.AnswerOnce(Daemons.Store, Name, reply: null,
-            afterReply: () => ledger.Write(ledger.TryRead("taken")! with { DaemonInstanceId = "successor" }));
+            beforeReply: () => ledger.Write(ledger.TryRead("taken")! with { DaemonInstanceId = "successor" }));
         await using var held = new FileStream(Daemons.Store.LockPath(Name), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var pidFile = $"{other.Pid}\n{ProcessStartToken.ForPid(other.Pid)}\n";
         // Swapped after the stop has read which process to end, as a successor does.
@@ -122,6 +122,33 @@ public class DaemonCommandsStopTests {
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(ledger.TryRead("left")!.State).IsEqualTo(ResumeState.Interrupted);
         await Assert.That(ledger.TryRead("taken")!.State).IsEqualTo(ResumeState.Running);
+    }
+
+    /// <summary>The pid file names the killed daemon's instance, so its first agent is known as its own and a successor's is not,
+    /// whether the successor still holds the name or has already come and gone.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task An_agent_first_started_during_the_stop_is_marked_and_a_successors_is_not(bool successorHolds) {
+        Skip.When(OperatingSystem.IsWindows(), "the control socket is a unix socket");
+        using var child = StartDaemon("killed");
+        using var other = DummyProcess.StartSleep(120);
+        await using var held = successorHolds
+            ? new FileStream(Daemons.Store.LockPath(Name), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None) : null;
+        _ = FakeControlSocket.AnswerOnce(Daemons.Store, Name, reply: null, beforeReply: () => {
+            var ledger = SeedLedger(("first", ResumeState.Running, null), ("next", ResumeState.Resuming, null));
+            ledger.Write(ledger.TryRead("first")! with { DaemonInstanceId = "killed" });
+            ledger.Write(ledger.TryRead("next")! with { DaemonInstanceId = "successor" });
+        });
+        var swapped = SwapPidFileOnceGoneAsync(child, successorHolds ? $"{other.Pid}\n{ProcessStartToken.ForPid(other.Pid)}\n" : null);
+
+        var exit = await Commands(TimeProvider.System).HandleAsync(["daemon", "stop", "--name", Name]);
+        await swapped;
+
+        var after = ResumeLedgerStore.For(Daemons.Store, Name);
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(after.TryRead("first")!.State).IsEqualTo(ResumeState.Interrupted);
+        await Assert.That(after.TryRead("next")!.State).IsEqualTo(ResumeState.Resuming);
     }
 
     async Task SwapPidFileOnceGoneAsync(DummyProcess child, string? content) {

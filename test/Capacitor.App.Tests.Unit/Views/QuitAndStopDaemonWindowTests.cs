@@ -35,8 +35,9 @@ public class QuitAndStopDaemonWindowTests {
 
             await Assert.That(window.MessageScroll.Offset.Y).IsGreaterThan(0);
         } finally {
-            ((QuitAndStopDaemonViewModel)window.DataContext!).Dispose();
-            window.Hide();
+            // Without its view model nothing holds the close.
+            window.DataContext = null;
+            window.Close();
         }
     });
 
