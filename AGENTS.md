@@ -130,8 +130,9 @@ running notes file that every PR edits.
   Antigravity, which runs one process per turn, reads every turn's prompt from stdin.
 - **A Claude launch prompt waits for SessionStart with no time limit.** A first-run screen fires no
   hook and reads as a settled composer, so a paste or a retry Enter on a timer answers it and the
-  prompt is lost. With hooks wired only SessionStart, a relayed turn or a fresh agent's transcript
-  releases the hold; a timeout that falls back to pasting undoes this. An enabled plugin with no
+  prompt is lost. With hooks wired only SessionStart, a relayed turn, a fresh agent's transcript or a
+  resumed agent's prompt box standing through the quiet window releases the hold, the box because a
+  starved CPU can lose the notice of an agent that is up; a timeout that falls back to pasting undoes this. An enabled plugin with no
   install record counts as wired, because Claude installs it on the first start, the one this exists
   for, and the project's settings outrank the account's. Do not add more guesses about whether Claude
   will load a plugin: what kcap cannot see counts as wired, because a wrong hold shows its warning and
