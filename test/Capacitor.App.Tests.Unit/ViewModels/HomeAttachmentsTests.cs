@@ -547,6 +547,35 @@ public class HomeAttachmentsTests {
         });
     }
 
+    /// <summary>The same choice made while the account still holds is not lost to the task's machine either, whether the
+    /// account goes before the pick ends or not.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_repository_chosen_while_a_picks_machine_is_checked_wins_over_the_tasks_own(bool accountHolds) {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            var vm = rig.Start(path);
+            rig.Daemons.OnNext([Machine("box", null)]);
+            await vm.SelectRepositoryAsync("/repo/before");
+            var viewer = new TaskCompletionSource();
+            rig.ViewerGate = viewer.Task;
+            var asked = 0;
+
+            var fill = vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", "box", false, "/box/task", "Recorded context"),
+                stillCurrent: () => ++asked == 1 || accountHolds);
+            await vm.SelectRepositoryAsync("/repo/chosen");
+            viewer.SetResult();
+            await fill;
+
+            await Assert.That(vm.RemoteMachineSelected).IsFalse();
+            await Assert.That(vm.SelectedRepoPath).IsEqualTo("/repo/chosen");
+            await Assert.That(vm.NextWorkSource?.Key).IsEqualTo(accountHolds ? "wi:a" : null);
+        });
+    }
+
     /// <summary>With the task gone, nothing on the launcher explains its checkout, so the next launch must not run there.
     /// A repository the user chose after the pick is theirs.</summary>
     [Test]

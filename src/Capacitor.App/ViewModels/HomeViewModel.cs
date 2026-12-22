@@ -555,17 +555,19 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
                 ? earlier.Target
                 : new LaunchTarget(SelectedMachine, !RemoteMachineSelected, SelectedRepoPath);
 
-            if (fill.Machine is { } wanted) picks += await SwitchMachineAsync(wanted, fill.MachineIsLocal, Current);
+            if (fill.Machine is { } wanted) picks += await SwitchMachineAsync(wanted, fill.MachineIsLocal, () => Current() && SelectionsAre(picks));
             if (!Current()) {
                 await PutBackAsync(before, picks);
                 return;
             }
+            // A selection made during the switch wins, as one made right after the pick would.
+            var chosenSince = !SelectionsAre(picks);
             // A refused switch (a daemon not yet listed as the viewer's) leaves another machine selected, where the task's
             // path names nothing: the task waits for its checkout instead.
-            if (fill.Machine is { } target && !OnMachine(target, fill.MachineIsLocal))
+            if (!chosenSince && fill.Machine is { } target && !OnMachine(target, fill.MachineIsLocal))
                 fill = fill with { Machine = null, RepoPath = null, AwaitsCheckout = true };
             // A repository already chosen for something else is not this task's: left selected, Start would run it there.
-            if ((fill.RepoPath ?? (fill.AwaitsCheckout ? ScratchRepoPath : null)) is { } path) {
+            if (!chosenSince && (fill.RepoPath ?? (fill.AwaitsCheckout ? ScratchRepoPath : null)) is { } path) {
                 picks++;
                 await SelectRepositoryAsync(path);
                 if (!Current()) {
