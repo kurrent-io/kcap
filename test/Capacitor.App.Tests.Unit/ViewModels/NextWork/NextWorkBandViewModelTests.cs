@@ -309,7 +309,8 @@ public class NextWorkBandViewModelTests {
     public async Task Another_account_never_sees_the_previous_ones_rows(bool throughSignOut) {
         var api = Api(Row("wi:a", "work_item", "A-1 Fix it", 2, 1));
         using var lane = new BehaviorSubject<ServerLaneStatus>(Connected("maya"));
-        using var band = Band(api);
+        var forgotten = 0;
+        using var band = new NextWorkBandViewModel(api, new FakeTimeProvider(Now), forgetPick: () => forgotten++);
         band.WatchLane(lane);
         band.Pin();
         await Assert.That(band.Cards.Single().Key).IsEqualTo("wi:a");
@@ -317,9 +318,13 @@ public class NextWorkBandViewModelTests {
         var answer = new TaskCompletionSource();
         api.SnapshotGate = answer.Task;
         api.Snapshot = Only(Row("wi:b", "work_item", "B-2 Other", 2, 1));
-        if (throughSignOut) lane.OnNext(new(ServerLaneState.SignedOut));
+        if (throughSignOut) {
+            lane.OnNext(new(ServerLaneState.SignedOut));
+            await Assert.That(forgotten).IsEqualTo(1);
+        }
         lane.OnNext(Connected("sam"));
         await Assert.That(band.Cards).IsEmpty();
+        await Assert.That(forgotten).IsGreaterThan(0);
 
         answer.SetResult();
         await Assert.That(band.Cards.Single().Key).IsEqualTo("wi:b");
@@ -374,8 +379,8 @@ public class NextWorkBandViewModelTests {
         var api = Api(Row("wi:a", "work_item", "A-1 Fix it", 2, 1));
         using var lane = new BehaviorSubject<ServerLaneStatus>(Connected("maya"));
         using var signIns = new Subject<System.Reactive.Unit>();
-        var forgotten = false;
-        using var band = new NextWorkBandViewModel(api, new FakeTimeProvider(Now), forgetPick: () => forgotten = true);
+        var forgotten = 0;
+        using var band = new NextWorkBandViewModel(api, new FakeTimeProvider(Now), forgetPick: () => forgotten++);
         band.WatchLane(lane);
         band.WatchSignIns(signIns);
         var answer = new TaskCompletionSource();
@@ -384,12 +389,14 @@ public class NextWorkBandViewModelTests {
 
         signIns.OnNext(System.Reactive.Unit.Default);
         await Assert.That(band.Cards).IsEmpty();
-        await Assert.That(forgotten).IsTrue();
+        await Assert.That(forgotten).IsEqualTo(1);
 
         lane.OnNext(new(ServerLaneState.Connecting));
         lane.OnNext(Connected(account));
         answer.SetResult();
         await Assert.That(band.Cards.Single().Key).IsEqualTo("wi:b");
+        // A task picked from the new rows is not the old account's.
+        await Assert.That(forgotten).IsEqualTo(1);
     }
 
     /// Reading the keys seen last time is part of the first refresh, and the account can change during it.

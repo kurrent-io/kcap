@@ -2294,9 +2294,11 @@ public partial class App : Application {
 
         // Hold the dialog on success so "Signed in…" is readable, refresh app state in parallel,
         // then close. Closed below is still the ONE finish path for cancel/quiesce.
+        var announced = false;
         void OnSignInChanged(object? _, PropertyChangedEventArgs e) {
-            if (e.PropertyName == nameof(SignInStepViewModel.Satisfied) && graph.SignIn.Satisfied)
-                _ = CloseSignInAfterSuccessAsync(window, refreshAppState);
+            if (e.PropertyName != nameof(SignInStepViewModel.Satisfied) || !graph.SignIn.Satisfied) return;
+            announced = true;
+            _ = CloseSignInAfterSuccessAsync(window, refreshAppState);
         }
 
         graph.SignIn.PropertyChanged += OnSignInChanged;
@@ -2304,7 +2306,7 @@ public partial class App : Application {
             graph.SignIn.PropertyChanged -= OnSignInChanged;
             _signInWindow = null;
             _signInGraph  = null;
-            _reauthSettle = FinishSignInAsync(graph, refreshAppState);
+            _reauthSettle = FinishSignInAsync(graph, refreshAppState && !announced);
         };
 
         _signInWindow = window;
@@ -2345,8 +2347,8 @@ public partial class App : Application {
     async Task FinishSignInAsync(ReauthGraph graph, bool refreshAppState) {
         try {
             await graph.CloseAsync(CancellationToken.None);
-            // Success path already refreshed before close; call again so a manual close after
-            // Satisfied still clears the banner if the hold was interrupted.
+            // Only for an attempt that succeeded while the window was closing. Announcing one sign-in twice would clear
+            // a task picked in between.
             if (refreshAppState && graph.SignIn.Satisfied) await RefreshAfterReauthAsync();
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: sign-in dialog teardown failed: {ex.Message}");

@@ -478,7 +478,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
 
     public const string PickTaskRepository = "Pick this task's repository before you start: no checkout of it is known on your machines.";
 
-    public const string TaskPickedBeforeSignIn = "Not started: a sign-in finished while this was being sent, so its task was cleared. Pick the task again, then start.";
+    public const string TaskPickedBeforeSignIn = "Not started: your sign-in changed while this was being sent, so its task was cleared. Pick the task again, then start.";
 
     /// Raised after a band row filled the composer, so the view can draw the eye to it.
     public IObservable<Unit> ComposerFills => _composerFills;
@@ -499,7 +499,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// Drops the picked task because whoever picked it may no longer be the one signed in. A launch already sent
     /// does not hand it back either, should it fail.
     public void ForgetNextWork() {
-        _pickGeneration++;
+        Interlocked.Increment(ref _pickGeneration);
         ClearNextWorkSource();
     }
 
@@ -510,33 +510,43 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     public async Task FillFromNextWorkAsync(NextWork.NextWorkFill fill, Func<bool>? stillCurrent = null) {
         Interlocked.Increment(ref _taskPicksInFlight);
         try {
-            bool OnTasksMachine() => fill.Machine is not { } want
-                || (string.Equals(SelectedMachine, want, StringComparison.Ordinal) && RemoteMachineSelected == !fill.MachineIsLocal);
             var (machine, local, repo) = (SelectedMachine, !RemoteMachineSelected, SelectedRepoPath);
-            // A selection made since is the user's own and stays.
-            async Task PutBackAsync(string? ours) {
-                if (!OnTasksMachine() || !string.Equals(SelectedRepoPath, ours, StringComparison.Ordinal)) return;
-                bool OnMachineBefore() => string.Equals(SelectedMachine, machine, StringComparison.Ordinal) && RemoteMachineSelected != local;
-                if (!OnMachineBefore()) await SelectMachineAsync(machine, local);
-                // The machine can be out of reach now, and its repository names nothing on another.
-                await SelectRepositoryAsync(OnMachineBefore() ? repo ?? ScratchRepoPath : ScratchRepoPath);
+            // Every selection assigns the repository once, so any beyond the ones made here are the user's own.
+            var ours = Volatile.Read(ref _repoPicks);
+            bool Untouched() => Volatile.Read(ref _repoPicks) == ours;
+            bool OnMachine(string name, bool isLocal) =>
+                string.Equals(SelectedMachine, name, StringComparison.Ordinal) && RemoteMachineSelected == !isLocal;
+
+            async Task SwitchAsync(string name, bool isLocal) {
+                if (OnMachine(name, isLocal)) return;
+                var resetsRepository = !isLocal || RemoteMachineSelected;
+                await SelectMachineAsync(name, isLocal);
+                if (resetsRepository && OnMachine(name, isLocal)) ours++;
             }
 
-            if (!OnTasksMachine()) await SelectMachineAsync(fill.Machine!, fill.MachineIsLocal);
+            async Task PutBackAsync() {
+                if (!Untouched()) return;
+                await SwitchAsync(machine, local);
+                if (!Untouched()) return;
+                // The machine can be out of reach now, and its repository names nothing on another.
+                await SelectRepositoryAsync(OnMachine(machine, local) ? repo : ScratchRepoPath);
+            }
+
+            if (fill.Machine is { } wanted) await SwitchAsync(wanted, fill.MachineIsLocal);
             if (stillCurrent?.Invoke() == false) {
-                await PutBackAsync(SelectedRepoPath);
+                await PutBackAsync();
                 return;
             }
             // A refused switch (a daemon not yet listed as the viewer's) leaves another machine selected, where the task's
             // path names nothing: the task waits for its checkout instead.
-            if (!OnTasksMachine()) fill = fill with { Machine = null, RepoPath = null, AwaitsCheckout = true };
+            if (fill.Machine is { } target && !OnMachine(target, fill.MachineIsLocal))
+                fill = fill with { Machine = null, RepoPath = null, AwaitsCheckout = true };
             // A repository already chosen for something else is not this task's: left selected, Start would run it there.
             if ((fill.RepoPath ?? (fill.AwaitsCheckout ? ScratchRepoPath : null)) is { } path) {
-                var selecting = SelectRepositoryAsync(path);
-                var ours = SelectedRepoPath;
-                await selecting;
+                ours++;
+                await SelectRepositoryAsync(path);
                 if (stillCurrent?.Invoke() == false) {
-                    await PutBackAsync(ours);
+                    await PutBackAsync();
                     return;
                 }
             }
@@ -2340,7 +2350,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         var request = new LaunchRequest(
             draft.Machine, draft.RepoPath, draft.Vendor, draft.Goal, draft.Model, draft.Effort,
             draft.PermissionMode, attachmentIds, draft.CodexPosture, BaseRef: draft.BaseRef, AccountId: draft.AccountId,
-            NextWorkTargetKey: picked is { IsLaunchTarget: true } ? picked.Key : null);
+            NextWorkTargetKey: picked is { IsLaunchTarget: true } ? picked.Key : null,
+            StillWanted: picked is null ? null : () => pickGeneration == Volatile.Read(ref _pickGeneration));
         // Captured BEFORE the call, never after: the whole point is to notice a navigation that
         // changed WHILE the launch was in flight.
         var generation = _navigationGeneration?.Invoke() ?? 0;
@@ -2352,6 +2363,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             _signInRequired.OnNext(outcome.Unauthorized);
             if (outcome.Unauthorized)
                 StartError = null;
+            else if (outcome.Withdrawn)
+                StartError = TaskPickedBeforeSignIn;
             else if (SameLaunchTarget(draft.RepoPath, draft.Machine, draft.Remote))
                 ShowLaunchRefusal(FriendlyLaunchFailure(outcome.Error, machine: draft.Machine), !draft.Remote);
             return;

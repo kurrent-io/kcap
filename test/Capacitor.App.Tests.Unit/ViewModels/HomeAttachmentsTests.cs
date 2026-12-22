@@ -33,6 +33,17 @@ public class HomeAttachmentsTests {
         }
     }
 
+    /// Answers as the server connection does when what it was asked to send changes while it waits.
+    sealed class WaitingLaunchClient(Action during) : ILaunchClient {
+        public Task<LaunchOutcome> StartAsync(LaunchRequest request, CancellationToken ct) {
+            during();
+            var wanted = request.StillWanted?.Invoke() ?? true;
+            return Task.FromResult(new LaunchOutcome(wanted, wanted ? LaunchedId : null, null, Withdrawn: !wanted));
+        }
+
+        public Task<IReadOnlySet<string>?> GetLaunchFeaturesAsync(CancellationToken ct) => Task.FromResult<IReadOnlySet<string>?>(null);
+    }
+
     /// Pushes a LaunchFailure for the accepted id before the invoke returns, so the failure is
     /// buffered before StartAsync ever registers the launch.
     sealed class FailureBeforeReturnLaunchClient : ILaunchClient {
@@ -75,6 +86,7 @@ public class HomeAttachmentsTests {
         public ScriptedUploader Uploader { get; } = new();
         public Subject<LaunchFailure> Failures { get; } = new();
         public FakeTimeProvider Time { get; } = new();
+        public Task ViewerGate { get; set; } = Task.CompletedTask;
         public BehaviorSubject<ServerLaneStatus> Lane { get; } = new(new ServerLaneStatus(ServerLaneState.Connected));
         public BehaviorSubject<IReadOnlyList<DaemonInfo>> Daemons { get; } = new([]);
         public FakeAgentDirectory Directory { get; } = new();
@@ -92,7 +104,7 @@ public class HomeAttachmentsTests {
             Vm = new HomeViewModel(
                 Daemon, new AppStateStore(statePath), launch ?? Launch, () => Task.FromResult<string[]>([]), Time,
                 shutdown: Shutdown.Token,
-                daemons: Daemons, viewerId: _ => Task.FromResult<string?>("viewer-1"), laneStatus: Lane,
+                daemons: Daemons, viewerId: async _ => { await ViewerGate; return "viewer-1"; }, laneStatus: Lane,
                 launchFailures: Failures, directory: Directory, uploader: Uploader,
                 listing: Listing, localAccounts: LocalAccounts) { OpenFolderPrivacySettings = openFolderPrivacySettings };
             return Vm;
@@ -487,6 +499,48 @@ public class HomeAttachmentsTests {
             await Assert.That(rig.Vm.StartError).IsEqualTo(HomeViewModel.TaskPickedBeforeSignIn);
             await Assert.That(rig.Vm.Goal).IsEqualTo("g");
             await Assert.That(rig.Vm.Tray.Count).IsEqualTo(1);
+        });
+    }
+
+    /// <summary>A launch can wait for a connection, and the sign-in can change during that wait too.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_sign_in_while_the_launch_waits_for_a_connection_withdraws_the_picked_task() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            HomeViewModel vm = null!;
+            vm = rig.Start(path, launch: new WaitingLaunchClient(() => vm.ForgetNextWork()));
+            await vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", null, true, "/repo/a", "Recorded context"));
+            vm.Goal = "g";
+
+            await vm.StartCommand.Execute();
+
+            await Assert.That(vm.StartError).IsEqualTo(HomeViewModel.TaskPickedBeforeSignIn);
+            await Assert.That(vm.Goal).IsEqualTo("g");
+            await Assert.That(vm.NextWorkSource).IsNull();
+        });
+    }
+
+    /// <summary>The user can choose a repository while a pick is still finding out whether it may switch machine.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_dropped_pick_leaves_a_repository_chosen_while_its_machine_was_checked() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            var vm = rig.Start(path);
+            rig.Daemons.OnNext([Machine("box", null) with { OwnerUserId = "viewer-2" }]);
+            await vm.SelectRepositoryAsync("/repo/before");
+            var viewer = new TaskCompletionSource();
+            rig.ViewerGate = viewer.Task;
+
+            var fill = vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", "box", false, "/box/task", "Recorded context"), stillCurrent: () => false);
+            await vm.SelectRepositoryAsync("/repo/chosen");
+            viewer.SetResult();
+            await fill;
+
+            await Assert.That(vm.SelectedRepoPath).IsEqualTo("/repo/chosen");
         });
     }
 

@@ -170,10 +170,7 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
         }
         var switched = _account is not null && !string.Equals(_account, subject, StringComparison.Ordinal);
         _account = subject;
-        if (switched) {
-            Retire(unavailable: false);
-            _forgetPick?.Invoke();
-        }
+        if (switched) Retire(unavailable: false);
         if (connected || switched) RefreshInBackground();
     }
 
@@ -183,13 +180,15 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
     public void WatchSignIns(IObservable<Unit> signIns) {
         _signIns?.Dispose();
         _signIns = signIns.Subscribe(_ => {
+            // Rows read from here on are the new account's, so the connection naming it later is no change.
+            _account = null;
             Retire(unavailable: false);
-            _forgetPick?.Invoke();
             RefreshInBackground();
         });
     }
 
-    /// <summary>Forgets everything read for the account that is gone, a snapshot held under the pointer included.</summary>
+    /// <summary>Forgets everything read for the account that is gone, a snapshot held under the pointer and the task picked
+    /// into the composer included.</summary>
     void Retire(bool unavailable) {
         _generation++;
         _snapshot    = null;
@@ -199,6 +198,7 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
         _unavailable = unavailable;
         Arrange();
         RaiseStatus();
+        _forgetPick?.Invoke();
     }
 
     public void Dispose() {

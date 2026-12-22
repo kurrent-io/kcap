@@ -8,6 +8,8 @@ namespace Capacitor.Client;
 /// "vendor default" — the wire's own conventions (the server rejects a null model; the daemon
 /// treats whitespace as no request). BaseRef null starts the worktree from the checkout's HEAD.
 /// Visibility is the server's word (none or org); null leaves the agent to its owner.
+/// StillWanted is asked, on any thread, once a connection is ready and before the launch is sent: waiting for
+/// one can outlast the sign-in the launch was made under.
 public sealed record LaunchRequest(
     string DaemonName, string RepoPath, string Vendor, string? Prompt,
     string Model = "", string? Effort = null, string? PermissionMode = null,
@@ -17,12 +19,13 @@ public sealed record LaunchRequest(
     string? BaseRef = null,
     string? AccountId = null,
     string? NextWorkTargetKey = null,
+    Func<bool>? StillWanted = null,
     string? Visibility = null);
 
 /// Unauthorized marks a server 401 — the caller routes it to sign-in instead of rendering the
 /// raw transport message. Unconfirmed marks a call lost after it reached the hub: the server may
-/// have accepted the launch, and only its agent appearing says so.
-public sealed record LaunchOutcome(bool Started, string? AgentId, string? Error, bool Unauthorized = false, bool Unconfirmed = false);
+/// have accepted the launch, and only its agent appearing says so. Withdrawn marks one StillWanted stopped.
+public sealed record LaunchOutcome(bool Started, string? AgentId, string? Error, bool Unauthorized = false, bool Withdrawn = false, bool Unconfirmed = false);
 
 /// Starting a session goes through the SERVER, not the local socket: the local Spawn frame
 /// resolves against the daemon's PTY launchers (claude and codex only), while the server's
