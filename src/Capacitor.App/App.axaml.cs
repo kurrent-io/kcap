@@ -11,6 +11,7 @@ using System.Reactive.Disposables;
 using System.Reactive.Concurrency;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
+using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
@@ -3872,18 +3873,29 @@ public partial class App : Application {
 
     // Safe to run again after a disposal that failed partway: what has settled returns at once.
     async Task SettleCommittingWorkAsync() {
-        if (_signInWindow is { } signIn) signIn.Close();
-        if (_reauthSettle is { } reauthSettle) await reauthSettle.ConfigureAwait(false);
+        await RunEachAsync(
+            () => { _signInWindow?.Close(); return Task.CompletedTask; },
+            () => _reauthSettle ?? Task.CompletedTask,
+            () => Task.WhenAll(_settingsImports.Select(async run => await run.CancelAsync().ConfigureAwait(false))),
+            // An in-flight sign-in always settles, mutations get a bounded chance
+            // to — both while the UI is still up, before teardown.
+            () => QuiesceAppAsync(_wizardAuth, _historyImport, _localInstall, _lifecycle, _lane, QuiesceShutdownCap, _time, _localUpgrade,
+                _localSearch)).ConfigureAwait(false);
+    }
 
-        await Task.WhenAll(_settingsImports.Select(run => run.CancelAsync())).ConfigureAwait(false);
-
-        // An in-flight sign-in always settles, mutations get a bounded chance
-        // to — both while the UI is still up, before teardown.
-        if (_wizardAuth is not null || _historyImport is not null || _localInstall is not null || _lifecycle is not null
-         || _lane is not null || _localUpgrade is not null || _localSearch is not null)
-            await QuiesceAppAsync(_wizardAuth, _historyImport, _localInstall, _lifecycle, _lane, QuiesceShutdownCap, _time, _localUpgrade,
-                    _localSearch)
-                .ConfigureAwait(false);
+    /// <summary>Runs every step in order even when one fails, so no work that is committing loses its wait to another's
+    /// failure. Throws the first failure once all have run.</summary>
+    internal static async Task RunEachAsync(params Func<Task>[] steps) {
+        ExceptionDispatchInfo? first = null;
+        foreach (var step in steps) {
+            try {
+                await step().ConfigureAwait(false);
+            } catch (Exception ex) {
+                if (first is null) first = ExceptionDispatchInfo.Capture(ex);
+                else Console.Error.WriteLine($"kcap app: another step failed while settling its running work: {ex}");
+            }
+        }
+        first?.Throw();
     }
 
     // Runs after the UI disposables (DisposeUiThenConfirmShutdownAsync), so _home is already gone
@@ -3935,12 +3947,13 @@ public partial class App : Application {
             DaemonLifecycleController? lifecycle, DaemonMutationLane? lane, TimeSpan cap, TimeProvider time,
             LocalUpgradeController? upgrade = null, LocalSearchController? search = null) {
         var authTerminal = CancelAndAwaitAuthAsync(auth);
-        if (import is not null) await import.CancelActiveRunAsync().ConfigureAwait(false);
-        if (install is not null) await install.SettleAsync().ConfigureAwait(false);
-        if (upgrade is not null) await upgrade.SettleAsync().ConfigureAwait(false);
-        if (search is not null) await search.SettleAsync().ConfigureAwait(false);
-        await authTerminal.ConfigureAwait(false);
-        await AwaitQuiescedAsync(() => QuiesceLifecycleAndLaneAsync(lifecycle, lane), cap, time).ConfigureAwait(false);
+        await RunEachAsync(
+            () => import?.CancelActiveRunAsync() ?? Task.CompletedTask,
+            () => install?.SettleAsync() ?? Task.CompletedTask,
+            () => upgrade?.SettleAsync() ?? Task.CompletedTask,
+            () => search?.SettleAsync() ?? Task.CompletedTask,
+            () => authTerminal,
+            () => AwaitQuiescedAsync(() => QuiesceLifecycleAndLaneAsync(lifecycle, lane), cap, time)).ConfigureAwait(false);
     }
 
     // Composes the controller's QuiescedAsync with the lane's (covers main-window Start/Retry too); CancellationToken.None — the bound is AwaitQuiescedAsync's own race against Task.Delay(cap).

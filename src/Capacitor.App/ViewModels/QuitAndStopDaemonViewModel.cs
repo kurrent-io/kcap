@@ -113,16 +113,13 @@ public sealed class QuitAndStopDaemonViewModel : ReactiveObject, IDisposable {
         return $"The daemon stopped, but {agents} {(lost.Certain ? "won't" : "may not")} resume";
     }
 
-    const int MaxNamed = 5;
-
     static string NotResumingMessage(AgentsNotResuming lost) {
         if (lost.Names.Count == 0)
             return "kcap couldn't read the daemon's records, so it can't tell which agents were saved.\n\nAfter you reopen kcap, check any sessions you left running.";
-        var shown = lost.Names.Count > MaxNamed + 1 ? lost.Names.Take(MaxNamed).Append($"{lost.Names.Count - MaxNamed} more") : lost.Names;
         var one = lost.Names.Count == 1;
         return $"{(lost.Certain ? "" : "kcap couldn't confirm that every agent was saved. ")}"
              + $"{(one ? "This agent" : "These agents")} {(lost.Certain ? "won't" : "may not")} start again when the daemon does:\n\n"
-             + string.Join("\n", shown.Select(name => $"• {name}"))
+             + string.Join("\n", lost.Names.Select(name => $"• {name}"))
              + $"\n\nAfter you reopen kcap, open {(one ? "its session" : "their sessions")} to see where {(one ? "it" : "they")} stopped.";
     }
 

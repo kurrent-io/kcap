@@ -97,16 +97,20 @@ public class DaemonCommandsStopTests {
         await Assert.That(entries.All(e => e is { State: ResumeState.Interrupted, LastError: "stopped_by_operator" })).IsTrue();
     }
 
-    /// <summary>A live daemon's pid file is what makes the lock's holder a successor, whose entries are its own;
-    /// <c>daemon doctor</c> holds the same lock and owns nothing.</summary>
+    /// <summary>The operator ended the killed daemon's agents, so a successor holding the name must not find them
+    /// resumable; what it has taken over or started carries its own instance id and is left alone.
+    /// <c>daemon doctor</c> holds the same lock and names no process.</summary>
     [Test]
-    [Arguments(true, ResumeState.Running)]
-    [Arguments(false, ResumeState.Interrupted)]
-    public async Task A_killed_daemons_ledger_is_left_alone_only_for_a_successor(bool successor, ResumeState after) {
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_killed_daemons_entries_are_marked_but_not_a_successors(bool successor) {
         Skip.When(OperatingSystem.IsWindows(), "the control socket is a unix socket");
         using var child = StartDaemon();
         using var other = DummyProcess.StartSleep(120);
-        var ledger = SeedLedger(("agent-1", ResumeState.Running, null));
+        var ledger = SeedLedger(("left", ResumeState.Running, null), ("taken", ResumeState.Running, null));
+        foreach (var entry in ledger.ReadAll()) ledger.Write(entry with { DaemonInstanceId = "killed" });
+        _ = FakeControlSocket.AnswerOnce(Daemons.Store, Name, reply: null,
+            afterReply: () => ledger.Write(ledger.TryRead("taken")! with { DaemonInstanceId = "successor" }));
         await using var held = new FileStream(Daemons.Store.LockPath(Name), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var pidFile = $"{other.Pid}\n{ProcessStartToken.ForPid(other.Pid)}\n";
         // Swapped after the stop has read which process to end, as a successor does.
@@ -116,7 +120,8 @@ public class DaemonCommandsStopTests {
         await swapped;
 
         await Assert.That(exit).IsEqualTo(0);
-        await Assert.That(ledger.ReadAll().Single().State).IsEqualTo(after);
+        await Assert.That(ledger.TryRead("left")!.State).IsEqualTo(ResumeState.Interrupted);
+        await Assert.That(ledger.TryRead("taken")!.State).IsEqualTo(ResumeState.Running);
     }
 
     async Task SwapPidFileOnceGoneAsync(DummyProcess child, string? content) {

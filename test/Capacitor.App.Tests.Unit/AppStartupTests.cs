@@ -649,6 +649,19 @@ public class AppStartupTests {
         await Assert.That(calls).IsEquivalentTo([3], CollectionOrdering.Matching);
     }
 
+    [Test]
+    public async Task A_failed_settle_step_does_not_skip_the_ones_after_it() {
+        var ran = new List<int>();
+
+        var settle = () => AppUnderTest.RunEachAsync(
+            () => throw new InvalidOperationException("close"),
+            () => { ran.Add(1); return Task.FromException(new IOException("wait")); },
+            () => { ran.Add(2); return Task.CompletedTask; });
+
+        await Assert.That(settle).Throws<InvalidOperationException>();
+        await Assert.That(ran).IsEquivalentTo([1, 2], CollectionOrdering.Matching);
+    }
+
     // Shutdown awaits DaemonLifecycleController.QuiescedAsync (mutations are never
     // abandoned) but only up to a cap, since an internally-triggered mutation has no shutdown-token
     // wiring of its own. AwaitQuiescedAsync is the seam DisposeAndShutdownAsync wires it

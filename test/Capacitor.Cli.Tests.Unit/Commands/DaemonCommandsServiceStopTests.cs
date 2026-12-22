@@ -68,6 +68,29 @@ public class DaemonCommandsServiceStopTests {
         await Assert.That(ledger.ReadAll().Single().State).IsEqualTo(keep ? ResumeState.Running : ResumeState.Interrupted);
     }
 
+    /// <summary>The daemon's pid file goes before its agents are saved, so its absence is no sign that it has ended.</summary>
+    [Test]
+    [Arguments(true, 0)]
+    [Arguments(false, 1)]
+    public async Task A_keep_agents_stop_waits_for_the_manager_to_release_a_daemon_with_no_pid_file(bool released, int expectedExit) {
+        var manager = new RecordingServiceManager(new() { [Name] = "/opt/kcap/kcap-daemon" }) {
+            StopEndsAgents = true, Holds = new(released ? [true, true, false] : [true]),
+        };
+        var time = new FakeTimeProvider();
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var run = Commands(manager, time).Stop(["--keep-agents"]);
+        for (var steps = 0; !run.IsCompleted; steps++) {
+            if (steps > 2000) throw new TimeoutException("the stop never gave up waiting under the fake clock");
+            await Assert.That(manager.Stopped).IsEmpty();
+            time.Advance(TimeSpan.FromMilliseconds(500));
+            await Task.Delay(1);
+        }
+
+        await Assert.That(await run).IsEqualTo(expectedExit);
+        await Assert.That(manager.Stopped.Count).IsEqualTo(released ? 1 : 0);
+    }
+
     /// <summary>A kept agent's process ends with the stop on every platform, so the line says it is relaunched
     /// on its session, and that a turn in flight was cut off rather than kept.</summary>
     [Test]

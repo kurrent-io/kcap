@@ -508,6 +508,7 @@ public sealed class DaemonCommands(
         }
 
         var outcome = ShutdownOutcome.NoAnswer;
+        HashSet<string?> owners = [];
 
         try {
             // entry is bound ONCE above and reused for both the ownership classification and (on
@@ -544,6 +545,8 @@ public sealed class DaemonCommands(
 
                 return 1;
             }
+
+            owners = LedgerOwners();
 
             // Re-checked after the wait: a daemon that finished its stop just past the bound has left its
             // ledger as it meant to, and its pid may already name another process.
@@ -595,13 +598,16 @@ public sealed class DaemonCommands(
             console.Out.WriteLine($"Daemon '{name}' was not running.");
         }
 
-        // Under the daemon lock, which proves no successor runs: one that does owns the markers and the ledger now.
-        // The dying process or a `daemon doctor` can hold the lock too, so only a live daemon's pid file says successor.
+        // At once, so a successor still booting does not resume what the operator ended. It stamps its own instance id on
+        // every entry it takes over, so one still carrying an id from before the stop is not its own.
+        MarkInterrupted(e => owners.Contains(e.DaemonInstanceId));
+
+        // Any other entry may be a successor's, unless the daemon lock proves that none runs.
         var deadline = time.GetUtcNow() + SuccessorWait;
-        while (!TryCleanupMarkersUnderLock(name, MarkInterrupted)) {
+        while (!TryCleanupMarkersUnderLock(name, () => MarkInterrupted(_ => true))) {
             if (DaemonPidProbe.ValidatedPid(store, name) is { } holder && holder != entry.Pid) break;
             if (time.GetUtcNow() >= deadline) {
-                MarkInterrupted();
+                console.Error.WriteLine($"Daemon '{name}': its lock stayed held, so an agent started during the stop may resume at the next start.");
                 break;
             }
             await Task.Delay(TimeSpan.FromMilliseconds(100), time);
@@ -609,7 +615,20 @@ public sealed class DaemonCommands(
 
         return 0;
 
-        void MarkInterrupted() => MarkLedgerInterrupted(store, name, time, console.Error, KeepsSavedResumes(request, outcome));
+        void MarkInterrupted(Func<ResumeLedgerEntry, bool> owned) {
+            var unsaved = KeepsSavedResumes(request, outcome);
+            MarkLedgerInterrupted(store, name, time, console.Error, e => owned(e) && unsaved?.Invoke(e) is not false);
+        }
+
+        // Empty unless the pid file still names the daemon afterwards: it gives up its name before it exits.
+        HashSet<string?> LedgerOwners() {
+            try {
+                var ids = ResumeLedgerStore.For(store, name, time).ReadAll().Select(e => e.DaemonInstanceId).ToHashSet();
+                return DaemonPidProbe.ReadPidFile(store, name) == entry ? ids : [];
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                return [];
+            }
+        }
     }
 
     /// <summary>A killed daemon's agents are not resumed, except those <paramref name="where"/> excludes.

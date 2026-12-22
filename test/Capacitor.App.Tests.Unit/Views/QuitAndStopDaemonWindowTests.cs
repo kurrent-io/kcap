@@ -19,6 +19,27 @@ public class QuitAndStopDaemonWindowTests {
         return window;
     }
 
+    /// With no pointer, the names past the fold are reached by focusing the text.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_long_list_of_agents_scrolls_from_the_keyboard() => AvaloniaSession.RunOnUiAsync(async () => {
+        string[] names = [.. Enumerable.Range(1, 30).Select(n => $"agent {n:00}")];
+        var window = Show(() => Task.FromResult(new QuitStopResult(true, new AgentsNotResuming(names, true))));
+        try {
+            window.StopButton.Command!.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+
+            await Assert.That(window.MessageScroll.Focus()).IsTrue();
+            window.KeyPressQwerty(PhysicalKey.PageDown, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+
+            await Assert.That(window.MessageScroll.Offset.Y).IsGreaterThan(0);
+        } finally {
+            ((QuitAndStopDaemonViewModel)window.DataContext!).Dispose();
+            window.Hide();
+        }
+    });
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     [Arguments(false)]

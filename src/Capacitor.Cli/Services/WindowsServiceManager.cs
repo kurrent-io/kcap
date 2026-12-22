@@ -38,6 +38,9 @@ sealed class WindowsServiceManager(
 
     public bool StopEndsAgents => true;
 
+    // By pid, not state: a daemon the service is already stopping does not read as running.
+    public bool HoldsProcess(string serviceId) => pipe.Send("status", Quick)?.Status is not { Pid: null };
+
     public static string EnvironmentFilePath(ConfigRoot config, string id) => config.Path($"daemon-service-{id}.env.json");
 
     public IReadOnlyList<GeneratedFile> GenerateFiles(ServiceSpec spec) =>

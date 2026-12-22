@@ -23,6 +23,11 @@ sealed class RecordingServiceManager(Dictionary<string, string?> binaries) : ISe
 
     public bool StopEndsAgents { get; init; }
 
+    /// <summary>What each successive query says; the last one repeats.</summary>
+    public Queue<bool> Holds { get; init; } = new([false]);
+
+    public bool HoldsProcess(string serviceId) => Holds.Count > 1 ? Holds.Dequeue() : Holds.Peek();
+
     public string Describe() => "fake";
     public string UnitDirectory => "";
     public IReadOnlyList<GeneratedFile> GenerateFiles(ServiceSpec spec) => [];

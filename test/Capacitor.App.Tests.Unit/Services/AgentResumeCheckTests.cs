@@ -20,6 +20,11 @@ public class AgentResumeCheckTests {
         _service.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap() with { Agents = [.. agents] });
     }
 
+    void WriteTitled(string id, ResumeState state, DateTimeOffset updatedAt) {
+        var entry = ResumeLedgerEntries.For(id, state);
+        ResumeLedgerStore.For(Daemons.Store, Name).Write(entry with { UpdatedAt = updatedAt, Launch = entry.Launch with { Title = id } });
+    }
+
     static AgentStatusDto Agent(string id, string status = "Running", string kind = "agent") =>
         new(id, kind, "claude", "/src/repo", status, null, null, null, DateTime.UnixEpoch, null, null, Title: id);
 
@@ -107,15 +112,14 @@ public class AgentResumeCheckTests {
     [Test]
     public async Task An_agent_launched_after_the_last_snapshot_is_still_reported() {
         Attach();
-        Write("older", ResumeState.Interrupted);
+        WriteTitled("older", ResumeState.Interrupted, DateTimeOffset.UnixEpoch);
         using var check = Check();
         check.BeforeStop();
-        ResumeLedgerStore.For(Daemons.Store, Name).Write(
-            ResumeLedgerEntries.For("new", ResumeState.Interrupted) with { UpdatedAt = DateTimeOffset.UtcNow });
+        WriteTitled("new", ResumeState.Interrupted, DateTimeOffset.UtcNow);
 
         var result = check.AfterStop();
 
-        await Assert.That(result.Names.Count).IsEqualTo(1);
+        await Assert.That(result.Names).IsEquivalentTo(["new"]);
         await Assert.That(result.Certain).IsTrue();
     }
 
@@ -132,14 +136,13 @@ public class AgentResumeCheckTests {
         check.BeforeStop();
         if (readableAfter) {
             await held.DisposeAsync();
-            ResumeLedgerStore.For(Daemons.Store, Name).Write(
-                ResumeLedgerEntries.For("a", ResumeState.Interrupted) with { UpdatedAt = DateTimeOffset.UtcNow });
-            Write("older", ResumeState.Interrupted);
+            WriteTitled("new", ResumeState.Interrupted, DateTimeOffset.UtcNow);
+            WriteTitled("older", ResumeState.Interrupted, DateTimeOffset.UnixEpoch);
         }
 
         var result = check.AfterStop();
 
         await Assert.That(result.Certain).IsFalse();
-        await Assert.That(result.Names.Count).IsEqualTo(readableAfter ? 1 : 0);
+        await Assert.That(result.Names).IsEquivalentTo(readableAfter ? ["new"] : Array.Empty<string>());
     }
 }

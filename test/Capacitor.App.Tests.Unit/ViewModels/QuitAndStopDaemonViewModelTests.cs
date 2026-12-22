@@ -30,6 +30,19 @@ public class QuitAndStopDaemonViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public Task Every_agent_that_will_not_resume_is_named() => AvaloniaSession.WithImmediateRxScheduler(async () => {
+        string[] names = [.. Enumerable.Range(1, 12).Select(n => $"agent {n:00}")];
+        using var vm = new QuitAndStopDaemonViewModel(
+            new BehaviorSubject<DaemonActivity?>(null), () => true,
+            () => Task.FromResult(new QuitStopResult(true, new AgentsNotResuming(names, true))), () => { });
+
+        await vm.StopCommand.Execute().ToTask();
+
+        await Assert.That(names.Where(name => !vm.Message.Contains(name))).IsEmpty();
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public Task An_unknown_loss_is_said_before_the_app_quits() => AvaloniaSession.WithImmediateRxScheduler(async () => {
         var quits = 0;
         using var vm = new QuitAndStopDaemonViewModel(

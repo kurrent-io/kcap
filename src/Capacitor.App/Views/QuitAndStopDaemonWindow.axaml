@@ -19,9 +19,13 @@
             <TextBlock Text="{Binding Title}" TextWrapping="Wrap" Width="400" HorizontalAlignment="Left"
                        FontSize="{StaticResource KcapFontSizeHeading}" FontWeight="SemiBold" LineHeight="26" LetterSpacing="-0.2"
                        Foreground="{StaticResource KcapTextBrush}" />
-            <TextBlock Margin="0,14,0,0" Width="400" HorizontalAlignment="Left" Text="{Binding Message}" TextWrapping="Wrap"
-                       AutomationProperties.LiveSetting="Polite"
-                       FontSize="{StaticResource KcapFontSizeBody}" LineHeight="21" Foreground="{StaticResource KcapMutedBrush}" />
+            <!-- A stop can leave more agents to name than fit; focusable then, so the list scrolls from the keyboard. -->
+            <ScrollViewer x:Name="MessageScroll" Margin="0,14,0,0" MaxHeight="360" Focusable="{Binding !CanCancel}"
+                          AutomationProperties.Name="Details">
+                <TextBlock Width="400" HorizontalAlignment="Left" Text="{Binding Message}" TextWrapping="Wrap"
+                           AutomationProperties.LiveSetting="Polite"
+                           FontSize="{StaticResource KcapFontSizeBody}" LineHeight="21" Foreground="{StaticResource KcapMutedBrush}" />
+            </ScrollViewer>
             <ProgressBar Margin="0,16,0,0" Height="4" IsVisible="{Binding IsStopping}"
                          views:BusyIndicator.IsBusy="{Binding IsStopping}" Foreground="{StaticResource KcapActivityBrush}"
                          AutomationProperties.Name="Stopping the daemon" />
