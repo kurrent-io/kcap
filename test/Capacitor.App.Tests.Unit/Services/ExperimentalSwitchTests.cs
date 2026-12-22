@@ -31,12 +31,15 @@ public class ExperimentalSwitchTests {
     }
 
     [Test]
-    public async Task A_switch_saved_from_another_profile_applies_and_no_profile_reads_off() {
+    public async Task A_switch_saved_from_another_profile_applies_with_or_without_a_profile() {
         var store = new ExperimentalSettingsStore(Config.Root);
         await store.SetAsync("other", Id, true, CancellationToken.None);
 
         await Assert.That(new ExperimentalSwitch(store, "work", Feature).IsOn).IsTrue();
-        await Assert.That(new ExperimentalSwitch(store, null, Feature).IsOn).IsFalse();
+        await Assert.That(new ExperimentalSwitch(store, null, Feature).IsOn).IsTrue();
+
+        await store.SetAsync("other", ExperimentalFeatures.SimplifiedSidebar.Id, false, CancellationToken.None);
+        await Assert.That(new ExperimentalSwitch(store, null, ExperimentalFeatures.SimplifiedSidebar).IsOn).IsFalse();
     }
 
     [Test]
