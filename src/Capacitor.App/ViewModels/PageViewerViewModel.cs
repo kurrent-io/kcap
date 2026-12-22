@@ -70,7 +70,7 @@ public sealed class PageViewerViewModel : ReactiveObject {
     public string Title { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
 
     /// Who published the page being shown; null unless one is. Drawn by the app, outside the page's reach.
-    public string? Byline => IsReady ? _byline : null;
+    public string? Byline => IsReady && !IsClosed ? _byline : null;
     string? _byline;
 
     /// The host document for the WebView; null after a read that found no page.
@@ -184,6 +184,7 @@ public sealed class PageViewerViewModel : ReactiveObject {
     public void Close() {
         if (IsClosed) return;
         IsClosed = true;
+        this.RaisePropertyChanged(nameof(Byline));
         _generation++;
         PendingExternalUrl = null;
         Page = null;

@@ -13,7 +13,8 @@ public class PageBylineTests {
     [Arguments(true, "Ada", "u1", "Ada", "Published by you")]
     [Arguments(false, "Ada", "u2", "Brin", "Published by Brin · Owned by Ada")]
     [Arguments(true, "Ada", "u2", "Brin", "Published by Brin · Owned by you")]
-    [Arguments(true, "Ada", "u1-legacy", "Ada", "Published by you")]
+    [Arguments(true, "Ada", "u2", "Ada", "Published by Ada · Owned by you")]
+    [Arguments(false, "Ada", "u2", "Ada", "Published by Ada · Owned by Ada")]
     [Arguments(false, "Ada", "u2", null, "Published by someone in your org · Owned by Ada")]
     [Arguments(false, " ", "u1", null, "Published by someone in your org")]
     [Arguments(false, null, "u2", null, "Published by someone in your org · Owned by someone in your org")]
@@ -21,8 +22,10 @@ public class PageBylineTests {
         await Assert.That(PageByline.For(Page(mine, owner), new ArtefactVersionDto(3, publisher, publishedBy))).IsEqualTo(expected);
 
     [Test]
-    public async Task A_server_without_version_records_leaves_the_owner_as_the_publisher() =>
-        await Assert.That(PageByline.For(Page(false, "Ada"), null)).IsEqualTo("Published by Ada");
+    public async Task An_unknown_publisher_is_not_taken_to_be_the_owner() {
+        await Assert.That(PageByline.For(Page(false, "Ada"), null)).IsEqualTo("Owned by Ada");
+        await Assert.That(PageByline.For(Page(true, null), new ArtefactVersionDto(3, null, null))).IsEqualTo("Owned by you");
+    }
 
     [Test]
     [Arguments(false, "Ada", "Ada · ")]

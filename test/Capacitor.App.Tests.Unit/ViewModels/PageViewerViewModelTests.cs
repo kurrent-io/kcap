@@ -46,10 +46,23 @@ public class PageViewerViewModelTests {
         await Assert.That(h.Vm.Byline).IsNull();
 
         await h.Vm.LoadAsync(CancellationToken.None);
-        await Assert.That(h.Vm.Byline).IsEqualTo("Published by you");
+        await Assert.That(h.Vm.Byline).IsEqualTo("Owned by you");
 
         h.Vm.SignedOut();
         await Assert.That(h.Vm.Byline).IsNull();
+    }
+
+    [Test]
+    public async Task Closing_the_page_takes_its_byline_away() {
+        var h = new Harness();
+        h.Source.EnqueueContent(new PageContentRead.Found(Page(), 3, "<p>a</p>"));
+        await h.Vm.LoadAsync(CancellationToken.None);
+        var seen = new List<string?>();
+        h.Vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(PageViewerViewModel.Byline)) seen.Add(h.Vm.Byline); };
+
+        h.Vm.Close();
+
+        await Assert.That(seen).IsEquivalentTo(new string?[] { null });
     }
 
     [Test]
