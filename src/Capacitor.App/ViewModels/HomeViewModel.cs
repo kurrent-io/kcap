@@ -2278,9 +2278,15 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     internal static bool HasPrompt(string? goal, int stagedFiles) => !string.IsNullOrWhiteSpace(goal) || stagedFiles > 0;
 
     async Task StartAsync() {
+        var pickGeneration = _pickGeneration;
         // A pick that failed has told its own caller.
         while (!_settlingPicks.IsCompleted)
             await _settlingPicks.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+        // What the launcher holds now is not what was on it when Start was pressed.
+        if (pickGeneration != _pickGeneration) {
+            StartError = TaskPickedBeforeSignIn;
+            return;
+        }
         // A pending account captures no draft: sending one would launch under a default nobody chose.
         if (!_accountChooser.IsResolved) {
             if (_accountChooser.State == AccountSelectionState.ExplicitInvalid) RefuseAccount(_accountChooser.InvalidReason!);
@@ -2290,7 +2296,6 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         // Captured before anything can await: an upload takes time the user can spend re-pointing
         // the launcher, and the files must reach the machine the composer was aimed at.
         var picked = NextWorkSource;
-        var pickGeneration = _pickGeneration;
         if (HasRepository(picked) && string.IsNullOrEmpty(SelectedRepoPath)) {
             StartError = PickTaskRepository;
             return;

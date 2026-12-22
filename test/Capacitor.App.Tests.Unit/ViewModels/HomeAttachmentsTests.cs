@@ -584,7 +584,7 @@ public class HomeAttachmentsTests {
     }
 
     /// <summary>A pick moves the launcher before it shows its task, so a launch sent in between would carry the typed text
-    /// to the task's checkout without the task.</summary>
+    /// to the task's checkout without the task. One whose account goes meanwhile is not sent at all.</summary>
     [Test]
     [NotInParallel("AvaloniaSession")]
     [Arguments(true)]
@@ -600,19 +600,24 @@ public class HomeAttachmentsTests {
             vm.Goal = "g";
             var viewer = new TaskCompletionSource();
             rig.ViewerGate = viewer.Task;
-            var asked = 0;
 
             var fill = vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", "box", false, "/box/task", "Recorded context"),
-                stillCurrent: () => ++asked == 1 || accountHolds);
+                stillCurrent: () => accountHolds);
             var start = vm.StartCommand.Execute().ToTask();
+            if (!accountHolds) vm.ForgetNextWork();
             rig.ViewerGate = Task.CompletedTask;
             viewer.SetResult();
             await fill;
             await start;
 
-            var sent = rig.Launch.Last!;
-            await Assert.That((sent.DaemonName, sent.RepoPath)).IsEqualTo(accountHolds ? ("box", "/box/task") : ("studio", "/studio/prior"));
-            await Assert.That(sent.Prompt!.Contains("Recorded context", StringComparison.Ordinal)).IsEqualTo(accountHolds);
+            if (accountHolds) {
+                await Assert.That((rig.Launch.Last!.DaemonName, rig.Launch.Last!.RepoPath)).IsEqualTo(("box", "/box/task"));
+                await Assert.That(rig.Launch.Last!.Prompt!).Contains("Recorded context");
+                return;
+            }
+            await Assert.That(rig.Launch.Last).IsNull();
+            await Assert.That(vm.StartError).IsEqualTo(HomeViewModel.TaskPickedBeforeSignIn);
+            await Assert.That((vm.SelectedMachine, vm.SelectedRepoPath, vm.Goal)).IsEqualTo(("studio", "/studio/prior", "g"));
         });
     }
 
