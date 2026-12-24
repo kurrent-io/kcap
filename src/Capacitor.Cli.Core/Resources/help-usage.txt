@@ -52,7 +52,7 @@ Harness setup nudges:
   harness reset <vendor…>|--all    Offer a previously-dismissed harness again
 
 Export:
-  export <session-id> --format atif --output <new-file.json>  Export a recorded trajectory for Harbor
+  export <session-id> --format atif|openai --output <new-file>  Export a trajectory for Harbor or SFT tooling
 
 Agents:
   agent start <vendor> [-d] [--worktree] [--private] [--title T] [-- <args>]  Start a daemon-hosted agent
