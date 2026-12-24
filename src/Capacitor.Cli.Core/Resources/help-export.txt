@@ -47,8 +47,8 @@ reasoning stays in reasoning_content for trainers that support it. Empty steps a
 reasoning are omitted. Canonical event boundaries are preserved; adjacent assistant events are
 not merged.
 Assistant tool calls use id, type=function, and function.name, with function.arguments encoded
-as a JSON string. Results follow as tool messages with tool_call_id and content. Secret and
-supplied-value redaction finishes before arguments are serialized.
+as a JSON string. Results are tool messages with tool_call_id and content, at their recorded
+event positions. Secret and supplied-value redaction finishes before arguments are serialized.
 Timestamps, usage, tool definitions, repository and harness metadata, and attachments are not
-included; no tools catalog is synthesized. A trajectory with no exportable messages fails the
-export rather than writing an empty row.
+included; no tools catalog is synthesized. A trajectory with no exportable messages or no
+assistant message fails the export rather than writing an unusable row.

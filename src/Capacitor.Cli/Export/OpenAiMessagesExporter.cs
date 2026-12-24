@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -17,16 +18,25 @@ internal static class OpenAiMessagesExporter {
     }
 
     internal static JsonObject Convert(JsonObject trajectory) {
-        var messages = new JsonArray();
+        var projected = new List<ProjectedMessage>();
+        var sequence = 0;
         foreach (var node in (JsonArray)trajectory["steps"]!) {
             if (node is not JsonObject step) throw new JsonException("Invalid trajectory step.");
-            AddStep(step, messages);
+            AddStep(step, projected, ref sequence);
         }
-        if (messages.Count == 0) throw new JsonException("Trajectory has no exportable messages.");
+        if (projected.Count == 0) throw new JsonException("Trajectory has no exportable messages.");
+        if (!projected.Any(message => message.Message["role"]?.GetValue<string>() == "assistant"))
+            throw new JsonException("Trajectory has no assistant message.");
+
+        IEnumerable<ProjectedMessage> ordered = projected.All(message => message.EventNumber is not null)
+            ? projected.OrderBy(message => message.EventNumber).ThenBy(message => message.Sequence)
+            : projected;
+        var messages = new JsonArray();
+        foreach (var message in ordered) messages.Add((JsonNode)message.Message);
         return new JsonObject { ["messages"] = messages };
     }
 
-    static void AddStep(JsonObject step, JsonArray messages) {
+    static void AddStep(JsonObject step, List<ProjectedMessage> messages, ref int sequence) {
         var source = AtifExporter.Text(step, "source") ?? throw new JsonException("Trajectory step has no source.");
         if (source is not ("system" or "user" or "agent")) throw new JsonException($"Invalid trajectory step source '{source}'.");
         var content = AtifExporter.Text(step, "message") ?? "";
@@ -64,18 +74,28 @@ internal static class OpenAiMessagesExporter {
             }
             message["tool_calls"] = converted;
         }
-        messages.Add((JsonNode)message);
+        messages.Add(new ProjectedMessage(EventNumber(step), sequence++, message));
 
         if (results is null) return;
         foreach (var node in results) {
             if (node is not JsonObject result) throw new JsonException("Invalid tool result.");
             var id = AtifExporter.Text(result, "source_call_id") ?? throw new JsonException("Tool result has no source call id.");
             if (!callIds.Contains(id)) throw new JsonException($"Tool result has no preceding call: {id}.");
-            messages.Add((JsonNode)new JsonObject {
+            var toolMessage = new JsonObject {
                 ["role"] = "tool",
                 ["tool_call_id"] = id,
                 ["content"] = AtifExporter.Text(result, "content") ?? ""
-            });
+            };
+            messages.Add(new ProjectedMessage(EventNumber(result), sequence++, toolMessage));
         }
     }
+
+    static long? EventNumber(JsonObject owner) =>
+        owner["extra"]?["kcap"]?["event_number"] is JsonValue value
+            ? value.TryGetValue<long>(out var number) ? number
+            : value.TryGetValue<string>(out var text) && long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out number) ? number
+            : null
+            : null;
+
+    readonly record struct ProjectedMessage(long? EventNumber, int Sequence, JsonObject Message);
 }

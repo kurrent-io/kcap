@@ -38,7 +38,7 @@ internal sealed class ExportCommand(ITrajectoryApi api) {
             destination = Path.GetFullPath(output);
             if (File.Exists(destination)) throw new IOException($"{destination} already exists; choose a new file.");
             var values = redactFile is null ? [] : (await File.ReadAllLinesAsync(redactFile)).ToArray();
-            var trajectory = await new TrajectoryExport(api).ReadAsync(id, includeSubagents: scope == "tree");
+            var trajectory = await new TrajectoryExport(api).ReadAsync(id, includeSubagents: scope == "tree", includeResultEventNumber: format == "openai");
             replaced = TrajectoryExport.Redact(trajectory, values);
             AtifIntegrity.Validate(trajectory);
             var rows = format == "openai" ? OpenAiMessagesExporter.ConvertTree(trajectory) : null;

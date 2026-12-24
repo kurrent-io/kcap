@@ -118,7 +118,8 @@ public class ExportCommandTests {
                 [
                   {"event_type":"UserMessageReceived","payload":{"content":"root"}},
                   {"event_type":"SubagentStarted","payload":{"agent_id":"child"}},
-                  {"event_type":"SubagentCompleted","payload":{"agent_id":"child"}}
+                  {"event_type":"SubagentCompleted","payload":{"agent_id":"child"}},
+                  {"event_type":"AssistantTextGenerated","payload":{"content":"root answer"}}
                 ]
                 """,
             ChildEvents = """[{"event_type":"AssistantTextGenerated","payload":{"content":"child"}}]"""
@@ -162,6 +163,21 @@ public class ExportCommandTests {
         var arguments = JsonNode.Parse(messages[1]!["tool_calls"]![0]!["function"]!["arguments"]!.GetValue<string>()!)!;
         await Assert.That(arguments["password"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
         await Assert.That(arguments["text"]!.GetValue<string>()).IsEqualTo("[REDACTED-VALUE]");
+    }
+
+    [Test]
+    public async Task Openai_without_an_assistant_message_leaves_no_output() {
+        using var temp = new TempDir();
+        var destination = temp.PathTo("messages.jsonl");
+        var api = new FakeApi {
+            RootEvents = """[{"event_type":"UserMessageReceived","payload":{"content":"question"}}]"""
+        };
+
+        var code = await new ExportCommand(api).Handle(["export", "s", "--format", "openai", "--output", destination]);
+
+        await Assert.That(code).IsEqualTo(1);
+        await Assert.That(File.Exists(destination)).IsFalse();
+        await Assert.That(Directory.GetFiles(temp.Path).Length).IsEqualTo(0);
     }
 
     [Test]
