@@ -1,0 +1,96 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Capacitor.Cli.Export;
+
+namespace Capacitor.Cli.Tests.Unit.Export;
+
+public class OpenAiMessagesExporterTests {
+    [Test]
+    public async Task Conversation_reasoning_and_tools_become_openai_messages() {
+        var result = OpenAiMessagesExporter.Convert(Trajectory("""
+            [
+              {"event_type":"UserMessageReceived","payload":{"content":"Fix it"}},
+              {"event_type":"AssistantThinkingGenerated","payload":{"content":"Inspect the file"}},
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Read","arguments":{"path":"a.cs"}}]}},
+              {"event_type":"ToolResultReceived","payload":{"call_id":"a","result":"contents"}},
+              {"event_type":"AssistantTextGenerated","payload":{"content":"Done"}}
+            ]
+            """));
+        var messages = (JsonArray)result["messages"]!;
+        await Assert.That(messages.Count).IsEqualTo(5);
+        await Assert.That(messages[0]!["role"]!.GetValue<string>()).IsEqualTo("user");
+        await Assert.That(messages[0]!["content"]!.GetValue<string>()).IsEqualTo("Fix it");
+        await Assert.That(messages[1]!["role"]!.GetValue<string>()).IsEqualTo("assistant");
+        await Assert.That(messages[1]!["reasoning_content"]!.GetValue<string>()).IsEqualTo("Inspect the file");
+        var call = messages[2]!["tool_calls"]![0]!;
+        await Assert.That(call["id"]!.GetValue<string>()).IsEqualTo("a");
+        await Assert.That(call["type"]!.GetValue<string>()).IsEqualTo("function");
+        await Assert.That(call["function"]!["name"]!.GetValue<string>()).IsEqualTo("Read");
+        var arguments = JsonNode.Parse(call["function"]!["arguments"]!.GetValue<string>()!);
+        await Assert.That(arguments!["path"]!.GetValue<string>()).IsEqualTo("a.cs");
+        await Assert.That(messages[3]!["role"]!.GetValue<string>()).IsEqualTo("tool");
+        await Assert.That(messages[3]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("a");
+        await Assert.That(messages[3]!.AsObject().Select(pair => pair.Key)).IsEquivalentTo(["role", "tool_call_id", "content"]);
+        await Assert.That(messages[3]!["content"]!.GetValue<string>()).IsEqualTo("contents");
+        await Assert.That(messages[4]!["content"]!.GetValue<string>()).IsEqualTo("Done");
+    }
+
+    [Test]
+    public async Task Repeated_recorded_call_ids_keep_distinct_message_references() {
+        var result = OpenAiMessagesExporter.Convert(Trajectory("""
+            [
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"x","tool_name":"Read","arguments":{}}]}},
+              {"event_type":"ToolResultReceived","payload":{"call_id":"x","result":"one"}},
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"x","tool_name":"Read","arguments":{}}]}},
+              {"event_type":"ToolResultReceived","payload":{"call_id":"x","result":"two"}}
+            ]
+            """));
+        var messages = (JsonArray)result["messages"]!;
+        await Assert.That(messages[0]!["tool_calls"]![0]!["id"]!.GetValue<string>()).IsEqualTo("x");
+        await Assert.That(messages[1]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("x");
+        await Assert.That(messages[2]!["tool_calls"]![0]!["id"]!.GetValue<string>()).IsEqualTo("x#2");
+        await Assert.That(messages[3]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("x#2");
+    }
+
+    [Test]
+    public async Task Empty_and_encrypted_only_steps_are_omitted() {
+        var result = OpenAiMessagesExporter.Convert(Trajectory("""
+            [
+              {"event_type":"AssistantThinkingGenerated","payload":{"content":"ciphertext","encrypted":true}},
+              {"event_type":"ContextCompacted","payload":{"pre_tokens":100}},
+              {"event_type":"UserMessageReceived","payload":{"content":"Still here"}}
+            ]
+            """));
+        var messages = (JsonArray)result["messages"]!;
+        await Assert.That(messages.Count).IsEqualTo(1);
+        await Assert.That(messages[0]!["content"]!.GetValue<string>()).IsEqualTo("Still here");
+        await Assert.That(result.ToJsonString().Contains("ciphertext", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [Test]
+    public async Task Trajectory_without_exportable_messages_is_rejected() {
+        var trajectory = Trajectory("""
+            [{"event_type":"AssistantThinkingGenerated","payload":{"content":"ciphertext","encrypted":true}}]
+            """);
+        await Assert.That(() => OpenAiMessagesExporter.Convert(trajectory)).Throws<JsonException>();
+    }
+
+    [Test]
+    public async Task Tree_becomes_root_first_depth_first_jsonl_rows() {
+        var root = Trajectory("""[{"event_type":"UserMessageReceived","payload":{"content":"root"}}]""");
+        var child = Trajectory("""[{"event_type":"AssistantTextGenerated","payload":{"content":"child"}}]""");
+        var grandchild = Trajectory("""[{"event_type":"UserMessageReceived","payload":{"content":"grandchild"}}]""");
+        child["subagent_trajectories"] = new JsonArray(grandchild);
+        root["subagent_trajectories"] = new JsonArray(child);
+
+        var rows = OpenAiMessagesExporter.ConvertTree(root);
+
+        await Assert.That(rows.Count).IsEqualTo(3);
+        await Assert.That(rows[0]["messages"]![0]!["content"]!.GetValue<string>()).IsEqualTo("root");
+        await Assert.That(rows[1]["messages"]![0]!["content"]!.GetValue<string>()).IsEqualTo("child");
+        await Assert.That(rows[2]["messages"]![0]!["content"]!.GetValue<string>()).IsEqualTo("grandchild");
+    }
+
+    static JsonObject Trajectory(string events) =>
+        AtifExporter.Convert("session", new JsonObject { ["vendor"] = "claude" }, (JsonArray)JsonNode.Parse(events)!);
+}
