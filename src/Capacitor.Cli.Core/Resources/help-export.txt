@@ -48,11 +48,16 @@ into one assistant message, with recorded reasoning folded into its content as a
 <think>...</think> block; reasoning_content is not written. Empty steps and encrypted reasoning
 are omitted. Assistant tool calls use id, type=function, and function.name, with
 function.arguments encoded as a JSON string; a tool-only assistant message has content null.
-Results are tool messages with tool_call_id and content, at their recorded event positions.
-Secret and supplied-value redaction finishes before arguments are serialized.
-A row containing tool calls carries a top-level tools catalog with one function entry per
-distinct recorded tool name and a permissive object schema; recorded events do not contain the
-original tool schemas. A recorded tool name outside OpenAI's letters/digits/underscore/hyphen
-rule fails the export. Timestamps, usage, repository and harness metadata, and attachments are
-not included. A trajectory with no exportable messages or no assistant message fails the
-export rather than writing an unusable row.
+Results are tool messages with tool_call_id and content immediately following their calling
+assistant message. A row must end with an assistant message; a final assistant tool call may be
+the training target without a result. A non-final assistant tool call must have an immediately
+following result for every call, so a recorded user turn or other interruption between a call
+and its result fails the export.
+Secret and supplied-value redaction finishes before arguments are serialized. A tool name
+outside OpenAI's letters/digits/underscore/hyphen rule, including one made invalid by
+supplied-value redaction, is replaced consistently in tool_calls and tools by a deterministic
+schema-safe tool_<hash> alias. A row containing tool calls carries a top-level tools catalog
+with one entry per distinct recorded tool name and a permissive object schema; recorded events
+do not contain the original tool schemas. Timestamps, usage, repository and harness metadata,
+and attachments are not included. A trajectory with no exportable messages or no assistant
+message fails the export rather than writing an unusable row.

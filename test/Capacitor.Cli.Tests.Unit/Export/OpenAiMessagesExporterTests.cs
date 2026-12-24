@@ -48,15 +48,18 @@ public class OpenAiMessagesExporterTests {
               {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"x","tool_name":"Read","arguments":{}}]}},
               {"event_type":"ToolResultReceived","payload":{"call_id":"x","result":"one"}},
               {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"x","tool_name":"Read","arguments":{}}]}},
-              {"event_type":"ToolResultReceived","payload":{"call_id":"x","result":"two"}}
+              {"event_type":"ToolResultReceived","payload":{"call_id":"x","result":"two"}},
+              {"event_type":"AssistantTextGenerated","payload":{"content":"Done"}}
             ]
             """));
         var messages = (JsonArray)result["messages"]!;
+        await Assert.That(messages.Count).IsEqualTo(5);
         await Assert.That(messages[0]!["tool_calls"]![0]!["id"]!.GetValue<string>()).IsEqualTo("x");
         await Assert.That(messages[0]!["content"]).IsNull();
         await Assert.That(messages[1]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("x");
         await Assert.That(messages[2]!["tool_calls"]![0]!["id"]!.GetValue<string>()).IsEqualTo("x#2");
         await Assert.That(messages[3]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("x#2");
+        await Assert.That(messages[4]!["content"]!.GetValue<string>()).IsEqualTo("Done");
     }
 
     [Test]
@@ -92,6 +95,73 @@ public class OpenAiMessagesExporterTests {
     }
 
     [Test]
+    public async Task Trajectory_ending_with_user_is_rejected() {
+        var trajectory = Trajectory("""
+            [
+              {"event_type":"UserMessageReceived","payload":{"content":"First"}},
+              {"event_type":"AssistantTextGenerated","payload":{"content":"Answer"}},
+              {"event_type":"UserMessageReceived","payload":{"content":"Unanswered"}}
+            ]
+            """);
+        await Assert.That(() => OpenAiMessagesExporter.Convert(trajectory)).Throws<JsonException>();
+    }
+
+    [Test]
+    public async Task Trajectory_ending_with_tool_result_is_rejected() {
+        var trajectory = Trajectory("""
+            [
+              {"event_type":"UserMessageReceived","payload":{"content":"Run"}},
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Read","arguments":{}}]}},
+              {"event_type":"ToolResultReceived","payload":{"call_id":"a","result":"contents"}}
+            ]
+            """);
+        await Assert.That(() => OpenAiMessagesExporter.Convert(trajectory)).Throws<JsonException>();
+    }
+
+    [Test]
+    public async Task Trajectory_ending_with_assistant_tool_call_is_allowed() {
+        var trajectory = Trajectory("""
+            [
+              {"event_type":"UserMessageReceived","payload":{"content":"Run"}},
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Read","arguments":{}}]}}
+            ]
+            """);
+        var result = OpenAiMessagesExporter.Convert(trajectory);
+        var messages = (JsonArray)result["messages"]!;
+        await Assert.That(messages.Count).IsEqualTo(2);
+        await Assert.That(messages[1]!["role"]!.GetValue<string>()).IsEqualTo("assistant");
+        await Assert.That(messages[1]!["content"]).IsNull();
+        await Assert.That(((JsonArray)result["tools"]!).Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Trajectory_with_nonfinal_unanswered_tool_call_is_rejected() {
+        var trajectory = Trajectory("""
+            [
+              {"event_type":"UserMessageReceived","payload":{"content":"Run"}},
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Read","arguments":{}}]}},
+              {"event_type":"UserMessageReceived","payload":{"content":"Never mind"}},
+              {"event_type":"AssistantTextGenerated","payload":{"content":"Okay"}}
+            ]
+            """);
+        await Assert.That(() => OpenAiMessagesExporter.Convert(trajectory)).Throws<JsonException>();
+    }
+
+    [Test]
+    public async Task Interleaved_user_turn_between_tool_call_and_result_is_rejected() {
+        var trajectory = Trajectory("""
+            [
+              {"event_number":1,"event_type":"UserMessageReceived","payload":{"content":"Run"}},
+              {"event_number":2,"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Read","arguments":{}}]}},
+              {"event_number":3,"event_type":"UserMessageReceived","payload":{"content":"Wait"}},
+              {"event_number":4,"event_type":"ToolResultReceived","payload":{"call_id":"a","result":"contents"}},
+              {"event_number":5,"event_type":"AssistantTextGenerated","payload":{"content":"Done"}}
+            ]
+            """, includeResultEventNumber: true);
+        await Assert.That(() => OpenAiMessagesExporter.Convert(trajectory)).Throws<JsonException>();
+    }
+
+    [Test]
     public async Task Tool_results_keep_their_recorded_event_positions() {
         var result = OpenAiMessagesExporter.Convert(Trajectory("""
             [
@@ -120,14 +190,28 @@ public class OpenAiMessagesExporterTests {
     }
 
     [Test]
-    public async Task Invalid_openai_tool_name_is_rejected() {
-        var trajectory = Trajectory("""
+    public async Task Invalid_openai_tool_names_get_distinct_schema_safe_aliases() {
+        var result = OpenAiMessagesExporter.Convert(Trajectory("""
             [
-              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"bad/tool","arguments":{}}]}},
-              {"event_type":"ToolResultReceived","payload":{"call_id":"a","result":"ok"}}
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[
+                {"call_id":"a","tool_name":"bad/tool","arguments":{}},
+                {"call_id":"b","tool_name":"bad.tool","arguments":{}}
+              ]}},
+              {"event_type":"ToolResultReceived","payload":{"call_id":"a","result":"one"}},
+              {"event_type":"ToolResultReceived","payload":{"call_id":"b","result":"two"}},
+              {"event_type":"AssistantTextGenerated","payload":{"content":"Done"}}
             ]
-            """);
-        await Assert.That(() => OpenAiMessagesExporter.Convert(trajectory)).Throws<JsonException>();
+            """));
+        var messages = (JsonArray)result["messages"]!;
+        var first = messages[0]!["tool_calls"]![0]!["function"]!["name"]!.GetValue<string>();
+        var second = messages[0]!["tool_calls"]![1]!["function"]!["name"]!.GetValue<string>();
+        await Assert.That(first).StartsWith("tool_");
+        await Assert.That(second).StartsWith("tool_");
+        await Assert.That(first).IsNotEqualTo(second);
+        var tools = (JsonArray)result["tools"]!;
+        await Assert.That(tools.Count).IsEqualTo(2);
+        await Assert.That(tools[0]!["function"]!["name"]!.GetValue<string>()).IsEqualTo(first);
+        await Assert.That(tools[1]!["function"]!["name"]!.GetValue<string>()).IsEqualTo(second);
     }
 
     [Test]

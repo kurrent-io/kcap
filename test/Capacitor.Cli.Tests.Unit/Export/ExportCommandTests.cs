@@ -144,7 +144,8 @@ public class ExportCommandTests {
                 [
                   {"event_type":"UserMessageReceived","payload":{"content":"Alice Example"}},
                   {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Login","arguments":{"password":"hunter2plain","text":"Alice Example"}}]}},
-                  {"event_type":"ToolResultReceived","payload":{"call_id":"a","result":"ok"}}
+                  {"event_type":"ToolResultReceived","payload":{"call_id":"a","result":"ok"}},
+                  {"event_type":"AssistantTextGenerated","payload":{"content":"Done"}}
                 ]
                 """
         };
@@ -159,13 +160,45 @@ public class ExportCommandTests {
         await Assert.That(lines.Length).IsEqualTo(1);
         var document = JsonNode.Parse(lines[0])!;
         var messages = (JsonArray)document["messages"]!;
-        await Assert.That(messages.Count).IsEqualTo(3);
+        await Assert.That(messages.Count).IsEqualTo(4);
         await Assert.That(messages[0]!["content"]!.GetValue<string>()).IsEqualTo("[REDACTED-VALUE]");
         await Assert.That(messages[1]!["content"]).IsNull();
         await Assert.That(((JsonArray)document["tools"]!).Count).IsEqualTo(1);
         var arguments = JsonNode.Parse(messages[1]!["tool_calls"]![0]!["function"]!["arguments"]!.GetValue<string>()!)!;
         await Assert.That(arguments["password"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
         await Assert.That(arguments["text"]!.GetValue<string>()).IsEqualTo("[REDACTED-VALUE]");
+        await Assert.That(messages[3]!["content"]!.GetValue<string>()).IsEqualTo("Done");
+    }
+
+    [Test]
+    public async Task Openai_aliases_a_tool_name_made_invalid_by_redaction() {
+        using var temp = new TempDir();
+        var destination = temp.PathTo("messages.jsonl");
+        var values = temp.CreateFile("values.txt", "AliceExample\n");
+        var api = new FakeApi {
+            RootEvents = """
+                [
+                  {"event_type":"UserMessageReceived","payload":{"content":"Run"}},
+                  {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"AliceExample_Read","arguments":{}}]}},
+                  {"event_type":"ToolResultReceived","payload":{"call_id":"a","result":"ok"}},
+                  {"event_type":"AssistantTextGenerated","payload":{"content":"Done"}}
+                ]
+                """
+        };
+
+        var code = await new ExportCommand(api).Handle(["export", "s", "--format", "openai", "--output", destination, "--redact-values", values]);
+
+        await Assert.That(code).IsEqualTo(0);
+        var text = await File.ReadAllTextAsync(destination);
+        await Assert.That(text.Contains("AliceExample", StringComparison.Ordinal)).IsFalse();
+        var lines = await File.ReadAllLinesAsync(destination);
+        var document = JsonNode.Parse(lines[0])!;
+        var messages = (JsonArray)document["messages"]!;
+        var toolName = messages[1]!["tool_calls"]![0]!["function"]!["name"]!.GetValue<string>();
+        var definedName = document["tools"]![0]!["function"]!["name"]!.GetValue<string>();
+        await Assert.That(toolName).StartsWith("tool_");
+        await Assert.That(definedName).IsEqualTo(toolName);
+        await Assert.That(toolName).DoesNotContain("[REDACTED-VALUE]");
     }
 
     [Test]

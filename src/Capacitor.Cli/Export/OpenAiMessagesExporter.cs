@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -44,6 +46,7 @@ internal static class OpenAiMessagesExporter {
 
         if (!messages.OfType<JsonObject>().Any(message => message["role"]?.GetValue<string>() == "assistant"))
             throw new JsonException("Trajectory has no assistant message.");
+        ValidateToolSequence(messages);
         var tools = BuildTools(messages);
         var row = new JsonObject { ["messages"] = messages };
         if (tools is not null) row["tools"] = tools;
@@ -130,30 +133,88 @@ internal static class OpenAiMessagesExporter {
         foreach (var call in calls) existingCalls.Add(call!.DeepClone());
     }
 
-    static JsonArray? BuildTools(JsonArray messages) {
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        var tools = new JsonArray();
-        foreach (var message in messages.OfType<JsonObject>()) {
-            if (message["tool_calls"] is not JsonArray calls) continue;
+    static void ValidateToolSequence(JsonArray messages) {
+        if (messages[^1]?["role"]?.GetValue<string>() != "assistant")
+            throw new JsonException("OpenAI training row must end with an assistant message.");
+        for (var i = 0; i < messages.Count;) {
+            var message = messages[i] as JsonObject ?? throw new JsonException("Invalid OpenAI message.");
+            var role = message["role"]?.GetValue<string>();
+            if (role == "tool")
+                throw new JsonException("OpenAI tool replies must immediately follow the calling assistant message.");
+            if (role != "assistant") {
+                i++;
+                continue;
+            }
+            var calls = message["tool_calls"] as JsonArray;
+            if (calls is null || calls.Count == 0 || i == messages.Count - 1) {
+                i++;
+                continue;
+            }
+            var expected = new HashSet<string>(StringComparer.Ordinal);
             foreach (var call in calls.OfType<JsonObject>()) {
+                var id = AtifExporter.Text(call, "id") ?? throw new JsonException("Tool call has no id.");
+                expected.Add(id);
+            }
+            var actual = new HashSet<string>(StringComparer.Ordinal);
+            var j = i + 1;
+            while (j < messages.Count) {
+                var next = messages[j] as JsonObject ?? throw new JsonException("Invalid OpenAI message.");
+                if (next["role"]?.GetValue<string>() != "tool") break;
+                var id = AtifExporter.Text(next, "tool_call_id") ?? throw new JsonException("Tool result has no call id.");
+                if (!actual.Add(id)) throw new JsonException($"Duplicate tool result for call id: {id}.");
+                j++;
+            }
+            if (!expected.SetEquals(actual))
+                throw new JsonException("OpenAI tool replies must immediately follow the calling assistant message and cover each tool call.");
+            i = j;
+        }
+    }
+
+    static JsonArray? BuildTools(JsonArray messages) {
+        var calls = new List<(JsonObject Function, string Name)>();
+        var names = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var message in messages.OfType<JsonObject>()) {
+            if (message["tool_calls"] is not JsonArray toolCalls) continue;
+            foreach (var call in toolCalls.OfType<JsonObject>()) {
                 var function = call["function"] as JsonObject ?? throw new JsonException("Tool call has no function.");
                 var name = AtifExporter.Text(function, "name") ?? throw new JsonException("Tool call has no function name.");
-                if (!IsValidToolName(name))
-                    throw new JsonException("A recorded tool name is not valid for OpenAI; use letters, digits, underscores, or hyphens, at most 64 characters.");
-                if (!names.Add(name)) continue;
-                tools.Add((JsonNode)new JsonObject {
-                    ["type"] = "function",
-                    ["function"] = new JsonObject {
-                        ["name"] = name,
-                        ["parameters"] = new JsonObject {
-                            ["type"] = "object",
-                            ["properties"] = new JsonObject()
-                        }
-                    }
-                });
+                calls.Add((function, name));
+                if (seen.Add(name)) names.Add(name);
             }
         }
-        return tools.Count == 0 ? null : tools;
+        if (names.Count == 0) return null;
+
+        var used = names.Where(IsValidToolName).ToHashSet(StringComparer.Ordinal);
+        var aliases = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var name in names)
+            aliases[name] = IsValidToolName(name) ? name : ToolAlias(name, used);
+        foreach (var (function, name) in calls) function["name"] = aliases[name];
+
+        var tools = new JsonArray();
+        foreach (var name in names) {
+            tools.Add((JsonNode)new JsonObject {
+                ["type"] = "function",
+                ["function"] = new JsonObject {
+                    ["name"] = aliases[name],
+                    ["parameters"] = new JsonObject {
+                        ["type"] = "object",
+                        ["properties"] = new JsonObject()
+                    }
+                }
+            });
+        }
+        return tools;
+    }
+
+    static string ToolAlias(string name, HashSet<string> used) {
+        var hash = System.Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(name))).ToLowerInvariant();
+        var candidate = $"tool_{hash[..16]}";
+        if (used.Add(candidate)) return candidate;
+        for (var suffix = 2; ; suffix++) {
+            candidate = $"tool_{hash[..16]}_{suffix}";
+            if (used.Add(candidate)) return candidate;
+        }
     }
 
     static bool IsValidToolName(string name) =>
