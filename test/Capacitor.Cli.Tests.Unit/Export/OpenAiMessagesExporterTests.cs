@@ -17,22 +17,28 @@ public class OpenAiMessagesExporterTests {
             ]
             """));
         var messages = (JsonArray)result["messages"]!;
-        await Assert.That(messages.Count).IsEqualTo(5);
+        await Assert.That(messages.Count).IsEqualTo(4);
         await Assert.That(messages[0]!["role"]!.GetValue<string>()).IsEqualTo("user");
         await Assert.That(messages[0]!["content"]!.GetValue<string>()).IsEqualTo("Fix it");
         await Assert.That(messages[1]!["role"]!.GetValue<string>()).IsEqualTo("assistant");
-        await Assert.That(messages[1]!["reasoning_content"]!.GetValue<string>()).IsEqualTo("Inspect the file");
-        var call = messages[2]!["tool_calls"]![0]!;
+        await Assert.That(messages[1]!["content"]!.GetValue<string>()).IsEqualTo("<think>\nInspect the file\n</think>");
+        await Assert.That(messages[1]!["reasoning_content"]).IsNull();
+        var call = messages[1]!["tool_calls"]![0]!;
         await Assert.That(call["id"]!.GetValue<string>()).IsEqualTo("a");
         await Assert.That(call["type"]!.GetValue<string>()).IsEqualTo("function");
         await Assert.That(call["function"]!["name"]!.GetValue<string>()).IsEqualTo("Read");
         var arguments = JsonNode.Parse(call["function"]!["arguments"]!.GetValue<string>()!);
         await Assert.That(arguments!["path"]!.GetValue<string>()).IsEqualTo("a.cs");
-        await Assert.That(messages[3]!["role"]!.GetValue<string>()).IsEqualTo("tool");
-        await Assert.That(messages[3]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("a");
-        await Assert.That(messages[3]!.AsObject().Select(pair => pair.Key)).IsEquivalentTo(["role", "tool_call_id", "content"]);
-        await Assert.That(messages[3]!["content"]!.GetValue<string>()).IsEqualTo("contents");
-        await Assert.That(messages[4]!["content"]!.GetValue<string>()).IsEqualTo("Done");
+        await Assert.That(messages[2]!["role"]!.GetValue<string>()).IsEqualTo("tool");
+        await Assert.That(messages[2]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("a");
+        await Assert.That(messages[2]!.AsObject().Select(pair => pair.Key)).IsEquivalentTo(["role", "tool_call_id", "content"]);
+        await Assert.That(messages[2]!["content"]!.GetValue<string>()).IsEqualTo("contents");
+        await Assert.That(messages[3]!["content"]!.GetValue<string>()).IsEqualTo("Done");
+        var tools = (JsonArray)result["tools"]!;
+        await Assert.That(tools.Count).IsEqualTo(1);
+        await Assert.That(tools[0]!["type"]!.GetValue<string>()).IsEqualTo("function");
+        await Assert.That(tools[0]!["function"]!["name"]!.GetValue<string>()).IsEqualTo("Read");
+        await Assert.That(tools[0]!["function"]!["parameters"]!["type"]!.GetValue<string>()).IsEqualTo("object");
     }
 
     [Test]
@@ -47,6 +53,7 @@ public class OpenAiMessagesExporterTests {
             """));
         var messages = (JsonArray)result["messages"]!;
         await Assert.That(messages[0]!["tool_calls"]![0]!["id"]!.GetValue<string>()).IsEqualTo("x");
+        await Assert.That(messages[0]!["content"]).IsNull();
         await Assert.That(messages[1]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("x");
         await Assert.That(messages[2]!["tool_calls"]![0]!["id"]!.GetValue<string>()).IsEqualTo("x#2");
         await Assert.That(messages[3]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("x#2");
@@ -97,18 +104,30 @@ public class OpenAiMessagesExporterTests {
             ]
             """, includeResultEventNumber: true));
         var messages = (JsonArray)result["messages"]!;
-        await Assert.That(messages.Count).IsEqualTo(6);
+        await Assert.That(messages.Count).IsEqualTo(5);
         await Assert.That(messages[0]!["role"]!.GetValue<string>()).IsEqualTo("user");
         await Assert.That(messages[1]!["role"]!.GetValue<string>()).IsEqualTo("assistant");
-        await Assert.That(messages[2]!["role"]!.GetValue<string>()).IsEqualTo("assistant");
+        await Assert.That(messages[2]!["role"]!.GetValue<string>()).IsEqualTo("tool");
         await Assert.That(messages[3]!["role"]!.GetValue<string>()).IsEqualTo("tool");
-        await Assert.That(messages[4]!["role"]!.GetValue<string>()).IsEqualTo("tool");
-        await Assert.That(messages[5]!["role"]!.GetValue<string>()).IsEqualTo("assistant");
+        await Assert.That(messages[4]!["role"]!.GetValue<string>()).IsEqualTo("assistant");
+        await Assert.That(messages[1]!["tool_calls"]!.AsArray().Count).IsEqualTo(2);
         await Assert.That(messages[1]!["tool_calls"]![0]!["id"]!.GetValue<string>()).IsEqualTo("a");
-        await Assert.That(messages[2]!["tool_calls"]![0]!["id"]!.GetValue<string>()).IsEqualTo("b");
-        await Assert.That(messages[3]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("a");
-        await Assert.That(messages[4]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("b");
-        await Assert.That(messages[5]!["content"]!.GetValue<string>()).IsEqualTo("Done");
+        await Assert.That(messages[1]!["tool_calls"]![1]!["id"]!.GetValue<string>()).IsEqualTo("b");
+        await Assert.That(messages[2]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("a");
+        await Assert.That(messages[3]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("b");
+        await Assert.That(messages[4]!["content"]!.GetValue<string>()).IsEqualTo("Done");
+        await Assert.That(((JsonArray)result["tools"]!).Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Invalid_openai_tool_name_is_rejected() {
+        var trajectory = Trajectory("""
+            [
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"bad/tool","arguments":{}}]}},
+              {"event_type":"ToolResultReceived","payload":{"call_id":"a","result":"ok"}}
+            ]
+            """);
+        await Assert.That(() => OpenAiMessagesExporter.Convert(trajectory)).Throws<JsonException>();
     }
 
     [Test]

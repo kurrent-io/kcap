@@ -157,9 +157,12 @@ public class ExportCommandTests {
         await Assert.That(text.Contains("hunter2plain", StringComparison.Ordinal)).IsFalse();
         var lines = await File.ReadAllLinesAsync(destination);
         await Assert.That(lines.Length).IsEqualTo(1);
-        var messages = (JsonArray)JsonNode.Parse(lines[0])!["messages"]!;
+        var document = JsonNode.Parse(lines[0])!;
+        var messages = (JsonArray)document["messages"]!;
         await Assert.That(messages.Count).IsEqualTo(3);
         await Assert.That(messages[0]!["content"]!.GetValue<string>()).IsEqualTo("[REDACTED-VALUE]");
+        await Assert.That(messages[1]!["content"]).IsNull();
+        await Assert.That(((JsonArray)document["tools"]!).Count).IsEqualTo(1);
         var arguments = JsonNode.Parse(messages[1]!["tool_calls"]![0]!["function"]!["arguments"]!.GetValue<string>()!)!;
         await Assert.That(arguments["password"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
         await Assert.That(arguments["text"]!.GetValue<string>()).IsEqualTo("[REDACTED-VALUE]");
