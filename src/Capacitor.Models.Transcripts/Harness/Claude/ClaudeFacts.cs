@@ -23,7 +23,7 @@ public sealed class ClaudeFacts : LineFactProjection<ClaudeFactContext> {
 
         List<CanonicalEvent> events = [.. recorded.Events.Select(FactEvents.WithoutUsage)];
         foreach (var evt in events)
-            if (evt.Payload is AssistantToolCallsGenerated calls) Describe(calls, context);
+            if (evt.Payload is AssistantToolCallsGenerated calls) Describe(evt.EventId, calls, context);
 
         switch (root.Str("type")) {
             case "assistant":
@@ -41,12 +41,14 @@ public sealed class ClaudeFacts : LineFactProjection<ClaudeFactContext> {
 
     protected override IReadOnlyList<CanonicalEvent> Finish(ClaudeFactContext context) => Close(context);
 
-    static void Describe(AssistantToolCallsGenerated calls, ClaudeFactContext context) {
+    static void Describe(Guid eventId, AssistantToolCallsGenerated calls, ClaudeFactContext context) {
+        var copy = context.SeenCalls.Contains(eventId.ToString());
         foreach (var call in calls.ToolCalls) {
             ClaudeToolRequests.Of(call.ToolName, call.Arguments).ApplyTo(call);
-            context.OpenCalls[call.CallId] = call.ToolName;
+            if (!copy) context.OpenCalls[call.CallId] = call.ToolName;
         }
 
+        context.SeenCalls.Set(eventId.ToString(), true);
         ToolBudget.Fit(calls);
     }
 

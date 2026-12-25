@@ -20,6 +20,9 @@ public sealed class ClaudeFactContext(string sessionId) : FactContext {
     /// The tool of each result's call by the result's event, empty when it had none, so that a copy is the same event.
     internal BoundedMap<string> SettledResults { get; } = new(Remembered);
 
+    /// Each call read so far, by its event, so that a copy opens nothing.
+    internal BoundedMap<bool> SeenCalls { get; } = new(Remembered);
+
     internal void Charged(string messageId) {
         if (ChargedResponses.Count >= Remembered) ChargedResponses.Dequeue();
         ChargedResponses.Enqueue(messageId);
@@ -46,6 +49,7 @@ public sealed class ClaudeFactContext(string sessionId) : FactContext {
         Response         = Response,
         ChargedResponses = ChargedResponses.Count > 0 ? [.. ChargedResponses] : null,
         SettledResults   = SettledResults.Save(),
+        SeenCalls        = SeenCalls.Save(),
     }, ClaudeFactJsonContext.Default.ClaudeFactState);
 
     internal static ClaudeFactContext? Load(string sessionId, string saved) {
@@ -60,6 +64,7 @@ public sealed class ClaudeFactContext(string sessionId) : FactContext {
         foreach (var (id, tool) in state.OpenCalls ?? []) context.OpenCalls[id] = tool;
         foreach (var id in state.ChargedResponses ?? []) context.ChargedResponses.Enqueue(id);
         context.SettledResults.Load(state.SettledResults);
+        context.SeenCalls.Load(state.SeenCalls);
         return context;
     }
 }

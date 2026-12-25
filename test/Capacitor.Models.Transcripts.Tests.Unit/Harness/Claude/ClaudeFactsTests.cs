@@ -1,6 +1,8 @@
+using System.Text.Json;
 using Capacitor.Models.Transcripts.Facts;
 using Capacitor.Models.Transcripts.Tests.Unit.Facts;
 using Capacitor.Models.Transcripts.Tools;
+using TUnit.Assertions.Enums;
 
 namespace Capacitor.Models.Transcripts.Tests.Unit.Harness.Claude;
 
@@ -70,6 +72,32 @@ public class ClaudeFactsTests {
         await Assert.That(copies.Count).IsEqualTo(2);
         await Assert.That(copies[1].Payload).IsEqualTo(copies[0].Payload);
         await Assert.That(((Kurrent.Agent.Schema.Events.ToolResultReceived)copies[1].Payload).Details?.ExitCode).IsEqualTo(3);
+    }
+
+    /// Claude Code writes a call and its result again when it compacts. The copies are the same events, and open no call.
+    [Test]
+    public async Task A_pair_written_again_leaves_no_call_open() {
+        var projection = FactProjection.For("claude")!;
+        var context    = projection.CreateContext("s", null);
+        var calls      = new List<CanonicalEvent>();
+        var number     = 0;
+        foreach (var line in (string[])[Call(1, "m1", "t1"), Result(2, Block("t1", "one")), Call(1, "m1", "t1"), Result(2, Block("t1", "one"))]) {
+            calls.AddRange(projection.Project(line, ++number, FactSource.Received, context).Events.Where(e => e.Payload is Kurrent.Agent.Schema.Events.AssistantToolCallsGenerated));
+            context = projection.Restore("s", null, context.Save())!;
+        }
+
+        await Assert.That(calls[1].Payload).IsEqualTo(calls[0].Payload);
+        await Assert.That(JsonElement.Parse(context.Save()).TryGetProperty("open_calls", out _)).IsFalse();
+    }
+
+    /// A copy of an earlier call leaves a later call with its id the tool that call names.
+    [Test]
+    public async Task A_call_written_again_leaves_a_later_call_with_its_id_its_tool() {
+        var make    = Call(1, "m1", "c1", "Bash", """{"command":"make"}""");
+        var results = new FactSource(FactProjection.For("claude")!).All([make, Result(2, Block("c1", "Exit code 2", isError: true)), Call(3, "m2", "c1"), make, Result(4, Block("c1", "Exit code 3", isError: true))])
+            .Select(e => e.Payload).OfType<Kurrent.Agent.Schema.Events.ToolResultReceived>().ToList();
+
+        await Assert.That(results.Select(r => r.Details?.HasExitCode == true)).IsEquivalentTo([true, false], CollectionOrdering.Matching);
     }
 
     /// A model can add an argument the tool does not take. The event still has to be one a server admits.

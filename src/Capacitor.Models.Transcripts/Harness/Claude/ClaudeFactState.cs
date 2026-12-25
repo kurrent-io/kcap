@@ -15,4 +15,5 @@ public sealed record ClaudeFactState {
     public ClaudeOpenResponse?           Response         { get; init; }
     public IReadOnlyList<string>?        ChargedResponses { get; init; }
     public Dictionary<string, string>?   SettledResults   { get; init; }
+    public Dictionary<string, bool>?     SeenCalls        { get; init; }
 }
