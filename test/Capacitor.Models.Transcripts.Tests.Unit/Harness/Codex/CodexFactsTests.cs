@@ -366,7 +366,7 @@ public class CodexFactsTests {
     public async Task An_item_reported_again_long_after_it_ended_changes_nothing() {
         var source = new FactSource(FactProjection.ForHosted("codex")!, restarts: false);
         var ended  = Hosted("completed", "T1", "c1", "completed");
-        var first  = source.All([Hosted("started", "T1", "c1", "inProgress"), ended, .. Enumerable.Range(0, 600).Select(i => Hosted("started", "T2", $"other{i}", "inProgress"))]);
+        var first  = source.All([Hosted("started", "T1", "c1", "inProgress"), ended, .. Enumerable.Range(0, 600).SelectMany(i => (string[])[Hosted("started", "T2", $"other{i}", "inProgress"), Hosted("completed", "T2", $"other{i}", "completed")])]);
         var again  = source.Project(ended).Events;
 
         await Assert.That(again.Select(e => e.EventId)).IsEquivalentTo(first.Take(2).Select(e => e.EventId), CollectionOrdering.Matching);

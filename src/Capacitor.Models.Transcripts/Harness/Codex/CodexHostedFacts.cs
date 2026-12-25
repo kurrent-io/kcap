@@ -37,11 +37,17 @@ public sealed class CodexHostedFacts : LineFactProjection<CodexHostedFactContext
         if (!item.IsCall || item.Id.Length == 0 || notification.Str("threadId") is not { } thread || notification.Str("turnId") is not { } turn) return ProjectionResult.Empty;
 
         var key   = CodexHostedFactContext.KeyOf(turn, item.Id);
-        var seen  = context.Items.Contains(key);
+        var seen  = context.Open.Contains(key);
         var ended = method == "item/completed";
-        if (seen && (context.Items[key] || !ended)) return ProjectionResult.Empty;
+        if (context.Ended.Contains(key) || (seen && !ended)) return ProjectionResult.Empty;
 
-        context.Items.Set(key, ended);
+        if (ended) {
+            context.Open.Remove(key);
+            context.Ended.Set(key, true);
+        } else {
+            context.Open.Add(key);
+        }
+
         var at     = Time(notification.Num(ended ? "completedAtMs" : "startedAtMs"), line.ReceivedAt);
         var callId = TranscriptIds.CodexItem(thread, turn, item.Id, "call");
         var events = new List<CanonicalEvent>();
