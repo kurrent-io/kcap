@@ -55,9 +55,10 @@ sealed class HistoryMachine : IDisposable {
     }
 
     public HistoryRecorder Recorder(string path, string vendor = "codex", string? agentId = null, SharedRowStamper? stamper = null, Func<bool>? mayRecord = null, TimeProvider? time = null) {
-        var local = Local(time);
+        var local   = Local(time);
+        var context = Context(local);
 
-        return new(new(Session, agentId, path, vendor, null), local, stamper ?? new(new NoStamps()), time ?? Time, Context(local), mayRecord ?? (() => true)) { Reader = Reader };
+        return new(new(Session, agentId, path, vendor, null), local, stamper ?? new(new NoStamps()), time ?? Time, context.Server, context.RedactionClock, context.Log, mayRecord ?? (() => true)) { Reader = Reader };
     }
 
     /// <summary>Records the transcript to its end in a recorder of its own.</summary>

@@ -18,8 +18,10 @@ internal sealed class InputLogs(string directory, TimeProvider time, ILogger log
     /// <summary>The log a launch opened for <paramref name="key"/>, or one the last daemon left on disk. Null for a
     /// source no runtime of this daemon or the last one writes messages for</summary>
     public InputLog? Find(string key) {
-        lock (_gate) return _logs.GetValueOrDefault(key) ?? (File.Exists(PathFor(key)) ? OpenLocked(key) : null);
+        lock (_gate) return FindLocked(key);
     }
+
+    InputLog? FindLocked(string key) => _logs.GetValueOrDefault(key) ?? (File.Exists(PathFor(key)) ? OpenLocked(key) : null);
 
     InputLog OpenLocked(string key) {
         if (!_logs.TryGetValue(key, out var log)) _logs[key] = log = new InputLog(PathFor(key), time, logger, key);
@@ -27,9 +29,12 @@ internal sealed class InputLogs(string directory, TimeProvider time, ILogger log
         return log;
     }
 
-    /// <summary>The source is finished, and with every line acknowledged its log has nothing left to answer</summary>
+    /// <summary>The source is finished. A log still owed to a reader, such as history that fell behind, stays for whoever
+    /// records the source next</summary>
     public void Delete(string key) {
         lock (_gate) {
+            if (FindLocked(key) is { IsOwed: true }) return;
+
             if (_logs.Remove(key, out var log)) log.Retire();
 
             try {

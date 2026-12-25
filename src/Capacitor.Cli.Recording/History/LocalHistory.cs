@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.History;
+using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.Skills;
 
 namespace Capacitor.Cli.Recording.History;
@@ -64,6 +65,14 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
     }
 
     public static bool IsOn => Environment.GetEnvironmentVariable(EnvVar) is "1";
+
+    /// <summary>Keeps <paramref name="source"/>'s history with nothing sending it, until stopped or until the source is
+    /// another's. What <paramref name="stamper"/> placed stays for whoever sends the lines.</summary>
+    public Task KeepAsync(
+            RecordingSource source, IRowStamper stamper, TimeProvider time, CapacitorServer server, Action<string> log, Func<bool> mayRecord, CancellationToken stop) =>
+        HistoryRecorder.Supports(source.Vendor)
+            ? new HistoryRecorder(source, this, new SharedRowStamper(stamper), time, server, time, log, mayRecord).RunAsync(stop)
+            : Task.CompletedTask;
 
     internal Task<HistoryIdentity?> IdentityAsync() => identity();
 

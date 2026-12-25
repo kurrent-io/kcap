@@ -14,8 +14,6 @@ using Capacitor.Cli.Recording;
 using Capacitor.Cli.Recording.Harness.Claude;
 using Capacitor.Cli.Recording.History;
 using Capacitor.Cli.Recording.PrDetection;
-using Capacitor.Cli.Sqlite;
-using Capacitor.Cli.Sqlite.History;
 using Capacitor.Models.Transcripts.UserMessages;
 using Microsoft.Extensions.Logging;
 
@@ -100,6 +98,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     // A log a launch opened without a claim, by source key, with the agent it was opened for, until a hook hands the
     // source over.
     readonly ConcurrentDictionary<string, string> _unclaimedLogs = new(StringComparer.Ordinal);
+    readonly ConcurrentDictionary<string, LocalRecovery> _recoveries = new(StringComparer.Ordinal);
     readonly CancellationTokenSource _closing = new();
     readonly Lazy<RecorderHost> _host;
 
@@ -180,7 +179,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
                 .PostAsync(source.SessionId, source.Vendor, end, repository: null, "Process-exit"),
             history: LocalHistory.IsOn
                 ? new(config.ConfigRoot, () => HistoryIdentity.CurrentAsync(server, tokens),
-                    path => new SqliteSessionHistory(path, () => SqliteEngine.TryUsePlatformLibrary(time), time))
+                    path => DaemonHistory.Open(path, time))
                 : null);
 
         return recorder;
@@ -287,6 +286,8 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
 
         using (gate) {
             if (_sources.ContainsKey(source.Key)) return null;
+
+            await StopRecoveryAsync(source.Key);
 
             var log = _inputLogs.Open(source.Key);
             log.ResetForNewProcess(CompleteLines(source.TranscriptPath), claimed: false);
@@ -493,7 +494,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     /// keep a resumed session's hooks from starting a watcher. So it does with a source the capture scope doesn't put in
     /// scope as a launch would: one in scope when its hook handed it over needn't be now, and its next hook hands it over
     /// again. With no answer from the server by <see cref="AnswerWait"/> nothing is decided, and the answer does this when
-    /// it lands. <see cref="SettleRestoredAsync"/> finishes what this lets go of.</summary>
+    /// it lands; local history needs no server, so it goes on meanwhile. <see cref="SettleRestoredAsync"/> finishes what this lets go of.</summary>
     /// <param name="currentScope">Read only with something to pick up.</param>
     public async Task RestoreAsync(Func<Task<RecordingScope>> currentScope, CancellationToken ct) {
         var left = _list.Load();
@@ -533,6 +534,8 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     // The probe keeps asking past the boot's wait, so the answer can land long after the settling.
     async Task RestoreOnAnswerAsync(Func<Task<RecordingScope>> currentScope, CancellationToken closing) {
         try {
+            await RecoverLocallyAsync(currentScope, closing);
+
             var records = await _serverRecords.Answered.WaitAsync(closing);
             if (Volatile.Read(ref _stopping) != 0) return;
 
@@ -543,6 +546,53 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
             // The daemon is closing, and the next boot has the list.
         } catch (Exception ex) {
             LogLateRestoreFailed(ex);
+        }
+    }
+
+    async Task RecoverLocallyAsync(Func<Task<RecordingScope>> currentScope, CancellationToken closing) {
+        if (_history is not { } history) return;
+
+        try {
+            var scope = await currentScope();
+
+            foreach (var source in _list.Load()) {
+                if (await scope.Verdict(source.Cwd) != CaptureVerdict.InScope) continue;
+
+                using var _ = await _keys.EnterAsync(source.Key, closing);
+
+                Recover(source, history, closing);
+            }
+        } catch (Exception ex) when (ex is not OperationCanceledException) {
+            LogLocalRecoveryFailed(ex);
+        }
+    }
+
+    // Under the key's gate. The claim is left unbeaten, so a hook can still take the source for a watcher, and that ends this.
+    void Recover(RecordedSource source, LocalHistory history, CancellationToken closing) {
+        bool IsOurs() => _claims.Holder(source.Key) == _config.Name;
+
+        lock (_starting) {
+            if (Volatile.Read(ref _stopping) != 0 || _sources.ContainsKey(source.Key) || IsDisabled(source) || !IsOurs() || _liveness.PidAlive(source.Key)) return;
+
+            var stopping = CancellationTokenSource.CreateLinkedTokenSource(closing);
+            var stop     = stopping.Token;
+
+            _recoveries[source.Key] = new LocalRecovery(source, stopping, Task.Run(
+                () => history.KeepAsync(source.Recording, StamperOf(source), _time, _server, message => LogRecorder(source.Key, message), IsOurs, stop), CancellationToken.None));
+        }
+    }
+
+    // Before anything else records the source or starts its input log over.
+    Task StopRecoveryAsync(string key) => _recoveries.TryRemove(key, out var recovery) ? recovery.StopAsync() : Task.CompletedTask;
+
+    /// <returns>False when one had not stopped within <paramref name="bound"/>.</returns>
+    async Task<bool> StopRecoveriesAsync(Func<RecordedSource, bool> which, TimeSpan bound) {
+        try {
+            await Task.WhenAll(_recoveries.Values.Where(recovery => which(recovery.Source)).Select(recovery => StopRecoveryAsync(recovery.Source.Key))).WaitAsync(bound, _time);
+
+            return true;
+        } catch (TimeoutException) {
+            return false;
         }
     }
 
@@ -580,6 +630,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
         var held    = _sources.Values.Where(tracked => SessionIds.Canonical(tracked.Source.SessionId) == session).ToArray();
 
         if (session is null) return RecordingDisable.NotHeld;
+        if (!await StopRecoveriesAsync(source => SessionIds.Canonical(source.SessionId) == session, DisableBound)) return RecordingDisable.StillStopping;
         if (held.Length == 0) return await SettledAsync(session, ct);
 
         // Under the lock a source starts under, so each of these is running by now or never will be.
@@ -631,10 +682,11 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     /// whose process has gone gets its session's end there.</summary>
     /// <param name="keeps">Whether an agent resumes under the next daemon.</param>
     public async Task StopAsync(Func<string, bool> keeps, CancellationToken ct) {
-        lock (_starting) {
-            Interlocked.Exchange(ref _stopping, 1);
-            if (!_host.IsValueCreated) return;
-        }
+        lock (_starting) Interlocked.Exchange(ref _stopping, 1);
+
+        await StopRecoveriesAsync(_ => true, ShutdownBound);
+
+        if (!_host.IsValueCreated) return;
 
         await _host.Value.StopAllAsync(ShutdownBound, ct);
 
@@ -661,6 +713,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
         await _closing.CancelAsync();
+        await StopRecoveriesAsync(_ => true, ShutdownBound);
 
         if (_transport is IAsyncDisposable transport) await transport.DisposeAsync();
 
@@ -679,7 +732,10 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     /// <summary>Only a hosted Claude agent's own transcript has messages this daemon wrote, and only once a launch, or
     /// the last daemon, has given it a log</summary>
     internal IRowStamper StamperFor(RecordingSource source) =>
-        _sources.TryGetValue(source.Key, out var tracked) && tracked.Source is { AgentId: not null, SubagentId: null, Vendor: "claude" }
+        _sources.TryGetValue(source.Key, out var tracked) ? StamperOf(tracked.Source) : new NoStamps();
+
+    IRowStamper StamperOf(RecordedSource source) =>
+        source is { AgentId: not null, SubagentId: null, Vendor: "claude" }
      && _inputLogs.Find(source.Key) is { } log
             ? new InputLogStamper(log, new PersonRows(TranscriptProjection.For("claude")!, source.SessionId, "claude"))
             : new NoStamps();
@@ -706,6 +762,8 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
 
     // Under the key's gate. Tracked before the host can hear of it, because the host's first context reads it.
     async Task<Tracked?> TakeAsync(RecordedSource source, CancellationToken ct) {
+        await StopRecoveryAsync(source.Key);
+
         for (var attempt = 1; attempt <= TakeAttempts; attempt++) {
             switch ((await TakeOnceAsync(source)).Outcome) {
                 case ClaimOutcome.Taken when _list.TryAdd(source):
@@ -760,6 +818,8 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     // leaves the next boot the same decision.
     async Task LetGoAsync(RecordedSource source, RecordingScope scope, CancellationToken ct) {
         using var _ = await _keys.EnterAsync(source.Key, ct);
+
+        await StopRecoveryAsync(source.Key);
 
         if (_sources.ContainsKey(source.Key)) return;
 
@@ -858,6 +918,8 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
 
     async Task RestoreOneAsync(RecordedSource source, CancellationToken ct) {
         using var _ = await _keys.EnterAsync(source.Key, ct);
+
+        await StopRecoveryAsync(source.Key);
 
         // A launch or a hook got here first, and this entry is that source's own.
         if (_sources.ContainsKey(source.Key)) return;
@@ -1347,6 +1409,9 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Count} recorded sources are waiting: the server has not said whether it can stop one")]
     partial void LogRestoreUnanswered(int count);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Local history of what the last daemon left could not go on ahead of the server's answer")]
+    partial void LogLocalRecoveryFailed(Exception ex);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Picking up what the last daemon left failed once the server answered")]
     partial void LogLateRestoreFailed(Exception ex);

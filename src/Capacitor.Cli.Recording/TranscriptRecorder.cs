@@ -688,7 +688,7 @@ public sealed class TranscriptRecorder(
     /// <summary>The source's history on this machine, when it keeps one. One for this recorder's life: it knows which
     /// opening of the source is its own.</summary>
     HistoryRecorder? History =>
-        _sharedStamper is { } shared ? _history ??= new(source, context.History!, shared, time, context, () => !LostClaim && MayRecord()) : null;
+        _sharedStamper is { } shared ? _history ??= new(source, context.History!, shared, time, context.Server, context.RedactionClock, context.Log, () => !LostClaim && MayRecord()) : null;
 
     void Subscribe() {
         if (_subscribed) return;

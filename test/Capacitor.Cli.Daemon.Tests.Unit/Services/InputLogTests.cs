@@ -140,6 +140,18 @@ public class InputLogTests {
         await Assert.That(reopened.Match(4, "line 4", "and the linter")).IsEqualTo(new LineStamp(4, Second, next, IsLocal: false));
     }
 
+    /// <summary>History that fell behind reads the row again after the session's next process has started the log over.</summary>
+    [Test]
+    public async Task A_row_said_to_be_nobodys_stays_so_for_a_later_reader() {
+        var log = Written((InputAuthor.Dispatch(First, Agent), "run the tests"));
+        await Assert.That(log.Match(3, "line 3", "typed at the terminal")).IsEqualTo(LineStamp.Unplaced(3));
+
+        log.ResetForNewProcess(firstLine: 4);
+
+        await Assert.That(log.Match(3, "line 3", "typed at the terminal")).IsEqualTo(LineStamp.Unplaced(3));
+        await Assert.That(Open().Match(3, "line 3", "typed at the terminal")).IsEqualTo(LineStamp.Unplaced(3));
+    }
+
     [Test]
     public async Task Suspension_survives_a_daemon_restart() {
         Written((InputAuthor.Dispatch(First, Agent), "run the tests")).Suspend("a raw Enter reached the terminal");

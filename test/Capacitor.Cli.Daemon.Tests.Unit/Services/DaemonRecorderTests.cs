@@ -1222,6 +1222,97 @@ public class DaemonRecorderTests {
         await Assert.That(events.Select(e => (e.Event.Line, e.Event.Stamp?.DispatchId))).IsEquivalentTo([(0, (Guid?)dispatch), (1, default(Guid?))]);
     }
 
+    SqliteSessionHistory Store() => new(Tmp.PathTo("history", "history.db"), () => SqliteEngine.TryUsePlatformLibrary(TimeProvider.System), TimeProvider.System);
+
+    /// <summary>The server has the lines, and only the log still knows who sent them, so it outlives the agent until history
+    /// has them too.</summary>
+    [Test]
+    public async Task History_that_fell_behind_an_ended_agent_still_learns_who_sent_each_message() {
+        using var store = Store();
+        HistoryIdentity? signedIn = null;
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult(signedIn), _ => store);
+        var source   = Source(Transcript());
+        var dispatch = Guid.NewGuid();
+
+        await using (var first = NewRecorder(history: history)) {
+            await first.ClaimAsync(source, CancellationToken.None);
+            var log = first.InputLogForNewProcess(source);
+            log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(dispatch, "agent-1"), "Summarise the README"));
+            first.StartForAgent(source);
+            await File.AppendAllTextAsync(source.TranscriptPath, $"{Prompt}\n{Reply}\n");
+            await WaitHarness.PollUntilAsync(() => Transport.Batches.Sum(b => b.Lines.Length) == 2);
+
+            await first.FinishAgentAsync("agent-1", TimeSpan.FromSeconds(30)).WithinDeadlineAsync("the finish");
+            await WaitHarness.PollUntilAsync(() => List.Load().Count == 0);
+        }
+
+        signedIn = new("default", Url, "GitHubApp:1");
+        await using var next = NewRecorder(history: history);
+        await next.ClaimAsync(source, CancellationToken.None);
+        next.InputLogForNewProcess(source);
+        next.StartForAgent(source);
+
+        await WaitHarness.PollUntilAsync(async () => await store.ReadAsync(Session, 0, CancellationToken.None).CountAsync() == 2, "history to be kept");
+        var events = await store.ReadAsync(Session, 0, CancellationToken.None).ToListAsync();
+        await Assert.That(events.Select(e => (e.Event.Line, e.Event.Stamp?.DispatchId))).IsEquivalentTo([(0, (Guid?)dispatch), (1, default(Guid?))]);
+    }
+
+    /// <summary>A restart into an outage leaves what a server has to answer for alone, and history needs no answer.</summary>
+    [Test]
+    public async Task A_restart_the_server_never_answers_still_keeps_history() {
+        using var store   = Store();
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => store);
+        var time   = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var source = Source(Transcript(Prompt));
+        var probe  = new RecordingProbe();
+        async Task<int> Kept() => await store.ReadAsync(Session, 0, CancellationToken.None).CountAsync();
+
+        await using (var first = NewRecorder(history: history)) {
+            await first.TryRecordAsync(source, CancellationToken.None);
+            await WaitHarness.PollUntilAsync(async () => await Kept() == 1, "history to be kept");
+            await first.StopAsync(_ => true, CancellationToken.None).WithinDeadlineAsync("the stop");
+        }
+
+        var connections = Connections;
+        await File.AppendAllTextAsync(source.TranscriptPath, $"{Reply}\n");
+        await using var next = NewRecorder(time: time, probe: probe, history: history);
+
+        var restore = next.RestoreAsync(InScope, CancellationToken.None);
+        time.Advance(DaemonRecorder.AnswerWait);
+        await restore.WithinDeadlineAsync("the restore");
+
+        await WaitHarness.PollUntilAsync(async () => await Kept() == 2, "history to be kept");
+        await Assert.That(next.ActiveKeys).IsEmpty();
+        await Assert.That(Connections).IsEqualTo(connections);
+
+        probe.Report(true);
+        await WaitHarness.PollUntilAsync(() => next.ActiveKeys.Contains(source.Key));
+        await File.AppendAllTextAsync(source.TranscriptPath, $"{Prompt.Replace("README", "CHANGELOG", StringComparison.Ordinal)}\n");
+        await Stepping(time, () => Kept().GetAwaiter().GetResult() == 3);
+    }
+
+    [Test]
+    public async Task A_disable_stops_history_kept_ahead_of_the_servers_answer() {
+        using var store   = Store();
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => store);
+        var time   = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var source = LeftBehind();
+        await using var recorder = NewRecorder(time: time, probe: new RecordingProbe(), history: history);
+
+        var restore = recorder.RestoreAsync(InScope, CancellationToken.None);
+        time.Advance(DaemonRecorder.AnswerWait);
+        await restore.WithinDeadlineAsync("the restore");
+        await WaitHarness.PollUntilAsync(async () => await store.ReadAsync(Session, 0, CancellationToken.None).AnyAsync(), "history to be kept");
+
+        DisabledSessions.Mark(Session, Config.Root);
+        await recorder.DisableSessionAsync(Session, CancellationToken.None).WithinDeadlineAsync("the disable");
+        await store.DisableAsync(Session, CancellationToken.None);
+        await File.AppendAllTextAsync(source.TranscriptPath, $"{Reply}\n");
+        time.Advance(TimeSpan.FromSeconds(5));
+
+        await Assert.That(await store.ReadAsync(Session, 0, CancellationToken.None).AnyAsync()).IsFalse();
+    }
+
     string InputLogPath(string key = Session) => Path.Combine(Daemons.Store.StateDirectory(Name), "input-logs", $"{key}.json");
 
     /// <summary>Only a hosted agent's own transcript holds rows made from messages this daemon wrote, and only a launch

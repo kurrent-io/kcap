@@ -1,9 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.History;
 using Capacitor.Cli.Core.Transcripts;
-using Capacitor.Cli.Recording;
 using TUnit.Assertions.Enums;
 
 namespace Capacitor.Cli.Tests.Unit.History;
@@ -149,10 +147,10 @@ public class HistoryResumeTests {
         using var machine = new HistoryMachine();
         machine.Reader = new() { MaxLines = 10 };
 
-        var first = machine.Recorder(path, stamper: new(new OneDispatch(3, dispatch)));
+        var first = machine.Recorder(path, stamper: new(new OnePlacement(3, dispatch)));
         await first.StepAsync(final: true, CancellationToken.None);
 
-        var second = machine.Recorder(path, stamper: new(new OneDispatch(16, dispatch)));
+        var second = machine.Recorder(path, stamper: new(new OnePlacement(16, dispatch)));
         while (await second.StepAsync(final: true, CancellationToken.None)) { }
 
         var stamps = (await machine.EventsAsync()).Where(e => e.Event.Stamp is not null).ToDictionary(e => e.Event.Line, e => e.Event.Stamp!);
@@ -280,12 +278,5 @@ public class HistoryResumeTests {
             var index = events.FindLastIndex(e => e.EventId == id);
             if (index >= 0) events[index] = change(events[index]);
         }
-    }
-
-    sealed class OneDispatch(int line, Guid dispatch) : IRowStamper {
-        public LineStamp? StampFor(int lineNumber, string rawLine) =>
-            lineNumber == line ? new(lineNumber, dispatch, "agent-1", IsLocal: false) : null;
-
-        public void Acknowledged(int throughLine) { }
     }
 }

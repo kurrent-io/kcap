@@ -1,6 +1,7 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.History;
+using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.Transcripts;
 using Capacitor.Cli.Recording.Capture;
 
@@ -18,7 +19,8 @@ namespace Capacitor.Cli.Recording.History;
 /// <param name="stampers">Told when nothing more will be kept, so that sending stops waiting for it.</param>
 /// <param name="mayRecord">Whether the source is still this process's to record.</param>
 sealed class HistoryRecorder(
-        RecordingSource recording, LocalHistory local, SharedRowStamper stampers, TimeProvider time, RecorderContext context, Func<bool> mayRecord) {
+        RecordingSource recording, LocalHistory local, SharedRowStamper stampers, TimeProvider time, CapacitorServer server, TimeProvider redactionClock,
+        Action<string> log, Func<bool> mayRecord) {
     static readonly TimeSpan Poll            = TimeSpan.FromSeconds(1);
     static readonly TimeSpan FirstRetryGap   = TimeSpan.FromSeconds(1);
     static readonly TimeSpan LongestRetryGap = TimeSpan.FromMinutes(1);
@@ -31,9 +33,9 @@ sealed class HistoryRecorder(
 
     readonly HeldLineRedaction _held = new(
         new HeldLineStore(local.HeldLine(HistorySource.Of(recording.Vendor, recording.SessionId, recording.AgentId)), recording.SessionId, recording.AgentId),
-        time, context.RedactionClock, BestEffort(context.Log));
+        time, redactionClock, BestEffort(log));
 
-    readonly Action<string> _log = BestEffort(context.Log);
+    readonly Action<string> _log = BestEffort(log);
 
     string             _path = recording.TranscriptPath;
     HistoryIdentity?   _owner;
@@ -299,7 +301,7 @@ sealed class HistoryRecorder(
 
     bool IsOurs() => mayRecord() && !IsDisabled();
 
-    bool IsDisabled() => DisabledSessions.IsDisabled(recording.SessionId, context.Server.Config);
+    bool IsDisabled() => DisabledSessions.IsDisabled(recording.SessionId, server.Config);
 
     bool End(string why) {
         Ended   = true;

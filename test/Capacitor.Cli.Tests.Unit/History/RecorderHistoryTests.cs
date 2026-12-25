@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.History;
 using Capacitor.Cli.Recording;
 using TUnit.Assertions.Enums;
@@ -121,11 +120,5 @@ public class RecorderHistoryTests {
 
             await Task.Delay(10);
         }
-    }
-
-    sealed class OnePlacement(int line, Guid dispatch) : IRowStamper {
-        public LineStamp? StampFor(int lineNumber, string rawLine) => lineNumber == line ? new(lineNumber, dispatch, "agent-1", IsLocal: false) : null;
-
-        public void Acknowledged(int throughLine) { }
     }
 }

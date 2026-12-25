@@ -61,6 +61,13 @@ internal sealed partial class InputLog {
         }
     }
 
+    /// <summary>A reader of the lines, the server's or this machine's history, has yet to take some decision made here.</summary>
+    public bool IsOwed {
+        get {
+            lock (_gate) return _matches.Count > 0;
+        }
+    }
+
     /// <summary>Records <paramref name="text"/> as about to be pasted, on disk before the paste can start</summary>
     /// <returns>The entry's place, for <see cref="MarkWritten"/> or <see cref="Abandon"/></returns>
     public long AppendPending(InputAuthor author, string text) {
@@ -98,21 +105,22 @@ internal sealed partial class InputLog {
     /// marked unplaced, and so is every one while the log is suspended</summary>
     public LineStamp? Match(int lineNumber, string rawLine, string? personText) {
         lock (_gate) {
-            if (_matches.Find(match => match.Line == lineNumber) is { } placed) {
-                if (placed.LineHash == Hash(rawLine)) return Stamp(lineNumber, placed.DispatchId, placed.AgentId, placed.Local);
+            var lineHash = Hash(rawLine);
 
-                if (SuspendLocked("a line already placed came back changed")) Persist();
-            }
+            if (_matches.Find(match => match.Line == lineNumber && match.LineHash == lineHash) is { } placed)
+                return placed.Unplaced ? LineStamp.Unplaced(lineNumber) : Stamp(lineNumber, placed.DispatchId, placed.AgentId, placed.Local);
+
+            if (_matches.Exists(match => match.Line == lineNumber) && SuspendLocked("a line already placed came back changed")) Persist();
 
             if (personText is null || !CoversLocked(lineNumber)) return null;
-            if (_suspended is not null) return LineStamp.Unplaced(lineNumber);
-            if (_entries.Count == 0) return Unplace(lineNumber, "a person-authored row has no message to match");
+            if (_suspended is { } already) return Unplace(lineNumber, lineHash, already);
+            if (_entries.Count == 0) return Unplace(lineNumber, lineHash, "a person-authored row has no message to match");
 
             var next = _entries[0];
-            if (next.TextHash != TextHash(personText)) return Unplace(lineNumber, "a person-authored row is not the next message");
+            if (next.TextHash != TextHash(personText)) return Unplace(lineNumber, lineHash, "a person-authored row is not the next message");
 
             _entries.RemoveAt(0);
-            _matches.Add(new InputLogMatch(lineNumber, Hash(rawLine), next.DispatchId, next.AgentId, next.Local));
+            _matches.Add(new InputLogMatch(lineNumber, lineHash, next.DispatchId, next.AgentId, next.Local));
             Persist();
 
             return Stamp(lineNumber, next.DispatchId, next.AgentId, next.Local);
@@ -179,8 +187,10 @@ internal sealed partial class InputLog {
         }
     }
 
-    LineStamp Unplace(int lineNumber, string reason) {
-        if (SuspendLocked(reason)) Persist();
+    LineStamp Unplace(int lineNumber, string lineHash, string reason) {
+        SuspendLocked(reason);
+        _matches.Add(new InputLogMatch(lineNumber, lineHash, DispatchId: null, AgentId: null, Local: false) { Unplaced = true });
+        Persist();
 
         return LineStamp.Unplaced(lineNumber);
     }
