@@ -45,6 +45,8 @@ public sealed record LocalFrame(FrameType Type) {
     public static LocalFrame DisableSessionAck(string status) => new(FrameType.DisableSessionAck) { Text = status };
     public static LocalFrame SteeringSet(bool on) => new(FrameType.SteeringSet) { Text = on ? SteeringIpc.On : SteeringIpc.Off };
     public static LocalFrame SteeringSetAck(string json) => new(FrameType.SteeringSetAck) { Text = json };
+    public static LocalFrame SignInConsent(string agentId) => new(FrameType.SignInConsent) { Text = agentId };
+    public static LocalFrame SignInConsentAck(string reply) => new(FrameType.SignInConsentAck) { Text = reply };
     public static LocalFrame AgentCommands(string agentId) => new(FrameType.AgentCommands) { Text = agentId };
     public static LocalFrame CompactAgent(string agentId) => new(FrameType.CompactAgent) { Text = agentId };
     public static LocalFrame AgentCommandsReply(string json) => new(FrameType.AgentCommandsReply) { Text = json };
