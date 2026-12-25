@@ -198,6 +198,82 @@ public class InputLogsTests {
         await Assert.That(Logs(forHistory: true).Open("kept").IsSuspended).IsFalse();
     }
 
+    /// <summary>The marker is what the next daemon goes by, so one that couldn't be left is left as soon as it can be.</summary>
+    [Test, RunOn(OS.Linux | OS.MacOS)]
+    public async Task A_marker_that_could_not_be_left_is_left_once_it_can_be() {
+        if (OperatingSystem.IsWindows()) return;
+
+        var path    = Sent("go");
+        var markers = Tmp.CreateDir("input-logs-missed");
+        File.SetUnixFileMode(path, UnixFileMode.None);
+        File.SetUnixFileMode(markers, UnixFileMode.None);
+
+        try {
+            var blind = Logs(forHistory: true).Open("kept");
+            blind.ResetForNewProcess(1);
+            File.SetUnixFileMode(markers, OwnerOnly | UnixFileMode.UserExecute);
+            await Assert.That(blind.IsReady).IsFalse();
+        } finally {
+            File.SetUnixFileMode(markers, OwnerOnly | UnixFileMode.UserExecute);
+            File.SetUnixFileMode(path, OwnerOnly);
+        }
+
+        await Assert.That(Logs(forHistory: true).Open("kept").Match(1, "line 1", "go")).IsEqualTo(LineStamp.Unplaced(1));
+    }
+
+    /// <summary>History can be turned off between the two daemons, and on again after them.</summary>
+    [Test, RunOn(OS.Linux | OS.MacOS)]
+    public async Task A_daemon_without_history_goes_by_the_marker_and_clears_it() {
+        if (OperatingSystem.IsWindows()) return;
+
+        var path = Sent("go");
+        File.SetUnixFileMode(path, UnixFileMode.None);
+        Logs(forHistory: true).Open("kept").ResetForNewProcess(1);
+        File.SetUnixFileMode(path, OwnerOnly);
+
+        var without = Logs().Open("kept");
+        await Assert.That(without.Match(1, "line 1", "go")).IsEqualTo(LineStamp.Unplaced(1));
+
+        without.ResetForNewProcess(2);
+        var sent = Guid.NewGuid();
+        without.MarkWritten(without.AppendPending(InputAuthor.Dispatch(sent, "agent-1"), "go on"));
+
+        await Assert.That(Logs(forHistory: true).Open("kept").Match(2, "line 2", "go on")?.DispatchId).IsEqualTo(sent);
+    }
+
+    /// <summary>The server is told as the row is read, and history can come for it after a restart, which knows only what
+    /// was written.</summary>
+    [Test, RunOn(OS.Linux | OS.MacOS)]
+    public async Task A_row_whose_sender_cannot_be_written_down_is_given_to_no_one_before_and_after_a_restart() {
+        if (OperatingSystem.IsWindows()) return;
+
+        var path      = Sent("go");
+        var directory = Path.GetDirectoryName(path)!;
+        var log       = Logs(forHistory: true).Open("kept");
+        File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+
+        try {
+            await Assert.That(log.Match(1, "line 1", "go")).IsEqualTo(LineStamp.Unplaced(1));
+        } finally {
+            File.SetUnixFileMode(directory, OwnerOnly | UnixFileMode.UserExecute);
+        }
+
+        await Assert.That(Logs(forHistory: true).Open("kept").Match(1, "line 1", "go")).IsEqualTo(LineStamp.Unplaced(1));
+        await Assert.That(log.Match(1, "line 1", "go")).IsEqualTo(LineStamp.Unplaced(1));
+    }
+
+    const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+
+    /// <summary>Leaves a log with <paramref name="text"/> sent and its row still to come.</summary>
+    string Sent(string text) {
+        var logs = Logs(forHistory: true);
+        Place(logs, "kept");
+        var log = logs.Open("kept");
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(Guid.NewGuid(), "agent-1"), text));
+
+        return logs.PathFor("kept");
+    }
+
     static void Place(InputLogs logs, string key) {
         var log = logs.Open(key);
         log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(Guid.NewGuid(), "agent-1"), "run the tests"));

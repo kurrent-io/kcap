@@ -49,6 +49,8 @@ internal sealed partial class InputLog {
     // meanwhile is only kept here. The marker says that something did, for a daemon that starts before the file has it.
     bool _unread;
     bool _missed;
+    bool _marked;
+    bool _unmarkedKnown;
     int? _missedReset;
 
     /// <summary>Loads what <paramref name="path"/> holds. A file that can't be read loads suspended, and so does one
@@ -140,23 +142,32 @@ internal sealed partial class InputLog {
         lock (_gate) {
             CatchUpLocked();
 
-            var lineHash = Hash(rawLine);
+            // Most lines are no person's and were never placed, and hashing one costs its whole length.
+            if (_matches.Exists(match => match.Line == lineNumber)) {
+                var lineHash = Hash(rawLine);
 
-            if (_matches.Find(match => match.Line == lineNumber && match.LineHash == lineHash) is { } placed)
-                return placed.Unplaced ? LineStamp.Unplaced(lineNumber) : Stamp(lineNumber, placed.DispatchId, placed.AgentId, placed.Local);
+                if (_matches.Find(match => match.Line == lineNumber && match.LineHash == lineHash) is { } placed)
+                    return placed.Unplaced ? LineStamp.Unplaced(lineNumber) : Stamp(lineNumber, placed.DispatchId, placed.AgentId, placed.Local);
 
-            if (_matches.Exists(match => match.Line == lineNumber) && SuspendLocked("a line already placed came back changed")) Persist();
+                if (SuspendLocked("a line already placed came back changed")) Persist();
+            }
 
             if (personText is null || !CoversLocked(lineNumber)) return null;
-            if (_suspended is { } already) return Unplace(lineNumber, lineHash, already);
-            if (_entries.Count == 0) return Unplace(lineNumber, lineHash, "a person-authored row has no message to match");
+            if (_suspended is { } already) return Unplace(lineNumber, rawLine, already);
+            if (_entries.Count == 0) return Unplace(lineNumber, rawLine, "a person-authored row has no message to match");
 
             var next = _entries[0];
-            if (next.TextHash != TextHash(personText)) return Unplace(lineNumber, lineHash, "a person-authored row is not the next message");
+            if (next.TextHash != TextHash(personText)) return Unplace(lineNumber, rawLine, "a person-authored row is not the next message");
 
             _entries.RemoveAt(0);
-            _matches.Add(new InputLogMatch(lineNumber, lineHash, next.DispatchId, next.AgentId, next.Local));
-            Persist();
+            _matches.Add(new InputLogMatch(lineNumber, Hash(rawLine), next.DispatchId, next.AgentId, next.Local));
+
+            // After a restart history could not be told what the server was, so neither is told who sent it.
+            if (!Persist() && _keepsUnplaced) {
+                _matches.RemoveAt(_matches.Count - 1);
+
+                return Unplace(lineNumber, rawLine, "its file could not be written");
+            }
 
             return Stamp(lineNumber, next.DispatchId, next.AgentId, next.Local);
         }
@@ -232,11 +243,11 @@ internal sealed partial class InputLog {
         }
     }
 
-    LineStamp Unplace(int lineNumber, string lineHash, string reason) {
+    LineStamp Unplace(int lineNumber, string rawLine, string reason) {
         var changed = SuspendLocked(reason);
 
         if (_keepsUnplaced) {
-            _matches.Add(new InputLogMatch(lineNumber, lineHash, DispatchId: null, AgentId: null, Local: false) { Unplaced = true });
+            _matches.Add(new InputLogMatch(lineNumber, Hash(rawLine), DispatchId: null, AgentId: null, Local: false) { Unplaced = true });
             changed = true;
         }
 
@@ -311,10 +322,15 @@ internal sealed partial class InputLog {
 
     void Load() {
         if (!_keepsUnplaced) {
-            if (!File.Exists(_path)) return;
+            // One left by a daemon that kept history holds for this one too.
+            _missed = _marked = File.Exists(MarkerOf(_path));
 
-            TryRead(_path, out _, out var state);
-            LoadLocked(state);
+            if (File.Exists(_path)) {
+                TryRead(_path, out _, out var state);
+                LoadLocked(state);
+            }
+
+            if (_missed) DropMissedLocked();
 
             return;
         }
@@ -324,15 +340,23 @@ internal sealed partial class InputLog {
         if (_unread) SuspendLocked("its file could not be read");
     }
 
+    void CatchUpLocked() {
+        if (_unread) ReadAgainLocked();
+
+        // Tried again until the file is whole, or the marker says it isn't.
+        if (_missed) Persist();
+    }
+
     /// <summary>Another try at a file that couldn't be read. Its placements stand, and with them those made meanwhile. A
     /// message sent or a process started meanwhile is not in it, so then nothing is placed until the next process</summary>
-    void CatchUpLocked() {
-        if (!_unread || !TryRead(_path, out var there, out var state) || !TryFind(MarkerOf(_path), out var marked)) return;
+    void ReadAgainLocked() {
+        if (!TryRead(_path, out var there, out var state) || !TryFind(MarkerOf(_path), out var marked)) return;
 
         var placed       = _matches.ToArray();
         var acknowledged = _acknowledgedThrough;
 
         _missed     |= marked;
+        _marked     |= marked;
         _unread      = false;
         _suspended   = null;
         _suspendedAt = null;
@@ -346,15 +370,17 @@ internal sealed partial class InputLog {
         _matches.AddRange(placed.Where(match => !_matches.Exists(known => known.Line == match.Line)).ToArray());
         _matches.RemoveAll(match => match.Line <= _acknowledgedThrough);
 
-        if (_missed) {
-            _entries.Clear();
-            _firstLine   = _missedReset ?? _firstLine;
-            _unfollowed  = false;
-            _missedReset = null;
-            SuspendLocked("its file went without some of what happened");
-        }
+        if (_missed) DropMissedLocked();
 
         Persist();
+    }
+
+    void DropMissedLocked() {
+        _entries.Clear();
+        _firstLine   = _missedReset ?? _firstLine;
+        _unfollowed  = false;
+        _missedReset = null;
+        SuspendLocked("its file went without some of what happened");
     }
 
     void LoadLocked(InputLogState? state) {
@@ -379,13 +405,13 @@ internal sealed partial class InputLog {
 
     // A write the disk refuses leaves the file behind what is held here, and a crash would then recover the older
     // state, so nothing more is stamped.
-    void Persist() {
-        if (_retired) return;
+    bool Persist() {
+        if (_retired) return true;
 
         if (_unread) {
             MarkMissed();
 
-            return;
+            return false;
         }
 
         var suspended = _suspended ?? (_unfollowed ? AwaitingFirstRecorder : null);
@@ -400,21 +426,24 @@ internal sealed partial class InputLog {
             _writeFailing = false;
 
             if (_missed) File.Delete(MarkerOf(_path));
-            _missed = false;
+            _missed = _marked = false;
+
+            return true;
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             if (!_writeFailing) LogUnwritable(ex, _key, _path);
             _writeFailing = true;
             SuspendLocked("its file could not be written");
             if (_keepsUnplaced) MarkMissed();
+
+            return false;
         }
     }
 
     // Without it the next daemon would take the file for the whole story, and could give a new process's row to a message
     // the last one was sent.
     void MarkMissed() {
-        if (_missed) return;
-
         _missed = true;
+        if (_marked) return;
 
         try {
             var marker    = MarkerOf(_path);
@@ -423,8 +452,11 @@ internal sealed partial class InputLog {
             else Directory.CreateDirectory(directory, OwnerOnly | UnixFileMode.UserExecute);
 
             AtomicFile.Replace(marker, "", OwnerOnly, followLink: false, durable: true);
+            _marked        = true;
+            _unmarkedKnown = false;
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-            LogUnmarked(ex, _key);
+            if (!_unmarkedKnown) LogUnmarked(ex, _key);
+            _unmarkedKnown = true;
         }
     }
 
