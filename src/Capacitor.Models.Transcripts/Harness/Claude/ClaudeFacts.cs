@@ -57,7 +57,7 @@ public sealed class ClaudeFacts : LineFactProjection<ClaudeFactContext> {
         // The recording projection returns one event per result block, in their order.
         for (var i = 0; i < events.Count; i++) {
             var result = (ToolResultReceived)events[i].Payload;
-            context.OpenCalls.Remove(result.CallId, out var tool);
+            var tool   = context.ToolOf(events[i].EventId, result.CallId);
 
             var (outcome, details) = ClaudeToolOutcomes.Of(tool, result.Result, results[i].Bool("is_error") == true, report);
             FactEvents.Report(result, outcome, details);
@@ -77,10 +77,10 @@ public sealed class ClaudeFacts : LineFactProjection<ClaudeFactContext> {
 
         IReadOnlyList<CanonicalEvent> closed = context.Response?.MessageId == id ? [] : Close(context);
         context.Response ??= new(id, [], null, events[0].Timestamp, events[0].RecordTimestamp);
-        if (usage is not null)
+        // A record written again is one event, and counts no more than it did.
+        if (usage is not null && !context.Response.Targets.Contains(events[0].EventId))
             context.Response = context.Response with {
-                // A record written twice is one event.
-                Targets = [.. context.Response.Targets.Union([events[0].EventId])],
+                Targets = [.. context.Response.Targets, events[0].EventId],
                 Usage   = CanonicalEventJson.WriteUsage(usage),
             };
 

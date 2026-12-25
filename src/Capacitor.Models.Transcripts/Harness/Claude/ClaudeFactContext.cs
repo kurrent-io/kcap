@@ -4,8 +4,9 @@ using Capacitor.Models.Transcripts.Facts;
 namespace Capacitor.Models.Transcripts.Harness.Claude;
 
 public sealed class ClaudeFactContext(string sessionId) : FactContext {
-    /// Claude writes the blocks of one response next to each other, so a few ids are enough to know a straggler.
-    const int MaxChargedResponses = 32;
+    /// Claude Code writes earlier records again when it compacts. One from further back than this many responses or
+    /// results is read as new.
+    const int Remembered = 256;
 
     internal ClaudeTranscriptContext Recording { get; } = new(sessionId);
 
@@ -16,9 +17,22 @@ public sealed class ClaudeFactContext(string sessionId) : FactContext {
 
     internal Queue<string> ChargedResponses { get; } = new();
 
+    /// The tool of each result's call by the result's event, empty when it had none, so that a copy is the same event.
+    internal BoundedMap<string> SettledResults { get; } = new(Remembered);
+
     internal void Charged(string messageId) {
-        if (ChargedResponses.Count >= MaxChargedResponses) ChargedResponses.Dequeue();
+        if (ChargedResponses.Count >= Remembered) ChargedResponses.Dequeue();
         ChargedResponses.Enqueue(messageId);
+    }
+
+    /// The tool of the call a result answers. A copy of a result finds what the first one did, and leaves the calls as they are.
+    internal string? ToolOf(Guid result, string callId) {
+        var id = result.ToString();
+        if (SettledResults.Contains(id)) return SettledResults[id] is { Length: > 0 } settled ? settled : null;
+
+        OpenCalls.Remove(callId, out var tool);
+        SettledResults.Set(id, tool ?? "");
+        return tool;
     }
 
     public override string Save() => JsonSerializer.Serialize(new ClaudeFactState {
@@ -31,6 +45,7 @@ public sealed class ClaudeFactContext(string sessionId) : FactContext {
         OpenCalls        = OpenCalls.Count > 0 ? OpenCalls : null,
         Response         = Response,
         ChargedResponses = ChargedResponses.Count > 0 ? [.. ChargedResponses] : null,
+        SettledResults   = SettledResults.Save(),
     }, ClaudeFactJsonContext.Default.ClaudeFactState);
 
     internal static ClaudeFactContext? Load(string sessionId, string saved) {
@@ -44,6 +59,7 @@ public sealed class ClaudeFactContext(string sessionId) : FactContext {
         recording.Retractions = state.Retractions;
         foreach (var (id, tool) in state.OpenCalls ?? []) context.OpenCalls[id] = tool;
         foreach (var id in state.ChargedResponses ?? []) context.ChargedResponses.Enqueue(id);
+        context.SettledResults.Load(state.SettledResults);
         return context;
     }
 }

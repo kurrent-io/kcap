@@ -16,6 +16,7 @@ public sealed record ClaudeFactState {
     public Dictionary<string, string>?   OpenCalls        { get; init; }
     public ClaudeOpenResponse?           Response         { get; init; }
     public IReadOnlyList<string>?        ChargedResponses { get; init; }
+    public Dictionary<string, string>?   SettledResults   { get; init; }
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]

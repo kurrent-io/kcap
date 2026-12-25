@@ -44,6 +44,34 @@ public class ClaudeFactsTests {
         await Assert.That(FactSource.Read("claude", line, line, Call(2, "m1", "t2")).Charges.Select(c => (c.Charged, c.Echoes.Count))).IsEquivalentTo([((Guid?)Guid.Parse(Uuid(1)), 1)]);
     }
 
+    /// An earlier block written again reports less than the response's last one.
+    [Test]
+    public async Task A_block_written_again_leaves_the_charge_as_the_last_block_reported_it() {
+        var first = Call(1, "m1", "t1", output: 2);
+
+        await Assert.That(FactSource.Read("claude", first, Call(2, "m1", "t2", output: 90), first).Charges.Single().Usage.OutputTokens).IsEqualTo(90L);
+    }
+
+    /// Claude Code writes earlier records again when it compacts, long after their response ended.
+    [Test]
+    public async Task A_block_written_again_after_many_responses_is_not_charged_again() {
+        string[] lines = [Call(1, "m1", "t1"), Call(2, "m1", "t2"), .. Enumerable.Range(3, 40).Select(i => Call(i, $"m{i}", $"c{i}")), Call(2, "m1", "t2")];
+
+        await Assert.That(FactSource.Read("claude", lines).Charges.Count).IsEqualTo(41);
+    }
+
+    /// A server refuses a batch with two copies of an event that differ.
+    [Test]
+    public async Task A_result_written_twice_is_the_same_event_both_times() {
+        var result = Result(2, Block("t1", @"Exit code 3\nboom", isError: true));
+        var copies = new FactSource(FactProjection.For("claude")!).All([Call(1, "m1", "t1", "Bash", """{"command":"make"}"""), result, result])
+            .Where(e => e.Payload is Kurrent.Agent.Schema.Events.ToolResultReceived).ToList();
+
+        await Assert.That(copies.Count).IsEqualTo(2);
+        await Assert.That(copies[1].Payload).IsEqualTo(copies[0].Payload);
+        await Assert.That(((Kurrent.Agent.Schema.Events.ToolResultReceived)copies[1].Payload).Details?.ExitCode).IsEqualTo(3);
+    }
+
     /// A model can add an argument the tool does not take. The event still has to be one a server admits.
     [Test]
     public async Task A_call_with_two_commands_asks_for_neither() {
