@@ -303,6 +303,42 @@ public class HistoryBlockTests {
     }
 
     [Test]
+    public async Task History_waits_while_nothing_can_say_who_sent_the_lines() {
+        var path  = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
+        var inner = new Placements { IsReady = false };
+        using var machine = new HistoryMachine();
+        var recorder = machine.Recorder(path, stamper: new SharedRowStamper(inner));
+
+        while (await recorder.StepAsync(final: false, CancellationToken.None)) { }
+        await Assert.That(machine.Reported().Single().Reason).IsEqualTo(HistoryBlockReason.StorageUnavailable);
+        await Assert.That(await machine.EventsAsync()).IsEmpty();
+
+        inner.IsReady = true;
+        while (await recorder.StepAsync(final: false, CancellationToken.None)) { }
+        await Assert.That(machine.Reported()).IsEmpty();
+        await Assert.That(await machine.EventsAsync()).IsNotEmpty();
+    }
+
+    /// <summary>Its successor can have the source by the time what held it up comes back.</summary>
+    [Test]
+    public async Task A_recorder_stopped_before_it_opened_the_source_reports_nothing() {
+        var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
+        using var machine = new HistoryMachine();
+        var asked    = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var identity = new TaskCompletionSource<HistoryIdentity?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var local = new LocalHistory(machine.Config.Root, () => { asked.TrySetResult(); return identity.Task; }, _ => throw new InvalidOperationException());
+        using var stop  = new CancellationTokenSource();
+
+        var keeping = local.KeepAsync(new(HistoryMachine.Session, null, path, "codex", null), new NoStamps(), machine.Time, machine.Context().Server, _ => { }, () => true, stop.Token);
+        await asked.Task.WithinDeadlineAsync("the recorder to ask who is signed in");
+        await stop.CancelAsync();
+        identity.SetResult(null);
+        await keeping.WithinDeadlineAsync("the recorder to stop");
+
+        await Assert.That(machine.Reported()).IsEmpty();
+    }
+
+    [Test]
     public async Task A_recorder_that_loses_the_source_takes_its_own_report_back() {
         var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
         var mine = true;
@@ -483,6 +519,8 @@ public class HistoryBlockTests {
     sealed class Placements : IRowStamper {
         public List<int> Asked   { get; } = [];
         public List<int> Through { get; } = [];
+
+        public bool IsReady { get; set; } = true;
 
         public LineStamp? StampFor(int lineNumber, string rawLine) {
             Asked.Add(lineNumber);

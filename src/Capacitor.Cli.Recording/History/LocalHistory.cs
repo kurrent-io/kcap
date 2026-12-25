@@ -95,11 +95,12 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
     public static bool IsOn => Environment.GetEnvironmentVariable(EnvVar) is "1";
 
     /// <summary>Keeps <paramref name="source"/>'s history with nothing sending it, until stopped or until the source is
-    /// another's. What <paramref name="stamper"/> placed stays for whoever sends the lines.</summary>
+    /// another's. What <paramref name="stamper"/> placed stays for whoever sends the lines. Once stopped it records and reports
+    /// nothing, even while a call it was in has yet to come back: the source may have its next recorder by then.</summary>
     public Task KeepAsync(
             RecordingSource source, IRowStamper stamper, TimeProvider time, CapacitorServer server, Action<string> log, Func<bool> mayRecord, CancellationToken stop) =>
         HistoryRecorder.Supports(source.Vendor)
-            ? new HistoryRecorder(source, this, new SharedRowStamper(stamper), time, server, time, log, mayRecord).RunAsync(stop)
+            ? new HistoryRecorder(source, this, new SharedRowStamper(stamper), time, server, time, log, () => mayRecord() && !stop.IsCancellationRequested).RunAsync(stop)
             : Task.CompletedTask;
 
     internal Task<HistoryIdentity?> IdentityAsync() => identity();
