@@ -40,6 +40,8 @@ public class SessionInterruptLogTests {
         public int PendingReads;
         /// Answers the pending route as a server without it would.
         public bool NoPendingRoute;
+        /// The pending route's answerable mark per request; none for a request it is not set for.
+        public readonly Dictionary<string, bool> Marks = new(StringComparer.Ordinal);
 
         /// The server's own fold of the whole stream, with the count to continue from.
         public Task<PendingInterruptsFetch> Pending(string sessionId, CancellationToken ct) {
@@ -50,7 +52,10 @@ public class SessionInterruptLogTests {
             var open = _events.Where(e => e.EventType == "InterruptIssued" && folded.Pending.Any(p => p.RequestId == e.Body?.GetProperty("request_id").GetString()));
             return Task.FromResult(new PendingInterruptsFetch(new PendingInterruptsPage {
                 LastEventNumber = _events.Count - 1, NextFrom = _events.Count, Ended = folded.Ended,
-                Interrupts = [.. open.Select(e => new PendingInterruptDto { RequestId = e.Body?.GetProperty("request_id").GetString(), Event = e })],
+                Interrupts = [.. open.Select(e => {
+                    var id = e.Body?.GetProperty("request_id").GetString();
+                    return new PendingInterruptDto { RequestId = id, Answerable = id is not null && Marks.TryGetValue(id, out var m) ? m : null, Event = e };
+                })],
             }));
         }
 
@@ -68,6 +73,10 @@ public class SessionInterruptLogTests {
 
     internal static string Issued(string id) =>
         $$$"""{"event_type":"InterruptIssued","event_number":0,"payload":{"request_id":"{{{id}}}","kind":"permission","tool_name":"Bash"}}""";
+
+    /// A permission whose event says a hook waits on kcap to answer it.
+    internal static string HeldIssued(string id) =>
+        """{"event_type":"InterruptIssued","event_number":0,"payload":{"request_id":"ID","kind":"permission","tool_name":"Bash","extensions":{"claude_code":{"permission":{"tool_name":"Bash","answerable":true}}}}}""".Replace("ID", id);
 
     internal static string Resolved(string id) =>
         $$$"""{"event_type":"InterruptResolved","event_number":0,"payload":{"request_id":"{{{id}}}","outcome":"allow"}}""";
@@ -350,6 +359,24 @@ public class SessionInterruptLogTests {
         stream.Froms.Clear();
         await PendingIds(log);
         await Assert.That(stream.Froms[0]).IsEqualTo(0);
+    }
+
+    /// A server restart drops the hook a permission's event names, and the reconnect seeds the session again: the
+    /// server's mark then says the prompt is answered where it was raised, whatever the event says.
+    [Test]
+    public async Task A_permission_the_server_lost_in_a_restart_is_not_answerable_after_the_reconnect() {
+        var lane = new FakeServerLane();
+        lane.StatusSubject.OnNext(new ServerLaneStatus(ServerLaneState.Connected, Subject: "u1", Epoch: 1));
+        var stream = new Stream().Append(HeldIssued("r1"), Line);
+        stream.Marks["r1"] = true;
+        using var log = stream.SeededLog(lane);
+        await Assert.That((await log.ReadAsync("s1", CancellationToken.None)).Interrupts!.Pending.Single().Answerable).IsTrue();
+
+        stream.Marks["r1"] = false;
+        lane.StatusSubject.OnNext(new ServerLaneStatus(ServerLaneState.Retrying));
+        lane.StatusSubject.OnNext(new ServerLaneStatus(ServerLaneState.Connected, Subject: "u1", Epoch: 2));
+
+        await Assert.That((await log.ReadAsync("s1", CancellationToken.None)).Interrupts!.Pending.Single().Answerable).IsFalse();
     }
 
     [Test]

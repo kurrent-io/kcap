@@ -116,7 +116,7 @@ public sealed class PendingPermissionRequest {
 
     /// Something waits on kcap's answer: every prompt this machine's daemon holds or the server pushes live, and a
     /// reconciled one the server marked. A steered session's prompt it only recorded is answered in the session.
-    public bool Answerable { get; }
+    public bool Answerable { get => Volatile.Read(ref field); internal set => Volatile.Write(ref field, value); }
 
     /// The id a local prompt's server copy goes by, known before the daemon's mapping arrives.
     public string ServerTwinId => ServerRequestId ?? RequestId;

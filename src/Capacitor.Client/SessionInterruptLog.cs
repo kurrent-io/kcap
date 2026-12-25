@@ -1,6 +1,5 @@
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
-using Capacitor.Remote.Models;
 
 namespace Capacitor.Client;
 
@@ -87,8 +86,7 @@ public sealed class SessionInterruptLog : ISessionInterruptSource {
     /// stream is folded from its first event and answers for the session itself.
     async Task<Folded?> SeedAsync(string sessionId, CancellationToken ct) {
         if (_readPending is null || await _readPending(sessionId, ct).ConfigureAwait(false) is not { Page: { } page }) return null;
-        var interrupts = page.Ended ? Ended : InterruptReconciliation.Fold(null, (page.Interrupts ?? []).Select(i => i.Event).OfType<SessionEventDto>());
-        return new(Math.Max(0, page.NextFrom), interrupts);
+        return new(Math.Max(0, page.NextFrom), InterruptReconciliation.FromPending(page));
     }
 
     public void Forget() {
