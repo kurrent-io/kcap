@@ -4,8 +4,11 @@
              xmlns:views="clr-namespace:Capacitor.App.Views"
              x:Class="Capacitor.App.Views.PageViewer"
              x:DataType="vm:PageViewerViewModel">
-    <Grid RowDefinitions="Auto,*">
-        <Border x:Name="PendingBar" IsVisible="{Binding HasPending}" Padding="24,8"
+    <Grid RowDefinitions="Auto,Auto,*">
+        <TextBlock x:Name="Byline" Text="{Binding Byline}" ToolTip.Tip="{Binding Byline}" IsVisible="{Binding IsReady}" Margin="24,8"
+                   FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" MaxLines="1"
+                   TextTrimming="CharacterEllipsis" />
+        <Border x:Name="PendingBar" Grid.Row="1" IsVisible="{Binding HasPending}" Padding="24,8"
                 Background="{StaticResource KcapWarningDimBrush}">
             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                 <TextBlock x:Name="PendingPrompt" Text="{Binding PendingPrompt}" ToolTip.Tip="{Binding PendingExternalUrl}"
@@ -17,12 +20,12 @@
                         Command="{Binding DismissPendingCommand}" />
             </Grid>
         </Border>
-        <StackPanel Grid.Row="1" IsVisible="{Binding !IsReady}" Margin="24,20" Spacing="12">
+        <StackPanel Grid.Row="2" IsVisible="{Binding !IsReady}" Margin="24,20" Spacing="12">
             <TextBlock x:Name="PageNotice" Text="{Binding Notice}"
                        FontSize="{StaticResource KcapFontSizeBody}" Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap" />
             <Button x:Name="Retry" Classes="kcapPrimary" Content="Retry" HorizontalAlignment="Left"
                     IsVisible="{Binding CanRetry}" Command="{Binding ReloadCommand}" />
         </StackPanel>
-        <ContentControl x:Name="WebHost" Grid.Row="1" IsVisible="{Binding IsReady}" />
+        <ContentControl x:Name="WebHost" Grid.Row="2" IsVisible="{Binding IsReady}" />
     </Grid>
 </UserControl>

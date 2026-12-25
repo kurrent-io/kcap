@@ -51,6 +51,7 @@ public sealed class PageViewerViewModel : ReactiveObject {
             this.RaisePropertyChanged(nameof(IsReady));
             this.RaisePropertyChanged(nameof(CanRetry));
             this.RaisePropertyChanged(nameof(Notice));
+            this.RaisePropertyChanged(nameof(Byline));
         }
     }
 
@@ -67,6 +68,10 @@ public sealed class PageViewerViewModel : ReactiveObject {
     };
 
     public string Title { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
+
+    /// Who published the page being shown; null unless one is. Drawn by the app, outside the page's reach.
+    public string? Byline => IsReady && !IsClosed ? _byline : null;
+    string? _byline;
 
     /// The host document for the WebView; null after a read that found no page.
     public string? Html { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
@@ -145,6 +150,7 @@ public sealed class PageViewerViewModel : ReactiveObject {
             Access = access;
             Nonce = PageHostDocument.NewNonce();
             Title = found.Page.Title;
+            _byline = PageByline.For(found.Page, found.Published);
             Html = PageHostDocument.Build(found.Html, Nonce);
             State = PageViewerState.Ready;
             return;
@@ -178,6 +184,7 @@ public sealed class PageViewerViewModel : ReactiveObject {
     public void Close() {
         if (IsClosed) return;
         IsClosed = true;
+        this.RaisePropertyChanged(nameof(Byline));
         _generation++;
         PendingExternalUrl = null;
         Page = null;
