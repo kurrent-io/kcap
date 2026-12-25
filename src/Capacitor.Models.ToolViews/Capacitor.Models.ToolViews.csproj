@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <IsAotCompatible>true</IsAotCompatible>
+        <IsTrimmable>true</IsTrimmable>
+    </PropertyGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\Capacitor.Models.Transcripts\Capacitor.Models.Transcripts.csproj" />
+    </ItemGroup>
+    <ItemGroup>
+        <Using Include="Capacitor.Models.Transcripts" />
+    </ItemGroup>
+</Project>

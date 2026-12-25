@@ -8,6 +8,12 @@
         <None Include="../fixtures/codex/codex-user-lines.jsonl" Link="fixtures/codex/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../fixtures/kiro/crew-kas-headless-prompt.jsonl" Link="fixtures/kiro/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
+    <!-- The reviewed histories name the daemon suite's captures as their input, and the design publishes examples. -->
+    <ItemGroup>
+        <TestSelectionDirectory Include="../../docs/superpowers/specs" />
+        <TestSelectionDirectory Include="../Capacitor.Cli.Daemon.Tests.Unit/Harness/Codex/Fixtures" />
+        <TestSelectionDirectory Include="../Capacitor.Cli.Daemon.Tests.Unit/Harness/Antigravity/Engine/Fixtures" />
+    </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="..\Capacitor.Tests.Helpers\Capacitor.Tests.Helpers.csproj" />
         <ProjectReference Include="..\..\src\Capacitor.Models.Transcripts\Capacitor.Models.Transcripts.csproj" />

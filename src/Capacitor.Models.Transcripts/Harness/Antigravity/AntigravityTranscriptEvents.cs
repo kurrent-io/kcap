@@ -46,31 +46,24 @@ public sealed partial class AntigravityTranscriptEvents : ITranscriptProjection,
 
     /// The receive time stands in only for an interrupt whose step has no time: a step without one is stored at
     /// the earliest instant, as the server stores it.
-    public ProjectionResult Project(string line, int lineNumber, DateTimeOffset receivedAt, TranscriptContext context) {
-        var ctx = (AntigravityContext)context;
-        if (string.IsNullOrWhiteSpace(line)) return ProjectionResult.Reject("empty line");
+    public ProjectionResult Project(string line, int lineNumber, DateTimeOffset receivedAt, TranscriptContext context) =>
+        TranscriptLine.Read(line, root => Project(root, line, lineNumber, receivedAt, (AntigravityContext)context));
 
-        JsonDocument doc;
-        try { doc = JsonDocument.Parse(line); } catch (JsonException ex) { return ProjectionResult.Reject($"not JSON: {ex.Message}"); }
+    internal static ProjectionResult Project(JsonElement root, string line, int lineNumber, DateTimeOffset receivedAt, AntigravityContext ctx) {
+        if (root.Str("type") is not { } type) return ProjectionResult.Empty;
 
-        using (doc) {
-            var root = doc.RootElement;
-            if (!root.IsObject) return ProjectionResult.Reject("not a JSON object");
-            if (root.Str("type") is not { } type) return ProjectionResult.Empty;
+        var recordTs = root.Str("created_at");
+        if (recordTs is not null) ctx.LastCreatedAt = recordTs;
 
-            var recordTs = root.Str("created_at");
-            if (recordTs is not null) ctx.LastCreatedAt = recordTs;
+        var step = new Step(TranscriptIds.AntigravityStep(line), lineNumber, root.Num("step_index") ?? long.MaxValue, Instant(recordTs), recordTs);
 
-            var step = new Step(TranscriptIds.AntigravityStep(line), lineNumber, root.Num("step_index") ?? long.MaxValue, Instant(recordTs), recordTs);
-
-            return type switch {
-                "USER_INPUT"       => User(root, step, ctx),
-                "PLANNER_RESPONSE" => Planner(root, step, receivedAt, ctx),
-                "USAGE"            => Usage(root, step, ctx),
-                _ when NoiseSteps.Contains(type) => ProjectionResult.Empty,
-                _                  => Result(root, type, step, ctx),
-            };
-        }
+        return type switch {
+            "USER_INPUT"       => User(root, step, ctx),
+            "PLANNER_RESPONSE" => Planner(root, step, receivedAt, ctx),
+            "USAGE"            => Usage(root, step, ctx),
+            _ when NoiseSteps.Contains(type) => ProjectionResult.Empty,
+            _                  => Result(root, type, step, ctx),
+        };
     }
 
     /// Steps that are neither conversation nor the result of a tool call.
@@ -296,7 +289,7 @@ public sealed partial class AntigravityTranscriptEvents : ITranscriptProjection,
 
     /// Without the <c>Created At:</c> and <c>Completed At:</c> lines, sometimes repeated, that open every result,
     /// and the blank lines after them.
-    static string? WithoutTimingLines(string? content) {
+    internal static string? WithoutTimingLines(string? content) {
         if (string.IsNullOrEmpty(content)) return content;
 
         var rest = content.AsSpan();

@@ -57,7 +57,6 @@ public class CanonicalEventJsonTests {
     [Test]
     public async Task UnknownTypesAndMalformedPayloadsReadAsNull() {
         await Assert.That(CanonicalEventJson.TryParse("NotAType", """{"request_id":"r1"}""")).IsNull();
-        await Assert.That(CanonicalEventJson.TryParse(CanonicalEventTypes.UsageApplied, "{}")).IsNull();
         await Assert.That(CanonicalEventJson.TryParse(CanonicalEventTypes.UserMessageReceived, "not json")).IsNull();
         await Assert.That(CanonicalEventJson.TryParse(CanonicalEventTypes.UserMessageReceived, """{"content":42}""")).IsNull();
     }
@@ -83,7 +82,7 @@ public class CanonicalEventJsonTests {
 
     static readonly Timestamp At = Timestamp.FromDateTimeOffset(new DateTimeOffset(2026, 11, 4, 17, 29, 8, TimeSpan.Zero));
 
-    /// One representative payload per stored event type; `UsageApplied` is never stored as itself.
+    /// One representative payload per stored event type.
     static Dictionary<string, object> Samples() {
         var args = new Struct { Fields = { ["command"] = Value.ForString("ls") } };
         var session = new SessionStarted {
@@ -108,6 +107,12 @@ public class CanonicalEventJsonTests {
             [CanonicalEventTypes.KiroUsageBackfilled]         = new KiroUsageBackfill { Credits = 1.5, ContextUsagePercentage = 12.5 },
             [CanonicalEventTypes.MuseUsageBackfilled]         = new MuseUsageBackfill(),
             [CanonicalEventTypes.InterruptIssued]             = new InterruptIssued { RequestId = "r1", Kind = "input", ToolName = "AskUserQuestion", Prompt = "which?", Timestamp = At },
+            [CanonicalEventTypes.InterruptResolved]           = new InterruptResolved { RequestId = "r1", Outcome = "answered", Answers = { new InterruptAnswer { QuestionId = "q", Text = "Yes" } }, Timestamp = At },
+            [CanonicalEventTypes.ToolProgressReported]        = new ToolProgressReported { CallId = "t1", Content = "half", Timestamp = At },
+            [CanonicalEventTypes.ToolResultAmended]           = new ToolResultAmended { TargetEventId = "e1", Outcome = "failed", Details = new() { ExitCode = 0 }, Timestamp = At },
+            [CanonicalEventTypes.UsageApplied]                = new Kurrent.Agent.Schema.Events.UsageApplied {
+                AnchorEventId = "e1", Usage = new TokenUsage { TotalTokens = 5 }, Targets = { new UsageAttributionTarget { EventId = "e1", IsEcho = false } }, Timestamp = At,
+            },
             [CanonicalEventTypes.AntigravityUsageBackfilled]  = new AntigravityUsageBackfill { Model = "m", InputTokens = 1, OutputTokens = 2, CacheReadTokens = 3, CacheWriteTokens = 4 },
             [CanonicalEventTypes.CopilotUsageBackfilled]      = new CopilotUsageBackfill { Model = "m", InputTokens = 1, OutputTokens = 2, NanoAiu = 9 },
             [CanonicalEventTypes.CopilotSessionMetrics]       = new CopilotSessionMetrics { TotalNanoAiu = 5, LinesAdded = 3, FilesModified = ["a.cs"] },
@@ -117,8 +122,7 @@ public class CanonicalEventJsonTests {
     static IEnumerable<string> StoredTypeNames() =>
         typeof(CanonicalEventTypes).GetFields(BindingFlags.Public | BindingFlags.Static)
             .Where(f => f.IsLiteral && f.FieldType == typeof(string))
-            .Select(f => (string)f.GetRawConstantValue()!)
-            .Where(name => name != CanonicalEventTypes.UsageApplied);
+            .Select(f => (string)f.GetRawConstantValue()!);
 
     [Test]
     public async Task Every_stored_event_type_has_a_sample() {
