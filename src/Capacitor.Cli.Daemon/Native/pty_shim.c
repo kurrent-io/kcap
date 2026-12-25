@@ -640,6 +640,16 @@ int pty_spawn(const pty_exec_plan *plan, char *const envp[], const char *cwd,
     pid_t pid = forkpty(&master_fd, NULL, NULL, &ws);
     int fork_errno = errno;
 
+#ifdef __APPLE__
+    // Two terminals allocated at once can make opening one fail with -6, the kernel's internal EREDRIVEOPEN ("open it
+    // again"), which no public header names. It comes before the fork, so there is no child to account for.
+    for (int again = 0; pid < 0 && fork_errno == -6 && again < 20; again++) {
+        usleep(1000);
+        pid = forkpty(&master_fd, NULL, NULL, &ws);
+        fork_errno = errno;
+    }
+#endif
+
     if (pid != 0) pthread_sigmask(SIG_SETMASK, &saved_mask, NULL);
 
     if (pid < 0) {
