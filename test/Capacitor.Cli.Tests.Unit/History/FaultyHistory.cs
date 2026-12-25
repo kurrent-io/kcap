@@ -8,10 +8,10 @@ sealed class FaultyHistory(ISessionHistory store) : ISessionHistory, IDisposable
     public Func<HistoryCommit, HistoryException?> Before { get; set; } = _ => null;
     public Func<HistoryCommit, HistoryException?> After  { get; set; } = _ => null;
 
-    public async Task<HistoryCommitResult> CommitAsync(HistorySource source, HistoryCommit commit, CancellationToken ct) {
+    public async Task<HistoryCommitResult> CommitAsync(HistorySource source, HistoryCommit commit, Func<bool> mayCommit, CancellationToken ct) {
         if (Before(commit) is { } refused) throw refused;
 
-        var result = await store.CommitAsync(source, commit, ct);
+        var result = await store.CommitAsync(source, commit, mayCommit, ct);
 
         return After(commit) is { } lost ? throw lost : result;
     }

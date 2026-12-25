@@ -95,7 +95,7 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
         return checkpoint.Generation == generation ? checkpoint : null;
     });
 
-    public Task<HistoryCommitResult> CommitAsync(HistorySource source, HistoryCommit commit, CancellationToken ct) => GuardAsync<HistoryCommitResult>(async () => {
+    public Task<HistoryCommitResult> CommitAsync(HistorySource source, HistoryCommit commit, Func<bool> mayCommit, CancellationToken ct) => GuardAsync<HistoryCommitResult>(async () => {
         var streams = new SessionStreams(source.SessionId);
         var from    = commit.From;
 
@@ -118,6 +118,8 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
             if (fresh.Dispatches.Count > 0) appends.Add(Append(streams.Dispatches, null, [.. fresh.Dispatches.Select(d => DispatchRowOf(source, d.Id, d.Line))]));
             appends.Add(Append(streams.Source(source.Key), from.Version, [row]));
             appends.Add(Append(streams.Control, versions.Control, [Row(ControlRow.Committed, ControlRowOf(source, next, from.Cursor.NextLine))]));
+
+            if (!mayCommit()) return new(HistoryCommitOutcome.Superseded);
 
             if (await TryAppendAsync(appends, ct).ConfigureAwait(false)) {
                 Reached?.Invoke(CommitPoint.Committed);
@@ -169,7 +171,7 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
     }
 
     public Task<bool> DisableAsync(string sessionId, CancellationToken ct) => GuardAsync(async () => {
-        if (!File.Exists(_path)) return false;
+        if (!HistoryLocation.IsThere(_path)) return false;
 
         var             streams    = new SessionStreams(sessionId);
         await using var connection = await _store.ConnectAsync(ct).ConfigureAwait(false);
@@ -377,12 +379,11 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
     }
 
     /// <summary>Whether two sightings of one event id say the same. Where the line falls, who is credited for it and
-    /// whether its usage is a repeat follow from when it was read, as does its time when the record carries none. So does
-    /// whether it has usage at all: a projection leaves out usage that repeats the record before it, which a copy of a
-    /// record right after itself always does.</summary>
+    /// whether its usage is a repeat follow from when it was read, as does its time when the record carries none. So a
+    /// usage counts the same whether it was applied or left out for repeating the record before it.</summary>
     static bool SameContent(CanonicalBatchEvent held, CanonicalBatchEvent evt) =>
         held.Type == evt.Type && held.CausedBy == evt.CausedBy && held.RecordTimestamp == evt.RecordTimestamp
-     && (held.Usage is null || evt.Usage is null || held.CacheCreationTokens == evt.CacheCreationTokens && Same(held.Usage, evt.Usage))
+     && Same(UsageOf(held), UsageOf(evt))
      && (held.VendorMetadata?.Count ?? 0) == (evt.VendorMetadata?.Count ?? 0)
      && (held.VendorMetadata ?? []).All(e => evt.VendorMetadata!.TryGetValue(e.Key, out var value) && JsonElement.DeepEquals(e.Value, value))
      && (JsonElement.DeepEquals(held.Payload, evt.Payload)
@@ -403,7 +404,11 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
                 : throw new JsonException("An event's attachment is missing"))]
             : null;
 
-    static bool Same(JsonElement? a, JsonElement? b) => a is { } x && b is { } y ? JsonElement.DeepEquals(x, y) : a is null && b is null;
+    static RepeatedUsage? UsageOf(CanonicalBatchEvent evt) =>
+        evt.RepeatedUsage ?? (evt.Usage is { } usage ? new(usage, evt.CacheCreationTokens) : null);
+
+    static bool Same(RepeatedUsage? a, RepeatedUsage? b) =>
+        a is null || b is null ? a is null && b is null : a.CacheCreationTokens == b.CacheCreationTokens && JsonElement.DeepEquals(a.Usage, b.Usage);
 
     static JsonElement Untimed(JsonElement payload) {
         using var buffer = new MemoryStream();
@@ -477,6 +482,7 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
         Usage               = e.Usage,
         UsageIsEcho         = e.UsageIsEcho,
         CacheCreationTokens = e.CacheCreationTokens,
+        RepeatedUsage       = e.RepeatedUsage,
         VendorMetadata      = e.VendorMetadata,
         Attachments         = attachments.Count > 0 ? [.. attachments] : null,
         Stamp               = e.Stamp,
@@ -495,6 +501,7 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
             Usage               = e.Usage,
             UsageIsEcho         = e.UsageIsEcho,
             CacheCreationTokens = e.CacheCreationTokens,
+            RepeatedUsage       = e.RepeatedUsage,
             VendorMetadata      = e.VendorMetadata,
             Stamp               = e.Stamp,
             Attachments         = e.Attachments is { Length: > 0 } attachments ? [.. attachments.Select(a => a.Id)] : null,

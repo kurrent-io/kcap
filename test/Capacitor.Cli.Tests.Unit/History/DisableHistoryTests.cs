@@ -2,6 +2,7 @@ using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Http;
 using NSubstitute;
+using TUnit.Core.Enums;
 
 namespace Capacitor.Cli.Tests.Unit.History;
 
@@ -40,6 +41,34 @@ public class DisableHistoryTests {
 
         await Assert.That(exit).IsEqualTo(1);
         await Assert.That(printed).Contains("This machine may still hold history of this session");
+    }
+
+    /// <summary>One it may not look into can hold the session as well as any, and does not stop the others.</summary>
+    [Test, RunOn(OS.Linux | OS.MacOS)]
+    public async Task A_store_that_cannot_be_looked_into_is_said_to_remain() {
+        if (OperatingSystem.IsWindows()) return;
+
+        const string said = "Summarise the plan nobody should keep";
+        var path = Tmp.CreateFile("t.jsonl", $$$$"""{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"{{{{said}}}}"}]}}""" + "\n");
+
+        using var machine = new HistoryMachine();
+        await machine.RecordAsync(path);
+
+        // One listed ahead of the readable store and one after it.
+        var root   = Path.GetDirectoryName(Path.GetDirectoryName(machine.Database()))!;
+        var closed = new[] { Path.Combine(root, "0"), Path.Combine(root, "zz") };
+        foreach (var directory in closed) Directory.CreateDirectory(directory, UnixFileMode.None);
+
+        try {
+            var (exit, printed) = await Disable(machine);
+
+            await Assert.That(exit).IsEqualTo(1);
+            await Assert.That(printed).Contains("This machine may still hold history of this session");
+        } finally {
+            foreach (var directory in closed) File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        await Assert.That(machine.FilesHolding(said)).IsEmpty();
     }
 
     static async Task<(int Exit, string Printed)> Disable(HistoryMachine machine) {

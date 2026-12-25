@@ -32,29 +32,56 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
         var     session  = SessionIds.Canonical(sessionId) ?? sessionId;
         string? failed   = null;
 
-        try {
-            foreach (var database in location.Databases()) {
+        // One that cannot be deleted leaves the others to be.
+        foreach (var database in List(location.Databases)) {
+            await TryAsync(async () => {
+                if (!HistoryLocation.IsThere(database)) return;
+
                 var store = open(database);
 
                 try {
                     await store.DisableAsync(session, ct).ConfigureAwait(false);
-                } catch (HistoryException e) {
-                    failed ??= e.Message;
                 } finally {
                     (store as IDisposable)?.Dispose();
                 }
-            }
-
-            if (Directory.Exists(location.BlockedDirectory)) {
-                foreach (var file in Directory.EnumerateFiles(location.BlockedDirectory, "*.json"))
-                    if (SessionOf(file) == session) File.Delete(file);
-            }
-        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-            failed ??= e.Message;
+            }).ConfigureAwait(false);
         }
 
+        // A recorder writes its report under the same lock, and writes none once the session is disabled.
+        await TryAsync(async () => {
+            using var _ = LockReports(config);
+
+            foreach (var file in List(() => HistoryLocation.IsThere(location.BlockedDirectory) ? Directory.GetFiles(location.BlockedDirectory, "*.json") : [])) {
+                await TryAsync(() => {
+                    if (SessionOf(file) == session) File.Delete(file);
+
+                    return Task.CompletedTask;
+                }).ConfigureAwait(false);
+            }
+        }).ConfigureAwait(false);
+
         return failed;
+
+        IReadOnlyList<string> List(Func<IReadOnlyList<string>> list) {
+            try {
+                return list();
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+                failed ??= e.Message;
+
+                return [];
+            }
+        }
+
+        async Task TryAsync(Func<Task> delete) {
+            try {
+                await delete().ConfigureAwait(false);
+            } catch (Exception e) when (e is HistoryException or IOException or UnauthorizedAccessException or TimeoutException) {
+                failed ??= e.Message;
+            }
+        }
     }
+
+    static IDisposable LockReports(ConfigRoot config) => config.AcquireLock("history-blocked");
 
     static string? SessionOf(string report) {
         try {
@@ -107,11 +134,16 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
     }
 
     /// <summary>Says why a source stands still, outside any store, because a store may be what failed.</summary>
+    /// <param name="isOwner">Whether the source is still the caller's. Asked under the lock every report is made under, so
+    /// a recorder that lost it leaves its successor's report alone.</param>
     /// <returns>False when it could not be said, as on a full disk, and should be tried again.</returns>
-    internal bool Report(HistorySource source, HistoryBlock? block) {
+    internal async Task<bool> ReportAsync(HistorySource source, Func<Task<bool>> isOwner, HistoryBlock? block) {
         var path = Path.Combine(_location.BlockedDirectory, $"{Name(source)}.json");
 
         try {
+            using var _ = LockReports(config);
+            if (!await isOwner().ConfigureAwait(false)) return true;
+
             if (block is null) {
                 if (File.Exists(path)) File.Delete(path);
 
@@ -122,7 +154,7 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
             AtomicFile.Replace(path, JsonSerializer.Serialize(block, HistoryJsonContext.Default.HistoryBlock), OwnerOnly, followLink: false);
 
             return true;
-        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) {
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or TimeoutException) {
             // The recorder's log has it as well, and a full disk may leave nothing else.
             return false;
         }

@@ -41,6 +41,9 @@ sealed record HistoryEnvelope {
     [JsonPropertyName("cache_creation_tokens"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? CacheCreationTokens { get; init; }
 
+    [JsonPropertyName("repeated_usage"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RepeatedUsage? RepeatedUsage { get; init; }
+
     [JsonPropertyName("vendor_metadata"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, JsonElement>? VendorMetadata { get; init; }
 

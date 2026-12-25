@@ -15,7 +15,10 @@ public interface ISessionHistory {
     /// <returns>Null when another writer has taken the source, or the session's history was disabled.</returns>
     Task<SourceCheckpoint?> ReloadAsync(HistorySource source, int generation, CancellationToken ct);
 
-    Task<HistoryCommitResult> CommitAsync(HistorySource source, HistoryCommit commit, CancellationToken ct);
+    /// <param name="mayCommit">Whether the source is still the caller's. Asked before each append, because one that lost it
+    /// to a recorder without history finds nothing in the store that says so.</param>
+    /// <returns><see cref="HistoryCommitOutcome.Superseded"/> when <paramref name="mayCommit"/> said no.</returns>
+    Task<HistoryCommitResult> CommitAsync(HistorySource source, HistoryCommit commit, Func<bool> mayCommit, CancellationToken ct);
 
     /// <summary>The session's events from <paramref name="fromPosition"/> on, in order. Empty for a session it has not
     /// recorded.</summary>

@@ -47,7 +47,7 @@ sealed class SourceReader(Func<string, FileStream>? open = null) {
 
         if (length == cursor.Offset) return SourceChunk.Nothing(cursor);
 
-        var (bytes, end) = await WholeLinesAsync(file, cursor.Offset, length, ct).ConfigureAwait(false);
+        var (bytes, end) = await WholeLinesAsync(file, cursor, length, ct).ConfigureAwait(false);
         if (cursor.Offset == 0) RefuseOtherEncodings(bytes);
 
         // Without a newline the buffer is all there is.
@@ -99,13 +99,17 @@ sealed class SourceReader(Func<string, FileStream>? open = null) {
         }
     }
 
-    /// <summary>Reads on until a line ends, and returns where the last one does.</summary>
-    async Task<(byte[] Bytes, int End)> WholeLinesAsync(FileStream file, long offset, long length, CancellationToken ct) {
+    /// <summary>Reads on until a line ends, and returns where the last one does. The end of a line already recorded
+    /// without it is not one.</summary>
+    async Task<(byte[] Bytes, int End)> WholeLinesAsync(FileStream file, SourceCursor cursor, long length, CancellationToken ct) {
+        var offset = cursor.Offset;
+
         for (long size = MaxBytes;; size *= 4) {
             var bytes = await ReadAsync(file, offset, (int)Math.Min(Math.Min(size, length - offset), Array.MaxLength), ct).ConfigureAwait(false);
             var end   = EndOfLines(bytes);
+            var owed  = cursor.Unterminated ? TerminatorAt(bytes, 0) : 0;
 
-            if (end > 0 || offset + bytes.Length >= length || bytes.Length == Array.MaxLength) return (bytes, end);
+            if (end > owed || offset + bytes.Length >= length || bytes.Length == Array.MaxLength) return (bytes, end);
         }
     }
 

@@ -103,6 +103,22 @@ public class SourceReaderTests {
         await Assert.That(next.Lines.Select(line => (line.Number, line.Text))).IsEquivalentTo([(expected.Length, "{\"new\":1}")]);
     }
 
+    /// <summary>The newline a recorded line was still owed is no line to read, so the read goes on to the one after it.</summary>
+    [Test]
+    [Arguments("\n")]
+    [Arguments("\r\n")]
+    public async Task A_long_line_after_a_late_newline_is_read_whole(string newline) {
+        var path   = Tmp.CreateFile("t.jsonl", "{\"a\":1}");
+        var reader = new SourceReader { MaxBytes = 4 };
+        var ended  = await reader.ReadAsync(path, SourceCursor.Start, final: true, CancellationToken.None);
+        var longer = $"{{\"b\":\"{new string('x', 200)}\"}}";
+
+        await File.AppendAllTextAsync(path, $"{newline}{longer}\n");
+        var next = await reader.ReadAsync(path, ended.After(1), final: false, CancellationToken.None);
+
+        await Assert.That(next.Lines.Select(line => (line.Number, line.Text))).IsEquivalentTo([(1, longer)]);
+    }
+
     [Test]
     public async Task A_cursor_that_would_go_unchecked_is_refused() {
         var path   = Tmp.CreateFile("t.jsonl", "{\"a\":1}\n{\"b\":2}\n");

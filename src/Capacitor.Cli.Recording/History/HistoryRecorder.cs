@@ -16,7 +16,7 @@ namespace Capacitor.Cli.Recording.History;
 /// <para>Anything that stops it leaves the cursor at the last commit, is reported with the line it stands at, and is tried
 /// again later. Another writer taking the source, or the session being disabled, ends it.</para>
 /// </summary>
-/// <param name="stampers">Told when nothing more will be kept, so that sending stops waiting for it.</param>
+/// <param name="stampers">Told when nothing more will ever be kept, so that sending stops waiting for it.</param>
 /// <param name="mayRecord">Whether the source is still this process's to record.</param>
 sealed class HistoryRecorder(
         RecordingSource recording, LocalHistory local, SharedRowStamper stampers, TimeProvider time, CapacitorServer server, TimeProvider redactionClock,
@@ -108,14 +108,14 @@ sealed class HistoryRecorder(
         try {
             return await RecordAsync(final, ct).ConfigureAwait(false);
         } catch (HistoryException e) {
-            Block(e.Reason, e.Message);
+            await BlockAsync(e.Reason, e.Message).ConfigureAwait(false);
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             Forget();
 
             throw;
         } catch (Exception e) {
             // The type alone: what a parser says can quote the line.
-            Block(HistoryBlockReason.ProjectionFailed, e.GetType().Name);
+            await BlockAsync(HistoryBlockReason.ProjectionFailed, e.GetType().Name).ConfigureAwait(false);
         }
 
         return false;
@@ -124,7 +124,7 @@ sealed class HistoryRecorder(
     async Task<bool> RecordAsync(bool final, CancellationToken ct) {
         if (Ended) return false;
 
-        if (!IsOurs()) return End("the source is no longer this recorder's, or the session was disabled");
+        if (!IsOurs()) return await EndAsync(NotOurs).ConfigureAwait(false);
 
         if (_checkpoint is { } at && !final && Unchanged(at.Cursor)) return false;
 
@@ -144,7 +144,7 @@ sealed class HistoryRecorder(
                 ? await _history!.ReloadAsync(_source, mine, ct).ConfigureAwait(false)
                 : await _history!.OpenAsync(_source, IsOurs, ct).ConfigureAwait(false);
 
-            if (_checkpoint is null) return End("another recorder took the source, or the session was disabled");
+            if (_checkpoint is null) return await EndAsync("another recorder took the source, or the session was disabled").ConfigureAwait(false);
 
             _generation = _checkpoint.Generation;
             _line       = _checkpoint.Cursor.NextLine;
@@ -161,7 +161,7 @@ sealed class HistoryRecorder(
 
         if (chunk.IsEmpty) {
             // Everything readable is recorded, whatever was in the way before.
-            if (_stopBefore is null) Unblock();
+            if (_stopBefore is null) await UnblockAsync().ConfigureAwait(false);
 
             return false;
         }
@@ -182,9 +182,12 @@ sealed class HistoryRecorder(
             (reason, count) => _log($"Local history lost {count} line(s): {CaptureLossMarker.ReasonName(reason)}"));
 
         if (captured.Consumed == 0 && lines.Count > 0)
-            return Hold(HistoryBlockReason.RedactionHeld, "Redacting the line takes longer than allowed so far");
+            return await HoldAsync(HistoryBlockReason.RedactionHeld, "Redacting the line takes longer than allowed so far").ConfigureAwait(false);
 
         ct.ThrowIfCancellationRequested();
+
+        // Reading and redacting can take a while, and placing a line's sender is not undone.
+        if (!IsOurs()) return await EndAsync(NotOurs).ConfigureAwait(false);
 
         if (Project(lines, captured) is not { } events) return true;
 
@@ -192,10 +195,10 @@ sealed class HistoryRecorder(
 
         if (!await CommitAsync(commit, lines, ct).ConfigureAwait(false)) return !Ended;
 
-        if (captured.Consumed < lines.Count) return Hold(HistoryBlockReason.RedactionHeld, "Redacting the line takes longer than allowed so far");
+        if (captured.Consumed < lines.Count) return await HoldAsync(HistoryBlockReason.RedactionHeld, "Redacting the line takes longer than allowed so far").ConfigureAwait(false);
 
         // With a bad line still ahead the recorder is as blocked as it was.
-        if (_stopBefore is null) Unblock();
+        if (_stopBefore is null) await UnblockAsync().ConfigureAwait(false);
 
         return chunk.More || captured.Consumed < chunk.Lines.Count;
     }
@@ -230,7 +233,7 @@ sealed class HistoryRecorder(
             HistoryCommitResult result;
 
             try {
-                result = await _history!.CommitAsync(_source, commit, ct).ConfigureAwait(false);
+                result = await _history!.CommitAsync(_source, commit, IsOurs, ct).ConfigureAwait(false);
             } catch {
                 Forget();
 
@@ -266,7 +269,7 @@ sealed class HistoryRecorder(
                     throw new HistoryException(HistoryBlockReason.EventConflict, $"Line {result.Line} repeats a recorded event with other content");
 
                 default:
-                    End(result.Outcome == HistoryCommitOutcome.Disabled ? "the session was disabled" : "another recorder took the source");
+                    await EndAsync(result.Outcome == HistoryCommitOutcome.Disabled ? "the session was disabled" : NotOurs).ConfigureAwait(false);
 
                     return false;
             }
@@ -299,46 +302,63 @@ sealed class HistoryRecorder(
         }
     }
 
+    const string NotOurs = "the source is no longer this recorder's, or the session was disabled";
+
     bool IsOurs() => mayRecord() && !IsDisabled();
+
+    /// <summary>As <see cref="IsOurs"/>, and no other recorder has opened the source since. A store that cannot say is
+    /// often what the report is about, so it does not stand in its way.</summary>
+    async Task<bool> OwnsReportAsync() {
+        if (!IsOurs()) return false;
+        if (_generation is not { } mine) return true;
+
+        try {
+            return await _history!.ReloadAsync(_source, mine, CancellationToken.None).ConfigureAwait(false) is not null;
+        } catch (HistoryException) {
+            return true;
+        }
+    }
 
     bool IsDisabled() => DisabledSessions.IsDisabled(recording.SessionId, server.Config);
 
-    bool End(string why) {
+    async Task<bool> EndAsync(string why) {
         Ended   = true;
         Blocked = null;
         Forget();
-        stampers.StopKeeping();
 
-        // Otherwise the report is the next recorder's to replace, and it may have by now.
-        if (IsDisabled()) local.Report(_source, null);
+        // Otherwise the next recorder still has to learn who sent the lines, and the report is its to replace.
+        if (IsDisabled()) {
+            stampers.StopKeeping();
+            await local.ReportAsync(_source, static () => Task.FromResult(true), null).ConfigureAwait(false);
+        }
 
         _log($"Local history ends here: {why}");
 
         return false;
     }
 
-    void Block(HistoryBlockReason reason, string detail) {
-        Hold(reason, detail);
+    async Task BlockAsync(HistoryBlockReason reason, string detail) {
+        await HoldAsync(reason, detail).ConfigureAwait(false);
         _retryAt  = time.GetUtcNow() + _retryGap;
         _retryGap = _retryGap * 2 < LongestRetryGap ? _retryGap * 2 : LongestRetryGap;
     }
 
     /// <summary>Reports the block and looks again at the next poll.</summary>
-    bool Hold(HistoryBlockReason reason, string detail) {
+    async Task<bool> HoldAsync(HistoryBlockReason reason, string detail) {
         if (Blocked?.Reason == reason && Blocked.Line == _line) {
-            _reported = _reported || local.Report(_source, Blocked);
+            _reported = _reported || await local.ReportAsync(_source, OwnsReportAsync, Blocked).ConfigureAwait(false);
 
             return false;
         }
 
         Blocked = new(_source.Vendor, _source.SessionId, _source.AgentId, reason, _line, detail, time.GetUtcNow());
         _log($"Local history blocked{(_line is null ? "" : $" at line {_line}")}: {reason}. {detail}");
-        _reported = local.Report(_source, Blocked);
+        _reported = await local.ReportAsync(_source, OwnsReportAsync, Blocked).ConfigureAwait(false);
 
         return false;
     }
 
-    void Unblock() {
+    async Task UnblockAsync() {
         _retryGap = FirstRetryGap;
         _retryAt  = default;
 
@@ -348,7 +368,7 @@ sealed class HistoryRecorder(
             _log("Local history continues");
         }
 
-        _reported = _reported || local.Report(_source, null);
+        _reported = _reported || await local.ReportAsync(_source, OwnsReportAsync, null).ConfigureAwait(false);
     }
 
     /// <summary>The log can be on the disk that filled up, and recording has to outlast that.</summary>

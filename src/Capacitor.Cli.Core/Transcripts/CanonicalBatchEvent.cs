@@ -45,6 +45,10 @@ public sealed record CanonicalBatchEvent {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? CacheCreationTokens { get; init; }
 
+    /// Never sent: without it, two sightings of one event with different counts look like one and its repeat.
+    [JsonIgnore]
+    public RepeatedUsage? RepeatedUsage { get; init; }
+
     /// Metadata keys the vendor's stored events carry beside the common ones, each a string, a number or a boolean.
     [JsonPropertyName("vendor_metadata")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -70,6 +74,7 @@ public sealed record CanonicalBatchEvent {
         Usage               = e.Usage is { } usage ? Element(CanonicalEventJson.WriteUsage(usage)) : null,
         UsageIsEcho         = e.UsageIsEcho,
         CacheCreationTokens = e.CacheCreationTokens,
+        RepeatedUsage       = e.RepeatedUsage is { } repeated ? new(Element(CanonicalEventJson.WriteUsage(repeated)), e.RepeatedCacheCreationTokens) : null,
         VendorMetadata      = Metadata(e),
         Attachments = e.Attachments is { Count: > 0 } attachments
             ? [.. attachments.Select(a => new CanonicalBatchAttachment(a.Id, a.MessageId, a.BlockIndex, a.FileName, a.ContentType, a.Data))]

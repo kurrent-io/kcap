@@ -1,5 +1,7 @@
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.History;
 using Capacitor.Cli.Recording;
+using Capacitor.Cli.Recording.History;
 using Microsoft.Data.Sqlite;
 using TUnit.Assertions.Enums;
 using TUnit.Core.Enums;
@@ -248,6 +250,85 @@ public class HistoryBlockTests {
         await Assert.That(await machine.TextAsync()).IsEquivalentTo(await Whole(), CollectionOrdering.Matching);
     }
 
+    /// <summary>A hook starts a watcher without history, so the claim is all that changes. What the next recorder needs to
+    /// say who sent the lines is still owed to it.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_recorder_that_loses_its_claim_after_opening_records_nothing_more(bool whileReading) {
+        var path  = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
+        var mine  = true;
+        var armed = false;
+        var inner = new Placements();
+        var stampers = new SharedRowStamper(inner);
+
+        using var machine = new HistoryMachine();
+        machine.Reader  = new(file => { if (armed && whileReading) mine = false; return File.Open(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); });
+        machine.Through = store => new FaultyHistory(store) { Before = _ => { if (armed && !whileReading) mine = false; return null; } };
+
+        var recorder = machine.Recorder(path, stamper: stampers, mayRecord: () => mine);
+        while (await recorder.StepAsync(final: false, CancellationToken.None)) { }
+        var (recorded, asked) = (await machine.TextAsync(), inner.Asked.Count);
+
+        await File.AppendAllTextAsync(path, HistoryTranscripts.Text(Codex[10..]));
+        armed = true;
+        await recorder.StepAsync(final: false, CancellationToken.None);
+        stampers.Sending.Acknowledged(Codex.Length);
+
+        await Assert.That(recorder.Ended).IsTrue();
+        await Assert.That(await machine.TextAsync()).IsEquivalentTo(recorded, CollectionOrdering.Matching);
+        await Assert.That(inner.Through.Max()).IsEqualTo(9);
+        if (whileReading) await Assert.That(inner.Asked.Count).IsEqualTo(asked);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_recorder_that_lost_the_source_leaves_its_successors_report(bool reads) {
+        var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
+        using var machine = new HistoryMachine();
+        var identity = machine.SignedIn;
+        var stale    = await machine.RecordAsync(path);
+
+        machine.SignedIn = null;
+        await File.AppendAllTextAsync(path, "{\"half");
+        await stale.StepAsync(final: false, CancellationToken.None);
+        machine.SignedIn = identity;
+
+        var next = machine.Recorder(path);
+        await next.StepAsync(final: false, CancellationToken.None);
+        var text = await File.ReadAllTextAsync(path);
+        File.Delete(path);
+        await next.StepAsync(final: false, CancellationToken.None);
+        var reported = machine.Reported().Single();
+
+        if (reads) await File.WriteAllTextAsync(path, text);
+        machine.Time.Advance(TimeSpan.FromMinutes(5));
+        await stale.StepAsync(final: false, CancellationToken.None);
+
+        await Assert.That(reported).IsEqualTo(next.Blocked);
+        await Assert.That(machine.Reported().Single()).IsEqualTo(reported);
+    }
+
+    [Test]
+    public async Task Claude_records_that_repeat_with_other_counts_are_a_conflict() {
+        static string Said(string uuid, int tokens) =>
+            $$$$"""{"type":"assistant","uuid":"{{{{uuid}}}}","timestamp":"2026-09-04T09:00:00.000Z","message":{"role":"assistant","model":"m","content":[{"type":"text","text":"{{{{uuid}}}}"}],"usage":{"input_tokens":1,"output_tokens":{{{{tokens}}}}}}}""";
+
+        const string first = "11111111-1111-4111-8111-111111111111", second = "22222222-2222-4222-8222-222222222222";
+        const string prompt = """{"type":"user","uuid":"33333333-3333-4333-8333-333333333333","timestamp":"2026-09-04T09:00:01.000Z","message":{"role":"user","content":"go on"}}""";
+
+        // The second record's usage repeats the first's, and its copy after a prompt does not.
+        var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text([Said(first, 5), Said(second, 5), prompt, Said(second, 5)]));
+        using var machine = new HistoryMachine();
+
+        await Assert.That((await machine.RecordAsync(path, "claude")).Blocked).IsNull();
+        await File.AppendAllTextAsync(path, HistoryTranscripts.Text([Said(second, 6)]));
+        var blocked = (await machine.RecordAsync(path, "claude")).Blocked;
+
+        await Assert.That((blocked?.Reason, blocked?.Line)).IsEqualTo((HistoryBlockReason.EventConflict, 4));
+    }
+
     /// <summary>Nothing new to record is recovery too, a line still being written included.</summary>
     [Test]
     public async Task A_block_is_over_once_everything_readable_is_recorded() {
@@ -285,7 +366,7 @@ public class HistoryBlockTests {
         await Assert.That(machine.Reported()).IsEmpty();
     }
 
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     public async Task A_report_that_could_not_be_removed_goes_later_on_a_quiet_transcript() {
         if (OperatingSystem.IsWindows()) return;
 
@@ -349,6 +430,19 @@ public class HistoryBlockTests {
         await Assert.That(next.Ended).IsTrue();
         await Assert.That(await machine.EventsAsync()).IsEmpty();
         await Assert.That(machine.Reported()).IsEmpty();
+    }
+
+    sealed class Placements : IRowStamper {
+        public List<int> Asked   { get; } = [];
+        public List<int> Through { get; } = [];
+
+        public LineStamp? StampFor(int lineNumber, string rawLine) {
+            Asked.Add(lineNumber);
+
+            return null;
+        }
+
+        public void Acknowledged(int throughLine) => Through.Add(throughLine);
     }
 
     async Task<List<string>> Whole() {

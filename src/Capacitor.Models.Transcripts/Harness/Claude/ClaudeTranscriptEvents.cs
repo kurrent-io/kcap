@@ -180,15 +180,18 @@ public sealed class ClaudeTranscriptEvents : ITranscriptProjection {
         public IReadOnlyList<CanonicalEvent> Events => _events;
 
         /// The record's usage, for its first emitted event only.
-        public (TokenUsage Usage, long? CacheCreation)? Usage { get; init; }
+        public (TokenUsage Counts, long? CacheCreation, bool IsRepeat)? Usage { get; init; }
 
         public void Add(int blockIndex, IMessage payload, Struct? claudeCode, IReadOnlyList<TranscriptAttachment>? attachments = null) {
             if (claudeCode is not null) SchemaExtensions.Of(payload)![ClaudeCodeExtension.Slug] = claudeCode;
             var first = _events.Count == 0;
             var id    = first ? record.Id : TranscriptIds.ClaudeBlock(record.Id, blockIndex);
-            var usage = first ? Usage : null;
+            var usage = first && Usage is { IsRepeat: false } ? Usage : null;
+            var again = first && Usage is { IsRepeat: true } ? Usage : null;
             _events.Add(new CanonicalEvent(CanonicalEventTypes.Of(payload), payload, id, record.At, record.RecordTimestamp, record.CausedBy,
-                Usage: usage?.Usage, CacheCreationTokens: usage?.CacheCreation, Attachments: attachments is { Count: > 0 } ? attachments : null));
+                Usage: usage?.Counts, CacheCreationTokens: usage?.CacheCreation, Attachments: attachments is { Count: > 0 } ? attachments : null) {
+                RepeatedUsage = again?.Counts, RepeatedCacheCreationTokens = again?.CacheCreation,
+            });
         }
     }
 
@@ -452,9 +455,9 @@ public sealed class ClaudeTranscriptEvents : ITranscriptProjection {
         return emitter.Events;
     }
 
-    /// The record's usage when it is new: compared against the memory and then stored, whether or not the
-    /// record goes on to emit anything. A record without usage leaves the memory as it was.
-    static (TokenUsage, long?)? UsageOf(JsonElement message, ClaudeTranscriptContext ctx) {
+    /// The record's usage, and whether it repeats the last one: compared against the memory and then stored, whether or
+    /// not the record goes on to emit anything. A record without usage leaves the memory as it was.
+    static (TokenUsage, long?, bool)? UsageOf(JsonElement message, ClaudeTranscriptContext ctx) {
         if (message.Obj("usage") is not { } usage) return null;
 
         var input      = usage.Num("input_tokens");
@@ -469,7 +472,7 @@ public sealed class ClaudeTranscriptEvents : ITranscriptProjection {
         var extras = StructOf(usage);
         foreach (var key in CanonicalUsageKeys) extras.Fields.Remove(key);
         var additive = input is not null || output is not null || cacheRead is not null || cacheWrite is not null;
-        if (repeat || !additive && reasoning is null && total is null && extras.Fields.Count == 0) return null;
+        if (!additive && reasoning is null && total is null && extras.Fields.Count == 0) return null;
 
         // A vendor's own total wins: the agent schema maps it to the canonical slot as reported. The computed total is
         // the four additive counts, so a usage with none of them gets no total rather than a reported zero.
@@ -482,7 +485,7 @@ public sealed class ClaudeTranscriptEvents : ITranscriptProjection {
         if (reasoning is { } t) token.ReasoningTokens    = t;
         if (message.Str("model") is { } model) token.Model = model;
         if (extras.Fields.Count > 0) token.AdditionalCounts = extras;
-        return (token, cacheWrite is > 0 ? cacheWrite : null);
+        return (token, cacheWrite is > 0 ? cacheWrite : null, repeat);
     }
 
     /// Every other usage key rides `additional_counts` verbatim, as the agent schema's producers write it:

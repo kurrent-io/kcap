@@ -23,6 +23,12 @@ public sealed record CanonicalEvent(
     /// Vendor metadata stored as a JSON number or boolean: each value is a long or a bool, written as is.
     public IReadOnlyDictionary<string, object>? VendorMetadataValues { get; init; }
 
+    /// Usage the record reported again and that is left out of Usage, so that it is counted once.
+    public TokenUsage? RepeatedUsage { get; init; }
+
+    /// Goes with RepeatedUsage, as CacheCreationTokens does with Usage.
+    public long? RepeatedCacheCreationTokens { get; init; }
+
     /// The record's own transcript line, set when that is not the line being projected: a vendor that
     /// holds a record until a later line completes it emits the record while projecting the later line,
     /// and the record is stored under the line it came from.

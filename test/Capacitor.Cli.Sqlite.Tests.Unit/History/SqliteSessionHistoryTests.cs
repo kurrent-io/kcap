@@ -220,7 +220,7 @@ public class SqliteSessionHistoryTests {
         using var history = Store(Database);
         var       opened  = (await history.OpenAsync(Root, ct))!;
         var       whole   = Message(0, "said", Id(7)) with { Usage = Json("{\"output_tokens\":5}"), CacheCreationTokens = 12 };
-        var       copy    = Message(1, "said", Id(7));
+        var       copy    = Message(1, "said", Id(7)) with { RepeatedUsage = new(whole.Usage!.Value, 12) };
         var       other   = whole with { Line = 2, Usage = Json("{\"output_tokens\":6}") };
 
         var last = sameCommit
@@ -230,6 +230,45 @@ public class SqliteSessionHistoryTests {
         await Assert.That(last.Outcome).IsEqualTo(HistoryCommitOutcome.Committed);
         await Assert.That((await history.EventsAsync(Root)).Single().Event.CacheCreationTokens).IsEqualTo(12);
         await Assert.That((await history.CommitAsync(Root, last.Checkpoint!.Through(3, other), ct)).Outcome).IsEqualTo(HistoryCommitOutcome.Conflict);
+    }
+
+    /// <summary>The first sighting's own usage was left out, and it still says which later one it agrees with.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task a_usage_left_out_first_still_tells_a_copy_from_a_conflict(bool sameCommit, CancellationToken ct) {
+        using var history = Store(Database);
+        var       opened  = (await history.OpenAsync(Root, ct))!;
+        var       left    = Message(0, "said", Id(7)) with { RepeatedUsage = new(Json("{\"output_tokens\":5}"), null) };
+        var       same    = Message(1, "said", Id(7)) with { Usage = Json("{\"output_tokens\": 5}") };
+        var       other   = same with { Line = 2, Usage = Json("{\"output_tokens\":6}") };
+        var       none    = Message(3, "said", Id(7));
+
+        HistoryCommitResult conflict;
+
+        if (sameCommit) {
+            conflict = await history.CommitAsync(Root, opened.Through(3, left, same, other), ct);
+        } else {
+            var held = (await history.CommitAsync(Root, opened.Through(1, left), ct)).Checkpoint!;
+            var next = (await history.CommitAsync(Root, held.Through(2, same), ct)).Checkpoint!;
+            conflict = await history.CommitAsync(Root, next.Through(3, other), ct);
+            await Assert.That((await history.CommitAsync(Root, next.Through(4, none), ct)).Outcome).IsEqualTo(HistoryCommitOutcome.Conflict);
+        }
+
+        await Assert.That((conflict.Outcome, conflict.Line)).IsEqualTo((HistoryCommitOutcome.Conflict, 2));
+    }
+
+    /// <summary>A recorder without history took the source, so no version in the store moved.</summary>
+    [Test]
+    public async Task a_writer_that_lost_its_source_elsewhere_commits_nothing(CancellationToken ct) {
+        using var history = Store(Database);
+        var       opened  = (await history.OpenAsync(Root, ct))!;
+
+        var refused = await history.CommitAsync(Root, opened.Through(1, Message(0, "late")), static () => false, ct);
+
+        await Assert.That(refused.Outcome).IsEqualTo(HistoryCommitOutcome.Superseded);
+        await Assert.That(await history.EventsAsync(Root)).IsEmpty();
+        await Assert.That((await history.ReloadAsync(Root, opened.Generation, ct))!.Version).IsEqualTo(opened.Version);
     }
 
     [Test]
@@ -479,7 +518,7 @@ public class SqliteSessionHistoryTests {
             await Assert.That(Bytes(file).AsSpan().IndexOf(Encoding.UTF8.GetBytes(secret))).IsEqualTo(-1).Because(file);
     }
 
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     public async Task nobody_else_can_read_the_store(CancellationToken ct) {
         using var history = Store(Database);
         await history.OpenAsync(Root, ct);
