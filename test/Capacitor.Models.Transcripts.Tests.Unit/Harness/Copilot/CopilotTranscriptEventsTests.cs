@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Capacitor.Models.Transcripts.Harness.Copilot;
 using Google.Protobuf;
@@ -49,7 +50,7 @@ public class CopilotTranscriptEventsTests {
         await Assert.That(e.EventType).IsEqualTo(CanonicalEventTypes.SessionStarted);
         await Assert.That(e.EventId).IsEqualTo(Guid.Parse("1499ffe1-8ac5-413f-add7-0998b8e1d47b"));
         await Assert.That(e.RecordTimestamp).IsEqualTo("2026-06-10T20:23:49.371Z");
-        await Assert.That(started.Timestamp.ToDateTimeOffset()).IsEqualTo(DateTimeOffset.Parse("2026-06-10T20:23:49.371Z"));
+        await Assert.That(started.Timestamp.ToDateTimeOffset()).IsEqualTo(DateTimeOffset.Parse("2026-06-10T20:23:49.371Z", CultureInfo.InvariantCulture));
         await Assert.That(Slug(started)).IsEqualTo(
             """{ "cwd": "/tmp/work", "git_root": "/tmp/work", "branch": "main", "repository": "kurrent-io/scratch", "repository_host": "github.com", "host_type": "github", "copilot_version": "1.0.61", "producer": "copilot-agent", "source": null }""");
         await Assert.That(started.HasPreviousSessionId).IsFalse();
@@ -221,7 +222,7 @@ public class CopilotTranscriptEventsTests {
     public async Task A_reply_emits_thinking_text_and_each_tool_request_in_order_a_tick_apart() {
         const string line = """{"type":"assistant.message","data":{"messageId":"m2","model":"claude-sonnet-4.6","content":"On it.","toolRequests":[{"toolCallId":"toolu_A","name":"report_intent","arguments":{"intent":"Creating hello.txt"},"type":"function"},{"toolCallId":"toolu_B","name":"create","arguments":{"path":"/tmp/work/hello.txt","file_text":"hello world"},"type":"function"}],"reasoningText":"User wants a file created.","reasoningOpaque":"BLOB","outputTokens":300},"id":"0d5668ad-cf68-4c8c-a141-a5ad7151d20a","timestamp":"2026-06-10T20:23:58.761Z","parentId":"p2"}""";
         var id            = Guid.Parse("0d5668ad-cf68-4c8c-a141-a5ad7151d20a");
-        var at            = DateTimeOffset.Parse("2026-06-10T20:23:58.761Z");
+        var at            = DateTimeOffset.Parse("2026-06-10T20:23:58.761Z", CultureInfo.InvariantCulture);
 
         var events = E(line);
 

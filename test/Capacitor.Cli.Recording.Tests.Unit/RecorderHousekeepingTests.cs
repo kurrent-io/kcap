@@ -294,7 +294,7 @@ public class RecorderHousekeepingTests {
 
         await housekeeping.BeforeDrainAsync(state, CancellationToken.None);
 
-        await Assert.That(state.LastHarnessTitleProbe).IsNotEqualTo(default(DateTimeOffset));
+        await Assert.That(state.LastHarnessTitleProbe).IsNotEqualTo(default);
     }
 
     /// <summary>The instruction files are read and uploaded beside the watch loop, so a slow read holds up no drain.</summary>

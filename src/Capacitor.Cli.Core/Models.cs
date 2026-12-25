@@ -1175,6 +1175,10 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(LaunchKind))]
 [JsonSerializable(typeof(FindRepoForRemoteRequest))]
 [JsonSerializable(typeof(BorrowProbeResult))]
+[JsonSerializable(typeof(LocalIpc.CommandsQueryDto))]
+[JsonSerializable(typeof(LocalIpc.CommandsQueryReplyDto))]
+[JsonSerializable(typeof(LocalIpc.FilesQueryDto))]
+[JsonSerializable(typeof(Files.FileSearchResult))]
 [JsonSerializable(typeof(SendInputCommand))]
 [JsonSerializable(typeof(SendInputAcked))]
 [JsonSerializable(typeof(SendRawInputCommand))]
@@ -1244,6 +1248,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(ReportInputUnconfirmedRequest))]
 [JsonSerializable(typeof(bool))]
 [JsonSerializable(typeof(AgentStatusChanged))]
+[JsonSerializable(typeof(ReportAgentCommandsArgs))]
 [JsonSerializable(typeof(ReportAgentTerminalDialogArgs))]
 [JsonSerializable(typeof(AgentUnregistered))]
 [JsonSerializable(typeof(LaunchFailed))]
@@ -1886,7 +1891,10 @@ public readonly record struct LaunchAgentCommand(
         Resume.ResumeInPlaceLaunch? ResumeInPlace = null,
         // The kcap session id: minted for a launch that starts a session, the session's own for a resume. Null from an
         // older server, where the daemon mints one for a fresh session itself.
-        string?           KcapSessionId = null
+        string?           KcapSessionId = null,
+        // True only when the daemon's owner started this agent themselves. Null from an older server, and for an agent
+        // that another agent, a flow or another user started.
+        bool?             StartedByOwner = null
     );
 
 /// <summary>Caller-selected Codex launch posture. Valid ONLY for interactive, daemon-owned-worktree

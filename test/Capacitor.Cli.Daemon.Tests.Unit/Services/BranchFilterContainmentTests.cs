@@ -139,7 +139,7 @@ public class BranchFilterContainmentTests {
     static HashSet<string> EffectiveDriverNames(string repo) =>
         // Try, not Do: --get-regexp exits 1 when nothing matches, which is a legitimate answer here.
         GitRepo.At(repo)
-            .Try("config", "--name-only", "--get-regexp", "^filter\\..*\\.(clean|smudge|process)$").Text
+            .Try("config", "--name-only", "--get-regexp", @"^filter\..*\.(clean|smudge|process)$").Text
             .Split('\n', StringSplitOptions.RemoveEmptyEntries)
             .Select(static k => k.Trim().Split('.'))
             .Where(static parts => parts.Length >= 3)

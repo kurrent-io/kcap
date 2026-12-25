@@ -85,10 +85,11 @@ public class CanonicalEventJsonTests {
 
     /// One representative payload per stored event type; `UsageApplied` is never stored as itself.
     static Dictionary<string, object> Samples() {
-        var args = new Struct();
-        args.Fields["command"] = Value.ForString("ls");
-        var session = new SessionStarted { Timestamp = At };
-        session.Extensions["claude_code"] = new Struct { Fields = { ["source"] = Value.ForString("Resume") } };
+        var args = new Struct { Fields = { ["command"] = Value.ForString("ls") } };
+        var session = new SessionStarted {
+            Timestamp = At,
+            Extensions = { ["claude_code"] = new Struct { Fields = { ["source"] = Value.ForString("Resume") } } },
+        };
         return new() {
             [CanonicalEventTypes.UserMessageReceived]         = new UserMessageReceived { Content = "hello", Timestamp = At },
             [CanonicalEventTypes.AssistantTextGenerated]      = new AssistantTextGenerated { Content = "Hi", Timestamp = At },

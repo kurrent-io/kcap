@@ -226,8 +226,6 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
             }
         }
     }
-    /// The experimental features saved for this profile.
-    public ExperimentalSettingsViewModel? Experimental { get; init; }
     /// The desktop-only experimental features, saved once for the app.
     public ExperimentalSettingsViewModel? AppExperimental { get; init; }
     public AboutSettingsViewModel? About { get; init; }
@@ -394,7 +392,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
             var resumes = _status.Capabilities?.Contains(DaemonLifecycleController.ResumeCapability) == true;
             var disclosure = DaemonLifecycleController.WindowsServiceDisclosure(_snapshot?.Daemon.ActiveAgents ?? 0, resumes);
             if (!await _confirm(new LifecyclePrompt(LifecyclePrompt.KindWindowsService, null, null, false, disclosure), _lifetime.Token)) return;
-            var restartsLocalServer = _localServerInstalled is { } installed && await Task.Run(installed, _lifetime.Token);
+            var restartsLocalServer = _localServerInstalled is not null && await Task.Run(_localServerInstalled, _lifetime.Token);
             WindowsServiceMessage = "Waiting for administrator approval…";
             LocalServerRestarting = restartsLocalServer;
             var outcome = await _moveToWindowsService!(_lifetime.Token);
@@ -582,7 +580,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
     }
 
     void Refresh() {
-        if (_intelligence is not null) _intelligence.SettingsBusy = IsBusy;
+        _intelligence?.SettingsBusy = IsBusy;
         this.RaisePropertyChanged(nameof(HasActiveOperation));
         this.RaisePropertyChanged(nameof(CanMoveToWindowsService));
         this.RaisePropertyChanged(nameof(CanEdit));
@@ -610,7 +608,6 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         Appearance?.Dispose();
         Privacy?.Dispose();
         Intelligence?.Dispose();
-        Experimental?.Dispose();
         AppExperimental?.Dispose();
         About?.Dispose();
         _lifetime.Dispose();

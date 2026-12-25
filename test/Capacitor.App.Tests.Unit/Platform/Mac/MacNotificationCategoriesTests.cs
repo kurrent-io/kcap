@@ -13,7 +13,7 @@ public class MacNotificationCategoriesTests {
         var shared = categories.Acquire([new("allow", "Allow")]);
         var other = categories.Acquire([new("open", "Respond in app")]);
         categories.Release(first);
-        await Assert.That(registered.ToArray()).IsEquivalentTo([(nint)1, (nint)2]);
+        await Assert.That(registered.ToArray()).IsEquivalentTo([(nint)1, 2]);
         await Assert.That(released.Count).IsEqualTo(0);
         categories.Release(shared);
         await Assert.That(registered.ToArray()).IsEquivalentTo([(nint)2]);
@@ -49,7 +49,7 @@ public class MacNotificationCategoriesTests {
         categories.Dispose();
         categories.Dispose();
         await Assert.That(registered.Count).IsEqualTo(0);
-        await Assert.That(released.ToArray()).IsEquivalentTo([(nint)1, (nint)2]);
+        await Assert.That(released.ToArray()).IsEquivalentTo([(nint)1, 2]);
     }
 
     [Test]
@@ -81,6 +81,6 @@ public class MacNotificationCategoriesTests {
         categories.Acquire([new("decline", "Decline")]);
         fail = true;
         try { categories.Dispose(); } catch (InvalidOperationException) { }
-        await Assert.That(released.ToArray()).IsEquivalentTo([(nint)1, (nint)2]);
+        await Assert.That(released.ToArray()).IsEquivalentTo([(nint)1, 2]);
     }
 }

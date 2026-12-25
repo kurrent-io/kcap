@@ -1068,7 +1068,7 @@ sealed class SetupCommand(
             OpenCodeInstructionsPath: opencode.AgentsMd,
             KiroMcpPath:          kiro.SettingsMcpJson,
             KiroSkillsDir:        kiro.SkillsDir,
-            KiroCrewHookScript:   kiroCrew.SpawnHookScript,
+            KiroCrewHookScript:   kiroCrew.SpawnHook,
             KiroCrewSkillsDir:    hasCrew ? kiroCrew.SkillsDir : "",
             PiMcpExtensionPath:   pi.KcapMcpExtension,
             PiAgentsMdPath:       pi.AgentsMd,
@@ -1315,9 +1315,9 @@ sealed class SetupCommand(
             InstallOpenCodeInstructions: () => AgentInstructionsWriter.Write(
                 opencode.AgentsMd, KcapAgentInstructions.Body),
             RegisterKiroMcp:          () => HarnessMcpProjections.Kiro.Register(kiro.SettingsMcpJson, home),
-            InstallKiroCrewHook:      hasCrew && !OperatingSystem.IsWindows()
+            InstallKiroCrewHook:      hasCrew
                 ? () => KiroCrewHookInstaller.Install(
-                    kiroCrew.SpawnHookScript, binaries.Resolve("kcap") is { } kcap ? Path.GetDirectoryName(kcap) : null)
+                    kiroCrew.SpawnHook, binaries.Resolve("kcap") is { } kcap ? Path.GetDirectoryName(kcap) : null)
                 : null,
             RegisterGeminiMcp:        () => HarnessMcpProjections.Gemini.Register(gemini.SettingsJson, home),
             InstallGeminiInstructions: () => AgentInstructionsWriter.Write(
@@ -2601,7 +2601,7 @@ sealed class SetupCommand(
             }
 
             if (poll % WorkspaceProgressEvery == 0)
-                await Console.Out.WriteLineAsync($"  Still waiting ({(time.GetUtcNow() - started):m\\:ss} of {budget:m\\:ss})…", CancellationToken.None);
+                await Console.Out.WriteLineAsync($@"  Still waiting ({(time.GetUtcNow() - started):m\:ss} of {budget:m\:ss})…", CancellationToken.None);
         }
 
         // Console rather than AnsiConsole so the command survives being copied: Spectre hard-wraps.

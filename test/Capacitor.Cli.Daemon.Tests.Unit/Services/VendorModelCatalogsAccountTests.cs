@@ -84,8 +84,10 @@ public class VendorModelCatalogsAccountTests {
     public async Task Startup_keeps_a_list_published_while_it_waited() {
         var vibe    = new StubCatalogFactory("mistral-vibe", null);
         var cursor  = new StubCatalogFactory("cursor", [Default]);
-        var config  = new DaemonConfig { SupportedVendors = ["mistral-vibe", "cursor"] };
-        config.VendorModels = new(StringComparer.Ordinal) { ["mistral-vibe"] = [Old] };
+        var config  = new DaemonConfig {
+            SupportedVendors = ["mistral-vibe", "cursor"],
+            VendorModels = new(StringComparer.Ordinal) { ["mistral-vibe"] = [Old] },
+        };
 
         await DaemonRunner.ProbeVendorCatalogsAsync(config, [vibe, cursor], null, CancellationToken.None);
 

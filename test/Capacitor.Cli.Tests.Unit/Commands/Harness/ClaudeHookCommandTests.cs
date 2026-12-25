@@ -69,7 +69,7 @@ public class ClaudeHookCommandTests {
     // Repo detection spawns git when the cwd is on disk, and those probes are capped at the
     // remaining hook budget. A slow one leaves nothing for the POST, the event is spooled, and
     // an assertion on the live request never sees it.
-    static string AbsentCwd(TempDir tmp) => tmp.PathTo("missing").Replace("\\", "\\\\");
+    static string AbsentCwd(TempDir tmp) => tmp.PathTo("missing").Replace("\\", @"\\");
 
     [Before(Test)]
     public void ThrottleNudgeForThisRoot() => ThrottleHarnessNudge(Config.Root);
@@ -1954,7 +1954,7 @@ public class ClaudeHookCommandTests {
         var nested = tmp.CreateDir("nested", "dir");
 
         using var fx = new Fixture(Config.Root);
-        await fx.HandleAsync($$"""{"hook_event_name":"SessionStart","session_id":"{{Sid}}","cwd":"{{nested.Path.Replace("\\", "\\\\")}}"}""");
+        await fx.HandleAsync($$"""{"hook_event_name":"SessionStart","session_id":"{{Sid}}","cwd":"{{nested.Path.Replace("\\", @"\\")}}"}""");
 
         var posted = fx.Sent.Single(s => s.StartsWith("/hooks/session-start|", StringComparison.Ordinal));
         var body   = JsonNode.Parse(posted[(posted.IndexOf('|') + 1)..]);

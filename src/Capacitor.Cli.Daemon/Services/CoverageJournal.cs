@@ -57,7 +57,7 @@ internal sealed partial class CoverageJournal(string stateDir, ILogger logger) {
             } else if (prior is not { Initialized: true } t) {
                 covered = false; // journal present but corrupt / not fully initialized -> fail-closed
             } else {
-                var chainOk = priorLockInstanceId is { } pid && string.Equals(pid, t.InstanceId, StringComparison.Ordinal);
+                var chainOk = priorLockInstanceId is not null && string.Equals(priorLockInstanceId, t.InstanceId, StringComparison.Ordinal);
                 covered = t.CumulativeCovered && chainOk && thisEpochContained;
             }
 

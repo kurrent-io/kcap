@@ -87,12 +87,12 @@ internal sealed class LaunchConsentEngineTests {
         var expected = OperatingSystem.IsWindows() ? LaunchConsentVerdict.Allow : LaunchConsentVerdict.Deny;
         var glob = Policy(LaunchConsentDefault.Deny,
             new LaunchConsentRule("allow", null, null, "C:/work/*", null));
-        await Assert.That(LaunchConsentEngine.Evaluate(glob, Input(repo: "C:\\work\\proj")).Verdict)
+        await Assert.That(LaunchConsentEngine.Evaluate(glob, Input(repo: @"C:\work\proj")).Verdict)
             .IsEqualTo(expected);
 
         var exact = Policy(LaunchConsentDefault.Deny,
             new LaunchConsentRule("allow", null, null, "C:/work/proj", null));
-        await Assert.That(LaunchConsentEngine.Evaluate(exact, Input(repo: "C:\\work\\proj")).Verdict)
+        await Assert.That(LaunchConsentEngine.Evaluate(exact, Input(repo: @"C:\work\proj")).Verdict)
             .IsEqualTo(expected);
     }
 

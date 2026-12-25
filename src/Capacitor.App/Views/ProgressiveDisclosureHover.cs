@@ -71,9 +71,10 @@ sealed class ProgressiveDisclosureHover {
         if (!Groups.TryGetValue(span, out var group)) group = span;
         foreach (var block in view.GetVisualDescendants().OfType<TextBlock>()) {
             if (block.Inlines is not { Count: > 0 } inlines) continue;
-            foreach (var faded in FadedIn(inlines))
+            foreach (var faded in FadedIn(inlines)) {
                 if (ReferenceEquals(faded, span) || Groups.TryGetValue(faded, out var other) && ReferenceEquals(other, group))
                     yield return (faded, block);
+            }
         }
     }
 

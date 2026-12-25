@@ -53,7 +53,7 @@ public sealed class PullRequestToneCache : IDisposable {
     readonly TimeProvider _time;
     readonly TimeSpan _refreshEvery;
     readonly TimeSpan _endedRefreshEvery;
-    readonly object _lock = new();
+    readonly Lock _lock = new();
     readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     /// Outlives a removed entry: a session listed again waits for the read it still has in flight.
     readonly HashSet<string> _inFlight = new(StringComparer.Ordinal);

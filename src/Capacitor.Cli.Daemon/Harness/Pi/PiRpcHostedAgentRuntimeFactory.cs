@@ -137,6 +137,8 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
             : PiReviewerCapability.DenialReason(decision, installed, minimum, config.PiPath);
     }
 
+    public bool RequiresOwnedWorktree => true;
+
     public async Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
         // One ladder, read by advertisement and this launch alike, so the two cannot disagree.
         // Consulted for the reviewer shape only — an interactive launch never asks about consent or the

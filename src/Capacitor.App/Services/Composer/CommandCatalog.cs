@@ -20,7 +20,8 @@ public sealed class CommandCatalog {
 
     public char SigilOf(HarnessId? harness) => CommandSpelling.SigilOf(harness);
 
-    public async Task<IReadOnlyList<HostedAgentCommand>> ListAsync(ComposerContext context) {
+    /// <summary>Null when the coding tool could not be asked.</summary>
+    public async Task<IReadOnlyList<HostedAgentCommand>?> ListAsync(ComposerContext context) {
         if (context.AgentId is { } agentId && _daemonLists && await _ops.ListCommandsAsync(agentId, _shutdown) is { Count: > 0 } listed)
             return listed;
 

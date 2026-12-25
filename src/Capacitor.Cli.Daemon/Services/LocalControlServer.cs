@@ -94,6 +94,8 @@ internal sealed partial class LocalControlServer(
                 case FrameType.AgentResume: await HandleAgentResumeAsync(first.Text, stream, ct); break;
                 case FrameType.AgentSession: await orchestrator.HandleLocalAgentSessionAsync(first.Text, stream, ct); break;
                 case FrameType.AgentCommands: await orchestrator.HandleLocalAgentCommandsAsync(first.Text, stream, ct); break;
+                case FrameType.CommandsQuery: await orchestrator.HandleLocalCommandsQueryAsync(first.Text, stream, ct); break;
+                case FrameType.FilesQuery: await orchestrator.HandleLocalFilesQueryAsync(first.Text, stream, ct); break;
                 case FrameType.CompactAgent: await orchestrator.HandleLocalCompactAsync(first.Text, stream, ct); break;
                 case FrameType.AccountsSubscribe: await accountsIpc.HandleSubscribeAsync(stream, ct); break;
                 case FrameType.SessionRename: await orchestrator.HandleLocalRenameAsync(first.Text, stream, ct); break;
@@ -106,7 +108,7 @@ internal sealed partial class LocalControlServer(
                 case FrameType.DisableSession: await orchestrator.HandleLocalDisableSessionAsync(first.Text, stream, ct); break;
                 case FrameType.SteeringSet: await steering.HandleSetAsync(first.Text, stream, ct); break;
                 case FrameType.SignInConsent: await HandleSignInConsentAsync(first.Text, stream, ct); break;
-                default: await FrameCodec.WriteAsync(stream, LocalFrame.Error($"expected Spawn/Attach/AttachWithRuntime/List/Stop/StopV2/Restart/ConsentSubscribe/ConsentResolve/ConsentRulesGet/ConsentRulesPut/ConsentSubscribeV2/ConsentResolveV2/ConsentRulesPutV2/PermissionSubscribe/PermissionResolve/Hello/StatusSubscribe/SendText/SendTextWithAttachments/DaemonSettingsPut/AdmissionFenceAcquire/Shutdown/AgentResume/AgentSession/AccountsSubscribe/SessionRename/HandoffProbe/HandoffOutcomeQuery/ResumeProbe/RecordSource/RecordTerminalSource/FinishSource/DisableSession/SteeringSet/AgentCommands/CompactAgent/SignInConsent, got {first.Type}"), ct); break;
+                default: await FrameCodec.WriteAsync(stream, LocalFrame.Error($"expected Spawn/Attach/AttachWithRuntime/List/Stop/StopV2/Restart/ConsentSubscribe/ConsentResolve/ConsentRulesGet/ConsentRulesPut/ConsentSubscribeV2/ConsentResolveV2/ConsentRulesPutV2/PermissionSubscribe/PermissionResolve/Hello/StatusSubscribe/SendText/SendTextWithAttachments/DaemonSettingsPut/AdmissionFenceAcquire/Shutdown/AgentResume/AgentSession/AccountsSubscribe/SessionRename/HandoffProbe/HandoffOutcomeQuery/ResumeProbe/RecordSource/RecordTerminalSource/FinishSource/DisableSession/SteeringSet/AgentCommands/CompactAgent/CommandsQuery/FilesQuery/SignInConsent, got {first.Type}"), ct); break;
             }
         } catch (Exception ex) when (ex is not OperationCanceledException) {
             LogConnectionError(ex);

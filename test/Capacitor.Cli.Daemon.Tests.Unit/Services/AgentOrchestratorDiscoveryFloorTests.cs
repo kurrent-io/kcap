@@ -7,7 +7,7 @@ using TUnit.Core.Enums;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
-[RunOn(OS.MacOs | OS.Linux), ParallelLimiter<SubprocessLimit>]
+[RunOn(OS.MacOS | OS.Linux), ParallelLimiter<SubprocessLimit>]
 public class AgentOrchestratorDiscoveryFloorTests {
     [TempDir] public required TempDir Tmp { get; init; }
 

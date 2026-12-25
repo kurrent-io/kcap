@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Capacitor.Cli.Harness.Claude;
@@ -30,7 +31,7 @@ internal static class ClaudeDiscoveryAge {
                     using var doc = JsonDocument.Parse(line);
 
                     if (doc.RootElement.Str("timestamp") is { } ts
-                     && DateTimeOffset.TryParse(ts, out var parsed)) {
+                     && DateTimeOffset.TryParse(ts, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)) {
                         return parsed;
                     }
                 } catch (JsonException) {

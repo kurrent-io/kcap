@@ -129,7 +129,7 @@ public class VendorWorkspaceSpanTests : IDisposable {
 
     /// <summary>A delivery the drain could not mark would lose the span close, so the end stays spooled for a retry,
     /// which the server takes as the same end.</summary>
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task A_Copilot_end_stays_spooled_when_its_delivery_cannot_be_marked() {
         var canonical = Session.Replace("-", "");

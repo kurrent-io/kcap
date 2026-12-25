@@ -687,7 +687,7 @@ internal partial class AgentOrchestrator {
         var (vendor, work, isPrivate, cwd, args, cols, rows, startTitle, accountId) = FrameCodec.Spawn(spawn);
 
         if (!_launchers.TryGetValue(vendor, out var launcher)) {
-            await FrameCodec.WriteAsync(stream, LocalFrame.Error($"Unknown vendor: {vendor}"), ct);
+            await StartHostedLocallyAsync(spawn, stream, ct);
             return;
         }
 
@@ -745,6 +745,8 @@ internal partial class AgentOrchestrator {
                 env[HostedAgent.AgentIdVar]  = agentId;
                 HostedLaunchMarkers.ApplyLocal(env, agentId, _config.Name);
                 if (_permissionBridge.BaseUrl is { } bridgeUrl) env[HostedAgent.BridgeUrlVar] = bridgeUrl;
+            } else {
+                HostedLaunchMarkers.ApplyPrivateLocal(env);
             }
 
             var removeEnv = resolution.Account is { } account
@@ -788,7 +790,7 @@ internal partial class AgentOrchestrator {
                 try { await RemoveOwnedWorktreeAsync(leaked, agentId); } catch { /* best-effort */ }
             }
 
-            await FrameCodec.WriteAsync(stream, LocalFrame.Error($"Launch failed: {ex.Message}"), ct);
+            await FrameCodec.WriteAsync(stream, LocalFrame.Error($"Launch failed: {ex.Message}{(launcher.IsAvailable() ? "" : $"\n{NotInstalled(vendor)}")}"), ct);
             return;
         }
 

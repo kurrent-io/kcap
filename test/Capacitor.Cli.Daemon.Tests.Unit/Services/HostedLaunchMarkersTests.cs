@@ -13,6 +13,16 @@ public class HostedLaunchMarkersTests {
         Cols: 80, Rows: 24, ServerUrl: null, DaemonBridgeUrl: null, CapacitorPath: "/usr/local/bin/kcap",
         FlowRole: flowRole);
 
+    /// The desktop app tells a daemon-stamped server override by this alone on a private spawn.
+    [Test]
+    public async Task A_private_local_spawn_carries_only_its_own_marker() {
+        var env = new Dictionary<string, string>();
+
+        HostedLaunchMarkers.ApplyPrivateLocal(env);
+
+        await Assert.That(env).IsEquivalentTo(new Dictionary<string, string> { ["KCAP_PRIVATE_AGENT"] = "1" });
+    }
+
     [Test]
     public async Task An_inherited_role_does_not_outlive_a_launch_that_names_none() {
         var env = new Dictionary<string, string?> { ["KCAP_FLOW_ROLE"] = "inherited" };

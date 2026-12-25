@@ -117,7 +117,7 @@ sealed partial class GitHookInstaller(UserHome home, Func<string?>? resolveBinar
     string Content() =>
         $"# kcap's git hook, rewritten by kcap. Off: git config --global {Section}.enabled false\n"
       + $"[hook \"{GitHookProbe.Name}\"]\n"
-      + $"\tcommand = \"{Command().Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", "\\n")}\"\n"
+      + $"\tcommand = \"{Command().Replace("\\", @"\\").Replace("\"", "\\\"").Replace("\n", "\\n")}\"\n"
       + string.Concat(Events.Select(hookEvent => $"\tevent = {hookEvent}\n"));
 
     string? ReadHookFile() {

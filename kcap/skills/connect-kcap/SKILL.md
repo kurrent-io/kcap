@@ -315,7 +315,9 @@ contents in a shell command. Read `CONNECTOR.md` there for the servers and tools
    `global: true`, since nothing here is scoped to a repository.
 6. **Pages:** write one self-contained HTML file under `~/workspace` and pass
    `publish_page` a `title` and the file's `path`. The page is served with no
-   network access, so inline every style, script and image. It is private to
+   network access, so inline every style, script and image. Colour it with
+   the viewer's theme through the `--kcap-*` custom properties, such as
+   `var(--kcap-bg)` and `var(--kcap-fg)`, never fixed colours. It is private to
    the user; share it only when the user names who should open it, with
    `search_sharing_candidates` and then `set_sharing_grant` for each, by the
    `object_key` the publish returned. Give the user the returned link. Publish a revision

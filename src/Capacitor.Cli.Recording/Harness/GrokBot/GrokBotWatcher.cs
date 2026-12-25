@@ -91,7 +91,7 @@ public sealed class GrokBotWatcher(ConfigRoot config, ProfileContext profiles, U
             }
         }
 
-        using var _ = held;
+        await using var _ = held;
 
         string? published = null;
 

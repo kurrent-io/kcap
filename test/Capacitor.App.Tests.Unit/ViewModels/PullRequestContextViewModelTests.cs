@@ -2264,7 +2264,7 @@ public class PullRequestContextViewModelTests {
         await WaitUntilAsync(() => !h.Vm.IsProbing, what: "refused probe settled");
 
         h.Presence.OnNext(Agent("agent", "claude", hasTerminal: false, sessionId: "another-session", branch: "feature"));
-        await WaitUntilAsync(() => h.Vm is { CanReveal: true, IsReading: false } && h.Vm.Selected?.Subject.Number == 3, what: "new session reader");
+        await WaitUntilAsync(() => h.Vm is { CanReveal: true, IsReading: false, Selected.Subject.Number: 3 }, what: "new session reader");
         var before = h.Source.OverviewNumbers.Count;
         h.Vm.ProbeChoices();
         await WaitUntilAsync(() => !h.Vm.IsProbing && h.Source.OverviewNumbers.Skip(before).Contains(1), what: "probe in the new session");
@@ -2308,11 +2308,12 @@ public class PullRequestContextViewModelTests {
         h.Push(); await h.Show();
         var before = h.Source.OverviewNumbers.Count;
         var release = new TaskCompletionSource();
-        for (var i = 0; i < 3; i++)
+        for (var i = 0; i < 3; i++) {
             h.Source.OverviewResponses.Enqueue(async (subject, _) => {
                 if (subject.Number == 2) await release.Task;
                 return h.Source.Overview(subject);
             });
+        }
         h.Vm.ProbeChoices();
         await WaitUntilAsync(() => h.Source.OverviewNumbers.Skip(before).Contains(2), what: "probe of 2 started");
 

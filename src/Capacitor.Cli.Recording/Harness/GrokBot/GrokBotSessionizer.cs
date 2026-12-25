@@ -36,7 +36,7 @@ public static class GrokBotSessionizer {
 
         var fresh = entries.Where(e => e.Seq > state.LastSeq).DistinctBy(e => e.Seq).OrderBy(e => e.Seq).ToList();
 
-        if (state.LastSeq < 0 && state.Open is { } opened) {
+        if (state is { LastSeq: < 0, Open: { } opened }) {
             // The start was accepted and no line yet: the retry passes over what the start passed over,
             // by position, since the source may have dropped the opening entry itself by now.
             fresh = [.. fresh.Where(e => e.Seq >= opened.FirstSeq)];

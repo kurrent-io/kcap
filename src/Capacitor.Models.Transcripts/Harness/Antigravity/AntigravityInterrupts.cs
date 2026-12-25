@@ -35,63 +35,71 @@ static class AntigravityInterrupts {
                     if (label.IsString && label.GetString() is { Length: > 0 } text) options.Add(Value.ForStruct(Option(text)));
         }
 
-        var elicitation = new Struct();
-        elicitation.Fields["options"]                = Value.ForList([.. options]);
-        elicitation.Fields["is_multi_select"]        = Value.ForBool(multi);
-        elicitation.Fields["selected_index"]         = Value.ForNull();
-        elicitation.Fields["selected_option_ids"]    = Value.ForNull();
-        elicitation.Fields["selected_option_labels"] = Value.ForNull();
-        elicitation.Fields["min_selections"]         = Value.ForNull();
-        elicitation.Fields["max_selections"]         = Value.ForNull();
+        var elicitation = new Struct {
+            Fields = {
+                ["options"]                = Value.ForList([.. options]),
+                ["is_multi_select"]        = Value.ForBool(multi),
+                ["selected_index"]         = Value.ForNull(),
+                ["selected_option_ids"]    = Value.ForNull(),
+                ["selected_option_labels"] = Value.ForNull(),
+                ["min_selections"]         = Value.ForNull(),
+                ["max_selections"]         = Value.ForNull(),
+            },
+        };
 
-        var issued = new InterruptIssued {
+        return new InterruptIssued {
             RequestId = requestId,
             Kind      = "input",
             ToolName  = ElicitationToolName,
             Prompt    = question,
             Timestamp = Timestamp.FromDateTimeOffset(at),
+            Extensions = {
+                [ClaudeCodeSlug]            = Block("elicitation", elicitation),
+                [AntigravityExtension.Slug] = AntigravityExtension.Native(AskQuestion),
+            },
         };
-        issued.Extensions[ClaudeCodeSlug]            = Block("elicitation", elicitation);
-        issued.Extensions[AntigravityExtension.Slug] = AntigravityExtension.Native(AskQuestion);
-        return issued;
     }
 
     /// The resource asked for is the interrupt's tool name; the whole arguments ride as its tool input.
     public static InterruptIssued Permission(string requestId, JsonElement? args, DateTimeOffset at) {
         var toolName = args?.Str("Target") ?? args?.Str("Action") ?? AskPermission;
 
-        var permission = new Struct();
-        permission.Fields["tool_name"]          = Value.ForString(toolName);
-        permission.Fields["tool_input"]         = args is { } input ? Value.Parser.ParseJson(input.GetRawText()) : Value.ForNull();
-        permission.Fields["rule_id"]            = Value.ForNull();
-        permission.Fields["suggestion_type"]    = Value.ForNull();
-        permission.Fields["behavior"]           = Value.ForNull();
-        permission.Fields["updated_tool_input"] = Value.ForNull();
-        permission.Fields["options"]            = Value.ForNull();
+        var permission = new Struct {
+            Fields = {
+                ["tool_name"]          = Value.ForString(toolName),
+                ["tool_input"]         = args is { } input ? Value.Parser.ParseJson(input.GetRawText()) : Value.ForNull(),
+                ["rule_id"]            = Value.ForNull(),
+                ["suggestion_type"]    = Value.ForNull(),
+                ["behavior"]           = Value.ForNull(),
+                ["updated_tool_input"] = Value.ForNull(),
+                ["options"]            = Value.ForNull(),
+            },
+        };
 
-        var issued = new InterruptIssued {
+        return new InterruptIssued {
             RequestId = requestId,
             Kind      = "permission",
             ToolName  = toolName,
             Timestamp = Timestamp.FromDateTimeOffset(at),
+            Extensions = {
+                [ClaudeCodeSlug]            = Block("permission", permission),
+                [AntigravityExtension.Slug] = AntigravityExtension.Native(AskPermission),
+            },
         };
-        issued.Extensions[ClaudeCodeSlug]            = Block("permission", permission);
-        issued.Extensions[AntigravityExtension.Slug] = AntigravityExtension.Native(AskPermission);
-        return issued;
     }
 
     static Struct Option(string label) {
-        var option = new Struct();
-        option.Fields["label"]       = Value.ForString(label);
-        option.Fields["description"] = Value.ForNull();
-        option.Fields["option_id"]   = Value.ForNull();
-        option.Fields["kind"]        = Value.ForNull();
-        return option;
+        return new Struct {
+            Fields = {
+                ["label"]       = Value.ForString(label),
+                ["description"] = Value.ForNull(),
+                ["option_id"]   = Value.ForNull(),
+                ["kind"]        = Value.ForNull(),
+            },
+        };
     }
 
     static Struct Block(string field, Struct value) {
-        var block = new Struct();
-        block.Fields[field] = Value.ForStruct(value);
-        return block;
+        return new Struct { Fields = { [field] = Value.ForStruct(value) } };
     }
 }

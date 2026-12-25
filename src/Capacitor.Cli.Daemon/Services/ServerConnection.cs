@@ -6,6 +6,7 @@ using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Eval.Contracts;
+using Capacitor.Cli.Core.Files;
 using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.Resume;
 using Capacitor.Cli.Core.Http;
@@ -128,6 +129,12 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     /// startup; when null, returns <c>BorrowProbeResult(false, null, null, "no handler")</c>.
     /// </summary>
     public Func<string, Task<BorrowProbeResult>>? ProbeBorrowSourceHandler { get; set; }
+
+    /// <summary>Answers the server's <c>QueryCommands</c>, a question about an agent's commands it passes on.</summary>
+    public Func<CommandsQueryDto, Task<CommandsQueryReplyDto>>? QueryCommandsHandler { get; set; }
+
+    /// <summary>Answers the server's <c>QueryFiles</c>, a file search it passes on.</summary>
+    public Func<FilesQueryDto, Task<FileSearchResult>>? QueryFilesHandler { get; set; }
 
     /// <summary>
     /// Callback invoked at <see cref="RegisterDaemonAsync"/> time to snapshot the
@@ -414,6 +421,11 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         // Client-result invocation: "can you borrow this path?". Lets the
         // server prove co-location before offering a borrow-cwd launch target. "no handler" is
         // returned when the orchestrator hasn't wired the handler yet (e.g. early startup).
+        _hub.On<CommandsQueryDto, CommandsQueryReplyDto>("QueryCommands",
+            query => QueryCommandsHandler?.Invoke(query) ?? Task.FromResult(new CommandsQueryReplyDto([], AgentLookupIpc.NotReported)));
+        _hub.On<FilesQueryDto, FileSearchResult>("QueryFiles",
+            query => QueryFilesHandler?.Invoke(query) ?? Task.FromResult(new FileSearchResult([], AgentLookupIpc.NotReported)));
+
         _hub.On<string, BorrowProbeResult>("ProbeBorrowSource",
             path => ProbeBorrowSourceHandler?.Invoke(path)
                 ?? Task.FromResult(new BorrowProbeResult(false, null, null, "no handler")));
@@ -1088,7 +1100,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
 
     /// <summary>How every hub payload to and from the server is serialized.</summary>
     internal static void ConfigureHubPayload(JsonSerializerOptions options) {
-        options.TypeInfoResolverChain.Insert(0, CapacitorJsonContext.Default);
+        options.TypeInfoResolver     = CapacitorJsonContext.Default;
         options.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower;
     }
 

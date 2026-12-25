@@ -67,7 +67,8 @@ internal sealed partial class AcpInteractionBridge(
         Func<JsonElement, IReadOnlySet<string>, bool>?                                admissionMatcher = null,
         // The vendor's own question method, answered through question cards; unhandled when null.
         AcpQuestionProtocol?                                                          questionProtocol = null,
-        // The name a tool call was announced under, by its id; what RejectAndContinue admits a call by.
+        // The name a tool call was announced under, by its id; what RejectAndContinue admits a call by
+        // when the vendor has no match of its own.
         Func<string, string?>?                                                        announcedToolName = null
     ) {
     static readonly IReadOnlySet<string> EmptyAdmitted = new HashSet<string>(StringComparer.Ordinal);
@@ -367,9 +368,8 @@ internal sealed partial class AcpInteractionBridge(
 
         // Tool-AWARE auto-approve: the launch's own injected tools are approved; anything else is
         // reaped exactly as Fail would. This is the middle ground the other two policies cannot
-        // express — AutoApprove below does not inspect the tool at all, and Fail's premise that a
-        // correctly-configured reviewer never raises a frame is measurably false on Kiro, which
-        // intermittently prompts for a tool that is in its own trust list.
+        // express — AutoApprove below does not inspect the tool at all, and Fail ends the review on a
+        // prompt for a tool the launch itself trusts.
         if (unattendedPolicy == AcpUnattendedInteractionPolicy.AllowlistedAutoApprove) {
             if (!(admissionMatcher ?? UnattendedToolAdmission.IsAdmitted)(parsed.ToolCall, admittedToolIds ?? EmptyAdmitted))
                 return ReapForbiddenPermissionFrame(parsed.ToolCall);
@@ -389,7 +389,10 @@ internal sealed partial class AcpInteractionBridge(
         }
 
         if (unattendedPolicy == AcpUnattendedInteractionPolicy.RejectAndContinue) {
-            if (IsAnnouncedAsAdmitted(parsed.ToolCall) && TrySelectLeastPrivilegeAllow(options) is { } injectedChoice) {
+            var admitted = admissionMatcher?.Invoke(parsed.ToolCall, admittedToolIds ?? EmptyAdmitted)
+                ?? IsAnnouncedAsAdmitted(parsed.ToolCall);
+
+            if (admitted && TrySelectLeastPrivilegeAllow(options) is { } injectedChoice) {
                 LogUnattendedAutoApproved(
                     agentId, injectedChoice.Kind ?? "", TryGetToolTitle(parsed.ToolCall) ?? "(untitled)");
 
@@ -441,8 +444,8 @@ internal sealed partial class AcpInteractionBridge(
 
             if (policyAction is { } act && evaluation is { } eval) {
                 var correlationId = TryGetToolCallId(parsed.ToolCall);
-                var judged = eval.Outcome == PolicyOutcome.None && snapshot.JudgeEnabled && policyJudge is { } judge
-                    ? await ConsultJudgeAsync(judge, snapshot, act, parsed.SessionId, ct).ConfigureAwait(false)
+                var judged = eval.Outcome == PolicyOutcome.None && snapshot.JudgeEnabled && policyJudge is not null
+                    ? await ConsultJudgeAsync(policyJudge, snapshot, act, parsed.SessionId, ct).ConfigureAwait(false)
                     : null;
 
                 switch (judged?.Outcome ?? eval.Outcome) {

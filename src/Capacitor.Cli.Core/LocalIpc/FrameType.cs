@@ -66,6 +66,9 @@ public enum FrameType : byte {
     SteeringSet = 41, // Text = SteeringIpc.On | SteeringIpc.Off; goes only to a daemon advertising SteeringIpc.SwitchCapability; answered on SteeringSetAck
     AgentCommands = 42, // Text = agent id; goes only to a daemon advertising AgentCommandsIpc.Capability; answered on AgentCommandsReply
     CompactAgent = 43, // Text = agent id; goes only to a daemon advertising InputWire.CompactCapability; answered on SendTextAck
+    CommandsQuery = 44, // Text = CommandsQueryDto JSON; goes only to a daemon advertising AgentLookupIpc.Capability; answered on CommandsQueryReply
+    FilesQuery = 45, // Text = FilesQueryDto JSON; goes only to a daemon advertising AgentLookupIpc.Capability; answered on FilesQueryReply
+    SignInConsent = 46, // Text = agent id, sent when the user chose to sign a lapsed Claude back in; goes only to a daemon advertising SignInIpc.Capability; answered on SignInConsentAck
     // daemon → client
     Attached  = 64,
     Stdout    = 65,
@@ -102,8 +105,7 @@ public enum FrameType : byte {
     DisableSessionAck = 94, // Text = RecordingIpc.Stopped | RecordingIpc.SendInFlight | RecordingIpc.NotHeld
     SteeringSetAck = 95, // Text = SteeringSetAckDto JSON
     AgentCommandsReply = 96, // Text = JSON array of HostedAgentCommand; empty when the agent is unknown or reported none
-    // The user chose to sign a lapsed Claude back in, one-shot. Text = agent id; goes only to a daemon advertising
-    // SignInIpc.Capability; answered on SignInConsentAck.
-    SignInConsent    = 97,
-    SignInConsentAck = 98, // Text = SignInIpc.Sent | SignInIpc.NotWaiting | SignInIpc.Unknown
+    CommandsQueryReply = 97, // Text = CommandsQueryReplyDto JSON
+    FilesQueryReply = 98, // Text = FileSearchResult JSON
+    SignInConsentAck = 99, // Text = SignInIpc.Sent | SignInIpc.NotWaiting | SignInIpc.Unknown
 }

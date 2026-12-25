@@ -15,7 +15,7 @@ public class TerminalModeTrackerTests {
     [Arguments("\e[?1000h\e]title \e[?1000l\e\\", true)]
     [Arguments("\e[?1000\u0018h", false)]
     [Arguments("\e[?1000$h", false)]
-    [Arguments("\e]cancelled\x18\e[?1000h", true)]
+    [Arguments("\e]cancelled\u0018\e[?1000h", true)]
     [Arguments("\e[?2004h", false)]
     public async Task Mouse_modes_survive_chunk_boundaries_and_ignore_unrelated_control_sequences(string output, bool expected) {
         var tracker = new TerminalModeTracker();

@@ -53,7 +53,7 @@ public class CursorSessionStartVisibilityTests : IDisposable {
               "hook_event_name": "sessionStart",
               "session_id":      "cursorvistestsession",
               "model":           "claude-3.5-sonnet",
-              "workspace_roots": ["{{tmp.Path.Replace("\\", "\\\\")}}"]
+              "workspace_roots": ["{{tmp.Path.Replace("\\", @"\\")}}"]
             }
             """;
 

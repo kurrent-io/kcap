@@ -9,7 +9,7 @@ namespace Capacitor.Cli.Core.Telemetry;
 /// live displays.
 /// </summary>
 public sealed class SetupFunnel(CliTelemetry telemetry, TimeProvider time) {
-    readonly object _gate = new();
+    readonly Lock _gate = new();
     long? _setupStartedAt;
     long? _signinStartedAt;
     SigninProvider _signinProvider;

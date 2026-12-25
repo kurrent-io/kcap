@@ -34,7 +34,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             this.RaisePropertyChanged(nameof(HasConnectionNotice));
             this.RaisePropertyChanged(nameof(ShowsStartingNotice));
             RaiseConnectionPresentation();
-            if (Chat is not null) Chat.WorkspaceNotice = ConnectionNotice;
+            Chat?.WorkspaceNotice = ConnectionNotice;
             if (WorkContext is not null) WorkContext.HasWorkspaceNotice = HasConnectionNotice || IsStarting;
         }
     }

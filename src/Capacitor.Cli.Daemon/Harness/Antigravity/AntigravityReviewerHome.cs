@@ -203,7 +203,7 @@ internal static class AntigravityReviewerHome {
         foreach (var rule in AntigravityReviewerPermissions.AllowRulesFor(injected)) allow.Add((JsonNode?)rule);
 
         var root = new JsonObject {
-            [AgentModeKey] = (JsonNode?)DefaultAgentMode,
+            [AgentModeKey] = DefaultAgentMode,
             ["permissions"] = new JsonObject { ["allow"] = allow },
         };
         File.WriteAllText(pathFull, root.ToJsonString());

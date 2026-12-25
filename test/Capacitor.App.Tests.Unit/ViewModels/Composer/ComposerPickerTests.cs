@@ -14,7 +14,7 @@ public class ComposerPickerTests {
             IReadOnlyList<HostedAgentCommand>? commands = null, IReadOnlyList<string>? repo = null,
             Func<string, IReadOnlyList<string>>? folder = null, List<string>? reads = null, ComposerContext? context = null) =>
         new(Observable.Return<ComposerContext?>(context ?? Repo),
-            new CommandCompletion(_ => Task.FromResult(commands ?? []), harness => harness == HarnessId.Codex ? '$' : '/'),
+            new CommandCompletion(_ => Task.FromResult<IReadOnlyList<HostedAgentCommand>?>(commands ?? []), harness => harness == HarnessId.Codex ? '$' : '/'),
             new MentionCompletion(
                 _ => {
                     reads?.Add("repo");
@@ -41,26 +41,6 @@ public class ComposerPickerTests {
     }
 
     [Test]
-    public async Task Repo_files_rank_by_file_name_before_path_and_shorter_first() {
-        string[] paths = ["src/deep/nested/Picker.cs", "src/Picker.cs", "docs/MyPicker.md", "picker/readme.md", "other.txt"];
-
-        var ranked = MentionCompletion.RankRepo(paths, "picker").Select(m => m.Path);
-
-        await Assert.That(ranked).IsEquivalentTo(
-            ["src/Picker.cs", "src/deep/nested/Picker.cs", "docs/MyPicker.md", "picker/readme.md"], CollectionOrdering.Matching);
-    }
-
-    [Test]
-    public async Task Folder_entries_hide_dotfiles_until_the_part_starts_with_a_dot() {
-        string[] names = ["src/", ".git/", ".env", "readme.md"];
-
-        await Assert.That(MentionCompletion.RankFolder(names, "./", "").Select(m => m.Path))
-            .IsEquivalentTo(["./src/", "./readme.md"], CollectionOrdering.Matching);
-        await Assert.That(MentionCompletion.RankFolder(names, "./", ".e").Select(m => m.Path))
-            .IsEquivalentTo(["./.env"], CollectionOrdering.Matching);
-    }
-
-    [Test]
     public async Task A_file_replaces_its_query_and_a_folder_keeps_the_query_open() {
         await Assert.That(ComposerPicker.Insert(new FileMention("src/a.cs"), "see @a. now", 7))
             .IsEqualTo(("see @src/a.cs  now", 14));
@@ -72,6 +52,19 @@ public class ComposerPickerTests {
             .IsEqualTo(("@\"./my dir/", 11));
         await Assert.That(ComposerPicker.Insert(new CommandRow(new("review", null, null), '/'), "/rev", 4))
             .IsEqualTo(("/review ", 8));
+    }
+
+    /// <summary>The notice is the only row, and picking it leaves the text as typed.</summary>
+    [Test]
+    public async Task A_command_query_whose_commands_could_not_be_listed_shows_the_notice_alone() {
+        var picker = new ComposerPicker(Observable.Return<ComposerContext?>(Repo),
+            new CommandCompletion(_ => Task.FromResult<IReadOnlyList<HostedAgentCommand>?>(null), _ => '/'),
+            new MentionCompletion(_ => Task.FromResult<IReadOnlyList<string>>([]), (_, _) => Task.FromResult<IReadOnlyList<string>>([])));
+
+        await picker.UpdateAsync("/rev", 4);
+
+        await Assert.That(picker.Rows).IsEquivalentTo(new object[] { CommandsUnlisted.Row });
+        await Assert.That(ComposerPicker.Insert(CommandsUnlisted.Row, "/rev", 4)).IsEqualTo(("/rev", 4));
     }
 
     [Test]
@@ -110,7 +103,7 @@ public class ComposerPickerTests {
         using var picker = new ComposerPicker(context,
             new CommandCompletion(c => {
                 reads.Add($"commands {c.Directory}");
-                return Task.FromResult<IReadOnlyList<HostedAgentCommand>>([]);
+                return Task.FromResult<IReadOnlyList<HostedAgentCommand>?>([]);
             }, _ => '/'),
             new MentionCompletion(
                 dir => {

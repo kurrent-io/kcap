@@ -48,7 +48,7 @@ public class LocalControlOpsTests {
         public async ValueTask DisposeAsync() {
             _cts.Cancel();
             _listener.Dispose();
-            if (_accept is { } a) { try { await a; } catch { /* ignored */ } }
+            try { await _accept; } catch { /* ignored */ }
         }
     }
 
@@ -133,6 +133,33 @@ public class LocalControlOpsTests {
             await Assert.That(commands).IsEquivalentTo([new HostedAgentCommand("review", "Review the diff", "[pr]")]);
             await Assert.That(asked).IsEqualTo("a1");
         });
+    }
+
+    [Test]
+    public async Task QueryFilesAsync_sends_the_query_and_returns_the_daemons_search() {
+        if (OperatingSystem.IsWindows()) return;
+        string? asked = null;
+        ConnScript answer = async (_, s, ct) => {
+            var f = await FrameCodec.ReadAsync(s, ct);
+            if (f?.Type != FrameType.FilesQuery) return;
+            asked = f.Text;
+            await FrameCodec.WriteAsync(s, LocalFrame.FilesQueryReply("""{"paths":["src/a.cs"]}"""), ct);
+        };
+        await WithOpsAsync([answer], async ops => {
+            var found = await ops.QueryFilesAsync(new FilesQueryDto("a", AgentId: "a1"), CancellationToken.None);
+            await Assert.That(found).IsEqualTo(new Capacitor.Cli.Core.Files.FileSearchResult(["src/a.cs"], null));
+            await Assert.That(asked).IsEqualTo("""{"query":"a","agent_id":"a1","outside":false}""");
+        });
+    }
+
+    [Test]
+    public async Task QueryCommandsAsync_says_the_daemon_is_unreachable_when_it_never_answers() {
+        if (OperatingSystem.IsWindows()) return;
+
+        await WithOpsAsync([Stall()], async ops => {
+            var reply = await ops.QueryCommandsAsync(new CommandsQueryDto("a1"), CancellationToken.None);
+            await Assert.That(reply.Reason).IsEqualTo(AgentLookupIpc.DaemonUnreachable);
+        }, configure: ops => ops.LookupReplyTimeout = TimeSpan.FromMilliseconds(100));
     }
 
     [Test]

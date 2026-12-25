@@ -86,8 +86,10 @@ static class OpenCodeV2Message {
         if (root.Str("shellID") is not { Length: > 0 } shellId || root.Str("command") is not { } command) return ProjectionResult.Empty;
         if (root.Str("status") is not ("exited" or "timeout" or "killed") || root.Str("status") is not { } shellStatus) return ProjectionResult.Empty;
 
-        var call = new ToolCallInfo { CallId = shellId, ToolName = ShellTool, ToolKind = OpenCodeToolKinds.Of(ShellTool) };
-        call.Arguments = Wrap("command", command);
+        var call = new ToolCallInfo {
+            CallId = shellId, ToolName = ShellTool, ToolKind = OpenCodeToolKinds.Of(ShellTool),
+            Arguments = Wrap("command", command),
+        };
 
         var status = shellStatus == "exited" && root.Num("exit") == 0 ? "completed" : "error";
         var events = new List<CanonicalEvent>();

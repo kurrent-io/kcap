@@ -344,7 +344,7 @@ internal sealed class AntigravityStepAccumulator(Func<long, string?>? toolResult
 
     /// <summary>Settles every call still running as interrupted, for a turn whose process was killed under it.</summary>
     public IReadOnlyList<AcpEventEnvelope> SettleOpenCalls() {
-        var open = _steps.Where(s => s.Value is { IsTool: true, ToolCallEmitted: true } && s.Value.State is not ("DONE" or "ERROR"))
+        var open = _steps.Where(s => s.Value is { IsTool: true, ToolCallEmitted: true, State: not ("DONE" or "ERROR") })
                          .Select(s => s.Key)
                          .OrderBy(k => k)
                          .ToList();

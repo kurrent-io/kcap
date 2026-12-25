@@ -4,9 +4,6 @@ using System.Reactive.Subjects;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
-using Capacitor.Cli.Core;
-using Capacitor.Cli.Core.Accounts;
-using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Ide;
 using Capacitor.Client;
@@ -81,11 +78,10 @@ public partial class IdeHostTests {
             Launches = new LaunchHost(
                 Ide, Daemon, Lane, Launch, Uploader, Directory, Sessions, () => { OnListRepositories?.Invoke(); return Task.FromResult(KnownRepositories); }, root => root,
                 new RepoIdentityResolver(_ => origin), MachineHere, ServerUrl, (request, _) => ProbeResume(request), (id, _) => ReadSession(id), NextWork, Time,
-                (request, _) => ProbeHandoff(request), Probes,
-                (vendor, id) => new(Accounts.GetValueOrDefault((vendor, id)), null), path => Origins.GetValueOrDefault(path),
+                (request, _) => ProbeHandoff(request), Lookup, path => Origins.GetValueOrDefault(path),
                 new LocalCheckoutFinder(new RepoIdentityResolver(path => Origins.GetValueOrDefault(path)), path => path));
             Launches.Attach(_loop);
-            Control = new AgentControlHost(Ide, Ops, Lane, RemoteAgents, Daemon.Status, (id, key, ct) => PressKey(id, key, ct), Held, Messages.Decided, Probes);
+            Control = new AgentControlHost(Ide, Ops, Lane, RemoteAgents, Daemon.Status, (id, key, ct) => PressKey(id, key, ct), Held, Messages.Decided, Lookup);
             Control.Attach(_loop);
             _run = _loop.RunAsync(CancellationToken.None);
         }
@@ -105,15 +101,9 @@ public partial class IdeHostTests {
         public Messages Output { get; } = new();
         public IdeHost Ide { get; }
         public LaunchHost Launches { get; }
-        public AgentControlHost Control { get; }
+        AgentControlHost Control { get; }
         public ScriptedLocalControlOps Ops { get; } = new();
-        /// <summary>What the coding tools on this machine list, by the directory asked about.</summary>
-        public Func<string, ResolvedAccount?, IReadOnlyList<HostedAgentCommand>> ProbeCommands { get; set; } = (_, _) => [];
-        public Dictionary<(HarnessId Vendor, string Id), ResolvedAccount> Accounts { get; } = [];
-        HarnessCommandProbes Probes => field ??= new(
-            new[] { HarnessId.Claude, HarnessId.Codex }.ToDictionary(
-                harness => harness, HarnessCommandProbes.Probe (_) => (directory, account, _) => Task.FromResult(ProbeCommands(directory, account))),
-            CancellationToken.None);
+        AgentLookup Lookup => field ??= new(Ops, Daemon.Status, Lane);
         public FakeRemoteAgents RemoteAgents { get; } = new();
         public ScriptedLaunchClient Launch { get; } = new();
         public ScriptedUploader Uploader { get; } = new();

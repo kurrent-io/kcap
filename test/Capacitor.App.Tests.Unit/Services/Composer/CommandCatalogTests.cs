@@ -12,7 +12,7 @@ public class CommandCatalogTests {
     static readonly HostedAgentCommand Listed = new("from-daemon", null, null);
     static readonly HostedAgentCommand Probed = new("from-probe", null, null);
 
-    static CommandCatalog Catalog(ScriptedLocalControlOps ops, string[] capabilities, Func<IReadOnlyList<HostedAgentCommand>> probe, List<string> probes) =>
+    static CommandCatalog Catalog(ScriptedLocalControlOps ops, string[] capabilities, Func<IReadOnlyList<HostedAgentCommand>?> probe, List<string> probes) =>
         new(ops, Observable.Return(new AttachStatus(AttachState.Connected, null, capabilities)),
             new HarnessCommandProbes(new Dictionary<HarnessId, HarnessCommandProbes.Probe> {
                 [HarnessId.Claude] = (directory, account, _) => {
@@ -57,5 +57,17 @@ public class CommandCatalogTests {
 
         await Assert.That(probes).Count().IsEqualTo(2);
         await Assert.That(codex).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_failed_probe_says_so_and_is_probed_again() {
+        var probes = new List<string>();
+        var catalog = Catalog(new ScriptedLocalControlOps(), [], () => null, probes);
+
+        var first = await catalog.ListAsync(new ComposerContext("/wt", HarnessId.Claude));
+        await catalog.ListAsync(new ComposerContext("/wt", HarnessId.Claude));
+
+        await Assert.That(first).IsNull();
+        await Assert.That(probes).Count().IsEqualTo(2);
     }
 }

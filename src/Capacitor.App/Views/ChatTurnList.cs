@@ -23,7 +23,7 @@ internal sealed class ChatTurnList : ListBox {
 
         public void Invoke() {
             EnsureEnabled();
-            if (row.IsEffectivelyVisible && row.Parent is ChatTurnList list && list.IndexFromContainer(row) >= 0
+            if (row is { IsEffectivelyVisible: true, Parent: ChatTurnList list } && list.IndexFromContainer(row) >= 0
                 && row.Content is ChatTurnOutlineEntry entry) list.Activate?.Invoke(entry);
         }
     }

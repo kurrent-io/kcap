@@ -40,7 +40,7 @@ public class CursorCaptureScopeTests : IDisposable {
             {
               "hook_event_name": "sessionStart",
               "session_id":      "cursorscopetestsession",
-              "workspace_roots": ["{{workspaceRoot.Replace("\\", "\\\\")}}"]
+              "workspace_roots": ["{{workspaceRoot.Replace("\\", @"\\")}}"]
             }
             """;
 

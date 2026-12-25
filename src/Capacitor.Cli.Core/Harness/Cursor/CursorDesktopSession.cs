@@ -16,7 +16,7 @@ public sealed record CursorDesktopSession(string? Workspace, DateTimeOffset? Sta
             var workspace = doc.RootElement.Arr("workspacePaths") is { } folders && folders.GetArrayLength() > 0 && folders[0].IsString
                 ? folders[0].GetString()
                 : null;
-            var started = doc.RootElement.Num("createdAtMs") is { } ms && ms > 0 && ms <= LatestUnixMs
+            var started = doc.RootElement.Num("createdAtMs") is { } ms and > 0 && ms <= LatestUnixMs
                 ? DateTimeOffset.FromUnixTimeMilliseconds(ms)
                 : (DateTimeOffset?)null;
 

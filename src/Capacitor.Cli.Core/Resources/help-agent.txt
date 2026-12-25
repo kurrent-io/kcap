@@ -4,7 +4,9 @@ Usage: kcap agent <subcommand>
 
 Subcommands:
   start <vendor> [flags] [-- <agent args>]
-                          Start an agent the daemon hosts for you
+                          Start an agent the daemon hosts for you: claude and
+                          codex attach your terminal, any other vendor opens in
+                          the dashboard
   ls                      List this daemon's agents (id, status, state,
                           activity, kind, harness, session, repo, worktree,
                           title)
@@ -19,10 +21,12 @@ Subcommands:
 Running `kcap agent` with no subcommand lists agents.
 
 Options for start:
-  --worktree              Run in a throwaway git worktree instead of in place
+  --worktree              Run in a throwaway git worktree instead of in place.
+                          Required for antigravity, muse and pi
   --private               Keep the agent purely local: unregistered, not streamed
                           to the server, not shown in the web UI, and permission
-                          prompts answered natively in your terminal
+                          prompts answered natively in your terminal. claude and
+                          codex only
   --title <text>, --title=<text>
                           Title the agent's session. Without it the session starts
                           titled after the prompt (the last agent arg, when it is
@@ -34,11 +38,14 @@ Options for start:
                           `kcap accounts` lists them. Refused, with nothing
                           started, when it matches no account, matches several,
                           or the daemon is too old to choose one
-  -d, --detach            Start without attaching; prints the agent id
+  -d, --detach            Start without attaching; prints the agent id. Vendors
+                          without a terminal always start this way
   --daemon <name>         Target a specific daemon (defaults to your profile's)
   --                      Everything after this is passed to the vendor CLI verbatim.
                           Claude also gets a fresh --session-id ahead of it unless
-                          these args choose the session themselves
+                          these args choose the session themselves. For a vendor
+                          without a terminal it is the first prompt, and flags are
+                          refused
 
 Options for stop:
   --all                   Stop every agent, including --private ones. Review and
@@ -95,8 +102,13 @@ Notes:
   keeps running. Detach with the prefix key Ctrl-Q then d, and reattach later
   with `kcap agent attach`.
 
+  Only claude and codex have a terminal to attach. `start` with any other vendor
+  the daemon offers prints the agent id and its dashboard link, then exits. With no
+  prompt the agent waits for your first message there. An unknown vendor lists
+  the ones this daemon offers
+
   By default an agent is registered with the server: it appears in your own web
   UI immediately (owner-only until you share it) and you can drive it from the
   browser. `--private` opts out entirely.
 
-  `start` auto-starts a daemon if none is running. Unix only for now.
+  `start` auto-starts a daemon if none is running

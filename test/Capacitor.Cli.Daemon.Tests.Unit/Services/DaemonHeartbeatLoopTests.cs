@@ -273,8 +273,10 @@ public class DaemonHeartbeatLoopTests {
         // The invoke failure can be observed before HubState transitions, so IsConnected still reads
         // true when the throw is handled. The stand-down must key on the throw itself, not on that
         // sampled state, or the guard passes and the force races the reconnect SignalR is starting.
-        var port = new FakePort { IsConnected = true };
-        port.PingHandler = _ => Task.FromException<bool>(new InvalidOperationException("connection is not active"));
+        var port = new FakePort {
+            IsConnected = true,
+            PingHandler = _ => Task.FromException<bool>(new InvalidOperationException("connection is not active")),
+        };
         var loop = CreateLoop(port);
 
         await loop.TickAsync(CancellationToken.None);

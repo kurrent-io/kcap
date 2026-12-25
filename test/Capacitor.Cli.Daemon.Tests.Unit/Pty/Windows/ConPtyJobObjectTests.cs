@@ -20,7 +20,7 @@ public class ConPtyJobObjectTests {
         // coreutils timeout ahead of System32 runs `timeout: invalid time interval '/t'`
         // and the whole job exits before the capture below.
         await using var proc = ConPtyProcess.Spawn(
-            "cmd.exe", ["/c", "start /min cmd.exe /c %SystemRoot%\\System32\\timeout.exe /t 60 >NUL & %SystemRoot%\\System32\\timeout.exe /t 60 >NUL"],
+            "cmd.exe", ["/c", @"start /min cmd.exe /c %SystemRoot%\System32\timeout.exe /t 60 >NUL & %SystemRoot%\System32\timeout.exe /t 60 >NUL"],
             AppContext.BaseDirectory, TimeProvider.System);
 
         await Task.Delay(500); // let the grandchild actually spawn before we kill the job

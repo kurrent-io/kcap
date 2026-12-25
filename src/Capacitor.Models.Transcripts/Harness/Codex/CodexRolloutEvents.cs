@@ -64,8 +64,10 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
                 ? new CodexGit { CommitHash = git.Str("commit_hash"), Branch = git.Str("branch"), RepositoryUrl = git.Str("repository_url") }
                 : null,
         };
-        var evt = new SessionStarted { Timestamp = rec.Ts };
-        evt.Extensions[CodexExtension.Slug] = CodexExtension.Pack(ext, CodexJsonContext.Default.CodexSessionExtension);
+        var evt = new SessionStarted {
+            Timestamp = rec.Ts,
+            Extensions = { [CodexExtension.Slug] = CodexExtension.Pack(ext, CodexJsonContext.Default.CodexSessionExtension) },
+        };
         return ProjectionResult.Of([rec.Event(evt)]);
     }
 
@@ -153,10 +155,14 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
         var text = payload.Arr("content") is { } blocks ? MessageText(blocks) : "";
         if (text.Length == 0) return ProjectionResult.Empty;
 
-        var evt = new AssistantTextGenerated { Content = text, Timestamp = rec.Ts };
-        evt.Extensions[CodexExtension.Slug] = CodexExtension.Nest(CodexExtension.AgentMessage,
-            new CodexAgentMessageExtension { Author = payload.Str("author"), Recipient = payload.Str("recipient") },
-            CodexJsonContext.Default.CodexAgentMessageExtension);
+        var evt = new AssistantTextGenerated {
+            Content = text, Timestamp = rec.Ts,
+            Extensions = {
+                [CodexExtension.Slug] = CodexExtension.Nest(CodexExtension.AgentMessage,
+                    new CodexAgentMessageExtension { Author = payload.Str("author"), Recipient = payload.Str("recipient") },
+                    CodexJsonContext.Default.CodexAgentMessageExtension),
+            },
+        };
         return Member(rec.Event(evt), ctx);
     }
 
@@ -343,8 +349,7 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
         if (reasoning is { } r) usage.ReasoningTokens    = r;
         if (model is not null) usage.Model               = model;
         if (window is { } w) {
-            usage.AdditionalCounts = new Struct();
-            usage.AdditionalCounts.Fields["model_context_window"] = Value.ForNumber(w);
+            usage.AdditionalCounts = new Struct { Fields = { ["model_context_window"] = Value.ForNumber(w) } };
         }
         return (usage, cacheWrite);
     }

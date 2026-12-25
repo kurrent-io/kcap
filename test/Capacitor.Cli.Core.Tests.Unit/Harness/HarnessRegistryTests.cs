@@ -279,4 +279,35 @@ public class HarnessRegistryTests {
         await Assert.That(error.Message).Contains(nameof(HarnessId.Claude));
         await Assert.That(error.Message).Contains(nameof(ClaudeHarness));
     }
+
+    /// <summary>Kiro has two paths, kiro-cli and Kiro Crew, each wired on its own: Kiro is wired only when
+    /// every path installed here is, so a Crew whose chats go unstored is never hidden behind kiro-cli.</summary>
+    [Test]
+    [Arguments(false, true, false, true, true)]
+    [Arguments(false, true, false, false, false)]
+    [Arguments(true, false, true, false, true)]
+    [Arguments(true, false, false, false, false)]
+    [Arguments(true, true, true, true, true)]
+    [Arguments(true, true, true, false, false)]
+    [Arguments(true, true, false, true, false)]
+    public async Task Kiro_is_wired_when_every_installed_path_is(bool cli, bool crew, bool cliWired, bool crewWired, bool expected) {
+        using var tmp  = new TempDir();
+        var       bin  = tmp.CreateDir("bin");
+        var       apps = tmp.CreateDir("Applications");
+        var       kiro = KiroHarness.Over(new KiroPaths(Nowhere, tmp.CreateDir("kh").Path));
+
+        if (cli) {
+            var exe = Path.Combine(bin, OperatingSystem.IsWindows() ? "kiro-cli.exe" : "kiro-cli");
+            File.WriteAllText(exe, "");
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        }
+
+        if (crew) tmp.CreateDir("Applications", "KiroCrew.app");
+        if (cliWired) tmp.CreateFile(["kh", "agents", ".kcap-hooks-version"], "0.1.0");
+        if (crewWired) KiroCrewHookInstaller.Install(kiro.Crew.SpawnHook, null);
+
+        var registry = HarnessRegistry.Over(BinaryProbe.Searching(bin), DesktopAppProbe.Searching(apps), kiro);
+
+        await Assert.That(registry.IsWired(HarnessId.Kiro)).IsEqualTo(expected);
+    }
 }

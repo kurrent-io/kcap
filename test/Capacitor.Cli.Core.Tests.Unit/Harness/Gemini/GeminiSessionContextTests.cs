@@ -10,11 +10,11 @@ namespace Capacitor.Cli.Core.Tests.Unit.Harness.Gemini;
 /// </summary>
 public class GeminiSessionContextTests {
     const string Bootstrap =
-        "<session_context>\\nThis is the Gemini CLI. We are setting up the context for our chat.\\n"
+        @"<session_context>\nThis is the Gemini CLI. We are setting up the context for our chat.\n"
       + "My operating system is: darwin\\n"
       + "The project's temporary directory is: /Users/tony/.gemini/tmp/proj\\n"
-      + "- **Workspace Directories:**\\n  - /work/demo\\n- **Directory Structure:**\\n\\n/work/demo/\\n"
-      + "\\u251c\\u2500\\u2500\\u2500app.py\\n\\n\\n</session_context>";
+      + @"- **Workspace Directories:**\n  - /work/demo\n- **Directory Structure:**\n\n/work/demo/\n"
+      + @"\u251c\u2500\u2500\u2500app.py\n\n\n</session_context>";
 
     [Test]
     public async Task The_seed_op_that_opens_a_recording_names_the_workspace() {
@@ -36,7 +36,7 @@ public class GeminiSessionContextTests {
 
     [Test]
     public async Task The_first_of_several_workspace_directories_wins() {
-        const string bootstrap = "<session_context>\\n- **Workspace Directories:**\\n  - /work/demo\\n  - /work/shared\\n"
+        const string bootstrap = @"<session_context>\n- **Workspace Directories:**\n  - /work/demo\n  - /work/shared\n"
                       + "- **Directory Structure:**\\n</session_context>";
         const string line = $$"""{"id":"d0","type":"user","content":[{"text":"{{bootstrap}}"}]}""";
 
@@ -78,7 +78,7 @@ public class GeminiSessionContextTests {
 
     [Test]
     public async Task An_empty_workspace_list_resolves_to_nothing_not_the_next_heading() {
-        const string bootstrap = "<session_context>\\n- **Workspace Directories:**\\n- **Directory Structure:**\\n  - /work/demo\\n</session_context>";
+        const string bootstrap = @"<session_context>\n- **Workspace Directories:**\n- **Directory Structure:**\n  - /work/demo\n</session_context>";
         const string line = $$"""{"id":"d0","type":"user","content":[{"text":"{{bootstrap}}"}]}""";
 
         await Assert.That(GeminiSessionContext.TryReadWorkspace(line)).IsNull();

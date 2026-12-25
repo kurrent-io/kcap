@@ -8,7 +8,7 @@ public static class LaunchTargets {
     /// A daemon with the local machine id and the local daemon's own name is this same daemon's registry entry, not a
     /// distinct remote target. Without a machine id a name collision is never a twin, as in LocalDaemonTwin.
     public static bool IsLocalTwin(DaemonInfo daemon, string? localMachineId, string localDaemonName) =>
-        localMachineId is { } machine && daemon.MachineId == machine
+        localMachineId is not null && daemon.MachineId == localMachineId
         && string.Equals(daemon.Name, localDaemonName, StringComparison.Ordinal);
 
     /// The remote daemons a viewer may launch on: their own, and never this machine's twin entry.

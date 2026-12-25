@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Harness.GrokBot;
 using DynamicData;
 using Capacitor.Cli.Core.Telemetry;
 using Capacitor.Telemetry.Catalog;
@@ -451,8 +452,8 @@ public partial class App : Application {
                 if (startup.WindowState == WindowState.Minimized) startup.WindowState = WindowState.Normal;
                 startup.Activate();
             });
-            if (_uninstallMode is { } uninstall) {
-                RunUninstallMode(desktop, uninstall);
+            if (_uninstallMode is not null) {
+                RunUninstallMode(desktop, _uninstallMode);
             } else {
                 ReceiveAppLinks(desktop);
                 // Install the menu before startup can show a window.
@@ -602,7 +603,7 @@ public partial class App : Application {
             var failure = _startupFailure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             using var settled = Disposable.Create(() => failure.TrySetResult());
             // Block window recreation and hide-on-close before cleanup can yield.
-            if (_coordinator is not null) _coordinator.QuitInProgress = true;
+            _coordinator?.QuitInProgress = true;
             LatchNavigation();
             if (_wizardWindow is { IsVisible: true } wizard) wizard.Close();
             if (TakeAdoptableWindow() is { } adoptable) adoptable.Window.Close();
@@ -971,7 +972,7 @@ public partial class App : Application {
 
     async Task PrepareAppForUninstallAsync(IReadOnlyList<Window> previous) {
         _shutdownStarted = true;
-        if (_coordinator is not null) _coordinator.QuitInProgress = true;
+        _coordinator?.QuitInProgress = true;
         LatchNavigation();
         _appMenu.SetSettingsAction(null);
         _appMenu.SetCheckForUpdatesAction(null);
@@ -1724,7 +1725,7 @@ public partial class App : Application {
                 inbox: string.IsNullOrEmpty(profiles?.Resolution.ServerUrl) ? null : new InboxApi(sessionHttp, profiles),
                 inboxSignInCompleted: serverClients.SignInCompleted,
                 nextWorkSwitchMayChange: _experimentalSaved.Merge(
-                    Window.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault()).Select(_ => Unit.Default)),
+                    WindowBase.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault()).Select(_ => Unit.Default)),
                 usage: _usage)))),
             releaseWorkspace: window => {
                 if (ReferenceEquals(_coordinator?.Window, window)) mainWindowShown.OnNext(false);
@@ -1822,13 +1823,13 @@ public partial class App : Application {
             if (notificationSink is IDesktopNotificationBadge badge) {
                 _notificationBadgeSubscription = new CompositeDisposable(
                     badge.BadgeCounts.Subscribe(count => _windowLifecycle?.SetPendingNotificationCount(count)),
-                    Window.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault())
+                    WindowBase.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault())
                         .Subscribe(_ => badge.OnActivated()));
                 if (desktop.Windows.Any(window => window.IsActive)) badge.OnActivated();
             }
             _notificationAccessPrompt = new DesktopNotificationAccessPrompt(
                 notificationAccess, notificationSettings.Changes,
-                Window.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault())
+                WindowBase.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault())
                     .Select(_ => Unit.Default),
                 () => !_shutdownStarted && desktop.Windows.Any(window => window.IsActive),
                 RxSchedulers.MainThreadScheduler);
@@ -2060,7 +2061,7 @@ public partial class App : Application {
                 (_coordinator?.Window?.DataContext as MainWindowViewModel)?.ShowHistoryImport(run);
             },
             post: action => Dispatcher.UIThread.Post(action), usage: _usage,
-            grokBotFound: () => Capacitor.Cli.Core.Harness.GrokBot.GrokBotDesktopPaths.HasChatStore(_userHome),
+            grokBotFound: () => GrokBotDesktopPaths.HasChatStore(_userHome),
             ensureTerminalCommand: shimInstaller is null ? null : async ct => {
                 // An inconclusive probe never offers an install, as in setup.
                 if (await probe.KcapOnPathAsync(ct) != false) return null;
@@ -2170,9 +2171,6 @@ public partial class App : Application {
                 Intelligence = _localUpgrade is { } upgrade && _localSearch is { } search
                     ? NewIntelligenceSettings(settings, service.DaemonName, upgrade, search)
                     : null,
-                Experimental = new ExperimentalSettingsViewModel(new ExperimentalSettingsStore(_config), settings.ProfileName, service,
-                    ExperimentalFeatures.All.Where(f => !ExperimentalSettingsStore.IsAppWide(f.Id)).ToList(),
-                    saved: () => _experimentalSaved.OnNext(Unit.Default), usage: _usage),
                 AppExperimental = new ExperimentalSettingsViewModel(new ExperimentalSettingsStore(_config), settings.ProfileName, service,
                     ExperimentalFeatures.All.Where(f => ExperimentalSettingsStore.IsAppWide(f.Id)).ToList(),
                     saved: () => _experimentalSaved.OnNext(Unit.Default), usage: _usage),
@@ -2612,7 +2610,7 @@ public partial class App : Application {
             DaemonLifecycleController? lifecycle = null, DaemonMutationLane? lane = null, LocalUpgradeController? upgrade = null,
             LocalSearchController? search = null, AppMenuBar? menuBar = null, MainWindowCoordinator? coordinator = null) {
         menuBar?.SetLaunchApprovalsAction(null);
-        if (coordinator is not null) coordinator.QuitInProgress = true;
+        coordinator?.QuitInProgress = true;
         shutdown.Cancel();
         desktop.MainWindow?.Close();
         desktop.MainWindow = null;
@@ -2801,7 +2799,7 @@ public partial class App : Application {
         var enabled = nextWorkEnabled ?? (() => false);
         var checkouts = new LocalRepoCheckouts(knownRepos);
         var nextWorkBand = nextWork is null ? null : new NextWorkBandViewModel(
-            nextWork, time, appServerUrl is { Length: > 0 } seenServer ? new NextWorkSeenStore(appState, seenServer) : null,
+            nextWork, time, appServerUrl is { Length: > 0 } ? new NextWorkSeenStore(appState, appServerUrl) : null,
             openUrl: openUrl, openSession: sessionId => vm?.OpenSession(sessionId, AgentOrigin.Server), notify: notifier.Notify,
             launched: _ => notifier.Notify("Agent starting. It shows in the sidebar once its daemon picks it up."),
             localDaemon: service.DaemonName, enabled: enabled,
@@ -2897,11 +2895,11 @@ public partial class App : Application {
                     return;
                 }
                 var settingsVm = new InboxSettingsViewModel(inbox, inboxChanged, inboxBell?.PassesOffered == true,
-                    () => { if (appServerUrl is { Length: > 0 } server) openUrl?.Invoke(server); });
+                    () => { if (appServerUrl is { Length: > 0 }) openUrl?.Invoke(appServerUrl); });
                 var settingsWindow = new InboxSettingsWindow { DataContext = settingsVm };
                 inboxSettings = settingsWindow;
                 settingsWindow.Closed += (_, _) => { inboxSettings = null; settingsVm.Dispose(); };
-                if (railOwner is { } owner) settingsWindow.Show(owner);
+                if (railOwner is not null) settingsWindow.Show(railOwner);
                 else settingsWindow.Show();
             }, time, inboxSignInCompleted);
             // One settings window serves one account; reopening it reads the account signed in now.
@@ -2978,7 +2976,7 @@ public partial class App : Application {
     /// Publishes the directory row key of the agent open in the main window while that window is active.
     MainWindow TrackViewedAgent(MainWindow window) {
         if (window.DataContext is not MainWindowViewModel vm) return window;
-        var subscription = window.GetObservable(Window.IsActiveProperty)
+        var subscription = window.GetObservable(WindowBase.IsActiveProperty)
             .CombineLatest(vm.WhenAnyValue(x => x.CurrentWorkspace), (active, open) => !active ? null : open switch {
                 RemoteSessionViewModel { IsSessionOnly: true } session => $"server:{session.AgentId}",
                 RemoteSessionViewModel remote => $"remote:{remote.AgentId}",
@@ -3724,7 +3722,7 @@ public partial class App : Application {
     // 2. The confirmed (second) pass is let through untouched — no e.Cancel — which is what the
     //    caller's early return preserves.
     internal static bool BeginShutdownPass(MainWindowCoordinator? coordinator, bool shutdownConfirmed) {
-        if (coordinator is not null) coordinator.QuitInProgress = true;
+        coordinator?.QuitInProgress = true;
         return !shutdownConfirmed;
     }
 

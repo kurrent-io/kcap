@@ -185,7 +185,7 @@ public class InputDeliveryCoreTests {
         await using var orch = Build(server);
         var rt    = new FakeHostedAgentRuntime("claude", emitsTerminalOutput: true);
         var agent = AgentOrchestratorHarness.SeedAcpAgent(orch, "claude-commands", rt);
-        var commands = new ClaudeComposerCommands(_ => Task.FromResult<IReadOnlyList<ClaudeCommand>>([
+        var commands = new ClaudeComposerCommands(_ => Task.FromResult<IReadOnlyList<ClaudeCommand>?>([
             new(new HostedAgentCommand("model", null, null), [], BuiltIn: true),
             new(new HostedAgentCommand("compact", null, null), [], BuiltIn: true),
         ]), TimeProvider.System);

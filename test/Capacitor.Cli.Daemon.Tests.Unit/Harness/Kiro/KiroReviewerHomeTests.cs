@@ -1,6 +1,7 @@
 using System.Runtime.Versioning;
 using Capacitor.Cli.Daemon.Harness.Kiro;
 using Microsoft.Extensions.Logging.Abstractions;
+using TUnit.Core.Enums;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Kiro;
 
@@ -12,9 +13,6 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Kiro;
 public class KiroReviewerHomeTests {
     [Test]
     public async Task Create_MakesAnEmptyOwnerOnlyDirectory() {
-        Skip.Unless(!OperatingSystem.IsWindows(),
-            "The reviewer home is POSIX-only: CreateOwnerOnly refuses a platform where the transcript directory cannot be made owner-only.");
-
         using var tmp = new TempDir();
         var home = KiroReviewerHome.Create(tmp.Path, "epochA", "launch1");
 
@@ -24,16 +22,15 @@ public class KiroReviewerHomeTests {
         // exactly the global servers this home exists to suppress.
         await Assert.That(Directory.GetFileSystemEntries(home).Length).IsEqualTo(0);
 
-        if (!OperatingSystem.IsWindows())
+        if (OperatingSystem.IsWindows())
+            await Assert.That(WindowsAcl.Identities(home)).IsEquivalentTo(WindowsAcl.OwnerOnly);
+        else
             await Assert.That(File.GetUnixFileMode(home)).IsEqualTo(
                 UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
     [Test]
     public async Task Sweep_DeletesAHomeFromAPreviousEpoch() {
-        Skip.Unless(!OperatingSystem.IsWindows(),
-            "The reviewer home is POSIX-only: CreateOwnerOnly refuses a platform where the transcript directory cannot be made owner-only.");
-
         using var tmp = new TempDir();
         var stale    = KiroReviewerHome.Create(tmp.Path, "epochA", "launch1");
 
@@ -48,9 +45,6 @@ public class KiroReviewerHomeTests {
     /// </summary>
     [Test]
     public async Task Sweep_KeepsAHomeFromTheCurrentEpoch() {
-        Skip.Unless(!OperatingSystem.IsWindows(),
-            "The reviewer home is POSIX-only: CreateOwnerOnly refuses a platform where the transcript directory cannot be made owner-only.");
-
         using var tmp = new TempDir();
         var live     = KiroReviewerHome.Create(tmp.Path, "epochB", "launch2");
 
@@ -67,9 +61,6 @@ public class KiroReviewerHomeTests {
     /// </summary>
     [Test]
     public async Task Sweep_NeverReachesAPeerDaemonsRoot() {
-        Skip.Unless(!OperatingSystem.IsWindows(),
-            "The reviewer home is POSIX-only: CreateOwnerOnly refuses a platform where the transcript directory cannot be made owner-only.");
-
         using var tmp = new TempDir();
         var mine     = tmp.CreateDir("mine");
         var peer     = tmp.CreateDir("peer");
@@ -135,8 +126,6 @@ public class KiroReviewerHomeTests {
     /// </summary>
     [Test]
     public async Task Create_DoesNotInheritAPreviousHomesContents() {
-        Skip.Unless(!OperatingSystem.IsWindows(), "POSIX file-mode semantics.");
-
         using var tmp = new TempDir();
         var first    = KiroReviewerHome.Create(tmp.Path, "epochA", "launch1");
         await File.WriteAllTextAsync(Path.Combine(first, "leftover.jsonl"), "previous review context");
@@ -178,10 +167,9 @@ public class KiroReviewerHomeTests {
     /// The mode is the protection, so a host that cannot deliver it must fail the launch rather than
     /// run a reviewer whose transcript directory others can read.
     /// </summary>
-    [Test]
+    [Test, ExcludeOn(OS.Windows)]
     [UnsupportedOSPlatform("windows")]
     public async Task Create_ThrowsWhenAnExistingDirectoryIsNotOwnerOnly() {
-        Skip.Unless(!OperatingSystem.IsWindows(), "POSIX file-mode semantics.");
 
         using var tmp = new TempDir();
         var root     = KiroReviewerHome.RootFor(tmp.Path);
@@ -193,5 +181,40 @@ public class KiroReviewerHomeTests {
         await Assert.That(() => KiroReviewerHome.Create(tmp.Path, "epochA", "launch1"))
             .Throws<InvalidOperationException>()
             .WithMessageContaining("kiro_reviewer_home_not_owner_only");
+    }
+
+    /// <summary>The Users grant on the state directory is what makes this mean anything: without the
+    /// protected DACL the home and the transcript Kiro writes into it would inherit it.</summary>
+    [Test, RunOn(OS.Windows)]
+    [SupportedOSPlatform("windows")]
+    public async Task On_windows_the_home_and_what_kiro_writes_into_it_admit_only_the_user_and_SYSTEM() {
+        using var tmp = new TempDir();
+        WindowsAcl.GrantUsersRead(tmp.Path);
+
+        var home       = KiroReviewerHome.Create(tmp.Path, "epochA", "launch1");
+        var transcript = Path.Combine(home, "sessions", "cli", "session.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(transcript)!);
+        await File.WriteAllTextAsync(transcript, "review context");
+
+        foreach (var path in (string[])[KiroReviewerHome.RootFor(tmp.Path), home, transcript])
+            await Assert.That(WindowsAcl.Identities(path)).IsEquivalentTo(WindowsAcl.OwnerOnly);
+
+        await Assert.That(WindowsAcl.IsProtected(home)).IsTrue();
+    }
+
+    /// <summary>Windows refuses to delete a read-only file, so without clearing the attribute a home
+    /// holding one would outlive its launch with the review context still in it.</summary>
+    [Test]
+    public async Task Delete_RemovesAHomeHoldingAReadOnlyFile() {
+        using var tmp = new TempDir();
+        var home = KiroReviewerHome.Create(tmp.Path, "epochA", "launch1");
+        var file = Path.Combine(home, "sessions", "cli", "session.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        await File.WriteAllTextAsync(file, "review context");
+        File.SetAttributes(file, File.GetAttributes(file) | FileAttributes.ReadOnly);
+
+        KiroReviewerHome.Delete(home, tmp.Path, NullLogger.Instance);
+
+        await Assert.That(Directory.Exists(home)).IsFalse();
     }
 }

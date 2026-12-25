@@ -1676,7 +1676,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
     }
 
     static string ConsumerNames(IEnumerable<string> consumers) =>
-        string.Join(", ", consumers.Select(c => HarnessNames.From(c) is { } id
+        string.Join(", ", consumers.Select(c => HarnessId.From(c) is { } id
             ? HarnessRegistry.LabelOf(id)
             : c == SharedSkillsConsumers.Explicit ? "the standalone `kcap plugin install --skills`" : c));
 
@@ -2113,6 +2113,10 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
     const string KiroAgentName = "kcap";
 
+    /// <summary>A signed-out kiro-cli refuses the <c>agent create</c> that kcap's agent is cloned with.</summary>
+    internal const string KiroSignInHint =
+        "If kiro-cli is signed out, run `kiro-cli login`, then `kcap plugin install --kiro`.";
+
     async Task<int> InstallKiro(string[] args) {
         var kiro = env.Harnesses.Of<KiroHarness>().Paths;
         var crew = env.Harnesses.Of<KiroHarness>().Crew;
@@ -2126,7 +2130,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         // The MCP file and ~/.kiro/skills are independent of the agent clone, so `--skip-kiro-hooks`,
         // --tools-only, or a clone that failed for want of kiro-cli leaves them installed without it.
         var kiroAlreadyInstalled = KiroHooksInstaller.IsInstalled(agentPath);
-        var crewAlreadyInstalled = KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript);
+        var crewAlreadyInstalled = KiroCrewHookInstaller.IsInstalled(crew.SpawnHook);
         var toolsOnly            = ToolsOnly(args, refreshOnly, kiroAlreadyInstalled || crewAlreadyInstalled);
 
         if (refreshOnly && !kiroAlreadyInstalled && !crewAlreadyInstalled
@@ -2185,13 +2189,11 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
                         + "undo with: kcap plugin remove --kiro"
                 );
             } else {
-                // The agent clone needs kiro-cli on PATH; if it's missing the clone fails. Warn, but
-                // still register the independent MCP file below rather than bailing.
+                // Warn, but still register the independent MCP file below rather than bailing.
                 hooksFailed = true;
                 await env.Stderr.WriteLineAsync(
-                    $"Warning: could not set up the Kiro '{KiroAgentName}' agent (is '{KiroHarness.CliBinary}' on PATH? "
-                  + "it's needed to clone your current default agent so tool access is preserved). "
-                  + "Continuing with MCP registration.");
+                    $"Warning: could not set up the Kiro '{KiroAgentName}' agent, so kiro-cli sessions are not stored. "
+                  + $"{KiroSignInHint} Continuing with MCP registration.");
             }
         }
 
@@ -2210,7 +2212,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
         // Without kiro-cli, Crew's sessions are all there is to store, so its hook is a whole install.
         if (cliMissing) {
-            var crewStored = KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript);
+            var crewStored = KiroCrewHookInstaller.IsInstalled(crew.SpawnHook);
             var line       = CodingAgentsStep.KiroCliMissingLine(args.Contains("--skip-kiro-mcp"), skipSkills, crewStored);
             hooksFailed = !crewStored;
 
@@ -2253,26 +2255,26 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             return;
         }
 
-        var wiredBefore = KiroCrewHookInstaller.IsInstalled(crew.SpawnHookScript) || KiroCrewHookInstaller.WasRemoved(crew.SpawnHookScript);
+        var wiredBefore = KiroCrewHookInstaller.IsInstalled(crew.SpawnHook) || KiroCrewHookInstaller.WasRemoved(crew.SpawnHook);
         var kcapDir     = env.Binaries.Resolve("kcap") is { } kcap ? Path.GetDirectoryName(kcap) : null;
 
-        var outcome = refreshOnly && KiroCrewHookInstaller.WasRemoved(crew.SpawnHookScript)
+        var outcome = refreshOnly && KiroCrewHookInstaller.WasRemoved(crew.SpawnHook)
             ? KiroCrewHookInstaller.Outcome.Unchanged
-            : KiroCrewHookInstaller.Install(crew.SpawnHookScript, kcapDir);
+            : KiroCrewHookInstaller.Install(crew.SpawnHook, kcapDir);
 
         switch (outcome) {
             case KiroCrewHookInstaller.Outcome.Written:
                 await env.Stdout.WriteLineAsync(
-                    $"Kiro Crew hook installed ({crew.SpawnHookScript}). Restart Kiro Crew so its agents pick it up.");
+                    $"Kiro Crew hook installed ({crew.SpawnHook}). Restart Kiro Crew so its agents pick it up.");
                 break;
             case KiroCrewHookInstaller.Outcome.Unowned:
                 await env.Stderr.WriteLineAsync(
-                    $"Warning: {crew.SpawnHookScript} exists and was not written by kcap, so Kiro Crew sessions are not recorded. "
+                    $"Warning: {crew.SpawnHook} exists and was not written by kcap, so Kiro Crew sessions are not recorded. "
                   + "Move it aside and re-run: kcap plugin install --kiro");
                 break;
             case KiroCrewHookInstaller.Outcome.Failed:
                 _refreshFailed = true;
-                await env.Stderr.WriteLineAsync($"Warning: could not write the Kiro Crew hook to {crew.SpawnHookScript}.");
+                await env.Stderr.WriteLineAsync($"Warning: could not write the Kiro Crew hook to {crew.SpawnHook}.");
                 break;
         }
 
@@ -2340,13 +2342,13 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         var crew       = env.Harnesses.Of<KiroHarness>().Crew;
         var crewFailed = false;
 
-        switch (KiroCrewHookInstaller.Remove(crew.SpawnHookScript)) {
+        switch (KiroCrewHookInstaller.Remove(crew.SpawnHook)) {
             case KiroCrewHookInstaller.Outcome.Removed:
-                await env.Stdout.WriteLineAsync($"Kiro Crew hook removed ({crew.SpawnHookScript}).");
+                await env.Stdout.WriteLineAsync($"Kiro Crew hook removed ({crew.SpawnHook}).");
                 break;
             case KiroCrewHookInstaller.Outcome.Failed:
                 crewFailed = true;
-                await env.Stderr.WriteLineAsync($"Could not remove the Kiro Crew hook at {crew.SpawnHookScript}.");
+                await env.Stderr.WriteLineAsync($"Could not remove the Kiro Crew hook at {crew.SpawnHook}.");
                 break;
         }
 
@@ -2426,7 +2428,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
                 // The resolved path, not the bare name: CreateProcess appends only .exe, so a name
                 // the probe matched through PATHEXT would still fail to launch.
                 if (harnesses.ResolveExecutable(HarnessId.Kiro) is not { } kiroCli) return false;
-                if (RunKiroCli(kiroCli, "agent", "create", KiroAgentName, "--from", recordedDefault) != 0
+                if (RunKiroCli(stderr, kiroCli, "agent", "create", KiroAgentName, "--from", recordedDefault) != 0
                  || !File.Exists(agentJsonPath))
                     return false;
             }
@@ -2496,7 +2498,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
     internal static string KiroSettingsPathFor(string agentJsonPath) =>
         Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(agentJsonPath)!)!, "settings", "cli.json");
 
-    static int RunKiroCli(string kiroCliPath, params string[] arguments) {
+    static int RunKiroCli(TextWriter stderr, string kiroCliPath, params string[] arguments) {
         try {
             // ArgumentList (not a concatenated string) so a default-agent name with
             // whitespace/quotes survives as ONE argument — `ProcessStartInfo(file,
@@ -2508,14 +2510,11 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
                 CreateNoWindow         = true,
             };
             foreach (var arg in arguments) psi.ArgumentList.Add(arg);
-            // `kiro-cli agent create --from` opens $EDITOR on the new agent file and
-            // blocks until it's closed — fatal for an unattended install, and Kiro
-            // has no --no-edit flag. Point the editor at a no-op so the clone is
-            // written and the command returns immediately: `true` exits 0 without
-            // touching the file. Override both EDITOR and VISUAL — Kiro falls back to
-            // its built-in vi when they're unset.
-            psi.Environment["EDITOR"] = "true";
-            psi.Environment["VISUAL"] = "true";
+            // `kiro-cli agent create` opens the new agent in an editor, vi when none is set, and fails when that
+            // editor cannot start or exits non-zero. It has no flag to skip it, so the editor is one that does nothing.
+            var noEditor = OperatingSystem.IsWindows() ? "cmd /c rem" : "true";
+            psi.Environment["EDITOR"] = noEditor;
+            psi.Environment["VISUAL"] = noEditor;
 
             using var p = Process.Start(psi);
             if (p is null) return -1;
@@ -2531,7 +2530,10 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             }
 
             _ = p.StandardOutput.ReadToEnd();
-            _ = p.StandardError.ReadToEnd();
+            // kiro-cli's warnings come first and its reason last.
+            var error = p.StandardError.ReadToEnd().Trim().Split('\n')[^1];
+            if (p.ExitCode != 0 && error.Length > 0) stderr.WriteLine(error);
+
             return p.ExitCode;
         } catch {
             return -1;

@@ -9,7 +9,7 @@ public sealed partial class NotificationSettingsService : IDisposable {
     readonly BehaviorSubject<NotificationPreferences> _changes;
     readonly SemaphoreSlim _gate = new(1, 1);
     readonly object _lifecycle = new();
-    readonly object _liveState = new();
+    readonly Lock _liveState = new();
     bool _disposeStarted;
     int _activeSaves;
 

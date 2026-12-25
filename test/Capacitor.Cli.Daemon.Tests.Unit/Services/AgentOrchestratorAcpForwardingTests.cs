@@ -159,7 +159,7 @@ public class AgentOrchestratorAcpForwardingTests {
         await Assert.That(bindsWhileRefused).IsEqualTo(0);
         await Assert.That(order).IsEquivalentTo(
             new[] { "register:agent-acp-displaced", "register:agent-acp-displaced", "bind:agent-acp-displaced" },
-            TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            CollectionOrdering.Matching);
         await WaitHarness.PollUntilAsync(() => cursorFactory.LastRuntime!.ServerBindSettledCalls == 1);
         await Assert.That(cursorFactory.LastRuntime!.ServerBound).IsTrue();
 

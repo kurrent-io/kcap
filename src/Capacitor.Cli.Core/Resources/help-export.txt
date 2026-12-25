@@ -1,14 +1,19 @@
-Export a recorded session as an ATIF-v1.7 trajectory.
+Export a recorded session as ATIF-v1.7 JSON or OpenAI-style messages JSONL.
 
-Usage: kcap export <session-id> --format atif --output <new-file.json> [--scope tree|root] [--redact-values <file>]
+Usage: kcap export <session-id> --format atif|openai --output <new-file> [--scope tree|root] [--redact-values <file>]
 
-Reads canonical events through the server's existing access checks, follows event pages,
-and embeds recorded subagent streams. atif is the only format this command writes. The
-destination must not already exist.
---scope root reads only the parent stream and records excluded child ids in extra.kcap.
-The default scope is tree; unreadable children still fail a full-tree export.
-Secret redaction runs again on export. --redact-values supplies a UTF-8 file containing
-one exact customer-sensitive value per line; empty lines are ignored. This is literal,
+Both formats read canonical events through the server's existing access checks and follow
+event pages. The destination must not already exist. --format atif writes one indented JSON
+document for Harbor. --format openai writes one compact object per line, each with a
+messages array, for supervised fine-tuning tools.
+
+--scope root reads only the parent stream. ATIF records excluded child ids in extra.kcap;
+openai writes only the root row. The default scope is tree: ATIF embeds recorded subagent
+streams, while openai writes the root row first and then children depth-first, one row per
+trajectory. Unreadable children still fail a full-tree export.
+
+Secret redaction runs again on export. --redact-values supplies a UTF-8 file containing one
+exact customer-sensitive value per line; empty lines are ignored. This is literal,
 case-sensitive replacement in recorded values and property names, not automatic
 personal-data detection. Automatic secret redaction runs first, on recorded text as captured,
 so a supplied value cannot hide the label or syntax its patterns key on; supplied values are
@@ -19,22 +24,40 @@ counted as a supplied span. A replacement that makes two property names identica
 export. A replaced supplied value is marked [REDACTED-VALUE], which automatic secret redaction
 never writes, so the two stay distinguishable; the command prints how many spans it replaced.
 
-Unknown harness versions and repository starting snapshots are not inferred. Non-chat
-event counts are recorded in extra.kcap. Missing tool calls or unreadable child streams
-fail the export. An id a provider repeats for a later call gets its own tool_call_id,
-with the recorded id left in extra.kcap.call_id. The export contains recorded text,
-not downloadable image attachments. A Pi session started from another session records
-its parent's session id at extra.kcap.parent_session_id; the export does not follow that
-link.
-
+ATIF details:
+Unknown harness versions and repository starting snapshots are not inferred. Non-chat event
+counts are recorded in extra.kcap. Missing tool calls or unreadable child streams fail the
+export. An id a provider repeats for a later call gets its own tool_call_id, with the recorded
+id left in extra.kcap.call_id. The export contains recorded text, not downloadable image
+attachments. A Pi session started from another session records its parent's session id at
+extra.kcap.parent_session_id; the export does not follow that link.
 The recorded session title, when there is one, is extra.kcap.title, and agent.name is the
 harness's display name. session_id and trajectory_id use the dashed GUID form the caller
 passes in rather than the server's undashed one.
+A tool call gains extra.kcap.action when the event stored a tool kind, a shell command, a path,
+or a working directory. A result gains extra.kcap.status when the event stored an error flag or
+an exit code, and a stored error flag is repeated at extra.is_error. The vendor tool name,
+arguments, and result text are left as recorded, and only once: the extra.kcap record beside
+them holds what ATIF has no field for. A flag the event did not store, or stored as null, is
+left absent. Any ATIF reader can use these fields; they are not tied to one task builder.
 
-A tool call gains extra.kcap.action when the event stored a tool kind, a shell command,
-a path, or a working directory. A result gains extra.kcap.status when the event stored
-an error flag or an exit code, and a stored error flag is repeated at extra.is_error.
-The vendor tool name, arguments, and result text are left as recorded, and only once: the
-extra.kcap record beside them holds what ATIF has no field for. A flag the event did not
-store, or stored as null, is left absent. Any ATIF reader can use these fields; they are
-not tied to one task builder.
+OpenAI messages:
+Writes strict OpenAI chat fine-tuning rows with standard roles and fields only. User, agent,
+and system steps become user, assistant, and system messages. Adjacent assistant events merge
+into one assistant message, with recorded reasoning folded into its content as a
+<think>...</think> block; reasoning_content is not written. Empty steps and encrypted reasoning
+are omitted. Assistant tool calls use id, type=function, and function.name, with
+function.arguments encoded as a JSON string; a tool-only assistant message has content null.
+Results are tool messages with tool_call_id and content immediately following their calling
+assistant message. A row must end with an assistant message; a final assistant tool call may be
+the training target without a result. A non-final assistant tool call must have an immediately
+following result for every call, so a recorded user turn or other interruption between a call
+and its result fails the export.
+Secret and supplied-value redaction finishes before arguments are serialized. A tool name
+outside OpenAI's letters/digits/underscore/hyphen rule, including one made invalid by
+supplied-value redaction, is replaced consistently in tool_calls and tools by a deterministic
+schema-safe tool_<hash> alias. A row containing tool calls carries a top-level tools catalog
+with one entry per distinct recorded tool name and a permissive object schema; recorded events
+do not contain the original tool schemas. Timestamps, usage, repository and harness metadata,
+and attachments are not included. A trajectory with no exportable messages or no assistant
+message fails the export rather than writing an unusable row.

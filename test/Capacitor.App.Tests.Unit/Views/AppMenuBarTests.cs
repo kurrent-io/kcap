@@ -288,7 +288,7 @@ public class AppMenuBarTests {
         await Assert.That(layout).IsEqualTo(AppMenuLayout);
     }
 
-    [Test, RunOn(OS.MacOs)]
+    [Test, RunOn(OS.MacOS)]
     [NotInParallel("AvaloniaSession")]
     public async Task Uninstall_item_is_disabled_until_an_action_is_set() {
         var uninstalls = 0;
