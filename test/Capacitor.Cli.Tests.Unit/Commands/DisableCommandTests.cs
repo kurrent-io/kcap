@@ -885,6 +885,17 @@ public class DisableCommandTests : IDisposable {
         await Assert.That(DisabledSessions.WasDeletedUnconfirmed(Session, Config.Root)).IsTrue();
     }
 
+    /// <summary>The daemon keeps history under its own config, which this command never opens.</summary>
+    [Test]
+    public async Task A_daemon_that_could_not_delete_its_history_is_said() {
+        Claim(Session);
+        _daemon.Answer = new(RecordingDisable.Stopped, HistoryLeft: true);
+
+        await Assert.That(await Run()).IsEqualTo(1);
+
+        await Assert.That(Printed).Contains("A kcap daemon could not delete the history of this session");
+    }
+
     /// <summary>Every line ahead of the caveat, in every state the server can leave.</summary>
     [Test]
     [Arguments("deleted")]

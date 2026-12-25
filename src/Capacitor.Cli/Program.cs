@@ -725,8 +725,8 @@ switch (command) {
         return await Run<UninstallCommand>().HandleAsync(args);
     case "disable": {
         // The sessionId is consumed as a filesystem path component
-        // (watcher PID files, disabled marker file). Validate strictly as a
-        // GUID to prevent path traversal via crafted positional input.
+        // (watcher PID files, disabled marker file), so only an id that can
+        // be no path is taken.
         var resolved = ResolveSessionId(args);
 
         if (resolved is null) {
@@ -736,9 +736,9 @@ switch (command) {
             return 1;
         }
 
-        if (!ArgParsing.TryNormalizeSessionGuid(resolved, out var sessionId)) {
+        if (!SessionIds.TryFileName(resolved, out var sessionId)) {
             Console.Error.WriteLine($"Invalid session ID: '{resolved}'");
-            Console.Error.WriteLine("  Session ID must be a UUID. Use `kcap recap --repo` to find recent session IDs.");
+            Console.Error.WriteLine("  Session ID must be a UUID or an OpenCode ses_ ID. Use `kcap recap --repo` to find recent session IDs.");
 
             return 1;
         }

@@ -12,6 +12,7 @@ using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
 using Capacitor.Cli.Daemon.Harness.Claude;
 using Capacitor.Cli.Daemon.Harness.Cursor;
+using Capacitor.Cli.Recording.History;
 using Microsoft.Extensions.Logging;
 
 namespace Capacitor.Cli.Daemon.Services;
@@ -1001,8 +1002,9 @@ internal partial class AgentOrchestrator {
         // Where this daemon reads it, which a daemon under another config directory doesn't share: a restart would otherwise
         // pick the session up again. The id names a file, and any local process can send the frame.
         var markFailed = false;
+        var isSession  = SessionIds.TryFileName(sessionId, out var session);
 
-        if (Guid.TryParse(sessionId, out var guid) && guid.ToString("N") is var session) {
+        if (isSession) {
             try {
                 DisabledSessions.Mark(session, _config.ConfigRoot);
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
@@ -1013,12 +1015,16 @@ internal partial class AgentOrchestrator {
 
         var outcome = _recorder is { } recorder ? await recorder.DisableSessionAsync(sessionId, ct) : RecordingDisable.NotHeld;
 
+        // Whether or not this daemon keeps history now: what is there can be from a run that did.
+        var historyLeft = isSession ? await LocalHistory.DeleteAsync(_config.ConfigRoot, session, path => DaemonHistory.Open(path, _time), CancellationToken.None) : null;
+        if (historyLeft is not null) LogDisableHistoryLeft(session, historyLeft);
+
         var answer = new DisableSessionAckDto(outcome switch {
             RecordingDisable.Stopped       => RecordingIpc.Stopped,
             RecordingDisable.SendInFlight  => RecordingIpc.SendInFlight,
             RecordingDisable.StillStopping => RecordingIpc.StillStopping,
             _                              => RecordingIpc.NotHeld,
-        }, HostsLiveOutput(sessionId), _config.ServerUrl, markFailed);
+        }, HostsLiveOutput(sessionId), _config.ServerUrl, HistoryLeft: historyLeft is not null, MarkFailed: markFailed);
 
         try {
             await FrameCodec.WriteAsync(stream, LocalFrame.DisableSessionAck(JsonSerializer.Serialize(answer, RecordingIpcJsonContext.Default.DisableSessionAckDto)), ct);
@@ -1264,4 +1270,7 @@ internal partial class AgentOrchestrator {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Disable: session {SessionId} could not be marked where this daemon reads it")]
     partial void LogDisableMarkFailed(Exception ex, string sessionId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Disable: this daemon may still hold local history of session {SessionId}: {Reason}")]
+    partial void LogDisableHistoryLeft(string sessionId, string reason);
 }

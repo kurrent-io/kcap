@@ -126,6 +126,9 @@ class DisableCommand(ConfigRoot config, WatcherManager watchers, HostedAgent hos
         if (stopped.DaemonUnmarked)
             caveats.Add("A kcap daemon could not mark this session disabled where its agents' hooks read it, so they can record it again.");
 
+        if (stopped.DaemonHistoryLeft)
+            caveats.Add("A kcap daemon could not delete the history of this session it keeps on this machine. Run kcap disable again to delete it.");
+
         if (stopped.DrainLeft)
             caveats.Add("A pass sending what hooks had spooled was still running when kcap stopped waiting, so a send of this session may still land.");
 
