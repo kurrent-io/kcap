@@ -1,5 +1,6 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Commands;
+using Capacitor.Cli.Core.Files;
 using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.LocalIpc;
 
@@ -23,7 +24,7 @@ public class ConfigCapacityLiveTests {
         public Task<ResumeProbeReplyDto?> ProbeResumeAsync(ResumeProbeRequestDto request, CancellationToken ct)    => throw new NotSupportedException();
         public Task<IReadOnlyList<HostedAgentCommand>> ListCommandsAsync(string agentId, CancellationToken ct)    => throw new NotSupportedException();
         public Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) => throw new NotSupportedException();
-        public Task<Capacitor.Cli.Core.Files.FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) => throw new NotSupportedException();
+        public Task<FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) => throw new NotSupportedException();
     }
 
     /// <summary>Pins that the new capacity is handed to the running daemon, and that each answer —

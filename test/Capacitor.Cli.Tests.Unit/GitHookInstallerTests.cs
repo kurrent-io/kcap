@@ -31,10 +31,10 @@ public class GitHookInstallerTests {
     EnvScope FailingGit(string pattern) {
         var git = BinaryProbe.FromEnvironment().Resolve("git")!;
         var bin = Home.CreateDir("bin");
-        bin.CreateExecutable("git", $$"""
+        bin.CreateExecutable("git", $"""
             #!/bin/sh
-            case "$*" in {{pattern}}) echo "error: could not lock config file" >&2; exit 255;; esac
-            exec '{{git}}' "$@"
+            case "$*" in {pattern}) echo "error: could not lock config file" >&2; exit 255;; esac
+            exec '{git}' "$@"
             """);
 
         return EnvScope.Exclusive("PATH", $"{bin.Path}{Path.PathSeparator}{Environment.GetEnvironmentVariable("PATH")}");

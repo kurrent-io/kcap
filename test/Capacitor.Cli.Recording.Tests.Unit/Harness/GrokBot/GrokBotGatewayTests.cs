@@ -124,7 +124,7 @@ public class GrokBotGatewayTests {
     /// deliver the newest pages and pass over everything between them and what was delivered before.</summary>
     [Test]
     public async Task A_resumed_read_goes_back_to_what_was_delivered_however_far_that_is() {
-        var count = GrokBotGateway.MaxPages * 10 + 50;
+        const int count = GrokBotGateway.MaxPages * 10 + 50;
 
         var (read, calls) = await ReadSince(count, lastSeq: 5);
 

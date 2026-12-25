@@ -282,7 +282,7 @@ sealed class ServiceVerify(
         // EvaluateStartGate's own directive check then reports DirectiveInvalid for it. The start gate runs
         // right here (after the fresh query, before ANY write) so a rejected gate leaves absolutely
         // nothing touched — not even the marker.
-        var gated = _gateEnv is not null && _gateEnv(ConsentSeedVar) is not null;
+        var gated = _gateEnv?.Invoke(ConsentSeedVar) is not null;
         string? gatedPlistContent = null;
 
         // The unit's own baked KCAP_EXPECT_SERVER_URL, captured alongside the start
@@ -784,7 +784,7 @@ sealed class ServiceVerify(
         // never sees any of this task's checks. `is not null`, same exact-value contract as
         // StartVerifiedAsync's `gated`: an empty invoking value still activates. Computed once, up
         // front, so the viability arm and both rechecks below share one activation decision.
-        var gated = _gateEnv is not null && _gateEnv(ConsentSeedVar) is not null;
+        var gated = _gateEnv?.Invoke(ConsentSeedVar) is not null;
 
         // The refusal-attribution unit expectation for install/replace: unlike start (which reads
         // an EXISTING unit's baked env), install is about to WRITE a fresh unit, so there is no

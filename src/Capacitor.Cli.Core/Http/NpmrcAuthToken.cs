@@ -14,7 +14,7 @@ public static class NpmrcAuthToken {
         var setting = Named(env("npm_config_userconfig")) ?? Named(env("NPM_CONFIG_USERCONFIG"));
         var path    = setting is null ? Path.Combine(home.Path, ".npmrc") : Expand(setting, env);
         if (string.IsNullOrWhiteSpace(path)) return null;
-        if (path.Length >= 2 && path[0] == '~' && path[1] is '/' or '\\') path = Path.Combine(home.Path, path[2..]);
+        if (path is ['~', '/' or '\\', ..]) path = Path.Combine(home.Path, path[2..]);
 
         try {
             return Find(request, File.ReadAllText(path), env);
@@ -84,7 +84,7 @@ public static class NpmrcAuthToken {
     // As npm's ini parser: a quoted value is taken whole; otherwise an unescaped ; or # starts a comment.
     static string ValueOf(string raw) {
         var value = raw.Trim();
-        if (value.Length >= 2 && value[0] is '"' or '\'' && value[^1] == value[0]) return value[1..^1];
+        if (value is ['"', .., '"'] or ['\'', .., '\'']) return value[1..^1];
 
         var unescaped = new StringBuilder();
         for (var i = 0; i < value.Length; i++) {

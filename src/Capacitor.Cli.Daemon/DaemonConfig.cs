@@ -83,11 +83,20 @@ public class DaemonConfig {
 
     ConfigRoot? _configRoot;
 
-    /// <summary>Whether device management sets this daemon's <c>max_agents</c>, read from the managed file each time
-    /// so a key added while the daemon runs still holds.</summary>
-    public bool ManagesMaxAgents() =>
-        _profiles is { } profiles && _configRoot is { } root
-     && root.Managed.Load().ManagesProfileKey(profiles.Name, "daemon.max_agents");
+    /// <summary>Whether device management sets this daemon's <c>max_agents</c>.</summary>
+    public bool ManagesMaxAgents() => ManagedMaxAgents() is not null;
+
+    /// <summary>The <c>max_agents</c> device management sets for this daemon, or null when it sets none. Read from the
+    /// managed file each time, so a value set while the daemon runs is seen.</summary>
+    public int? ManagedMaxAgents() {
+        if (_profiles is not { } profiles || _configRoot is not { } root) return null;
+
+        var managed = root.Managed.Load();
+
+        return managed.ManagesProfileKey(profiles.Name, "daemon.max_agents")
+            ? managed.Apply(ProfileConfig.Fresh()).Profiles.GetValueOrDefault(profiles.Name)?.Daemon?.MaxAgents
+            : null;
+    }
 
     /// <summary>The local installation's root, so every transport to the server is checked against its registry.</summary>
     public LocalRoot? LocalRoot { get; set; }
@@ -303,7 +312,7 @@ public class DaemonConfig {
     public string CopilotPath { get; set; } = Core.Harness.Copilot.CopilotHarness.CliBinary;
 
     /// <summary>The Kiro CLI, spawned as <c>{KiroPath} acp</c>. Env <c>KCAP_KIRO_PATH</c>; only this one
-    /// name is probed.</summary>
+    /// name is probed, and without it an interactive Kiro runs on the engine Kiro Crew bundles.</summary>
     public string KiroPath { get; set; } = Core.Harness.Kiro.KiroHarness.CliBinary;
 
     /// <summary>Default Kiro model, resolved against <c>availableModels</c> and applied with

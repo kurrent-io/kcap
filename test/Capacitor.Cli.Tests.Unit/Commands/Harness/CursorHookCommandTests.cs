@@ -1399,7 +1399,7 @@ public class CursorHookCommandTests {
         // Lets a test fake the shared SessionStart memory-index endpoint
         // distinctly from the generic transcript-watermark GET (which stays 404).
         public string         MemoryIndexBody      { get; set; } = "[]";
-        HttpStatusCode MemoryIndexStatus    { get; } = HttpStatusCode.OK;
+        static HttpStatusCode MemoryIndexStatus    => HttpStatusCode.OK;
         public bool           MemoryIndexRequested { get; private set; }
         public Uri?           MemoryIndexRequestUri { get; private set; }
 

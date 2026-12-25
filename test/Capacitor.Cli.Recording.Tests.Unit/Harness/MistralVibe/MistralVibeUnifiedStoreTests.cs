@@ -122,7 +122,7 @@ public class MistralVibeUnifiedStoreTests {
         Tmp.CreateFile($"s/generations/{Generation}/projection-state.json", """{"snapshot":{"history":{"entries":[]}}}""");
         Tmp.CreateFile("s/journal/0000000000000002.jsonl", "");
         Tmp.CreateFile("s/chunks/c1.json", "[" + Message("m1", "user", "plain") + "]");
-        using (var gzip = new GZipStream(File.Create(Tmp.PathTo("s/chunks/c2.json.gz")), CompressionLevel.Optimal))
+        await using (var gzip = new GZipStream(File.Create(Tmp.PathTo("s/chunks/c2.json.gz")), CompressionLevel.Optimal))
             gzip.Write(Encoding.UTF8.GetBytes("[" + Message("m2", "user", "compressed") + "]"));
 
         var session = MistralVibeUnifiedStore.Read(Tmp.PathTo("s"));

@@ -3,6 +3,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.SessionStartMemory;
 using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Harness.Antigravity;
 
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Recording.PrDetection;
@@ -201,7 +202,7 @@ sealed class AntigravityHookCommand(
             activeProfile?.DisableMemoryIndex is true || !audience.GetsDriverGuidance,
             activeProfile?.DisableSessionGuidelines is true,
             SessionStartMemoryHookSupport.FlowsLaneDisabled(HarnessId.Antigravity, harnesses, audience: audience),
-            budget.Remaining);
+            budget.Remaining, transcriptPath);
 
         // invocationNum restarts at 0 on every user turn, so it cannot tell a conversation's first
         // PreInvocation from a later one; a durable once-per-conversation claim does.
@@ -288,11 +289,12 @@ sealed class AntigravityHookCommand(
     /// once-per-conversation. Copying a CallbackMayRepeat: false adapter would re-inject the index
     /// on every turn.
     ///
-    /// <para>The lease key is the harness token and the normalized session id only; a per-callback
-    /// field such as <c>invocationNum</c> in it would mint a fresh lease per invocation.</para>
+    /// <para>The lease key is the harness token, the normalized session id and the conversation's latest
+    /// compaction, so the text a compaction dropped is sent once more; a per-callback field such as
+    /// <c>invocationNum</c> in it would mint a fresh lease per invocation.</para>
     /// </summary>
-    internal static SessionMemoryLifecycle LifecycleFor(string sessionId) =>
-        new(HarnessId.Antigravity, sessionId, LifecycleInstanceId: null,
+    internal static SessionMemoryLifecycle LifecycleFor(string sessionId, string? compaction = null) =>
+        new(HarnessId.Antigravity, sessionId, LifecycleInstanceId: compaction,
             IsTopLevel: true, ClassificationAuthoritative: true,
             SessionLifecycleReason.RepeatedTurnCallback, CallbackMayRepeat: true);
 
@@ -313,7 +315,8 @@ sealed class AntigravityHookCommand(
             bool       disabled,
             bool       guidelinesDisabled,
             bool       flowsDisabled,
-            TimeSpan   budget) {
+            TimeSpan   budget,
+            string?    transcriptPath = null) {
         if ((disabled && guidelinesDisabled && flowsDisabled) || string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(scopeRoot)
          || budget <= TimeSpan.Zero
          || !HookHttp.IsPostable(Url))
@@ -323,8 +326,20 @@ sealed class AntigravityHookCommand(
             var store    = SessionStartMemoryLeaseStore.Create(config, clock.Time);
             var provider = SessionStartMemoryHookSupport.CompositeProvider(router, config, workdir, http.ForMemoryAsync, clock.Time);
 
+            // Off the caller's thread: the transcript grows with the conversation, and the lifecycle POST starts
+            // once this method first yields.
+            var scanStarted = clock.Time.GetTimestamp();
+            string? compaction = null;
+
+            // An unread transcript must not fall back to the conversation's first lease.
+            if (transcriptPath is not null && !await Task.Run(() => AntigravityCompaction.TryFindLatest(transcriptPath, out compaction))) return null;
+
+            // A lease begun on budget the scan already spent could complete after the hook stopped waiting for it.
+            budget -= clock.Time.GetElapsedTime(scanStarted);
+            if (budget <= TimeSpan.Zero) return null;
+
             return await new SessionStartMemoryOrchestrator(store, provider, clock.Time).GetFragmentAsync(
-                LifecycleFor(sessionId),
+                LifecycleFor(sessionId, compaction),
                 new SessionStartMemoryContextRequest(Url, scopeRoot, disabled, budget, CancellationToken.None,
                     GuidelinesDisabled: guidelinesDisabled, Vendor: HarnessId.Antigravity.VendorId, WakeUpsWanted: audience.GetsWakeUps, FlowsDisabled: flowsDisabled));
         } catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException) {

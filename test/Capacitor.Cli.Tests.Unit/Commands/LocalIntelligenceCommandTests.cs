@@ -106,7 +106,7 @@ public class LocalIntelligenceCommandTests {
 
     [Test]
     public async Task Status_names_cohere_s_own_endpoint() {
-        var settings = new Capacitor.Cli.Core.Setup.Intelligence.IntelligenceSettings(
+        var settings = new IntelligenceSettings(
             "provider", null, "cohere", "command-r", true, false, 300, false, ["titles"], "https://cohere.internal");
 
         await Assert.That(LocalIntelligenceCommand.Summary(settings).First())

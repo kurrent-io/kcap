@@ -63,7 +63,7 @@ public class AboutSettingsViewModelTests {
     public Task Beta_switch_starts_from_the_updater_and_saves_each_change() => AvaloniaSession.RunOnUiAsync(async () => {
         var saved = new List<bool>();
         using var vm = new AboutSettingsViewModel(new FakeDaemonClientService(), _ => Task.FromResult<string?>(null),
-            updateMenu: System.Reactive.Linq.Observable.Return(new Capacitor.App.Services.Update.UpdateMenuItem(true, "Check for Updates…")),
+            updateMenu: System.Reactive.Linq.Observable.Return(new UpdateMenuItem(true, "Check for Updates…")),
             followsBetas: () => true, setBetaUpdates: v => { saved.Add(v); return Task.CompletedTask; });
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         await Assert.That(vm.BetaUpdates).IsTrue();

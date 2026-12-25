@@ -554,8 +554,7 @@ public sealed class TokenStore(
     async Task<StoredTokens?> ForceRefreshForProfileAsync(
             string profile, string rejectedAccessToken, string? expectedServerUrl, CancellationToken ct) {
         var tokens = await LoadWithLegacyFallbackAsync(profile, ct);
-        if (tokens is null) return null;
-        if (tokens.Provider is not (AuthProvider.WorkOS or AuthProvider.GitHubApp)) return null;
+        if (tokens?.Provider is not (AuthProvider.WorkOS or AuthProvider.GitHubApp)) return null;
 
         // Decided from the token re-read under the lock: a peer may have stored one for another
         // server or provider since the read above, and rotating it would spend a credential the

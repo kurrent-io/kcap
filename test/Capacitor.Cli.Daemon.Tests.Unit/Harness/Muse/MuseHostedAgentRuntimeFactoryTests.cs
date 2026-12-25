@@ -583,6 +583,7 @@ public class MuseHostedAgentRuntimeFactoryTests {
             () => rig.Factory.StartAsync(Ctx(work: WorkLocation.BorrowedCwd), CancellationToken.None));
 
         await Assert.That(ex!.Message).StartsWith("muse_requires_owned_worktree");
+        await Assert.That(rig.Factory.RequiresOwnedWorktree).IsTrue();
         await Assert.That(rig.Spawned).IsEmpty();
         await Assert.That(Directory.Exists(MarkerDir) && Directory.GetFiles(MarkerDir).Length > 0).IsFalse();
     }

@@ -471,7 +471,7 @@ internal static class CodingAgentsStep {
         var edit = installers.InstallKiroHooks?.Invoke(paths.KiroHooksPath) ?? SettingsEdit.Failed;
 
         if (!Installed(edit)) {
-            writeLine("  [yellow]⚠[/] Could not set up the Kiro agent hooks (needs kiro-cli on PATH to clone your default agent; the clone or default-agent update may have failed).");
+            writeLine($"  [yellow]⚠[/] Could not set up the Kiro agent hooks, so kiro-cli sessions are not stored. {Markup.Escape(PluginCommand.KiroSignInHint)}");
 
             return false;
         }
@@ -545,8 +545,6 @@ internal static class CodingAgentsStep {
             case KiroCrewHookInstaller.Outcome.Unowned:
                 writeLine($"  [yellow]⚠[/] {script} exists and was not written by kcap — left alone, so Kiro Crew sessions are not recorded.");
 
-                return false;
-            case KiroCrewHookInstaller.Outcome.Unsupported:
                 return false;
             default:
                 writeLine($"  [yellow]⚠[/] Could not write the Kiro Crew hook to {script}.");

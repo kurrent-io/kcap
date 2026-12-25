@@ -28,7 +28,7 @@ public sealed class CliTelemetry {
     volatile ITelemetrySink _sink;
     // Desktop only: an opt-out latches a sink shut, so a resume ships through a fresh one.
     readonly Func<int, ITelemetrySink>? _newSink;
-    readonly object         _sinkGate = new();
+    readonly Lock           _sinkGate = new();
     // Paused by a saved opt-out, so a saved opt-in from any process resumes it; not by one this app could not save.
     volatile bool           _resumeOnSavedOptIn;
     readonly TimeProvider   _time;
@@ -37,7 +37,7 @@ public sealed class CliTelemetry {
     volatile string?        _deviceId;
     // Whether the id came off disk: an in-memory fallback id has no file to be replaced.
     bool                    _deviceIdSaved;
-    readonly object         _deviceIdGate = new();
+    readonly Lock           _deviceIdGate = new();
     string?                     _orgGroup;
     readonly StrongBox<string?> _serverUrl   = new();
     readonly StrongBox<string?> _profileName = new();
@@ -47,7 +47,7 @@ public sealed class CliTelemetry {
     // Desktop only: the latest eager capture-and-flush, each chained onto the one before so they run in order.
     Task                    _pendingEager = Task.CompletedTask;
     // Guards only _pendingEager and is never held across I/O, so a desktop caller cannot wait on a consent read.
-    readonly object         _eagerGate = new();
+    readonly Lock           _eagerGate = new();
 
     /// <summary>Set for the desktop app only, which outlives the commands run beside it: an opt-out a
     /// command saves must stop it too, so it re-reads the saved choice before it queues or ships.</summary>
@@ -82,7 +82,7 @@ public sealed class CliTelemetry {
     /// swallowed on the way out (telemetry must never throw), and the event silently never
     /// appears. Reproduced, and it takes the event the feature exists to measure.</para>
     /// </summary>
-    readonly object _sharedGate = new();
+    readonly Lock _sharedGate = new();
 
     readonly JsonObject _shared;
 
@@ -504,7 +504,7 @@ public sealed class CliTelemetry {
             if (_unsaved != UnsavedConsent.Pending) return;
 
             _unsaved = UnsavedConsent.Share;
-            if (_root is { } root) Announce(root);
+            if (_root is not null) Announce(_root);
         } catch { /* ignored */ }
     }
 
@@ -589,7 +589,7 @@ public sealed class CliTelemetry {
 
     /// A managed setting, an environment variable or the build outranks a saved choice, so saving one switches nothing.
     bool EnvironmentDecides() =>
-        (_config is { } config ? TelemetrySettings.Resolve(config, false, Host) : TelemetrySettings.Resolve(false, Host)).Reason
+        (_config is not null ? TelemetrySettings.Resolve(_config, false, Host) : TelemetrySettings.Resolve(false, Host)).Reason
             != TelemetrySettings.ConfigReason;
 
     bool CanResume => _newSink is not null;

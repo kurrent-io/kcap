@@ -11,7 +11,7 @@ namespace Capacitor.App.Tests.Unit.Services.CliAdoption;
 
 /// <summary>Runs the rendered helper script as the current user against fake installs, driving its control pipe the way
 /// <see cref="PrivilegedSwap"/> does.</summary>
-[RunOn(OS.MacOs), UnsupportedOSPlatform("windows"), ParallelLimiter<SubprocessLimit>]
+[RunOn(OS.MacOS), UnsupportedOSPlatform("windows"), ParallelLimiter<SubprocessLimit>]
 public class PrivilegedSwapScriptTests {
     [TempDir] public required TempDir Tmp { get; init; }
 

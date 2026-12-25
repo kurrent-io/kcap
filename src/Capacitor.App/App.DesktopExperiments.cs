@@ -19,7 +19,7 @@ public partial class App {
         if (string.IsNullOrEmpty(profile)) return;
         var flag = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profile, feature);
         var changes = _experimentalSaved.Merge(
-            Window.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault()).Select(_ => Unit.Default));
+            WindowBase.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault()).Select(_ => Unit.Default));
         _desktopExperimentSubscriptions.Add(changes.StartWith(Unit.Default)
             .ObserveOn(TaskPoolScheduler.Default).Select(_ => flag.IsOn).DistinctUntilChanged()
             .ObserveOn(RxSchedulers.MainThreadScheduler)

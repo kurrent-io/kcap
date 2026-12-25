@@ -217,12 +217,15 @@ internal static class ClaudeTerminalDialogDetector {
         return optionRow.Length - text.Length + text.IndexOf(". ", StringComparison.Ordinal) + 1;
     }
 
-    static bool IsOptionRow(string line) {
+    static bool IsOptionRow(string line) => OptionNumber(line) is not null;
+
+    /// The number a numbered menu row starts with, typed to choose it; null for any other line.
+    internal static string? OptionNumber(string line) {
         var text = line.TrimStart();
         if (text.StartsWith(Cursor)) text = text[1..].TrimStart();
         var digits = 0;
         while (digits < text.Length && char.IsAsciiDigit(text[digits])) digits++;
-        return digits > 0 && text.AsSpan(digits).StartsWith(". ");
+        return digits > 0 && text.AsSpan(digits).StartsWith(". ") ? text[..digits] : null;
     }
 
     /// The panel edge nearest the footer, unless a prompt box sits between them.

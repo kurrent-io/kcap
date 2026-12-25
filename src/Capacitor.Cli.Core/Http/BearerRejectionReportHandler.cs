@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.WebSockets;
@@ -179,7 +180,7 @@ internal sealed class BearerRejectionReportHandler(TimeProvider time, Action<str
 
         var expiresIn = exp is { } e ? $" ({(long)(e - now).TotalSeconds}s from now)" : "";
 
-        return $"bearer sub={Printable(sub ?? "-")} iat={iat?.ToString("o") ?? "-"} exp={exp?.ToString("o") ?? "-"}{expiresIn}";
+        return $"bearer sub={Printable(sub ?? "-")} iat={iat?.ToString("o", CultureInfo.InvariantCulture) ?? "-"} exp={exp?.ToString("o", CultureInfo.InvariantCulture) ?? "-"}{expiresIn}";
     }
 
     // The server answers a refused bearer with {"error": "...", "message": "..."}. Reads at most one byte

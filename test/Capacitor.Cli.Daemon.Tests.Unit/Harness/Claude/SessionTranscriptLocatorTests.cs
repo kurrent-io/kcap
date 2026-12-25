@@ -103,8 +103,7 @@ public class SessionTranscriptLocatorTests {
 
     [Test]
     public async Task BlankLines_AreSkippedAndNotCounted() {
-        var lines = new List<string> { "", "   " };
-        lines.Add(Line(Worktree));
+        var lines = new List<string> { "", "   ", Line(Worktree) };
 
         await Assert.That(SessionTranscriptLocator.TryMatchTranscript(lines, Worktree, StringComparison.Ordinal)).IsTrue();
     }

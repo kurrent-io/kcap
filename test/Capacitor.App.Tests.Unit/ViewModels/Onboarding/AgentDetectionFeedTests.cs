@@ -79,7 +79,8 @@ public class AgentDetectionFeedTests {
         var harnesses = TestHarnesses.Under(Home);
         var bin       = Tmp.CreateDir("bin");
         bin.CreateExecutable("kiro-cli", "#!/bin/sh\n");
-        KiroCrewHookInstaller.Install(harnesses.Of<KiroHarness>().Crew.SpawnHookScript, "/opt/kcap");
+        Home.CreateDir(".kiro", "crew");
+        KiroCrewHookInstaller.Install(harnesses.Of<KiroHarness>().Crew.SpawnHook, "/opt/kcap");
         var probe = new FakeLoginShellProbe { TerminalPathBehavior = _ => Task.FromResult<string?>(Tmp.CreateDir("empty")) };
         var wired = HarnessesStepViewModel.BuildWiringCheck(probe, harnesses);
 

@@ -197,6 +197,7 @@ internal partial class AgentOrchestrator {
                 LiveSubagents: a.ActivityClock.LiveSubagents is { } live ? (a.Status == "Running" ? live : 0) : null,
                 UsageLimit: a.Status == "Running" ? a.UsageLimit : null,
                 TerminalDialog: a.Status == "Running" ? a.TerminalDialog : null,
+                SignInRequired: a.Status == "Running" && a.SignInRequired,
                 WorkingSince: a is { Status: "Running", ActivityClock.WorkingFor: { } working }
                     ? (_time.GetUtcNow() - working).UtcDateTime : null,
                 AccountDirectory: a.Account?.Directory, AccountId: a.Account?.AccountId, AccountLabel: CurrentAccountLabel(a.Account?.AccountId, a.Account?.Label),
@@ -687,7 +688,7 @@ internal partial class AgentOrchestrator {
         var (vendor, work, isPrivate, cwd, args, cols, rows, startTitle, accountId) = FrameCodec.Spawn(spawn);
 
         if (!_launchers.TryGetValue(vendor, out var launcher)) {
-            await FrameCodec.WriteAsync(stream, LocalFrame.Error($"Unknown vendor: {vendor}"), ct);
+            await StartHostedLocallyAsync(spawn, stream, ct);
             return;
         }
 
@@ -745,6 +746,8 @@ internal partial class AgentOrchestrator {
                 env[HostedAgent.AgentIdVar]  = agentId;
                 HostedLaunchMarkers.ApplyLocal(env, agentId, _config.Name);
                 if (_permissionBridge.BaseUrl is { } bridgeUrl) env[HostedAgent.BridgeUrlVar] = bridgeUrl;
+            } else {
+                HostedLaunchMarkers.ApplyPrivateLocal(env);
             }
 
             var removeEnv = resolution.Account is { } account
@@ -788,7 +791,7 @@ internal partial class AgentOrchestrator {
                 try { await RemoveOwnedWorktreeAsync(leaked, agentId); } catch { /* best-effort */ }
             }
 
-            await FrameCodec.WriteAsync(stream, LocalFrame.Error($"Launch failed: {ex.Message}"), ct);
+            await FrameCodec.WriteAsync(stream, LocalFrame.Error($"Launch failed: {ex.Message}{(launcher.IsAvailable() ? "" : $"\n{NotInstalled(vendor)}")}"), ct);
             return;
         }
 

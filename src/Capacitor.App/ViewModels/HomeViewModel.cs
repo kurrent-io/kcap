@@ -712,7 +712,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     // later as a LaunchFailed broadcast, success as the agent's row appearing. StartAsync tracks
     // the id here until one of those settles it; one lock covers both maps and the retained draft,
     // since StartAsync, the failure subscription and the rows subscription all touch them.
-    readonly object _launchTrackingLock = new();
+    readonly Lock _launchTrackingLock = new();
     // Keyed by the normalized agent id; the lane says which directory rows can settle the launch,
     // since a same-id row on the other lane is a different agent.
     readonly Dictionary<string, PendingLaunch> _pendingLaunches = new(StringComparer.Ordinal);
@@ -1553,7 +1553,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             string? viewerId, string machine, bool remote) =>
         signedIn && (remote
             ? LaunchAttachments.IsCapable(FindMachine(daemons, machine, viewerId)?.Version)
-            : localCapabilities is { } caps && caps.Contains(LocalFrameChatInput.AttachCapability));
+            : localCapabilities?.Contains(LocalFrameChatInput.AttachCapability) == true);
 
     internal static string? AttachHintFor(bool signedIn, bool canAttach) =>
         !signedIn ? SignInToAttach : canAttach ? null : LocalFrameChatInput.DaemonNeedsAttachments;
@@ -2124,18 +2124,17 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
 
     void PublishAccountChoice() {
         if (_applyingAccountInputs) return;
-        var chooser = _accountChooser;
-        AccountSection = chooser.ShowsSection;
-        AccountRows = chooser.Rows;
-        AccountPendingText = chooser.PendingText;
-        AccountRetryVisible = chooser.OffersRetry;
-        SelectedAccountLabel = chooser.SelectedLabel;
-        _accountPending.OnNext(chooser.State == AccountSelectionState.Pending);
-        _accountTip.OnNext(chooser.PendingText);
+        AccountSection = _accountChooser.ShowsSection;
+        AccountRows = _accountChooser.Rows;
+        AccountPendingText = _accountChooser.PendingText;
+        AccountRetryVisible = _accountChooser.OffersRetry;
+        SelectedAccountLabel = _accountChooser.SelectedLabel;
+        _accountPending.OnNext(_accountChooser.State == AccountSelectionState.Pending);
+        _accountTip.OnNext(_accountChooser.PendingText);
         // Invalid keeps the key too: a reconnect that briefly unsettles support must not reset a model
         // only the account lists.
-        _accountCatalogKey.OnNext(chooser.State is AccountSelectionState.ExplicitValid or AccountSelectionState.ExplicitInvalid
-            && _accountTarget is { } target ? (target.Vendor, chooser.SelectedAccountId!) : null);
+        _accountCatalogKey.OnNext(_accountChooser.State is AccountSelectionState.ExplicitValid or AccountSelectionState.ExplicitInvalid
+            && _accountTarget is { } target ? (target.Vendor, _accountChooser.SelectedAccountId!) : null);
     }
 
     /// Written in call order: the chooser also forgets an entry from inside its recompute.

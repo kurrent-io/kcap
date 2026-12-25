@@ -391,7 +391,7 @@ public class PermissionServiceTests {
         using var h = new Harness();
         var summaries = new List<PendingSummary>();
         using var sub = h.Service.Summary.Subscribe(summaries.Add);
-        await Assert.That(summaries[0]).IsEqualTo(default(PendingSummary));
+        await Assert.That(summaries[0]).IsEqualTo(default);
 
         await h.StartAsync();
         await h.EmitAsync(PendingDto("p1", "a1", "claude", "Bash", """{"command":"ls"}"""));

@@ -59,7 +59,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
 
     sealed class FakeAcpProcess : IAcpProcess {
         readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public int  Pid       { get; } = 4242;
+        public int  Pid       => 4242;
         public bool HasExited { get; private set; }
         public int? ExitCode  { get; private set; }
         void SignalExited(int exitCode = 0) { HasExited = true; ExitCode = exitCode; _exited.TrySetResult(); }
@@ -85,7 +85,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
         public readonly TaskCompletionSource ReleaseTerminate = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource TerminateEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public int  Pid       { get; } = 4343;
+        public int  Pid       => 4343;
         public bool HasExited { get; private set; }
         public int? ExitCode  { get; private set; }
 
@@ -131,7 +131,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
         // that derailed the handshake before it ever reached model selection.
         readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public int  Pid       { get; } = 4444;
+        public int  Pid       => 4444;
         public bool HasExited { get; private set; }
         public int? ExitCode  { get; private set; }
 
@@ -553,7 +553,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
         public async Task<string?> TrySelectAsync(
                 AcpConnection            connection,
                 string                   sessionId,
-                System.Text.Json.JsonElement sessionNewResult,
+                JsonElement sessionNewResult,
                 string?           requestedModel,
                 ILogger           logger,
                 CancellationToken ct) {
@@ -570,7 +570,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
     static async Task<string[]> WaitForSessionNewServerNamesAsync(FakeAcpAgent fake) {
         var json = await WaitForSessionNewMcpServersJsonAsync(fake);
 
-        return System.Text.Json.JsonElement.Parse(json)
+        return JsonElement.Parse(json)
             .EnumerateArray()
             .Select(e => e.GetProperty("name").GetString()!)
             .ToArray();
@@ -813,8 +813,8 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
     [MethodDataSource(nameof(EveryAcpLaunch))]
     public async Task Every_acp_launch_names_its_agent_and_daemon_and_drops_inherited_sessions(string vendor, bool isReviewFlow) {
         var descriptor = EveryAcpDescriptor[vendor];
-        Skip.When(OperatingSystem.IsWindows() && isReviewFlow && descriptor.Harness is HarnessId.Kiro or HarnessId.OpenCode,
-            "The Kiro and OpenCode reviewers are POSIX-only: their isolated home cannot be created owner-only on Windows.");
+        Skip.When(OperatingSystem.IsWindows() && isReviewFlow && descriptor.Harness is HarnessId.OpenCode,
+            "The OpenCode reviewer is POSIX-only: its isolated config dir cannot be created owner-only on Windows.");
 
         using var claude = EnvScope.Exclusive("CLAUDE_CODE_SESSION_ID", "inherited");
         using var kcap   = EnvScope.Exclusive("KCAP_SESSION_ID", "inherited");
@@ -848,6 +848,20 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
         await Assert.That(psi.ArgumentList.SequenceEqual([
             "acp", "--force", "--approve-mcps", "--trust"
         ])).IsTrue();
+    }
+
+    /// <summary>Cursor refuses a session in a folder it doesn't trust. Only the owner's own start trusts the repository
+    /// for it: never a launch someone or something else started, and never a PR's checkout.</summary>
+    [Test]
+    [Arguments(true, false, new[] { "acp", "--trust" })]
+    [Arguments(false, false, new[] { "acp" })]
+    [Arguments(true, true, new[] { "acp" })]
+    public async Task Cursor_trusts_the_workspace_only_when_the_owner_started_the_agent(bool startedByOwner, bool isReview, string[] argv) {
+        var psi = AcpHostedAgentRuntimeFactory.BuildProcessStartInfo(
+            AcpVendorDescriptors.Cursor, new DaemonConfig(),
+            MakeContext("agent-1") with { StartedByOwner = startedByOwner, IsReview = isReview });
+
+        await Assert.That(psi.ArgumentList).IsEquivalentTo(argv);
     }
 
     /// <summary>Defense-in-depth — even though the orchestrator's
@@ -1005,7 +1019,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
 
     // ── Factory-selector integration + frame ordering ─────────────────────────────────────
 
-    static async Task<IReadOnlyList<(string Method, System.Text.Json.JsonElement? Params)>> WaitForCallCountAsync(FakeAcpAgent fake, int minCount) {
+    static async Task<IReadOnlyList<(string Method, JsonElement? Params)>> WaitForCallCountAsync(FakeAcpAgent fake, int minCount) {
         var deadline = DateTime.UtcNow + HangGuard;
         while (fake.ReceivedCalls.Count < minCount && DateTime.UtcNow < deadline)
             await Task.Delay(10);
@@ -1724,6 +1738,16 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
                 },
                 AcpVendorDescriptors.Copilot))
             .IsEqualTo(expected);
+    }
+
+    /// <summary>Kiro asks permission now and then for a tool it was already told to trust, so failing on any request
+    /// would end a review at the call that delivers it. Its policy approves only the tools this launch trusts.</summary>
+    [Test]
+    public async Task ReviewFlow_Kiro_BorrowedSnapshot_still_admits_its_own_tools() {
+        await Assert.That(AcpHostedAgentRuntimeFactory.ResolveUnattendedInteractionPolicy(
+                ReviewContext(["kcap-review"]) with { Work = WorkLocation.OwnedWorktree, IsBorrowedSnapshot = true },
+                AcpVendorDescriptors.Kiro))
+            .IsEqualTo(AcpUnattendedInteractionPolicy.RejectAndContinue);
     }
 
     /// <summary>The production WIRING, not the resolver seam: a borrowed-snapshot launch reaches the
@@ -3287,7 +3311,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
     /// BEFORE <c>ReclassifyIfReaped</c> runs, replacing the coded verdict with a teardown exception.</summary>
     sealed class ThrowingDisposeAcpProcess : IAcpProcess {
         readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public int  Pid       { get; } = 4545;
+        public int  Pid       => 4545;
         public bool HasExited { get; private set; }
         public int? ExitCode  { get; private set; }
         public Task WaitForExitAsync(TimeSpan? timeout = null) => _exited.Task;
@@ -3359,7 +3383,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
     /// connection disposal above it faulted.</summary>
     sealed class DisposeTrackingAcpProcess : IAcpProcess {
         readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public int  Pid            { get; } = 4646;
+        public int  Pid            => 4646;
         public bool HasExited      { get; private set; }
         public int? ExitCode       { get; private set; }
         public int  TerminateCalls { get; private set; }

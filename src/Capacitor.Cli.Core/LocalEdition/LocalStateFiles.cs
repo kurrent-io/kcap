@@ -116,7 +116,7 @@ public static partial class LocalStateFiles {
         var retired = new List<RetiredInstallation>();
 
         foreach (var r in wire.Retired) {
-            if (r is null || r.Id is not { Length: > 0 } id || r.ServerUrl is not { Length: > 0 } url || r.Port is not { } port) return null;
+            if (r?.Id is not { Length: > 0 } id || r.ServerUrl is not { Length: > 0 } url || r.Port is not { } port) return null;
 
             retired.Add(new(id, port, url));
         }

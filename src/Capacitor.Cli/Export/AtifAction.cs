@@ -76,7 +76,7 @@ internal static class AtifAction {
     static JsonArray Segments(string path) {
         var segments = new JsonArray();
         foreach (var part in path.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries))
-            segments.Add((JsonNode)JsonValue.Create(part)!);
+            segments.Add((JsonNode)JsonValue.Create(part));
         return segments;
     }
 

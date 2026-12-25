@@ -144,6 +144,6 @@ public class TelemetrySettingsTests {
         using var config = new TempConfigRoot();
         config.CreateFile("config.json", """{"version":3,"profiles":{"default":{"telemetry":false}}}""");
 
-        await Assert.That(TelemetryConfigured.From(config.Root)).IsEqualTo(default(TelemetryConfigured));
+        await Assert.That(TelemetryConfigured.From(config.Root)).IsEqualTo(default);
     }
 }

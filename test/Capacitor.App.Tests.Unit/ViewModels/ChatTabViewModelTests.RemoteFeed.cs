@@ -131,7 +131,7 @@ public partial class ChatTabViewModelTests {
             await Assert.That(second.Items.Any(static row => row.Bookmark is not null)).IsFalse();
 
             await Assert.That(second.RequestOlder()).IsTrue();
-            await feed!.PendingOlderForTesting!;
+            await feed.PendingOlderForTesting!;
             await WaitUntilAsync(() => second.Items.Count > 400, what: "the older page");
             var m5 = Row(second, "m5");
             await Assert.That(second.Items.TakeWhile(row => !ReferenceEquals(row, m5)).Last()).IsTypeOf<ChatTopicItem>();
@@ -364,7 +364,7 @@ public partial class ChatTabViewModelTests {
     public Task An_ended_session_whose_rest_fits_one_read_opens_whole() => RunOnUiAsync(async () => {
         using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
         var time = new FakeTimeProvider();
-        var events = RemoteTranscriptFeed.Window + RemoteTranscriptFeed.MaxPage;
+        const int events = RemoteTranscriptFeed.Window + RemoteTranscriptFeed.MaxPage;
         var server = new FakeSessionEvents([.. Enumerable.Range(0, events).Select(TextEvent)]);
         var chat = RemoteChat(server, _ => { }, time, access);
         try {
@@ -631,8 +631,10 @@ public partial class ChatTabViewModelTests {
             time.Advance(TimeSpan.FromSeconds(60));
             await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
             await Assert.That(ReferenceEquals(lastRead, chat.PendingReadForTesting)).IsTrue();
-            for (var i = 1; i <= 20; i++) lane.PushStreamEvent(RemoteFixtures.Envelope("s1", (ulong)i,
-                CanonicalEventTypes.AssistantTextGenerated, "{\"content\":\"live\"}"));
+            for (var i = 1; i <= 20; i++) {
+                lane.PushStreamEvent(RemoteFixtures.Envelope("s1", (ulong)i,
+                    CanonicalEventTypes.AssistantTextGenerated, "{\"content\":\"live\"}"));
+            }
             await WaitUntilAsync(() => chat.Items.Count == 20, what: "all live arrivals drained without a poll");
             await Assert.That(chat.Items.OfType<AssistantTextItem>().All(item => item.Text == "live")).IsTrue();
         } finally { await chat.TeardownAsync(); }

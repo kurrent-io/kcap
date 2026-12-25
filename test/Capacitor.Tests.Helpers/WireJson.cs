@@ -28,10 +28,11 @@ public static class WireJson {
 
     static JsonObject CutObject(JsonObject actual, JsonObject expected) {
         var picked = new JsonObject();
-        foreach (var (name, value) in expected)
+        foreach (var (name, value) in expected) {
             picked[name] = !actual.TryGetPropertyValue(name, out var found) ? Missing
                 : IsMissing(value)                                         ? new JsonObject { ["present"] = found?.DeepClone() }
                                                                            : Cut(found, value);
+        }
 
         return picked;
     }

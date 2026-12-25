@@ -44,7 +44,7 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
 
     readonly ConcurrentQueue<(IReadOnlyList<JsonElement> Updates, JsonElement Result)> _promptScripts = new();
     readonly List<(string Method, JsonElement? Params)> _receivedCalls = new();
-    readonly object _receivedCallsLock = new();
+    readonly Lock _receivedCallsLock = new();
 
     string? _pendingServerRequestToolCallJson;
     string? _pendingServerRequestOptionsJson;
@@ -52,14 +52,14 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
 
     JsonElement _sessionNewResult = ProbeConfirmedSessionNewResult;
     bool        _failNextSetConfigOption;
-    (int Code, string Message)? _failNextPrompt;
+    (int Code, string Message, string? Data)? _failNextPrompt;
     bool        _failNextSetModel;
 
     JsonElement                  _initializeResult = ProbeConfirmedInitializeResult;
     (int Code, string Message)? _failNextInitialize;
 
     readonly List<(string Method, JsonElement? Params)>          _sentServerRequests = new();
-    readonly object                                              _sentServerRequestsLock = new();
+    readonly Lock                                                _sentServerRequestsLock = new();
     // One reference, written once the clone is complete. JsonElement is a multi-word struct;
     // a test sampling the fields mid-assignment reads a torn value and throws.
     volatile ServerRequestReply?                                 _serverRequestReply;
@@ -178,6 +178,9 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
     /// a richer <c>models.availableModels</c> list + <c>currentModelId</c>.
     /// <see cref="BuildSessionNewResult"/> is the easiest way to build a well-formed override.
     /// </summary>
+    /// <summary>Answers a request this fake does not know; null leaves it a method-not-found error.</summary>
+    public Func<string, JsonElement?, JsonElement?>? VendorMethod { get; set; }
+
     public void SetSessionNewResult(JsonElement result) => _sessionNewResult = result;
 
     /// <summary>
@@ -190,7 +193,7 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
 
     /// <summary>Answers the NEXT <c>session/prompt</c> with a JSON-RPC error after its scripted updates, as an
     /// agent does when its model call fails.</summary>
-    public void FailNextPrompt(int code, string message) => _failNextPrompt = (code, message);
+    public void FailNextPrompt(int code, string message, string? dataJson = null) => _failNextPrompt = (code, message, dataJson);
 
     /// <summary>
     /// Arranges the NEXT <c>session/set_model</c> request to be answered with a JSON-RPC error
@@ -230,6 +233,9 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
     /// Lets a per-stage launch handshake cap test wedge or slow-but-complete
     /// the "session_created" stage independently of "initialized"/"model_set".</summary>
     public TaskCompletionSource? HoldSessionNewResponse { get; set; }
+
+    /// <summary>When set, sent as a <c>session/update</c> right after the <c>session/new</c> response.</summary>
+    public JsonElement? UpdateAfterSessionNew { get; set; }
 
     /// <summary>Scripts the <c>session/update</c> notifications replayed by the NEXT (and every
     /// later) <c>session/load</c>, in order, before the response — models the coalesced history
@@ -479,6 +485,9 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
                     await sessionNewGate.Task.ConfigureAwait(false);
 
                 await WriteResponseAsync(id, _sessionNewResult, ct).ConfigureAwait(false);
+
+                if (UpdateAfterSessionNew is { } late)
+                    await WriteRawFrameAsync(BuildSessionUpdateNotification(FixedSessionId, late), ct).ConfigureAwait(false);
                 break;
 
             case "session/load":
@@ -513,6 +522,11 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
                 break;
 
             default:
+                if (VendorMethod?.Invoke(method, paramsElement) is { } answer) {
+                    await WriteResponseAsync(id, answer, ct).ConfigureAwait(false);
+                    break;
+                }
+
                 // Unrecognized request method: still recorded above; answer with a method-not-found
                 // error so a caller awaiting the response doesn't hang forever.
                 await WriteErrorResponseAsync(id, -32601, $"Method not found: {method}", ct).ConfigureAwait(false);
@@ -542,7 +556,7 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
 
         if (_failNextPrompt is { } failure) {
             _failNextPrompt = null;
-            await WriteErrorResponseAsync(id, failure.Code, failure.Message, ct).ConfigureAwait(false);
+            await WriteErrorResponseAsync(id, failure.Code, failure.Message, ct, failure.Data).ConfigureAwait(false);
             return;
         }
 
@@ -918,7 +932,7 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
         await WriteLineAsync(Encoding.UTF8.GetString(stream.ToArray()), ct).ConfigureAwait(false);
     }
 
-    async Task WriteErrorResponseAsync(JsonElement id, int code, string message, CancellationToken ct) {
+    async Task WriteErrorResponseAsync(JsonElement id, int code, string message, CancellationToken ct, string? dataJson = null) {
         using var stream = new MemoryStream();
         await using (var writer = new Utf8JsonWriter(stream)) {
             writer.WriteStartObject();
@@ -928,6 +942,10 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
             writer.WriteStartObject("error");
             writer.WriteNumber("code", code);
             writer.WriteString("message", message);
+            if (dataJson is not null) {
+                writer.WritePropertyName("data");
+                writer.WriteRawValue(dataJson);
+            }
             writer.WriteEndObject();
             writer.WriteEndObject();
         }

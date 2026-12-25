@@ -18,7 +18,6 @@ public class LocalIntelligenceStepTests {
         readonly Queue<string> _choices = new(choices);
 
         public List<IReadOnlyList<string>> Offered { get; } = [];
-        string? TypedKey { get; } = "typed";
         public bool Outcomes { get; init; } = true;
         public int OutcomeQuestions { get; private set; }
 
@@ -36,7 +35,7 @@ public class LocalIntelligenceStepTests {
         public string Model(IntelligenceVendor vendor) => _choices.Dequeue();
         public string? Endpoint { get; init; }
         public string? BaseUrl(IntelligenceVendor vendor) => Endpoint;
-        public string? Key(IntelligenceVendor vendor) => TypedKey;
+        public string? Key(IntelligenceVendor vendor) => "typed";
 
         public bool ImportOutcomes() {
             OutcomeQuestions++;

@@ -20,9 +20,10 @@ internal static class AtifIntegrity {
                 }
             }
             if (step["observation"]?["results"] is JsonArray results) {
-                foreach (var result in results.OfType<JsonObject>())
+                foreach (var result in results.OfType<JsonObject>()) {
                     if (AtifExporter.Text(result, "source_call_id") is { } id && !stepCalls.Contains(id))
                         throw new JsonException("Redaction broke a tool result reference.");
+                }
             }
         }
         if (trajectory["subagent_trajectories"] is not JsonArray children) return;

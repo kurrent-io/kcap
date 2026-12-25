@@ -103,10 +103,8 @@ public static class AppConfig {
         // resolution that then has to fall back to them. Managed settings never short-circuit: a managed
         // server for the profile the repository selects outranks the explicit URL.
         if ((!string.IsNullOrEmpty(cliServerUrl) || env.Url is not null) && loaded.Managed.IsEmpty) {
-            var config = loaded;
-
             var resolver = new ProfileResolver(
-                config,
+                loaded,
                 cliServerUrl,
                 env.Url,
                 env.Profile,
@@ -117,28 +115,26 @@ public static class AppConfig {
             );
             var quickResolved = resolver.Resolve();
 
-            return new(quickResolved, config);
+            return new(quickResolved, loaded);
         }
 
         {
-            var config = loaded;
-
             // A named profile outranks every repository input, and remotes only matter to a profile that
             // lists some: each git probe costs a process start, paid by every hook.
             if (!string.IsNullOrEmpty(env.Profile)) {
-                var named = new ProfileResolver(config, cliServerUrl, env.Url, env.Profile, null, [], null, local).Resolve();
+                var named = new ProfileResolver(loaded, cliServerUrl, env.Url, env.Profile, null, [], null, local).Resolve();
                 if (named.Warning is not null) await Console.Error.WriteLineAsync($"Warning: {named.Warning}");
 
-                return new(named, config);
+                return new(named, loaded);
             }
 
-            var remotesProbe = config.Profiles.Values.Any(p => p.Remotes is { Length: > 0 })
+            var remotesProbe = loaded.Profiles.Values.Any(p => p.Remotes is { Length: > 0 })
                 ? Task.Run(() => GetGitRemoteUrls(workdir.Path, gitTimeoutMs))
                 : Task.FromResult<string[]>([]);
 
             // The root only places `.kcap.json` and keys a `kcap use` binding, and git's root is the
             // working directory or one of its ancestors: with neither present, the probe changes nothing.
-            var repoRoot = config.ProfileBindings is { Count: > 0 } || GitLocationOverridden() || RepoConfigAtOrAbove(workdir.Path)
+            var repoRoot = loaded.ProfileBindings is { Count: > 0 } || GitLocationOverridden() || RepoConfigAtOrAbove(workdir.Path)
                 ? GetGitRepoRoot(workdir.Path, gitTimeoutMs) ?? workdir.Path
                 : workdir.Path;
 
@@ -157,7 +153,7 @@ public static class AppConfig {
             var remoteUrls = await remotesProbe;
 
             var resolver = new ProfileResolver(
-                config,
+                loaded,
                 cliServerUrl,
                 env.Url,
                 env.Profile,
@@ -173,7 +169,7 @@ public static class AppConfig {
                 await Console.Error.WriteLineAsync($"Warning: {resolved.Warning}");
             }
 
-            return new(resolved, config);
+            return new(resolved, loaded);
         }
     }
 

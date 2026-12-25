@@ -1552,8 +1552,8 @@ public sealed class TranscriptRecorder(
                     // an unacked tail checkpointed as delivered would never be sent again. With nothing grown this
                     // poll there is no verified range, and the snapshot length equals the old offset anyway.
                     var ackedLineCount  = cursorAckNextLine.Value - priorLineCursorForGuard;
-                    var ackedByteOffset = cursorGuardVerifiedRange is { } verifiedRange
-                        ? TranscriptReader.ByteOffsetForAckedLines(verifiedRange, cursorGuardOldOffset, ackedLineCount)
+                    var ackedByteOffset = cursorGuardVerifiedRange is not null
+                        ? TranscriptReader.ByteOffsetForAckedLines(cursorGuardVerifiedRange, cursorGuardOldOffset, ackedLineCount)
                         : cursorGuardNewLength;
 
                     state.CursorByteOffset = ackedByteOffset;

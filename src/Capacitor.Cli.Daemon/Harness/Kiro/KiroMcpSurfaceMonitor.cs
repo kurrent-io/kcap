@@ -1,5 +1,6 @@
 using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Daemon.Acp;
+using Capacitor.Cli.Daemon.Services;
 
 namespace Capacitor.Cli.Daemon.Harness.Kiro;
 
@@ -19,10 +20,14 @@ internal sealed class KiroMcpSurfaceMonitor {
     internal const string InitializedMethod = "_kiro.dev/mcp/server_initialized";
     internal const string InitFailureMethod = "_kiro.dev/mcp/server_init_failure";
 
+    /// <summary>Kiro Crew's engine lists the session's servers and their states here, at each change.</summary>
+    internal const string EngineStatusMethod = "_kiro/mcp/status";
+
     readonly IReadOnlySet<string> _injected;
     readonly string _resultChannelWireName;
     readonly HashSet<string> _seen = new(StringComparer.Ordinal);
-    readonly object _gate = new();
+    readonly Lock _gate = new();
+    readonly TaskCompletionSource _resultChannelSettled = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     string? _violation;
 
@@ -43,23 +48,58 @@ internal sealed class KiroMcpSurfaceMonitor {
         get { lock (_gate) return _seen.Contains(_resultChannelWireName); }
     }
 
+    static readonly TimeSpan ResultChannelBound = TimeSpan.FromSeconds(60);
+
+    /// <summary>For Kiro Crew's engine, which opens a session and runs its turns while servers are still connecting:
+    /// a turn started before the result channel has no way to report, and ends as if it had.</summary>
+    internal async Task WaitForResultChannelAsync(TimeProvider time, CancellationToken ct) {
+        try {
+            await _resultChannelSettled.Task.WaitAsync(ResultChannelBound, time, ct).ConfigureAwait(false);
+        } catch (TimeoutException) {
+            throw new InvalidOperationException(
+                "kiro_reviewer_result_channel_unavailable: the injected result channel did not start within "
+              + $"{ResultChannelBound.TotalSeconds:0}s, so the reviewer has no way to deliver a result.");
+        }
+
+        if (Violation is { } violation) throw new InvalidOperationException(violation);
+    }
+
     /// <summary>Judged on arrival, on the connection's own read loop.</summary>
     internal void Observe(AcpNotification notification) {
-        if (notification.Method is not (InitializedMethod or InitFailureMethod)) return;
-        if (notification.Params is not { } payload) return;
-        if (!payload.TryGetProperty("serverName", out var nameElement)) return;
-        if (nameElement.GetString() is not { Length: > 0 } serverName) return;
+        Judge(notification);
+        if (Violation is not null || ResultChannelReady) _resultChannelSettled.TrySetResult();
+    }
 
+    void Judge(AcpNotification notification) {
+        if (notification.Params is not { } payload) return;
+
+        switch (notification.Method) {
+            case InitializedMethod or InitFailureMethod when payload.Str("serverName") is { Length: > 0 } serverName:
+                Judge(serverName, started: notification.Method == InitializedMethod, failed: notification.Method == InitFailureMethod);
+                break;
+
+            case EngineStatusMethod when payload.Arr("servers") is { } servers:
+                foreach (var server in servers.EnumerateArray()) {
+                    if (server.Str("name") is { Length: > 0 } name)
+                        Judge(name, started: server.Str("status") == "connected", failed: server.Str("status") == "failed",
+                            server.Str("errorMessage"));
+                }
+                break;
+        }
+    }
+
+    void Judge(string serverName, bool started, bool failed, string? error = null) {
         lock (_gate) {
             if (_violation is not null) return;   // sticky
 
-            if (notification.Method == InitFailureMethod) {
+            if (failed) {
                 // Only the result channel's failure is fatal: without it the reviewer cannot report at
                 // all, and the round would otherwise die as a silent timeout with no diagnosis.
                 if (string.Equals(serverName, _resultChannelWireName, StringComparison.Ordinal))
                     _violation =
                         "kiro_reviewer_result_channel_unavailable: the injected result channel failed to "
-                      + "start, so the reviewer has no way to deliver a result. Failing the round now "
+                      + $"start{(error is null ? "" : $" ({AcpHostedAgentRuntime.SanitizeForForward(error)})")}, "
+                      + "so the reviewer has no way to deliver a result. Failing the round now "
                       + "rather than letting it time out with no diagnosis.";
                 return;
             }
@@ -76,7 +116,7 @@ internal sealed class KiroMcpSurfaceMonitor {
             // Recorded for readiness, never counted: kiro-cli (2.16.0) announces one injected server's
             // initialization more than once, and an injected name is a per-launch GUID nothing else can
             // stand up under — see the class doc.
-            _seen.Add(serverName);
+            if (started) _seen.Add(serverName);
         }
     }
 

@@ -82,7 +82,7 @@ sealed class FakeSteeringSocket : IAsyncDisposable {
                 var body = Encoding.UTF8.GetString([.. received], headEnd + 4, length);
                 Requests.Enqueue((path, body));
 
-                if (await _answer(path, body, _stop.Token) is not (var status, var text)) return;
+                if (await _answer(path, body, _stop.Token) is not var (status, text)) return;
 
                 if (connection.Poll(0, SelectMode.SelectRead) && connection.Available == 0) ClosedBeforeAnswer = true;
 
@@ -99,9 +99,10 @@ sealed class FakeSteeringSocket : IAsyncDisposable {
     }
 
     static int IndexOfBlankLine(List<byte> bytes) {
-        for (var i = 0; i + 3 < bytes.Count; i++)
+        for (var i = 0; i + 3 < bytes.Count; i++) {
             if (bytes[i] == '\r' && bytes[i + 1] == '\n' && bytes[i + 2] == '\r' && bytes[i + 3] == '\n')
                 return i;
+        }
 
         return -1;
     }

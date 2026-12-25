@@ -435,7 +435,7 @@ public class SignInStepViewModelTests {
                 release.TrySetResult();
                 await exec;
 
-                return (during.Item1, during.Item2, during.Item3, during.Item4,
+                return (during.TenantPickerVisible, during.StartPanelVisible, during.TenantChoicePending, during.Phase,
                     h.Vm.Phase, h.Vm.StartPanelVisible, h.Vm.TenantPickerVisible);
             });
 

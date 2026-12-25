@@ -7,6 +7,7 @@ sealed class SpyHostedAgentLauncher(string vendor, string cliPath) : IHostedAgen
     public string CliPath            { get; }       = cliPath;
     public bool   SupportsUnattended { get; init; } = true;
     public bool   SupportsResume     { get; init; }
+    public bool   Available          { get; init; } = true;
 
     public int        PrepareCalls   { get; private set; }
     public int        BuildArgsCalls { get; private set; }
@@ -24,7 +25,7 @@ sealed class SpyHostedAgentLauncher(string vendor, string cliPath) : IHostedAgen
     /// before the PTY spawns.</summary>
     public Action<LauncherContext>? OnPrepare { get; set; }
 
-    public bool IsAvailable() => true;
+    public bool IsAvailable() => Available;
 
     public void Prepare(LauncherContext ctx) {
         PrepareCalls++;

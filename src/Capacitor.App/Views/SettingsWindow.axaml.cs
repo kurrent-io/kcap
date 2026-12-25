@@ -135,7 +135,7 @@ public partial class SettingsWindow : Window {
         var linear = Math.Clamp((page.Offset.Y - 8) / TitleHandoff, 0, 1);
         // Smoothstep: the handoff eases in and out instead of starting and stopping at full speed.
         var progress = linear * linear * (3 - 2 * linear);
-        if (title is not null) title.Opacity = 1 - progress;
+        title?.Opacity = 1 - progress;
         ShowCompactTitle(progress, title?.Text);
     }
 

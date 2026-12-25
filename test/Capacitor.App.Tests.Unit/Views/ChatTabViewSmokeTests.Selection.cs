@@ -210,7 +210,7 @@ public partial class ChatTabViewSmokeTests {
             host.Chat.Selection.Set(ChatSelection.Point.At(first, "Alpha café.", 0),
                 ChatSelection.Point.At(last, last.Text, last.Text.Length));
             var plain = host.View.GetVisualDescendants().OfType<SelectableTextBlock>()
-                .Single(block => block.IsEffectivelyVisible && block.Text == "! printf shown");
+                .Single(block => block is { IsEffectivelyVisible: true, Text: "! printf shown" });
             var flyout = (Flyout)plain.ContextFlyout!;
             void InvokeMenu(string label) {
                 flyout.ShowAt(plain);
@@ -471,7 +471,7 @@ public partial class ChatTabViewSmokeTests {
         var host = new Host(marks: false);
         try {
             reading.Apply(new());
-            await host.LoadAsync(Tmp.CreateFile("code-copy.jsonl", [Reply("Before\\n\\n```\\nreadable code\\n```")]));
+            await host.LoadAsync(Tmp.CreateFile("code-copy.jsonl", [Reply(@"Before\n\n```\nreadable code\n```")]));
             var message = host.View.GetVisualDescendants().OfType<MarkdownView>().First(m => m.DataContext is AssistantTextItem);
             var codeCopy = message.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("markdown-code-copy"));
             var clipboard = host.Window.Clipboard!;
@@ -557,7 +557,7 @@ public partial class ChatTabViewSmokeTests {
                 host.Settle();
                 var focus = host.Chat.Selection.Focus;
                 await Assert.That(focus).IsNotNull();
-                var row = list.ContainerFromIndex(host.Chat.Selection.IndexOf(focus!.Value)) as Control;
+                var row = list.ContainerFromIndex(host.Chat.Selection.IndexOf(focus!.Value));
                 await Assert.That(row).IsNotNull();
                 var caret = ChatSelectionOverlay.Caret(row!, focus.Value, host.Scroll);
                 await Assert.That(caret).IsNotNull();
@@ -577,7 +577,7 @@ public partial class ChatTabViewSmokeTests {
         var host = new Host(marks: false);
         try {
             reading.Apply(new());
-            var tall = string.Join("\\n\\n", Enumerable.Range(1, 80).Select(i => $"Tall paragraph {i}"));
+            var tall = string.Join(@"\n\n", Enumerable.Range(1, 80).Select(i => $"Tall paragraph {i}"));
             var path = Tmp.CreateFile("tall-selection.jsonl", [
                 UserLine.Replace("hello", "Opening prompt"),
                 Reply(tall),
@@ -605,7 +605,7 @@ public partial class ChatTabViewSmokeTests {
 
             var focus = host.Chat.Selection.Focus!.Value;
             await Assert.That(focus.Row).IsTypeOf<AssistantTextItem>();
-            var container = (Control)list.ContainerFromIndex(host.Chat.Selection.IndexOf(focus))!;
+            var container = list.ContainerFromIndex(host.Chat.Selection.IndexOf(focus))!;
             var caret = ChatSelectionOverlay.Caret(container, focus, host.Scroll);
             await Assert.That(caret).IsNotNull();
             await Assert.That(caret!.Value.Top).IsGreaterThanOrEqualTo(-0.5);
@@ -628,7 +628,7 @@ public partial class ChatTabViewSmokeTests {
             var reply = host.Chat.Items.OfType<AssistantTextItem>().Single();
             var list = host.View.FindControl<ItemsControl>("ChatItems")!;
             var index = host.Chat.Items.IndexOf(reply);
-            var container = (Control)list.ContainerFromIndex(index)!;
+            var container = list.ContainerFromIndex(index)!;
             var text = host.Chat.Selection.Read(reply);
             await Assert.That(text).IsEqualTo($"Opened {pull} for review.");
             var block = host.View.GetVisualDescendants().OfType<MarkdownView>()
@@ -680,10 +680,10 @@ public partial class ChatTabViewSmokeTests {
             var shell = host.Chat.Items.OfType<ShellCommandItem>().Single();
             var list = host.View.FindControl<ItemsControl>("ChatItems")!;
             var index = host.Chat.Items.IndexOf(shell);
-            var container = (Control)list.ContainerFromIndex(index)!;
+            var container = list.ContainerFromIndex(index)!;
             var text = host.Chat.Selection.Read(shell);
             await Assert.That(text).IsEqualTo("! echo Output\nOutput");
-            var output = container.GetVisualDescendants().OfType<SelectableTextBlock>().Single(b => b.IsEffectivelyVisible && b.Text == "Output");
+            var output = container.GetVisualDescendants().OfType<SelectableTextBlock>().Single(b => b is { IsEffectivelyVisible: true, Text: "Output" });
             var rect = output.TextLayout.HitTestTextPosition(3);
             var point = output.TranslatePoint(new Point(rect.X + output.Padding.Left + 0.1, rect.Center.Y + output.Padding.Top), host.Scroll)!.Value;
 
@@ -742,7 +742,7 @@ public partial class ChatTabViewSmokeTests {
             host.Settle();
             var list = host.View.FindControl<ItemsControl>("ChatItems")!;
             var index = host.Chat.Items.IndexOf(thinking);
-            var container = (Control)list.ContainerFromIndex(index)!;
+            var container = list.ContainerFromIndex(index)!;
             var text = host.Chat.Selection.Read(thinking);
             await Assert.That(text).IsEqualTo(thinking.HeaderLabel);
 

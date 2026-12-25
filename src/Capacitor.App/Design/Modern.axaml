@@ -473,8 +473,11 @@
     <Style Selector=":is(TopLevel).modern Border.turnGutter.keyboardFocus">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
     </Style>
-    <Style Selector=":is(TopLevel).modern ListBox.turnOutlineList > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+    <Style Selector=":is(TopLevel).modern ListBox.turnOutlineList > ListBoxItem:selected:not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.turnOutlineList > ListBoxItem:selected TextBlock.turnOutlineSummary">
+        <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.findBar,
                      :is(TopLevel).modern Border.turnCard">
@@ -486,9 +489,11 @@
     <Style Selector=":is(TopLevel).modern ListBox.turnOutlineList > ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="CornerRadius" Value="8" />
     </Style>
-    <!-- The list's edge fade separates it from the header and footer. -->
-    <Style Selector=":is(TopLevel).modern Border.turnOutlineHeader">
-        <Setter Property="BorderThickness" Value="0" />
+    <Style Selector=":is(TopLevel).modern Button.turnOutlineEarlier">
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Button.turnOutlineEarlier /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="CornerRadius" Value="8" />
     </Style>
     <Style Selector=":is(TopLevel).modern ListBox.turnOutlineList ScrollBar:vertical">
         <Setter Property="Margin" Value="0,4,1,4" />

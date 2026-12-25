@@ -143,7 +143,10 @@ public sealed record AgentStatusDto(
     // Stopping the agent now interrupts no work: it waits on the user, and no subagent the daemon knows of, counted or
     // not, may still run. True only while Running. Null from an older daemon, which a client reads from AwaitingInput
     // and LiveSubagents instead.
-    bool? NothingInFlight = null);
+    bool? NothingInFlight = null,
+    // Claude's sign-in lapsed on the live screen and the daemon has not yet seen it succeed. A client
+    // offers the sign-in and keeps the message the user sent. Null = older daemon.
+    bool? SignInRequired = null);
 
 /// Wire tokens for <see cref="AgentStatusDto.WorkLocation"/>, compared literally by every
 /// client, so they never change.

@@ -10,7 +10,7 @@ namespace Capacitor.Cli.Tests.Unit.Commands;
 /// pre-cancelled token standing in for it.
 /// </summary>
 internal sealed class VirtualFlowRetryClock : FlowRetryClock {
-    readonly object _gate = new();
+    readonly Lock _gate = new();
     readonly List<(DateTimeOffset At, CancellationTokenSource Source)> _timers = [];
     DateTimeOffset _now = new(2026, 7, 27, 12, 0, 0, TimeSpan.Zero);
 

@@ -69,6 +69,19 @@ public partial class IdeHostTests {
         await Assert.That(host.Ops.SendTextPayloads).IsEmpty();
     }
 
+    /// <summary>A coding tool that could not be asked has not said the name is not a command.</summary>
+    [Test]
+    public async Task A_send_naming_a_command_is_refused_when_the_coding_tool_could_not_list_them() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Vendor = "codex" });
+        DaemonIs(host, "input/1", AgentLookupIpc.Capability);
+        host.Ops.QueryCommands = _ => new([], AgentLookupIpc.ProbeFailed);
+        await host.InitializeAsync();
+
+        await ControlRefusedAsync(await host.CallAsync("agents/send", SendPieces("a1", Command("review"))), AgentLookupIpc.ProbeFailed);
+        await Assert.That(host.Ops.SendTextPayloads).IsEmpty();
+    }
+
     /// <summary>What a remote agent reported settles only the names it holds.</summary>
     [Test]
     public async Task A_send_naming_a_command_a_remote_agent_did_not_report_is_refused_when_its_daemon_cannot_be_asked() {
@@ -92,6 +105,21 @@ public partial class IdeHostTests {
         var refusal = await RefusedAsync(await host.CallAsync("agents/start", start));
 
         await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo(AgentLookupIpc.DaemonOutdated);
+        await Assert.That(host.Launch.Requests).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_start_naming_a_command_is_refused_when_the_coding_tool_could_not_list_them() {
+        using var host = new Host();
+        DaemonIs(host, "input/1", AgentLookupIpc.Capability);
+        host.Ops.QueryCommands = _ => new([], AgentLookupIpc.ProbeFailed);
+        await host.InitializeAsync();
+        var start = Start("codex", local: true, Command("review"));
+        start["runner"] = host.Daemon.DaemonName;
+
+        var refusal = await RefusedAsync(await host.CallAsync("agents/start", start));
+
+        await Assert.That(refusal["code"]!.GetValue<string>()).IsEqualTo(AgentLookupIpc.ProbeFailed);
         await Assert.That(host.Launch.Requests).IsEmpty();
     }
 

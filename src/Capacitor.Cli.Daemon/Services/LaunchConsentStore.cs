@@ -21,7 +21,7 @@ internal sealed partial class LaunchConsentStore {
 
     readonly string _path;
     readonly ILogger _log;
-    readonly object _gate = new();
+    readonly Lock _gate = new();
     LaunchConsentPolicy _current;
     // As last read or written; null while the file is missing or unreadable.
     PolicyDoc? _doc;
@@ -131,7 +131,7 @@ internal sealed partial class LaunchConsentStore {
             bool recognized;
             try {
                 doc = JsonSerializer.Deserialize(File.ReadAllText(_path), LaunchConsentJsonCtx.Default.PolicyDoc);
-                recognized = doc is not null && doc.Default is "allow" or "deny" or "prompt" && RulesStructurallyValid(doc.Rules);
+                recognized = doc?.Default is "allow" or "deny" or "prompt" && RulesStructurallyValid(doc.Rules);
             } catch (Exception ex) {
                 _log.LogWarning(ex, "Unreadable/malformed consent policy at {Path} during boot seed", _path);
                 doc = null;

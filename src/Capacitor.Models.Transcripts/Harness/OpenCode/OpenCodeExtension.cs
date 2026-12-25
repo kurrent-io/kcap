@@ -12,17 +12,19 @@ public static class OpenCodeExtension {
 
     /// On a `task` call: the child session it spawned, whose transcript is recorded under that agent id.
     public static Struct ToolCall(string childSessionId) {
-        var block = new Struct();
-        block.Fields[AgentId] = Value.ForString(Guid.TryParse(childSessionId, out var guid) ? guid.ToString("N") : childSessionId);
-        return block;
+        return new Struct {
+            Fields = { [AgentId] = Value.ForString(Guid.TryParse(childSessionId, out var guid) ? guid.ToString("N") : childSessionId) },
+        };
     }
 
     /// On a settled tool result. The title is written as null when the part has none, as the server writes it.
     public static Struct ToolResult(string status, string? title) {
-        var block = new Struct();
-        block.Fields[Success] = Value.ForBool(status == "completed");
-        block.Fields[Status]  = Value.ForString(status);
-        block.Fields[Title]   = title is null ? Value.ForNull() : Value.ForString(title);
-        return block;
+        return new Struct {
+            Fields = {
+                [Success] = Value.ForBool(status == "completed"),
+                [Status]  = Value.ForString(status),
+                [Title]   = title is null ? Value.ForNull() : Value.ForString(title),
+            },
+        };
     }
 }

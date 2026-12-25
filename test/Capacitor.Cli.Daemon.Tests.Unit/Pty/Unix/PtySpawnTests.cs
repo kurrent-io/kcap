@@ -9,7 +9,7 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Pty.Unix;
 /// exercise the raw native contract in isolation.
 /// </summary>
 public class PtySpawnTests {
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     public async Task Successful_spawn_returns_a_reapable_child_and_a_captured_identity() {
         var plan = Preflight("/bin/sleep", ["sleep", "5"]);
         try {
@@ -86,7 +86,7 @@ public class PtySpawnTests {
         } finally { Free(plan); }
     }
 
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     public async Task Cancel_fd_during_handshake_kills_and_reaps_returns_cancelled() {
         // A readable cancel_fd during the handshake must deterministically win over a child that
         // would otherwise exec successfully: pty_spawn polls {errpipe, cancel_fd} and MUST take
@@ -116,7 +116,7 @@ public class PtySpawnTests {
         }
     }
 
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     public async Task Capture_binding_a_fast_exiting_child_never_yields_a_recycled_identity() {
         // `sleep 0` exits immediately (/bin/true is /usr/bin/true on macOS; /bin/sleep exists on
         // both platforms). Nothing waits on the child before pty_spawn captures its identity, so
@@ -151,7 +151,7 @@ public class PtySpawnTests {
         } finally { Free(plan); }
     }
 
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     public async Task Successful_spawn_marks_the_pty_master_fd_close_on_exec() {
         // forkpty returns the master bare, so without an explicit
         // FD_CLOEXEC on it every child the daemon spawns afterwards inherits a live read/write
@@ -184,7 +184,7 @@ public class PtySpawnTests {
     /// <summary>pty_spawn blocks every signal across the fork, so it must hand the calling thread
     /// back the mask it had — a spawner thread left with everything blocked never sees a signal
     /// again.</summary>
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     public async Task Spawn_leaves_the_calling_threads_signal_mask_as_it_found_it() {
         var plan = Preflight("/bin/sleep", ["sleep", "5"]);
         try {

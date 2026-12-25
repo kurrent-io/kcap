@@ -382,7 +382,7 @@ public class SkillsLegacyMigrationTests {
     }
 
     /// <summary>A path inside a JSON string literal — Windows separators are escapes there.</summary>
-    static string Json(string path) => path.Replace("\\", "\\\\");
+    static string Json(string path) => path.Replace("\\", @"\\");
 
     static void Mode(string path, UnixFileMode mode) {
         if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, mode);

@@ -307,7 +307,7 @@ public class RemoteSessionViewSmokeTests {
                 await host.SettleUntilAsync(() => host.Vm.Terminal!.IsLive, "live terminal");
                 host.Window.Height = 450;
                 host.Lane.TerminalDimensionsSubject.OnNext(new TerminalSize("a1", 100, 54));
-                var feed = string.Concat(Enumerable.Range(0, 120).Select(i => $"line {i}\r\n")) + "\x1b[?1000h\x1b[?1006h";
+                var feed = string.Concat(Enumerable.Range(0, 120).Select(i => $"line {i}\r\n")) + "\e[?1000h\e[?1006h";
                 host.Lane.TerminalOutputSubject.OnNext(new TerminalOutputFrame("a1",
                     Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(feed))));
                 host.Settle();
@@ -1078,8 +1078,7 @@ public class RemoteSessionViewSmokeTests {
     [Test]
     public async Task The_artefacts_tab_hosts_the_list_and_reader_and_open_in_web_is_an_icon() {
         await AvaloniaSession.DispatchAsync(async () => {
-            var source = new FakePlanArtifactSource();
-            source.Default = Ready(Doc("docs/x-design.md"));
+            var source = new FakePlanArtifactSource { Default = Ready(Doc("docs/x-design.md")) };
             using var host = new Host(source, DocumentSession);
             await host.SettleUntilAsync(() => host.Vm.Access == RemoteSessionAccess.Ready, "ready");
             await (host.Vm.Artefacts.PendingReadForTesting ?? Task.CompletedTask);

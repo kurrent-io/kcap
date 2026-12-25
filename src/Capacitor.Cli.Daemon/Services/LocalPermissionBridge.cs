@@ -73,13 +73,12 @@ internal sealed partial class LocalPermissionBridge(
     static TimeSpan BindRetryGap() => TimeSpan.FromMilliseconds(Random.Shared.Next(10, 60));
 
     readonly PermissionPromptBroker _broker      = broker ?? new();
-    readonly PermissionDecisionLog? _decisionLog = decisionLog;
     readonly PermissionRefusalLedger _refusals   = new();
     int _serverLegsInFlight;
 
     // One gate owns admission and the in-flight count together, so a snapshot taken under it
     // is exact: nothing admitted after it, nothing admitted before it invisible.
-    readonly object _admission = new();
+    readonly Lock _admission = new();
     bool _admitting = true;
     int  _inFlight;
 
@@ -95,7 +94,7 @@ internal sealed partial class LocalPermissionBridge(
     internal TimeSpan ReviewerSessionWait { get; init; } = TimeSpan.FromSeconds(15);
 
     internal PermissionPromptBroker BrokerForTest => _broker;
-    internal PermissionDecisionLog? DecisionLogForTest => _decisionLog;
+    internal PermissionDecisionLog? DecisionLogForTest => decisionLog;
 
     /// Assigned by the orchestrator after construction (it takes this bridge in its own
     /// constructor, so the dependency cannot point the other way). Null = every request is
@@ -144,7 +143,7 @@ internal sealed partial class LocalPermissionBridge(
     /// envelope (session_id, tool_name, agent_id, cwd).</summary>
     internal const int MaxPermissionRequestBodyBytes = PermissionWire.MaxElementBytes * 2 + 4096;
 
-    static readonly object       PortClaimsLock = new();
+    static readonly Lock         PortClaimsLock = new();
     static readonly HashSet<int>  ClaimedPorts   = [];
 
     HttpListener?            _listener;
@@ -174,7 +173,7 @@ internal sealed partial class LocalPermissionBridge(
     // interactive prompt path. The token is a secret only the reviewer process holds, so an
     // interactive agent (which has only the shared token) can't reach the unattended path.
     readonly ConcurrentDictionary<string, ReviewerGrant> _reviewerTokens = new(StringComparer.Ordinal);
-    readonly object                                 _prefixLock     = new();
+    readonly Lock                                   _prefixLock     = new();
 
     /// <summary>
     /// Full URL the spawned CLI hook command should POST to. Includes the random per-run
@@ -765,7 +764,7 @@ internal sealed partial class LocalPermissionBridge(
                             var behavior = decided.Outcome == PolicyOutcome.Allow
                                 ? PermissionSettlements.Allow
                                 : PermissionSettlements.Deny;
-                            _decisionLog?.Record(new PermissionDecisionRecord(
+                            decisionLog?.Record(new PermissionDecisionRecord(
                                 time.GetUtcNow().ToString("O"), governed.AgentId, canonicalSessionId!, vendor,
                                 toolName ?? "", behavior, PermissionSettlements.SourcePolicy));
                             _ = server.AppendAgentRunEventAsync(governed.AgentId, decided.Event);
@@ -818,7 +817,7 @@ internal sealed partial class LocalPermissionBridge(
                     } catch (TimeoutException) {
                         if (_broker.TrySettle(pending.RequestId, PermissionSettlements.DenyDecision,
                                 PermissionSettlements.Deny, PermissionSettlements.SourceTimeout)) {
-                            _decisionLog?.Record(new PermissionDecisionRecord(
+                            decisionLog?.Record(new PermissionDecisionRecord(
                                 time.GetUtcNow().ToString("O"), pending.AgentId, pending.SessionId, pending.Vendor,
                                 pending.ToolName, PermissionSettlements.Deny, PermissionSettlements.SourceTimeout));
                             RecordRefusal(vendor, attributed, canonicalSessionId, node, toolName, toolInput, PermissionSettlements.Deny);
@@ -836,7 +835,7 @@ internal sealed partial class LocalPermissionBridge(
                         settlement = await settlementTask;
                     }
 
-                    _decisionLog?.Record(new PermissionDecisionRecord(
+                    decisionLog?.Record(new PermissionDecisionRecord(
                         time.GetUtcNow().ToString("O"), pending.AgentId, pending.SessionId, pending.Vendor,
                         pending.ToolName, settlement.Outcome, settlement.Source));
                     RecordRefusal(vendor, attributed, canonicalSessionId, node, toolName, toolInput, settlement.Decision.Behavior);
@@ -892,7 +891,7 @@ internal sealed partial class LocalPermissionBridge(
         var (input, inputOmitted)   = Bound(toolInput);
         var (sugg,  suggOmitted)    = Bound(suggestions);
         // Over-cap is dropped, not refused: the id only decorates a chat row.
-        var id = toolUseId is { Length: > 0 } t && Encoding.UTF8.GetByteCount(t) <= PermissionWire.MaxToolUseIdBytes ? t : null;
+        var id = toolUseId is { Length: > 0 } && Encoding.UTF8.GetByteCount(toolUseId) <= PermissionWire.MaxToolUseIdBytes ? toolUseId : null;
         return new PermissionPendingDto(requestId, agentId, sessionId, vendor, name, input, sugg, inputOmitted, suggOmitted, requestedAt, id,
             SupportsAllowOnce: vendor is "claude" or "codex", SupportsAllowAlways: vendor == "claude");
 
@@ -939,7 +938,7 @@ internal sealed partial class LocalPermissionBridge(
             }
         }
 
-        _decisionLog?.Record(new PermissionDecisionRecord(
+        decisionLog?.Record(new PermissionDecisionRecord(
             time.GetUtcNow().ToString("O"), pending.AgentId, pending.SessionId, pending.Vendor,
             pending.ToolName, settlement.Outcome, settlement.Source));
 
@@ -1226,7 +1225,7 @@ internal sealed partial class LocalPermissionBridge(
     /// a body it cannot read a session and a verdict from.
     /// </summary>
     async Task HandleInputWaitAsync(HttpListenerContext context, string path) {
-        if (await ReadRelayAsync(context, path, InputWaitSuffix, reviewerAllowed: true) is not (var node, var sessionId, _)) return;
+        if (await ReadRelayAsync(context, path, InputWaitSuffix, reviewerAllowed: true) is not var (node, sessionId, _)) return;
 
         var waiting = node["waiting"] is JsonValue verdict && verdict.TryGetValue<bool>(out var w) ? w : (bool?) null;
 
@@ -1253,7 +1252,7 @@ internal sealed partial class LocalPermissionBridge(
     /// only, which is what a Claude reviewer holds too. Answers 204 whether or not the ladder placed
     /// the agent.
     async Task HandleSessionStartAsync(HttpListenerContext context, string path, CancellationToken ct) {
-        if (await ReadRelayAsync(context, path, SessionStartSuffix, reviewerAllowed: false) is not (var node, var sessionId, _)) return;
+        if (await ReadRelayAsync(context, path, SessionStartSuffix, reviewerAllowed: false) is not var (node, sessionId, _)) return;
 
         var query      = new PermissionAttribution(Str(node, "agent_id"), sessionId, Str(node, "cwd"));
         var attributed = AttributeHandler?.Invoke(query);
@@ -1272,7 +1271,7 @@ internal sealed partial class LocalPermissionBridge(
     /// Shared token only: an unattended reviewer has no prompt a human could have answered, so
     /// its token buys it no say over the interactive agents' prompts.
     async Task HandleToolSettledAsync(HttpListenerContext context, string path) {
-        if (await ReadRelayAsync(context, path, ToolSettledSuffix, reviewerAllowed: false) is not (var node, var sessionId, _)) return;
+        if (await ReadRelayAsync(context, path, ToolSettledSuffix, reviewerAllowed: false) is not var (node, sessionId, _)) return;
 
         if (ReadToolSettled(node, sessionId) is not { } notice) {
             Close(context, 400);
@@ -1315,7 +1314,7 @@ internal sealed partial class LocalPermissionBridge(
     /// report subagents. A missing or non-integer <c>sent_at</c> is stamped on arrival. Answers 204
     /// whether or not the ladder placed the agent.
     async Task HandleSubagentAsync(HttpListenerContext context, string path) {
-        if (await ReadRelayAsync(context, path, SubagentSuffix, reviewerAllowed: false) is not (var node, var sessionId, var vendor)) return;
+        if (await ReadRelayAsync(context, path, SubagentSuffix, reviewerAllowed: false) is not var (node, sessionId, vendor)) return;
 
         if (vendor is not "claude") {
             Close(context, 404);

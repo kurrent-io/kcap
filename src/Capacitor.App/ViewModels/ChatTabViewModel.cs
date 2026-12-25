@@ -147,6 +147,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     readonly Dictionary<SenderLabel, ReceiptCandidates> _observedReceipts = [];
     readonly Dictionary<Guid, ReceiptCandidates> _unboundReceipts = [];
     const string DiscardFailedNotice = "Could not discard this attempt. Try again.";
+    internal const string DiscardHeldNotice = "The session already has this message, so it can no longer be discarded.";
     bool _discardBusy;
     string? _root;
 
@@ -734,6 +735,14 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     IReadOnlyList<TerminalMenuChoiceViewModel> _terminalMenuChoices = [];
     TerminalMenuChoiceViewModel? _terminalMenuClose;
     bool _terminalMenuChoiceTaken;
+    // A send still in flight when its menu is replaced must not reopen the replacement.
+    int _terminalMenuGeneration;
+    // The daemon's verdict that Claude's sign-in lapsed, and whether the sign-in card is the menu on screen.
+    bool _signedOut;
+    bool _signInShown;
+    // Whether the lapse put the unsent message back in the composer, so the card only says so when it did.
+    bool _signInRestored;
+    bool _signInRestorePending;
 
     /// A vendor menu is on the terminal: a usage-limit question or a select dialog. Text sent now
     /// would be typed into it. Stays set while a pending card hides the card itself.
@@ -1611,8 +1620,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             try {
                 var discarded = await _input.DiscardQueuedAsync(id, _lifetimeToken);
                 if (_lifetimeToken.IsCancellationRequested) return;
-                if (discarded != QueuedDiscard.Kept) {
-                    if (_intakeNotice.Value == DiscardFailedNotice) Notice(null);
+                if (discarded is QueuedDiscard.Discarded or QueuedDiscard.Taken) {
+                    if (_intakeNotice.Value is DiscardFailedNotice or DiscardHeldNotice) Notice(null);
                     if (discarded == QueuedDiscard.Taken) {
                         // One line is owed: the agent has this attempt, and those it replaced may never have arrived.
                         // Its line may have been read while the server answered; a delivered listing reads none.
@@ -1623,7 +1632,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                         }
                     }
                     RetireDiscarded(message);
-                } else if (_queueKey == queueKey) Notice(DiscardFailedNotice);
+                } else if (_queueKey == queueKey) Notice(discarded == QueuedDiscard.Held ? DiscardHeldNotice : DiscardFailedNotice);
             } finally {
                 _discardBusy = false;
                 if (!_lifetimeToken.IsCancellationRequested) RefreshQueuedSend();
@@ -1780,7 +1789,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _liveSubagents = info.LiveSubagents;
         _daemonWorkingSince = info.WorkingSince;
         if (!_feedReleased) _runs.SessionOver = info.Ended;
-        if (_planActivity is not null) _planActivity.SessionOver = info.Ended;
+        _planActivity?.SessionOver = info.Ended;
         AgentTasks.SessionOver = info.Ended;
         // A foreign row is the server's answer for one session. Moving to another — or to none,
         // where no snapshot can ever arrive to retire it — leaves nothing to keep it honest.
@@ -1792,6 +1801,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
         var switched = _openFeed is not null && info.FeedKey is { } key && key != _feedKey;
         if (switched) SwitchFeed(info.FeedKey!, _openFeed!);
+        var signedOut = info.SignInRequired == true;
+        if (signedOut != _signedOut) (_signInRestorePending, _signInRestored) = (signedOut, false);
+        _signedOut = signedOut;
+        RestoreLapsedMessage();
         ApplyTerminalMenu(info.UsageLimit, info.TerminalDialog);
         RefreshActivityNote();
         if (!switched) RefreshQueue();
@@ -1842,14 +1855,19 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// copy stays out of the way while one is pending.
     void ApplyTerminalMenu(UsageLimitNoticeDto? limit, TerminalDialogDto? dialog) {
         var question = UsageLimitNoticeDto.IsQuestion(limit);
+        // Claude's own sign-in picker is answered by the daemon, so the card stands in for the dialog it raises.
+        var signIn = _signedOut && !question && !_ended;
         TrackCoveredDialog(dialog);
-        var shown = !question && dialog is not null && !HasPendingCards && _coveredDialog is null;
-        if (Equals(_usageLimit, limit) && Equals(_terminalDialog, dialog) && _terminalDialogShown == shown) return;
+        var shown = !question && !signIn && dialog is not null && !HasPendingCards && _coveredDialog is null;
+        if (Equals(_usageLimit, limit) && Equals(_terminalDialog, dialog) && _terminalDialogShown == shown && _signInShown == signIn) return;
+        var wasSignIn = _signInShown;
+        _signInShown = signIn;
         // Cursor redraws and pending cards hiding the dialog do not make a new menu. Keep an
         // answered menu closed until the underlying menu changes or leaves the screen.
         var sameMenu = question
             ? Equals(_usageLimit, limit)
-            : dialog is not null && _terminalDialog is { } previous && SameDialog(previous, dialog);
+            : signIn ? wasSignIn
+            : dialog is not null && !wasSignIn && _terminalDialog is { } previous && SameDialog(previous, dialog);
         if (dialog is not null && _terminalDialog is null) RetireCommandThatOpened();
         _usageLimit = limit;
         _terminalDialog = dialog;
@@ -1857,7 +1875,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         foreach (var old in _terminalMenuChoices) old.Choose.Dispose();
         _terminalMenuClose?.Choose.Dispose();
         TerminalMenuChoiceViewModel? close = null;
-        if (!sameMenu) SetTerminalMenuChoiceTaken(false);
+        if (!sameMenu) {
+            _terminalMenuGeneration++;
+            SetTerminalMenuChoiceTaken(false);
+        }
         TerminalMenuError = "";
         List<(string Label, byte[] Keys)> choices = [];
         (TerminalMenuTitle, TerminalMenuHeading, TerminalMenuSummary, TerminalMenuPrompt, TerminalMenuScreen, TerminalMenuHint) =
@@ -1868,6 +1889,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             TerminalMenuHint = "Choose how to handle the usage limit. The chat continues once you do.";
             choices = limit.Options.Where(o => o.Index is >= 1 and <= 9)
                 .Select(o => (o.Label, new[] { (byte)('0' + o.Index) })).ToList();
+        } else if (signIn) {
+            TerminalMenuTitle = "Sign in to Claude";
+            TerminalMenuSummary = SignInSummary();
+            TerminalMenuHint = _input.CanSendKeys
+                ? "Claude opens the subscription sign-in in your browser and carries on here once it succeeds."
+                : "Type /login in the agent's terminal to sign in. Then send the message again.";
         } else if (shown && !_input.CanSendKeys) {
             // This channel cannot type into the dialog, so the card sends the viewer to the terminal.
             TerminalMenuTitle = "Waiting for you in Terminal";
@@ -1886,15 +1913,51 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 close = TerminalMenuChoice("Close", [0x1b]);
             }
         }
-        HasTerminalMenu = question || dialog is not null;
-        ShowsTerminalMenu = question || shown;
-        TerminalMenuChoices = choices.Select(choice => TerminalMenuChoice(choice.Label, choice.Keys)).ToList();
+        HasTerminalMenu = question || dialog is not null || signIn;
+        ShowsTerminalMenu = question || shown || signIn;
+        TerminalMenuChoices = signIn && _input.CanSendKeys
+            ? [SignInChoice()]
+            : choices.Select(choice => TerminalMenuChoice(choice.Label, choice.Keys)).ToList();
         TerminalMenuClose = close;
     }
 
+    string SignInSummary() => _signInRestored
+        ? "Claude's sign-in has lapsed, so the agent stopped before it read your message. The message is back in the composer."
+        : "Claude's sign-in has lapsed, so the agent stopped before it read your message.";
+
+    /// A lapsed sign-in stopped the agent before it read the message, so the message comes back to the composer
+    /// for the user to send again once Claude is signed in. A send the transcript has not echoed is the one the lapse
+    /// stopped; otherwise it is the transcript's newest input, so the restore waits until the history has loaded.
+    /// A send still in flight holds its text in the composer until it settles, so the restore waits for that too.
+    /// A restored send leaves the queue, as a refused one does: its resend is the attempt the echo settles.
+    void RestoreLapsedMessage() {
+        if (!_signInRestorePending || _sending is not null) return;
+        _unechoed.RemoveAll(q => q.Acknowledged);
+        var send = _unechoed.LastOrDefault();
+        var lost = send?.Text ?? _history.Latest;
+        if (lost is null) return;
+        _signInRestorePending = false;
+        _signInRestored = string.IsNullOrWhiteSpace(ComposerText) && Tray.Count == 0;
+        if (!_signInRestored) return;
+        ComposerText = lost;
+        if (send is not null) {
+            if (Tray.Count == 0 && send.Files.Count > 0) Tray.AddAll(send.Files);
+            RetireDiscarded(send, restorePredecessors: false);
+        }
+        if (_signInShown) TerminalMenuSummary = SignInSummary();
+    }
+
     TerminalMenuChoiceViewModel TerminalMenuChoice(string label, byte[] keys) =>
-        new(label, keys, ReactiveCommand.CreateFromTask(
-            () => ChooseTerminalMenuAsync(keys),
+        TerminalMenuChoice(label, ct => _input.SendKeysAsync(keys, ct), "The terminal is not attached, so that choice was not sent.");
+
+    /// The daemon types the sign-in only for what the agent's screen asks for, so the choice is a request, not keys.
+    TerminalMenuChoiceViewModel SignInChoice() =>
+        TerminalMenuChoice("Sign in to Claude", _input.ConfirmSignInAsync,
+            "kcap could not confirm that sign-in started. If the agent's terminal still asks you to sign in, try again.");
+
+    TerminalMenuChoiceViewModel TerminalMenuChoice(string label, Func<CancellationToken, Task<bool>> send, string failure) =>
+        new(label, ReactiveCommand.CreateFromTask(
+            () => ChooseTerminalMenuAsync(send, failure),
             this.WhenAnyValue(x => x.TerminalMenuChoicesOpen)));
 
     static bool SameDialog(TerminalDialogDto a, TerminalDialogDto b) =>
@@ -1935,13 +1998,14 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     // The keys are written before the menu leaves the screen, so another click would land on
     // the next prompt. A failed send is the only reason to try the same menu again.
-    async Task ChooseTerminalMenuAsync(byte[] keys) {
+    async Task ChooseTerminalMenuAsync(Func<CancellationToken, Task<bool>> send, string failure) {
         if (_terminalMenuChoiceTaken) return;
+        var generation = _terminalMenuGeneration;
         SetTerminalMenuChoiceTaken(true);
         TerminalMenuError = "";
-        var sent = await _input.SendKeysAsync(keys, _lifetimeToken);
-        if (sent || _lifetimeToken.IsCancellationRequested) return;
-        TerminalMenuError = "The terminal is not attached, so that choice was not sent.";
+        var sent = await send(_lifetimeToken);
+        if (sent || _lifetimeToken.IsCancellationRequested || generation != _terminalMenuGeneration) return;
+        TerminalMenuError = failure;
         SetTerminalMenuChoiceTaken(false);
     }
 
@@ -2274,6 +2338,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             delivered?.Invoke();
         }
         if (queued.Acknowledged) ConfirmDelivery(queued);
+        RestoreLapsedMessage();
         return outcome;
     }
 
@@ -2809,6 +2874,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             foreach (var projected in cursor.Restored)
                 foreach (var text in projected.SubmittedInputs)
                     _history.Observe(AttachmentTrailer.Strip(text));
+            RestoreLapsedMessage();
             if (cursor.Fresh.Count > 0) {
                 // A session update can land while a historical read projects off the UI thread.
                 // Apply its current verdict here, just before the new rows become visible.

@@ -111,9 +111,10 @@ public class ChatViewWarmupSmokeTests {
                         if (walked || host.GetVisualDescendants().OfType<ChatTabView>().FirstOrDefault()?.DataContext
                                 is not ChatTabViewModel { Items.Count: > 0 }) return;
                         walked = true;
-                        foreach (var peer in ControlView.Descendants(window))
+                        foreach (var peer in ControlView.Descendants(window)) {
                             if (peer is ControlAutomationPeer { Owner: var owner } && owner.GetSelfAndVisualAncestors().Contains(host))
                                 exposed.Add(owner.GetType().Name);
+                        }
                         stolen = host.GetVisualDescendants().OfType<TextBox>().First().Focus();
                     };
                 }

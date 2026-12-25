@@ -138,7 +138,7 @@ public class PullRequestViewSmokeTests {
             var terminalHost = view.FindControl<Control>("TerminalHost");
             var chatHost = view.FindControl<ChatTabView>("ChatHost");
             var chat = vm.Chat;
-            if (chat is not null) chat.ComposerText = "Unsent draft";
+            chat?.ComposerText = "Unsent draft";
             await Assert.That(host.Content).IsNull();
             await vm.ShowPullRequestCommand.Execute();
             Dispatcher.UIThread.RunJobs(); window.UpdateLayout();

@@ -31,6 +31,8 @@ public interface ILocalControlOps {
     Task<SendTextResult>   CompactAsync(string agentId, CancellationToken ct) =>
         Task.FromResult(new SendTextResult(false, SendTextReasons.CompactionUnsupported, "this daemon does not compact", null));
     Task<SendTextResult>   SendTextWithAttachmentsAsync(string agentId, string text, IReadOnlyList<string> attachmentIds, CancellationToken ct);
+    /// One of the <see cref="SignInIpc"/> words. Daemons that predate the consent never answer it, so the default is unknown.
+    Task<string> ConfirmSignInAsync(string agentId, CancellationToken ct) => Task.FromResult(SignInIpc.Unknown);
     Task<DaemonSettingsAckDto> PutDaemonSettingsAsync(DaemonSettingsPutDto put, CancellationToken ct);
     /// Transport failure is returned as Ok=false with SessionRenameReasons.Transport, never thrown.
     Task<SessionRenameAckDto> RenameSessionAsync(SessionRenameDto rename, CancellationToken ct);
@@ -56,8 +58,6 @@ public interface ILocalControlOps {
 /// DaemonConsentCommand's GetPolicyAsync/PutPolicyAsync) so the app shares the same wire
 /// behavior without depending on CLI command code.
 public sealed class LocalControlOps(DaemonStore store, string daemonName, TimeProvider time) : ILocalControlOps {
-    readonly TimeProvider _time = time;
-
     // Internal seams for tests (same pattern as LocalControlClient):
     internal TimeSpan ConnectTimeout      = TimeSpan.FromSeconds(5);
     internal TimeSpan ReplyTimeout = TimeSpan.FromSeconds(10);
@@ -173,6 +173,14 @@ public sealed class LocalControlOps(DaemonStore store, string daemonName, TimePr
             JsonSerializer.Serialize(new SendTextWithAttachmentsDto(agentId, text, [.. attachmentIds]), InputIpcJsonContext.Default.SendTextWithAttachmentsDto)), ct);
 
     public Task<SendTextResult> CompactAsync(string agentId, CancellationToken ct) => ExchangeSendTextAsync(LocalFrame.CompactAgent(agentId), ct);
+    /// Answered once the daemon has typed what the lapsed agent's screen asks for, or found that nothing waits.
+    public async Task<string> ConfirmSignInAsync(string agentId, CancellationToken ct) {
+        var reply = await ExchangeAsync(LocalFrame.SignInConsent(agentId), ReplyTimeout, ct);
+        return reply switch {
+            { Type: FrameType.SignInConsentAck, Text: { } word } => word,
+            _ => throw new LocalControlOpsException(UnexpectedReply, $"unexpected daemon response to sign-in consent ({reply.Type})"),
+        };
+    }
 
     async Task<SendTextResult> ExchangeSendTextAsync(LocalFrame request, CancellationToken ct) {
         LocalFrame reply;
@@ -215,7 +223,7 @@ public sealed class LocalControlOps(DaemonStore store, string daemonName, TimePr
     public async Task StopAtTurnBoundaryAsync(Action<TimeSpan>? waiting, CancellationToken ct) {
         using var sock = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         try {
-            using (var connectTimeoutCts = new CancellationTokenSource(ConnectTimeout, _time))
+            using (var connectTimeoutCts = new CancellationTokenSource(ConnectTimeout, time))
             using (var connectLinkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, connectTimeoutCts.Token))
                 await sock.ConnectAsync(new UnixDomainSocketEndPoint(store.SocketPath(daemonName)), connectLinkedCts.Token);
 
@@ -251,7 +259,7 @@ public sealed class LocalControlOps(DaemonStore store, string daemonName, TimePr
     }
 
     async Task<LocalFrame> ReadReplyAsync(Stream stream, TimeSpan timeout, CancellationToken ct) {
-        using var timeoutCts = new CancellationTokenSource(timeout, _time);
+        using var timeoutCts = new CancellationTokenSource(timeout, time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
         return await FrameCodec.ReadAsync(stream, linked.Token)
             ?? throw new LocalControlOpsException(UnexpectedReply, "daemon closed the connection without replying");
@@ -415,8 +423,7 @@ public sealed class LocalControlOps(DaemonStore store, string daemonName, TimePr
     /// receive path guards for exactly this (LaunchConsentIpc.HandleRulesPutAsync); this mirrors
     /// it on the read side so a caller can dereference every field of a returned policy.
     static bool IsValidPolicy(ConsentPolicyDto? dto) {
-        if (dto is null) return false;
-        if (dto.Default is not ("allow" or "deny" or "prompt")) return false;
+        if (dto?.Default is not ("allow" or "deny" or "prompt")) return false;
         if (dto.PromptTimeoutSeconds < 1) return false;
         if (dto.Rules is null) return false;
         foreach (var r in dto.Rules) {
@@ -435,14 +442,14 @@ public sealed class LocalControlOps(DaemonStore store, string daemonName, TimePr
     async Task<LocalFrame> ExchangeAsync(LocalFrame request, TimeSpan replyTimeout, CancellationToken ct) {
         using var sock = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         try {
-            using (var connectTimeoutCts = new CancellationTokenSource(ConnectTimeout, _time))
+            using (var connectTimeoutCts = new CancellationTokenSource(ConnectTimeout, time))
             using (var connectLinkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, connectTimeoutCts.Token))
                 await sock.ConnectAsync(new UnixDomainSocketEndPoint(store.SocketPath(daemonName)), connectLinkedCts.Token);
 
             await using var stream = new NetworkStream(sock, ownsSocket: false);
             await FrameCodec.WriteAsync(stream, request, ct);
 
-            using var replyTimeoutCts = new CancellationTokenSource(replyTimeout, _time);
+            using var replyTimeoutCts = new CancellationTokenSource(replyTimeout, time);
             using var replyLinkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, replyTimeoutCts.Token);
             var reply = await FrameCodec.ReadAsync(stream, replyLinkedCts.Token);
             if (reply is null) throw new LocalControlOpsException(UnexpectedReply, "daemon closed the connection without replying");

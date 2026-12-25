@@ -4,11 +4,12 @@ using Capacitor.Cli.Core.Harness;
 namespace Capacitor.App.ViewModels.Composer;
 
 public sealed class CommandCompletion(
-        Func<ComposerContext, Task<IReadOnlyList<HostedAgentCommand>>> list,
+        Func<ComposerContext, Task<IReadOnlyList<HostedAgentCommand>?>> list,
         Func<HarnessId?, char> sigilOf) {
-    Task<IReadOnlyList<HostedAgentCommand>>? _listed;
+    Task<IReadOnlyList<HostedAgentCommand>?>? _listed;
 
-    /// Null when the text is not a command query.
+    /// Null when the text is not a command query; <see cref="CommandsUnlisted"/> alone when the commands could not be
+    /// listed.
     public async Task<IReadOnlyList<object>?> RowsAsync(string text, ComposerContext context) {
         var sigil = sigilOf(context.Harness);
         if (text is not [var opener, .. var query] || opener != '/' && opener != sigil || query.Any(char.IsWhiteSpace)) {
@@ -16,7 +17,9 @@ public sealed class CommandCompletion(
             return null;
         }
 
-        return [.. Rank(await (_listed ??= list(context)), query).Select(command => new CommandRow(command, sigil))];
+        if (await (_listed ??= list(context)) is not { } listed) return [CommandsUnlisted.Row];
+
+        return [.. Rank(listed, query).Select(command => new CommandRow(command, sigil))];
     }
 
     public void Reset() => _listed = null;

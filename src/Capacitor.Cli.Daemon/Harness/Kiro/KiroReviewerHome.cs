@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -34,15 +35,15 @@ internal static class KiroReviewerHome {
     /// <summary>This daemon's own reviewer-home root. Never shared with a peer daemon.</summary>
     internal static string RootFor(string stateDir) => Path.Combine(stateDir, "kiro-reviewers");
 
-    /// <summary>
-    /// Creates an empty, owner-only home. Empty is what makes the global-MCP suppression work, so
-    /// nothing may ever be seeded into it.
-    /// </summary>
     /// <summary>One derivation of a home's directory name. Create and delete both go through it, so
     /// a failed launch's cleanup cannot target a path the launch never made.</summary>
     internal static string NameFor(string daemonEpoch, string launchId) =>
         $"{Prefix}{Sanitize(daemonEpoch)}-{Sanitize(launchId)}";
 
+    /// <summary>
+    /// Creates an empty, owner-only home. Empty is what makes the global-MCP suppression work, so
+    /// nothing may ever be seeded into it.
+    /// </summary>
     internal static string Create(string stateDir, string daemonEpoch, string launchId, ILogger? log = null) {
         var root = RootFor(stateDir);
         CreateOwnerOnly(root);
@@ -139,6 +140,11 @@ internal static class KiroReviewerHome {
             var isDirectory = attributes.HasFlag(FileAttributes.Directory);
             var isLink      = attributes.HasFlag(FileAttributes.ReparsePoint);
 
+            // Windows refuses to delete a read-only entry, and an undeleted home is review context
+            // left on disk.
+            if (!isLink && attributes.HasFlag(FileAttributes.ReadOnly))
+                File.SetAttributes(entry, attributes & ~FileAttributes.ReadOnly);
+
             if (isDirectory && isLink) Directory.Delete(entry);   // the link; its target is untouched
             else if (isDirectory)      DeleteTreeNoFollow(entry);
             else                       File.Delete(entry);
@@ -147,39 +153,21 @@ internal static class KiroReviewerHome {
         Directory.Delete(path);
     }
 
-    const UnixFileMode OwnerOnly =
-        UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
-
     /// <summary>
-    /// Creates a directory that is owner-only FROM ITS FIRST INSTANT, and verifies it.
-    ///
-    /// <para>Not create-then-chmod: that leaves a window in which the directory exists at the default
-    /// umask, and the thing written into it is review context. .NET's mode-carrying overload closes
-    /// the window at the syscall.</para>
-    ///
-    /// <para>And not best-effort. LaunchConsentStore can swallow a failure because it degrades to a safe
-    /// default; here the mode IS the protection. A POSIX host where it cannot be achieved must not run a
-    /// reviewer at all, so this throws and the launch fails.</para>
+    /// Creates a directory owner-only from its first instant (<c>0700</c>, or a protected DACL for the
+    /// user and SYSTEM on Windows, inherited by what Kiro writes beneath it) and reads it back. Not
+    /// best-effort: the restriction is the protection for the transcript, so a host that cannot achieve
+    /// or confirm it refuses the launch.
     /// </summary>
     static void CreateOwnerOnly(string path) {
-        if (OperatingSystem.IsWindows()) {
-            // Unreachable in production: KiroReviewerCapability refuses Windows before any launch.
-            // Kept total so a direct call in a test cannot silently create a world-readable directory.
-            throw new PlatformNotSupportedException(
-                "kiro_reviewer_unsupported_platform: a reviewer home cannot be created owner-only here.");
-        }
-
-        Directory.CreateDirectory(path, OwnerOnly);
-
-        // An existing directory keeps its own mode — CreateDirectory's mode argument applies only when
-        // it creates. Verifying covers that, and any filesystem that ignores the request.
-        var mode = File.GetUnixFileMode(path);
-
-        if ((mode & (UnixFileMode.GroupRead  | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
-                     UnixFileMode.OtherRead  | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute)) != 0)
+        try {
+            OwnerOnlyDirectory.CreateVerified(path);
+        } catch (Exception ex) {
             throw new InvalidOperationException(
-                $"kiro_reviewer_home_not_owner_only: '{path}' is mode {mode}. The reviewer's transcript, "
-              + "and so the review context, would be readable by other users on this host.");
+                $"kiro_reviewer_home_not_owner_only: '{path}' could not be made owner-only ({ex.Message}). "
+              + "The reviewer's transcript, and so the review context, would be readable by other users "
+              + "on this host.", ex);
+        }
     }
 
     static string Sanitize(string value) =>

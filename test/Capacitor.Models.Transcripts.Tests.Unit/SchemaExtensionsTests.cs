@@ -7,9 +7,12 @@ public class SchemaExtensionsTests {
     [Test]
     public async Task Flags_and_text_read_from_one_slug_and_absent_reads_as_false_or_null() {
         var evt = new UserMessageReceived { Content = "x" };
-        var slug = new Struct();
-        slug.Fields["is_meta"] = Value.ForBool(true);
-        slug.Fields["origin_kind"] = Value.ForString("task-notification");
+        var slug = new Struct {
+            Fields = {
+                ["is_meta"]     = Value.ForBool(true),
+                ["origin_kind"] = Value.ForString("task-notification"),
+            },
+        };
         evt.Extensions["claude_code"] = slug;
 
         var read = SchemaExtensions.Slug(evt, "claude_code");

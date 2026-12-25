@@ -13,7 +13,7 @@ namespace Capacitor.Cli.Tests.Integration.Config;
 /// </summary>
 // Not Windows: an https probe against the plain-HTTP WireMock server (localhost/::1 resolution,
 // TLS to an HTTP port) is environment-flaky there.
-[RunOn(OS.Linux | OS.MacOs)]
+[RunOn(OS.Linux | OS.MacOS)]
 public class ServerUrlProbeIntegrationTests : IDisposable {
     static readonly Func<string, TimeSpan, CancellationToken, Task<bool>> Probe =
         ServerUrlNormalizer.ProbeWith(new FixedCapacitorHttpClient());

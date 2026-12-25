@@ -1,5 +1,3 @@
-CreateOwnerOnly(string)
 ReadAsync(string, CancellationToken)
-StartMemoryIndexTask(string, string?, bool, bool, bool, TimeSpan)
 SweepStale(string, string, ILogger?)
 TimedDispatchToolCallAsync(JsonNode, JsonObject)

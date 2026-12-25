@@ -41,8 +41,8 @@ public class CodexAppServerLiveSmokeTests {
             RedirectStandardOutput = true,
             RedirectStandardError  = true,
             UseShellExecute        = false,
+            Environment            = { ["CODEX_HOME"] = codexHome.Path },
         };
-        psi.Environment["CODEX_HOME"] = codexHome.Path;
 
         var process = Process.Start(psi) ?? throw new InvalidOperationException("codex app-server did not start.");
         await using var child = new AcpChildProcess(process, NullLogger<AcpChildProcess>.Instance, TimeProvider.System, vendor: "codex");

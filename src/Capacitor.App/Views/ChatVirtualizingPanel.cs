@@ -348,7 +348,7 @@ public sealed class ChatVirtualizingPanel : VirtualizingPanel {
         var reserve = _starts[0];
         var shown = reserve >= BandHeight && _viewport.Height > 0 && _viewport.Top < reserve && _viewport.Bottom > 0;
         if (!shown) {
-            if (_band is not null) _band.IsVisible = false;
+            _band?.IsVisible = false;
             return;
         }
         var band = EnsureBand();
@@ -572,10 +572,11 @@ public sealed class ChatVirtualizingPanel : VirtualizingPanel {
     internal (ChatItemViewModel Row, ChatMessageKey Key, double Within)? GetReadingAnchor() {
         if (_viewport.Height <= 0 || _starts.Length != Items.Count + 1 || Items.Count == 0) return null;
         var top = ViewTop;
-        for (var index = IndexAt(top); index < Items.Count && _starts[index] < _viewport.Bottom; index++)
+        for (var index = IndexAt(top); index < Items.Count && _starts[index] < _viewport.Bottom; index++) {
             if (Items[index] is ChatItemViewModel { SelectionKey: { Line: >= 0 } key } row && _realized.ContainsKey(index)
                 && _starts[index + 1] > _starts[index])
                 return (row, key, top - _starts[index]);
+        }
         return null;
     }
 
