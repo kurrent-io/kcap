@@ -28,6 +28,7 @@ internal sealed partial class InputLog {
     readonly TimeProvider _time;
     readonly ILogger _logger;
     readonly string _key;
+    readonly bool _keepsUnplaced;
     readonly Lock _gate = new();
     readonly List<InputLogEntry> _entries = [];
     readonly List<InputLogMatch> _matches = [];
@@ -45,12 +46,15 @@ internal sealed partial class InputLog {
 
     /// <summary>Loads what <paramref name="path"/> holds. A file that can't be read loads suspended, and so does one
     /// whose last entry may or may not have reached the terminal</summary>
+    /// <param name="keepsUnplaced">Keeps the rows it marked unplaced too, for this machine's history, which can read them
+    /// after the next process started the log over. A row only sent is then no longer the log's to answer for</param>
     /// <param name="key">The source it stamps, as its log lines name it; its file's name when not given</param>
-    public InputLog(string path, TimeProvider time, ILogger? logger = null, string? key = null) {
-        _path   = path;
-        _time   = time;
-        _logger = logger ?? NullLogger.Instance;
-        _key    = key ?? Path.GetFileNameWithoutExtension(path);
+    public InputLog(string path, TimeProvider time, ILogger? logger = null, bool keepsUnplaced = false, string? key = null) {
+        _path          = path;
+        _time          = time;
+        _logger        = logger ?? NullLogger.Instance;
+        _keepsUnplaced = keepsUnplaced;
+        _key           = key ?? Path.GetFileNameWithoutExtension(path);
 
         Load();
     }
@@ -188,9 +192,14 @@ internal sealed partial class InputLog {
     }
 
     LineStamp Unplace(int lineNumber, string lineHash, string reason) {
-        SuspendLocked(reason);
-        _matches.Add(new InputLogMatch(lineNumber, lineHash, DispatchId: null, AgentId: null, Local: false) { Unplaced = true });
-        Persist();
+        var changed = SuspendLocked(reason);
+
+        if (_keepsUnplaced) {
+            _matches.Add(new InputLogMatch(lineNumber, lineHash, DispatchId: null, AgentId: null, Local: false) { Unplaced = true });
+            changed = true;
+        }
+
+        if (changed) Persist();
 
         return LineStamp.Unplaced(lineNumber);
     }
@@ -213,18 +222,22 @@ internal sealed partial class InputLog {
 
     static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
-    void Load() {
-        InputLogState? state;
+    /// <summary><see cref="IsOwed"/> of the log at <paramref name="path"/>, without opening it. One that can't be read
+    /// has no answer left to give</summary>
+    public static bool IsOwedAt(string path) => Read(path) is { Matches.Count: > 0 };
 
+    static InputLogState? Read(string path) {
         try {
-            if (!File.Exists(_path)) return;
-
-            state = JsonSerializer.Deserialize(File.ReadAllText(_path), InputLogJsonContext.Default.InputLogState);
+            return JsonSerializer.Deserialize(File.ReadAllText(path), InputLogJsonContext.Default.InputLogState);
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) {
-            state = null;
+            return null;
         }
+    }
 
-        if (state is not { Entries: { } entries, Matches: { } matches }
+    void Load() {
+        if (!File.Exists(_path)) return;
+
+        if (Read(_path) is not { Entries: { } entries, Matches: { } matches } state
          || entries.Any(entry => entry?.TextHash is null) || matches.Any(match => match?.LineHash is null)) {
             SuspendLocked("its file could not be read");
 
@@ -238,7 +251,7 @@ internal sealed partial class InputLog {
         _suspendedAt         = state.SuspendedAt;
         _unfollowed          = state.Unfollowed;
         _entries.AddRange(entries);
-        _matches.AddRange(matches);
+        _matches.AddRange(_keepsUnplaced ? matches : matches.Where(match => !match.Unplaced));
 
         if (_entries.Any(entry => !entry.Written)) SuspendLocked("a message may or may not have reached the terminal before a restart");
     }

@@ -11,7 +11,9 @@ public class InputLogsTests {
 
     FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 11, 23, 10, 0, 0, TimeSpan.Zero));
 
-    InputLogs Logs() => new(Tmp.PathTo("input-logs"), Time, NullLogger.Instance);
+    InputLogs Logs(bool forHistory = false) => new(Tmp.PathTo("input-logs"), Time, forHistory, NullLogger.Instance);
+
+    static bool NoneDisabled(string session) => false;
 
     string Left(InputLogs logs, string key, TimeSpan age) {
         var path = logs.PathFor(key);
@@ -28,7 +30,7 @@ public class InputLogsTests {
         var stale  = Left(logs, "stale-session", InputLogs.Retention + TimeSpan.FromHours(1));
         var recent = Left(logs, "recent-session", InputLogs.Retention - TimeSpan.FromHours(1));
 
-        logs.Reap([]);
+        logs.Reap(NoneDisabled, []);
 
         await Assert.That(File.Exists(stale)).IsFalse();
         await Assert.That(File.Exists(recent)).IsTrue();
@@ -41,7 +43,7 @@ public class InputLogsTests {
         var restored = Left(logs, "restored-session", TimeSpan.FromDays(90));
         var hashed   = Left(logs, "vendor/spelled:session", TimeSpan.FromDays(90));
 
-        logs.Reap(["restored-session", "vendor/spelled:session"]);
+        logs.Reap(NoneDisabled, ["restored-session", "vendor/spelled:session"]);
 
         await Assert.That(File.Exists(restored)).IsTrue();
         await Assert.That(File.Exists(hashed)).IsTrue();
@@ -53,15 +55,40 @@ public class InputLogsTests {
         var held = Left(logs, "held-session", TimeSpan.FromDays(90));
         logs.Open("held-session");
 
-        logs.Reap([]);
+        logs.Reap(NoneDisabled, []);
 
         await Assert.That(File.Exists(held)).IsTrue();
     }
 
     [Test]
     public async Task A_daemon_with_no_logs_yet_reaps_nothing() {
-        Logs().Reap([]);
+        Logs().Reap(NoneDisabled, []);
 
         await Assert.That(Directory.Exists(Tmp.PathTo("input-logs"))).IsFalse();
+    }
+
+    /// <summary>Only the log still knows who sent the row, however long history takes to come for it.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_log_owed_to_history_outlives_its_source_and_the_month(bool forHistory) {
+        var logs = Logs(forHistory);
+        Place(logs, "ended");
+        Place(logs, "stale");
+        Place(logs, "disabled");
+
+        logs.Delete("ended");
+        foreach (var key in new[] { "stale", "disabled" }) File.SetLastWriteTimeUtc(logs.PathFor(key), (Time.GetUtcNow() - TimeSpan.FromDays(90)).UtcDateTime);
+        Logs(forHistory).Reap(session => session == "disabled", []);
+
+        await Assert.That(File.Exists(logs.PathFor("ended"))).IsEqualTo(forHistory);
+        await Assert.That(File.Exists(logs.PathFor("stale"))).IsEqualTo(forHistory);
+        await Assert.That(File.Exists(logs.PathFor("disabled"))).IsFalse();
+    }
+
+    static void Place(InputLogs logs, string key) {
+        var log = logs.Open(key);
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(Guid.NewGuid(), "agent-1"), "run the tests"));
+        log.Match(0, "line 0", "run the tests");
     }
 }

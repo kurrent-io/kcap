@@ -1313,6 +1313,55 @@ public class DaemonRecorderTests {
         await Assert.That(await store.ReadAsync(Session, 0, CancellationToken.None).AnyAsync()).IsFalse();
     }
 
+    /// <summary>A launch goes on without the source rather than wait for a disk, and whoever asks again is still told that
+    /// history has not stopped.</summary>
+    [Test]
+    public async Task History_that_will_not_stop_holds_up_neither_a_launch_nor_a_shutdown() {
+        using var store   = Store();
+        var       stuck   = new StuckHistory(store);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => stuck);
+        var time   = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var source = LeftBehind();
+        await using var recorder = NewRecorder(time: time, probe: new RecordingProbe(), history: history);
+
+        var restore = recorder.RestoreAsync(InScope, CancellationToken.None);
+        time.Advance(DaemonRecorder.AnswerWait);
+        await restore.WithinDeadlineAsync("the restore");
+        await stuck.Reached.WithinDeadlineAsync("history to reach its store");
+
+        try {
+            await Assert.That(await Within(recorder.ClaimAsync(source, CancellationToken.None), DaemonRecorder.RecoveryStopBound)).IsFalse();
+            await Assert.That(Claims.Read(source.Key)).IsEqualTo(RecorderClaimState.None);
+            await Assert.That(await Within(recorder.InputLogForUnclaimedLaunchAsync(source, CancellationToken.None), DaemonRecorder.RecoveryStopBound)).IsNull();
+            await Assert.That(File.Exists(InputLogPath())).IsFalse();
+
+            for (var asked = 0; asked < 2; asked++)
+                await Assert.That(await Within(recorder.DisableSessionAsync(Session, CancellationToken.None), DaemonRecorder.DisableBound)).IsEqualTo(RecordingDisable.StillStopping);
+
+            // The end of the daemon asks twice and waits once.
+            await Within(Ending(), DaemonRecorder.ShutdownBound);
+        } finally {
+            stuck.Release();
+        }
+
+        await WaitHarness.PollUntilAsync(async () => await recorder.DisableSessionAsync(Session, CancellationToken.None) is RecordingDisable.NotHeld, "history to stop");
+
+        async Task<bool> Ending() {
+            await recorder.StopAsync(_ => true, CancellationToken.None);
+            await recorder.DisposeAsync();
+
+            return true;
+        }
+
+        async Task<T> Within<T>(Task<T> work, TimeSpan bound) {
+            var started = time.GetUtcNow();
+            await Stepping(time, () => work.IsCompleted);
+            await Assert.That(time.GetUtcNow() - started).IsLessThanOrEqualTo(bound + TimeSpan.FromSeconds(1));
+
+            return await work;
+        }
+    }
+
     string InputLogPath(string key = Session) => Path.Combine(Daemons.Store.StateDirectory(Name), "input-logs", $"{key}.json");
 
     /// <summary>Only a hosted agent's own transcript holds rows made from messages this daemon wrote, and only a launch

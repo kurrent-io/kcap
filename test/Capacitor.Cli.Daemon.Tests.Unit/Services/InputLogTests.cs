@@ -19,10 +19,12 @@ public class InputLogTests {
 
     string LogPath => Tmp.PathTo("input-logs", "session.json");
 
-    InputLog Open() => new(LogPath, Time);
+    InputLog Open(bool keepsUnplaced = false) => new(LogPath, Time, keepsUnplaced: keepsUnplaced);
 
-    InputLog Written(params (InputAuthor Author, string Text)[] messages) {
-        var log = Open();
+    InputLog Written(params (InputAuthor Author, string Text)[] messages) => Written(keepsUnplaced: false, messages);
+
+    InputLog Written(bool keepsUnplaced, params (InputAuthor Author, string Text)[] messages) {
+        var log = Open(keepsUnplaced);
         foreach (var (author, text) in messages) log.MarkWritten(log.AppendPending(author, text));
 
         return log;
@@ -143,13 +145,29 @@ public class InputLogTests {
     /// <summary>History that fell behind reads the row again after the session's next process has started the log over.</summary>
     [Test]
     public async Task A_row_said_to_be_nobodys_stays_so_for_a_later_reader() {
-        var log = Written((InputAuthor.Dispatch(First, Agent), "run the tests"));
+        var log = Written(keepsUnplaced: true, (InputAuthor.Dispatch(First, Agent), "run the tests"));
         await Assert.That(log.Match(3, "line 3", "typed at the terminal")).IsEqualTo(LineStamp.Unplaced(3));
 
         log.ResetForNewProcess(firstLine: 4);
 
         await Assert.That(log.Match(3, "line 3", "typed at the terminal")).IsEqualTo(LineStamp.Unplaced(3));
-        await Assert.That(Open().Match(3, "line 3", "typed at the terminal")).IsEqualTo(LineStamp.Unplaced(3));
+        await Assert.That(Open(keepsUnplaced: true).Match(3, "line 3", "typed at the terminal")).IsEqualTo(LineStamp.Unplaced(3));
+    }
+
+    /// <summary>What a send repeats after the log started over does not depend on history having been on: the row is no
+    /// longer the log's, whoever wrote the file.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Without_history_a_row_from_before_the_next_process_is_resent_unstamped(bool historyWasOn) {
+        var log = Written(historyWasOn, (InputAuthor.Dispatch(First, Agent), "run the tests"));
+        await Assert.That(log.Match(3, "line 3", "typed at the terminal")).IsEqualTo(LineStamp.Unplaced(3));
+
+        var restarted = Open();
+        restarted.ResetForNewProcess(firstLine: 4);
+
+        await Assert.That(restarted.Match(3, "line 3", "typed at the terminal")).IsNull();
+        await Assert.That(restarted.IsSuspended).IsFalse();
     }
 
     [Test]
@@ -265,7 +283,7 @@ public class InputLogTests {
     [Test]
     public async Task A_suspension_logs_its_reason_once() {
         var logger = new CapturingLogger<InputLog>();
-        var log    = new InputLog(LogPath, Time, logger, "session-1");
+        var log    = new InputLog(LogPath, Time, logger, key: "session-1");
         log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(First, Agent), "run the tests"));
 
         await Assert.That(log.Match(3, "line 3", "typed at the terminal")).IsEqualTo(LineStamp.Unplaced(3));
@@ -289,7 +307,7 @@ public class InputLogTests {
     public async Task A_log_that_cannot_be_written_warns_and_suspends() {
         var logger  = new CapturingLogger<InputLog>();
         var blocker = Tmp.CreateFile("blocker");
-        var log     = new InputLog(Path.Combine(blocker, "session.json"), Time, logger, "session-1");
+        var log     = new InputLog(Path.Combine(blocker, "session.json"), Time, logger, key: "session-1");
 
         log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(First, Agent), "run the tests"));
 
