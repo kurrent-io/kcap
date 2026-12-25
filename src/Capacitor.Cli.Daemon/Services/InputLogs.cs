@@ -23,7 +23,10 @@ internal sealed class InputLogs(string directory, TimeProvider time, bool forHis
         lock (_gate) return FindLocked(key);
     }
 
-    InputLog? FindLocked(string key) => _logs.GetValueOrDefault(key) ?? (File.Exists(PathFor(key)) ? OpenLocked(key) : null);
+    InputLog? FindLocked(string key) => _logs.GetValueOrDefault(key) ?? (IsLeft(PathFor(key)) ? OpenLocked(key) : null);
+
+    // History can't do without one that is there and out of reach.
+    bool IsLeft(string path) => forHistory ? InputLog.MayBeAt(path) : File.Exists(path);
 
     InputLog OpenLocked(string key) {
         if (!_logs.TryGetValue(key, out var log)) _logs[key] = log = new InputLog(PathFor(key), time, logger, forHistory, key);
@@ -39,7 +42,7 @@ internal sealed class InputLogs(string directory, TimeProvider time, bool forHis
             if (_logs.Remove(key, out var log)) log.Retire();
 
             try {
-                File.Delete(PathFor(key));
+                InputLog.DeleteAt(PathFor(key));
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
                 // A file left behind holds hashes only, and the next launch of the session resets it.
             }
@@ -66,7 +69,7 @@ internal sealed class InputLogs(string directory, TimeProvider time, bool forHis
                         if (kept.Contains(file) || now - File.GetLastWriteTimeUtc(file) <= Retention) continue;
                         if (forHistory && InputLog.IsOwedAt(file) && !isDisabled(Path.GetFileNameWithoutExtension(file))) continue;
 
-                        File.Delete(file);
+                        InputLog.DeleteAt(file);
                     } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
                         logger.LogDebug(ex, "Could not delete the stale input log {File}", file);
                     }

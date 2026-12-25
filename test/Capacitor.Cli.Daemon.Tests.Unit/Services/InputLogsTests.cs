@@ -136,6 +136,68 @@ public class InputLogsTests {
         }
     }
 
+    [Test, RunOn(OS.Linux | OS.MacOS)]
+    public async Task A_log_out_of_reach_is_not_taken_for_none() {
+        if (OperatingSystem.IsWindows()) return;
+
+        var logs = Logs(forHistory: true);
+        Place(logs, "kept");
+        var placed    = logs.Open("kept").Match(0, "line 0", "run the tests");
+        var directory = Path.GetDirectoryName(logs.PathFor("kept"))!;
+        InputLog? found;
+
+        File.SetUnixFileMode(directory, UnixFileMode.None);
+
+        try {
+            found = Logs(forHistory: true).Find("kept");
+            await Assert.That(found?.IsReady).IsFalse();
+        } finally {
+            File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        await Assert.That(found!.IsReady).IsTrue();
+        await Assert.That(found.Match(0, "line 0", "run the tests")).IsEqualTo(placed);
+        await Assert.That(Logs(forHistory: true).Find("none")).IsNull();
+    }
+
+    /// <summary>The file still has a message of the last process waiting for its row, and the new process was sent the same
+    /// words by someone else.</summary>
+    [Test, RunOn(OS.Linux | OS.MacOS)]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_daemon_that_starts_before_the_log_is_read_again_gives_no_row_to_an_older_message(bool directory) {
+        if (OperatingSystem.IsWindows()) return;
+
+        var logs = Logs(forHistory: true);
+        Place(logs, "kept");
+        var log    = logs.Open("kept");
+        var placed = log.Match(0, "line 0", "run the tests");
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(Guid.NewGuid(), "agent-1"), "go"));
+
+        var path     = directory ? Path.GetDirectoryName(logs.PathFor("kept"))! : logs.PathFor("kept");
+        var readable = File.GetUnixFileMode(path);
+        File.SetUnixFileMode(path, UnixFileMode.None);
+
+        try {
+            var blind = Logs(forHistory: true).Open("kept");
+            blind.ResetForNewProcess(1);
+            await Assert.That(blind.Match(1, "line 1", "go")).IsEqualTo(LineStamp.Unplaced(1));
+        } finally {
+            File.SetUnixFileMode(path, readable);
+        }
+
+        foreach (var next in new[] { Logs(forHistory: true).Find("kept")!, Logs(forHistory: true).Find("kept")! }) {
+            await Assert.That(next.Match(0, "line 0", "run the tests")).IsEqualTo(placed);
+            await Assert.That(next.Match(1, "line 1", "go")).IsEqualTo(LineStamp.Unplaced(1));
+        }
+
+        // The next process is followed as any other.
+        var again = Logs(forHistory: true).Open("kept");
+        again.ResetForNewProcess(2);
+        await Assert.That(again.IsSuspended).IsFalse();
+        await Assert.That(Logs(forHistory: true).Open("kept").IsSuspended).IsFalse();
+    }
+
     static void Place(InputLogs logs, string key) {
         var log = logs.Open(key);
         log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(Guid.NewGuid(), "agent-1"), "run the tests"));
