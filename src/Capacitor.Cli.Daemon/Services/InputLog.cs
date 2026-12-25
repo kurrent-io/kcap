@@ -225,7 +225,12 @@ internal sealed partial class InputLog {
     void Update(long position, Func<InputLogEntry, InputLogEntry>? change) {
         lock (_gate) {
             var index = _entries.FindIndex(entry => entry.Position == position);
-            if (index < 0) return;
+
+            if (index < 0) {
+                if (!IsReadyLocked) Persist();
+
+                return;
+            }
 
             if (change is null) _entries.RemoveAt(index);
             else _entries[index] = change(_entries[index]);

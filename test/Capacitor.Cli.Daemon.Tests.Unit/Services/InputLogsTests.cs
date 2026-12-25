@@ -306,6 +306,30 @@ public class InputLogsTests {
         await Assert.That(Logs(forHistory: true).Open("kept").Match(2, "line 2", "go")).IsEqualTo(LineStamp.Unplaced(2));
     }
 
+    /// <summary>The row can be read before its paste is marked written, and by then the disk may take the match.</summary>
+    [Test, RunOn(OS.Linux | OS.MacOS)]
+    public async Task A_message_marked_written_after_its_row_writes_down_the_match_the_disk_refused() {
+        if (OperatingSystem.IsWindows()) return;
+
+        var logs      = Logs(forHistory: true);
+        var log       = logs.Open("kept");
+        var at        = log.AppendPending(InputAuthor.Dispatch(Guid.NewGuid(), "agent-1"), "go");
+        var directory = Path.GetDirectoryName(logs.PathFor("kept"))!;
+        LineStamp? told;
+        File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+
+        try {
+            told = log.Match(1, "line 1", "go");
+        } finally {
+            File.SetUnixFileMode(directory, OwnerOnly | UnixFileMode.UserExecute);
+        }
+
+        log.MarkWritten(at);
+
+        await Assert.That(told?.DispatchId).IsNotNull();
+        await Assert.That(Logs(forHistory: true).Open("kept").Match(1, "line 1", "go")).IsEqualTo(told);
+    }
+
     /// <summary>Beside a recent log, or alone, one moved aside is kept while history can still want it.</summary>
     [Test, RunOn(OS.Linux | OS.MacOS)]
     public async Task A_log_moved_aside_is_reaped_only_once_nobody_wants_it() {
