@@ -1330,6 +1330,15 @@ public class DaemonRecorderTests {
         await stuck.Reached.WithinDeadlineAsync("history to reach its store");
 
         try {
+            // Another daemon taking the source meanwhile holds the lock, so the claim is not this daemon's to remove.
+            Claims.TryTake(source.Key, Name, isHosted: true);
+            await using (new FileStream(Paths.SpawnLockFile(source.Key), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None)) {
+                var refused = recorder.ClaimAsync(source, CancellationToken.None);
+                await Stepping(time, () => refused.IsCompleted);
+                await Assert.That(await refused).IsFalse();
+                await Assert.That(Claims.Read(source.Key)).IsNotEqualTo(RecorderClaimState.None);
+            }
+
             await Assert.That(await Within(recorder.ClaimAsync(source, CancellationToken.None), DaemonRecorder.RecoveryStopBound)).IsFalse();
             await Assert.That(Claims.Read(source.Key)).IsEqualTo(RecorderClaimState.None);
             await Assert.That(await Within(recorder.InputLogForUnclaimedLaunchAsync(source, CancellationToken.None), DaemonRecorder.RecoveryStopBound)).IsNull();
@@ -1360,6 +1369,38 @@ public class DaemonRecorderTests {
 
             return await work;
         }
+    }
+
+    /// <summary>The server answers while the history kept ahead of it still reads the log, so the source is restored beside
+    /// it. A launch starts the log over only once that has stopped.</summary>
+    [Test]
+    public async Task A_launch_does_not_take_a_restored_source_from_history_that_will_not_stop() {
+        using var store   = Store();
+        var       stuck   = new StuckHistory(store);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => stuck);
+        var time   = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var probe  = new RecordingProbe();
+        var source = LeftBehind();
+        await using var recorder = NewRecorder(time: time, probe: probe, history: history);
+
+        var restore = recorder.RestoreAsync(InScope, CancellationToken.None);
+        time.Advance(DaemonRecorder.AnswerWait);
+        await restore.WithinDeadlineAsync("the restore");
+        await stuck.Reached.WithinDeadlineAsync("history to reach its store");
+
+        try {
+            probe.Report(true);
+            await Stepping(time, () => recorder.Holds(source.Key));
+
+            var refused = recorder.ClaimAsync(source, CancellationToken.None);
+            await Stepping(time, () => refused.IsCompleted);
+            await Assert.That(await refused).IsFalse();
+        } finally {
+            stuck.Release();
+        }
+
+        var claimed = recorder.ClaimAsync(source, CancellationToken.None);
+        await Assert.That(await claimed.WithinDeadlineAsync("the claim")).IsTrue();
     }
 
     string InputLogPath(string key = Session) => Path.Combine(Daemons.Store.StateDirectory(Name), "input-logs", $"{key}.json");

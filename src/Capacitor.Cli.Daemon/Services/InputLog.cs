@@ -43,6 +43,7 @@ internal sealed partial class InputLog {
     bool _unfollowed;
     bool _retired;
     bool _writeFailing;
+    bool _unread;
 
     /// <summary>Loads what <paramref name="path"/> holds. A file that can't be read loads suspended, and so does one
     /// whose last entry may or may not have reached the terminal</summary>
@@ -65,10 +66,11 @@ internal sealed partial class InputLog {
         }
     }
 
-    /// <summary>A reader of the lines, the server's or this machine's history, has yet to take some decision made here.</summary>
+    /// <summary>A reader of the lines, the server's or this machine's history, has yet to take some decision made here, or
+    /// its file could not be read to tell.</summary>
     public bool IsOwed {
         get {
-            lock (_gate) return _matches.Count > 0;
+            lock (_gate) return _matches.Count > 0 || _unread;
         }
     }
 
@@ -222,22 +224,30 @@ internal sealed partial class InputLog {
 
     static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
-    /// <summary><see cref="IsOwed"/> of the log at <paramref name="path"/>, without opening it. One that can't be read
-    /// has no answer left to give</summary>
-    public static bool IsOwedAt(string path) => Read(path) is { Matches.Count: > 0 };
+    /// <summary><see cref="IsOwed"/> of the log at <paramref name="path"/>, without opening it. A damaged one has no answer
+    /// left to give</summary>
+    public static bool IsOwedAt(string path) => !TryRead(path, out var state) || state is { Matches.Count: > 0 };
 
-    static InputLogState? Read(string path) {
+    /// <summary>False when the file can't be read now. A damaged one gives no state</summary>
+    static bool TryRead(string path, out InputLogState? state) {
+        state = null;
+
         try {
-            return JsonSerializer.Deserialize(File.ReadAllText(path), InputLogJsonContext.Default.InputLogState);
-        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) {
-            return null;
+            state = JsonSerializer.Deserialize(File.ReadAllText(path), InputLogJsonContext.Default.InputLogState);
+        } catch (JsonException) {
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            return false;
         }
+
+        return true;
     }
 
     void Load() {
         if (!File.Exists(_path)) return;
 
-        if (Read(_path) is not { Entries: { } entries, Matches: { } matches } state
+        _unread = !TryRead(_path, out var state);
+
+        if (state is not { Entries: { } entries, Matches: { } matches }
          || entries.Any(entry => entry?.TextHash is null) || matches.Any(match => match?.LineHash is null)) {
             SuspendLocked("its file could not be read");
 
@@ -271,6 +281,7 @@ internal sealed partial class InputLog {
 
             AtomicFile.Replace(_path, JsonSerializer.Serialize(state, InputLogJsonContext.Default.InputLogState), OwnerOnly, followLink: false, durable: true);
             _writeFailing = false;
+            _unread       = false;
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             if (!_writeFailing) LogUnwritable(ex, _key, _path);
             _writeFailing = true;

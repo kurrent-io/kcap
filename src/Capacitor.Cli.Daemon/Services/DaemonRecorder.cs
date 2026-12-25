@@ -233,7 +233,10 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
         }
 
         using (gate) {
-            return _sources.TryGetValue(source.Key, out var held) ? !IsLeaving(held) : await TakeAsync(source, ct) is not null;
+            if (!_sources.TryGetValue(source.Key, out var held)) return await TakeAsync(source, ct) is not null;
+
+            // A restored source can still have the history kept ahead of it on the log that the launch starts over.
+            return !IsLeaving(held) && await StopRecoveryAsync(source.Key, ct);
         }
     }
 
@@ -799,7 +802,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     async Task<Tracked?> TakeAsync(RecordedSource source, CancellationToken ct) {
         // A launch would start the log over. Without the claim a hook's watcher can have the source instead.
         if (!await StopRecoveryAsync(source.Key, ct)) {
-            LetGoOfClaim(source.Key);
+            await LetGoOfOwnClaimAsync(source.Key, ct);
 
             return null;
         }

@@ -1,6 +1,7 @@
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
+using TUnit.Core.Enums;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
@@ -84,6 +85,24 @@ public class InputLogsTests {
         await Assert.That(File.Exists(logs.PathFor("ended"))).IsEqualTo(forHistory);
         await Assert.That(File.Exists(logs.PathFor("stale"))).IsEqualTo(forHistory);
         await Assert.That(File.Exists(logs.PathFor("disabled"))).IsFalse();
+    }
+
+    [Test, RunOn(OS.Linux | OS.MacOS)]
+    public async Task A_log_that_cannot_be_read_now_may_be_owed_and_is_kept() {
+        if (OperatingSystem.IsWindows()) return;
+
+        var logs = Logs(forHistory: true);
+        Place(logs, "stale");
+        var path = logs.PathFor("stale");
+        File.SetLastWriteTimeUtc(path, (Time.GetUtcNow() - TimeSpan.FromDays(90)).UtcDateTime);
+        File.SetUnixFileMode(path, UnixFileMode.None);
+
+        var next = Logs(forHistory: true);
+        next.Reap(NoneDisabled, []);
+        await Assert.That(File.Exists(path)).IsTrue();
+
+        next.Delete("stale");
+        await Assert.That(File.Exists(path)).IsTrue();
     }
 
     static void Place(InputLogs logs, string key) {
