@@ -186,14 +186,14 @@ sealed class HistoryRecorder(
         if (captured.Consumed == 0 && lines.Count > 0)
             return await HoldAsync(HistoryBlockReason.RedactionHeld, "Redacting the line takes longer than allowed so far").ConfigureAwait(false);
 
-        ct.ThrowIfCancellationRequested();
-
-        // Reading and redacting can take a while, and placing a line's sender is not undone.
-        if (!IsOurs()) return await EndAsync(NotOurs).ConfigureAwait(false);
-
         // A stamp kept is kept for good.
         if (!stampers.Keeping.IsReady)
             return await HoldAsync(HistoryBlockReason.StorageUnavailable, "What says who sent the messages can't be read now").ConfigureAwait(false);
+
+        ct.ThrowIfCancellationRequested();
+
+        // All of that can take a while, and placing a line's sender is not undone.
+        if (!IsOurs()) return await EndAsync(NotOurs).ConfigureAwait(false);
 
         if (Project(lines, captured) is not { } events) return true;
 

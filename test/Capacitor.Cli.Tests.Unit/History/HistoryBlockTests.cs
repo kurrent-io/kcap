@@ -305,7 +305,7 @@ public class HistoryBlockTests {
     [Test]
     public async Task History_waits_while_nothing_can_say_who_sent_the_lines() {
         var path  = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
-        var inner = new Placements { IsReady = false };
+        var inner = new Placements { Ready = () => false };
         using var machine = new HistoryMachine();
         var recorder = machine.Recorder(path, stamper: new SharedRowStamper(inner));
 
@@ -313,10 +313,24 @@ public class HistoryBlockTests {
         await Assert.That(machine.Reported().Single().Reason).IsEqualTo(HistoryBlockReason.StorageUnavailable);
         await Assert.That(await machine.EventsAsync()).IsEmpty();
 
-        inner.IsReady = true;
+        inner.Ready = () => true;
         while (await recorder.StepAsync(final: false, CancellationToken.None)) { }
         await Assert.That(machine.Reported()).IsEmpty();
         await Assert.That(await machine.EventsAsync()).IsNotEmpty();
+    }
+
+    [Test]
+    public async Task A_recorder_that_loses_the_source_while_it_looks_who_sent_the_lines_places_none() {
+        var path  = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
+        var mine  = true;
+        var inner = new Placements { Ready = () => !(mine = false) };
+        using var machine = new HistoryMachine();
+        var recorder = machine.Recorder(path, stamper: new SharedRowStamper(inner), mayRecord: () => mine);
+
+        await recorder.StepAsync(final: false, CancellationToken.None);
+
+        await Assert.That(recorder.Ended).IsTrue();
+        await Assert.That(inner.Asked).IsEmpty();
     }
 
     /// <summary>Its successor can have the source by the time what held it up comes back.</summary>
@@ -520,7 +534,9 @@ public class HistoryBlockTests {
         public List<int> Asked   { get; } = [];
         public List<int> Through { get; } = [];
 
-        public bool IsReady { get; set; } = true;
+        public Func<bool> Ready { get; set; } = () => true;
+
+        public bool IsReady => Ready();
 
         public LineStamp? StampFor(int lineNumber, string rawLine) {
             Asked.Add(lineNumber);
