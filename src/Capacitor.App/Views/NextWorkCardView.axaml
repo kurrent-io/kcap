@@ -90,14 +90,14 @@
                         <Flyout Placement="BottomEdgeAlignedRight" VerticalOffset="4" FlyoutPresenterClasses="kcapPanel"
                                 Opened="OnMenuOpened" Closed="OnMenuClosed">
                             <StackPanel Spacing="2" Margin="6" MinWidth="190">
-                                <Button Classes="kcapGhost nwbMenuRow" Content="Open in browser" Command="{Binding OpenCommand}"
+                                <Button Classes="kcapGhost kcapMenuRow" Content="Open in browser" Command="{Binding OpenCommand}"
                                         IsVisible="{Binding CanOpenInBrowser}" Click="OnMenuItemClick" />
-                                <Button Classes="kcapGhost nwbMenuRow" Content="Snooze until tomorrow" Command="{Binding SnoozeCommand}"
+                                <Button Classes="kcapGhost kcapMenuRow" Content="Snooze until tomorrow" Command="{Binding SnoozeCommand}"
                                         IsVisible="{Binding IsLooseEnd}" Click="OnMenuItemClick" />
-                                <Button Classes="kcapGhost nwbMenuRow" Content="Mark done" Command="{Binding DoneCommand}"
+                                <Button Classes="kcapGhost kcapMenuRow" Content="Mark done" Command="{Binding DoneCommand}"
                                         IsVisible="{Binding IsLooseEnd}" Click="OnMenuItemClick" />
                                 <Border Height="1" Background="{StaticResource KcapBorderBrush}" Margin="4,3" IsVisible="{Binding HasMenuActions}" />
-                                <Button Classes="kcapGhost nwbMenuRow" Content="Dismiss suggestion" Command="{Binding DismissCommand}"
+                                <Button Classes="kcapGhost kcapMenuRow" Content="Dismiss suggestion" Command="{Binding DismissCommand}"
                                         Click="OnMenuItemClick" />
                             </StackPanel>
                         </Flyout>

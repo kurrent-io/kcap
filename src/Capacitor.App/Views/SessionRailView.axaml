@@ -140,6 +140,7 @@
         </Style>
         <Style Selector="Grid.railHarnessRow Button.railHarnessOnly">
             <Setter Property="Opacity" Value="0" />
+            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Padding" Value="6,2" />
             <Setter Property="MinHeight" Value="24" />
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
@@ -161,12 +162,6 @@
                          Button.railHarness:not(.narrowed):pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSidePressedBrush}" />
         </Style>
-        <Style Selector="Button.railPickerRow">
-            <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="HorizontalContentAlignment" Value="Left" />
-            <Setter Property="Padding" Value="10,6" />
-            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
-        </Style>
         <Style Selector="Button#RailFilterButton">
             <Setter Property="ToolTip.Tip" Value="Session list settings · Default list settings" />
             <Setter Property="AutomationProperties.HelpText" Value="Default list settings. Adjust scope, state, grouping, or sorting." />
@@ -181,6 +176,7 @@
         <!-- The alert reads as a status line that leads to the launcher: no fill at rest or on hover
              (the footer grid clips anything wider), an underline and a brighter chevron instead. -->
         <Style Selector="Button.railAlertLink">
+            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="MinHeight" Value="0" />
         </Style>
@@ -850,13 +846,13 @@
                             <Button.Flyout>
                                 <Flyout Placement="BottomEdgeAlignedLeft" VerticalOffset="4" FlyoutPresenterClasses="kcapPanel sidePaneFlyout">
                                     <StackPanel Spacing="2" Margin="6" MinWidth="160">
-                                        <Button Classes="kcapGhost railPickerRow" Content="No grouping" Click="OnGroupPickerItemClick"
+                                        <Button Classes="kcapGhost kcapMenuRow" Content="No grouping" Click="OnGroupPickerItemClick"
                                                 Command="{Binding SetGroupingCommand}" CommandParameter="{x:Static vm:RailGrouping.None}" />
-                                        <Button Classes="kcapGhost railPickerRow" Content="Repository" Click="OnGroupPickerItemClick"
+                                        <Button Classes="kcapGhost kcapMenuRow" Content="Repository" Click="OnGroupPickerItemClick"
                                                 Command="{Binding SetGroupingCommand}" CommandParameter="{x:Static vm:RailGrouping.Repository}" />
-                                        <Button Classes="kcapGhost railPickerRow" Content="Date" Click="OnGroupPickerItemClick"
+                                        <Button Classes="kcapGhost kcapMenuRow" Content="Date" Click="OnGroupPickerItemClick"
                                                 Command="{Binding SetGroupingCommand}" CommandParameter="{x:Static vm:RailGrouping.Date}" />
-                                        <Button Classes="kcapGhost railPickerRow" Content="Status" Click="OnGroupPickerItemClick"
+                                        <Button Classes="kcapGhost kcapMenuRow" Content="Status" Click="OnGroupPickerItemClick"
                                                 Command="{Binding SetGroupingCommand}" CommandParameter="{x:Static vm:RailGrouping.Status}" />
                                     </StackPanel>
                                 </Flyout>
@@ -873,13 +869,13 @@
                             <Button.Flyout>
                                 <Flyout Placement="BottomEdgeAlignedLeft" VerticalOffset="4" FlyoutPresenterClasses="kcapPanel sidePaneFlyout">
                                     <StackPanel Spacing="2" Margin="6" MinWidth="160">
-                                        <Button Classes="kcapGhost railPickerRow" Content="Last updated" Click="OnSortPickerItemClick"
+                                        <Button Classes="kcapGhost kcapMenuRow" Content="Last updated" Click="OnSortPickerItemClick"
                                                 Command="{Binding SetSortCommand}" CommandParameter="{x:Static vm:RailSort.LastUpdated}" />
-                                        <Button Classes="kcapGhost railPickerRow" Content="Created" Click="OnSortPickerItemClick"
+                                        <Button Classes="kcapGhost kcapMenuRow" Content="Created" Click="OnSortPickerItemClick"
                                                 Command="{Binding SetSortCommand}" CommandParameter="{x:Static vm:RailSort.Created}" />
-                                        <Button Classes="kcapGhost railPickerRow" Content="Title" Click="OnSortPickerItemClick"
+                                        <Button Classes="kcapGhost kcapMenuRow" Content="Title" Click="OnSortPickerItemClick"
                                                 Command="{Binding SetSortCommand}" CommandParameter="{x:Static vm:RailSort.Title}" />
-                                        <Button Classes="kcapGhost railPickerRow" Content="Needs you" Click="OnSortPickerItemClick"
+                                        <Button Classes="kcapGhost kcapMenuRow" Content="Needs you" Click="OnSortPickerItemClick"
                                                 Command="{Binding SetSortCommand}" CommandParameter="{x:Static vm:RailSort.NeedsYou}" />
                                     </StackPanel>
                                 </Flyout>
@@ -1135,7 +1131,7 @@
                             <TextBlock x:Name="RailPriorityText" Text="{Binding BackgroundPriorityText}" TextWrapping="Wrap"
                                        FontSize="{StaticResource KcapFontSizeSmall}" LineHeight="17" Foreground="{StaticResource KcapWarningBrush}"
                                        IsVisible="{Binding BackgroundPriority}" />
-                            <Button x:Name="RailReloadButton" Classes="kcapGhost" Content="Reload" Padding="10,4" FontSize="{StaticResource KcapFontSizeSmall}"
+                            <Button x:Name="RailReloadButton" Classes="kcapGhost kcapCompact" Content="Reload"
                                     HorizontalAlignment="Left"
                                     Command="{Binding ReloadDaemonCommand}" />
                             <TextBlock x:Name="RailReloadFailureText" Text="{Binding ReloadFailureText}" TextWrapping="Wrap"
@@ -1276,11 +1272,10 @@
                                 <Flyout Placement="TopEdgeAlignedRight" VerticalOffset="6"
                                         FlyoutPresenterClasses="kcapPanel sidePaneFlyout">
                                     <StackPanel Spacing="2" Margin="6" MinWidth="188">
-                                        <Button x:Name="RailOpenDashboardButton" Classes="kcapGhost opens"
+                                        <Button x:Name="RailOpenDashboardButton" Classes="kcapGhost kcapMenuRow opens"
                                                 Command="{Binding Web.OpenCommand}" Click="OnHelpFlyoutItemClick"
                                                 IsVisible="{Binding Web.IsVisible, FallbackValue=False}"
-                                                ToolTip.Tip="{Binding Web.Tooltip}" AutomationProperties.Name="{Binding Web.Label}"
-                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,8" FontSize="{StaticResource KcapFontSizeBody}">
+                                                ToolTip.Tip="{Binding Web.Tooltip}" AutomationProperties.Name="{Binding Web.Label}">
                                             <StackPanel Orientation="Horizontal" Spacing="7">
                                                 <TextBlock Text="{Binding Web.Label}" VerticalAlignment="Center" />
                                                 <views:AppIcon Kind="ExternalLink" Size="14" />
@@ -1289,26 +1284,20 @@
                                         <Border Height="1" Margin="8,4" Background="{StaticResource KcapBorderBrush}"
                                                 IsVisible="{Binding Web.IsVisible, FallbackValue=False}" />
                                         <!-- Items that open a browser carry the external-link icon. -->
-                                        <Button x:Name="RailHelpDocsButton" Classes="kcapGhost opens"
+                                        <Button x:Name="RailHelpDocsButton" Classes="kcapGhost kcapMenuRow opens"
                                                 Command="{Binding OpenDocsCommand}" Click="OnHelpFlyoutItemClick"
-                                                AutomationProperties.Name="Documentation"
-                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                Padding="10,8" FontSize="{StaticResource KcapFontSizeBody}">
+                                                AutomationProperties.Name="Documentation">
                                             <StackPanel Orientation="Horizontal" Spacing="7">
                                                 <TextBlock Text="Documentation" VerticalAlignment="Center" />
                                                 <views:AppIcon Kind="ExternalLink" Size="14" />
                                             </StackPanel>
                                         </Button>
-                                        <Button x:Name="RailHelpBugButton" Classes="kcapGhost" Content="Report a bug…"
+                                        <Button x:Name="RailHelpBugButton" Classes="kcapGhost kcapMenuRow" Content="Report a bug…"
                                                 Command="{Binding OpenFeedbackCommand}" CommandParameter="{x:Static cmd:FeedbackCategory.Bug}"
-                                                Click="OnHelpFlyoutItemClick"
-                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                Padding="10,8" FontSize="{StaticResource KcapFontSizeBody}" />
-                                        <Button x:Name="RailHelpFeedbackButton" Classes="kcapGhost" Content="Send feedback…"
+                                                Click="OnHelpFlyoutItemClick" />
+                                        <Button x:Name="RailHelpFeedbackButton" Classes="kcapGhost kcapMenuRow" Content="Send feedback…"
                                                 Command="{Binding OpenFeedbackCommand}" CommandParameter="{x:Static cmd:FeedbackCategory.Feedback}"
-                                                Click="OnHelpFlyoutItemClick"
-                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                Padding="10,8" FontSize="{StaticResource KcapFontSizeBody}" />
+                                                Click="OnHelpFlyoutItemClick" />
                                         <Border Height="1" Margin="8,4" Background="{StaticResource KcapBorderBrush}">
                                             <Border.IsVisible>
                                                 <MultiBinding Converter="{x:Static BoolConverters.Or}">
@@ -1317,19 +1306,15 @@
                                                 </MultiBinding>
                                             </Border.IsVisible>
                                         </Border>
-                                        <Button x:Name="RailHelpSetupButton" Classes="kcapGhost" Content="Set up kcap…"
+                                        <Button x:Name="RailHelpSetupButton" Classes="kcapGhost kcapMenuRow" Content="Set up kcap…"
                                                 Command="{Binding SetupCommand}" Click="OnHelpFlyoutItemClick"
-                                                IsVisible="{Binding CanOpenSetup}" HorizontalAlignment="Stretch"
-                                                HorizontalContentAlignment="Left" Padding="10,8" FontSize="{StaticResource KcapFontSizeBody}" />
-                                        <Button x:Name="RailHelpSignInButton" Classes="kcapGhost" Content="Sign in"
+                                                IsVisible="{Binding CanOpenSetup}" />
+                                        <Button x:Name="RailHelpSignInButton" Classes="kcapGhost kcapMenuRow" Content="Sign in"
                                                 Command="{Binding SignInCommand}" Click="OnHelpFlyoutItemClick"
                                                 IsVisible="{Binding SignInVisible}"
-                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                Padding="10,8" FontSize="{StaticResource KcapFontSizeBody}"
                                                 AutomationProperties.Name="Sign in" />
-                                        <Button x:Name="LocalSearchSettingsMenuButton" Classes="kcapGhost" Content="Search settings…"
-                                                IsVisible="{Binding LocalStack.Search.ShowsInlineSettings, FallbackValue=False}"
-                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,8" FontSize="{StaticResource KcapFontSizeBody}">
+                                        <Button x:Name="LocalSearchSettingsMenuButton" Classes="kcapGhost kcapMenuRow" Content="Search settings…"
+                                                IsVisible="{Binding LocalStack.Search.ShowsInlineSettings, FallbackValue=False}">
                                             <Button.Flyout>
                                                 <Flyout Placement="RightEdgeAlignedBottom" HorizontalOffset="6" FlyoutPresenterClasses="kcapPanel sidePaneFlyout">
                                                     <ScrollViewer MaxHeight="560" Width="440" Margin="16" VerticalScrollBarVisibility="Auto"

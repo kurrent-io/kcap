@@ -167,8 +167,9 @@
     <Style Selector="TextBlock.readerHeading:focus-visible">
         <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
     </Style>
-    <Style Selector="Button.readerJump">
+    <Style Selector="Button.kcapGhost.readerJump">
         <Setter Property="HorizontalContentAlignment" Value="Left" />
+        <Setter Property="BorderThickness" Value="0" />
         <Setter Property="Padding" Value="8,4" />
     </Style>
     <Style Selector="ToggleButton.readerDisclosure">

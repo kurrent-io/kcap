@@ -55,12 +55,12 @@
                                IsVisible="{Binding ContextGauge.Note, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}" />
                 </StackPanel>
             </Grid>
-            <Button x:Name="CompactButton" Classes="kcapPrimary" HorizontalAlignment="Left" Padding="10,5"
+            <Button x:Name="CompactButton" Classes="kcapPrimary kcapCompact" HorizontalAlignment="Left"
                     Command="{Binding CompactCommand}" IsVisible="{Binding ShowsCompact}" AutomationProperties.Name="Compact context"
                     ToolTip.Tip="Ask the agent to summarise the conversation and free up context">
                 <StackPanel Orientation="Horizontal" Spacing="6">
                     <views:AppIcon Kind="{x:Static views:ToolCategoryIcons.CompactIcon}" Size="14" VerticalAlignment="Center" />
-                    <TextBlock Text="Compact context" FontSize="{StaticResource KcapFontSizeBody}" VerticalAlignment="Center" />
+                    <TextBlock Text="Compact context" VerticalAlignment="Center" />
                 </StackPanel>
             </Button>
         </StackPanel>

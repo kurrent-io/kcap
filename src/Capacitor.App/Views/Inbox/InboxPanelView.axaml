@@ -82,8 +82,8 @@
                 <TextBlock Text="Delete all notifications? This removes every one, unread ones included, and can't be undone."
                            TextWrapping="Wrap" FontSize="{StaticResource KcapFontSizeSmall}" />
                 <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                    <Button Classes="kcapGhost" Content="Cancel" Command="{Binding CancelDeleteAllCommand}" />
-                    <Button x:Name="InboxDeleteAllConfirmButton" Classes="kcapDanger" Content="Delete all" Command="{Binding DeleteAllCommand}" />
+                    <Button Classes="kcapGhost kcapCompact" Content="Cancel" Command="{Binding CancelDeleteAllCommand}" />
+                    <Button x:Name="InboxDeleteAllConfirmButton" Classes="kcapDanger kcapCompact" Content="Delete all" Command="{Binding DeleteAllCommand}" />
                 </StackPanel>
             </StackPanel>
         </Border>
@@ -188,7 +188,7 @@
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="inbox:InboxButtonViewModel">
                                                     <Button Content="{Binding Label}" Command="{Binding Command}" Margin="0,0,6,4" ToolTip.Tip="{Binding Detail}"
-                                                            Classes="kcapGhost" Classes.kcapPrimary="{Binding IsPrimary}" Classes.kcapDanger="{Binding IsDanger}" />
+                                                            Classes="kcapCompact" Classes.kcapGhost="{Binding IsGhost}" Classes.kcapPrimary="{Binding IsPrimary}" Classes.kcapDanger="{Binding IsDanger}" />
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
