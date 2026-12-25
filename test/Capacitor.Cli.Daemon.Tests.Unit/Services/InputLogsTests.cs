@@ -285,6 +285,27 @@ public class InputLogsTests {
         await Assert.That(next.Match(0, "line 0", "run the tests")?.DispatchId).IsNotNull();
     }
 
+    /// <summary>As above, but the second row was typed into the terminal, which the log only hears of as a suspension. It has
+    /// one already, and the file must say so as soon as it can.</summary>
+    [Test, RunOn(OS.Linux | OS.MacOS)]
+    public async Task A_typed_row_is_not_given_a_message_whose_match_could_not_be_written_down() {
+        if (OperatingSystem.IsWindows()) return;
+
+        var directory = Path.GetDirectoryName(Sent("go"))!;
+        var log       = Logs(forHistory: true).Open("kept");
+        File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+
+        try {
+            log.Match(1, "line 1", "go");
+        } finally {
+            File.SetUnixFileMode(directory, OwnerOnly | UnixFileMode.UserExecute);
+        }
+
+        log.Suspend("typed into the terminal");
+
+        await Assert.That(Logs(forHistory: true).Open("kept").Match(2, "line 2", "go")).IsEqualTo(LineStamp.Unplaced(2));
+    }
+
     /// <summary>Beside a recent log, or alone, one moved aside is kept while history can still want it.</summary>
     [Test, RunOn(OS.Linux | OS.MacOS)]
     public async Task A_log_moved_aside_is_reaped_only_once_nobody_wants_it() {

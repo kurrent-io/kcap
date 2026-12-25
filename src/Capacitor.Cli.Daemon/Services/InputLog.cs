@@ -122,7 +122,7 @@ internal sealed partial class InputLog {
 
     public void Suspend(string reason) {
         lock (_gate) {
-            if (SuspendLocked(reason) || _unread) Persist();
+            if (SuspendLocked(reason) || !IsReadyLocked) Persist();
         }
     }
 
