@@ -124,6 +124,8 @@ sealed class HistoryRecorder(
     async Task<bool> RecordAsync(bool final, CancellationToken ct) {
         if (Ended) return false;
 
+        ct.ThrowIfCancellationRequested();
+
         if (!IsOurs()) return await EndAsync(NotOurs).ConfigureAwait(false);
 
         if (_checkpoint is { } at && !final && Unchanged(at.Cursor)) return false;
@@ -188,6 +190,10 @@ sealed class HistoryRecorder(
 
         // Reading and redacting can take a while, and placing a line's sender is not undone.
         if (!IsOurs()) return await EndAsync(NotOurs).ConfigureAwait(false);
+
+        // A stamp kept is kept for good.
+        if (!stampers.Keeping.IsReady)
+            return await HoldAsync(HistoryBlockReason.StorageUnavailable, "What says who sent the messages can't be read now").ConfigureAwait(false);
 
         if (Project(lines, captured) is not { } events) return true;
 

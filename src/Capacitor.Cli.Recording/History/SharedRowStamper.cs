@@ -39,6 +39,8 @@ sealed class SharedRowStamper {
     sealed class View(SharedRowStamper shared, Action<int> move) : IRowStamper {
         public LineStamp? StampFor(int lineNumber, string rawLine) => shared._inner.StampFor(lineNumber, rawLine);
 
+        public bool IsReady => shared._inner.IsReady;
+
         public void Acknowledged(int throughLine) => shared.Acknowledge(() => move(throughLine));
     }
 }

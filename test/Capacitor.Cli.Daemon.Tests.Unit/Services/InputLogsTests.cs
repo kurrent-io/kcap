@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -103,6 +104,36 @@ public class InputLogsTests {
 
         next.Delete("stale");
         await Assert.That(File.Exists(path)).IsTrue();
+    }
+
+    /// <summary>Whether the file can be read again before or after the next process starts, what it placed is still known.</summary>
+    [Test, RunOn(OS.Linux | OS.MacOS)]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_log_that_can_be_read_again_still_says_who_sent_the_lines(bool beforeTheReset) {
+        if (OperatingSystem.IsWindows()) return;
+
+        var logs = Logs(forHistory: true);
+        Place(logs, "kept");
+        var placed = logs.Open("kept").Match(0, "line 0", "run the tests");
+        var path   = logs.PathFor("kept");
+        File.SetUnixFileMode(path, UnixFileMode.None);
+
+        var log = Logs(forHistory: true).Open("kept");
+        log.Match(1, "line 1", "a message");
+        await Assert.That(log.IsReady).IsFalse();
+
+        if (beforeTheReset) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        log.ResetForNewProcess(2);
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+
+        await Assert.That(log.IsReady).IsTrue();
+
+        foreach (var reader in new[] { log, Logs(forHistory: true).Open("kept") }) {
+            await Assert.That(reader.Match(0, "line 0", "run the tests")).IsEqualTo(placed);
+            await Assert.That(reader.Match(1, "line 1", "a message")).IsEqualTo(LineStamp.Unplaced(1));
+            await Assert.That(reader.IsSuspended).IsEqualTo(!beforeTheReset);
+        }
     }
 
     static void Place(InputLogs logs, string key) {

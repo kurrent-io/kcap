@@ -43,7 +43,11 @@ internal sealed partial class InputLog {
     bool _unfollowed;
     bool _retired;
     bool _writeFailing;
+
+    // History needs what the file says, and it can't be read now. Until it is, the file is left as it is, and what happens
+    // meanwhile is only kept here.
     bool _unread;
+    int? _missedReset;
 
     /// <summary>Loads what <paramref name="path"/> holds. A file that can't be read loads suspended, and so does one
     /// whose last entry may or may not have reached the terminal</summary>
@@ -70,7 +74,22 @@ internal sealed partial class InputLog {
     /// its file could not be read to tell.</summary>
     public bool IsOwed {
         get {
-            lock (_gate) return _matches.Count > 0 || _unread;
+            lock (_gate) {
+                CatchUpLocked();
+
+                return _matches.Count > 0 || _unread;
+            }
+        }
+    }
+
+    /// <summary>What it says of a line is what its file says of it. False while history needs the file and it can't be read</summary>
+    public bool IsReady {
+        get {
+            lock (_gate) {
+                CatchUpLocked();
+
+                return !_unread;
+            }
         }
     }
 
@@ -78,6 +97,8 @@ internal sealed partial class InputLog {
     /// <returns>The entry's place, for <see cref="MarkWritten"/> or <see cref="Abandon"/></returns>
     public long AppendPending(InputAuthor author, string text) {
         lock (_gate) {
+            CatchUpLocked();
+
             var position = _nextPosition++;
             _entries.Add(new InputLogEntry(position, author.DispatchId, author.AgentId, author.IsOwner, TextHash(BracketedPaste.Content(text)), Written: false, _time.GetUtcNow()));
             Persist();
@@ -101,7 +122,11 @@ internal sealed partial class InputLog {
     /// <summary>Whether a line with no match record is this log's to answer for: one of the process it follows that the
     /// server does not hold yet. A caller can skip reading any other</summary>
     public bool Covers(int lineNumber) {
-        lock (_gate) return CoversLocked(lineNumber);
+        lock (_gate) {
+            CatchUpLocked();
+
+            return CoversLocked(lineNumber);
+        }
     }
 
     /// <summary>The stamp for the row <paramref name="rawLine"/> records, or null. A line placed before answers from its
@@ -111,6 +136,8 @@ internal sealed partial class InputLog {
     /// marked unplaced, and so is every one while the log is suspended</summary>
     public LineStamp? Match(int lineNumber, string rawLine, string? personText) {
         lock (_gate) {
+            CatchUpLocked();
+
             var lineHash = Hash(rawLine);
 
             if (_matches.Find(match => match.Line == lineNumber && match.LineHash == lineHash) is { } placed)
@@ -137,6 +164,7 @@ internal sealed partial class InputLog {
     /// go</summary>
     public void Acknowledge(int throughLine) {
         lock (_gate) {
+            CatchUpLocked();
             if (throughLine <= _acknowledgedThrough) return;
 
             _acknowledgedThrough = throughLine;
@@ -150,6 +178,14 @@ internal sealed partial class InputLog {
     /// it suspends stamping, because another one read the lines in between and the rows of their messages with them</param>
     public void ResetForNewProcess(int firstLine, bool claimed = true) {
         lock (_gate) {
+            CatchUpLocked();
+
+            if (_unread) {
+                _missedReset = firstLine;
+
+                return;
+            }
+
             _entries.Clear();
             _suspended   = null;
             _suspendedAt = null;
@@ -228,13 +264,13 @@ internal sealed partial class InputLog {
     /// left to give</summary>
     public static bool IsOwedAt(string path) => !TryRead(path, out var state) || state is { Matches.Count: > 0 };
 
-    /// <summary>False when the file can't be read now. A damaged one gives no state</summary>
+    /// <summary>False when the file can't be read now. A damaged one, or one that has gone, gives no state</summary>
     static bool TryRead(string path, out InputLogState? state) {
         state = null;
 
         try {
             state = JsonSerializer.Deserialize(File.ReadAllText(path), InputLogJsonContext.Default.InputLogState);
-        } catch (JsonException) {
+        } catch (Exception ex) when (ex is JsonException or FileNotFoundException or DirectoryNotFoundException) {
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             return false;
         }
@@ -245,8 +281,45 @@ internal sealed partial class InputLog {
     void Load() {
         if (!File.Exists(_path)) return;
 
-        _unread = !TryRead(_path, out var state);
+        _unread = !TryRead(_path, out var state) && _keepsUnplaced;
 
+        LoadLocked(state);
+    }
+
+    /// <summary>Another try at a file that couldn't be read. Its placements stand, and with them those made meanwhile. A
+    /// message sent or a process started meanwhile is not in it, so then nothing is placed until the next process</summary>
+    void CatchUpLocked() {
+        if (!_unread || !TryRead(_path, out var state)) return;
+
+        var placed       = _matches.ToArray();
+        var acknowledged = _acknowledgedThrough;
+        var missed       = placed.Length > 0 || _nextPosition > 0 || _missedReset is not null;
+
+        _unread      = false;
+        _suspended   = null;
+        _suspendedAt = null;
+        _entries.Clear();
+        _matches.Clear();
+        LoadLocked(state);
+
+        if (!missed && acknowledged <= _acknowledgedThrough) return;
+
+        _acknowledgedThrough = Math.Max(acknowledged, _acknowledgedThrough);
+        _matches.AddRange(placed.Where(match => !_matches.Exists(known => known.Line == match.Line)).ToArray());
+        _matches.RemoveAll(match => match.Line <= _acknowledgedThrough);
+
+        if (missed) {
+            _entries.Clear();
+            _firstLine   = _missedReset ?? _firstLine;
+            _unfollowed  = false;
+            _missedReset = null;
+            SuspendLocked("its file could not be read for a while");
+        }
+
+        Persist();
+    }
+
+    void LoadLocked(InputLogState? state) {
         if (state is not { Entries: { } entries, Matches: { } matches }
          || entries.Any(entry => entry?.TextHash is null) || matches.Any(match => match?.LineHash is null)) {
             SuspendLocked("its file could not be read");
@@ -269,7 +342,7 @@ internal sealed partial class InputLog {
     // A write the disk refuses leaves the file behind what is held here, and a crash would then recover the older
     // state, so nothing more is stamped.
     void Persist() {
-        if (_retired) return;
+        if (_retired || _unread) return;
 
         var suspended = _suspended ?? (_unfollowed ? AwaitingFirstRecorder : null);
         var state     = new InputLogState(_firstLine, _acknowledgedThrough, _nextPosition, suspended, _suspendedAt, [.. _entries], _unfollowed, [.. _matches]);
@@ -281,7 +354,6 @@ internal sealed partial class InputLog {
 
             AtomicFile.Replace(_path, JsonSerializer.Serialize(state, InputLogJsonContext.Default.InputLogState), OwnerOnly, followLink: false, durable: true);
             _writeFailing = false;
-            _unread       = false;
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             if (!_writeFailing) LogUnwritable(ex, _key, _path);
             _writeFailing = true;
