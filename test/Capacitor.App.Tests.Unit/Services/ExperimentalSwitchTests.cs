@@ -31,12 +31,15 @@ public class ExperimentalSwitchTests {
     }
 
     [Test]
-    public async Task A_switch_saved_from_another_profile_applies_and_no_profile_reads_off() {
+    public async Task A_switch_saved_from_another_profile_applies_with_or_without_a_profile() {
         var store = new ExperimentalSettingsStore(Config.Root);
         await store.SetAsync("other", Id, true, CancellationToken.None);
 
         await Assert.That(new ExperimentalSwitch(store, "work", Feature).IsOn).IsTrue();
-        await Assert.That(new ExperimentalSwitch(store, null, Feature).IsOn).IsFalse();
+        await Assert.That(new ExperimentalSwitch(store, null, Feature).IsOn).IsTrue();
+
+        await store.SetAsync("other", ExperimentalFeatures.SimplifiedSidebar.Id, false, CancellationToken.None);
+        await Assert.That(new ExperimentalSwitch(store, null, ExperimentalFeatures.SimplifiedSidebar).IsOn).IsFalse();
     }
 
     [Test]
@@ -45,6 +48,17 @@ public class ExperimentalSwitchTests {
         await File.WriteAllTextAsync(store.Path, "{ not json");
 
         await Assert.That(new ExperimentalSwitch(store, "work", Feature).IsOn).IsFalse();
+    }
+
+    /// Nobody chose anything in either case, so the app shows what a fresh install shows.
+    [Test]
+    public async Task A_feature_on_by_default_stays_on_without_a_profile_or_a_readable_store() {
+        var onByDefault = ExperimentalFeatures.SimplifiedSidebar with { OnByDefault = true };
+        var store = new ExperimentalSettingsStore(Config.Root);
+        await Assert.That(new ExperimentalSwitch(store, null, onByDefault).IsOn).IsTrue();
+
+        await File.WriteAllTextAsync(store.Path, "{ not json");
+        await Assert.That(new ExperimentalSwitch(store, "work", onByDefault).IsOn).IsTrue();
     }
 
     [Test]

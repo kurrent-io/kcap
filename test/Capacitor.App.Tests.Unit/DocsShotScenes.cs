@@ -11,6 +11,7 @@ using Capacitor.App.ViewModels.Onboarding;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Commands;
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.LocalIpc;
@@ -270,7 +271,10 @@ static partial class DocsShotScenes {
                 clock, new RecordingOpener(), permissions, workContext,
                 new ScriptedLocalControlOps(), new NoAttachmentUploader(), pullRequests: linkedPullRequests, plans: plans),
             rail: rail, home: home, tenantName: localServerDown ? "local" : "northwind", laneStatus: lane,
-            openFeedback: openFeedback, requestSetup: requestSetup) { Web = web };
+            openFeedback: openFeedback, requestSetup: requestSetup) {
+            Web = web,
+            SimplifiedRail = ExperimentalFeatures.SimplifiedSidebar.OnByDefault,
+        };
         scene.Present(new Capacitor.App.Views.MainWindow { DataContext = vm });
         Task? pendingRead = null;
         scene.Defer(async () => {

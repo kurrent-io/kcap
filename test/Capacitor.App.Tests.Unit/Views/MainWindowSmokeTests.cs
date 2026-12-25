@@ -2618,18 +2618,20 @@ public class MainWindowSmokeTests {
         await Assert.That(host.Named<TextBlock>("RailHarnessLabel").Text).IsEqualTo((host.Rail.Harnesses.Count - 1).ToString(CultureInfo.InvariantCulture));
     });
 
-    /// A rail the harness filter leaves empty offers to show every harness again.
+    /// A rail the filters leave empty says so and offers to clear them; one with no sessions offers nothing.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task An_empty_narrowed_rail_offers_to_show_all_harnesses() => AvaloniaSession.RunOnUiAsync(async () => {
+    public Task An_empty_filtered_rail_offers_to_clear_the_filters() => AvaloniaSession.RunOnUiAsync(async () => {
         using var host = new SearchWindowHost();
         host.Directory.Rows.AddOrUpdate(
             AgentRow.FromLocal(new("c1", "agent", "claude", "/repo", "Running", null, null, null, DateTime.UtcNow, null, null), new RepoIdentity("path:/repo", "repo")));
+        host.Service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, null));
         host.Settle();
-        var reset = host.Named<Button>("RailShowAllHarnessesButton");
+        var reset = host.Named<Button>("RailClearFiltersButton");
         var shownWhileAll = reset.IsEffectivelyVisible;
 
         host.Rail.SetAllHarnessesShown(false);
+        host.Rail.State = RailState.Live;
         host.Present();
         var shownWhileEmpty = reset.IsEffectivelyVisible;
         Click(host, reset);
@@ -2637,7 +2639,38 @@ public class MainWindowSmokeTests {
         await Assert.That(shownWhileAll).IsFalse();
         await Assert.That(shownWhileEmpty).IsTrue();
         await Assert.That(host.Rail.AllHarnessesChecked).IsTrue();
+        await Assert.That(host.Rail.State).IsEqualTo(RailState.All);
         await Assert.That(host.Rail.Groups.SelectMany(g => g.Sessions).Select(s => s.Id)).IsEquivalentTo(["c1"]);
+    });
+
+    /// Clear filters hides itself, so the keyboard user who pressed it lands on the filter button, rows or not.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(true, true)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    [Arguments(false, false)]
+    public Task Clearing_the_filters_by_keyboard_keeps_focus_in_the_sidebar(bool simplified, bool hasRows) => AvaloniaSession.RunOnUiAsync(async () => {
+        using var host = new SearchWindowHost();
+        host.Vm.SimplifiedRail = simplified;
+        if (hasRows)
+            host.Directory.Rows.AddOrUpdate(
+                AgentRow.FromLocal(new("c1", "agent", "claude", "/repo", "Running", null, null, null, DateTime.UtcNow, null, null), new RepoIdentity("path:/repo", "repo")));
+        host.Service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, null));
+        host.Rail.State = RailState.Ended;
+        host.Settle();
+        var clear = host.Named<Button>("RailClearFiltersButton");
+        clear.Focus(NavigationMethod.Tab);
+        await Assert.That(clear.IsFocused).IsTrue();
+
+        host.Window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        host.Window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        host.Settle();
+
+        await Assert.That(host.Rail.State).IsEqualTo(RailState.All);
+        await Assert.That(host.Rail.IsEmpty).IsEqualTo(!hasRows);
+        await Assert.That((host.Window.FocusManager.GetFocusedElement() as Control)?.Name)
+            .IsEqualTo(simplified ? "SimplifiedFilterButton" : "RailFilterButton");
     });
 
     [Test]

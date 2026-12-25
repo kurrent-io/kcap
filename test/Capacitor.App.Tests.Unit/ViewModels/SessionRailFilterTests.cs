@@ -113,6 +113,7 @@ public class SessionRailFilterTests {
             await Assert.That(Shown(rail)).IsEqualTo("");
             await Assert.That(rail.AllHarnessesChecked).IsFalse();
             await Assert.That(rail.HarnessLabel).IsEqualTo("None");
+            await Assert.That(rail.HarnessFilterLabel).IsEqualTo("No harnesses");
             await Assert.That(rail.Harnesses.Any(h => h.IsChecked)).IsFalse();
 
             rail.SelectedSessionKey = directory.Rows.Items.Single(r => r.Id == "x1").Key;
@@ -136,13 +137,43 @@ public class SessionRailFilterTests {
             await Assert.That(Shown(rail)).IsEqualTo("m1");
             await Assert.That(rail.HarnessLabel).IsEqualTo("Muse Code");
             await Assert.That(rail.HarnessMark).IsEqualTo("muse");
+            await Assert.That(rail.HarnessFilterLabel).IsEqualTo("Muse Code");
             await Assert.That(rail.HarnessTip).IsEqualTo("Harness: Muse Code");
 
             Option(rail, "claude").IsChecked = true;
             Option(rail, "codex").IsChecked = true;
             Option(rail, "grok").IsChecked = true;
             await Assert.That(rail.HarnessLabel).IsEqualTo("4");
+            await Assert.That(rail.HarnessFilterLabel).IsEqualTo("4 harnesses");
             await Assert.That(rail.HarnessMark).IsNull();
+        });
+    }
+
+    /// Clearing what hides sessions keeps the scope and the arrangement the user chose, and saves once.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Clearing_the_hiding_filters_keeps_scope_grouping_and_sort() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            directory.Rows.AddOrUpdate(Row("c1", "claude"));
+            var saved = new List<RailPreferences>();
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System, persistPreferences: saved.Add);
+            rail.Scope = RailScope.Team;
+            rail.Grouping = RailGrouping.Date;
+            rail.Sort = RailSort.Title;
+            await Assert.That(rail.HasHidingFilters).IsFalse();
+            rail.State = RailState.Ended;
+            rail.SetAllHarnessesShown(false);
+            await Assert.That(rail.HasHidingFilters).IsTrue();
+            await Assert.That(Shown(rail)).IsEqualTo("");
+            saved.Clear();
+
+            await rail.ClearHidingFiltersCommand.Execute();
+
+            await Assert.That(Shown(rail)).IsEqualTo("c1");
+            await Assert.That(rail.HasHidingFilters).IsFalse();
+            await Assert.That(saved).Count().IsEqualTo(1);
+            await Assert.That((rail.Scope, rail.Grouping, rail.Sort)).IsEqualTo((RailScope.Team, RailGrouping.Date, RailSort.Title));
         });
     }
 

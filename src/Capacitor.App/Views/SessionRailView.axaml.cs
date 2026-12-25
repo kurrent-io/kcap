@@ -128,18 +128,24 @@ public partial class SessionRailView : UserControl {
     const double SimplifiedFilterFlyoutGap = 8;
 
     // Anchored to the button's right edge, the flyout would still cover the strip of rail beyond
-    // the button; shift it past the rail's own right edge.
+    // the button; shift it past the rail's own right edge. The offset is in window units, which the
+    // text-size setting does not scale, so both edges are measured there.
     void OnSimplifiedFilterFlyoutOpening(object? sender, EventArgs e) {
-        if (sender is not Flyout flyout) return;
-        var buttonRight = SimplifiedFilterButton.TranslatePoint(new Point(SimplifiedFilterButton.Bounds.Width, 0), this);
-        flyout.HorizontalOffset = (buttonRight is { } p ? Math.Max(0, Bounds.Width - p.X) : 0) + SimplifiedFilterFlyoutGap;
+        if (sender is not Flyout flyout || TopLevel.GetTopLevel(this) is not { } top) return;
+        var buttonRight = SimplifiedFilterButton.TranslatePoint(new Point(SimplifiedFilterButton.Bounds.Width, 0), top);
+        var railRight = this.TranslatePoint(new Point(Bounds.Width, 0), top);
+        flyout.HorizontalOffset = (railRight is { } r && buttonRight is { } b ? Math.Max(0, r.X - b.X) : 0) + SimplifiedFilterFlyoutGap;
+        CapSimplifiedFilterHeight(top.Bounds.Height);
     }
 
-    void OnSimplifiedFilterFlyoutOpened(object? sender, EventArgs e) {
-        SimplifiedFilterButton.Classes.Set("active", true);
-        if (TopLevel.GetTopLevel(this) is { } top)
-            SimplifiedFilterScroll.MaxHeight = Math.Max(180, top.Bounds.Height - 96);
+    // The pane's content is magnified with the window's, so the room it has shrinks by the same factor.
+    void CapSimplifiedFilterHeight(double windowHeight) {
+        var scale = TopLevel.GetTopLevel(this) is { } top && this.TransformToVisual(top) is { M22: > 0 } transform ? transform.M22 : 1;
+        SimplifiedFilterScroll.MaxHeight = Math.Max(180, (windowHeight - 96) / scale);
     }
+
+    void OnSimplifiedFilterFlyoutOpened(object? sender, EventArgs e) =>
+        SimplifiedFilterButton.Classes.Set("active", true);
 
     void OnSimplifiedFilterFlyoutClosed(object? sender, EventArgs e) =>
         SimplifiedFilterButton.Classes.Set("active", false);
@@ -160,6 +166,13 @@ public partial class SessionRailView : UserControl {
         Avalonia.Threading.Dispatcher.UIThread.Post(() => {
             if (sender is InputElement { IsEffectivelyVisible: false })
                 SimplifiedFilterButton.Focus(InputModality.Method());
+        });
+
+    // Clearing hides this button whether or not rows come back; the filter trigger is there either way.
+    void OnClearFiltersClick(object? sender, RoutedEventArgs e) =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => {
+            if (sender is InputElement { IsEffectivelyVisible: false })
+                (Classes.Contains("simplified") ? SimplifiedFilterButton : RailFilterButton).Focus(InputModality.Method());
         });
 
     // An automation Select() checks a radio without running its Command; a pointer click runs both, and the setting is idempotent.
@@ -196,7 +209,10 @@ public partial class SessionRailView : UserControl {
         base.OnDetachedFromVisualTree(e);
     }
 
-    void OnWindowSizeChanged(object? sender, SizeChangedEventArgs e) => RailInboxPanel.MaxHeight = e.NewSize.Height * 0.7;
+    void OnWindowSizeChanged(object? sender, SizeChangedEventArgs e) {
+        RailInboxPanel.MaxHeight = e.NewSize.Height * 0.7;
+        if (SimplifiedFilterButton.Flyout is { IsOpen: true }) CapSimplifiedFilterHeight(e.NewSize.Height);
+    }
 
     void OnInboxFlyoutOpened(object? sender, EventArgs e) {
         if (RailInboxButton.DataContext is not InboxBellViewModel bell) return;

@@ -6,6 +6,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DynamicData;
 using System.Reactive.Subjects;
+using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.App.Views;
 using Capacitor.Cli.Core.LocalIpc;
@@ -247,10 +248,17 @@ public class RailKeyboardSmokeTests {
                 ((Avalonia.Automation.Provider.ISelectionItemProvider)Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(choice)).Select();
         }));
 
-    /// The view and filters pane opens beside the rail, so the sessions it filters stay in view.
+    /// The view and filters pane opens beside the rail, so the sessions it filters stay in view, and its
+    /// magnified height stays within the window, at any text size and after a resize.
     [Test]
-    public Task The_view_and_filters_pane_opens_beside_the_rail_without_covering_it() =>
+    [Arguments(1.0)]
+    [Arguments(1.5)]
+    public Task The_view_and_filters_pane_opens_beside_the_rail_without_covering_it(double textSize) =>
         AvaloniaSession.RunOnUiAsync(() => WithRailAsync(async (window, _) => {
+            using var tmp = new TempDir();
+            var setting = await UiScaleSetting.LoadAsync(new AppStateStore(tmp.PathTo("app-state.json")));
+            await setting.SetAsync(textSize);
+            ((MainWindow)window).ContentScale = setting;
             var vm = (MainWindowViewModel)window.DataContext!;
             vm.SimplifiedRail = true;
             Pump(window);
@@ -266,9 +274,32 @@ public class RailKeyboardSmokeTests {
             var paneLeft = content.PointToScreen(new Point(0, 0)).X;
             var buttonTop = filterBtn.PointToScreen(new Point(0, 0)).Y;
             var paneTop = content.PointToScreen(new Point(0, 0)).Y;
-            await Assert.That(paneLeft).IsGreaterThanOrEqualTo(railRight);
-            await Assert.That(paneTop).IsLessThanOrEqualTo(buttonTop + 20);
+            await Assert.That(paneLeft).IsGreaterThanOrEqualTo(railRight + 8);
+            await Assert.That(paneTop).IsLessThanOrEqualTo(buttonTop + (int)(20 * textSize));
+            await Assert.That(content.MaxHeight * textSize).IsLessThanOrEqualTo(window.Bounds.Height);
+
+            window.Height = 640;
+            Pump(window);
+            await Assert.That(content.MaxHeight * textSize).IsLessThanOrEqualTo(window.Bounds.Height);
         }));
+
+    /// The density setting reaches the simplified rows, and a compact row keeps a 24-DIP target.
+    [Test]
+    public Task Compact_density_tightens_the_simplified_rows() => AvaloniaSession.RunOnUiAsync(() => WithRailAsync(async (window, list) => {
+        ((MainWindowViewModel)window.DataContext!).SimplifiedRail = true;
+        Pump(window);
+        var row = list.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("railRow"));
+        var comfortable = row.Bounds.Height;
+        var reading = new DesktopReadingResources(Application.Current!);
+        try {
+            reading.Apply(new DesktopAppearancePreferences { Density = DesktopDensity.Compact });
+            Pump(window);
+            await Assert.That(row.Bounds.Height).IsLessThan(comfortable);
+            await Assert.That(row.Bounds.Height).IsGreaterThanOrEqualTo(24);
+        } finally {
+            reading.Apply(new DesktopAppearancePreferences());
+        }
+    }));
 
     /// Focus inside a header menu lives in the menu's popup, not under the header, and must still land on the
     /// other header's matching button when the setting flips with the menu open.
