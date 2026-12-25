@@ -46,8 +46,8 @@ public class ReopenedResumeRecordingTests {
             Factory = new AntigravityHostedAgentRuntimeFactory(
                 config, NullLoggerFactory.Instance, TimeProvider.System,
                 turnSource: async (spawn, _) => {
-                    rig.Turns.Enqueue((spawn.Prompt, Recorded(server)));
                     rig.ReopenedSession = () => After(spawn.Psi.ArgumentList, "--conversation");
+                    rig.Turns.Enqueue((spawn.Prompt, Recorded(server)));
                     if (beforeTurn is not null) await beforeTurn();
 
                     return new FakeAgyTurnProcess(turn, AntigravityRuntimeFakes.FixedConversationId);
