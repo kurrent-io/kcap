@@ -165,6 +165,13 @@ internal sealed partial class InputLog {
             _matches.Add(new InputLogMatch(lineNumber, Hash(rawLine), next.DispatchId, next.AgentId, next.Local));
             Persist();
 
+            // The file has the message as it was. Written, a restart matches it again; pending, a restart gives it no row.
+            if (_keepsUnplaced && _writeFailing && !next.Written) {
+                _matches.RemoveAt(_matches.Count - 1);
+
+                return Unplace(lineNumber, rawLine, "its file could not be written");
+            }
+
             return Stamp(lineNumber, next.DispatchId, next.AgentId, next.Local);
         }
     }
@@ -266,28 +273,48 @@ internal sealed partial class InputLog {
 
     /// <summary><see cref="IsOwed"/> of the log at <paramref name="path"/>, without opening it. A damaged one has no answer
     /// left to give</summary>
-    public static bool IsOwedAt(string path) => MayBeThere(AsideOf(path)) || !TryRead(path, out _, out var state) || state is { Matches.Count: > 0 };
+    public static bool IsOwedAt(string path) => MayHaveAside(path) || !TryRead(path, out _, out var state) || state is { Matches.Count: > 0 };
 
     /// <summary>Whether a log is at <paramref name="path"/>, one moved aside included, or can't be told not to be</summary>
-    public static bool MayBeAt(string path) => MayBeThere(path) || MayBeThere(AsideOf(path));
+    public static bool MayBeAt(string path) => MayHaveAside(path) || MayBeThere(path);
 
-    /// <summary>When the log at <paramref name="path"/> was last written, or the one moved aside if that is later</summary>
-    public static DateTime LastWrittenAt(string path) {
-        var (log, aside) = (File.GetLastWriteTimeUtc(path), File.GetLastWriteTimeUtc(AsideOf(path)));
+    /// <summary>When the log at <paramref name="path"/> was last written, or one moved aside if that is later</summary>
+    public static DateTime LastWrittenAt(string path) => AsideOf(path).Append(path).Max(File.GetLastWriteTimeUtc);
 
-        return log > aside ? log : aside;
-    }
-
-    /// <summary>Deletes the log at <paramref name="path"/>, and one moved aside with it</summary>
+    /// <summary>Deletes the log at <paramref name="path"/>, and any moved aside with it</summary>
     public static void DeleteAt(string path) {
         File.Delete(path);
-        File.Delete(AsideOf(path));
+        foreach (var aside in AsideOf(path)) File.Delete(aside);
     }
 
-    /// <summary>What an unreadable log's name gets as it is moved aside</summary>
+    /// <summary>What an unreadable log's name ends with once it is moved aside. Each gets a name of its own, so none
+    /// takes the place of another</summary>
     internal const string AsideSuffix = ".unread";
 
-    static string AsideOf(string path) => path + AsideSuffix;
+    /// <summary>The path of the log <paramref name="file"/> is, or was moved aside from. Null for any other file</summary>
+    public static string? PathOf(string file) {
+        if (file.EndsWith(AsideSuffix, StringComparison.Ordinal)) file = Path.ChangeExtension(file[..^AsideSuffix.Length], null);
+
+        return file.EndsWith(".json", StringComparison.Ordinal) ? file : null;
+    }
+
+    static string NewAsideOf(string path) => $"{path}.{Guid.NewGuid():N}{AsideSuffix}";
+
+    static string[] AsideOf(string path) {
+        try {
+            return Directory.GetFiles(Path.GetDirectoryName(path)!, $"{Path.GetFileName(path)}.*{AsideSuffix}");
+        } catch (DirectoryNotFoundException) {
+            return [];
+        }
+    }
+
+    static bool MayHaveAside(string path) {
+        try {
+            return AsideOf(path).Length > 0;
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            return true;
+        }
+    }
 
     static bool MayBeThere(string path) {
         try {
@@ -325,7 +352,7 @@ internal sealed partial class InputLog {
         }
 
         _unread = true;
-        _aside  = MayBeThere(AsideOf(_path));
+        _aside  = MayHaveAside(_path);
         CatchUpLocked();
         if (_unread) SuspendLocked("its file could not be read");
     }
@@ -359,18 +386,34 @@ internal sealed partial class InputLog {
     }
 
     void TakeBackLocked() {
-        if (!TakePlacedLocked(AsideOf(_path))) return;
-
-        Persist();
-        if (_writeFailing) return;
-
-        _aside = false;
+        string[] asides;
 
         try {
-            File.Delete(AsideOf(_path));
+            asides = AsideOf(_path);
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-            // Taking it back again after a restart changes nothing.
+            return;
         }
+
+        var left = false;
+
+        foreach (var aside in asides) {
+            if (!TakePlacedLocked(aside)) {
+                left = true;
+
+                continue;
+            }
+
+            Persist();
+            if (_writeFailing) return;
+
+            try {
+                File.Delete(aside);
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                // Taking it back again after a restart changes nothing.
+            }
+        }
+
+        _aside = left;
     }
 
     /// <summary>Takes what the log at <paramref name="path"/> placed. Its open messages went to a process that may be gone,
@@ -383,7 +426,13 @@ internal sealed partial class InputLog {
         _firstLine           = Math.Max(_firstLine, state.FirstLine);
         _acknowledgedThrough = Math.Max(_acknowledgedThrough, state.AcknowledgedThrough);
         _nextPosition        = Math.Max(_nextPosition, state.NextPosition);
-        _matches.AddRange(matches.Where(match => match?.LineHash is not null && !_matches.Exists(known => known.Line == match.Line)).ToArray());
+
+        foreach (var match in matches.Where(match => match?.LineHash is not null)) {
+            // Without the file the row was given to no one, so what the file says of it counts.
+            if (!match.Unplaced) _matches.RemoveAll(known => known.Unplaced && known.Line == match.Line && known.LineHash == match.LineHash);
+            if (!_matches.Exists(known => known.Line == match.Line && known.LineHash == match.LineHash)) _matches.Add(match);
+        }
+
         _matches.RemoveAll(match => match.Line <= _acknowledgedThrough);
 
         return true;
@@ -392,10 +441,7 @@ internal sealed partial class InputLog {
     /// <summary>Makes room for a new file where one stands that history still needs</summary>
     void MakeRoomLocked() {
         if (!TakePlacedLocked(_path)) {
-            // There is one place aside, so what is there has to be taken first.
-            if (HistoryLocation.IsThere(AsideOf(_path)) && !TakePlacedLocked(AsideOf(_path))) throw new IOException("An earlier log still can't be read");
-
-            File.Move(_path, AsideOf(_path), overwrite: true);
+            File.Move(_path, NewAsideOf(_path));
             _aside = true;
         }
 

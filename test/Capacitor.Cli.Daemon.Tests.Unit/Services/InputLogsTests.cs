@@ -119,6 +119,7 @@ public class InputLogsTests {
 
         var log = Logs(forHistory: true).Open("kept");
         log.Match(1, "line 1", "a message");
+        await Assert.That(log.Match(0, "line 0", "run the tests")).IsEqualTo(LineStamp.Unplaced(0));
         await Assert.That(log.IsReady).IsFalse();
 
         if (beforeTheReset) Unlock(path);
@@ -189,40 +190,65 @@ public class InputLogsTests {
         await Assert.That(last.Match(2, "line 2", "go on")?.DispatchId).IsEqualTo(sent);
     }
 
+    /// <summary>The older one can be read again first, and the disk can refuse what is taken from it.</summary>
     [Test, RunOn(OS.Linux | OS.MacOS)]
     public async Task Two_logs_that_could_not_be_read_both_still_say_who_sent_their_lines() {
         if (OperatingSystem.IsWindows()) return;
 
-        var path   = Sent("go");
-        var placed = Logs(forHistory: true).Open("kept").Match(0, "line 0", "run the tests");
+        var path      = Sent("go");
+        var directory = Path.GetDirectoryName(path)!;
+        var placed    = Logs(forHistory: true).Open("kept").Match(0, "line 0", "run the tests");
         File.SetUnixFileMode(path, UnixFileMode.None);
 
         var second = Logs(forHistory: true).Open("kept");
         second.ResetForNewProcess(1);
         second.MarkWritten(second.AppendPending(InputAuthor.Dispatch(Guid.NewGuid(), "agent-1"), "go on"));
         var later = second.Match(1, "line 1", "go on");
+        second.MarkWritten(second.AppendPending(InputAuthor.Dispatch(Guid.NewGuid(), "agent-1"), "go"));
+        var first = Aside(path).Single();
         File.SetUnixFileMode(path, UnixFileMode.None);
 
         var third = Logs(forHistory: true).Open("kept");
         third.ResetForNewProcess(2);
-        await Assert.That(third.IsReady).IsFalse();
+        await Assert.That(Logs().Open("kept").Match(2, "line 2", "go")).IsEqualTo(LineStamp.Unplaced(2));
+
+        File.SetUnixFileMode(first, OwnerOnly);
+        File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+
+        try {
+            Time.Advance(TimeSpan.FromSeconds(1));
+            await Assert.That(third.IsReady).IsFalse();
+        } finally {
+            File.SetUnixFileMode(directory, OwnerOnly | UnixFileMode.UserExecute);
+        }
+
+        // As if it had been killed there.
+        var fourth = Logs(forHistory: true).Open("kept");
+        await Assert.That(fourth.IsReady).IsFalse();
         Unlock(path);
+        await Assert.That(fourth.IsReady).IsTrue();
 
-        await Assert.That(third.IsReady).IsTrue();
-
-        foreach (var reader in new[] { third, Logs(forHistory: true).Open("kept") }) {
+        foreach (var reader in new[] { fourth, Logs(forHistory: true).Open("kept") }) {
             await Assert.That(reader.Match(0, "line 0", "run the tests")).IsEqualTo(placed);
             await Assert.That(reader.Match(1, "line 1", "go on")).IsEqualTo(later);
+            await Assert.That(reader.Match(2, "line 2", "go")).IsEqualTo(LineStamp.Unplaced(2));
         }
+
+        await Assert.That(Aside(path)).IsEmpty();
     }
 
     /// <summary>The server is told as the row is read. History waits for the file, and a restart before that says the same.</summary>
     [Test, RunOn(OS.Linux | OS.MacOS)]
-    public async Task A_sender_that_cannot_be_written_down_keeps_history_waiting_until_it_is() {
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_sender_that_cannot_be_written_down_keeps_history_waiting_until_it_is(bool markedWritten) {
         if (OperatingSystem.IsWindows()) return;
 
-        var directory = Path.GetDirectoryName(Sent("go"))!;
-        var log       = Logs(forHistory: true).Open("kept");
+        var logs = Logs(forHistory: true);
+        var log  = logs.Open("kept");
+        var at   = log.AppendPending(InputAuthor.Dispatch(Guid.NewGuid(), "agent-1"), "go");
+        if (markedWritten) log.MarkWritten(at);
+        var directory = Path.GetDirectoryName(logs.PathFor("kept"))!;
         LineStamp? told;
         File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserExecute);
 
@@ -236,7 +262,7 @@ public class InputLogsTests {
 
         Time.Advance(TimeSpan.FromSeconds(1));
         await Assert.That(log.IsReady).IsTrue();
-        await Assert.That(told?.DispatchId).IsNotNull();
+        await Assert.That(told?.DispatchId is not null).IsEqualTo(markedWritten);
         await Assert.That(Logs(forHistory: true).Open("kept").Match(1, "line 1", "go")).IsEqualTo(told);
     }
 
@@ -246,9 +272,9 @@ public class InputLogsTests {
         if (OperatingSystem.IsWindows()) return;
 
         var path  = Sent("go");
-        var aside = path + InputLog.AsideSuffix;
         File.SetUnixFileMode(path, UnixFileMode.None);
         Logs(forHistory: true).Open("kept").ResetForNewProcess(1);
+        var aside = Aside(path).Single();
         File.SetLastWriteTimeUtc(aside, (Time.GetUtcNow() - TimeSpan.FromDays(90)).UtcDateTime);
         File.SetLastWriteTimeUtc(path, Time.GetUtcNow().UtcDateTime);
 
@@ -263,11 +289,13 @@ public class InputLogsTests {
         await Assert.That(File.Exists(aside)).IsFalse();
     }
 
+    static string[] Aside(string path) => Directory.GetFiles(Path.GetDirectoryName(path)!, "*" + InputLog.AsideSuffix);
+
     /// <summary>Makes the log readable again, wherever it is by now, and lets the next try come.</summary>
     void Unlock(string path) {
         if (OperatingSystem.IsWindows()) return;
 
-        foreach (var file in new[] { path, path + InputLog.AsideSuffix }.Where(File.Exists)) File.SetUnixFileMode(file, OwnerOnly);
+        foreach (var file in Aside(path).Append(path).Where(File.Exists)) File.SetUnixFileMode(file, OwnerOnly);
         Time.Advance(TimeSpan.FromSeconds(1));
     }
 

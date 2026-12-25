@@ -66,8 +66,7 @@ internal sealed class InputLogs(string directory, TimeProvider time, bool forHis
             try {
                 foreach (var found in Directory.EnumerateFiles(directory).ToArray()) {
                     // One moved aside can be all there is of a log.
-                    var file = found.EndsWith(InputLog.AsideSuffix, StringComparison.Ordinal) ? found[..^InputLog.AsideSuffix.Length] : found;
-                    if (!file.EndsWith(".json", StringComparison.Ordinal)) continue;
+                    if (InputLog.PathOf(found) is not { } file) continue;
 
                     try {
                         if (kept.Contains(file) || now - InputLog.LastWrittenAt(file) <= Retention) continue;
