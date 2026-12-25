@@ -45,13 +45,14 @@ internal sealed partial class InputLog {
     bool _retired;
     bool _writeFailing;
 
-    // History needs what the file says, and it can't be read now. Until it is, the file is left as it is, and what happens
-    // meanwhile is only kept here. The marker says that something did, for a daemon that starts before the file has it.
+    // A disk that refuses is asked again no more often than this.
+    static readonly TimeSpan RetryGap = TimeSpan.FromSeconds(1);
+
+    // History needs what the file says, and it can't be read now. The first change moves it aside, and what it placed is
+    // taken back once it can be read.
     bool _unread;
-    bool _missed;
-    bool _marked;
-    bool _unmarkedKnown;
-    int? _missedReset;
+    bool _aside;
+    long? _triedAt;
 
     /// <summary>Loads what <paramref name="path"/> holds. A file that can't be read loads suspended, and so does one
     /// whose last entry may or may not have reached the terminal</summary>
@@ -81,18 +82,19 @@ internal sealed partial class InputLog {
             lock (_gate) {
                 CatchUpLocked();
 
-                return _matches.Count > 0 || _unread;
+                return _matches.Count > 0 || !IsReadyLocked;
             }
         }
     }
 
-    /// <summary>What it says of a line is what its file says of it. False while history needs the file and it can't be read</summary>
+    /// <summary>What it says of a line is what it will say after a restart. False while history needs a file that can't be
+    /// read or written</summary>
     public bool IsReady {
         get {
             lock (_gate) {
                 CatchUpLocked();
 
-                return !_unread;
+                return IsReadyLocked;
             }
         }
     }
@@ -119,7 +121,7 @@ internal sealed partial class InputLog {
 
     public void Suspend(string reason) {
         lock (_gate) {
-            if (SuspendLocked(reason)) Persist();
+            if (SuspendLocked(reason) || _unread) Persist();
         }
     }
 
@@ -161,13 +163,7 @@ internal sealed partial class InputLog {
 
             _entries.RemoveAt(0);
             _matches.Add(new InputLogMatch(lineNumber, Hash(rawLine), next.DispatchId, next.AgentId, next.Local));
-
-            // After a restart history could not be told what the server was, so neither is told who sent it.
-            if (!Persist() && _keepsUnplaced) {
-                _matches.RemoveAt(_matches.Count - 1);
-
-                return Unplace(lineNumber, rawLine, "its file could not be written");
-            }
+            Persist();
 
             return Stamp(lineNumber, next.DispatchId, next.AgentId, next.Local);
         }
@@ -192,14 +188,6 @@ internal sealed partial class InputLog {
     public void ResetForNewProcess(int firstLine, bool claimed = true) {
         lock (_gate) {
             CatchUpLocked();
-
-            if (_unread) {
-                _missedReset = firstLine;
-                Persist();
-
-                return;
-            }
-
             _entries.Clear();
             _suspended   = null;
             _suspendedAt = null;
@@ -217,6 +205,8 @@ internal sealed partial class InputLog {
             _suspended ??= "its session's recording finished";
         }
     }
+
+    bool IsReadyLocked => !_unread && !_aside && !(_keepsUnplaced && _writeFailing);
 
     bool CoversLocked(int lineNumber) {
         if (_unfollowed) FollowLocked(lineNumber);
@@ -276,30 +266,34 @@ internal sealed partial class InputLog {
 
     /// <summary><see cref="IsOwed"/> of the log at <paramref name="path"/>, without opening it. A damaged one has no answer
     /// left to give</summary>
-    public static bool IsOwedAt(string path) => !TryRead(path, out _, out var state) || state is { Matches.Count: > 0 };
+    public static bool IsOwedAt(string path) => MayBeThere(AsideOf(path)) || !TryRead(path, out _, out var state) || state is { Matches.Count: > 0 };
 
-    /// <summary>Whether a log may be at <paramref name="path"/>: one is, one was missed, or neither can be told now</summary>
-    public static bool MayBeAt(string path) => !TryFind(path, out var there) || there || !TryFind(MarkerOf(path), out var missed) || missed;
+    /// <summary>Whether a log is at <paramref name="path"/>, one moved aside included, or can't be told not to be</summary>
+    public static bool MayBeAt(string path) => MayBeThere(path) || MayBeThere(AsideOf(path));
 
-    /// <summary>Deletes the log at <paramref name="path"/> with its marker</summary>
-    public static void DeleteAt(string path) {
-        File.Delete(path);
-        if (File.Exists(MarkerOf(path))) File.Delete(MarkerOf(path));
+    /// <summary>When the log at <paramref name="path"/> was last written, or the one moved aside if that is later</summary>
+    public static DateTime LastWrittenAt(string path) {
+        var (log, aside) = (File.GetLastWriteTimeUtc(path), File.GetLastWriteTimeUtc(AsideOf(path)));
+
+        return log > aside ? log : aside;
     }
 
-    // In a directory of its own, since the log's may be what can't be reached.
-    static string MarkerOf(string path) => Path.Combine($"{Path.GetDirectoryName(path)}-missed", Path.GetFileName(path));
+    /// <summary>Deletes the log at <paramref name="path"/>, and one moved aside with it</summary>
+    public static void DeleteAt(string path) {
+        File.Delete(path);
+        File.Delete(AsideOf(path));
+    }
 
-    /// <summary>False when it can't be told whether <paramref name="path"/> is there</summary>
-    static bool TryFind(string path, out bool there) {
-        there = false;
+    /// <summary>What an unreadable log's name gets as it is moved aside</summary>
+    internal const string AsideSuffix = ".unread";
 
+    static string AsideOf(string path) => path + AsideSuffix;
+
+    static bool MayBeThere(string path) {
         try {
-            there = HistoryLocation.IsThere(path);
-
-            return true;
+            return HistoryLocation.IsThere(path);
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-            return false;
+            return true;
         }
     }
 
@@ -322,65 +316,90 @@ internal sealed partial class InputLog {
 
     void Load() {
         if (!_keepsUnplaced) {
-            // One left by a daemon that kept history holds for this one too.
-            _missed = _marked = File.Exists(MarkerOf(_path));
+            if (!File.Exists(_path)) return;
 
-            if (File.Exists(_path)) {
-                TryRead(_path, out _, out var state);
-                LoadLocked(state);
-            }
-
-            if (_missed) DropMissedLocked();
+            TryRead(_path, out _, out var state);
+            LoadLocked(state);
 
             return;
         }
 
         _unread = true;
+        _aside  = MayBeThere(AsideOf(_path));
         CatchUpLocked();
         if (_unread) SuspendLocked("its file could not be read");
     }
 
     void CatchUpLocked() {
-        if (_unread) ReadAgainLocked();
+        if (!_keepsUnplaced || _retired || IsReadyLocked) return;
+        if (_triedAt is { } tried && _time.GetElapsedTime(tried) < RetryGap) return;
 
-        // Tried again until the file is whole, or the marker says it isn't.
-        if (_missed) Persist();
+        _triedAt = _time.GetTimestamp();
+
+        // After a failed write what happened since is here alone, so the file goes aside like any other.
+        if (_unread && !_writeFailing) ReadLocked();
+        if (_writeFailing) Persist();
+        if (_aside && !_unread && !_writeFailing) TakeBackLocked();
     }
 
-    /// <summary>Another try at a file that couldn't be read. Its placements stand, and with them those made meanwhile. A
-    /// message sent or a process started meanwhile is not in it, so then nothing is placed until the next process</summary>
-    void ReadAgainLocked() {
-        if (!TryRead(_path, out var there, out var state) || !TryFind(MarkerOf(_path), out var marked)) return;
+    void ReadLocked() {
+        if (!TryRead(_path, out var there, out var state)) return;
 
-        var placed       = _matches.ToArray();
         var acknowledged = _acknowledgedThrough;
 
-        _missed     |= marked;
-        _marked     |= marked;
         _unread      = false;
         _suspended   = null;
         _suspendedAt = null;
-        _entries.Clear();
-        _matches.Clear();
-        if (there) LoadLocked(state);
 
-        if (!_missed && acknowledged <= _acknowledgedThrough) return;
+        if (there) LoadLocked(state);
+        else if (_aside) SuspendLocked("its file was moved aside and none was written since");
 
         _acknowledgedThrough = Math.Max(acknowledged, _acknowledgedThrough);
-        _matches.AddRange(placed.Where(match => !_matches.Exists(known => known.Line == match.Line)).ToArray());
         _matches.RemoveAll(match => match.Line <= _acknowledgedThrough);
-
-        if (_missed) DropMissedLocked();
-
-        Persist();
     }
 
-    void DropMissedLocked() {
-        _entries.Clear();
-        _firstLine   = _missedReset ?? _firstLine;
-        _unfollowed  = false;
-        _missedReset = null;
-        SuspendLocked("its file went without some of what happened");
+    void TakeBackLocked() {
+        if (!TakePlacedLocked(AsideOf(_path))) return;
+
+        Persist();
+        if (_writeFailing) return;
+
+        _aside = false;
+
+        try {
+            File.Delete(AsideOf(_path));
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            // Taking it back again after a restart changes nothing.
+        }
+    }
+
+    /// <summary>Takes what the log at <paramref name="path"/> placed. Its open messages went to a process that may be gone,
+    /// so they stay behind</summary>
+    /// <returns>False when it can't be read now</returns>
+    bool TakePlacedLocked(string path) {
+        if (!TryRead(path, out _, out var state)) return false;
+        if (state is not { Matches: { } matches }) return true;
+
+        _firstLine           = Math.Max(_firstLine, state.FirstLine);
+        _acknowledgedThrough = Math.Max(_acknowledgedThrough, state.AcknowledgedThrough);
+        _nextPosition        = Math.Max(_nextPosition, state.NextPosition);
+        _matches.AddRange(matches.Where(match => match?.LineHash is not null && !_matches.Exists(known => known.Line == match.Line)).ToArray());
+        _matches.RemoveAll(match => match.Line <= _acknowledgedThrough);
+
+        return true;
+    }
+
+    /// <summary>Makes room for a new file where one stands that history still needs</summary>
+    void MakeRoomLocked() {
+        if (!TakePlacedLocked(_path)) {
+            // There is one place aside, so what is there has to be taken first.
+            if (HistoryLocation.IsThere(AsideOf(_path)) && !TakePlacedLocked(AsideOf(_path))) throw new IOException("An earlier log still can't be read");
+
+            File.Move(_path, AsideOf(_path), overwrite: true);
+            _aside = true;
+        }
+
+        _unread = false;
     }
 
     void LoadLocked(InputLogState? state) {
@@ -405,58 +424,25 @@ internal sealed partial class InputLog {
 
     // A write the disk refuses leaves the file behind what is held here, and a crash would then recover the older
     // state, so nothing more is stamped.
-    bool Persist() {
-        if (_retired) return true;
-
-        if (_unread) {
-            MarkMissed();
-
-            return false;
-        }
-
-        var suspended = _suspended ?? (_unfollowed ? AwaitingFirstRecorder : null);
-        var state     = new InputLogState(_firstLine, _acknowledgedThrough, _nextPosition, suspended, _suspendedAt, [.. _entries], _unfollowed, [.. _matches]);
+    void Persist() {
+        if (_retired) return;
 
         try {
             var directory = Path.GetDirectoryName(_path)!;
             if (OperatingSystem.IsWindows()) Directory.CreateDirectory(directory);
             else Directory.CreateDirectory(directory, OwnerOnly | UnixFileMode.UserExecute);
 
+            if (_unread) MakeRoomLocked();
+
+            var suspended = _suspended ?? (_unfollowed ? AwaitingFirstRecorder : null);
+            var state     = new InputLogState(_firstLine, _acknowledgedThrough, _nextPosition, suspended, _suspendedAt, [.. _entries], _unfollowed, [.. _matches]);
+
             AtomicFile.Replace(_path, JsonSerializer.Serialize(state, InputLogJsonContext.Default.InputLogState), OwnerOnly, followLink: false, durable: true);
             _writeFailing = false;
-
-            if (_missed) File.Delete(MarkerOf(_path));
-            _missed = _marked = false;
-
-            return true;
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             if (!_writeFailing) LogUnwritable(ex, _key, _path);
             _writeFailing = true;
             SuspendLocked("its file could not be written");
-            if (_keepsUnplaced) MarkMissed();
-
-            return false;
-        }
-    }
-
-    // Without it the next daemon would take the file for the whole story, and could give a new process's row to a message
-    // the last one was sent.
-    void MarkMissed() {
-        _missed = true;
-        if (_marked) return;
-
-        try {
-            var marker    = MarkerOf(_path);
-            var directory = Path.GetDirectoryName(marker)!;
-            if (OperatingSystem.IsWindows()) Directory.CreateDirectory(directory);
-            else Directory.CreateDirectory(directory, OwnerOnly | UnixFileMode.UserExecute);
-
-            AtomicFile.Replace(marker, "", OwnerOnly, followLink: false, durable: true);
-            _marked        = true;
-            _unmarkedKnown = false;
-        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-            if (!_unmarkedKnown) LogUnmarked(ex, _key);
-            _unmarkedKnown = true;
         }
     }
 
@@ -465,9 +451,6 @@ internal sealed partial class InputLog {
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Stamping {Key}'s rows starts again from line {FirstLine} for a new process")]
     partial void LogReset(string key, int firstLine);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Nothing could be left to say that the input log of {Key} is behind")]
-    partial void LogUnmarked(Exception ex, string key);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The input log of {Key} at {Path} could not be written, so its rows go unstamped")]
     partial void LogUnwritable(Exception ex, string key, string path);
