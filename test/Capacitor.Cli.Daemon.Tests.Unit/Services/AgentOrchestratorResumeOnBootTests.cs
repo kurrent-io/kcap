@@ -1201,6 +1201,23 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(f.Orch.BuildStatusReport().ResumingAgents).IsEquivalentTo(claims);
     }
 
+    /// <summary>The stop that killed the predecessor can finish marking its entries after this daemon has read them.</summary>
+    [Test]
+    public async Task An_entry_a_stop_interrupts_after_it_was_read_is_not_resumed() {
+        var f = Build();
+        await using var _ = f.Orch;
+        var ledger = f.Orch.ResumeLedger!;
+        ledger.Write(Entry(f, "agent-1"));
+        f.Orch.LoadResumeLedger();
+        ledger.MarkInterrupted(ResumeLedgerStore.StoppedByOperatorReason);
+
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None);
+
+        await Assert.That(f.Factory.Contexts).IsEmpty();
+        await Assert.That(ledger.TryRead("agent-1")!.State).IsEqualTo(ResumeState.Interrupted);
+        await Assert.That(f.Orch.LedgerOnlyAgents().Single().State).IsEqualTo("interrupted (stopped_by_operator)");
+    }
+
     [Test]
     public async Task Entries_older_than_the_age_cap_become_interrupted_too_old() {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 10, 17, 12, 0, 0, TimeSpan.Zero));

@@ -1358,10 +1358,18 @@ sealed class DaemonServiceCommands(
         if (txn is null) return await RefuseContendedAsync(id);
 
         var request = new ShutdownRequestDto(args.Contains("--keep-agents") ? "keep" : "end", "final");
+        var deadline = time.GetUtcNow() + DaemonCommands.StopExitWait;
         var outcome = DaemonPidProbe.ValidatedPid(store, id) is null
             ? ShutdownOutcome.Exited
             : await DaemonShutdownClient.StopAsync(store, id, request, DaemonCommands.StopExitWait, time, CancellationToken.None);
         var exited  = outcome == ShutdownOutcome.Exited || DaemonPidProbe.ValidatedPid(store, id) is null;
+
+        if (request.Agents == "keep" && manager.StopEndsAgents && !(exited && await ReleasedByManagerAsync(deadline))) {
+            await Console.Error.WriteLineAsync(
+                $"The daemon '{id}' could not be confirmed stopped, and ending it through {manager.Describe()} would lose its agents. "
+              + "Try again shortly, or run it without --keep-agents to stop the daemon and end them.");
+            return 1;
+        }
 
         if (!manager.Stop(id, out var error)) {
             await Console.Error.WriteLineAsync($"Could not stop service '{id}': {error}");
@@ -1376,6 +1384,15 @@ sealed class DaemonServiceCommands(
             await Console.Out.WriteLineAsync(DescribeKeptAgents(resuming, midTurn, interrupted));
         }
         return 0;
+    }
+
+    /// <summary>A daemon removes its pid file before it saves its agents, so only the manager can say it has ended.</summary>
+    async Task<bool> ReleasedByManagerAsync(DateTimeOffset deadline) {
+        while (manager.HoldsProcess(id)) {
+            if (time.GetUtcNow() >= deadline) return false;
+            await Task.Delay(TimeSpan.FromMilliseconds(200), time);
+        }
+        return true;
     }
 
     /// <summary>The entries saved for the next start, and how many of those agents were mid-turn when stopped.</summary>

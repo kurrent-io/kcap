@@ -146,11 +146,12 @@ public class DaemonLockTests {
         var lines = (await File.ReadAllTextAsync(daemons.Store.PidPath("alpha")))
             .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        await Assert.That(lines.Length).IsEqualTo(2);
+        await Assert.That(lines.Length).IsEqualTo(3);
         await Assert.That(lines[0]).IsEqualTo(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
         // The test process IS the "daemon" here, so the recorded token must
         // match what a reader computes for this same PID.
         await Assert.That(lines[1]).IsEqualTo(ProcessStartToken.ForCurrent());
+        await Assert.That(lines[2]).IsEqualTo(l!.InstanceId);
     }
 
     /// <summary>

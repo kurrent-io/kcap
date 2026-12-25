@@ -21,6 +21,13 @@ sealed class RecordingServiceManager(Dictionary<string, string?> binaries) : ISe
     /// <summary>Runs before a unit is uninstalled or stopped, as its bootout would end the daemon.</summary>
     public Action<string>? OnBootout { get; init; }
 
+    public bool StopEndsAgents { get; init; }
+
+    /// <summary>What each successive query says; the last one repeats.</summary>
+    public Queue<bool> Holds { get; init; } = new([false]);
+
+    public bool HoldsProcess(string serviceId) => Holds.Count > 1 ? Holds.Dequeue() : Holds.Peek();
+
     public string Describe() => "fake";
     public string UnitDirectory => "";
     public IReadOnlyList<GeneratedFile> GenerateFiles(ServiceSpec spec) => [];

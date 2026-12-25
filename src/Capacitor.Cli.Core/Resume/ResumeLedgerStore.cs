@@ -12,6 +12,7 @@ namespace Capacitor.Cli.Core.Resume;
 /// </summary>
 public sealed class ResumeLedgerStore(string resumeDirectory, TimeProvider? time = null) {
     public const string NewerSchemaReason = "ledger_newer_than_daemon";
+    public const string StoppedByOperatorReason = "stopped_by_operator";
 
     const UnixFileMode OwnerOnlyDirectory = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     const UnixFileMode OwnerOnlyFile      = UnixFileMode.UserRead | UnixFileMode.UserWrite;

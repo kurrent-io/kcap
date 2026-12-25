@@ -91,6 +91,12 @@ interface IServiceManager {
     /// <summary>True when installing a new name itself stops the daemon running under the name it replaces,
     /// as with one daemon per user, so nothing can relaunch that old name before it is retired.</summary>
     bool InstallEndsReplacedDaemon => false;
+    /// <summary>True when stopping a service whose daemon still runs asks that daemon to end its agents, so a stop
+    /// that keeps them must not fall through to it.</summary>
+    bool StopEndsAgents => false;
+    /// <summary>Whether a manager with <see cref="StopEndsAgents"/> may still hold a process its stop would reach, which
+    /// outlives the pid file. True when it cannot tell.</summary>
+    bool HoldsProcess(string serviceId) => false;
 }
 
 /// <summary>

@@ -48,6 +48,49 @@ public class DaemonCommandsServiceStopTests {
         await Assert.That(ledger.ReadAll().Single() is { State: ResumeState.Interrupted, LastError: "stopped_by_operator" }).IsTrue();
     }
 
+    /// <summary>Such a manager's own stop would delete what the daemon keeps for its next start.</summary>
+    [Test]
+    [Arguments(true, 1)]
+    [Arguments(false, 0)]
+    public async Task A_manager_whose_stop_ends_agents_is_not_asked_to_when_they_are_to_be_kept(bool keep, int expectedExit) {
+        Skip.When(OperatingSystem.IsWindows(), "the control socket is a unix socket");
+        using var child = StartDaemon();
+        var ledger = ResumeLedgerStore.For(Daemons.Store, Name);
+        ledger.Write(ResumeLedgerEntries.For("agent-1", ResumeState.Running));
+        _ = FakeControlSocket.AnswerOnce(Daemons.Store, Name, reply: null);
+        var manager = new RecordingServiceManager(new() { [Name] = "/opt/kcap/kcap-daemon" }) { StopEndsAgents = true };
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var exit = await Commands(manager).Stop(keep ? ["--keep-agents"] : []);
+
+        await Assert.That(exit).IsEqualTo(expectedExit);
+        await Assert.That(manager.Stopped.Count).IsEqualTo(keep ? 0 : 1);
+        await Assert.That(ledger.ReadAll().Single().State).IsEqualTo(keep ? ResumeState.Running : ResumeState.Interrupted);
+    }
+
+    /// <summary>The daemon's pid file goes before its agents are saved, so its absence is no sign that it has ended.</summary>
+    [Test]
+    [Arguments(true, 0)]
+    [Arguments(false, 1)]
+    public async Task A_keep_agents_stop_waits_for_the_manager_to_release_a_daemon_with_no_pid_file(bool released, int expectedExit) {
+        var manager = new RecordingServiceManager(new() { [Name] = "/opt/kcap/kcap-daemon" }) {
+            StopEndsAgents = true, Holds = new(released ? [true, true, false] : [true]),
+        };
+        var time = new FakeTimeProvider();
+        using var console = ConsoleOutput.StartFullCapture();
+
+        var run = Commands(manager, time).Stop(["--keep-agents"]);
+        for (var steps = 0; !run.IsCompleted; steps++) {
+            if (steps > 2000) throw new TimeoutException("the stop never gave up waiting under the fake clock");
+            await Assert.That(manager.Stopped).IsEmpty();
+            time.Advance(TimeSpan.FromMilliseconds(500));
+            await Task.Delay(1);
+        }
+
+        await Assert.That(await run).IsEqualTo(expectedExit);
+        await Assert.That(manager.Stopped.Count).IsEqualTo(released ? 1 : 0);
+    }
+
     /// <summary>A kept agent's process ends with the stop on every platform, so the line says it is relaunched
     /// on its session, and that a turn in flight was cut off rather than kept.</summary>
     [Test]

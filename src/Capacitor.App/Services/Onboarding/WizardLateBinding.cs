@@ -93,6 +93,8 @@ public sealed class LateBoundKcapCli(Func<IKcapCli> bind, string? cliPath) : IKc
     public Task<ProcessResult> DetachedStartAsync(string bootAttemptId, CancellationToken ct) =>
         bind().DetachedStartAsync(bootAttemptId, ct);
 
+    public Task<ProcessResult> DaemonStopAsync(bool supervised, CancellationToken ct) => bind().DaemonStopAsync(supervised, ct);
+
     public Task<ImportDiscoveryReport?> ImportDiscoverAsync(IReadOnlyList<string> vendorFlags, CancellationToken ct) =>
         bind().ImportDiscoverAsync(vendorFlags, ct);
 

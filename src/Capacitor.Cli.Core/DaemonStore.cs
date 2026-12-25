@@ -78,7 +78,7 @@ public sealed partial class DaemonStore(string directory) {
     /// <summary>The daemon-held flock file. Content = instance_id GUID.</summary>
     public string LockPath(string daemonName) => File(daemonName, LockExtension);
 
-    /// <summary>The PID file. Content = PID + optional StartTicks line.</summary>
+    /// <summary>The PID file. Content = PID, then optionally its start token and the daemon's instance_id, a line each.</summary>
     public string PidPath(string daemonName) => File(daemonName, PidExtension);
 
     /// <summary>
