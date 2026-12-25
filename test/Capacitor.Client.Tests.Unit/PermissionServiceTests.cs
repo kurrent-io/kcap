@@ -29,6 +29,10 @@ public class PermissionServiceTests {
     static PendingPermissionRequest ServerPermission(string id = "srv-1", string session = "s1", IReadOnlyList<AcpInteractionOption>? options = null) =>
         PendingPermissionRequest.FromServer(new ServerPermissionRequest(session, id, "Bash", null, options), "claude", DateTimeOffset.UtcNow);
 
+    static PendingPermissionRequest Reconciled(string id, bool answerable) =>
+        PendingPermissionRequest.FromReconciled("s1", new PendingInterrupt(id, PendingInterruptKind.ClaudePermission, "Bash", null, "", [], false, null, null,
+            DateTimeOffset.UtcNow, answerable))!;
+
     static PendingPermissionRequest ServerQuestion(string id = "srv-q", string prompt = "Pick a lane", string session = "s1") =>
         PendingPermissionRequest.FromServer(
             new ServerElicitationRequest(session, id, prompt, [new() { OptionId = "a", Label = "A" }], false),
@@ -679,6 +683,38 @@ public class PermissionServiceTests {
         await Assert.That(h.View.Count).IsEqualTo(0);
         h.Service.ReplaceServerForSession("s1", [ServerPermission("srv-1")], h.Service.SessionMarker("s1"));
         await Assert.That(h.View.Count).IsEqualTo(1);
+    }
+
+    /// A card raised before a server restart is still held when the reconnect's reconciliation reads the restarted server's
+    /// mark. Re-emitted as an update, it rebuilds the card that offered answers the server now refuses.
+    [Test]
+    public async Task A_reconciliation_carries_the_servers_mark_onto_a_card_it_already_holds() {
+        using var h = new Harness();
+        await h.StartAsync();
+        h.Service.UpsertServer(ServerPermission("srv-1"));
+        var held = h.View.Lookup("server:srv-1").Value;
+        var updates = 0;
+        using var watch = h.Service.Pending.Subscribe(changes => updates += changes.Count(c => c.Reason == ChangeReason.Update));
+
+        h.Service.ReplaceServerForSession("s1", [Reconciled("srv-1", answerable: false)], h.Service.SessionMarker("s1"));
+
+        await Assert.That(h.View.Lookup("server:srv-1").Value).IsSameReferenceAs(held);
+        await Assert.That(held.Answerable).IsFalse();
+        await Assert.That(updates).IsEqualTo(1);
+    }
+
+    /// The server pushes a prompt only once it holds it, so a push that landed while the fetch ran is the newer word.
+    [Test]
+    public async Task A_push_after_the_reconciliation_began_keeps_its_answerable_mark() {
+        using var h = new Harness();
+        await h.StartAsync();
+        h.Service.UpsertServer(ServerPermission("srv-1"));
+        var marker = h.Service.SessionMarker("s1");
+        h.Service.UpsertServer(ServerPermission("srv-1"));
+
+        h.Service.ReplaceServerForSession("s1", [Reconciled("srv-1", answerable: false)], marker);
+
+        await Assert.That(h.View.Lookup("server:srv-1").Value.Answerable).IsTrue();
     }
 
     /// A revocation settles nothing, so only the generation keeps the fetch that was already

@@ -390,7 +390,14 @@ public sealed class PermissionService : IPermissionService {
                 _cache.Remove(stale.Key);
             foreach (var stale in _shadowed.Where(kv => kv.Value.SessionId == sessionId && Stale(kv.Value)).Select(kv => kv.Key).ToList())
                 _shadowed.Remove(stale);
-            foreach (var item in items) UpsertServer(item);
+            foreach (var item in items) {
+                // A held card keeps its instance, so the server's current mark is copied onto it, unless a push has landed since the fetch began.
+                if (_cache.Lookup(item.Key) is { HasValue: true, Value: var held } && held.LiveSequence <= marker.Sequence && held.Answerable != item.Answerable) {
+                    held.Answerable = item.Answerable;
+                    _cache.AddOrUpdate(held);
+                }
+                UpsertServer(item);
+            }
         }
     }
 
