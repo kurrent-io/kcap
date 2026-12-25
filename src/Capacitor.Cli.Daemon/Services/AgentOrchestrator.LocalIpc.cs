@@ -196,6 +196,7 @@ internal partial class AgentOrchestrator {
                 LiveSubagents: a.ActivityClock.LiveSubagents is { } live ? (a.Status == "Running" ? live : 0) : null,
                 UsageLimit: a.Status == "Running" ? a.UsageLimit : null,
                 TerminalDialog: a.Status == "Running" ? a.TerminalDialog : null,
+                SignInRequired: a.Status == "Running" && a.SignInRequired,
                 WorkingSince: a is { Status: "Running", ActivityClock.WorkingFor: { } working }
                     ? (_time.GetUtcNow() - working).UtcDateTime : null,
                 AccountDirectory: a.Account?.Directory, AccountId: a.Account?.AccountId, AccountLabel: CurrentAccountLabel(a.Account?.AccountId, a.Account?.Label),
