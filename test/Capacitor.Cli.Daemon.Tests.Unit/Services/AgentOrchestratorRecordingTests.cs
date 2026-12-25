@@ -559,6 +559,24 @@ public class AgentOrchestratorRecordingTests {
         await Assert.That(ack.HistoryLeft).IsTrue();
     }
 
+    /// <summary>The command stops waiting before a slow deletion ends, and then could not tell that the recording stopped.</summary>
+    [Test]
+    public async Task The_disable_frame_is_answered_while_the_history_is_still_being_deleted() {
+        await using var f = new Fixture(Tmp, new StartingFactory());
+        var reports = new HistoryLocation(f.Config.ConfigRoot).BlockedDirectory;
+        var report  = Path.Combine(reports, "claude.json");
+        Directory.CreateDirectory(reports);
+        await File.WriteAllTextAsync(report, $$"""{"vendor":"claude","session_id":"{{Moved}}","agent_id":"","reason":"StorageFull","detail":"","since":"2026-09-04T10:00:00Z"}""");
+
+        DisableSessionAckDto ack;
+
+        using (f.Config.ConfigRoot.AcquireLock("history-blocked"))
+            ack = AckOf(await AnswerAsync(stream => f.Orch.HandleLocalDisableSessionAsync(Moved, stream, CancellationToken.None)));
+
+        await Assert.That(ack.HistoryLeft).IsTrue();
+        await WaitHarness.PollUntilAsync(() => !File.Exists(report));
+    }
+
     [Test]
     public async Task The_disable_frame_marks_an_opencode_session() {
         await using var f = new Fixture(Tmp, new StartingFactory());
