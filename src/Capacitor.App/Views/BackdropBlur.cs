@@ -6,6 +6,7 @@ using Avalonia.Media.Immutable;
 using Avalonia.Rendering.SceneGraph;
 using Avalonia.Skia;
 using Avalonia.Styling;
+using Avalonia.Threading;
 using SkiaSharp;
 
 namespace Capacitor.App.Views;
@@ -48,6 +49,9 @@ public sealed class BackdropBlur : Control {
     public static readonly StyledProperty<bool> UseCanvasInDarkProperty =
         AvaloniaProperty.Register<BackdropBlur, bool>(nameof(UseCanvasInDark));
 
+    static readonly HashSet<BackdropBlur> Attached = [];
+    static int _softwareNoted;
+
     static BackdropBlur() =>
         AffectsRender<BackdropBlur>(KindProperty, CornerRadiusProperty, TintOpacityProperty, UseCanvasInDarkProperty);
 
@@ -78,6 +82,55 @@ public sealed class BackdropBlur : Control {
         get => GetValue(UseCanvasInDarkProperty);
         set => SetValue(UseCanvasInDarkProperty, value);
     }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
+        base.OnAttachedToVisualTree(e);
+        Attached.Add(this);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e) {
+        Attached.Remove(this);
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    /// Repaints in full all glass that repainting <paramref name="changed"/> would repaint a patch of. The blur reads
+    /// only what is repainted, so a patch blurred on its own shows as a box against the glass around it. Call it
+    /// once, in the same UI turn as the changes: a frame later, the box would flash instead. Returns the glass it
+    /// repaints, which is part of the same frame's change.
+    internal static IReadOnlyList<Visual> RepaintGlassAround(IEnumerable<Visual> changed) {
+        if (Attached.Count == 0) return [];
+        var repainted = new List<Visual>();
+        foreach (var window in changed.GroupBy(TopLevel.GetTopLevel)) {
+            if (window.Key is { } root) RepaintGlassAround(root, window, repainted);
+        }
+        return repainted;
+    }
+
+    // Avalonia repaints one rectangle around everything that changed in a window, so glass is patched by lying
+    // anywhere in it, touching a changed visual or not, and each glass added can widen it.
+    static void RepaintGlassAround(TopLevel root, IEnumerable<Visual> changed, List<Visual> glassRepainted) {
+        var window = new Rect(root.Bounds.Size);
+        Rect? repainted = null;
+        foreach (var visual in changed) {
+            if (AreaIn(root, visual) is { } area && area.Intersects(window)) repainted = repainted?.Union(area) ?? area;
+        }
+        if (repainted is not { } bounds) return;
+
+        var padding = 2 / root.RenderScaling;
+        var waiting = Attached.Where(glass => glass.IsEffectivelyVisible && ReferenceEquals(TopLevel.GetTopLevel(glass), root)).ToList();
+        for (var i = 0; i < waiting.Count; i++) {
+            // The rectangle is padded by a device pixel and rounded out to whole ones, whatever the window's scale.
+            if (AreaIn(root, waiting[i]) is not { } area || !bounds.Inflate(padding).Intersects(area)) continue;
+            waiting[i].InvalidateVisual();
+            glassRepainted.Add(waiting[i]);
+            waiting.RemoveAt(i);
+            bounds = bounds.Union(area);
+            i = -1;
+        }
+    }
+
+    static Rect? AreaIn(TopLevel root, Visual visual) =>
+        visual.TransformToVisual(root) is { } toRoot ? new Rect(visual.Bounds.Size).TransformToAABB(toRoot) : null;
 
     public override void Render(DrawingContext context) {
         base.Render(context);
@@ -257,6 +310,9 @@ public sealed class BackdropBlur : Control {
             // Offscreen snapshots (e.g. WorkspaceSwitchCover's RenderTargetBitmap) have no GPU GrContext;
             // skip expensive CPU Gaussian SaveLayer convolutions so session switching stays instantaneous.
             var gpu = lease.GrContext is not null;
+            // Those stills are drawn on the UI thread; a window that paints without a GPU does so on the render thread.
+            if (!gpu && !Dispatcher.UIThread.CheckAccess() && Interlocked.Exchange(ref _softwareNoted, 1) == 0)
+                Dispatcher.UIThread.Post(DesktopModernChrome.NoteSoftwareRendering);
             if (Kind == BackdropBlurKind.Card) RenderCard(canvas, skRect, CornerRadius, skTint, Dark, gpu);
             else RenderEdge(canvas, skRect, skTint, top: Kind == BackdropBlurKind.TopEdge, gpu);
         }

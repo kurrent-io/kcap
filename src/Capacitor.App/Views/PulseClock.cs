@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Rendering.Composition;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.Services;
@@ -21,6 +22,7 @@ public static class PulseClock {
 
     // Active and attached, whether or not visible: hidden ones must be found again when they show.
     static readonly HashSet<Visual> Active = [];
+    static readonly List<IReadOnlyList<Visual>> Undrawn = [];
     static readonly long Origin = TimeProvider.System.GetTimestamp();
     static DispatcherTimer? _timer;
 
@@ -68,6 +70,7 @@ public static class PulseClock {
     static void Stop(Visual visual) {
         if (!Active.Remove(visual)) return;
         visual.ClearValue(Visual.OpacityProperty);
+        RepaintGlassAround([visual]);
         Tick();
     }
 
@@ -87,17 +90,37 @@ public static class PulseClock {
         var still = ReducedMotion.IsOn;
         var opacity = still ? 1 : Opacity;
         var showing = false;
+        List<Visual>? changed = null;
         foreach (var visual in Active) {
             if (!IsShowing(visual)) continue;
-            visual.Opacity = opacity;
             showing = true;
+            if (Math.Abs(visual.Opacity - opacity) < 0.001) continue;
+            visual.Opacity = opacity;
+            (changed ??= []).Add(visual);
         }
+        if (changed is not null) RepaintGlassAround(changed);
         if (showing && !still) {
             _timer ??= new DispatcherTimer(TickInterval, DispatcherPriority.Render, (_, _) => Tick());
             _timer.Start();
         } else {
             _timer?.Stop();
         }
+    }
+
+    // Everything changed before a frame is drawn is one repaint, so glass lying between two markers that changed in
+    // separate calls is patched too. A slow frame takes in several UI turns, so a change, and the glass repainted for
+    // it, counts until its own is drawn. One skipped because the surface was not ready counts as drawn.
+    static void RepaintGlassAround(IReadOnlyList<Visual> changed) {
+        var glass = BackdropBlur.RepaintGlassAround(Undrawn.SelectMany(static visuals => visuals).Concat(changed).Distinct());
+        if (changed.Select(ElementComposition.GetElementVisual).FirstOrDefault(visual => visual is not null) is not { } drawn) return;
+        IReadOnlyList<Visual> pending = [.. changed, .. glass];
+        Undrawn.Add(pending);
+        _ = ForgetOnceDrawnAsync(pending, drawn.Compositor.RequestCompositionBatchCommitAsync().Rendered);
+    }
+
+    static async Task ForgetOnceDrawnAsync(IReadOnlyList<Visual> changed, Task drawn) {
+        await drawn.ConfigureAwait(false);
+        Dispatcher.UIThread.Post(() => Undrawn.Remove(changed));
     }
 
     static bool IsShowing(Visual visual) =>
