@@ -21,9 +21,8 @@ updates:
     # A package joins the first group it matches. The first two take every update type, since a major
     # split across PRs cannot build.
     groups:
-      # Every PR here needs Native/AvaloniaNative/build.sh rerun on a Mac: the patched
-      # libAvaloniaNative.dylib is stamped with the Avalonia version. Libraries built on Avalonia are
-      # members because they drag Avalonia into whichever group they land in.
+      # Libraries built on Avalonia are members because they drag Avalonia into whichever group they
+      # land in.
       avalonia:
         patterns: ["Avalonia*", "*.Avalonia", "*.Avalonia.*", "ReactiveUI*", "DynamicData"]
       # TUnit and the Microsoft.Testing extensions share one platform version line.
