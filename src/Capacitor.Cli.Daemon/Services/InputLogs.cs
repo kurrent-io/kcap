@@ -64,15 +64,14 @@ internal sealed class InputLogs(string directory, TimeProvider time, bool forHis
             var kept = keep.Concat(_logs.Keys).Select(PathFor).ToHashSet(StringComparer.Ordinal);
 
             try {
-                foreach (var found in Directory.EnumerateFiles(directory).ToArray()) {
-                    // One moved aside can be all there is of a log.
-                    if (InputLog.PathOf(found) is not { } file) continue;
+                foreach (var files in Directory.EnumerateFiles(directory).GroupBy(InputLog.PathOf).ToArray()) {
+                    if (files.Key is not { } file) continue;
 
                     try {
-                        if (kept.Contains(file) || now - InputLog.LastWrittenAt(file) <= Retention) continue;
-                        if (forHistory && InputLog.IsOwedAt(file) && !isDisabled(Path.GetFileNameWithoutExtension(file))) continue;
+                        if (kept.Contains(file) || now - files.Max(File.GetLastWriteTimeUtc) <= Retention) continue;
+                        if (forHistory && InputLog.IsOwedAt(file, files) && !isDisabled(Path.GetFileNameWithoutExtension(file))) continue;
 
-                        InputLog.DeleteAt(file);
+                        foreach (var stale in files) File.Delete(stale);
                     } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
                         logger.LogDebug(ex, "Could not delete the stale input log {File}", file);
                     }

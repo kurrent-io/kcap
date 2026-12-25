@@ -239,16 +239,11 @@ public class InputLogsTests {
 
     /// <summary>The server is told as the row is read. History waits for the file, and a restart before that says the same.</summary>
     [Test, RunOn(OS.Linux | OS.MacOS)]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task A_sender_that_cannot_be_written_down_keeps_history_waiting_until_it_is(bool markedWritten) {
+    public async Task A_sender_that_cannot_be_written_down_keeps_history_waiting_until_it_is() {
         if (OperatingSystem.IsWindows()) return;
 
-        var logs = Logs(forHistory: true);
-        var log  = logs.Open("kept");
-        var at   = log.AppendPending(InputAuthor.Dispatch(Guid.NewGuid(), "agent-1"), "go");
-        if (markedWritten) log.MarkWritten(at);
-        var directory = Path.GetDirectoryName(logs.PathFor("kept"))!;
+        var directory = Path.GetDirectoryName(Sent("go"))!;
+        var log       = Logs(forHistory: true).Open("kept");
         LineStamp? told;
         File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserExecute);
 
@@ -262,7 +257,7 @@ public class InputLogsTests {
 
         Time.Advance(TimeSpan.FromSeconds(1));
         await Assert.That(log.IsReady).IsTrue();
-        await Assert.That(told?.DispatchId is not null).IsEqualTo(markedWritten);
+        await Assert.That(told?.DispatchId).IsNotNull();
         await Assert.That(Logs(forHistory: true).Open("kept").Match(1, "line 1", "go")).IsEqualTo(told);
     }
 
@@ -287,6 +282,41 @@ public class InputLogsTests {
 
         Logs(forHistory: true).Reap(_ => true, []);
         await Assert.That(File.Exists(aside)).IsFalse();
+    }
+
+    /// <summary>One whose lines are in the log already waits for nothing, however long another takes.</summary>
+    [Test, RunOn(OS.MacOS)]
+    public async Task A_log_taken_back_that_cannot_be_deleted_is_not_taken_again() {
+        if (!OperatingSystem.IsMacOS()) return;
+
+        var path = Sent("go");
+        File.SetUnixFileMode(path, UnixFileMode.None);
+        Logs(forHistory: true).Open("kept").ResetForNewProcess(1);
+        var first = Aside(path).Single();
+        File.SetUnixFileMode(path, UnixFileMode.None);
+        var log = Logs(forHistory: true).Open("kept");
+        log.ResetForNewProcess(2);
+
+        File.SetUnixFileMode(first, OwnerOnly);
+        Chflags("uchg", first);
+
+        try {
+            Time.Advance(TimeSpan.FromSeconds(1));
+            await Assert.That(log.IsReady).IsFalse();
+            await Assert.That(File.Exists(first)).IsTrue();
+
+            File.Delete(path);
+            Time.Advance(TimeSpan.FromSeconds(1));
+            await Assert.That(log.IsReady).IsFalse();
+            await Assert.That(File.Exists(path)).IsFalse();
+        } finally {
+            Chflags("nouchg", first);
+        }
+    }
+
+    static void Chflags(string flag, string file) {
+        using var chflags = System.Diagnostics.Process.Start("/usr/bin/chflags", [flag, file]);
+        chflags.WaitForExit();
     }
 
     static string[] Aside(string path) => Directory.GetFiles(Path.GetDirectoryName(path)!, "*" + InputLog.AsideSuffix);

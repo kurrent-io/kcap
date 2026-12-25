@@ -52,6 +52,7 @@ internal sealed partial class InputLog {
     // taken back once it can be read.
     bool _unread;
     bool _aside;
+    readonly HashSet<string> _taken = new(StringComparer.Ordinal);
     long? _triedAt;
 
     /// <summary>Loads what <paramref name="path"/> holds. A file that can't be read loads suspended, and so does one
@@ -165,13 +166,6 @@ internal sealed partial class InputLog {
             _matches.Add(new InputLogMatch(lineNumber, Hash(rawLine), next.DispatchId, next.AgentId, next.Local));
             Persist();
 
-            // The file has the message as it was. Written, a restart matches it again; pending, a restart gives it no row.
-            if (_keepsUnplaced && _writeFailing && !next.Written) {
-                _matches.RemoveAt(_matches.Count - 1);
-
-                return Unplace(lineNumber, rawLine, "its file could not be written");
-            }
-
             return Stamp(lineNumber, next.DispatchId, next.AgentId, next.Local);
         }
     }
@@ -271,15 +265,13 @@ internal sealed partial class InputLog {
 
     static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 
-    /// <summary><see cref="IsOwed"/> of the log at <paramref name="path"/>, without opening it. A damaged one has no answer
-    /// left to give</summary>
-    public static bool IsOwedAt(string path) => MayHaveAside(path) || !TryRead(path, out _, out var state) || state is { Matches.Count: > 0 };
+    /// <summary><see cref="IsOwed"/> of the log at <paramref name="path"/>, whose files are <paramref name="files"/>, without
+    /// opening it. A damaged one has no answer left to give</summary>
+    public static bool IsOwedAt(string path, IEnumerable<string> files) =>
+        files.Any(file => file != path) || !TryRead(path, out _, out var state) || state is { Matches.Count: > 0 };
 
     /// <summary>Whether a log is at <paramref name="path"/>, one moved aside included, or can't be told not to be</summary>
-    public static bool MayBeAt(string path) => MayHaveAside(path) || MayBeThere(path);
-
-    /// <summary>When the log at <paramref name="path"/> was last written, or one moved aside if that is later</summary>
-    public static DateTime LastWrittenAt(string path) => AsideOf(path).Append(path).Max(File.GetLastWriteTimeUtc);
+    public static bool MayBeAt(string path) => MayBeThere(path) || MayHaveAside(path);
 
     /// <summary>Deletes the log at <paramref name="path"/>, and any moved aside with it</summary>
     public static void DeleteAt(string path) {
@@ -396,7 +388,7 @@ internal sealed partial class InputLog {
 
         var left = false;
 
-        foreach (var aside in asides) {
+        foreach (var aside in asides.Where(aside => !_taken.Contains(aside))) {
             if (!TakePlacedLocked(aside)) {
                 left = true;
 
@@ -405,6 +397,8 @@ internal sealed partial class InputLog {
 
             Persist();
             if (_writeFailing) return;
+
+            _taken.Add(aside);
 
             try {
                 File.Delete(aside);
