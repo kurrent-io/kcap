@@ -8,6 +8,9 @@ sealed class FaultyHistory(ISessionHistory store) : ISessionHistory, IDisposable
     public Func<HistoryCommit, HistoryException?> Before { get; set; } = _ => null;
     public Func<HistoryCommit, HistoryException?> After  { get; set; } = _ => null;
 
+    /// <summary>Fails a recorder's look at what the store holds of it.</summary>
+    public Func<HistoryException?> Reloading { get; set; } = () => null;
+
     public async Task<HistoryCommitResult> CommitAsync(HistorySource source, HistoryCommit commit, Func<bool> mayCommit, CancellationToken ct) {
         if (Before(commit) is { } refused) throw refused;
 
@@ -18,7 +21,8 @@ sealed class FaultyHistory(ISessionHistory store) : ISessionHistory, IDisposable
 
     public Task<SourceCheckpoint?> OpenAsync(HistorySource source, Func<bool> mayOpen, CancellationToken ct) => store.OpenAsync(source, mayOpen, ct);
 
-    public Task<SourceCheckpoint?> ReloadAsync(HistorySource source, int generation, CancellationToken ct) => store.ReloadAsync(source, generation, ct);
+    public Task<SourceCheckpoint?> ReloadAsync(HistorySource source, int generation, CancellationToken ct) =>
+        Reloading() is { } refused ? Task.FromException<SourceCheckpoint?>(refused) : store.ReloadAsync(source, generation, ct);
 
     public IAsyncEnumerable<RecordedEvent> ReadAsync(string sessionId, int fromPosition, CancellationToken ct) => store.ReadAsync(sessionId, fromPosition, ct);
 

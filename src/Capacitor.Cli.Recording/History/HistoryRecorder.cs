@@ -306,16 +306,16 @@ sealed class HistoryRecorder(
 
     bool IsOurs() => mayRecord() && !IsDisabled();
 
-    /// <summary>As <see cref="IsOurs"/>, and no other recorder has opened the source since. A store that cannot say is
-    /// often what the report is about, so it does not stand in its way.</summary>
-    async Task<bool> OwnsReportAsync() {
+    /// <summary>As <see cref="IsOurs"/>, and no other recorder has opened the source since. Null when the store cannot say,
+    /// which is often what the report is about.</summary>
+    async Task<bool?> OwnsReportAsync() {
         if (!IsOurs()) return false;
         if (_generation is not { } mine) return true;
 
         try {
             return await _history!.ReloadAsync(_source, mine, CancellationToken.None).ConfigureAwait(false) is not null;
         } catch (HistoryException) {
-            return true;
+            return null;
         }
     }
 
@@ -326,11 +326,11 @@ sealed class HistoryRecorder(
         Blocked = null;
         Forget();
 
-        // Otherwise the next recorder still has to learn who sent the lines, and the report is its to replace.
-        if (IsDisabled()) {
-            stampers.StopKeeping();
-            await local.ReportAsync(_source, static () => Task.FromResult(true), null).ConfigureAwait(false);
-        }
+        // Otherwise a later recorder still has to learn who sent the lines: a hook's exclusion lasts only for its run.
+        var forGood = DisabledSessions.IsDisabledByPerson(recording.SessionId, server.Config);
+        if (forGood) stampers.StopKeeping();
+
+        await local.ReportAsync(_source, _generation, () => Task.FromResult<bool?>(forGood || IsDisabled() && mayRecord()), null).ConfigureAwait(false);
 
         _log($"Local history ends here: {why}");
 
@@ -346,14 +346,14 @@ sealed class HistoryRecorder(
     /// <summary>Reports the block and looks again at the next poll.</summary>
     async Task<bool> HoldAsync(HistoryBlockReason reason, string detail) {
         if (Blocked?.Reason == reason && Blocked.Line == _line) {
-            _reported = _reported || await local.ReportAsync(_source, OwnsReportAsync, Blocked).ConfigureAwait(false);
+            _reported = _reported || await local.ReportAsync(_source, _generation, OwnsReportAsync, Blocked).ConfigureAwait(false);
 
             return false;
         }
 
-        Blocked = new(_source.Vendor, _source.SessionId, _source.AgentId, reason, _line, detail, time.GetUtcNow());
+        Blocked = new(_source.Vendor, _source.SessionId, _source.AgentId, reason, _line, detail, _generation, time.GetUtcNow());
         _log($"Local history blocked{(_line is null ? "" : $" at line {_line}")}: {reason}. {detail}");
-        _reported = await local.ReportAsync(_source, OwnsReportAsync, Blocked).ConfigureAwait(false);
+        _reported = await local.ReportAsync(_source, _generation, OwnsReportAsync, Blocked).ConfigureAwait(false);
 
         return false;
     }
@@ -368,7 +368,7 @@ sealed class HistoryRecorder(
             _log("Local history continues");
         }
 
-        _reported = _reported || await local.ReportAsync(_source, OwnsReportAsync, null).ConfigureAwait(false);
+        _reported = _reported || await local.ReportAsync(_source, _generation, OwnsReportAsync, null).ConfigureAwait(false);
     }
 
     /// <summary>The log can be on the disk that filled up, and recording has to outlast that.</summary>

@@ -281,12 +281,59 @@ public class HistoryBlockTests {
         if (whileReading) await Assert.That(inner.Asked.Count).IsEqualTo(asked);
     }
 
+    /// <summary>A resume is judged afresh after a hook's exclusion, and never after a person's disable.</summary>
     [Test]
     [Arguments(true)]
     [Arguments(false)]
-    public async Task A_recorder_that_lost_the_source_leaves_its_successors_report(bool reads) {
-        var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
+    public async Task Only_a_persons_disable_gives_up_who_sent_the_lines(bool byPerson) {
+        var path     = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
+        var inner    = new Placements();
+        var stampers = new SharedRowStamper(inner);
         using var machine = new HistoryMachine();
+        var recorder = machine.Recorder(path, stamper: stampers);
+        while (await recorder.StepAsync(final: false, CancellationToken.None)) { }
+        stampers.Sending.Acknowledged(15);
+
+        if (byPerson) DisabledSessions.Mark(HistoryMachine.Session, machine.Config.Root);
+        else DisabledSessions.Exclude(HistoryMachine.Session, machine.Config.Root);
+        await recorder.StepAsync(final: false, CancellationToken.None);
+
+        await Assert.That(recorder.Ended).IsTrue();
+        await Assert.That(inner.Through.Max()).IsEqualTo(byPerson ? 15 : 9);
+    }
+
+    [Test]
+    public async Task A_recorder_that_loses_the_source_takes_its_own_report_back() {
+        var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
+        var mine = true;
+        var full = false;
+        using var machine = new HistoryMachine();
+        machine.Through = store => new FaultyHistory(store) {
+            Before    = _ => full ? new(HistoryBlockReason.StorageFull, "no space left") : null,
+            Reloading = () => full ? new(HistoryBlockReason.StorageFull, "no space left") : null,
+        };
+        var recorder = machine.Recorder(path, mayRecord: () => mine);
+        while (await recorder.StepAsync(final: false, CancellationToken.None)) { }
+
+        full = true;
+        await File.AppendAllTextAsync(path, HistoryTranscripts.Text(Codex[10..]));
+        await recorder.StepAsync(final: false, CancellationToken.None);
+        await Assert.That(machine.Reported().Single()).IsEqualTo(recorder.Blocked);
+
+        mine = false;
+        await recorder.StepAsync(final: false, CancellationToken.None);
+        await Assert.That(machine.Reported()).IsEmpty();
+    }
+
+    [Test]
+    [Arguments(true, false)]
+    [Arguments(false, false)]
+    [Arguments(true, true)]
+    public async Task A_recorder_that_lost_the_source_leaves_its_successors_report(bool reads, bool storeFails) {
+        var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
+        var fails = false;
+        using var machine = new HistoryMachine();
+        machine.Through = store => new FaultyHistory(store) { Reloading = () => fails ? new(HistoryBlockReason.StorageUnavailable, "busy") : null };
         var identity = machine.SignedIn;
         var stale    = await machine.RecordAsync(path);
 
@@ -303,6 +350,7 @@ public class HistoryBlockTests {
         var reported = machine.Reported().Single();
 
         if (reads) await File.WriteAllTextAsync(path, text);
+        fails = storeFails;
         machine.Time.Advance(TimeSpan.FromMinutes(5));
         await stale.StepAsync(final: false, CancellationToken.None);
 
@@ -367,10 +415,10 @@ public class HistoryBlockTests {
     }
 
     [Test, RunOn(OS.Linux | OS.MacOS)]
-    public async Task A_report_that_could_not_be_removed_goes_later_on_a_quiet_transcript() {
+    [Arguments(UnixFileMode.UserRead | UnixFileMode.UserExecute)]
+    [Arguments(UnixFileMode.None)]
+    public async Task A_report_that_could_not_be_removed_goes_later_on_a_quiet_transcript(UnixFileMode mode) {
         if (OperatingSystem.IsWindows()) return;
-
-        const UnixFileMode readable = UnixFileMode.UserRead | UnixFileMode.UserExecute;
 
         var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
         using var machine = new HistoryMachine();
@@ -381,16 +429,16 @@ public class HistoryBlockTests {
         machine.SignedIn = null;
         await recorder.StepAsync(final: false, CancellationToken.None);
         machine.SignedIn = identity;
-        File.SetUnixFileMode(reports, readable);
+        File.SetUnixFileMode(reports, mode);
 
         try {
             while (await recorder.StepAsync(final: false, CancellationToken.None)) { }
             await Assert.That(recorder.Blocked).IsNull();
-            await Assert.That(machine.Reported()).IsNotEmpty();
         } finally {
-            File.SetUnixFileMode(reports, readable | UnixFileMode.UserWrite);
+            File.SetUnixFileMode(reports, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
+        await Assert.That(machine.Reported()).IsNotEmpty();
         await recorder.StepAsync(final: false, CancellationToken.None);
         await Assert.That(machine.Reported()).IsEmpty();
     }

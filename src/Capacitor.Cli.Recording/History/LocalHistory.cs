@@ -53,7 +53,7 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
 
             foreach (var file in List(() => HistoryLocation.IsThere(location.BlockedDirectory) ? Directory.GetFiles(location.BlockedDirectory, "*.json") : [])) {
                 await TryAsync(() => {
-                    if (SessionOf(file) == session) File.Delete(file);
+                    if (Read(file)?.SessionId == session) File.Delete(file);
 
                     return Task.CompletedTask;
                 }).ConfigureAwait(false);
@@ -83,9 +83,10 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
 
     static IDisposable LockReports(ConfigRoot config) => config.AcquireLock("history-blocked");
 
-    static string? SessionOf(string report) {
+    /// <summary>Null for one that is damaged.</summary>
+    static HistoryBlock? Read(string report) {
         try {
-            return JsonSerializer.Deserialize(File.ReadAllText(report), HistoryJsonContext.Default.HistoryBlock)?.SessionId;
+            return JsonSerializer.Deserialize(File.ReadAllText(report), HistoryJsonContext.Default.HistoryBlock);
         } catch (JsonException) {
             return null;
         }
@@ -134,18 +135,28 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
     }
 
     /// <summary>Says why a source stands still, outside any store, because a store may be what failed.</summary>
-    /// <param name="isOwner">Whether the source is still the caller's. Asked under the lock every report is made under, so
-    /// a recorder that lost it leaves its successor's report alone.</param>
+    /// <param name="generation">The caller's opening of the source, or null.</param>
+    /// <param name="isOwner">Whether the source is still the caller's, or null when it cannot tell. Asked under the lock
+    /// every report is made under, so a recorder that lost it leaves its successor's report alone and takes back only its
+    /// own. One that cannot tell replaces no report that may be a successor's.</param>
     /// <returns>False when it could not be said, as on a full disk, and should be tried again.</returns>
-    internal async Task<bool> ReportAsync(HistorySource source, Func<Task<bool>> isOwner, HistoryBlock? block) {
+    internal async Task<bool> ReportAsync(HistorySource source, int? generation, Func<Task<bool?>> isOwner, HistoryBlock? block) {
         var path = Path.Combine(_location.BlockedDirectory, $"{Name(source)}.json");
 
         try {
             using var _ = LockReports(config);
-            if (!await isOwner().ConfigureAwait(false)) return true;
 
-            if (block is null) {
-                if (File.Exists(path)) File.Delete(path);
+            var owns  = await isOwner().ConfigureAwait(false);
+            var there = HistoryLocation.IsThere(path);
+
+            if (owns is not true && there) {
+                var theirs = Read(path)?.Generation;
+                if (owns is null && !(theirs <= generation)) return false;
+                if (owns is false && (theirs is null || theirs != generation)) return true;
+            }
+
+            if (owns is false || block is null) {
+                if (there) File.Delete(path);
 
                 return true;
             }
