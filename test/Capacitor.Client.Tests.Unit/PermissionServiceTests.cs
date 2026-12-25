@@ -717,6 +717,19 @@ public class PermissionServiceTests {
         await Assert.That(h.View.Lookup("server:srv-1").Value.Answerable).IsTrue();
     }
 
+    /// A push after the reconciliation is the server holding the prompt again, as when its hook raises it anew under its own id.
+    [Test]
+    public async Task A_push_after_a_reconciliation_made_a_card_unanswerable_makes_it_answerable_again() {
+        using var h = new Harness();
+        await h.StartAsync();
+        h.Service.UpsertServer(ServerPermission("srv-1"));
+        h.Service.ReplaceServerForSession("s1", [Reconciled("srv-1", answerable: false)], h.Service.SessionMarker("s1"));
+
+        h.Service.UpsertServer(ServerPermission("srv-1"));
+
+        await Assert.That(h.View.Lookup("server:srv-1").Value.Answerable).IsTrue();
+    }
+
     /// A revocation settles nothing, so only the generation keeps the fetch that was already
     /// running from handing the revoked session's cards straight back.
     [Test]
