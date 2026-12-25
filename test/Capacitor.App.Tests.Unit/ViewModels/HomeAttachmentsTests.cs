@@ -33,6 +33,17 @@ public class HomeAttachmentsTests {
         }
     }
 
+    /// Answers as the server connection does when what it was asked to send changes while it waits.
+    sealed class WaitingLaunchClient(Action during) : ILaunchClient {
+        public Task<LaunchOutcome> StartAsync(LaunchRequest request, CancellationToken ct) {
+            during();
+            var wanted = request.StillWanted?.Invoke() ?? true;
+            return Task.FromResult(new LaunchOutcome(wanted, wanted ? LaunchedId : null, null, Withdrawn: !wanted));
+        }
+
+        public Task<IReadOnlySet<string>?> GetLaunchFeaturesAsync(CancellationToken ct) => Task.FromResult<IReadOnlySet<string>?>(null);
+    }
+
     /// Pushes a LaunchFailure for the accepted id before the invoke returns, so the failure is
     /// buffered before StartAsync ever registers the launch.
     sealed class FailureBeforeReturnLaunchClient : ILaunchClient {
@@ -75,6 +86,7 @@ public class HomeAttachmentsTests {
         public ScriptedUploader Uploader { get; } = new();
         public Subject<LaunchFailure> Failures { get; } = new();
         public FakeTimeProvider Time { get; } = new();
+        public Task ViewerGate { get; set; } = Task.CompletedTask;
         public BehaviorSubject<ServerLaneStatus> Lane { get; } = new(new ServerLaneStatus(ServerLaneState.Connected));
         public BehaviorSubject<IReadOnlyList<DaemonInfo>> Daemons { get; } = new([]);
         public FakeAgentDirectory Directory { get; } = new();
@@ -92,7 +104,7 @@ public class HomeAttachmentsTests {
             Vm = new HomeViewModel(
                 Daemon, new AppStateStore(statePath), launch ?? Launch, () => Task.FromResult<string[]>([]), Time,
                 shutdown: Shutdown.Token,
-                daemons: Daemons, viewerId: _ => Task.FromResult<string?>("viewer-1"), laneStatus: Lane,
+                daemons: Daemons, viewerId: async _ => { await ViewerGate; return "viewer-1"; }, laneStatus: Lane,
                 launchFailures: Failures, directory: Directory, uploader: Uploader,
                 listing: Listing, localAccounts: LocalAccounts) { OpenFolderPrivacySettings = openFolderPrivacySettings };
             return Vm;
@@ -449,6 +461,251 @@ public class HomeAttachmentsTests {
 
             await Assert.That(vm.Goal).IsEqualTo("g");
             await Assert.That(vm.NextWorkSource!.Key).IsEqualTo("wi:a");
+        });
+    }
+
+    /// <summary>After a sign-in the failed launch still gives back what was typed, but not the task: it may be another
+    /// person's.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Delayed_failure_after_a_sign_in_restores_the_typed_goal_without_the_task() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            await LaunchWithDraftAsync(rig, path, beforeStart: vm =>
+                vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", null, true, "/repo/a", "Recorded context")));
+            var vm = rig.Vm;
+
+            vm.ForgetNextWork();
+            rig.Failures.OnNext(new LaunchFailure(LaunchedId, "boom"));
+
+            await Assert.That(vm.Goal).IsEqualTo("g");
+            await Assert.That(vm.NextWorkSource).IsNull();
+        });
+    }
+
+    /// <summary>The composed prompt holds the task's context, so a sign-in during the upload stops it being sent.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_sign_in_during_the_upload_sends_no_picked_task_and_keeps_what_was_typed() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            await LaunchWithDraftAsync(rig, path,
+                duringUpload: vm => { vm.ForgetNextWork(); return Task.CompletedTask; },
+                beforeStart: vm => vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", null, true, "/repo/a", "Recorded context")));
+
+            await Assert.That(rig.Launch.Last).IsNull();
+            await Assert.That(rig.Vm.StartError).IsEqualTo(HomeViewModel.TaskPickedBeforeSignIn);
+            await Assert.That(rig.Vm.Goal).IsEqualTo("g");
+            await Assert.That(rig.Vm.Tray.Count).IsEqualTo(1);
+        });
+    }
+
+    /// <summary>A launch can wait for a connection, and the sign-in can change during that wait too.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_sign_in_while_the_launch_waits_for_a_connection_withdraws_the_picked_task() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            HomeViewModel vm = null!;
+            vm = rig.Start(path, launch: new WaitingLaunchClient(() => vm.ForgetNextWork()));
+            await vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", null, true, "/repo/a", "Recorded context"));
+            vm.Goal = "g";
+
+            await vm.StartCommand.Execute();
+
+            await Assert.That(vm.StartError).IsEqualTo(HomeViewModel.TaskPickedBeforeSignIn);
+            await Assert.That(vm.Goal).IsEqualTo("g");
+            await Assert.That(vm.NextWorkSource).IsNull();
+        });
+    }
+
+    /// <summary>The user can choose a repository while a pick is still finding out whether it may switch machine.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments("viewer-1")]
+    [Arguments("viewer-2")]
+    public async Task A_dropped_pick_leaves_a_repository_chosen_while_its_machine_was_checked(string owner) {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            var vm = rig.Start(path);
+            rig.Daemons.OnNext([Machine("box", null) with { OwnerUserId = owner }]);
+            await vm.SelectRepositoryAsync("/repo/before");
+            var viewer = new TaskCompletionSource();
+            rig.ViewerGate = viewer.Task;
+
+            var fill = vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", "box", false, "/box/task", "Recorded context"), stillCurrent: () => false);
+            await vm.SelectRepositoryAsync("/repo/chosen");
+            viewer.SetResult();
+            await fill;
+
+            await Assert.That(vm.SelectedRepoPath).IsEqualTo("/repo/chosen");
+            await Assert.That(vm.RemoteMachineSelected).IsFalse();
+        });
+    }
+
+    /// <summary>Going back asks the server about the machine. A machine the user picks meanwhile stays, with its own
+    /// default repository, and a Start pressed meanwhile waits to run where the launcher ends up.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(true, "/remote/repo")]
+    [Arguments(false, "/studio/prior")]
+    public async Task While_a_forgotten_task_is_undone_a_new_machine_wins_and_a_start_waits(bool picksMachine, string expected) {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            var vm = rig.Start(path);
+            rig.Daemons.OnNext([Machine("studio", null), Machine("box", null)]);
+            await vm.SelectMachineAsync("studio", isLocal: false);
+            await vm.SelectRepositoryAsync("/studio/prior");
+            await vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", "box", false, "/box/a", "Recorded context"));
+            vm.Goal = "g";
+            var viewer = new TaskCompletionSource();
+            rig.ViewerGate = viewer.Task;
+
+            vm.ForgetNextWork();
+            if (picksMachine) {
+                rig.ViewerGate = Task.CompletedTask;
+                await vm.SelectMachineAsync("studio", isLocal: false);
+            }
+            var start = vm.StartCommand.Execute().ToTask();
+            await Assert.That(rig.Launch.Last).IsNull();
+            rig.ViewerGate = Task.CompletedTask;
+            viewer.SetResult();
+            await start;
+
+            await Assert.That(vm.SelectedRepoPath).IsEqualTo(expected);
+            await Assert.That(rig.Launch.Last!.DaemonName).IsEqualTo("studio");
+            await Assert.That(rig.Launch.Last!.RepoPath).IsEqualTo(expected);
+        });
+    }
+
+    /// <summary>A pick moves the launcher before it shows its task, so a launch sent in between would carry the typed text
+    /// to the task's checkout without the task. One whose account goes meanwhile is not sent at all.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_start_pressed_during_a_pick_waits_for_how_it_ends(bool accountHolds) {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            var vm = rig.Start(path);
+            rig.Daemons.OnNext([Machine("studio", null), Machine("box", null)]);
+            await vm.SelectMachineAsync("studio", isLocal: false);
+            await vm.SelectRepositoryAsync("/studio/prior");
+            vm.Goal = "g";
+            var viewer = new TaskCompletionSource();
+            rig.ViewerGate = viewer.Task;
+
+            var fill = vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", "box", false, "/box/task", "Recorded context"),
+                stillCurrent: () => accountHolds);
+            var start = vm.StartCommand.Execute().ToTask();
+            if (!accountHolds) vm.ForgetNextWork();
+            rig.ViewerGate = Task.CompletedTask;
+            viewer.SetResult();
+            await fill;
+            await start;
+
+            if (accountHolds) {
+                await Assert.That((rig.Launch.Last!.DaemonName, rig.Launch.Last!.RepoPath)).IsEqualTo(("box", "/box/task"));
+                await Assert.That(rig.Launch.Last!.Prompt!).Contains("Recorded context");
+                return;
+            }
+            await Assert.That(rig.Launch.Last).IsNull();
+            await Assert.That(vm.StartError).IsEqualTo(HomeViewModel.TaskPickedBeforeSignIn);
+            await Assert.That((vm.SelectedMachine, vm.SelectedRepoPath, vm.Goal)).IsEqualTo(("studio", "/studio/prior", "g"));
+        });
+    }
+
+    /// <summary>The same choice made while the account still holds is not lost to the task's machine either, whether the
+    /// account goes before the pick ends or not.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_repository_chosen_while_a_picks_machine_is_checked_wins_over_the_tasks_own(bool accountHolds) {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            var vm = rig.Start(path);
+            rig.Daemons.OnNext([Machine("box", null)]);
+            await vm.SelectRepositoryAsync("/repo/before");
+            var viewer = new TaskCompletionSource();
+            rig.ViewerGate = viewer.Task;
+            var asked = 0;
+
+            var fill = vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", "box", false, "/box/task", "Recorded context"),
+                stillCurrent: () => ++asked == 1 || accountHolds);
+            await vm.SelectRepositoryAsync("/repo/chosen");
+            viewer.SetResult();
+            await fill;
+
+            await Assert.That(vm.RemoteMachineSelected).IsFalse();
+            await Assert.That(vm.SelectedRepoPath).IsEqualTo("/repo/chosen");
+            await Assert.That(vm.NextWorkSource?.Key).IsEqualTo(accountHolds ? "wi:a" : null);
+        });
+    }
+
+    /// <summary>With the task gone, nothing on the launcher explains its checkout, so the next launch must not run there.
+    /// A repository the user chose after the pick is theirs.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(null, "/studio/repo")]
+    [Arguments("/studio/chosen", "/studio/chosen")]
+    public async Task Forgetting_a_picked_task_takes_the_launcher_off_the_checkout_it_chose(string? chosenSince, string expected) {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            var vm = rig.Start(path);
+            rig.Daemons.OnNext([Machine("studio", null), Machine("box", null)]);
+            await vm.SelectMachineAsync("studio", isLocal: false);
+            await vm.SelectRepositoryAsync("/studio/repo");
+            await vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", "box", false, "/box/a", "Recorded context"));
+            await vm.FillFromNextWorkAsync(new("wi:b", "B-2 Other", "B-2 Other", "box", false, "/box/b", "Recorded context"));
+            await Assert.That(vm.SelectedRepoPath).IsEqualTo("/box/b");
+            if (chosenSince is not null) {
+                await vm.SelectMachineAsync("studio", isLocal: false);
+                await vm.SelectRepositoryAsync(chosenSince);
+            }
+
+            vm.ForgetNextWork();
+
+            // Nobody awaits the way back, which reads the saved choices from disk.
+            var started = System.Diagnostics.Stopwatch.StartNew();
+            while (vm.SelectedRepoPath != expected && started.Elapsed < TimeSpan.FromSeconds(5)) await Task.Delay(10);
+            await Assert.That(vm.SelectedMachine).IsEqualTo("studio");
+            await Assert.That(vm.SelectedRepoPath).IsEqualTo(expected);
+        });
+    }
+
+    /// <summary>A dropped pick puts the launcher back, but never pairs one machine with another's repository.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(true, "studio", "/studio/repo")]
+    [Arguments(false, "box", HomeViewModel.ScratchRepoPath)]
+    public async Task A_dropped_pick_returns_to_the_machine_it_left_only_while_that_is_the_viewers(bool stillListed, string machine, string repo) {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            using var rig = new Rig();
+            var vm = rig.Start(path);
+            rig.Daemons.OnNext([Machine("studio", null), Machine("box", null)]);
+            await vm.SelectMachineAsync("studio", isLocal: false);
+            await vm.SelectRepositoryAsync("/studio/repo");
+            var asked = 0;
+
+            await vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", "box", false, "/box/task", "Recorded context"), stillCurrent: () => {
+                if (++asked == 1) return true;
+                if (!stillListed) rig.Daemons.OnNext([Machine("box", null)]);
+                return false;
+            });
+
+            await Assert.That(vm.SelectedMachine).IsEqualTo(machine);
+            await Assert.That(vm.SelectedRepoPath).IsEqualTo(repo);
+            await Assert.That(vm.NextWorkSource).IsNull();
         });
     }
 

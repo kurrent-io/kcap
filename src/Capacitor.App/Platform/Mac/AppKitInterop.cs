@@ -27,4 +27,7 @@ internal static partial class AppKitInterop {
 
     [LibraryImport(ObjC, EntryPoint = "objc_msgSend")]
     internal static partial void SendVoid(nint receiver, nint selector, nint argument);
+
+    [LibraryImport(ObjC, EntryPoint = "objc_release")]
+    internal static partial void Release(nint obj);
 }

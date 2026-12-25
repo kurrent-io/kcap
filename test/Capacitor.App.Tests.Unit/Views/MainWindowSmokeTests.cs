@@ -1013,13 +1013,13 @@ public class MainWindowSmokeTests {
         });
     }
 
-    /// The window's name is what Windows lists in the taskbar and Alt+Tab and what a screen reader announces,
-    /// so it stays set even though the title bar prints no title text.
+    /// The system title and the centered label are one string: the app name until a session is open.
+    /// KCAP_APP_TITLE replaces that name so a second copy stays distinct. Search keeps that title.
     [Test]
     [NotInParallel]
-    [Arguments(null, "kcap Desktop")]
+    [Arguments(null, "kcap")]
     [Arguments("dev-a", "dev-a")]
-    public async Task The_main_window_is_named_for_the_taskbar_and_screen_readers(string? instanceTitle, string expected) {
+    public async Task The_window_title_is_the_app_name_until_a_session_opens(string? instanceTitle, string expected) {
         using var env = EnvScope.Exclusive(MainWindow.TitleEnvVar, instanceTitle);
         await AvaloniaSession.RunOnUiAsync(async () => {
             var vm = new MainWindowViewModel(new FakeDaemonClientService(), CancellationToken.None, TestActivity.New(), TimeProvider.System);
@@ -1027,9 +1027,17 @@ public class MainWindowSmokeTests {
             try {
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
+                var drawn = window.FindControl<TextBlock>("InstanceTitle")!;
                 var peer = ControlAutomationPeer.CreatePeerForElement(window);
                 await Assert.That(window.Title).IsEqualTo(expected);
+                await Assert.That(drawn.Text).IsEqualTo(expected);
+                await Assert.That(drawn.IsHitTestVisible).IsFalse();
                 await Assert.That(peer.GetName()).IsEqualTo(expected);
+
+                vm.OpenSearchCommand.Execute().Subscribe();
+                Dispatcher.UIThread.RunJobs();
+                await Assert.That(drawn.IsVisible).IsFalse();
+                await Assert.That(window.Title).IsEqualTo(expected);
             } finally {
                 window.Close();
                 Dispatcher.UIThread.RunJobs();
@@ -1037,16 +1045,133 @@ public class MainWindowSmokeTests {
         });
     }
 
-    /// Where Avalonia draws the title bar (Windows, Linux) the main window's decorations theme hides the
-    /// drawn title text, so Title does not print at the top left. The headless platform never draws
+    /// The centered label needs Modern's empty band: the launcher or a session. Search, the command
+    /// palette, and onboarding fill that band, and Classic's header is the band.
+    [Test]
+    [Arguments(true, false, true, false, true)]
+    [Arguments(true, false, true, true, false)]
+    [Arguments(true, true, true, false, false)]
+    [Arguments(true, false, false, false, false)]
+    [Arguments(false, false, true, false, false)]
+    public async Task The_drawn_title_shows_on_the_launcher_and_in_a_session(
+        bool extended, bool onboarding, bool modern, bool covered, bool drawn) =>
+        await Assert.That(MainWindow.DrawsInstanceTitle(extended, onboarding, modern, covered)).IsEqualTo(drawn);
+
+    /// A fixed window title keeps the kcap prefix, which an instance name replaces. A bound heading is left alone.
+    [Test]
+    [Arguments("kcap", "kcap", "kcap")]
+    [Arguments("kcap", "kcap Desktop", "kcap")]
+    [Arguments("kcap", "kcap — Settings", "kcap — Settings")]
+    [Arguments("kcap worktree", "kcap — Settings", "kcap worktree — Settings")]
+    [Arguments("kcap worktree", "kcap Update", "kcap worktree — Update")]
+    [Arguments("kcap worktree", "About kcap", "kcap worktree — About")]
+    [Arguments("kcap worktree", "kcap — Launch approvals", "kcap worktree — Launch approvals")]
+    [Arguments("kcap", "kcap was not fully uninstalled", null)]
+    [Arguments("kcap", "Sign in", null)]
+    public async Task The_app_prefix_replaces_kcap_in_a_fixed_title(string prefix, string title, string? expected) =>
+        await Assert.That(AppWindowTitle.Prefixed(prefix, title)).IsEqualTo(expected);
+
+    /// Settings draws that title in the band the native title bar used to occupy, and a window that keeps
+    /// the system title bar only renames it.
+    [Test]
+    [NotInParallel]
+    public async Task Extra_windows_take_the_app_prefix() {
+        using var env = EnvScope.Exclusive(MainWindow.TitleEnvVar, "kcap worktree");
+        await AvaloniaSession.RunOnUiAsync(async () => {
+            var settings = new SettingsWindow();
+            var approvals = new LaunchApprovalsWindow();
+            try {
+                var label = ((Panel)settings.Content!).Children.OfType<Border>().Single(b => b.Name == "WindowTitleBand").Child as TextBlock;
+                await Assert.That(settings.Title).IsEqualTo("kcap worktree — Settings");
+                await Assert.That(label!.Text).IsEqualTo("kcap worktree — Settings");
+                await Assert.That(label.IsHitTestVisible).IsFalse();
+                await Assert.That(approvals.Title).IsEqualTo("kcap worktree — Launch approvals");
+                await Assert.That(((Panel)approvals.Content!).Children.OfType<Border>().Any(b => b.Name == "WindowTitleBand")).IsFalse();
+            } finally {
+                settings.Close();
+                approvals.Close();
+            }
+        });
+    }
+
+    /// A session on the repository names the repository; a worktree and a borrowed review add the checkout.
+    [Test]
+    [Arguments("kcap", null, "kcap")]
+    [Arguments("kcap", "—", "kcap")]
+    [Arguments("kcap", "kcap-cli", "kcap — kcap-cli")]
+    [Arguments("kcap", "kcap-cli / main checkout", "kcap — kcap-cli")]
+    [Arguments("kcap", "kcap-cli / modern-default-next-work", "kcap — kcap-cli / modern-default-next-work")]
+    [Arguments("kcap", "kcap-cli / review-123 · borrowed", "kcap — kcap-cli / review-123 · borrowed")]
+    [Arguments("kcap worktree", "kcap-cli / modern-default-next-work", "kcap worktree — kcap-cli / modern-default-next-work")]
+    public async Task The_window_title_joins_the_app_and_the_checkout(string prefix, string? place, string expected) =>
+        await Assert.That(MainWindow.FormatTitle(prefix, place)).IsEqualTo(expected);
+
+    /// The open session's checkout follows the window title, and closing the session leaves the app name.
+    [Test]
+    [NotInParallel]
+    public async Task The_window_title_names_the_open_checkout() {
+        using var env = EnvScope.Exclusive(MainWindow.TitleEnvVar, "kcap worktree");
+        await AvaloniaSession.RunOnUiAsync(async () => {
+            var service = new FakeDaemonClientService();
+            var (actions, _) = NewActions(service);
+            var time = new FakeTimeProvider();
+            var vm = new MainWindowViewModel(
+                service, CancellationToken.None, TestActivity.New(), TimeProvider.System,
+                workspaceFactory: agentId => new WorkspaceViewModel(
+                    agentId, service, actions, new FakeTerminalAttachClientFactory().Factory, () => new FakeTerminalSurface(),
+                    time, new RecordingOpener(), new FakePermissionService(), new FakeWorkContextSource(),
+                    new ScriptedLocalControlOps(), new NoAttachmentUploader()));
+            var window = new MainWindow { DataContext = vm };
+            try {
+                window.Show();
+                Dispatcher.UIThread.RunJobs();
+                vm.OpenSession("a1");
+
+                async Task Expect(AgentStatusDto agent, string title) {
+                    service.Agents.AddOrUpdate(agent);
+                    Dispatcher.UIThread.RunJobs();
+                    await WorkspaceFixtures.WaitUntilAsync(() => window.Title == title, what: title);
+                    await Assert.That(window.FindControl<TextBlock>("InstanceTitle")!.Text).IsEqualTo(title);
+                }
+
+                await Expect(WorkspaceFixtures.Agent("a1", "claude", hasTerminal: false, repoPath: "/repo/kcap-cli"),
+                    "kcap worktree — kcap-cli");
+                await Expect(WorkspaceFixtures.Agent("a1", "claude", hasTerminal: false, repoPath: "/repo/kcap-cli",
+                        worktreePath: "/repo/kcap-cli/.worktrees/modern-default-next-work"),
+                    "kcap worktree — kcap-cli / modern-default-next-work");
+                await Expect(WorkspaceFixtures.Agent("a1", "claude", hasTerminal: false, repoPath: "/repo/kcap-cli",
+                        worktreePath: "/snapshots/review-123", workLocation: "borrowed",
+                        borrowedFrom: "/repo/kcap-cli/.worktrees/review-123"),
+                    "kcap worktree — kcap-cli / review-123 · borrowed");
+
+                vm.CloseWorkspace();
+                Dispatcher.UIThread.RunJobs();
+                await WorkspaceFixtures.WaitUntilAsync(() => window.Title == "kcap worktree", what: "the app name");
+            } finally {
+                window.Close();
+                vm.CloseWorkspace();
+                Dispatcher.UIThread.RunJobs();
+            }
+        });
+    }
+
+    /// Where Avalonia draws the title bar (Windows, Linux) a window's decorations theme hides the
+    /// drawn title text, so Title does not print beside the title the window draws itself. The headless platform never draws
     /// decorations, so the test realizes them by hand: their parts and template are internal, hence the
     /// reflection. A failing lookup here means Avalonia renamed them, not that the title shows.
     [Test]
+    [Arguments("main")]
+    [Arguments("about")]
+    [Arguments("prompt")]
     [NotInParallel("AvaloniaSession")]
-    public Task The_drawn_title_bar_prints_no_title_text() => AvaloniaSession.RunOnUiAsync(async () => {
+    public Task The_drawn_title_bar_prints_no_title_text(string kind) => AvaloniaSession.RunOnUiAsync(async () => {
         var vm = new MainWindowViewModel(new FakeDaemonClientService(), CancellationToken.None, TestActivity.New(), TimeProvider.System);
-        var main = new MainWindow { DataContext = vm };
-        var decorations = new Avalonia.Controls.Chrome.WindowDrawnDecorations { Theme = main.WindowDecorationsTheme };
+        Window titled = kind switch {
+            "main"  => new MainWindow { DataContext = vm },
+            "about" => new AboutWindow(),
+            _       => new LifecyclePromptWindow(),
+        };
+        var decorations = new Avalonia.Controls.Chrome.WindowDrawnDecorations { Theme = titled.WindowDecorationsTheme };
         const System.Reflection.BindingFlags Members = System.Reflection.BindingFlags.Instance
             | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
         var parts = typeof(Avalonia.Controls.Chrome.WindowDrawnDecorations).GetProperty("EnabledParts", Members)!;

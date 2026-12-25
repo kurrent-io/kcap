@@ -1,3 +1,4 @@
+using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels.NextWork;
@@ -16,7 +17,7 @@ public class NextWorkBandViewModelTests {
     static FakeNextWorkApi Api(params NextWorkCandidateDto[] rows) =>
         new() { Snapshot = new(NextWorkReadKind.Ready, new(Now, false, false, new() { ["h1"] = "northwind/payments-api" }, [.. rows])) };
 
-    static NextWorkBandViewModel Band(FakeNextWorkApi api, NextWorkSeenStore? seen = null, Func<NextWorkFill, Task>? fill = null,
+    static NextWorkBandViewModel Band(FakeNextWorkApi api, NextWorkSeenStore? seen = null, Func<NextWorkFill, Func<bool>, Task>? fill = null,
             Func<bool>? enabled = null, Func<string?>? vendor = null, Action<string>? notify = null) =>
         new(api, new FakeTimeProvider(Now), seen, notify: notify, localDaemon: "mbp", enabled: enabled, fill: fill, preferredVendor: vendor);
 
@@ -120,7 +121,7 @@ public class NextWorkBandViewModelTests {
         api.Preparation = new(NextWorkReadKind.Ready, Prep(new NextWorkLaunchCheckoutDto("studio", "/srv/p", ["claude"], "u"),
             new NextWorkLaunchCheckoutDto("mbp", "/Users/m/p", ["claude"], "u")));
         NextWorkFill? filled = null;
-        var band = Band(api, fill: f => { filled = f; return Task.CompletedTask; });
+        var band = Band(api, fill: (f, _) => { filled = f; return Task.CompletedTask; });
         await band.RefreshAsync();
         var card = band.Cards.Single();
 
@@ -136,7 +137,7 @@ public class NextWorkBandViewModelTests {
         var api = new FakeNextWorkApi { Snapshot = new(NextWorkReadKind.Ready, new(Now, false, false, null,
             [new("pr:9", "pr", "9", "#9 Retry", "https://github.com/o/r/pull/9", "h1", "ReviewRequested", 1, 1, "Dana waits", new(1, null, false, 0, 0), [])])) };
         NextWorkFill? filled = null;
-        var band = Band(api, fill: f => { filled = f; return Task.CompletedTask; });
+        var band = Band(api, fill: (f, _) => { filled = f; return Task.CompletedTask; });
         await band.RefreshAsync();
 
         await band.Cards.Single().FillCommand.Execute().ToTask();
@@ -163,7 +164,7 @@ public class NextWorkBandViewModelTests {
         var api = Api(Row("wi:a", "work_item", "A-1 Fix it", 2, 1));
         api.Preparation = new(NextWorkReadKind.Ready, Prep(new NextWorkLaunchCheckoutDto("studio", "/srv/p", ["claude"], "u")));
         NextWorkFill? filled = null;
-        var band = Band(api, fill: f => { filled = f; return Task.CompletedTask; });
+        var band = Band(api, fill: (f, _) => { filled = f; return Task.CompletedTask; });
         await band.RefreshAsync();
 
         await band.Cards.Single().StartCommand.Execute().ToTask();
@@ -192,7 +193,7 @@ public class NextWorkBandViewModelTests {
         var api = Api(Row("le:x", "loose_end", "Document the replay window", 3, 1));
         api.Preparation = new(NextWorkReadKind.Ready, new("no_matching_daemon", "o/r", [], [], "Close the replay loose end"));
         NextWorkFill? filled = null;
-        var band = Band(api, fill: f => { filled = f; return Task.CompletedTask; });
+        var band = Band(api, fill: (f, _) => { filled = f; return Task.CompletedTask; });
         await band.RefreshAsync();
 
         await band.Cards.Single().FillCommand.Execute().ToTask();
@@ -208,7 +209,7 @@ public class NextWorkBandViewModelTests {
     public async Task An_unreadable_prompt_falls_back_to_the_label_without_the_bands_facts() {
         var api = Api(Row("le:x", "loose_end", "Document the replay window", 3, 1));
         NextWorkFill? filled = null;
-        var band = Band(api, fill: f => { filled = f; return Task.CompletedTask; });
+        var band = Band(api, fill: (f, _) => { filled = f; return Task.CompletedTask; });
         await band.RefreshAsync();
 
         await band.Cards.Single().FillCommand.Execute().ToTask();
@@ -273,7 +274,7 @@ public class NextWorkBandViewModelTests {
     public async Task A_pick_that_fails_says_so_and_frees_the_row() {
         var api = Api(Row("wi:a", "work_item", "A-1 Fix it", 2, 1));
         string? said = null;
-        var band = Band(api, notify: m => said = m, fill: _ => throw new IOException("repos.json is unreadable"));
+        var band = Band(api, notify: m => said = m, fill: (_, _) => throw new IOException("repos.json is unreadable"));
         await band.RefreshAsync();
         var card = band.Cards.Single();
 
@@ -281,5 +282,154 @@ public class NextWorkBandViewModelTests {
 
         await Assert.That(said).IsEqualTo("Couldn’t pick this task. Try again.");
         await Assert.That(card.Busy).IsFalse();
+    }
+
+    static ServerLaneStatus Connected(string account) => new(ServerLaneState.Connected, Subject: account);
+
+    static NextWorkRead<NextWorkSnapshotDto> Only(NextWorkCandidateDto row) =>
+        new(NextWorkReadKind.Ready, new(Now, false, false, null, [row]));
+
+    [Test]
+    public async Task A_lane_that_starts_signed_out_hides_the_band_until_it_connects() {
+        using var lane = new BehaviorSubject<ServerLaneStatus>(new(ServerLaneState.SignedOut));
+        using var band = Band(Api(Row("wi:a", "work_item", "A-1 Fix it", 2, 1)));
+        band.WatchLane(lane);
+        await Assert.That(band.IsAvailable).IsFalse();
+        await Assert.That(band.IsLoading).IsFalse();
+
+        lane.OnNext(Connected("maya"));
+        await Assert.That(band.IsAvailable).IsTrue();
+        await Assert.That(band.Cards.Single().Key).IsEqualTo("wi:a");
+    }
+
+    /// The pointer pins the rows in place, which must not keep another account's rows on screen.
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Another_account_never_sees_the_previous_ones_rows(bool throughSignOut) {
+        var api = Api(Row("wi:a", "work_item", "A-1 Fix it", 2, 1));
+        using var lane = new BehaviorSubject<ServerLaneStatus>(Connected("maya"));
+        var forgotten = 0;
+        using var band = new NextWorkBandViewModel(api, new FakeTimeProvider(Now), forgetPick: () => forgotten++);
+        band.WatchLane(lane);
+        band.Pin();
+        await Assert.That(band.Cards.Single().Key).IsEqualTo("wi:a");
+
+        var answer = new TaskCompletionSource();
+        api.SnapshotGate = answer.Task;
+        api.Snapshot = Only(Row("wi:b", "work_item", "B-2 Other", 2, 1));
+        if (throughSignOut) {
+            lane.OnNext(new(ServerLaneState.SignedOut));
+            await Assert.That(forgotten).IsEqualTo(1);
+        }
+        lane.OnNext(Connected("sam"));
+        await Assert.That(band.Cards).IsEmpty();
+        await Assert.That(forgotten).IsGreaterThan(0);
+
+        answer.SetResult();
+        await Assert.That(band.Cards.Single().Key).IsEqualTo("wi:b");
+    }
+
+    [Test]
+    public async Task A_read_still_running_when_the_account_changes_is_thrown_away_and_asked_again() {
+        var api = Api(Row("wi:a", "work_item", "A-1 Fix it", 2, 1));
+        var answer = new TaskCompletionSource();
+        api.SnapshotGate = answer.Task;
+        using var lane = new BehaviorSubject<ServerLaneStatus>(Connected("maya"));
+        using var band = Band(api);
+        band.WatchLane(lane);
+
+        lane.OnNext(Connected("sam"));
+        api.Snapshot = Only(Row("wi:b", "work_item", "B-2 Other", 2, 1));
+        answer.SetResult();
+
+        await Assert.That(band.Cards.Single().Key).IsEqualTo("wi:b");
+        await Assert.That(api.SnapshotReads).IsEqualTo(2);
+    }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_row_pressed_before_the_account_changes_neither_fills_nor_launches(bool start) {
+        var api = Api(Row("wi:a", "work_item", "A-1 Fix it", 2, 1));
+        api.Preparation = new(NextWorkReadKind.Ready, Prep(new NextWorkLaunchCheckoutDto("mbp", "/Users/m/p", ["claude"], "u")));
+        var prepared = new TaskCompletionSource();
+        api.PreparationGate = prepared.Task;
+        var filled = false;
+        using var lane = new BehaviorSubject<ServerLaneStatus>(Connected("maya"));
+        using var band = Band(api, fill: (_, _) => { filled = true; return Task.CompletedTask; });
+        band.WatchLane(lane);
+        var card = band.Cards.Single();
+
+        var press = (start ? card.StartCommand : card.FillCommand).Execute().ToTask();
+        lane.OnNext(Connected("sam"));
+        prepared.SetResult();
+        await press;
+
+        await Assert.That(filled).IsFalse();
+        await Assert.That(api.Launches).IsEmpty();
+    }
+
+    /// New credentials answer before the connection names their account, so neither the rows nor the picked task can
+    /// wait for it.
+    [Test]
+    [Arguments("maya")]
+    [Arguments("sam")]
+    public async Task A_sign_in_takes_the_rows_and_the_picked_task_at_once(string account) {
+        var api = Api(Row("wi:a", "work_item", "A-1 Fix it", 2, 1));
+        using var lane = new BehaviorSubject<ServerLaneStatus>(Connected("maya"));
+        using var signIns = new Subject<System.Reactive.Unit>();
+        var forgotten = 0;
+        using var band = new NextWorkBandViewModel(api, new FakeTimeProvider(Now), forgetPick: () => forgotten++);
+        band.WatchLane(lane);
+        band.WatchSignIns(signIns);
+        var answer = new TaskCompletionSource();
+        api.SnapshotGate = answer.Task;
+        api.Snapshot = Only(Row("wi:b", "work_item", "B-2 Other", 2, 1));
+
+        signIns.OnNext(System.Reactive.Unit.Default);
+        await Assert.That(band.Cards).IsEmpty();
+        await Assert.That(forgotten).IsEqualTo(1);
+
+        lane.OnNext(new(ServerLaneState.Connecting));
+        lane.OnNext(Connected(account));
+        answer.SetResult();
+        await Assert.That(band.Cards.Single().Key).IsEqualTo("wi:b");
+        // A task picked from the new rows is not the old account's.
+        await Assert.That(forgotten).IsEqualTo(1);
+    }
+
+    /// Reading the keys seen last time is part of the first refresh, and the account can change during it.
+    [Test]
+    public async Task An_account_change_while_the_seen_keys_load_still_reads_for_the_new_account() {
+        var api = Api(Row("wi:a", "work_item", "A-1 Fix it", 2, 1));
+        var store = new HeldAppStateStore(new AppState());
+        using var lane = new BehaviorSubject<ServerLaneStatus>(Connected("maya"));
+        using var band = Band(api, new NextWorkSeenStore(store, "https://kcap.test"));
+        band.WatchLane(lane);
+
+        api.Snapshot = Only(Row("wi:b", "work_item", "B-2 Other", 2, 1));
+        lane.OnNext(Connected("sam"));
+        await Assert.That(band.Cards).IsEmpty();
+        store.Release();
+
+        await WorkspaceFixtures.WaitUntilAsync(() => band.Cards.Count == 1, what: "the new account's rows");
+        await Assert.That(band.Cards.Single().Key).IsEqualTo("wi:b");
+    }
+
+    [Test]
+    public async Task Reconnecting_as_the_same_account_keeps_the_rows() {
+        var api = Api(Row("wi:a", "work_item", "A-1 Fix it", 2, 1));
+        using var lane = new BehaviorSubject<ServerLaneStatus>(Connected("maya"));
+        using var band = Band(api);
+        band.WatchLane(lane);
+        var answer = new TaskCompletionSource();
+        api.SnapshotGate = answer.Task;
+
+        lane.OnNext(new(ServerLaneState.Retrying));
+        lane.OnNext(Connected("maya"));
+
+        await Assert.That(band.Cards.Single().Key).IsEqualTo("wi:a");
+        answer.SetResult();
     }
 }

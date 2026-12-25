@@ -525,22 +525,6 @@
         <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
     </Style>
-    <Style Selector="ListBox.appearancePicker Border.appearanceBetaBadge">
-        <Setter Property="Padding" Value="6,1" />
-        <Setter Property="CornerRadius" Value="999" />
-        <Setter Property="VerticalAlignment" Value="Center" />
-        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-    </Style>
-    <Style Selector="ListBox.appearancePicker Border.appearanceBetaBadge TextBlock">
-        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
-        <Setter Property="FontWeight" Value="SemiBold" />
-        <Setter Property="LineHeight" Value="14" />
-        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
-        <Setter Property="VerticalAlignment" Value="Center" />
-    </Style>
-    <Style Selector="ListBox#LookAndFeelPicker ListBoxItem:nth-child(2)">
-        <Setter Property="AutomationProperties.Name" Value="Modern (Beta)" />
-    </Style>
     <Style Selector="ListBox.appearancePicker ListBoxItem:pointerover Border.appearanceFrame">
         <Setter Property="BorderBrush" Value="{StaticResource KcapChoiceBorderBrush}" />
     </Style>

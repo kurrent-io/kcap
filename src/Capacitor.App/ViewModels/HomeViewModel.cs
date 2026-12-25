@@ -478,6 +478,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
 
     public const string PickTaskRepository = "Pick this task's repository before you start: no checkout of it is known on your machines.";
 
+    public const string TaskPickedBeforeSignIn = "Not started: your sign-in changed while this was being sent, so its task was cleared. Pick the task again, then start.";
+
     /// Raised after a band row filled the composer, so the view can draw the eye to it.
     public IObservable<Unit> ComposerFills => _composerFills;
 
@@ -492,20 +494,99 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// Drops the picked task; what the composer holds stays.
     public void ClearNextWorkSource() => NextWorkSource = null;
 
-    /// Picks a next-work task for the next launch, on the machine and in the checkout it names when it names one. The
-    /// composer keeps what it holds, as context for the task.
-    public async Task FillFromNextWorkAsync(NextWork.NextWorkFill fill) {
+    int _pickGeneration;
+
+    /// Where the launcher was aimed before the picked task moved it, and the selection count once the task had.
+    (LaunchTarget Target, int Picks)? _beforePick;
+
+    readonly record struct LaunchTarget(string Machine, bool Local, string Repo);
+
+    /// Drops the picked task because whoever picked it may no longer be the one signed in, and takes the launcher off
+    /// the checkout it chose. A launch already sent does not hand the task back either, should it fail.
+    public void ForgetNextWork() {
+        Interlocked.Increment(ref _pickGeneration);
+        var before = NextWorkSource is null ? null : _beforePick;
+        _beforePick = null;
+        ClearNextWorkSource();
+        if (before is { } pick) _settlingPicks = Task.WhenAll(_settlingPicks, PutBackAsync(pick.Target, pick.Picks));
+    }
+
+    bool OnMachine(string name, bool isLocal) =>
+        string.Equals(SelectedMachine, name, StringComparison.Ordinal) && RemoteMachineSelected == !isLocal;
+
+    /// Every selection assigns the repository once, so any beyond the ones a pick made are the user's own.
+    bool SelectionsAre(int picks) => Volatile.Read(ref _repoPicks) == picks;
+
+    /// Returns how many repository assignments the switch made.
+    async Task<int> SwitchMachineAsync(string name, bool isLocal, Func<bool> stillWanted) {
+        if (OnMachine(name, isLocal)) return 0;
+        // Asked last before a remote switch assigns, so the answer tells this switch from one the user made meanwhile.
+        var assigned = isLocal && RemoteMachineSelected;
+        await SelectMachineAsync(name, isLocal, () => assigned = stillWanted());
+        return assigned ? 1 : 0;
+    }
+
+    /// Picks and their undoing still under way. Start waits for them: until they end the launcher points at a checkout
+    /// with no task on it to explain it.
+    Task _settlingPicks = Task.CompletedTask;
+
+    /// Undoes a pick's own selections, and nothing once the user has made another.
+    async Task PutBackAsync(LaunchTarget target, int picks) {
+        if (!SelectionsAre(picks)) return;
         Interlocked.Increment(ref _taskPicksInFlight);
         try {
-            bool OnTasksMachine() => fill.Machine is not { } want
-                || (string.Equals(SelectedMachine, want, StringComparison.Ordinal) && RemoteMachineSelected == !fill.MachineIsLocal);
-            if (!OnTasksMachine()) await SelectMachineAsync(fill.Machine!, fill.MachineIsLocal);
+            picks += await SwitchMachineAsync(target.Machine, target.Local, () => SelectionsAre(picks));
+            if (!SelectionsAre(picks)) return;
+            // The machine can be out of reach now, and its repository names nothing on another.
+            await SelectRepositoryAsync(OnMachine(target.Machine, target.Local) ? target.Repo : ScratchRepoPath);
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap: could not put the launcher back after a dropped task: {ex.Message}");
+        } finally {
+            Interlocked.Decrement(ref _taskPicksInFlight);
+        }
+    }
+
+    /// Picks a next-work task for the next launch, on the machine and in the checkout it names when it names one. The
+    /// composer keeps what it holds, as context for the task.
+    /// <paramref name="stillCurrent"/> turns false once the account the task was picked under is gone; the launcher is then left
+    /// as it was, since nothing on it would explain the task's checkout.
+    public Task FillFromNextWorkAsync(NextWork.NextWorkFill fill, Func<bool>? stillCurrent = null) {
+        var filling = FillAsync(fill, stillCurrent);
+        _settlingPicks = Task.WhenAll(_settlingPicks, filling);
+        return filling;
+    }
+
+    async Task FillAsync(NextWork.NextWorkFill fill, Func<bool>? stillCurrent) {
+        Interlocked.Increment(ref _taskPicksInFlight);
+        try {
+            bool Current() => stillCurrent?.Invoke() != false;
+            var picks = Volatile.Read(ref _repoPicks);
+            // Picking over an earlier task goes back past that one's checkout too.
+            var before = NextWorkSource is not null && _beforePick is { } earlier && earlier.Picks == picks
+                ? earlier.Target
+                : new LaunchTarget(SelectedMachine, !RemoteMachineSelected, SelectedRepoPath);
+
+            if (fill.Machine is { } wanted) picks += await SwitchMachineAsync(wanted, fill.MachineIsLocal, () => Current() && SelectionsAre(picks));
+            if (!Current()) {
+                await PutBackAsync(before, picks);
+                return;
+            }
+            // A selection made during the switch wins, as one made right after the pick would.
+            var chosenSince = !SelectionsAre(picks);
             // A refused switch (a daemon not yet listed as the viewer's) leaves another machine selected, where the task's
             // path names nothing: the task waits for its checkout instead.
-            if (!OnTasksMachine()) fill = fill with { Machine = null, RepoPath = null, AwaitsCheckout = true };
-            if (fill.RepoPath is { } path) await SelectRepositoryAsync(path);
+            if (!chosenSince && fill.Machine is { } target && !OnMachine(target, fill.MachineIsLocal))
+                fill = fill with { Machine = null, RepoPath = null, AwaitsCheckout = true };
             // A repository already chosen for something else is not this task's: left selected, Start would run it there.
-            else if (fill.AwaitsCheckout) await SelectRepositoryAsync(ScratchRepoPath);
+            if (!chosenSince && (fill.RepoPath ?? (fill.AwaitsCheckout ? ScratchRepoPath : null)) is { } path) {
+                picks++;
+                await SelectRepositoryAsync(path);
+                if (!Current()) {
+                    await PutBackAsync(before, picks);
+                    return;
+                }
+            }
+            _beforePick = (before, picks);
             NextWorkSource = fill;
         } finally {
             Interlocked.Decrement(ref _taskPicksInFlight);
@@ -736,7 +817,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// it: restoring over anything the user has done since would overwrite their work.
     sealed record RetainedDraft(
         string AgentId, LaunchDraft Draft, DateTimeOffset UploadedAt,
-        bool ClearedGoal, int GoalEditsAfterClear, bool ClearedTray, int TrayGenerationAfterClear);
+        bool ClearedGoal, int GoalEditsAfterClear, bool ClearedTray, int PickGeneration, int TrayGenerationAfterClear);
 
     /// Only the latest accepted attachment launch keeps its bytes — one draft, replaced by the
     /// next, released on settlement or when the window closes.
@@ -1869,7 +1950,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// harness sources to that machine's own advertised set and resets the vendor off one it
     /// cannot host. A remote name that fails the ownership filter is refused outright — the
     /// selection is left exactly as it was, the same as clicking a menu row that was never offered.
-    public async Task SelectMachineAsync(string daemonName, bool isLocal) {
+    /// stillWanted is asked once that lookup is done, before anything changes.
+    public async Task SelectMachineAsync(string daemonName, bool isLocal, Func<bool>? stillWanted = null) {
         if (isLocal) {
             var wasRemote = RemoteMachineSelected;
             SetMachineSelection(daemonName, remote: false);
@@ -1888,6 +1970,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         foreach (var d in await OwnRemoteDaemonsAsync())
             if (string.Equals(d.Name, daemonName, StringComparison.Ordinal)) { match = d; break; }
         if (match is null) return; // not one of the viewer's own daemons — never guess ownership
+        if (stillWanted?.Invoke() == false) return;
 
         var machine = new MachineOption(match.Name, false, match.Connected, match.Platform,
             match.RepoPaths ?? [], match.SupportedVendors, true, match.Version, VendorModelMaps.FromRegistry(match.VendorModels),
@@ -2195,6 +2278,15 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     internal static bool HasPrompt(string? goal, int stagedFiles) => !string.IsNullOrWhiteSpace(goal) || stagedFiles > 0;
 
     async Task StartAsync() {
+        var pickGeneration = _pickGeneration;
+        // A pick that failed has told its own caller.
+        while (!_settlingPicks.IsCompleted)
+            await _settlingPicks.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing | ConfigureAwaitOptions.ContinueOnCapturedContext);
+        // What the launcher holds now is not what was on it when Start was pressed.
+        if (pickGeneration != _pickGeneration) {
+            StartError = TaskPickedBeforeSignIn;
+            return;
+        }
         // A pending account captures no draft: sending one would launch under a default nobody chose.
         if (!_accountChooser.IsResolved) {
             if (_accountChooser.State == AccountSelectionState.ExplicitInvalid) RefuseAccount(_accountChooser.InvalidReason!);
@@ -2290,6 +2382,12 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             }
         }
 
+        // The checks and the upload take long enough for someone else to sign in, and the prompt holds the task's context.
+        if (picked is not null && pickGeneration != _pickGeneration) {
+            StartError = TaskPickedBeforeSignIn;
+            return;
+        }
+
         // After the upload, or a remote ownership check, the account may have gone from under the draft.
         if (AccountErrorFor(draft, accountLabel) is { } accountError) {
             RefuseAccount(accountError);
@@ -2299,7 +2397,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         var request = new LaunchRequest(
             draft.Machine, draft.RepoPath, draft.Vendor, draft.Goal, draft.Model, draft.Effort,
             draft.PermissionMode, attachmentIds, draft.CodexPosture, BaseRef: draft.BaseRef, AccountId: draft.AccountId,
-            NextWorkTargetKey: picked is { IsLaunchTarget: true } ? picked.Key : null);
+            NextWorkTargetKey: picked is { IsLaunchTarget: true } ? picked.Key : null,
+            StillWanted: picked is null ? null : () => pickGeneration == Volatile.Read(ref _pickGeneration));
         // Captured BEFORE the call, never after: the whole point is to notice a navigation that
         // changed WHILE the launch was in flight.
         var generation = _navigationGeneration?.Invoke() ?? 0;
@@ -2311,6 +2410,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             _signInRequired.OnNext(outcome.Unauthorized);
             if (outcome.Unauthorized)
                 StartError = null;
+            else if (outcome.Withdrawn)
+                StartError = TaskPickedBeforeSignIn;
             else if (SameLaunchTarget(draft.RepoPath, draft.Machine, draft.Remote))
                 ShowLaunchRefusal(FriendlyLaunchFailure(outcome.Error, machine: draft.Machine), !draft.Remote);
             return;
@@ -2342,7 +2443,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         if (draft.Files.Count > 0)
             lock (_launchTrackingLock) {
                 _retainedDraft = new RetainedDraft(
-                    agentId, draft, uploadedAt!.Value, clearedGoal, _goalEdits, clearedTray, Tray.Generation);
+                    agentId, draft, uploadedAt!.Value, clearedGoal, _goalEdits, clearedTray, pickGeneration, Tray.Generation);
             }
         var lane = draft.Remote ? AgentOrigin.Remote : AgentOrigin.Local;
         var opensUnder = new StrongBox<int>(generation);
@@ -2518,7 +2619,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         if (retained is not null && IsRestorable(retained)) {
             // What the person typed, and the task it was for: never the composed text the agent was sent.
             Goal = retained.Draft.ComposerGoal ?? retained.Draft.Goal;
-            if (retained.Draft.Picked is { } picked) NextWorkSource = picked;
+            if (retained.Draft.Picked is { } picked && retained.PickGeneration == _pickGeneration) NextWorkSource = picked;
             Tray.Restore(retained.Draft.Files);
             ShowLaunchRefusal(friendly.TrimEnd('.') + " — your draft is back", local);
             return true;

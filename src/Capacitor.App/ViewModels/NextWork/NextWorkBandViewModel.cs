@@ -9,8 +9,8 @@ namespace Capacitor.App.ViewModels.NextWork;
 /// and grouped by the same rules. It lists only what the viewer can start from here; tracker chores, quiet items and
 /// the overview stay on the dashboard. Pressing a row fills the
 /// composer, so the launch is the composer's own; ▶ starts an agent through the server's next-work launch, which
-/// claims the loose end and attaches the work item as the web does. Shown while its experimental switch is on and
-/// the server has next work. While the pointer or focus is inside, a refreshed snapshot waits, so a row never moves
+/// claims the loose end and attaches the work item as the web does. Shown while the server has next work.
+/// While the pointer or focus is inside, a refreshed snapshot waits, so a row never moves
 /// under the viewer.</summary>
 public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
     /// <summary>Rows the list holds: everyone waiting on the viewer, then the picks, up to this many.</summary>
@@ -29,9 +29,10 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
     readonly string? _localDaemon;
     readonly bool _canLaunch;
     readonly Func<bool> _enabled;
-    readonly Func<NextWorkFill, Task>? _fill;
+    readonly Func<NextWorkFill, Func<bool>, Task>? _fill;
     readonly Func<string, Task<string?>>? _localCheckout;
     readonly Func<string?>? _preferredVendor;
+    readonly Action? _forgetPick;
 
     NextWorkSnapshot? _snapshot;
     NextWorkSnapshot? _held;
@@ -42,6 +43,13 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
     int _pins;
     int _refreshing;
     IDisposable? _refreshes;
+    IDisposable? _lane;
+    ServerLaneState? _laneState;
+    string? _account;
+    IDisposable? _signIns;
+    int _generation;
+    int _readGeneration;
+    bool _readAgain;
 
     bool _unavailable;
     bool _loaded;
@@ -54,8 +62,8 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
     public NextWorkBandViewModel(INextWorkApi api, TimeProvider time, NextWorkSeenStore? seen = null,
             Action<string>? openUrl = null, Action<string>? openSession = null, Action<string>? notify = null,
             Action<string>? launched = null, string? localDaemon = null, bool canLaunch = true, Func<bool>? enabled = null,
-            Func<NextWorkFill, Task>? fill = null, Func<string, Task<string?>>? localCheckout = null,
-            Func<string?>? preferredVendor = null) {
+            Func<NextWorkFill, Func<bool>, Task>? fill = null, Func<string, Task<string?>>? localCheckout = null,
+            Func<string?>? preferredVendor = null, Action? forgetPick = null) {
         _api             = api;
         _time            = time;
         _seen            = seen;
@@ -66,22 +74,17 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
         _localDaemon     = localDaemon;
         _canLaunch       = canLaunch;
         _enabled         = enabled ?? (() => true);
-        _switchShown     = _enabled();
         _fill            = fill;
         _localCheckout   = localCheckout;
         _preferredVendor = preferredVendor;
+        _forgetPick      = forgetPick;
 
         ToggleMoreCommand = ReactiveCommand.Create(() => { MoreExpanded = !MoreExpanded; });
     }
 
-    /// <summary>The list shows from the moment the switch is on, loading until its first read, so the launcher keeps
-    /// its shape; only a server without next work, or no sign-in, hides it.</summary>
+    /// <summary>The list shows while a server can serve it, loading until its first read, so the launcher keeps
+    /// its shape; a server without next work, or no sign-in, hides it.</summary>
     public bool IsAvailable => _enabled() && !_unavailable;
-
-    volatile bool _switchShown;
-
-    /// <summary>The switch as the band last raised its status with, safe to read off the UI thread.</summary>
-    public bool SwitchShown => _switchShown;
 
     /// <summary>True until the first snapshot arrives.</summary>
     public bool IsLoading => IsAvailable && !_loaded && !_failed;
@@ -140,49 +143,126 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
     /// <summary>Refreshes on every signal; the caller delivers them on the UI thread.</summary>
     public void WatchRefreshes(IObservable<Unit> signals) {
         _refreshes?.Dispose();
-        _refreshes = signals.Subscribe(_ => RefreshAsync().ContinueWith(static t => Console.Error.WriteLine($"kcap: next-work refresh failed: {t.Exception?.GetBaseException().Message}"), CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default));
+        _refreshes = signals.Subscribe(_ => RefreshInBackground());
     }
 
-    public void Dispose() => _refreshes?.Dispose();
+    void RefreshInBackground() =>
+        RefreshAsync().ContinueWith(static t => Console.Error.WriteLine($"kcap: next-work refresh failed: {t.Exception?.GetBaseException().Message}"), CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+
+    /// <summary>Follows the server connection: connecting is when the snapshot first becomes readable, and a sign-out or
+    /// another account takes the previous one's rows away, along with any read or pick still running for it. The caller
+    /// delivers on the UI thread.</summary>
+    public void WatchLane(IObservable<ServerLaneStatus> status) {
+        _lane?.Dispose();
+        _lane = status.Subscribe(OnLane);
+    }
+
+    void OnLane(ServerLaneStatus status) {
+        var connected = status.State == ServerLaneState.Connected && _laneState != ServerLaneState.Connected;
+        _laneState = status.State;
+        if (status.State == ServerLaneState.SignedOut) {
+            Retire(unavailable: true);
+            return;
+        }
+        if (status is not { State: ServerLaneState.Connected, Subject: { } subject }) {
+            if (connected) RefreshInBackground();
+            return;
+        }
+        var switched = _account is not null && !string.Equals(_account, subject, StringComparison.Ordinal);
+        _account = subject;
+        if (switched) Retire(unavailable: false);
+        if (connected || switched) RefreshInBackground();
+    }
+
+    /// <summary>Follows completed sign-ins. The new credentials answer from then on, before the connection has named
+    /// their account, so the rows and the picked task go at once, even when the same person signs in again. The caller delivers on the
+    /// UI thread.</summary>
+    public void WatchSignIns(IObservable<Unit> signIns) {
+        _signIns?.Dispose();
+        _signIns = signIns.Subscribe(_ => {
+            // Rows read from here on are the new account's, so the connection naming it later is no change.
+            _account = null;
+            Retire(unavailable: false);
+            RefreshInBackground();
+        });
+    }
+
+    /// <summary>Forgets everything read for the account that is gone, a snapshot held under the pointer and the task picked
+    /// into the composer included.</summary>
+    void Retire(bool unavailable) {
+        _generation++;
+        _snapshot    = null;
+        _held        = null;
+        _loaded      = false;
+        _failed      = false;
+        _unavailable = unavailable;
+        Arrange();
+        RaiseStatus();
+        _forgetPick?.Invoke();
+    }
+
+    public void Dispose() {
+        _refreshes?.Dispose();
+        _lane?.Dispose();
+        _signIns?.Dispose();
+    }
 
     // ---- loading ----------------------------------------------------------------------------------------------
 
-    /// <summary>Reads the snapshot. Overlapping calls collapse into the one already running.</summary>
+    /// <summary>Reads the snapshot. Overlapping calls collapse into the one already running, which reads again if it began
+    /// for an account that has since gone.</summary>
     public async Task RefreshAsync() {
         if (!_enabled()) {
             RaiseStatus();
             return;
         }
-        if (Interlocked.Exchange(ref _refreshing, 1) == 1) return;
+        if (Interlocked.Exchange(ref _refreshing, 1) == 1) {
+            if (_readGeneration != _generation) _readAgain = true;
+            return;
+        }
         try {
-            var read = await _api.SnapshotAsync(CancellationToken.None);
-            switch (read.Kind) {
-                case NextWorkReadKind.Ready when read.Value is { } dto:
-                    _unavailable = false;
-                    _failed = false;
-                    await Accept(NextWorkSnapshot.From(dto));
-                    break;
-                case NextWorkReadKind.Unavailable or NextWorkReadKind.SignedOut:
-                    _unavailable = true;
-                    break;
-                default:
-                    // A failed read keeps what is on screen and says it could not refresh.
-                    _failed = !_loaded;
-                    break;
-            }
-            RaiseStatus();
+            do {
+                _readAgain = false;
+                _readGeneration = _generation;
+                await ReadOnceAsync(_readGeneration);
+            } while (_readAgain);
         } finally {
             Volatile.Write(ref _refreshing, 0);
         }
     }
 
-    async Task Accept(NextWorkSnapshot snapshot) {
+    async Task ReadOnceAsync(int generation) {
+        var read = await _api.SnapshotAsync(CancellationToken.None);
+        if (generation != _generation) return;
+        switch (read.Kind) {
+            case NextWorkReadKind.Ready when read.Value is { } dto:
+                _unavailable = false;
+                _failed = false;
+                await Accept(NextWorkSnapshot.From(dto), generation);
+                break;
+            case NextWorkReadKind.SignedOut:
+                Retire(unavailable: true);
+                break;
+            case NextWorkReadKind.Unavailable:
+                _unavailable = true;
+                break;
+            case NextWorkReadKind.Failed:
+            default:
+                // A failed read keeps what is on screen and says it could not refresh.
+                _failed = !_loaded;
+                break;
+        }
+        RaiseStatus();
+    }
+
+    async Task Accept(NextWorkSnapshot snapshot, int generation) {
         if (!_seenLoaded && _seen is not null) {
             _seenLoaded = true;
             try { _previousKeys = await _seen.LoadAsync(); }
             catch (Exception ex) { Console.Error.WriteLine($"kcap: next-work seen keys unreadable: {ex.Message}"); }
         }
 
+        if (generation != _generation) return;
         if (_pins > 0 && _loaded) {
             _held = snapshot;
             return;
@@ -208,7 +288,6 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
     }
 
     void RaiseStatus() {
-        _switchShown = _enabled();
         this.RaisePropertyChanged(nameof(IsAvailable));
         this.RaisePropertyChanged(nameof(IsLoading));
         this.RaisePropertyChanged(nameof(Note));
@@ -283,6 +362,8 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
             return;
         }
 
+        var generation = _generation;
+        bool StillCurrent() => generation == _generation;
         card.Busy = true;
         try {
             string? context = null;
@@ -301,10 +382,12 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
             var (machine, local, path) = checkout is { } c
                 ? (c.DaemonName, string.Equals(c.DaemonName, _localDaemon, StringComparison.Ordinal), c.RepoPath)
                 : (null, true, row.RepoHash is { } hash && _localCheckout is not null ? await _localCheckout(hash) : null);
+            if (!StillCurrent()) return;
             if (path is not null && machine is null) machine = _localDaemon;
 
             await _fill(new(row.TargetKey, card.Label, goal, machine, local, path, context, context is null ? null : card.ContextSummary,
-                AwaitsCheckout: path is null && row.RepoHash is not null));
+                AwaitsCheckout: path is null && row.RepoHash is not null), StillCurrent);
+            if (!StillCurrent()) return;
             MarkFilled(row.TargetKey);
             if (path is null && row.RepoHash is not null)
                 _notify?.Invoke($"No checkout of {Repo(row)} is known on your machines: pick its repository before you start.");
@@ -326,9 +409,11 @@ public sealed class NextWorkBandViewModel : ReactiveObject, IDisposable {
             return;
         }
 
+        var generation = _generation;
         card.Busy = true;
         try {
             var read = await _api.PrepareLaunchAsync(card.Key, CancellationToken.None);
+            if (generation != _generation) return;
             if (read is not { Kind: NextWorkReadKind.Ready, Value: { } prep }) {
                 _notify?.Invoke(NextWorkLaunchText.Prepare(read.Kind == NextWorkReadKind.Unavailable ? "unavailable" : null));
                 return;

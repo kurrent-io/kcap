@@ -127,7 +127,7 @@
         <Setter Property="Background" Value="Transparent" />
     </Style>
     <Style Selector="Border.modernDragStrip">
-        <Setter Property="Height" Value="34" />
+        <Setter Property="Height" Value="52" />
         <Setter Property="IsHitTestVisible" Value="False" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.modernDragStrip">
@@ -140,7 +140,7 @@
     <!-- Level 0 — Floating islands: 16-DIP outer, 15-DIP inner clip. -->
     <Style Selector=":is(TopLevel).modern Border.railChrome,
                      :is(TopLevel).modern Border.workContextChrome">
-        <Setter Property="Margin" Value="5,34,5,10" />
+        <Setter Property="Margin" Value="5,52,5,10" />
         <Setter Property="CornerRadius" Value="16" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapPaneRimBrush}" />
@@ -161,7 +161,7 @@
 
     <Style Selector=":is(TopLevel).modern Border.workspaceIslandShadow,
                      :is(TopLevel).modern Border.launcherIslandShadow">
-        <Setter Property="Margin" Value="5,34,5,10" />
+        <Setter Property="Margin" Value="5,52,5,10" />
         <Setter Property="CornerRadius" Value="16" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapPaneRimBrush}" />
@@ -181,7 +181,7 @@
     </Style>
 
     <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar /template/ Border#PART_SidebarBorder">
-        <Setter Property="Margin" Value="10,34,5,10" />
+        <Setter Property="Margin" Value="10,52,5,10" />
         <Setter Property="CornerRadius" Value="16" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapPaneRimBrush}" />
@@ -195,7 +195,7 @@
         <Setter Property="Margin" Value="0,10,0,0" />
     </Style>
     <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar /template/ Border#PART_ContentIslandShadow">
-        <Setter Property="Margin" Value="5,34,10,10" />
+        <Setter Property="Margin" Value="5,52,10,10" />
         <Setter Property="CornerRadius" Value="16" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapPaneRimBrush}" />
@@ -291,13 +291,6 @@
     <Style Selector=":is(TopLevel).modern Button.settingsProfileCard.selected TextBlock.profileManageLabel">
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
-    <Style Selector="ListBox.appearancePicker Border.appearanceBetaBadge">
-        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern ListBox.appearancePicker Border.appearanceBetaBadge">
-        <Setter Property="CornerRadius" Value="5" />
-    </Style>
-
     <!-- Borderless scroll-under headers (iOS progressive backblur) with opaque fallback when glass is off. -->
     <Style Selector=":is(TopLevel).modern Border.workspaceHeader,
                      :is(TopLevel).modern Border.subagentHeader">

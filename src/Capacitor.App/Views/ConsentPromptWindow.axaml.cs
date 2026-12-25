@@ -32,6 +32,7 @@ public partial class ConsentPromptWindow : ReactiveWindow<ConsentPromptViewModel
 
     public ConsentPromptWindow() {
         InitializeComponent();
+        WindowChrome.UseTitle(this);
 
         // Built on Loaded, not in the constructor: WindowNotificationManager self-installs into
         // the TopLevel's AdornerLayer once the template is applied (MainWindow's same note).

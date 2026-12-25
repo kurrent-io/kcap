@@ -144,6 +144,10 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
 
     public string RepoLabelText { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
 
+    /// The checkout without the owner or machine <see cref="RepoLabelText"/> adds: the window title
+    /// uses it, and any process on the machine can read that title.
+    public string WindowTitleLabel { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
+
     public RemoteTab ActiveTab {
         get;
         private set {
@@ -631,6 +635,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             ? row.OwnerName is { Length: > 0 } owner ? $"{row.RepoGroupLabel} · {owner}" : row.RepoGroupLabel
             : row.IsAttached ? AttachedAgentCopy.SteeredSession
             : $"{row.RepoGroupLabel} · on {row.MachineBadge}";
+        WindowTitleLabel = row.Origin != AgentOrigin.Server && row.IsAttached ? AttachedAgentCopy.SteeredSession : row.RepoGroupLabel;
         if (row.Origin == AgentOrigin.Server) {
             // The lease follows the session: acquired whatever its status, never released on an end,
             // and the end itself is the server's word on the row, not an agent's verdict.

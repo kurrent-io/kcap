@@ -1583,7 +1583,6 @@ public partial class App : Application {
         if (profiles?.Resolution.ProfileName is { Length: > 0 } openedProfile) _ = AdoptAppWideExperimentsAsync(openedProfile);
         WatchDesktopExperiment(ExperimentalFeatures.ChatTurnNavigator, profiles?.Resolution.ProfileName, ChatTabView.TurnNavigatorResource);
         var inAppPages = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.InAppPages);
-        var launcherNextWork = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.LauncherNextWork);
         var simplifiedSidebar = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.SimplifiedSidebar);
         var drafts = new ComposerDrafts();
         var chatMarksOn = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.ChatMarks);
@@ -1685,7 +1684,7 @@ public partial class App : Application {
         _coordinator = new MainWindowCoordinator(
             () => TrackStartupMarks(() => TrackNoticeWindow(notifier, TrackViewedAgent(BuildAndShowMainWindow(
                 shownService, _config, _appState, actions, notifier, ticker,
-                _shutdown.Token, activity, launch, _time, lifecycle.StartActionAsync,
+                activity, launch, _time, lifecycle.StartActionAsync,
                 lifecycleStatus, _navigation, _workspaceTeardown.Track, BuildWorkspace,
                 // The tenant slug the rail footer shows — profiles are named after it at sign-in.
                 tenantName: profiles?.Resolution?.ProfileName, agentsWithPending: agentsWithPending,
@@ -1720,13 +1719,12 @@ public partial class App : Application {
                 newHarnesses: NewHarnessesFeed.Poll(HarnessRegistry.FromEnvironment(_userHome), new HarnessOfferStore(_config, _time), _time),
                 nextWork: string.IsNullOrEmpty(profiles?.Resolution.ServerUrl) ? null : new NextWorkApi(sessionHttp, profiles),
                 openUrl: url => LinkPolicy.Open(opener, url), pickers: pickers, sessionCli: lifecycleCli,
-                nextWorkEnabled: () => launcherNextWork.IsOn,
                 simplifiedSidebarEnabled: () => simplifiedSidebar.IsOn,
                 inbox: string.IsNullOrEmpty(profiles?.Resolution.ServerUrl) ? null : new InboxApi(sessionHttp, profiles),
-                inboxSignInCompleted: serverClients.SignInCompleted,
-                nextWorkSwitchMayChange: _experimentalSaved.Merge(
+                signInCompleted: serverClients.SignInCompleted,
+                desktopSwitchMayChange: _experimentalSaved.Merge(
                     WindowBase.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault()).Select(_ => Unit.Default)),
-                usage: _usage)))),
+                usage: _usage, shutdownToken: _shutdown.Token)))),
             releaseWorkspace: window => {
                 if (ReferenceEquals(_coordinator?.Window, window)) mainWindowShown.OnNext(false);
                 (window.DataContext as MainWindowViewModel)?.CloseWorkspace();
@@ -2296,9 +2294,11 @@ public partial class App : Application {
 
         // Hold the dialog on success so "Signed in…" is readable, refresh app state in parallel,
         // then close. Closed below is still the ONE finish path for cancel/quiesce.
+        var announced = false;
         void OnSignInChanged(object? _, PropertyChangedEventArgs e) {
-            if (e.PropertyName == nameof(SignInStepViewModel.Satisfied) && graph.SignIn.Satisfied)
-                _ = CloseSignInAfterSuccessAsync(window, refreshAppState);
+            if (e.PropertyName != nameof(SignInStepViewModel.Satisfied) || !graph.SignIn.Satisfied) return;
+            announced = true;
+            _ = CloseSignInAfterSuccessAsync(window, refreshAppState);
         }
 
         graph.SignIn.PropertyChanged += OnSignInChanged;
@@ -2306,7 +2306,7 @@ public partial class App : Application {
             graph.SignIn.PropertyChanged -= OnSignInChanged;
             _signInWindow = null;
             _signInGraph  = null;
-            _reauthSettle = FinishSignInAsync(graph, refreshAppState);
+            _reauthSettle = FinishSignInAsync(graph, refreshAppState && !announced);
         };
 
         _signInWindow = window;
@@ -2347,8 +2347,8 @@ public partial class App : Application {
     async Task FinishSignInAsync(ReauthGraph graph, bool refreshAppState) {
         try {
             await graph.CloseAsync(CancellationToken.None);
-            // Success path already refreshed before close; call again so a manual close after
-            // Satisfied still clears the banner if the hold was interrupted.
+            // Only for an attempt that succeeded while the window was closing. Announcing one sign-in twice would clear
+            // a task picked in between.
             if (refreshAppState && graph.SignIn.Satisfied) await RefreshAfterReauthAsync();
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: sign-in dialog teardown failed: {ex.Message}");
@@ -2724,7 +2724,7 @@ public partial class App : Application {
     internal static MainWindow BuildAndShowMainWindow(
             IDaemonClientService service, ConfigRoot config, IAppStateStore appState,
             AgentActionService actions, IAppNotifier notifier, ITicker ticker,
-            CancellationToken shutdownToken, ActivityViewModel activity, ILaunchClient launch,
+            ActivityViewModel activity, ILaunchClient launch,
             TimeProvider time,
             Func<CancellationToken, Task>? startAction = null,
             IObservable<string?>? lifecycleStatus = null,
@@ -2762,12 +2762,12 @@ public partial class App : Application {
             IObservable<Func<bool>?>? harnessesSettingsAction = null, IObservable<NewHarnesses?>? newHarnesses = null, INextWorkApi? nextWork = null, Action<string>? openUrl = null,
             ComposerPickers? pickers = null,
             IKcapCli? sessionCli = null,
-            Func<bool>? nextWorkEnabled = null,
             Func<bool>? simplifiedSidebarEnabled = null,
             IInboxApi? inbox = null,
-            IObservable<Unit>? inboxSignInCompleted = null,
+            IObservable<Unit>? signInCompleted = null,
             IObservable<SessionModelCatalog>? sessionModels = null,
-            IObservable<Unit>? nextWorkSwitchMayChange = null, DesktopUsage? usage = null) {
+            IObservable<Unit>? desktopSwitchMayChange = null, DesktopUsage? usage = null,
+            CancellationToken shutdownToken = default) {
         // Notifier is set on the WINDOW (the toast overlay), not the ViewModel — the toast
         // is a View-level concern (WindowNotificationManager lives on MainWindow) independent of
         // the VM's WhenActivated-scoped projections.
@@ -2796,24 +2796,19 @@ public partial class App : Application {
         MainWindowViewModel? vm = null;
         HomeViewModel? homeRef = null;
         var knownRepos = new RepoPathStore(config, time).GetSortedPathsAsync;
-        var enabled = nextWorkEnabled ?? (() => false);
         var checkouts = new LocalRepoCheckouts(knownRepos);
         var nextWorkBand = nextWork is null ? null : new NextWorkBandViewModel(
             nextWork, time, appServerUrl is { Length: > 0 } ? new NextWorkSeenStore(appState, appServerUrl) : null,
             openUrl: openUrl, openSession: sessionId => vm?.OpenSession(sessionId, AgentOrigin.Server), notify: notifier.Notify,
             launched: _ => notifier.Notify("Agent starting. It shows in the sidebar once its daemon picks it up."),
-            localDaemon: service.DaemonName, enabled: enabled,
-            fill: fill => homeRef?.FillFromNextWorkAsync(fill) ?? Task.CompletedTask,
-            localCheckout: checkouts.FindAsync, preferredVendor: () => homeRef?.SelectedVendor);
-        // Connecting is when the snapshot first becomes readable; the interval keeps an idle launcher current, as a
-        // web Home tab is kept current by its live nudges. The switch is re-read when Settings saves and whenever a
-        // window gains focus, which is how a `kcap experimental` run in a terminal shows up without a file watcher.
-        nextWorkBand?.WatchRefreshes(Observable.Merge(
-                (lane?.Status ?? Observable.Never<ServerLaneStatus>()).Select(s => s.State).DistinctUntilChanged()
-                    .Where(s => s == ServerLaneState.Connected).Select(_ => Unit.Default),
-                Observable.Interval(TimeSpan.FromMinutes(2)).Select(_ => Unit.Default),
-                ExperimentalSwitch.Flips(enabled, () => nextWorkBand.SwitchShown, nextWorkSwitchMayChange ?? Observable.Never<Unit>(),
-                    TaskPoolScheduler.Default))
+            localDaemon: service.DaemonName,
+            fill: (fill, stillCurrent) => homeRef?.FillFromNextWorkAsync(fill, stillCurrent) ?? Task.CompletedTask,
+            localCheckout: checkouts.FindAsync, preferredVendor: () => homeRef?.SelectedVendor,
+            forgetPick: () => homeRef?.ForgetNextWork());
+        // The interval keeps an idle launcher current, as a web Home tab is kept current by its live nudges.
+        nextWorkBand?.WatchLane((lane?.Status ?? Observable.Never<ServerLaneStatus>()).ObserveOn(RxSchedulers.MainThreadScheduler));
+        nextWorkBand?.WatchSignIns((signInCompleted ?? Observable.Never<Unit>()).ObserveOn(RxSchedulers.MainThreadScheduler));
+        nextWorkBand?.WatchRefreshes(Observable.Interval(TimeSpan.FromMinutes(2)).Select(_ => Unit.Default)
             .ObserveOn(RxSchedulers.MainThreadScheduler));
         var home = new HomeViewModel(
             service, appState,
@@ -2901,7 +2896,7 @@ public partial class App : Application {
                 settingsWindow.Closed += (_, _) => { inboxSettings = null; settingsVm.Dispose(); };
                 if (railOwner is not null) settingsWindow.Show(railOwner);
                 else settingsWindow.Show();
-            }, time, inboxSignInCompleted);
+            }, time, signInCompleted);
             // One settings window serves one account; reopening it reads the account signed in now.
             inboxBell.AccountChanged += () => inboxSettings?.Close();
         }
@@ -2925,10 +2920,10 @@ public partial class App : Application {
         var window = adopt?.Window ?? new MainWindow();
         railOwner = window;
         window.DataContext = vm;
-        if (simplifiedSidebarEnabled is not null && nextWorkSwitchMayChange is not null) {
+        if (simplifiedSidebarEnabled is not null && desktopSwitchMayChange is not null) {
             // Every read is applied, in order: filtering against the applied value drops a read made while an
             // earlier one is still queued for the UI thread, and the rail then disagrees with the saved setting.
-            var railSwitchWatch = nextWorkSwitchMayChange
+            var railSwitchWatch = desktopSwitchMayChange
                 .ObserveOn(TaskPoolScheduler.Default)
                 .Select(_ => simplifiedSidebarEnabled())
                 .ObserveOn(RxSchedulers.MainThreadScheduler)

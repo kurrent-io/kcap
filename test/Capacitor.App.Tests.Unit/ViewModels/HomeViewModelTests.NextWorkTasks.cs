@@ -153,6 +153,45 @@ public partial class HomeViewModelTests {
         });
     }
 
+    /// Switching the launcher takes time, and the account the task was picked under can go meanwhile.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_pick_whose_account_goes_while_its_checkout_is_selected_leaves_the_launcher_as_it_was() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var vm = Build(out _, out _, Tmp.PathTo("state.json"));
+            var before = Tmp.CreateDir("before").Path;
+            await vm.SelectRepositoryAsync(before);
+            var asked = 0;
+            await vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", null, true, Tmp.Path, "Recorded context"),
+                stillCurrent: () => asked++ == 0);
+
+            await Assert.That(vm.SelectedRepoPath).IsEqualTo(before);
+            await Assert.That(vm.NextWorkSource).IsNull();
+        });
+    }
+
+    /// Putting the launcher back must not undo a repository the person chose while the pick was still running.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_dropped_pick_leaves_a_repository_chosen_meanwhile() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var vm = Build(out _, out _, Tmp.PathTo("state.json"));
+            await vm.SelectRepositoryAsync(Tmp.CreateDir("before").Path);
+            var chosen = Tmp.CreateDir("chosen").Path;
+            Task? choosing = null;
+            var asked = 0;
+            await vm.FillFromNextWorkAsync(new("wi:a", "A-1 Fix it", "A-1 Fix it", null, true, Tmp.Path, "Recorded context"), stillCurrent: () => {
+                if (++asked == 1) return true;
+                choosing = vm.SelectRepositoryAsync(chosen);
+                return false;
+            });
+            await choosing!;
+
+            await Assert.That(vm.SelectedRepoPath).IsEqualTo(chosen);
+            await Assert.That(vm.NextWorkSource).IsNull();
+        });
+    }
+
     /// A picked task's checkout is its own: once its directory is deleted, opening the menu leaves the task picked,
     /// as the same pick a launch in flight will consume, and Start refusing, never running it in another repository.
     [Test]

@@ -82,7 +82,7 @@ static partial class DocsShotScenes {
         var api = new FakeNextWorkApi { Snapshot = new(NextWorkReadKind.Ready, NorthwindNextWork()), ServerUrl = ServerUrl };
         HomeViewModel? home = null;
         var band = new NextWorkBandViewModel(api, new FakeTimeProvider(Now), localDaemon: "maya-mbp",
-            fill: f => home!.FillFromNextWorkAsync(f));
+            fill: (f, stillCurrent) => home!.FillFromNextWorkAsync(f, stillCurrent));
         var scene = await MainWindowAsync(openSession: false, nextWork: band, arrange: async vm => {
             home = vm.Home!;
             await home.SelectRepositoryAsync(PaymentsRepo);
