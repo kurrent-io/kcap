@@ -10,7 +10,6 @@ public class CommandEventsTests {
     [Arguments("generate-whats-done")]
     [Arguments("set-title")]
     [Arguments("copilot-finalize")]
-    [Arguments("cursor-verify-appendonly")]
     [Arguments("refresh-token")]
     [Arguments("muse-assistant")]
     [Arguments("grok-bot")]

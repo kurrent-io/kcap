@@ -1,3 +1,9 @@
-kcap cleanup — Kill all orphaned watcher processes
+kcap cleanup — Stop all watcher processes, live ones included
 
 Usage: kcap cleanup
+
+Stops every watcher (the process that records a session) and deletes the files
+stopped watchers leave behind. A session still in progress is not recorded until
+a later event from its agent starts a new watcher.
+
+Sessions recorded by a kcap daemon have no watcher and are not affected.
