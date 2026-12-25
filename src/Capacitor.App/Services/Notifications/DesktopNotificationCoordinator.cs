@@ -269,12 +269,13 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
             var live = _pendingCache.Lookup(pending.Key);
             if (!live.HasValue || !ReferenceEquals(live.Value, pending)) { Close(id); return; }
         }
-        if (action is null or "open") {
+        // A prompt can come to wait at its terminal after the notice was posted with answers, which then open the agent.
+        if (action is null or "open" || notice.Request is { } held && WaitsAtTerminal(held, row)) {
             Close(id);
             _openAgent(row);
             return;
         }
-        if (notice.Request is not { } request || WaitsAtTerminal(request, row) || !CanAnswer(request, action)) return;
+        if (notice.Request is not { } request || !CanAnswer(request, action)) return;
         notice.Busy = true;
         try {
             var outcome = request.Options is not null
