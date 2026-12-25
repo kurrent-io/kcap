@@ -36,7 +36,7 @@ static class ToolPhrases {
         return target switch {
             Target.FileRead        => Files(new(ToolRowCategory.Read, "Read", "Reading", "Read"), operations.Select(o => o.FileRead.Path)),
             Target.MediaPath       => Files(new(ToolRowCategory.Read, "Viewed", "Viewing", "View"), operations.Select(o => o.MediaPath)),
-            Target.FileChange      => Files(Change(operations), operations.Select(o => o.FileChange.Path)),
+            Target.FileChange      => Files(Change(operations.Select(o => o.FileChange.Op)), operations.Select(o => o.FileChange.Path)),
             Target.FileSearch      => Search(operations),
             Target.FileList        => operations.Count == 1 && Place(first.FileList) is { } place
                 ? new(ToolRowCategory.Search, "Listed files in", "Listing files in", "File listing", place)
@@ -55,7 +55,7 @@ static class ToolPhrases {
         };
     }
 
-    static ToolPhrase Change(IReadOnlyList<ToolOperation> operations) => operations.Select(o => o.FileChange.Op).Distinct().ToList() switch {
+    public static ToolPhrase Change(IEnumerable<string> ops) => ops.Distinct().ToList() switch {
         [ToolTerms.Change.Write]  => new(ToolRowCategory.Edit, "Wrote", "Writing", "Write"),
         [ToolTerms.Change.Create] => new(ToolRowCategory.Edit, "Created", "Creating", "Create"),
         [ToolTerms.Change.Delete] => new(ToolRowCategory.Edit, "Deleted", "Deleting", "Delete"),

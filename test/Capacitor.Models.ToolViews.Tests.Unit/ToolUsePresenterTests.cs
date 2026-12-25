@@ -94,6 +94,16 @@ public class ToolUsePresenterTests {
     public async Task An_edit_row_claims_only_the_changes_its_result_confirms(string outcome, string? changes, string title) =>
         await Assert.That(Patched(outcome, changes).Title).IsEqualTo(title);
 
+    const string Creates = """{"call_id":"c1","tool_name":"apply_patch","arguments":{"input":"patch"},"tool_kind":"edit","invocation":{"via":"native"},"operations":[{"tool_kind":"edit","file_change":{"op":"create","path":"a.cs"}},{"tool_kind":"edit","file_change":{"op":"create","path":"b.cs"}}]}""";
+
+    /// The request can be cut short and a correction can change the result, so a finished edit says what its result did.
+    [Test]
+    [Arguments("""{"op":"create","path":"a.cs"},{"op":"create","path":"b.cs"}""", "Created 2 files")]
+    [Arguments("""{"op":"create","path":"a.cs"},{"op":"delete","path":"b.cs"}""", "Edited 2 files")]
+    [Arguments("""{"op":"delete","path":"b.cs"}""", "Deleted b.cs")]
+    public async Task An_edit_row_says_what_its_result_did(string changes, string title) =>
+        await Assert.That(Row(Creates, Event("result", CanonicalEventTypes.ToolResultReceived, $$"""{"call_id":"c1","outcome":"succeeded","details":{"applied_changes":{"items":[{{changes}}]""" + "}}}")).Title).IsEqualTo(title);
+
     [Test]
     public async Task An_edit_with_no_result_claims_only_the_request() =>
         await Assert.That(Row(SourceEnd.Ended, Patch).Title).IsEqualTo("Tried to edit 2 files · No final result recorded");

@@ -12,9 +12,10 @@ public static class ToolUsePresenter {
         var call   = use.Call;
         var phrase = call is null ? new(ToolRowCategory.Other, "Result with no recorded call", "Result with no recorded call", "Unmatched call") : ToolPhrases.Of(call, use.Endpoint);
 
-        var changed   = use.Result?.Details?.AppliedChanges is { } changes ? changes.Items.Select(c => c.Path).Distinct(StringComparer.Ordinal).ToList() : null;
+        var changes   = use.Result?.Details?.AppliedChanges?.Items;
+        var changed   = changes?.Select(c => c.Path).Distinct(StringComparer.Ordinal).ToList();
         var isRefused = state is ToolRowState.Failed or ToolRowState.Denied or ToolRowState.Cancelled;
-        // A finished edit names what its result says it changed, and one that cannot be said to have changed anything was tried.
+        // A finished edit says what its result says it changed, and one that cannot be said to have changed anything was tried.
         var isEdit    = phrase.Category == ToolRowCategory.Edit && !isRefused && state != ToolRowState.Pending;
         var tried     = isEdit && !IsDone(state, phrase.Category, changed);
         var confirmed = isEdit && !tried ? changed : null;
@@ -25,12 +26,13 @@ public static class ToolUsePresenter {
 
         return new(use.Key, state, phrase.Category) {
             Verb = state switch {
-                ToolRowState.Pending   => phrase.Running,
-                ToolRowState.Failed    => $"{phrase.Noun} failed",
-                ToolRowState.Denied    => $"{phrase.Noun} denied",
-                ToolRowState.Cancelled => $"{phrase.Noun} cancelled",
-                _ when tried           => $"Tried to {phrase.Noun.ToLowerInvariant()}",
-                _                      => phrase.Past,
+                ToolRowState.Pending         => phrase.Running,
+                ToolRowState.Failed          => $"{phrase.Noun} failed",
+                ToolRowState.Denied          => $"{phrase.Noun} denied",
+                ToolRowState.Cancelled       => $"{phrase.Noun} cancelled",
+                _ when tried                 => $"Tried to {phrase.Noun.ToLowerInvariant()}",
+                _ when confirmed is not null => ToolPhrases.Change(changes!.Select(c => c.Op)).Past,
+                _                            => phrase.Past,
             },
             Target      = target,
             Mechanism   = Mechanism(call, use.Endpoint, phrase),
