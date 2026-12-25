@@ -935,7 +935,7 @@ public class AppStartupTests {
         await AvaloniaSession.RunOnUiAsync(async () => {
             var (desktop, fake) = FakeClassicDesktopLifetime.Create();
             using var shutdown = new CancellationTokenSource();
-            var wizard = new OnboardingViewModel([new FakeWizardStep(WizardStepId.Edition)], shutdown.Token);
+            var wizard = new OnboardingViewModel([new FakeWizardStep(WizardStepId.Edition)], shutdownToken: shutdown.Token);
             await wizard.PendingEnterForTesting;
             var window = AppUnderTest.ShowWizardWindow(desktop, wizard,
                 shuttingDown: () => shutdown.IsCancellationRequested);

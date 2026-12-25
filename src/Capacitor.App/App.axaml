@@ -42,7 +42,6 @@
         <StyleInclude Source="avares://kcap-desktop/Views/MarkdownStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/PullRequestStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/ChatBubbleStyles.axaml" />
-        <StyleInclude Source="avares://kcap-desktop/Views/Onboarding/OnboardingStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/StatusStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/NoticeStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Design/Overlays.axaml" />
@@ -444,6 +443,7 @@
             <Setter Property="CornerRadius" Value="10" />
         </Style>
         <StyleInclude Source="avares://kcap-desktop/Design/Modern.axaml" />
+        <StyleInclude Source="avares://kcap-desktop/Views/Onboarding/OnboardingStyles.axaml" />
         <!-- After the looks: the session and hand-off composers size their regions from here. -->
         <StyleInclude Source="avares://kcap-desktop/Views/ComposerStyles.axaml" />
     </Application.Styles>

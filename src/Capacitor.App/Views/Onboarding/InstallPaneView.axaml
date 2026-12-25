@@ -20,11 +20,22 @@
         <Border Classes="onboardingCard" IsVisible="{Binding Repairing}">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
                 <Panel Classes="onboardingSpinner" Width="14" Height="14" VerticalAlignment="Center">
-                    <icons:AppIcon Kind="LoaderCircle" Size="14" Foreground="{StaticResource OnboardingAccentBrush}"
+                    <icons:AppIcon Kind="LoaderCircle" Size="14" Foreground="{StaticResource KcapActivityBrush}"
                                    icons:BusyIndicator.IsBusy="{Binding Repairing}" />
                 </Panel>
                 <TextBlock Grid.Column="1" x:Name="RepairingText" Classes="onboardingBody" VerticalAlignment="Center"
                            Text="{x:Static vm:InstallStepViewModel.RepairingText}" />
+            </Grid>
+        </Border>
+
+        <Border Classes="onboardingCard" IsVisible="{Binding Preparing}">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <Panel Classes="onboardingSpinner" Width="14" Height="14" VerticalAlignment="Center">
+                    <icons:AppIcon Kind="LoaderCircle" Size="14" Foreground="{StaticResource KcapActivityBrush}"
+                                   icons:BusyIndicator.IsBusy="{Binding Preparing}" />
+                </Panel>
+                <TextBlock Grid.Column="1" x:Name="PreparingText" Classes="onboardingBody" VerticalAlignment="Center"
+                           Text="{x:Static vm:InstallStepViewModel.PreparingDetailText}" />
             </Grid>
         </Border>
 
@@ -52,7 +63,7 @@
                           AutomationProperties.Name="{x:Static vm:InstallStepViewModel.WindowsServiceLabel}" />
                 <StackPanel Grid.Column="1" Spacing="3">
                     <TextBlock Classes="onboardingLabel" FontSize="{StaticResource KcapFontSizeBody}" Text="{x:Static vm:InstallStepViewModel.WindowsServiceLabel}" />
-                    <TextBlock Classes="onboardingDetail" Foreground="{StaticResource OnboardingMutedBrush}" TextWrapping="Wrap"
+                    <TextBlock Classes="onboardingDetail" TextWrapping="Wrap"
                                Text="{x:Static vm:InstallStepViewModel.WindowsServiceDetail}" />
                 </StackPanel>
             </Grid>
@@ -74,19 +85,19 @@
                         <DataTemplate x:DataType="vm:InstallStepRow">
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
                                 <Panel Width="14" Height="14" VerticalAlignment="Center">
-                                    <icons:AppIcon Kind="Circle" Size="14" Foreground="{StaticResource OnboardingMutedBrush}"
+                                    <icons:AppIcon Kind="Circle" Size="14" Foreground="{StaticResource KcapMutedBrush}"
                                                    AutomationProperties.Name="Waiting"
                                                    IsVisible="{Binding Row.State, Converter={x:Static views:RowStateIsConverter.Instance}, ConverterParameter=Pending}" />
                                     <Panel Classes="onboardingSpinner"
                                            IsVisible="{Binding Row.State, Converter={x:Static views:RowStateIsConverter.Instance}, ConverterParameter=Running}">
-                                        <icons:AppIcon Kind="LoaderCircle" Size="14" Foreground="{StaticResource OnboardingAccentBrush}"
+                                        <icons:AppIcon Kind="LoaderCircle" Size="14" Foreground="{StaticResource KcapActivityBrush}"
                                                        AutomationProperties.Name="In progress"
                                                        icons:BusyIndicator.IsBusy="{Binding Row.State, Converter={x:Static views:RowStateIsConverter.Instance}, ConverterParameter=Running}" />
                                     </Panel>
                                     <icons:AppIcon Kind="Check" Size="14" Foreground="{StaticResource KcapSuccessBrush}"
                                                    AutomationProperties.Name="Done"
                                                    IsVisible="{Binding Row.State, Converter={x:Static views:RowStateIsConverter.Instance}, ConverterParameter=Done}" />
-                                    <icons:AppIcon Kind="CircleMinus" Size="14" Foreground="{StaticResource OnboardingMutedBrush}"
+                                    <icons:AppIcon Kind="CircleMinus" Size="14" Foreground="{StaticResource KcapMutedBrush}"
                                                    AutomationProperties.Name="Skipped"
                                                    IsVisible="{Binding Row.State, Converter={x:Static views:RowStateIsConverter.Instance}, ConverterParameter=Skipped}" />
                                 </Panel>
@@ -96,18 +107,18 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
 
-                <ProgressBar Height="2" MinHeight="2" Minimum="0" Maximum="100"
+                <ProgressBar Height="3" MinHeight="3" CornerRadius="2" Minimum="0" Maximum="100"
                              Value="{Binding DownloadPercent}" icons:BusyIndicator.IsBusy="{Binding DownloadIndeterminate}"
-                             Background="{StaticResource OnboardingDividerBrush}" Foreground="{StaticResource OnboardingAccentBrush}"
+                             Background="{StaticResource KcapProgressTrackBrush}" Foreground="{StaticResource KcapPrimaryBrush}"
                              IsVisible="{Binding DownloadBarVisible}" />
 
                 <StackPanel Spacing="6" DataContext="{Binding Progress.Embeddings}" x:DataType="services:LocalEmbeddingProgress">
                     <StackPanel Spacing="4" IsVisible="{Binding Pulling}">
                         <TextBlock x:Name="EmbeddingPullText" Classes="onboardingDetail" Text="{Binding PullText}" />
-                        <ProgressBar Height="2" MinHeight="2" Minimum="0" Maximum="1"
+                        <ProgressBar Height="3" MinHeight="3" CornerRadius="2" Minimum="0" Maximum="1"
                                      Value="{Binding PullFraction, FallbackValue=0, TargetNullValue=0}"
                                      icons:BusyIndicator.IsBusy="{Binding PullFraction, Converter={x:Static ObjectConverters.IsNull}}"
-                                     Background="{StaticResource OnboardingDividerBrush}" Foreground="{StaticResource OnboardingAccentBrush}" />
+                                     Background="{StaticResource KcapProgressTrackBrush}" Foreground="{StaticResource KcapPrimaryBrush}" />
                     </StackPanel>
                     <TextBlock x:Name="EmbeddingSummaryText" Classes="onboardingDetail" TextWrapping="Wrap" Text="{Binding Summary}"
                                IsVisible="{Binding Summary, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -129,21 +140,21 @@
             </StackPanel>
         </Border>
 
-        <Border Classes="onboardingWarning" IsVisible="{Binding FailureVisible}">
+        <Border Classes="onboardingWarning danger" IsVisible="{Binding FailureVisible}">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
                 <icons:AppIcon Kind="TriangleAlert" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
                                Foreground="{StaticResource KcapDangerBrush}" />
                 <StackPanel Grid.Column="1" Spacing="8">
                     <TextBlock Classes="onboardingLabel" FontSize="{StaticResource KcapFontSizeSmall}" Text="{x:Static vm:InstallStepViewModel.LockedText}"
                                IsVisible="{Binding LockedVisible}" />
-                    <TextBlock x:Name="FailureText" Classes="onboardingDetail" Foreground="{StaticResource OnboardingMutedBrush}"
+                    <TextBlock x:Name="FailureText" Classes="onboardingDetail"
                                TextWrapping="Wrap" Text="{Binding FailureMessage}" />
                     <Button x:Name="TryAgainButton" Classes.onboardingPrimary="{Binding !OtherEditionVisible}" Classes.onboardingSecondary="{Binding OtherEditionVisible}" Content="Try again" HorizontalAlignment="Left"
                             Command="{Binding TryAgainCommand}" IsVisible="{Binding TryAgainVisible}" />
                     <Button x:Name="OtherEditionButton" Classes="onboardingPrimary" HorizontalAlignment="Left"
                             Content="{x:Static vm:InstallStepViewModel.OtherEditionLabel}"
                             Command="{Binding ChooseOtherEditionCommand}" IsVisible="{Binding OtherEditionVisible}" />
-                    <Button x:Name="EmailSupportButton" Classes="onboardingPrimary" Content="Email logs to support" HorizontalAlignment="Left"
+                    <Button x:Name="EmailSupportButton" Classes="onboardingPrimary opens" Content="Email logs to support" HorizontalAlignment="Left"
                             Command="{Binding EmailSupportCommand}" IsVisible="{Binding EmailSupportVisible}" />
                     <TextBlock x:Name="SupportNoteText" Classes="onboardingDetail" TextWrapping="Wrap" Text="{Binding SupportNote}"
                                IsVisible="{Binding SupportNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />

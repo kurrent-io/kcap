@@ -36,7 +36,12 @@ public class SignInStepViewModelTests {
         public AppState State = new();
         public int Updates;
 
-        public Task<AppState> LoadAsync() => Task.FromResult(State);
+        public Task LoadGate = Task.CompletedTask;
+
+        public async Task<AppState> LoadAsync() {
+            await LoadGate;
+            return State;
+        }
 
         public Task<bool> UpdateAsync(Func<AppState, AppState> mutate) {
             Updates++;
@@ -66,7 +71,7 @@ public class SignInStepViewModelTests {
         public Func<ConnectIntent, CancellationToken, Task<AuthResult>> Operation =
             (_, _) => Task.FromResult<AuthResult>(Committed());
 
-        public Harness() {
+        public Harness(bool reauth = false) {
             Claims = new ConsentFlipClaims(_config.Root);
 
             var bridges = new WizardBridges(action => action(), CliTelemetry.Disabled(TimeProvider.System), AuthEndpoints.Defaults);
@@ -79,7 +84,8 @@ public class SignInStepViewModelTests {
                 return Operation(intent, ct);
             });
             Vm = new SignInStepViewModel(
-                Service, Connect, bridges, Claims, AppState, Opener, time: Time, signingUp: () => SigningUp);
+                Service, Connect, bridges, Claims, AppState, Opener, time: Time,
+                signingUp: reauth ? null : () => SigningUp);
         }
 
         public string ClaimsPath => _config.PathTo("consent-flip-claims.json");
@@ -152,21 +158,23 @@ public class SignInStepViewModelTests {
         await Assert.That(runs).IsEqualTo(1);
     }
 
-    /// Completed fires only for a committed sign-in. A cancel or a failure still has this page to answer.
+    /// Completed and AdvanceRequested fire only for a committed sign-in. A cancel or a failure still has this page to answer.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Only_a_committed_sign_in_announces_completion() {
         var (committed, cancelled, failed) = await AvaloniaSession.DispatchAsync(async () => {
-            async Task<int> CompletionsFor(AuthResult result) {
+            async Task<(int Completed, int Advances)> CompletionsFor(AuthResult result) {
                 using var h = new Harness();
                 h.Connect.Choice = ConnectChoice.Discover;
                 h.Operation = (_, _) => Task.FromResult(result);
                 var raised = 0;
+                var advances = 0;
                 h.Vm.Completed += () => raised++;
+                h.Vm.AdvanceRequested += () => advances++;
 
                 await h.SignIn();
 
-                return raised;
+                return (raised, advances);
             }
 
             return (
@@ -175,9 +183,9 @@ public class SignInStepViewModelTests {
                 await CompletionsFor(new AuthResult.Failed("nope")));
         });
 
-        await Assert.That(committed).IsEqualTo(1);
-        await Assert.That(cancelled).IsEqualTo(0);
-        await Assert.That(failed).IsEqualTo(0);
+        await Assert.That(committed).IsEqualTo((1, 1));
+        await Assert.That(cancelled).IsEqualTo((0, 0));
+        await Assert.That(failed).IsEqualTo((0, 0));
     }
 
     [Test]
@@ -708,6 +716,77 @@ public class SignInStepViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public async Task Backing_out_of_sign_in_clears_a_remembered_web_sign_up() {
+        var (afterOpen, afterBack) = await AvaloniaSession.DispatchAsync(async () => {
+            using var h = new Harness { SigningUp = true };
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            var afterOpen = h.AppState.State.WebSignUpOpenedAt;
+
+            var left = await h.Vm.CanLeaveAsync(WizardNavigation.Back, CancellationToken.None);
+            await Assert.That(left).IsTrue();
+
+            return (afterOpen, h.AppState.State.WebSignUpOpenedAt);
+        });
+
+        await Assert.That(afterOpen).IsNotNull();
+        await Assert.That(afterBack).IsNull();
+    }
+
+    /// Back clears the remembered sign-up from the store before the wizard moves. The pane is still up
+    /// for that wait, so neither a new sign-in nor a reopened browser may start behind it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Nothing_starts_while_Back_waits_on_the_store_and_a_later_visit_signs_in_again() {
+        var (runsWhileLeaving, opensWhileLeaving, rememberedAfterBack, runsAfterReturn) = await AvaloniaSession.DispatchAsync(async () => {
+            using var h = new Harness { SigningUp = true };
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            var opensBefore = h.Opener.Opened.Count;
+
+            var gate = new TaskCompletionSource();
+            h.AppState.LoadGate = gate.Task;
+            var leaving = h.Vm.CanLeaveAsync(WizardNavigation.Back, CancellationToken.None);
+            await h.Vm.ContinueAfterSignUpCommand.Execute().ToTask();
+            await h.Vm.ReopenSignUpCommand.Execute().ToTask();
+            var runs = h.Runs;
+            var opens = h.Opener.Opened.Count - opensBefore;
+            gate.SetResult();
+            await leaving;
+            var remembered = h.AppState.State.WebSignUpOpenedAt;
+
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            await h.Vm.ContinueAfterSignUpCommand.Execute().ToTask();
+
+            return (runs, opens, remembered, h.Runs);
+        });
+
+        await Assert.That(runsWhileLeaving).IsEqualTo(0);
+        await Assert.That(opensWhileLeaving).IsEqualTo(0);
+        await Assert.That(rememberedAfterBack).IsNull();
+        await Assert.That(runsAfterReturn).IsEqualTo(1);
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Expiring_the_sign_up_wait_clears_the_remembered_web_sign_up() {
+        var (afterOpen, afterExpire) = await AvaloniaSession.DispatchAsync(async () => {
+            using var h = new Harness { SigningUp = true };
+            var expired = 0;
+            h.Vm.SignUpExpired += () => expired++;
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            var afterOpen = h.AppState.State.WebSignUpOpenedAt;
+
+            h.Time.Advance(SignInStepViewModel.SignUpWait + TimeSpan.FromMinutes(1));
+            await WaitUntil(() => expired > 0, "the wait to expire");
+
+            return (afterOpen, h.AppState.State.WebSignUpOpenedAt);
+        });
+
+        await Assert.That(afterOpen).IsNotNull();
+        await Assert.That(afterExpire).IsNull();
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public async Task Reopening_the_sign_up_opens_the_same_page() {
         var opened = await AvaloniaSession.DispatchAsync(async () => {
             using var h = new Harness { SigningUp = true };
@@ -742,6 +821,27 @@ public class SignInStepViewModelTests {
 
         await Assert.That(early).IsEqualTo(0);
         await Assert.That(late).IsEqualTo(1);
+    }
+
+    /// The re-auth dialog runs the same step over the same app state, and no sign-up of its own.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Leaving_the_reauth_dialog_keeps_the_sign_up_setup_is_waiting_on(bool signedIn) {
+        var (opened, remembered) = await AvaloniaSession.DispatchAsync(async () => {
+            using var h = new Harness(reauth: true);
+            var opened = h.Time.GetUtcNow();
+            await h.AppState.UpdateAsync(state => state with { WebSignUpOpenedAt = opened });
+
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            if (signedIn) await h.SignIn();
+            await h.Vm.CanLeaveAsync(WizardNavigation.Back, CancellationToken.None);
+
+            return (opened, h.AppState.State.WebSignUpOpenedAt);
+        });
+
+        await Assert.That(remembered).IsEqualTo(opened);
     }
 
     [Test]
@@ -1035,18 +1135,20 @@ public class SignInStepViewModelTests {
             h.Connect.Choice = ConnectChoice.Discover;
             await File.WriteAllTextAsync(h.ClaimsPath, "{ this is not json");
             var raised = 0;
+            var advances = 0;
             h.Vm.Completed += () => raised++;
+            h.Vm.AdvanceRequested += () => advances++;
 
             await h.SignIn();
-            var held = raised;
+            var held = (raised, advances);
 
             await h.Vm.AcknowledgeQuarantineCommand.Execute().ToTask();
 
-            return (held, raised);
+            return (held, (raised, advances));
         });
 
-        await Assert.That(whileShown).IsEqualTo(0);
-        await Assert.That(afterAck).IsEqualTo(1);
+        await Assert.That(whileShown).IsEqualTo((0, 0));
+        await Assert.That(afterAck).IsEqualTo((1, 1));
     }
 
     [Test]

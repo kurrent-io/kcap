@@ -74,6 +74,7 @@
     <SolidColorBrush x:Key="KcapFindCurrentBrush" />
     <SolidColorBrush x:Key="KcapTextSelectionBrush" />
     <SolidColorBrush x:Key="KcapTranscriptSelectionBrush" />
+    <SolidColorBrush x:Key="KcapProgressTrackBrush" />
     <SolidColorBrush x:Key="KcapNavigatorTrackBrush" />
     <SolidColorBrush x:Key="KcapNavigatorViewportFillBrush" />
     <SolidColorBrush x:Key="KcapNavigatorMarkBrush" />

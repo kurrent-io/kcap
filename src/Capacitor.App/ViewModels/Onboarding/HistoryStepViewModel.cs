@@ -89,6 +89,9 @@ public sealed class HistoryStepViewModel : ReactiveObject, IWizardStep {
             this.RaisePropertyChanged(nameof(CanContinue));
             this.RaisePropertyChanged(nameof(TitlingOffered));
             this.RaisePropertyChanged(nameof(SummariseOffered));
+            this.RaisePropertyChanged(nameof(OptionsOffered));
+            this.RaisePropertyChanged(nameof(BothOptionsOffered));
+            this.RaisePropertyChanged(nameof(RepositoriesSummary));
             this.RaisePropertyChanged(nameof(PaceLine));
             this.RaisePropertyChanged(nameof(DeclineVisible));
             this.RaisePropertyChanged(nameof(DeclineNote));
@@ -150,8 +153,8 @@ public sealed class HistoryStepViewModel : ReactiveObject, IWizardStep {
 
     public string? UnmatchedNote =>
         !HasRepos || _unmatched == 0 ? null
-        : _onLocalPath()             ? $"{SessionCount(_unmatched)} on disk don't match a repository. Those sessions stay on {ThisDevice.Name}{FoldersOffered}."
-        :                              $"{SessionCount(_unmatched)} on disk don't match a repository. Use kcap remap to link them{FoldersOffered}.";
+        : _onLocalPath()             ? $"{SessionCount(_unmatched)} on disk {(_unmatched == 1 ? "doesn't" : "don't")} match a repository. Those sessions stay on {ThisDevice.Name}{FoldersOffered}."
+        :                              $"{SessionCount(_unmatched)} on disk {(_unmatched == 1 ? "doesn't" : "don't")} match a repository. Use kcap remap to link them{FoldersOffered}.";
 
     string FoldersOffered => Folders.Count > 0 ? ", or check their folders under Customize" : "";
 
@@ -242,6 +245,28 @@ public sealed class HistoryStepViewModel : ReactiveObject, IWizardStep {
     IntelligenceSetupResponse? Model => _intelligence?.Applied is { Mode: not IntelligenceModes.None } applied ? applied : null;
 
     public bool SummariseOffered => HasRepos && Model is not null;
+
+    public bool OptionsOffered => TitlingOffered || SummariseOffered;
+
+    public bool BothOptionsOffered => TitlingOffered && SummariseOffered;
+
+    public bool RepositoryNotesVisible =>
+        !string.IsNullOrEmpty(SharingLine) || !string.IsNullOrEmpty(UnmatchedNote);
+
+    public string RepositoriesSummary {
+        get {
+            var total = Groups.Sum(g => g.Repos.Count);
+            if (SelectedCount == 0 && SelectedFolderCount == 0) return "No repositories selected";
+
+            var repos = SelectedCount == 0 ? null
+                : SelectedCount == total && total > 1 ? $"All {total.ToString("N0", CultureInfo.CurrentCulture)} repositories selected"
+                : SelectedCount == total              ? $"{RepositoryCount(total)} selected"
+                :                                       $"{SelectedCount.ToString("N0", CultureInfo.CurrentCulture)} of {RepositoryCount(total)} selected";
+            var folders = SelectedFolderCount == 0 ? null : FolderCount(SelectedFolderCount);
+            return repos is not null && folders is not null ? $"{repos} + {folders}"
+                : repos ?? $"{folders} selected";
+        }
+    }
 
     /// On until the user turns it off: the server's own default for the local edition.
     public bool SummariseOutcomes {
@@ -347,6 +372,7 @@ public sealed class HistoryStepViewModel : ReactiveObject, IWizardStep {
         this.RaisePropertyChanged(nameof(ImportStarted));
         this.RaisePropertyChanged(nameof(SummariseEditable));
         this.RaisePropertyChanged(nameof(SharingLine));
+        this.RaisePropertyChanged(nameof(RepositoryNotesVisible));
         this.RaisePropertyChanged(nameof(Skippable));
         this.RaisePropertyChanged(nameof(NextLabel));
         this.RaisePropertyChanged(nameof(Satisfied));
@@ -380,6 +406,7 @@ public sealed class HistoryStepViewModel : ReactiveObject, IWizardStep {
         this.RaisePropertyChanged(nameof(FoldersVisible));
         this.RaisePropertyChanged(nameof(Windows));
         this.RaisePropertyChanged(nameof(UnmatchedNote));
+        this.RaisePropertyChanged(nameof(RepositoryNotesVisible));
         _discovered      = true;
         _discoveredLocal = _onLocalPath();
         this.RaisePropertyChanged(nameof(LocalLevels));
@@ -396,12 +423,23 @@ public sealed class HistoryStepViewModel : ReactiveObject, IWizardStep {
 
     internal Task Discovery { get; private set; } = Task.CompletedTask;
 
+    internal void CancelDiscovery() {
+        _discovery?.Cancel();
+        _discovery?.Dispose();
+        _discovery = null;
+    }
+
     async Task DiscoverAsync(CancellationToken ct) {
         ImportDiscoveryReport? report;
         try {
             // No vendor flag: every harness with history, not only the ones recording from now on.
             report = await _cli.ImportDiscoverAsync([], ct).ConfigureAwait(false);
         } catch (OperationCanceledException) {
+            _post(() => {
+                if (_discovery is null || _discovery.Token == ct) {
+                    _discovered = false;
+                }
+            });
             return;
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: import discovery failed: {ex.Message}");
@@ -454,6 +492,7 @@ public sealed class HistoryStepViewModel : ReactiveObject, IWizardStep {
             : _unmatched > 0                          ? HistoryState.OnlyUnmatched
             :                                           HistoryState.NoHistory;
         this.RaisePropertyChanged(nameof(UnmatchedNote));
+        this.RaisePropertyChanged(nameof(RepositoryNotesVisible));
     }
 
     /// A folder as the offered harnesses see it, or null when none of them has a session there. The import
@@ -633,8 +672,12 @@ public sealed class HistoryStepViewModel : ReactiveObject, IWizardStep {
         this.RaisePropertyChanged(nameof(FoundLine));
         this.RaisePropertyChanged(nameof(ImportLine));
         this.RaisePropertyChanged(nameof(SharingLine));
+        this.RaisePropertyChanged(nameof(RepositoryNotesVisible));
         this.RaisePropertyChanged(nameof(TitlingOffered));
         this.RaisePropertyChanged(nameof(SummariseOffered));
+        this.RaisePropertyChanged(nameof(OptionsOffered));
+        this.RaisePropertyChanged(nameof(BothOptionsOffered));
+        this.RaisePropertyChanged(nameof(RepositoriesSummary));
         this.RaisePropertyChanged(nameof(PaceLine));
         this.RaisePropertyChanged(nameof(Lede));
     }

@@ -36,15 +36,19 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
     public OnboardingViewModel? Onboarding {
         get => OnboardingPane.DataContext as OnboardingViewModel;
         set {
+            var onboarding = value is not null;
             OnboardingPane.DataContext = value;
-            OnboardingPane.IsVisible   = value is not null;
-            SessionsSurface.IsVisible  = value is null;
+            OnboardingPane.IsVisible   = onboarding;
+            SessionsSurface.IsVisible  = !onboarding;
             // The pane is drawn over these too, and a control that is only covered is still read out and still
             // answers to its name: the pane has a Back button of its own.
-            WindowControls.IsVisible   = value is null;
+            WindowControls.IsVisible   = !onboarding;
+            CanResize                  = !onboarding;
+            CanMaximize                = !onboarding;
             UpdateCommandPaletteAvailability();
             UpdateFocusModeAvailability();
             ApplyMinimumSize();
+            if (OperatingSystem.IsMacOS()) MacTitleBar.Note(this);
         }
     }
 
@@ -235,7 +239,7 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
         }
         // The negative right margin keeps a wide count from widening the toggle's slot and moving Back.
         var iconInset = (RailClearance.ButtonSize - 16) / 2;
-        RailAttentionMark.Margin = new Thickness(iconInset + 8, iconInset - 4, -24, 0);
+        RailAttentionMark.Margin = new Thickness(iconInset + 8, iconInset - 7, -28, 0);
         SessionsSurface.SizeChanged += (_, _) => LimitRail();
         Panes.Changed += (_, _) => {
             ApplyRail();

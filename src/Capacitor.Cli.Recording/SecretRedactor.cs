@@ -49,7 +49,7 @@ public static partial class SecretRedactor {
         UrlUserinfoRegex         = UrlUserinfoRx()
     };
 
-    internal static readonly SecretPatterns InlineRetryPatterns = new() {
+    public static readonly SecretPatterns InlineRetryPatterns = new() {
         SecretKeyNameRegex       = SecretKeyNameRetryRx(),
         PemBlockRegex            = PemBlockRetryRx(),
         AwsUniqueIdRegex         = AwsUniqueIdRetryRx(),
