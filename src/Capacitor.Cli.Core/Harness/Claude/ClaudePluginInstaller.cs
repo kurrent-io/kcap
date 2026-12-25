@@ -125,12 +125,7 @@ public static class ClaudePluginInstaller {
     /// plugin will load: a wrong yes holds the launch prompt with a warning and the terminal in
     /// view, while a wrong no can lose it to a first-run screen with no sign at all.</summary>
     public static bool RunsHooks(string settingsPath, string projectDir) {
-        JsonObject?[] project = [
-            ReadSettings(RepositoryLocalSettings(projectDir)),
-            ReadSettings(Path.Combine(projectDir, ".claude", "settings.local.json")),
-            ReadSettings(Path.Combine(projectDir, ".claude", "settings.json"))
-        ];
-
+        var project = ProjectSettings(projectDir);
         JsonObject?[] user = [ReadSettings(settingsPath)];
 
         if (Nearest([.. project, .. user], scope => scope["disableAllHooks"]) == true) return false;
@@ -148,6 +143,24 @@ public static class ClaudePluginInstaller {
 
         return false;
     }
+
+    /// <summary>True when Claude will run the hooks of the kcap plugin loaded with <c>--plugin-dir</c> in
+    /// <paramref name="projectDir"/>. Claude files that plugin as <c>kcap@inline</c>, so only that id or
+    /// <c>disableAllHooks</c> stops it; the ids of an installed copy do not.</summary>
+    public static bool RunsSessionPluginHooks(string settingsPath, string projectDir) {
+        JsonObject?[] scopes = [.. ProjectSettings(projectDir), ReadSettings(settingsPath)];
+
+        return Nearest(scopes, scope => scope["disableAllHooks"]) != true
+            && Nearest(scopes, scope => (scope["enabledPlugins"] as JsonObject)?[SessionPluginKey]) != false;
+    }
+
+    const string SessionPluginKey = "kcap@inline";
+
+    static JsonObject?[] ProjectSettings(string projectDir) => [
+        ReadSettings(RepositoryLocalSettings(projectDir)),
+        ReadSettings(Path.Combine(projectDir, ".claude", "settings.local.json")),
+        ReadSettings(Path.Combine(projectDir, ".claude", "settings.json"))
+    ];
 
     /// <summary>Claude keeps a repository's local settings at its root, the main checkout's for a
     /// worktree, wherever a session starts. Windows keeps them in the starting directory.</summary>

@@ -3,6 +3,7 @@ using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness.Claude;
+using Capacitor.Cli.Core.Install;
 
 namespace Capacitor.Cli.Tests.Unit.Commands;
 
@@ -16,7 +17,7 @@ public class PluginPathTests {
         var plugin = Tmp.CreateDir(pluginPath.Split('/'));
         plugin.CreateFile([".claude-plugin", "marketplace.json"], """{"name":"kcap","plugins":[{"name":"kcap","source":"./"}]}""");
         var executable = Tmp.CreateFile(executablePath.Split('/'), "binary");
-        var resolved = SetupCommand.ResolvePluginPathForExecutable(executable);
+        var resolved = KcapPluginLocation.ForExecutable(executable);
         await Assert.That(resolved).IsEqualTo(plugin.Path);
 
         var home = new UserHome(Tmp.CreateDir("home").Path);
@@ -34,7 +35,15 @@ public class PluginPathTests {
         Tmp.CreateDir("Capacitor.app", "Contents", "Resources", "kcap");
         var custom = Tmp.CreateDir("custom");
         var executable = Tmp.PathTo("Capacitor.app", "Contents", "MacOS", "kcap");
-        await Assert.That(SetupCommand.ResolvePluginPathForExecutable(executable, custom.Path)).IsEqualTo(custom.Path);
+        await Assert.That(KcapPluginLocation.ForExecutable(executable, custom.Path)).IsEqualTo(custom.Path);
+    }
+
+    /// <summary>The path goes to an agent that resolves anything but a full path from its own directory.</summary>
+    [Test]
+    public async Task An_override_comes_back_as_a_full_path() {
+        var custom = Tmp.CreateDir("custom");
+
+        await Assert.That(KcapPluginLocation.ForExecutable(null, Path.Combine(custom.Path, "..", "custom"))).IsEqualTo(custom.Path);
     }
 
     [Test]
@@ -43,12 +52,12 @@ public class PluginPathTests {
     [Arguments("wrapper/bin/kcap", "wrapper/kcap")]
     public async Task Existing_CLI_package_layouts_still_resolve(string executable, string pluginPath) {
         var plugin = Tmp.CreateDir(pluginPath.Split('/'));
-        await Assert.That(SetupCommand.ResolvePluginPathForExecutable(Tmp.PathTo(executable.Split('/')))).IsEqualTo(plugin.Path);
+        await Assert.That(KcapPluginLocation.ForExecutable(Tmp.PathTo(executable.Split('/')))).IsEqualTo(plugin.Path);
     }
 
     [Test]
     public async Task Missing_payload_does_not_resolve_to_an_executable() {
         Tmp.CreateFile(["Capacitor.app", "Contents", "MacOS", "kcap"], "binary");
-        await Assert.That(SetupCommand.ResolvePluginPathForExecutable(Tmp.PathTo("Capacitor.app", "Contents", "MacOS", "kcap"))).IsNull();
+        await Assert.That(KcapPluginLocation.ForExecutable(Tmp.PathTo("Capacitor.app", "Contents", "MacOS", "kcap"))).IsNull();
     }
 }

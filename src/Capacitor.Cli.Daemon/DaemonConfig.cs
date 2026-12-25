@@ -48,6 +48,11 @@ public class DaemonConfig {
     /// </summary>
     public string? KcapCliPath { get; set; } = Core.Mcp.KcapBinaryCommand.ResolveCliSibling();
 
+    /// <summary>The Claude plugin shipped with that CLI, loaded into every interactive Claude launch so a
+    /// launch records whatever the user's own plugin settings say. Null when none ships beside it.</summary>
+    public string? KcapPluginPath { get; set; } = Core.Install.KcapPluginLocation.ForExecutable(
+        Core.Mcp.KcapBinaryCommand.ResolveCliSibling(), Environment.GetEnvironmentVariable("KCAP_PLUGIN_DIR"));
+
     /// <summary>
     /// Heartbeat backstops for a review-flow reviewer whose run ended on the server without the daemon
     /// hearing, so it cannot hold a slot forever. Zero disables a bound. Env
