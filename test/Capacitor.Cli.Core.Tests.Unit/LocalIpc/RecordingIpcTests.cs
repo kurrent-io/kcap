@@ -241,8 +241,8 @@ public class RecordingIpcTests {
         await Assert.That(await finish).IsEqualTo(RecordingFinish.Unanswered);
     }
 
-    static string Ack(string status, bool agentLive = false, string? server = null, bool markFailed = false) =>
-        JsonSerializer.Serialize(new DisableSessionAckDto(status, agentLive, server, markFailed), RecordingIpcJsonContext.Default.DisableSessionAckDto);
+    static string Ack(string status, bool agentLive = false, string? server = null, bool historyLeft = false, bool markFailed = false) =>
+        JsonSerializer.Serialize(new DisableSessionAckDto(status, agentLive, server, historyLeft, markFailed), RecordingIpcJsonContext.Default.DisableSessionAckDto);
 
     [Test]
     [Arguments(RecordingIpc.Stopped, RecordingDisable.Stopped)]
@@ -273,6 +273,14 @@ public class RecordingIpcTests {
         daemon.Answer = Ack(RecordingIpc.Stopped, markFailed: true);
 
         await Assert.That(await Disable()).IsEqualTo(new RecordingDisableAnswer(RecordingDisable.Stopped, MarkFailed: true));
+    }
+
+    [Test]
+    public async Task A_disable_carries_history_the_daemon_could_not_delete() {
+        await using var daemon = Daemon(RecordingIpc.DisableCapability);
+        daemon.Answer = Ack(RecordingIpc.Stopped, historyLeft: true);
+
+        await Assert.That(await Disable()).IsEqualTo(new RecordingDisableAnswer(RecordingDisable.Stopped, HistoryLeft: true));
     }
 
     [Test]

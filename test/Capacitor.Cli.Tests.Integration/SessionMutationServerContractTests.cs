@@ -83,6 +83,32 @@ public class SessionMutationServerContractTests : IDisposable {
         await Assert.That(run.Stdout).Contains("No server data found");
     }
 
+    /// <summary>OpenCode names its own sessions, and the hooks look for the marker under that name.</summary>
+    [Test]
+    public async Task Disable_takes_an_opencode_session_id() {
+        const string session = "ses_1f0c2a9b7ffeQx3LkPzR8vTnWm";
+        StubAuthConfig();
+        _server.Given(Request.Create().WithPath($"/api/sessions/{session}").UsingDelete())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody("{}"));
+
+        var run = await RunAsync(_server.Url!, sessionIdEnv: null, "disable", session);
+
+        await Assert.That(run.ExitCode).IsEqualTo(0);
+        await Assert.That(run.Stdout).Contains($"Session {session} disabled.");
+        await Assert.That(File.Exists(Path.Combine(Config.Directory, "disabled", session))).IsTrue();
+    }
+
+    [Test]
+    [Arguments("../escaped")]
+    [Arguments("ses_../escaped")]
+    [Arguments("my-session")]
+    public async Task Disable_refuses_an_id_that_could_name_another_file(string id) {
+        var run = await RunAsync(_server.Url!, sessionIdEnv: null, "disable", id);
+
+        await Assert.That(run.ExitCode).IsEqualTo(1);
+        await Assert.That(run.Stderr).Contains("Invalid session ID");
+    }
+
     // --- kcap hide ---
 
     /// <summary>Hiding is a visibility PUT carrying exactly <c>{"visibility":"none"}</c>.</summary>

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Recording.History;
 
 namespace Capacitor.Cli.Tests.Integration;
 
@@ -32,13 +33,16 @@ public sealed class WatchedProcess : IAsyncDisposable {
     public int Pid => _process.Id;
 
     /// <param name="watchersDir">Where the watcher keeps its pid and heartbeat files.</param>
+    /// <param name="history">Whether it keeps the session's history on this machine too.</param>
     public static async Task<WatchedProcess> StartAsync(
             TempDaemonStore daemons, TempConfigRoot config, TempHome home, string watchersDir,
-            string serverUrl, string sessionId, string transcript, string vendor = "claude") {
+            string serverUrl, string sessionId, string transcript, string vendor = "claude", bool history = false) {
         var psi = KcapProcess.StartInfo(daemons.Store, config.Root, "watch", sessionId, transcript, "--skip-title", "--vendor", vendor);
         psi.Environment["HOME"]                  = home.Path;
         psi.Environment[ProfileOverrides.UrlVar] = serverUrl;
         psi.Environment[WatcherPaths.DirEnvVar]  = watchersDir;
+        if (history) psi.Environment[LocalHistory.EnvVar] = "1";
+        else psi.Environment.Remove(LocalHistory.EnvVar);
 
         var process = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start kcap");
         process.StandardInput.Close();
@@ -83,6 +87,12 @@ public sealed class WatchedProcess : IAsyncDisposable {
         using var kill = Process.Start(new ProcessStartInfo("/bin/kill", ["-TERM", Pid.ToString(CultureInfo.InvariantCulture)]) { UseShellExecute = false })
                       ?? throw new InvalidOperationException("Failed to start /bin/kill");
         kill.WaitForExit();
+    }
+
+    /// <summary>Ends it where it stands, as a power button or an out-of-memory killer does.</summary>
+    public async Task KillAsync() {
+        _process.Kill();
+        await _process.WaitForExitAsync();
     }
 
     /// <summary>The exit code, once the process leaves.</summary>

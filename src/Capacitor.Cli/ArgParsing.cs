@@ -63,8 +63,8 @@ static class ArgParsing {
     /// <summary>
     /// Validates that <paramref name="input"/> parses as a GUID and returns its
     /// canonical dashless 32-hex-character form. Use this at sites that consume
-    /// the session ID as a filesystem path component (e.g. <c>kcap hide</c>,
-    /// <c>kcap disable</c>), where slugs and path-traversal characters are
+    /// the session ID as a filesystem path component (e.g. <c>kcap hide</c>),
+    /// where slugs and path-traversal characters are
     /// not acceptable input.
     /// </summary>
     internal static bool TryNormalizeSessionGuid(string input, out string canonical) {

@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Kurrent.Agent.Schema.Events;
+using static Capacitor.Models.Transcripts.ContinuationText;
 
 namespace Capacitor.Models.Transcripts.Harness.Codex;
 
@@ -52,6 +54,62 @@ public sealed class CodexRolloutContext : TranscriptContext {
         }
         var toolName = evt.Payload is AssistantToolCallsGenerated calls && calls.ToolCalls.Count > 0 ? calls.ToolCalls[0].ToolName : null;
         Cluster.Add(new(evt.EventId, evt.EventType, toolName));
+    }
+
+    public override int? StateVersion => 1;
+
+    const string ModelKey            = "model";
+    const string ClusterKey          = "cluster";
+    const string ClusterFinalizedKey = "cluster_finalized";
+    const string SearchesWaitingKey  = "searches_waiting";
+    const string PatchOrderKey       = "patch_order";
+    const string SearchSeen          = "search:";
+    const string SearchLine          = "search_line:";
+    const string Exec                = "exec:";
+    const string Patch               = "patch:";
+    const string Result              = "result:";
+
+    public override void SaveState(IDictionary<string, string> state) {
+        if (Model is { } model) state[ModelKey] = model;
+        if (Cluster.Count > 0) state[ClusterKey] = JsonSerializer.Serialize([.. Cluster], CodexStateJsonContext.Default.ClusterMemberArray);
+        if (ClusterFinalized) state[ClusterFinalizedKey] = "";
+        if (PendingWebSearchCallIds.Count > 0) state[SearchesWaitingKey] = Strings(PendingWebSearchCallIds);
+        if (PendingPatch.Count > 0) state[PatchOrderKey] = Strings(PendingPatch.Keys);
+
+        foreach (var id in EnqueuedWebSearchCallIds) state[SearchSeen + id] = "";
+        foreach (var (line, id) in AssignedWebSearchCallIds) state[$"{SearchLine}{line:N}"] = id;
+        foreach (var (id, exec) in PendingExec) state[Exec + id] = JsonSerializer.Serialize(exec, CodexJsonContext.Default.CodexExecResultExtension);
+        foreach (var (id, patch) in PendingPatch) state[Patch + id] = JsonSerializer.Serialize(patch, CodexJsonContext.Default.CodexPatchResultExtension);
+        foreach (var (id, result) in EmittedResults) state[Result + id] = result.ToString("N");
+
+        static string Strings(IEnumerable<string> values) => JsonSerializer.Serialize([.. values], CodexStateJsonContext.Default.StringArray);
+    }
+
+    public override void RestoreState(IReadOnlyDictionary<string, string> state) {
+        // The order is only in the list, as the entries come back in any.
+        if (state.TryGetValue(PatchOrderKey, out var order))
+            foreach (var id in Value(order, CodexStateJsonContext.Default.StringArray)) {
+                if (!state.TryGetValue(Patch + id, out var patch)) throw new FormatException("A saved patch is missing");
+                PendingPatch[id] = Value(patch, CodexJsonContext.Default.CodexPatchResultExtension);
+            }
+
+        foreach (var (key, value) in state) {
+            switch (key) {
+                case ModelKey:            Model = value; continue;
+                case ClusterKey:          Cluster.AddRange(Value(value, CodexStateJsonContext.Default.ClusterMemberArray)); continue;
+                case ClusterFinalizedKey: ClusterFinalized = true; continue;
+                case PatchOrderKey:       continue;
+                case SearchesWaitingKey:
+                    foreach (var id in Value(value, CodexStateJsonContext.Default.StringArray)) PendingWebSearchCallIds.Enqueue(id);
+                    continue;
+            }
+
+            if (key.StartsWith(SearchLine, StringComparison.Ordinal)) AssignedWebSearchCallIds[Id(key[SearchLine.Length..])] = value;
+            else if (key.StartsWith(SearchSeen, StringComparison.Ordinal)) EnqueuedWebSearchCallIds.Add(key[SearchSeen.Length..]);
+            else if (key.StartsWith(Exec, StringComparison.Ordinal)) PendingExec[key[Exec.Length..]] = Value(value, CodexJsonContext.Default.CodexExecResultExtension);
+            else if (key.StartsWith(Result, StringComparison.Ordinal)) EmittedResults[key[Result.Length..]] = Id(value);
+            else if (!key.StartsWith(Patch, StringComparison.Ordinal) || !PendingPatch.ContainsKey(key[Patch.Length..])) throw Unknown(key);
+        }
     }
 
     internal readonly record struct ClusterMember(Guid EventId, string EventType, string? ToolName);

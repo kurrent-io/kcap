@@ -9,6 +9,10 @@
     <ItemGroup>
         <!-- The shipped plugin, read as text. CI selects this suite for a markdown change under it. -->
         <TestSelectionDirectory Include="../../kcap" />
+        <!-- The transcripts the history tests record. -->
+        <TestSelectionDirectory Include="../Capacitor.Models.Transcripts.Tests.Unit/Harness/Codex/Fixtures" />
+        <TestSelectionDirectory Include="../Capacitor.Models.Transcripts.Tests.Unit/Harness/Claude/Fixtures" />
+        <TestSelectionDirectory Include="../Capacitor.Models.Transcripts.Tests.Unit/Harness/OpenCode/Fixtures" />
     </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="..\Capacitor.Tests.Helpers\Capacitor.Tests.Helpers.csproj" />
@@ -26,6 +30,9 @@
     </ItemGroup>
     <ItemGroup>
         <None Include="Harness/Muse/fixtures/**/*" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../Capacitor.Models.Transcripts.Tests.Unit/Harness/Codex/Fixtures/codex-parity.jsonl" Link="History/transcripts/codex.jsonl" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../Capacitor.Models.Transcripts.Tests.Unit/Harness/Claude/Fixtures/claude-parity.jsonl" Link="History/transcripts/claude.jsonl" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="../Capacitor.Models.Transcripts.Tests.Unit/Harness/OpenCode/Fixtures/v2-tool-turn.jsonl" Link="History/transcripts/opencode.jsonl" CopyToOutputDirectory="PreserveNewest" />
         <None Include="../../test-fixtures/ide-protocol/*.json" Link="test-fixtures/ide-protocol/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
     <ItemGroup>

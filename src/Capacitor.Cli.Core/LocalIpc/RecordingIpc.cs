@@ -142,7 +142,7 @@ public static class RecordingIpc {
                 _             => null,
             };
 
-            return outcome is { } known ? new(known, ack.AgentLive, ack.Server, ack.MarkFailed) : new(RecordingDisable.Silent);
+            return outcome is { } known ? new(known, ack.AgentLive, ack.Server, ack.HistoryLeft, ack.MarkFailed) : new(RecordingDisable.Silent);
         } catch (SocketException) {
             // Only the connect throws this: nothing listens on the socket.
             return new(isUp?.Invoke() == true ? RecordingDisable.Silent : RecordingDisable.NoSocket);

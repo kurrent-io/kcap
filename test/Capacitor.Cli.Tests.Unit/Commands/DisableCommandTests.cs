@@ -48,7 +48,7 @@ public class DisableCommandTests : IDisposable {
     Task<int> Run(TimeProvider? time = null) => RunOn(Session, time);
 
     Task<int> RunOn(string session, TimeProvider? time = null, HostedAgent? hosted = null, Func<string, string?>? getEnv = null, TextWriter? stdout = null) =>
-        new DisableCommand(Config.Root, Manager(time ?? _time), hosted ?? HostedAgent.Terminal) { GetEnv = getEnv ?? (_ => null) }.Handle(session, Api, stdout ?? _out, _err);
+        new DisableCommand(Config.Root, Manager(time ?? _time), hosted ?? HostedAgent.Terminal, _time) { GetEnv = getEnv ?? (_ => null) }.Handle(session, Api, stdout ?? _out, _err);
 
     ISessionsApi Api() => _sessions.Unusable is { } unusable ? throw unusable : _sessions;
 
@@ -123,7 +123,7 @@ public class DisableCommandTests : IDisposable {
             new CapacitorServer(unreachable, Config.Root, Resolutions.At(unreachable, Config.Root)),
             new FakeTimeProvider { AutoAdvanceAmount = TimeSpan.FromSeconds(20) });
 
-        var exit = await new DisableCommand(Config.Root, Manager(_time), HostedAgent.Terminal) { GetEnv = _ => null }
+        var exit = await new DisableCommand(Config.Root, Manager(_time), HostedAgent.Terminal, _time) { GetEnv = _ => null }
             .Handle(Session, () => api, _out, _err);
 
         await Assert.That(exit).IsEqualTo(0);
@@ -885,6 +885,17 @@ public class DisableCommandTests : IDisposable {
         await Assert.That(DisabledSessions.WasDeletedUnconfirmed(Session, Config.Root)).IsTrue();
     }
 
+    /// <summary>The daemon keeps history under its own config, which this command never opens.</summary>
+    [Test]
+    public async Task A_daemon_that_could_not_delete_its_history_is_said() {
+        Claim(Session);
+        _daemon.Answer = new(RecordingDisable.Stopped, HistoryLeft: true);
+
+        await Assert.That(await Run()).IsEqualTo(1);
+
+        await Assert.That(Printed).Contains("A kcap daemon could not delete the history of this session");
+    }
+
     /// <summary>Every line ahead of the caveat, in every state the server can leave.</summary>
     [Test]
     [Arguments("deleted")]
@@ -912,7 +923,7 @@ public class DisableCommandTests : IDisposable {
         File.SetUnixFileMode(watchers, UnixFileMode.None);
 
         try {
-            var code = await new DisableCommand(Config.Root, manager, HostedAgent.Terminal) { GetEnv = _ => null }.Handle(Session, () => _sessions, _out, _err);
+            var code = await new DisableCommand(Config.Root, manager, HostedAgent.Terminal, _time) { GetEnv = _ => null }.Handle(Session, () => _sessions, _out, _err);
 
             await Assert.That(code).IsEqualTo(1);
             await Assert.That(Printed).DoesNotContain("Recording stopped");

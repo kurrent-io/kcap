@@ -11,5 +11,7 @@ internal sealed class InputLogStamper(InputLog log, PersonRows rows) : IRowStamp
     public LineStamp? StampFor(int lineNumber, string rawLine) =>
         log.Match(lineNumber, rawLine, log.Covers(lineNumber) ? rows.Text(rawLine, lineNumber) : null);
 
+    public bool IsReady => log.IsReady;
+
     public void Acknowledged(int throughLine) => log.Acknowledge(throughLine);
 }

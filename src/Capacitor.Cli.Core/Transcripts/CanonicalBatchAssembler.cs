@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Capacitor.Models.Transcripts.Harness.Codex;
 
 namespace Capacitor.Cli.Core.Transcripts;
@@ -94,7 +93,7 @@ public sealed class CanonicalBatchAssembler(ITranscriptProjection projection, IL
             AgentId         = agentId,
             Vendor          = vendor,
             Lines           = lines,
-            Events          = [.. batch.Events.Select(Wire)],
+            Events          = [.. batch.Events.Select(e => CanonicalBatchEvent.Of(e.Event, e.Line, e.Stamp))],
             Titles          = titles?.ToArray(),
             TurnEndLine     = turnEnd,
             CaptureLoss     = captureLoss?.ToArray(),
@@ -217,53 +216,6 @@ public sealed class CanonicalBatchAssembler(ITranscriptProjection projection, IL
         };
 
         return new(CanonicalEventTypes.CodexUsageBackfilled, payload, usage.EventId, usage.Timestamp, usage.RecordTimestamp);
-    }
-
-    static CanonicalBatchEvent Wire(Pending pending) {
-        var e = pending.Event;
-
-        return new() {
-            Type                = e.EventType,
-            Payload             = Element(CanonicalEventJson.Write(e.Payload)),
-            EventId             = e.EventId,
-            Line                = pending.Line,
-            Timestamp           = e.Timestamp,
-            RecordTimestamp     = e.RecordTimestamp,
-            CausedBy            = e.CausedBy,
-            Usage               = e.Usage is { } usage ? Element(CanonicalEventJson.WriteUsage(usage)) : null,
-            UsageIsEcho         = e.UsageIsEcho,
-            CacheCreationTokens = e.CacheCreationTokens,
-            VendorMetadata      = VendorMetadata(e),
-            Attachments = e.Attachments is { Count: > 0 } attachments
-                ? [.. attachments.Select(a => new CanonicalBatchAttachment(a.Id, a.MessageId, a.BlockIndex, a.FileName, a.ContentType, a.Data))]
-                : null,
-            Stamp = pending.Stamp,
-        };
-    }
-
-    static JsonElement Element(string json) {
-        using var document = JsonDocument.Parse(json);
-        return document.RootElement.Clone();
-    }
-
-    /// Both of the event's vendor maps in one; a key in both takes the typed value.
-    static Dictionary<string, JsonElement>? VendorMetadata(CanonicalEvent e) {
-        Dictionary<string, JsonElement>? metadata = null;
-
-        if (e.VendorMetadata is { } strings)
-            foreach (var (key, value) in strings)
-                (metadata ??= new(StringComparer.Ordinal))[key] = JsonSerializer.SerializeToElement(value, CapacitorJsonContext.Default.String);
-
-        if (e.VendorMetadataValues is { } values)
-            foreach (var (key, value) in values) {
-                (metadata ??= new(StringComparer.Ordinal))[key] = value switch {
-                    long number => JsonSerializer.SerializeToElement(number, CapacitorJsonContext.Default.Int64),
-                    bool flag   => JsonSerializer.SerializeToElement(flag, CapacitorJsonContext.Default.Boolean),
-                    _           => throw new ArgumentException($"Vendor metadata {key} is a {value.GetType().Name}, not a long or a bool", nameof(e)),
-                };
-            }
-
-        return metadata;
     }
 
     /// The events of one batch in order, and the position of the latest event under each id: the one an amendment or a
