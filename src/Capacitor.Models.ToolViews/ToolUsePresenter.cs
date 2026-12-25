@@ -12,8 +12,16 @@ public static class ToolUsePresenter {
         var call   = use.Call;
         var phrase = call is null ? new(ToolRowCategory.Other, "Result with no recorded call", "Result with no recorded call", "Unmatched call") : ToolPhrases.Of(call, use.Endpoint);
 
+        var changed   = use.Result?.Details?.AppliedChanges is { } changes ? changes.Items.Select(c => c.Path).Distinct(StringComparer.Ordinal).ToList() : null;
         var isRefused = state is ToolRowState.Failed or ToolRowState.Denied or ToolRowState.Cancelled;
-        var target    = isRefused && phrase.Files > 1 ? $"{phrase.Target} requested" : phrase.Target ?? (isRefused ? null : phrase.Alone);
+        // A finished edit names what its result says it changed, and one that cannot be said to have changed anything was tried.
+        var isEdit    = phrase.Category == ToolRowCategory.Edit && !isRefused && state != ToolRowState.Pending;
+        var tried     = isEdit && !IsDone(state, phrase.Category, changed);
+        var confirmed = isEdit && !tried ? changed : null;
+        var target    = isRefused && phrase.Files > 1    ? $"{phrase.Target} requested"
+                      : confirmed is [var only]           ? only
+                      : confirmed is { Count: > 1 } many  ? $"{many.Count} files"
+                                                          : phrase.Target ?? (isRefused ? null : phrase.Alone);
 
         return new(use.Key, state, phrase.Category) {
             Verb = state switch {
@@ -21,6 +29,7 @@ public static class ToolUsePresenter {
                 ToolRowState.Failed    => $"{phrase.Noun} failed",
                 ToolRowState.Denied    => $"{phrase.Noun} denied",
                 ToolRowState.Cancelled => $"{phrase.Noun} cancelled",
+                _ when tried           => $"Tried to {phrase.Noun.ToLowerInvariant()}",
                 _                      => phrase.Past,
             },
             Target      = target,
@@ -31,7 +40,7 @@ public static class ToolUsePresenter {
             IsUnmatched = use.Gap != ToolUseGap.None,
             McpGroup    = use.Endpoint?.GroupKey,
             Files       = call is null ? [] : [.. call.Operations.Select(File).OfType<string>().Distinct(StringComparer.Ordinal)],
-            Changed     = use.Result?.Details?.AppliedChanges is { } changes ? [.. changes.Items.Select(c => c.Path).Distinct(StringComparer.Ordinal)] : null,
+            Changed     = changed,
             Parent      = use.Parent,
             Sections    = ToolSections.Of(use, limits ?? ToolViewLimits.Default),
         };
@@ -82,12 +91,14 @@ public static class ToolUsePresenter {
 
     /// A change the result confirms was made however the call ended; an edit whose result names none was made only if it
     /// succeeded. A command or a tool that failed still ran.
-    static bool IsDone(ToolView row) => row.State switch {
-        _ when row.Changed is { } changed && (changed.Count > 0 || row.Category == ToolRowCategory.Edit) => changed.Count > 0,
-        ToolRowState.Failed                          => row.Category is ToolRowCategory.Command or ToolRowCategory.Mcp or ToolRowCategory.Other,
+    static bool IsDone(ToolView row) => IsDone(row.State, row.Category, row.Changed);
+
+    static bool IsDone(ToolRowState state, ToolRowCategory category, IReadOnlyList<string>? changed) => state switch {
+        _ when changed is { } confirmed && (confirmed.Count > 0 || category == ToolRowCategory.Edit) => confirmed.Count > 0,
+        ToolRowState.Failed                          => category is ToolRowCategory.Command or ToolRowCategory.Mcp or ToolRowCategory.Other,
         ToolRowState.Denied or ToolRowState.Cancelled or ToolRowState.Pending => false,
         ToolRowState.Succeeded                       => true,
-        _                                            => row.Category != ToolRowCategory.Edit,
+        _                                            => category != ToolRowCategory.Edit,
     };
 
     static string Count(string verb, int count, string one, string many) => count == 1 ? $"{verb} {one}" : $"{verb} {count} {many}";

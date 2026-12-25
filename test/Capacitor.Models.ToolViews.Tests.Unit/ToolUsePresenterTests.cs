@@ -17,6 +17,12 @@ public class ToolUsePresenterTests {
 
     static List<ToolView> Example(string scenario) => [.. DesignExample(scenario).Uses.Select(u => ToolUsePresenter.Present(u))];
 
+    const string One = """{"op":"edit","path":"a.cs"}""";
+
+    /// The patch asks to change two files, and the result lists <paramref name="changes"/> when they are given.
+    static ToolView Patched(string outcome, string? changes) =>
+        Row(Patch, Event("result", CanonicalEventTypes.ToolResultReceived, $$"""{"call_id":"c1","outcome":"{{outcome}}"{{(changes is null ? "" : $",\"details\":{{\"applied_changes\":{{\"items\":[{changes}]}}}}")}}}"""));
+
     static ToolSection? Section(ToolView view, ToolSectionKind kind) => view.Sections.SingleOrDefault(s => s.Kind == kind);
 
     static IEnumerable<string> Texts(ToolView view, ToolSectionKind kind) => Section(view, kind)?.Previews.Select(p => p.Text) ?? [];
@@ -76,6 +82,21 @@ public class ToolUsePresenterTests {
 
         await Assert.That(Section(Row(Patch, Result("result", "c1")), ToolSectionKind.Changes)).IsNull();
     }
+
+    /// A row says the same of an edit as a group of it does.
+    [Test]
+    [Arguments("succeeded", One, "Edited a.cs")]
+    [Arguments("succeeded", "", "Tried to edit 2 files")]
+    [Arguments("succeeded", null, "Edited 2 files")]
+    [Arguments("unknown", One, "Edited a.cs · outcome unknown")]
+    [Arguments("unknown", null, "Tried to edit 2 files · outcome unknown")]
+    [Arguments("failed", One, "Edit failed · 2 files requested")]
+    public async Task An_edit_row_claims_only_the_changes_its_result_confirms(string outcome, string? changes, string title) =>
+        await Assert.That(Patched(outcome, changes).Title).IsEqualTo(title);
+
+    [Test]
+    public async Task An_edit_with_no_result_claims_only_the_request() =>
+        await Assert.That(Row(SourceEnd.Ended, Patch).Title).IsEqualTo("Tried to edit 2 files · No final result recorded");
 
     [Test]
     public async Task Skill_search_and_fetch_rows_name_what_was_asked_for() =>
@@ -162,20 +183,16 @@ public class ToolUsePresenterTests {
     /// A count of files edited is of the files that were.
     [Test]
     public async Task A_group_says_what_was_done_apart_from_what_was_tried() {
-        static ToolView Patched(string outcome, string? changes) =>
-            Row(Patch, Event("result", CanonicalEventTypes.ToolResultReceived, $$"""{"call_id":"c1","outcome":"{{outcome}}"{{(changes is null ? "" : $",\"details\":{{\"applied_changes\":{{\"items\":[{changes}]}}}}")}}}"""));
-
-        const string one = """{"op":"edit","path":"a.cs"}""";
         var denied = Patched("denied", "");
-        var part   = Patched("failed", one);
+        var part   = Patched("failed", One);
 
         await Assert.That(ToolUsePresenter.Summarize([denied])).IsEqualTo("Tried to edit 2 files · 1 denied");
         await Assert.That(ToolUsePresenter.Summarize([part])).IsEqualTo("Edited a file · 1 failed");
         await Assert.That(ToolUsePresenter.Summarize([part, denied])).IsEqualTo("Edited a file · 1 failed · 1 denied");
         await Assert.That(ToolUsePresenter.Summarize([Patched("succeeded", null)])).IsEqualTo("Edited 2 files");
-        await Assert.That(ToolUsePresenter.Summarize([Patched("succeeded", one)])).IsEqualTo("Edited a file");
+        await Assert.That(ToolUsePresenter.Summarize([Patched("succeeded", One)])).IsEqualTo("Edited a file");
         await Assert.That(ToolUsePresenter.Summarize([Patched("unknown", null)])).IsEqualTo("Tried to edit 2 files");
-        await Assert.That(ToolUsePresenter.Summarize([Patched("unknown", one)])).IsEqualTo("Edited a file");
+        await Assert.That(ToolUsePresenter.Summarize([Patched("unknown", One)])).IsEqualTo("Edited a file");
         await Assert.That(ToolUsePresenter.Summarize([Row(SourceEnd.Ended, Patch)])).IsEqualTo("Tried to edit 2 files · 1 without a result").Because("nothing says that it finished");
 
         var command = Example("A remote decision precedes a delayed pipeline").Single();
