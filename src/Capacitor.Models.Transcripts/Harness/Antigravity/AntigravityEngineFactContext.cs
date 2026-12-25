@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Capacitor.Models.Transcripts.Facts;
 
 namespace Capacitor.Models.Transcripts.Harness.Antigravity;
@@ -40,16 +39,3 @@ public sealed class AntigravityEngineFactContext : FactContext {
         return context;
     }
 }
-
-/// <see cref="AntigravityEngineFactContext"/> as it is saved.
-public sealed record AntigravityEngineFactState {
-    public const int CurrentVersion = 1;
-
-    public required int         Version      { get; init; }
-    public long                 SettledBelow { get; init; }
-    public IReadOnlyList<long>? Settled      { get; init; }
-}
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(AntigravityEngineFactState))]
-sealed partial class AntigravityEngineFactJsonContext : JsonSerializerContext;

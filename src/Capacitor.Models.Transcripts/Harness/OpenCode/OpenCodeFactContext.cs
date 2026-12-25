@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Capacitor.Models.Transcripts.Facts;
 
 namespace Capacitor.Models.Transcripts.Harness.OpenCode;
@@ -20,15 +19,3 @@ public sealed class OpenCodeFactContext : FactContext {
         return context;
     }
 }
-
-/// <see cref="OpenCodeFactContext"/> as it is saved.
-public sealed record OpenCodeFactState {
-    public const int CurrentVersion = 1;
-
-    public required int                             Version  { get; init; }
-    public Dictionary<string, OpenCodeSentMessage>? Messages { get; init; }
-}
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(OpenCodeFactState))]
-sealed partial class OpenCodeFactJsonContext : JsonSerializerContext;

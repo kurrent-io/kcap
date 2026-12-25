@@ -1,5 +1,3 @@
-using System.Text.Json.Serialization;
-
 namespace Capacitor.Models.Transcripts.Harness.Antigravity;
 
 /// <see cref="AntigravityFactContext"/> as it is saved. <see cref="Version"/> goes up with any change a saved state
@@ -17,9 +15,3 @@ sealed record AntigravityFactState {
     public Dictionary<string, string>?              RunningSteps  { get; init; }
     public IReadOnlyList<string>?                   Commands      { get; init; }
 }
-
-sealed record AntigravityPendingCall(string CallId, long Step, Guid Planner);
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(AntigravityFactState))]
-sealed partial class AntigravityFactJsonContext : JsonSerializerContext;

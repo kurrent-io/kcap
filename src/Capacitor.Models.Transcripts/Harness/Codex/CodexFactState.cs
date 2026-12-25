@@ -1,5 +1,3 @@
-using System.Text.Json.Serialization;
-
 namespace Capacitor.Models.Transcripts.Harness.Codex;
 
 /// <see cref="CodexFactContext"/> as it is saved. <see cref="Version"/> goes up with any change a saved state cannot be
@@ -18,9 +16,3 @@ public sealed record CodexFactState {
     public Dictionary<string, CodexCallHistory>? Waiting          { get; init; }
     public Dictionary<string, CodexCallHistory>? Settled          { get; init; }
 }
-
-public sealed record CodexClusterState(Guid EventId, string EventType, string? ToolName);
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(CodexFactState))]
-sealed partial class CodexFactJsonContext : JsonSerializerContext;

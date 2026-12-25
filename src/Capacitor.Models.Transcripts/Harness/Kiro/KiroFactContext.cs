@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Capacitor.Models.Transcripts.Facts;
 
 namespace Capacitor.Models.Transcripts.Harness.Kiro;
@@ -22,16 +21,3 @@ public sealed class KiroFactContext(string sessionId, string idScope) : FactCont
         return context;
     }
 }
-
-/// <see cref="KiroFactContext"/> as it is saved.
-public sealed record KiroFactState {
-    public const int CurrentVersion = 1;
-
-    public required int              Version      { get; init; }
-    public DateTimeOffset?           LastPromptAt { get; init; }
-    public Dictionary<string, Guid>? Seen         { get; init; }
-}
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(KiroFactState))]
-sealed partial class KiroFactJsonContext : JsonSerializerContext;

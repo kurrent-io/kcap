@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using Capacitor.Models.Transcripts.Facts;
 
 namespace Capacitor.Models.Transcripts.Harness.Codex;
@@ -25,15 +24,3 @@ public sealed class CodexHostedFactContext : FactContext {
         return context;
     }
 }
-
-/// <see cref="CodexHostedFactContext"/> as it is saved.
-public sealed record CodexHostedFactState {
-    public const int CurrentVersion = 1;
-
-    public required int              Version { get; init; }
-    public Dictionary<string, bool>? Items   { get; init; }
-}
-
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
-[JsonSerializable(typeof(CodexHostedFactState))]
-sealed partial class CodexHostedFactJsonContext : JsonSerializerContext;
