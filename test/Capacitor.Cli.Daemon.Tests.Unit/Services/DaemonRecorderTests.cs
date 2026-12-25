@@ -1403,6 +1403,64 @@ public class DaemonRecorderTests {
         await Assert.That(await claimed.WithinDeadlineAsync("the claim")).IsTrue();
     }
 
+    /// <summary>A disable does not wait for the launch, and the source is no launch's once it is disabled.</summary>
+    [Test]
+    public async Task A_launch_does_not_take_a_source_disabled_while_it_waits() {
+        using var store   = Store();
+        var       stuck   = new StuckHistory(store);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => stuck);
+        var time   = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var probe  = new RecordingProbe();
+        var source = LeftBehind();
+        await using var recorder = NewRecorder(time: time, probe: probe, history: history);
+
+        var restore = recorder.RestoreAsync(InScope, CancellationToken.None);
+        time.Advance(DaemonRecorder.AnswerWait);
+        await restore.WithinDeadlineAsync("the restore");
+        await stuck.Reached.WithinDeadlineAsync("history to reach its store");
+        probe.Report(true);
+        await Stepping(time, () => recorder.Holds(source.Key));
+
+        var claim   = recorder.ClaimAsync(source, CancellationToken.None);
+        var disable = recorder.DisableSessionAsync(Session, CancellationToken.None);
+        await Assert.That(claim.IsCompleted).IsFalse();
+        stuck.Release();
+
+        await Assert.That(await claim.WithinDeadlineAsync("the claim")).IsFalse();
+        await disable.WithinDeadlineAsync("the disable");
+    }
+
+    /// <summary>The command waits once for all of it.</summary>
+    [Test]
+    public async Task A_later_disable_waits_for_history_and_for_an_unanswered_send_within_one_bound() {
+        using var store   = Store();
+        var       stuck   = new StuckHistory(store);
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => stuck);
+        var time   = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var probe  = new RecordingProbe();
+        var source = LeftBehind();
+        await using var recorder = NewRecorder(time: time, probe: probe, history: history);
+        Transport.SilenceAnswer = new TaskCompletionSource<bool>().Task;
+
+        var restore = recorder.RestoreAsync(InScope, CancellationToken.None);
+        time.Advance(DaemonRecorder.AnswerWait);
+        await restore.WithinDeadlineAsync("the restore");
+        await stuck.Reached.WithinDeadlineAsync("history to reach its store");
+        probe.Report(true);
+        await Stepping(time, () => recorder.Holds(source.Key));
+        var first = recorder.DisableSessionAsync(Session, CancellationToken.None);
+        await Stepping(time, () => first.IsCompleted);
+        await WaitHarness.PollUntilAsync(() => recorder.ActiveKeys.Count == 0);
+
+        var later = recorder.DisableSessionAsync(Session, CancellationToken.None);
+        time.Advance(DaemonRecorder.DisableBound - TimeSpan.FromSeconds(1));
+        stuck.Release();
+        await WaitHarness.PollUntilAsync(() => !recorder.IsRecovering(source.Key));
+        time.Advance(TimeSpan.FromSeconds(1));
+
+        await Assert.That(await later.WithinDeadlineAsync("the later disable")).IsEqualTo(RecordingDisable.SendInFlight);
+    }
+
     string InputLogPath(string key = Session) => Path.Combine(Daemons.Store.StateDirectory(Name), "input-logs", $"{key}.json");
 
     /// <summary>Only a hosted agent's own transcript holds rows made from messages this daemon wrote, and only a launch

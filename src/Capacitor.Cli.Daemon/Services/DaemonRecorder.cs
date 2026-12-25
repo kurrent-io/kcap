@@ -218,6 +218,9 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     /// session's end.</summary>
     internal bool AwaitsEnd(string key) => _sources.TryGetValue(key, out var tracked) && tracked.EndPending;
 
+    /// <summary>Whether <paramref name="key"/>'s history is still being kept ahead of the server's answer.</summary>
+    internal bool IsRecovering(string key) => _recoveries.ContainsKey(key);
+
     /// <summary>The keys being recorded now.</summary>
     internal IReadOnlyCollection<string> ActiveKeys => _host.IsValueCreated ? _host.Value.ActiveKeys : [];
 
@@ -236,7 +239,8 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
             if (!_sources.TryGetValue(source.Key, out var held)) return await TakeAsync(source, ct) is not null;
 
             // A restored source can still have the history kept ahead of it on the log that the launch starts over.
-            return !IsLeaving(held) && await StopRecoveryAsync(source.Key, ct);
+            // The source can end or be disabled during the wait, which takes no gate.
+            return !IsLeaving(held) && await StopRecoveryAsync(source.Key, ct) && Holds(source.Key) && !IsDisabled(source);
         }
     }
 
@@ -296,7 +300,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
         using (gate) {
             if (_sources.ContainsKey(source.Key)) return null;
 
-            if (!await StopRecoveryAsync(source.Key, ct)) return null;
+            if (!await StopRecoveryAsync(source.Key, ct) || IsDisabled(source)) return null;
 
             var log = _inputLogs.Open(source.Key);
             log.ResetForNewProcess(CompleteLines(source.TranscriptPath), claimed: false);
@@ -665,7 +669,12 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
 
         var recoveries = StopRecoveriesAsync(source => SessionIds.Canonical(source.SessionId) == session, DisableBound);
 
-        if (held.Length == 0) return await recoveries ? await SettledAsync(session, ct) : RecordingDisable.StillStopping;
+        if (held.Length == 0) {
+            // Beside the recoveries, so the two share the bound.
+            var settled = SettledAsync(session, ct);
+
+            return await recoveries ? await settled : RecordingDisable.StillStopping;
+        }
 
         // Under the lock a source starts under, so each of these is running by now or never will be.
         lock (_starting) {
