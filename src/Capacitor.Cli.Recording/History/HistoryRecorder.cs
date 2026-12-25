@@ -31,7 +31,9 @@ sealed class HistoryRecorder(
 
     readonly HeldLineRedaction _held = new(
         new HeldLineStore(local.HeldLine(HistorySource.Of(recording.Vendor, recording.SessionId, recording.AgentId)), recording.SessionId, recording.AgentId),
-        time, context.RedactionClock, context.Log);
+        time, context.RedactionClock, BestEffort(context.Log));
+
+    readonly Action<string> _log = BestEffort(context.Log);
 
     string             _path = recording.TranscriptPath;
     HistoryIdentity?   _owner;
@@ -49,7 +51,8 @@ sealed class HistoryRecorder(
     // A line that could not be projected or stored: the lines ahead of it are committed without it first.
     int? _stopBefore;
 
-    // Whether the block is on record for whoever asks this machine, beside the log.
+    // Whether the report whoever asks this machine reads says what Blocked does. Not at first: the source's last recorder
+    // can have left one.
     bool _reported;
 
     TimeSpan       _retryGap = FirstRetryGap;
@@ -119,7 +122,7 @@ sealed class HistoryRecorder(
     async Task<bool> RecordAsync(bool final, CancellationToken ct) {
         if (Ended) return false;
 
-        if (!mayRecord() || DisabledSessions.IsDisabled(recording.SessionId, context.Server.Config)) return End("the source is no longer this recorder's");
+        if (!IsOurs()) return End("the source is no longer this recorder's, or the session was disabled");
 
         if (_checkpoint is { } at && !final && Unchanged(at.Cursor)) return false;
 
@@ -137,7 +140,7 @@ sealed class HistoryRecorder(
         if (_checkpoint is null) {
             _checkpoint = _generation is { } mine
                 ? await _history!.ReloadAsync(_source, mine, ct).ConfigureAwait(false)
-                : await _history!.OpenAsync(_source, ct).ConfigureAwait(false);
+                : await _history!.OpenAsync(_source, IsOurs, ct).ConfigureAwait(false);
 
             if (_checkpoint is null) return End("another recorder took the source, or the session was disabled");
 
@@ -155,8 +158,8 @@ sealed class HistoryRecorder(
         _partial = chunk.Partial;
 
         if (chunk.IsEmpty) {
-            // The source is readable again, or nothing else was wrong with it.
-            if (Blocked?.Reason is HistoryBlockReason.SourceChanged or HistoryBlockReason.SourceUnreadable) Unblock();
+            // Everything readable is recorded, whatever was in the way before.
+            if (_stopBefore is null) Unblock();
 
             return false;
         }
@@ -174,7 +177,7 @@ sealed class HistoryRecorder(
         }
 
         var captured = _held.Capture([.. lines.Select(line => line.Text)], [.. lines.Select(line => line.Number)],
-            (reason, count) => context.Log($"Local history lost {count} line(s): {CaptureLossMarker.ReasonName(reason)}"));
+            (reason, count) => _log($"Local history lost {count} line(s): {CaptureLossMarker.ReasonName(reason)}"));
 
         if (captured.Consumed == 0 && lines.Count > 0)
             return Hold(HistoryBlockReason.RedactionHeld, "Redacting the line takes longer than allowed so far");
@@ -244,7 +247,7 @@ sealed class HistoryRecorder(
                 case HistoryCommitOutcome.DispatchSpent:
                     // Another line has the message's credit, so nothing says who sent this one.
                     commit = commit with {
-                        Events = [.. commit.Events.Select(e => e.Stamp?.DispatchId is { } id && result.Spent!.Contains(id) ? e with { Stamp = Unplaced } : e)],
+                        Events = [.. commit.Events.Select(e => e.Stamp?.DispatchId is not null && result.Spent!.Contains(e.EventId) ? e with { Stamp = Unplaced } : e)],
                     };
 
                     continue;
@@ -281,25 +284,33 @@ sealed class HistoryRecorder(
     void FollowMoved() {
         if (_source.Vendor != "claude" || File.Exists(_path) || ClaudeTranscriptMove.Find(_path) is not { } found) return;
 
-        context.Log($"Local history follows the transcript to {found}");
+        _log($"Local history follows the transcript to {found}");
         _path = found;
     }
 
     /// <summary>One stat, for a poll of a quiet transcript.</summary>
     bool Unchanged(SourceCursor cursor) {
         try {
-            return Blocked is null && new FileInfo(_path) is { Exists: true } file && file.Length == cursor.Offset;
+            return Blocked is null && _reported && new FileInfo(_path) is { Exists: true } file && file.Length == cursor.Offset;
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
             return false;
         }
     }
 
+    bool IsOurs() => mayRecord() && !IsDisabled();
+
+    bool IsDisabled() => DisabledSessions.IsDisabled(recording.SessionId, context.Server.Config);
+
     bool End(string why) {
-        Ended = true;
+        Ended   = true;
+        Blocked = null;
         Forget();
         stampers.StopKeeping();
-        Unblock();
-        context.Log($"Local history ends here: {why}");
+
+        // Otherwise the report is the next recorder's to replace, and it may have by now.
+        if (IsDisabled()) local.Report(_source, null);
+
+        _log($"Local history ends here: {why}");
 
         return false;
     }
@@ -319,7 +330,7 @@ sealed class HistoryRecorder(
         }
 
         Blocked = new(_source.Vendor, _source.SessionId, _source.AgentId, reason, _line, detail, time.GetUtcNow());
-        context.Log($"Local history blocked{(_line is null ? "" : $" at line {_line}")}: {reason}. {detail}");
+        _log($"Local history blocked{(_line is null ? "" : $" at line {_line}")}: {reason}. {detail}");
         _reported = local.Report(_source, Blocked);
 
         return false;
@@ -328,10 +339,20 @@ sealed class HistoryRecorder(
     void Unblock() {
         _retryGap = FirstRetryGap;
         _retryAt  = default;
-        if (Blocked is null) return;
 
-        Blocked = null;
-        context.Log("Local history continues");
-        local.Report(_source, null);
+        if (Blocked is not null) {
+            Blocked   = null;
+            _reported = false;
+            _log("Local history continues");
+        }
+
+        _reported = _reported || local.Report(_source, null);
     }
+
+    /// <summary>The log can be on the disk that filled up, and recording has to outlast that.</summary>
+    static Action<string> BestEffort(Action<string> log) => message => {
+        try {
+            log(message);
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or ObjectDisposedException) { }
+    };
 }

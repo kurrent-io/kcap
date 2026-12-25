@@ -2,6 +2,7 @@ using Capacitor.Cli.Core.History;
 using Capacitor.Cli.Recording;
 using Microsoft.Data.Sqlite;
 using TUnit.Assertions.Enums;
+using TUnit.Core.Enums;
 
 namespace Capacitor.Cli.Tests.Unit.History;
 
@@ -189,6 +190,7 @@ public class HistoryBlockTests {
             """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"key SECRET"}]}}""",
             """{"type":"event_msg","payload":{"type":"exec_command_end","call_id":"c1","exit_code":0,"stdout":"token=SECRET"}}""",
             """{"type":"world_state","payload":{"note":"UNREAD"}}""",
+            """{"type":"kcap_capture_loss","reason":"UNREAD","note":"UNREAD"}""",
             "not json, with SECRET",
             """{"type":"response_item","payload":{"type":"function_call_output","call_id":"c1","output":"SECRET"}}""",
         ];
@@ -225,6 +227,110 @@ public class HistoryBlockTests {
         machine.SignedIn = first;
         await Assert.That(await machine.TextAsync()).IsEquivalentTo(recorded, CollectionOrdering.Matching);
         await machine.RecordAsync(path);
+        await Assert.That(await machine.TextAsync()).IsEquivalentTo(await Whole(), CollectionOrdering.Matching);
+    }
+
+    /// <summary>The claim moves while a recorder is on its way to the store, and the recorder it went to has the source open.</summary>
+    [Test]
+    public async Task A_recorder_that_lost_its_claim_on_the_way_leaves_the_source_alone() {
+        var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
+        using var machine = new HistoryMachine();
+        var asked  = 0;
+        var holder = await machine.RecordAsync(path);
+        var late   = machine.Recorder(path, mayRecord: () => asked++ == 0);
+
+        await late.StepAsync(final: false, CancellationToken.None);
+        await File.AppendAllTextAsync(path, HistoryTranscripts.Text(Codex[10..]));
+        while (await holder.StepAsync(final: true, CancellationToken.None)) { }
+
+        await Assert.That(late.Ended).IsTrue();
+        await Assert.That(holder.Ended).IsFalse();
+        await Assert.That(await machine.TextAsync()).IsEquivalentTo(await Whole(), CollectionOrdering.Matching);
+    }
+
+    /// <summary>Nothing new to record is recovery too, a line still being written included.</summary>
+    [Test]
+    public async Task A_block_is_over_once_everything_readable_is_recorded() {
+        var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
+        using var machine = new HistoryMachine();
+        var recorder = await machine.RecordAsync(path);
+        var identity = machine.SignedIn;
+
+        machine.SignedIn = null;
+        await File.AppendAllTextAsync(path, "{\"half");
+        await recorder.StepAsync(final: false, CancellationToken.None);
+        await Assert.That(machine.Reported().Single().Reason).IsEqualTo(HistoryBlockReason.SignedOut);
+
+        machine.SignedIn = identity;
+        await recorder.StepAsync(final: false, CancellationToken.None);
+
+        await Assert.That(recorder.Blocked).IsNull();
+        await Assert.That(machine.Reported()).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_report_its_recorder_left_behind_goes_when_the_next_one_catches_up() {
+        var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
+        using var machine = new HistoryMachine();
+        var identity = machine.SignedIn;
+        await machine.RecordAsync(path);
+
+        machine.SignedIn = null;
+        await machine.RecordAsync(path);
+        await Assert.That(machine.Reported()).IsNotEmpty();
+
+        machine.SignedIn = identity;
+        await machine.RecordAsync(path);
+
+        await Assert.That(machine.Reported()).IsEmpty();
+    }
+
+    [Test, RunOn(OS.Linux | OS.MacOs)]
+    public async Task A_report_that_could_not_be_removed_goes_later_on_a_quiet_transcript() {
+        if (OperatingSystem.IsWindows()) return;
+
+        const UnixFileMode readable = UnixFileMode.UserRead | UnixFileMode.UserExecute;
+
+        var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
+        using var machine = new HistoryMachine();
+        var identity = machine.SignedIn;
+        var recorder = machine.Recorder(path);
+        var reports  = new HistoryLocation(machine.Config.Root).BlockedDirectory;
+
+        machine.SignedIn = null;
+        await recorder.StepAsync(final: false, CancellationToken.None);
+        machine.SignedIn = identity;
+        File.SetUnixFileMode(reports, readable);
+
+        try {
+            while (await recorder.StepAsync(final: false, CancellationToken.None)) { }
+            await Assert.That(recorder.Blocked).IsNull();
+            await Assert.That(machine.Reported()).IsNotEmpty();
+        } finally {
+            File.SetUnixFileMode(reports, readable | UnixFileMode.UserWrite);
+        }
+
+        await recorder.StepAsync(final: false, CancellationToken.None);
+        await Assert.That(machine.Reported()).IsEmpty();
+    }
+
+    /// <summary>The log is on the disk that filled up.</summary>
+    [Test]
+    public async Task A_log_that_cannot_be_written_stops_nothing() {
+        var path = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex));
+        var full = true;
+
+        using var machine = new HistoryMachine();
+        machine.Logging = () => { if (full) throw new IOException("no space left"); };
+        machine.Through = store => new FaultyHistory(store) { Before = _ => full ? new(HistoryBlockReason.StorageFull, "no space left") : null };
+
+        var recorder = await machine.RecordAsync(path);
+        await Assert.That(recorder.Blocked!.Reason).IsEqualTo(HistoryBlockReason.StorageFull);
+
+        full = false;
+        while (await recorder.StepAsync(final: true, CancellationToken.None)) { }
+
+        await Assert.That(recorder.Blocked).IsNull();
         await Assert.That(await machine.TextAsync()).IsEquivalentTo(await Whole(), CollectionOrdering.Matching);
     }
 

@@ -33,6 +33,9 @@ sealed class HistoryMachine : IDisposable {
     /// <summary>Stands between a recorder and its store, for a test that makes a commit fail.</summary>
     public Func<ISessionHistory, ISessionHistory> Through { get; set; } = store => store;
 
+    /// <summary>What the log does before it takes a message, for a test where it cannot.</summary>
+    public Action Logging { get; set; } = () => { };
+
     public IReadOnlyList<string> Log {
         get {
             lock (_log) return [.. _log];
@@ -51,10 +54,10 @@ sealed class HistoryMachine : IDisposable {
         return local;
     }
 
-    public HistoryRecorder Recorder(string path, string vendor = "codex", string? agentId = null, SharedRowStamper? stamper = null, TimeProvider? time = null) {
+    public HistoryRecorder Recorder(string path, string vendor = "codex", string? agentId = null, SharedRowStamper? stamper = null, Func<bool>? mayRecord = null, TimeProvider? time = null) {
         var local = Local(time);
 
-        return new(new(Session, agentId, path, vendor, null), local, stamper ?? new(new NoStamps()), time ?? Time, Context(local), () => true) { Reader = Reader };
+        return new(new(Session, agentId, path, vendor, null), local, stamper ?? new(new NoStamps()), time ?? Time, Context(local), mayRecord ?? (() => true)) { Reader = Reader };
     }
 
     /// <summary>Records the transcript to its end in a recorder of its own.</summary>
@@ -105,6 +108,7 @@ sealed class HistoryMachine : IDisposable {
     }
 
     void Write(string message) {
+        Logging();
         lock (_log) _log.Add(message);
     }
 }

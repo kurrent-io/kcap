@@ -8,7 +8,9 @@ namespace Capacitor.Cli.Sqlite.History;
 sealed class HistoryEventStore(string connectionString, RawRowSerializer rows, long? maxPages)
     : SqliteStore(new SqliteStoreOptions { ConnectionString = connectionString }, rows, rows) {
     // A commit returns once the drive has it. F_FULLFSYNC is what reaches the drive on macOS; elsewhere it changes nothing.
-    const string Durable = "PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON;";
+    // Whatever a connection deletes is overwritten, whatever the engine's default: rows a snapshot covers hold session text,
+    // and bytes freed without it stay in the file after a disable.
+    const string Durable = "PRAGMA synchronous=FULL; PRAGMA fullfsync=ON; PRAGMA checkpoint_fullfsync=ON; PRAGMA secure_delete=ON;";
 
     protected override async ValueTask<SqliteConnection> OpenConnection(CancellationToken cancellationToken) {
         var connection = await base.OpenConnection(cancellationToken).ConfigureAwait(false);

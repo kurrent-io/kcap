@@ -16,7 +16,7 @@ sealed class FaultyHistory(ISessionHistory store) : ISessionHistory, IDisposable
         return After(commit) is { } lost ? throw lost : result;
     }
 
-    public Task<SourceCheckpoint?> OpenAsync(HistorySource source, CancellationToken ct) => store.OpenAsync(source, ct);
+    public Task<SourceCheckpoint?> OpenAsync(HistorySource source, Func<bool> mayOpen, CancellationToken ct) => store.OpenAsync(source, mayOpen, ct);
 
     public Task<SourceCheckpoint?> ReloadAsync(HistorySource source, int generation, CancellationToken ct) => store.ReloadAsync(source, generation, ct);
 

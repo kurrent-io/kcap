@@ -34,8 +34,7 @@ public class DisableHistoryTests {
     [Test]
     public async Task A_copy_that_cannot_be_deleted_is_said_to_remain() {
         using var machine = new HistoryMachine();
-        Directory.CreateDirectory(Path.GetDirectoryName(machine.Database())!);
-        await File.WriteAllTextAsync(machine.Database(), new string('x', 8192));
+        machine.Config.CreateFile(Path.GetRelativePath(machine.Config.Directory, machine.Database()), new string('x', 8192));
 
         var (exit, printed) = await Disable(machine);
 

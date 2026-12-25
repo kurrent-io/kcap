@@ -5,8 +5,10 @@ namespace Capacitor.Cli.Core.History;
 public interface ISessionHistory {
     /// <summary>Takes <paramref name="source"/> for a new writer and returns where it continues. Whoever held it can commit
     /// nothing from then on.</summary>
-    /// <returns>Null when the session's history was disabled.</returns>
-    Task<SourceCheckpoint?> OpenAsync(HistorySource source, CancellationToken ct);
+    /// <param name="mayOpen">Whether the source is still the caller's to take. Asked after the source is read and before it
+    /// is taken, and again whenever another opening got in between, so a caller that lost it cannot take it back.</param>
+    /// <returns>Null when <paramref name="mayOpen"/> said no, or the session's history was disabled.</returns>
+    Task<SourceCheckpoint?> OpenAsync(HistorySource source, Func<bool> mayOpen, CancellationToken ct);
 
     /// <summary>The checkpoint of the writer that opened <paramref name="generation"/>, after a commit whose outcome it
     /// did not learn. Takes nothing.</summary>
@@ -22,7 +24,8 @@ public interface ISessionHistory {
     /// <summary>The input ranges committed for the session, in commit order.</summary>
     IAsyncEnumerable<InputRange> ReadRangesAsync(string sessionId, CancellationToken ct);
 
-    /// <summary>Deletes the session's history with all its sources, and refuses to record the session again.</summary>
-    /// <returns>False when the store holds nothing of it.</returns>
+    /// <summary>Deletes the session's history with all its sources, and refuses to record the session again, one it holds
+    /// nothing of included: a recorder can be about to open it.</summary>
+    /// <returns>False when the store held nothing of it.</returns>
     Task<bool> DisableAsync(string sessionId, CancellationToken ct);
 }

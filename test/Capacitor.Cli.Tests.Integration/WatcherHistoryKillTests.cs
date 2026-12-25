@@ -39,16 +39,18 @@ public class WatcherHistoryKillTests {
 
         var recorded = 0;
 
-        for (var kill = 0; kill < 6; kill++) {
-            await using var watcher = await StartAsync(killed, server.Url, transcript);
-            var before = recorded;
-            await WaitAsync(async () => (recorded = await CountAsync(store, from: before) + before) > before, $"progress before kill {kill}", watcher);
-            await Task.Delay(Random.Shared.Next(0, 60));
-            await watcher.KillAsync();
+        try {
+            for (var kill = 0; kill < 6; kill++) {
+                await using var watcher = await StartAsync(killed, server.Url, transcript);
+                var before = recorded;
+                await WaitAsync(async () => (recorded = await CountAsync(store, from: before) + before) > before, $"progress before kill {kill}", watcher);
+                await Task.Delay(Random.Shared.Next(0, 60));
+                await watcher.KillAsync();
+            }
+        } finally {
+            await writing.CancelAsync();
+            await writer;
         }
-
-        await writing.CancelAsync();
-        await writer;
 
         var expected = await UndisturbedAsync(left, server.Url, transcript);
         await StopAfterAsync(killed, store, expected.Count, server.Url, transcript);

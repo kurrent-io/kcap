@@ -34,6 +34,25 @@ public class HistoryResumeTests {
         await Assert.That(await machine.TextAsync()).IsEquivalentTo(expected, CollectionOrdering.Matching);
     }
 
+    /// <summary>The projection leaves out the second one's usage, as it repeats the record before it.</summary>
+    [Test]
+    [Arguments(1)]
+    [Arguments(100)]
+    public async Task A_record_written_twice_in_a_row_is_recorded_once(int lines) {
+        var record = HistoryTranscripts.Lines("claude").First(line => line.Contains("\"usage\"", StringComparison.Ordinal));
+
+        using var once  = new HistoryMachine();
+        using var twice = new HistoryMachine();
+        twice.Reader = new() { MaxLines = lines };
+
+        await once.RecordAsync(Tmp.CreateFile("once.jsonl", HistoryTranscripts.Text([record])), "claude");
+        var recorder = await twice.RecordAsync(Tmp.CreateFile("twice.jsonl", HistoryTranscripts.Text([record, record])), "claude");
+
+        await Assert.That(recorder.Blocked).IsNull();
+        await Assert.That((await once.EventsAsync()).Any(e => e.Event.Usage is not null)).IsTrue();
+        await Assert.That(await twice.TextAsync()).IsEquivalentTo(await once.TextAsync(), CollectionOrdering.Matching);
+    }
+
     /// <summary>The transcript grows by a few bytes at a time, so most restarts find a line half written.</summary>
     [Test]
     [Arguments("codex")]

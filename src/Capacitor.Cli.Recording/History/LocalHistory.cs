@@ -104,7 +104,7 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
 
         try {
             if (block is null) {
-                File.Delete(path);
+                if (File.Exists(path)) File.Delete(path);
 
                 return true;
             }

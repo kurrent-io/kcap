@@ -20,6 +20,10 @@ static class HistoryCommits {
         return true;
     }
 
+    /// <summary>Opens for a writer nobody else took the source from.</summary>
+    public static Task<SourceCheckpoint?> OpenAsync(this ISessionHistory history, HistorySource source, CancellationToken ct) =>
+        history.OpenAsync(source, static () => true, ct);
+
     public static Guid Id(int n) => new(n, 0, 0, [0, 0, 0, 0, 0, 0, 0, 1]);
 
     public static CanonicalBatchEvent Message(int line, string text, Guid? id = null, string? recordedAt = "2026-01-01T00:00:00Z", DateTimeOffset? at = null) => new() {

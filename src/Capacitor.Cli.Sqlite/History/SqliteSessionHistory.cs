@@ -61,12 +61,12 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
 
     Action<CommitPoint>? Reached { get; }
 
-    public Task<SourceCheckpoint?> OpenAsync(HistorySource source, CancellationToken ct) => GuardAsync(async () => {
+    public Task<SourceCheckpoint?> OpenAsync(HistorySource source, Func<bool> mayOpen, CancellationToken ct) => GuardAsync(async () => {
         var streams = new SessionStreams(source.SessionId);
 
         for (var attempt = 0; attempt < MaxAttempts; attempt++) {
             var (control, versions) = await ReadHeadsAsync(streams, source.Key, ct).ConfigureAwait(false);
-            if (control?.Row.Disabled == true) return null;
+            if (control?.Row.Disabled == true || !mayOpen()) return null;
 
             var recording = control?.Row.Row.Recording ?? Guid.NewGuid();
             var last      = await LoadAsync(streams, source, recording, versions.Source, ct).ConfigureAwait(false);
@@ -160,7 +160,7 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
                 var row = (RawRow)stored.Payload!;
                 if (row.Type != ControlRow.Committed) continue;
 
-                var range = Parse(row.Json, HistoryJsonContext.Default.ControlRow);
+                var range = await GuardAsync(() => Task.FromResult(Parse(row.Json, HistoryJsonContext.Default.ControlRow))).ConfigureAwait(false);
                 yield return new(range.Source, range.FromLine, range.ToLine, range.Position);
             }
 
@@ -174,12 +174,16 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
         var             streams    = new SessionStreams(sessionId);
         await using var connection = await _store.ConnectAsync(ct).ConfigureAwait(false);
 
-        // Overwrites what it deletes, and keeps no copy in the log: disabling is how a person takes a session back.
-        connection.Execute("PRAGMA secure_delete=ON");
+        bool known;
 
+        // Every connection overwrites what it deletes, and the log keeps no copy: disabling is how a person takes a session back.
         await using (var transaction = connection.BeginTransaction()) {
-            if (connection.Scalar($"SELECT stream_id FROM {Schema.StreamsTable} WHERE stream_name = @control", ("@control", streams.Control)) is not long control)
-                return false;
+            var held = connection.Scalar($"SELECT stream_id FROM {Schema.StreamsTable} WHERE stream_name = @control", ("@control", streams.Control)) as long?;
+
+            var control = held ?? (long)connection.Scalar(
+                $"INSERT INTO {Schema.StreamsTable} (stream_name, version) VALUES (@control, -1) RETURNING stream_id", ("@control", streams.Control))!;
+
+            known = held is not null;
 
             var version   = (long)connection.Scalar($"SELECT version FROM {Schema.StreamsTable} WHERE stream_id = @id", ("@id", control))!;
             var recording = LastControl(connection, control) is { } last ? last.Row.Recording : Guid.Empty;
@@ -209,7 +213,7 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
         if (connection.Scalar("PRAGMA wal_checkpoint(TRUNCATE)") is not 0L)
             throw new HistoryException(HistoryBlockReason.StorageUnavailable, $"Local history at {_path} deleted a session, but is in use and may still hold its data");
 
-        return true;
+        return known;
     });
 
     public void Dispose() {
@@ -218,19 +222,15 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
         _opening.Dispose();
     }
 
-    readonly record struct Versions(int Events, int Source, int Control);
-
-    readonly record struct LastRow(ControlRow Row, bool Disabled);
-
     /// <summary>The session's last control row and the versions a commit has to find, read together.</summary>
-    async Task<((LastRow Row, int Version)? Control, Versions Versions)> ReadHeadsAsync(SessionStreams streams, string sourceKey, CancellationToken ct) {
+    async Task<((ControlHead Row, int Version)? Control, StreamVersions Versions)> ReadHeadsAsync(SessionStreams streams, string sourceKey, CancellationToken ct) {
         await using var connection  = await _store.ConnectAsync(ct).ConfigureAwait(false);
         await using var transaction = connection.BeginTransaction(deferred: true);
 
         int VersionOf(string stream) =>
             connection.Scalar($"SELECT version FROM {Schema.StreamsTable} WHERE stream_name = @name", ("@name", stream)) is long version ? (int)version : -1;
 
-        var versions = new Versions(VersionOf(streams.Events), VersionOf(streams.Source(sourceKey)), VersionOf(streams.Control));
+        var versions = new StreamVersions(VersionOf(streams.Events), VersionOf(streams.Source(sourceKey)), VersionOf(streams.Control));
 
         return connection.Scalar($"SELECT stream_id FROM {Schema.StreamsTable} WHERE stream_name = @name", ("@name", streams.Control)) is long id
             && LastControl(connection, id) is { } last
@@ -238,7 +238,7 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
             : (null, versions);
     }
 
-    static LastRow? LastControl(SqliteConnection connection, long streamId) {
+    static ControlHead? LastControl(SqliteConnection connection, long streamId) {
         using var command = connection.Command(
             $"SELECT message_type, json_data FROM {Schema.MessagesTable} WHERE stream_id = @id ORDER BY stream_position DESC LIMIT 1", ("@id", streamId));
         using var reader = command.ExecuteReader();
@@ -287,7 +287,8 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
             foreach (var (key, value) in last.Set ?? []) state[key] = value;
         }
 
-        if (last!.Digest != StateDigest.Of(state)) throw Damaged(source, "its saved state does not match its digest");
+        if (last!.Digest != StateDigest.Of(last.Generation, last.Cursor, last.Position, last.StateVersion, state))
+            throw Damaged(source, "its saved continuation does not match its digest");
 
         return new(recording, last.Generation, version, last.Position, last.Cursor, last.StateVersion, state, cost);
     }
@@ -313,38 +314,36 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
     }
 
     static SourceRow RowOf(SourceCheckpoint checkpoint, Dictionary<string, string> set, List<string> removed) =>
-        new(checkpoint.Generation, checkpoint.Cursor, checkpoint.Position, checkpoint.StateVersion, StateDigest.Of(checkpoint.State),
+        new(checkpoint.Generation, checkpoint.Cursor, checkpoint.Position, checkpoint.StateVersion,
+            StateDigest.Of(checkpoint.Generation, checkpoint.Cursor, checkpoint.Position, checkpoint.StateVersion, checkpoint.State),
             set.Count > 0 ? set : null, removed.Count > 0 ? removed : null);
 
     static ControlRow ControlRowOf(HistorySource source, SourceCheckpoint checkpoint, int fromLine) =>
         new(checkpoint.Recording, source.Key, checkpoint.Generation, fromLine, checkpoint.Cursor.NextLine, checkpoint.Position);
 
-    sealed record Fresh(
-        List<CanonicalBatchEvent> Events, List<CanonicalBatchAttachment> Attachments, List<(Guid Id, int Line)> Dispatches, List<Guid> Spent,
-        int HeldAt, int? Conflict);
-
     /// <summary>What of <paramref name="events"/> the store does not hold yet. A repeat with the same content adds nothing,
     /// so it brings no attachment and takes no dispatch either.</summary>
-    async Task<Fresh> SortOutAsync(SessionStreams streams, HistorySource source, IReadOnlyList<CanonicalBatchEvent> events, CancellationToken ct) {
-        var fresh = new Fresh([], [], [], [], HeldAt: -1, Conflict: null);
+    async Task<FreshRows> SortOutAsync(SessionStreams streams, HistorySource source, IReadOnlyList<CanonicalBatchEvent> events, CancellationToken ct) {
+        var fresh = new FreshRows([], [], [], [], HeldAt: -1, Conflict: null);
         if (events.Count == 0) return fresh;
 
         await using var connection = await _store.ConnectAsync(ct).ConfigureAwait(false);
 
         var added      = new Dictionary<Guid, CanonicalBatchEvent>();
-        var attached   = new HashSet<Guid>();
+        var attached   = new Dictionary<Guid, CanonicalBatchAttachment>();
         var dispatched = new HashSet<Guid>();
 
         foreach (var evt in events) {
             if (added.TryGetValue(evt.EventId, out var repeated)) {
-                if (!SameContent(repeated, evt) || !SameAttachments(repeated.Attachments?.Select(a => a.Id), evt.Attachments)) return fresh with { Conflict = evt.Line };
+                if (!SameContent(repeated, evt) || !SameAttachments(repeated.Attachments, evt.Attachments)) return fresh with { Conflict = evt.Line };
 
                 continue;
             }
 
             if (Find(connection, streams.Events, RowId(source, evt.EventId)) is { } held) {
                 var envelope = EnvelopeOf(held.Envelope);
-                if (!SameContent(EventOf(held.Type, held.Json, envelope, []), evt) || !SameAttachments(envelope.Attachments, evt.Attachments))
+                if (!SameContent(EventOf(held.Type, held.Json, envelope, []), evt)
+                 || !SameAttachments(StoredAttachments(connection, streams, source, envelope.Attachments), evt.Attachments))
                     return fresh with { Conflict = evt.Line };
 
                 fresh = fresh with { HeldAt = Math.Max(fresh.HeldAt, held.Position) };
@@ -355,13 +354,22 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
             added.Add(evt.EventId, evt);
             fresh.Events.Add(evt);
 
+            // Another event can name the same attachment, which has to be the same bytes.
             foreach (var attachment in evt.Attachments ?? []) {
-                if (attached.Add(attachment.Id) && Find(connection, streams.Attachments, RowId(source, attachment.Id)) is null) fresh.Attachments.Add(attachment);
+                var stored = attached.TryGetValue(attachment.Id, out var seen) ? seen
+                    : Find(connection, streams.Attachments, RowId(source, attachment.Id)) is { } row ? Parse(row.Json, HistoryJsonContext.Default.CanonicalBatchAttachment)
+                    : null;
+
+                if (stored is null) fresh.Attachments.Add(attachment);
+                else if (!Same(stored, attachment)) return fresh with { Conflict = evt.Line };
+
+                attached[attachment.Id] = attachment;
             }
 
+            // The first line to bring a dispatch has its credit, in one commit as across them.
             if (evt.Stamp?.DispatchId is { } dispatch) {
-                if (!dispatched.Add(dispatch) || Find(connection, streams.Dispatches, dispatch) is not null) fresh.Spent.Add(dispatch);
-                else fresh.Dispatches.Add((dispatch, evt.Line));
+                if (Find(connection, streams.Dispatches, dispatch) is null && dispatched.Add(dispatch)) fresh.Dispatches.Add((dispatch, evt.Line));
+                else fresh.Spent.Add(evt.EventId);
             }
         }
 
@@ -369,18 +377,31 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
     }
 
     /// <summary>Whether two sightings of one event id say the same. Where the line falls, who is credited for it and
-    /// whether its usage is a repeat follow from when it was read, as does its time when the record carries none.</summary>
+    /// whether its usage is a repeat follow from when it was read, as does its time when the record carries none. So does
+    /// whether it has usage at all: a projection leaves out usage that repeats the record before it, which a copy of a
+    /// record right after itself always does.</summary>
     static bool SameContent(CanonicalBatchEvent held, CanonicalBatchEvent evt) =>
         held.Type == evt.Type && held.CausedBy == evt.CausedBy && held.RecordTimestamp == evt.RecordTimestamp
-     && held.CacheCreationTokens == evt.CacheCreationTokens
-     && Same(held.Usage, evt.Usage)
+     && (held.Usage is null || evt.Usage is null || held.CacheCreationTokens == evt.CacheCreationTokens && Same(held.Usage, evt.Usage))
      && (held.VendorMetadata?.Count ?? 0) == (evt.VendorMetadata?.Count ?? 0)
      && (held.VendorMetadata ?? []).All(e => evt.VendorMetadata!.TryGetValue(e.Key, out var value) && JsonElement.DeepEquals(e.Value, value))
      && (JsonElement.DeepEquals(held.Payload, evt.Payload)
       || evt.RecordTimestamp is null && JsonElement.DeepEquals(Untimed(held.Payload), Untimed(evt.Payload)));
 
-    static bool SameAttachments(IEnumerable<Guid>? held, CanonicalBatchAttachment[]? attachments) =>
-        (held ?? []).SequenceEqual(attachments?.Select(a => a.Id) ?? []);
+    static bool SameAttachments(IReadOnlyList<CanonicalBatchAttachment>? held, CanonicalBatchAttachment[]? attachments) =>
+        (held?.Count ?? 0) == (attachments?.Length ?? 0) && (held ?? []).Zip(attachments ?? []).All(pair => Same(pair.First, pair.Second));
+
+    static bool Same(CanonicalBatchAttachment a, CanonicalBatchAttachment b) =>
+        a.Id == b.Id && a.MessageId == b.MessageId && a.BlockIndex == b.BlockIndex && a.FileName == b.FileName && a.ContentType == b.ContentType
+     && a.Data.AsSpan().SequenceEqual(b.Data);
+
+    /// <summary>The attachments a held event names, as stored.</summary>
+    static List<CanonicalBatchAttachment>? StoredAttachments(SqliteConnection connection, SessionStreams streams, HistorySource source, Guid[]? ids) =>
+        ids is { Length: > 0 }
+            ? [.. ids.Select(id => Find(connection, streams.Attachments, RowId(source, id)) is { } held
+                ? Parse(held.Json, HistoryJsonContext.Default.CanonicalBatchAttachment)
+                : throw new JsonException("An event's attachment is missing"))]
+            : null;
 
     static bool Same(JsonElement? a, JsonElement? b) => a is { } x && b is { } y ? JsonElement.DeepEquals(x, y) : a is null && b is null;
 
@@ -398,9 +419,7 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
         return Element(buffer.ToArray());
     }
 
-    readonly record struct Held(int Position, string Type, string Json, string? Envelope);
-
-    static Held? Find(SqliteConnection connection, string stream, Guid rowId) {
+    static HeldRow? Find(SqliteConnection connection, string stream, Guid rowId) {
         using var command = connection.Command(
             $"""
              SELECT m.stream_position, m.message_type, m.json_data, m.json_metadata FROM {Schema.MessagesTable} m

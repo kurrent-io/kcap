@@ -163,14 +163,22 @@ public class SqliteSessionHistoryTests {
         using var history = Store(Database);
         var       opened  = (await history.OpenAsync(Root, ct))!;
         var       first   = (await history.CommitAsync(Root, opened.Through(1, Message(0, "one", Id(7))), ct)).Checkpoint!;
+        var       fresh   = Message(1, "new", Id(8)) with {
+            Stamp = new(Guid.NewGuid(), "agent", Local: false), Attachments = [new(Id(90), Id(8), 0, "a.png", "image/png", [1])],
+        };
 
-        var stored = await history.CommitAsync(Root, first.Through(3, Message(1, "new"), Message(2, "two", Id(7))), ct);
-        var within = await history.CommitAsync(Root, first.Through(3, Message(1, "one", Id(8)), Message(2, "two", Id(8))), ct);
+        var stored = await history.CommitAsync(Root, first.Through(3, fresh, Message(2, "two", Id(7))), ct);
+        var within = await history.CommitAsync(Root, first.Through(3, fresh, Message(2, "two", Id(8))), ct);
 
         await Assert.That((stored.Outcome, stored.Line)).IsEqualTo((HistoryCommitOutcome.Conflict, (int?)2));
         await Assert.That((within.Outcome, within.Line)).IsEqualTo((HistoryCommitOutcome.Conflict, (int?)2));
         await Assert.That(await history.EventsAsync(Root)).HasSingleItem();
+        await Assert.That(Count("%")).IsEqualTo(5);
         await Assert.That((await history.ReloadAsync(Root, opened.Generation, ct))!.Cursor.NextLine).IsEqualTo(1);
+
+        // What the refused commits brought is still there to take.
+        await Assert.That((await history.CommitAsync(Root, first.Through(2, fresh), ct)).Outcome).IsEqualTo(HistoryCommitOutcome.Committed);
+        await Assert.That((await history.EventsAsync(Root))[1].Event.Stamp).IsEqualTo(fresh.Stamp);
     }
 
     [Test]
@@ -185,8 +193,104 @@ public class SqliteSessionHistoryTests {
         var again = await history.CommitAsync(Agent("a1"), agent.Through(1, Message(0, "sent") with { Stamp = stamp }), ct);
 
         await Assert.That(again.Outcome).IsEqualTo(HistoryCommitOutcome.DispatchSpent);
-        await Assert.That(again.Spent!).IsEquivalentTo([dispatch]);
+        await Assert.That(again.Spent!).IsEquivalentTo([Id(1)]);
         await Assert.That((await history.EventsAsync(Root)).Single().Event.Stamp).IsEqualTo(stamp);
+    }
+
+    [Test]
+    public async Task the_first_of_two_lines_in_a_commit_has_the_dispatch(CancellationToken ct) {
+        using var history = Store(Database);
+        var       stamp   = new CanonicalBatchStamp(Guid.NewGuid(), "agent", Local: false);
+        var       opened  = (await history.OpenAsync(Root, ct))!;
+
+        var both  = await history.CommitAsync(Root, opened.Through(2, Message(0, "sent") with { Stamp = stamp }, Message(1, "sent") with { Stamp = stamp }), ct);
+        var first = await history.CommitAsync(Root, opened.Through(2, Message(0, "sent") with { Stamp = stamp }, Message(1, "sent")), ct);
+
+        await Assert.That(both.Outcome).IsEqualTo(HistoryCommitOutcome.DispatchSpent);
+        await Assert.That(both.Spent!).IsEquivalentTo([Id(2)]);
+        await Assert.That(first.Outcome).IsEqualTo(HistoryCommitOutcome.Committed);
+        await Assert.That((await history.EventsAsync(Root)).Select(e => e.Event.Stamp)).IsEquivalentTo([stamp, null]);
+    }
+
+    /// <summary>A projection leaves out the usage of a record that repeats the one before it.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task a_copy_without_its_usage_is_the_same_event(bool sameCommit, CancellationToken ct) {
+        using var history = Store(Database);
+        var       opened  = (await history.OpenAsync(Root, ct))!;
+        var       whole   = Message(0, "said", Id(7)) with { Usage = Json("{\"output_tokens\":5}"), CacheCreationTokens = 12 };
+        var       copy    = Message(1, "said", Id(7));
+        var       other   = whole with { Line = 2, Usage = Json("{\"output_tokens\":6}") };
+
+        var last = sameCommit
+            ? await history.CommitAsync(Root, opened.Through(2, whole, copy), ct)
+            : await history.CommitAsync(Root, (await history.CommitAsync(Root, opened.Through(1, whole), ct)).Checkpoint!.Through(2, copy), ct);
+
+        await Assert.That(last.Outcome).IsEqualTo(HistoryCommitOutcome.Committed);
+        await Assert.That((await history.EventsAsync(Root)).Single().Event.CacheCreationTokens).IsEqualTo(12);
+        await Assert.That((await history.CommitAsync(Root, last.Checkpoint!.Through(3, other), ct)).Outcome).IsEqualTo(HistoryCommitOutcome.Conflict);
+    }
+
+    [Test]
+    public async Task an_attachment_with_other_bytes_is_another_event(CancellationToken ct) {
+        using var history = Store(Database);
+        var       opened  = (await history.OpenAsync(Root, ct))!;
+        var       first   = (await history.CommitAsync(Root, opened.Through(1, Pictured(0, 7, 1)), ct)).Checkpoint!;
+
+        var same   = await history.CommitAsync(Root, first.Through(2, Pictured(1, 7, 1)), ct);
+        var stored = await history.CommitAsync(Root, same.Checkpoint!.Through(3, Pictured(2, 7, 2)), ct);
+        var within = await history.CommitAsync(Root, same.Checkpoint!.Through(4, Pictured(2, 8, 1), Pictured(3, 8, 2)), ct);
+
+        await Assert.That(same.Outcome).IsEqualTo(HistoryCommitOutcome.Committed);
+        await Assert.That((stored.Outcome, stored.Line)).IsEqualTo((HistoryCommitOutcome.Conflict, (int?)2));
+        await Assert.That((within.Outcome, within.Line)).IsEqualTo((HistoryCommitOutcome.Conflict, (int?)3));
+
+        static CanonicalBatchEvent Pictured(int line, int id, byte content) =>
+            Message(line, "look", Id(id)) with { Attachments = [new(Id(id + 90), Id(id), 0, "a.png", "image/png", [content])] };
+    }
+
+    /// <summary>The claim moves after a writer looked at the source, and its new holder opens first.</summary>
+    [Test]
+    public async Task a_late_opening_does_not_take_the_source_back(CancellationToken ct) {
+        using var history = Store(Database);
+        using var other   = Store(Database);
+        var       ours    = true;
+        var       asked   = 0;
+        var       theirs  = default(SourceCheckpoint);
+
+        var late = await history.OpenAsync(Root, () => {
+            asked++;
+
+            if (ours) {
+                theirs = Task.Run(() => other.OpenAsync(Root, ct), ct).GetAwaiter().GetResult();
+                ours   = false;
+
+                return true;
+            }
+
+            return false;
+        }, ct);
+
+        await Assert.That(late).IsNull();
+        await Assert.That(asked).IsEqualTo(2);
+        await Assert.That((await other.CommitAsync(Root, theirs!.Through(1, Message(0, "theirs")), ct)).Outcome).IsEqualTo(HistoryCommitOutcome.Committed);
+    }
+
+    /// <summary>A recorder on its way to a session's first opening, which the deletion found nothing of.</summary>
+    [Test]
+    public async Task a_session_disabled_before_its_first_opening_stays_out(CancellationToken ct) {
+        using var history = Store(Database);
+        await history.OpenAsync(Root with { SessionId = "ffffffffffffffffffffffffffffffff" }, ct);
+
+        var late = await history.OpenAsync(Root, () => {
+            Task.Run(() => history.DisableAsync(Root.SessionId, ct), ct).GetAwaiter().GetResult();
+
+            return true;
+        }, ct);
+
+        await Assert.That(late).IsNull();
+        await Assert.That(await history.EventsAsync(Root)).IsEmpty();
     }
 
     [Test]
@@ -235,13 +339,16 @@ public class SqliteSessionHistoryTests {
     }
 
     [Test]
-    public async Task a_damaged_state_is_refused_and_left_alone(CancellationToken ct) {
+    [Arguments("\"next\":\"1\"", "\"next\":\"9\"")]
+    [Arguments("\"line\":1", "\"line\":0")]
+    [Arguments("\"position\":0", "\"position\":5")]
+    public async Task a_damaged_continuation_is_refused_and_left_alone(string was, string now, CancellationToken ct) {
         using (var history = Store(Database)) {
             var opened = (await history.OpenAsync(Root, ct))!;
             await history.CommitAsync(Root, opened.Through(1, Message(0, "one")), ct);
         }
 
-        Execute("UPDATE eventuous_messages SET json_data = replace(json_data, '\"next\":\"1\"', '\"next\":\"9\"') WHERE message_type = 'Advanced'");
+        Execute($"UPDATE eventuous_messages SET json_data = replace(json_data, '{was}', '{now}') WHERE message_type = 'Advanced'");
         var before = Count("%");
 
         using var later = Store(Database);
@@ -295,10 +402,9 @@ public class SqliteSessionHistoryTests {
 
     [Test]
     public async Task a_file_that_is_not_a_store_is_reported_and_kept(CancellationToken ct) {
-        Tmp.CreateDir("store");
-        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(Tmp.PathTo("store"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var garbage = new string('z', 8192);
-        await File.WriteAllTextAsync(Database, garbage, ct);
+        Tmp.CreateFile(["store", "history.db"], garbage);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(Tmp.PathTo("store"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
         using var history = Store(Database);
         var       error   = await Assert.That(async () => await history.OpenAsync(Root, ct)).Throws<HistoryException>();
@@ -350,6 +456,24 @@ public class SqliteSessionHistoryTests {
         await Assert.That(await history.EventsAsync(Root)).IsEmpty();
         await Assert.That((await history.EventsAsync(other)).Single().Text()).IsEqualTo("kept");
         await Assert.That(await history.DisableAsync("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", ct)).IsFalse();
+
+        foreach (var file in Directory.EnumerateFiles(Tmp.PathTo("store")))
+            await Assert.That(Bytes(file).AsSpan().IndexOf(Encoding.UTF8.GetBytes(secret))).IsEqualTo(-1).Because(file);
+    }
+
+    /// <summary>A snapshot drops the rows it covers while recording, long before anyone disables the session.</summary>
+    [Test]
+    public async Task what_a_snapshot_dropped_is_gone_after_a_disable(CancellationToken ct) {
+        const string secret = "what-an-early-command-printed";
+
+        using var history = Store(Database);
+        var       last    = (await history.OpenAsync(Root, ct))!;
+
+        for (var line = 0; line < 60; line++)
+            last = (await history.CommitAsync(Root, last.With(line + 1, new() { ["output"] = line < 3 ? secret + line : new($"{line % 10}"[0], 5000) }), ct)).Checkpoint!;
+
+        await Assert.That(Count("source:%")).IsLessThan(61);
+        await history.DisableAsync(Root.SessionId, ct);
 
         foreach (var file in Directory.EnumerateFiles(Tmp.PathTo("store")))
             await Assert.That(Bytes(file).AsSpan().IndexOf(Encoding.UTF8.GetBytes(secret))).IsEqualTo(-1).Because(file);
