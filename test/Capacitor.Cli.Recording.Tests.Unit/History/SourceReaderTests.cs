@@ -81,6 +81,46 @@ public class SourceReaderTests {
     }
 
     [Test]
+    [Arguments("\uFEFF{\"a\":1}")]
+    [Arguments("\uFEFF{\"a\":1}\r")]
+    [Arguments("{\"a\":1}\r{\"b\":2}")]
+    [Arguments("{\"a\":1}\r{\"b\":2}\r")]
+    [Arguments("{\"a\":1}\r\n{\"b\":2}\r")]
+    public async Task What_the_file_ends_in_is_read_at_the_end(string text) {
+        var path     = Tmp.CreateFile("t.jsonl", text);
+        var expected = File.ReadAllLines(path);
+        var reader   = new SourceReader();
+
+        var (lines, cursor) = await ReadAll(reader, path, SourceCursor.Start);
+        var ended           = await reader.ReadAsync(path, cursor, final: true, CancellationToken.None);
+        lines.AddRange(ended.Lines.Select(line => (line.Number, line.Text)));
+
+        await Assert.That(lines).IsEquivalentTo(expected.Index(), CollectionOrdering.Matching);
+
+        // However the last line's terminator arrives, it adds no line of its own.
+        await File.AppendAllTextAsync(path, "\n{\"new\":1}\n");
+        var next = await reader.ReadAsync(path, ended.After(ended.Lines.Count), final: false, CancellationToken.None);
+        await Assert.That(next.Lines.Select(line => (line.Number, line.Text))).IsEquivalentTo([(expected.Length, "{\"new\":1}")]);
+    }
+
+    [Test]
+    public async Task A_cursor_that_would_go_unchecked_is_refused() {
+        var path   = Tmp.CreateFile("t.jsonl", "{\"a\":1}\n{\"b\":2}\n");
+        var reader = new SourceReader();
+        var cursor = (await reader.ReadAsync(path, SourceCursor.Start, final: false, CancellationToken.None)).After(1);
+
+        SourceCursor[] damaged = [
+            cursor with { HeadHash = null }, cursor with { TailHash = null }, cursor with { TailLength = 0, TailHash = null }, cursor with { NextLine = 0 }, cursor with { Offset = 0 },
+            cursor with { Offset = -1 },
+        ];
+
+        foreach (var bad in damaged) {
+            var error = await Assert.That(async () => await reader.ReadAsync(path, bad, final: false, CancellationToken.None)).Throws<HistoryException>();
+            await Assert.That(error!.Reason).IsEqualTo(HistoryBlockReason.CheckpointUnusable).Because($"{bad}");
+        }
+    }
+
+    [Test]
     public async Task A_recorded_last_line_that_grew_is_a_change() {
         var path  = Tmp.CreateFile("t.jsonl", "1");
         var ended = await new SourceReader().ReadAsync(path, SourceCursor.Start, final: true, CancellationToken.None);

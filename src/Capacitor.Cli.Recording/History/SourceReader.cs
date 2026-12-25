@@ -37,6 +37,8 @@ sealed class SourceReader(Func<string, FileStream>? open = null) {
     }
 
     async Task<SourceChunk> ReadAsync(FileStream file, SourceCursor cursor, bool final, CancellationToken ct) {
+        if (!IsCoherent(cursor)) throw new HistoryException(HistoryBlockReason.CheckpointUnusable, "The saved transcript position is not one this kcap writes");
+
         var length = file.Length;
         if (length < cursor.Offset) throw Changed("it is shorter than what was recorded");
 
@@ -70,14 +72,17 @@ sealed class SourceReader(Func<string, FileStream>? open = null) {
 
         var unterminated = false;
 
-        if (final && at == end && end < bytes.Length && cursor.Offset + bytes.Length == length) {
-            // A chunk's end can only be a whole line or the end of the file.
-            var last = Utf8.GetString(bytes.AsSpan(at));
+        // A chunk's end can only be a whole line or the end of the file. A carriage return the file ends in does end its
+        // line, but stays unread: a newline can still follow it, and the two are one terminator.
+        if (final && at >= end && at < bytes.Length && cursor.Offset + bytes.Length == length) {
+            var ended = bytes[^1] == (byte)'\r';
+            var last  = Utf8.GetString(bytes.AsSpan(at..(ended ? ^1 : ^0)));
 
-            if (last.AsSpan().IndexOfAny('\r', '\n') < 0 && JsonRecord.IsComplete(last)) {
-                Add(bytes.Length - at);
-                at           = bytes.Length;
-                unterminated = true;
+            if (last.Length > 0 && (ended || JsonRecord.IsComplete(last))) {
+                var size = bytes.Length - at - (ended ? 1 : 0);
+                Add(size);
+                at           += size;
+                unterminated =  true;
             }
         }
 
@@ -94,14 +99,34 @@ sealed class SourceReader(Func<string, FileStream>? open = null) {
         }
     }
 
-    /// <summary>Reads on until there is a newline, and returns where the last one ends.</summary>
+    /// <summary>Reads on until a line ends, and returns where the last one does.</summary>
     async Task<(byte[] Bytes, int End)> WholeLinesAsync(FileStream file, long offset, long length, CancellationToken ct) {
         for (long size = MaxBytes;; size *= 4) {
             var bytes = await ReadAsync(file, offset, (int)Math.Min(Math.Min(size, length - offset), Array.MaxLength), ct).ConfigureAwait(false);
-            var end   = bytes.AsSpan().LastIndexOf((byte)'\n') + 1;
+            var end   = EndOfLines(bytes);
 
             if (end > 0 || offset + bytes.Length >= length || bytes.Length == Array.MaxLength) return (bytes, end);
         }
+    }
+
+    /// <summary>Past the last terminator, as <see cref="StreamReader"/> counts them: a carriage return, a newline, or the two
+    /// as one. A carriage return the bytes end in waits for the next byte, which may be its newline.</summary>
+    static int EndOfLines(ReadOnlySpan<byte> bytes) {
+        var last = bytes.LastIndexOfAny((byte)'\r', (byte)'\n');
+        if (last >= 0 && last == bytes.Length - 1 && bytes[last] == (byte)'\r') last = bytes[..last].LastIndexOfAny((byte)'\r', (byte)'\n');
+
+        return last + 1;
+    }
+
+    /// <summary>Whether the cursor is one <see cref="SourceChunk.After"/> could have made: fingerprints cover the first and
+    /// the last bytes before it, up to their length, and nothing has been read only at the start.</summary>
+    static bool IsCoherent(SourceCursor cursor) {
+        var covered = (int)Math.Min(FingerprintLength, cursor.Offset);
+
+        return cursor is { NextLine: >= 0, Offset: >= 0 }
+            && cursor.NextLine == 0 == (cursor.Offset == 0)
+            && cursor.HeadLength == covered && cursor.TailLength == covered
+            && cursor.HeadHash is null == (covered == 0) && cursor.TailHash is null == (covered == 0);
     }
 
     static int TerminatorAt(byte[] bytes, int at) => bytes.AsSpan(at) switch {

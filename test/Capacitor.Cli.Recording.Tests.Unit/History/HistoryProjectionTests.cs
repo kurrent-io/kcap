@@ -52,6 +52,18 @@ public class HistoryProjectionTests {
         await Assert.That(asked).IsEqualTo(1);
     }
 
+    /// <summary>A transcript can hold a line of the marker's shape, and no projection has read it.</summary>
+    [Test]
+    public async Task A_marker_keeps_only_what_a_marker_says() {
+        const string written = """{"type":"kcap_capture_loss","version":1,"reason":"regex_timeout","input_utf16_length":9,"input_utf8_bytes":"text","extra":"text"}""";
+
+        var kept = Projection("codex").Project(written, 7, Received, () => null).Single().Payload.GetProperty("marker").GetRawText();
+        var said = Projection("codex").Project(written.Replace("regex_timeout", "text"), 7, Received, () => null).Single().Payload.GetRawText();
+
+        await Assert.That(kept).IsEqualTo("""{"type":"kcap_capture_loss","version":1,"reason":"regex_timeout","input_utf16_length":9}""");
+        await Assert.That(said).DoesNotContain("text");
+    }
+
     [Test]
     public async Task A_state_this_build_does_not_read_is_refused() {
         var later = Start with { StateVersion = 99, Cursor = new(1, 10) };

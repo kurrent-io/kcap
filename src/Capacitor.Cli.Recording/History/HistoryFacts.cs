@@ -1,6 +1,8 @@
+using System.Collections.Frozen;
 using System.Text;
 using System.Text.Json;
 using Capacitor.Cli.Core.Transcripts;
+using Capacitor.Cli.Recording.Capture;
 using Capacitor.Models.Transcripts.Harness.Codex;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
@@ -73,12 +75,24 @@ static class HistoryFacts {
     public static CanonicalBatchEvent TurnEnd(int line, string text, (DateTimeOffset At, string? Record) time) =>
         Local(TurnEnded, OfLine(line, text, "turn-end"), line, time, static _ => { });
 
-    /// <param name="marker">What capture put in the line's place, which holds nothing of the line.</param>
+    /// <param name="marker">What capture put in the line's place. A transcript can hold a line of the same shape, so only
+    /// what a marker is known to say is kept of it.</param>
     public static CanonicalBatchEvent Loss(int line, string marker, (DateTimeOffset At, string? Record) time) =>
         Local(CaptureLost, OfLine(line, marker, "capture-loss"), line, time, writer => {
-            writer.WritePropertyName("marker");
-            writer.WriteRawValue(marker);
+            using var document = JsonDocument.Parse(marker);
+            var       said     = document.RootElement;
+
+            writer.WriteStartObject("marker");
+            writer.WriteString("type", said.Str("type"));
+            if (said.Num("version") is { } version) writer.WriteNumber("version", version);
+            if (said.Str("reason") is { } reason && LossReasons.Contains(reason)) writer.WriteString("reason", reason);
+            if (said.Num("input_utf16_length") is { } length) writer.WriteNumber("input_utf16_length", length);
+            if (said.Num("input_utf8_bytes") is { } bytes) writer.WriteNumber("input_utf8_bytes", bytes);
+            writer.WriteEndObject();
         });
+
+    static readonly FrozenSet<string> LossReasons =
+        System.Enum.GetValues<RedactionLossReason>().Select(CaptureLossMarker.ReasonName).ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>The line's place joins its bytes, because a line without an id can say the same thing twice.</summary>
     static Guid OfLine(int line, string text, string fact) => TranscriptIds.Sibling(TranscriptIds.ClaudeFallback(line, text), fact);
