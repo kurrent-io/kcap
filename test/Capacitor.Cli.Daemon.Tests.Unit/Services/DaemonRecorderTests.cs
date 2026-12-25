@@ -1440,7 +1440,14 @@ public class DaemonRecorderTests {
         var time   = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var probe  = new RecordingProbe();
         var source = LeftBehind();
-        await using var recorder = NewRecorder(time: time, probe: probe, history: history);
+        var settled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var recorder = NewRecorder(
+            time: time, probe: probe,
+            settling: async settle => {
+                await settle();
+                settled.TrySetResult();
+            },
+            history: history);
         var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         Transport.SilenceAnswer = answer.Task;
 
@@ -1452,7 +1459,7 @@ public class DaemonRecorderTests {
         await Stepping(time, () => recorder.Holds(source.Key) && Transport.Connects > 0);
         var first = recorder.DisableSessionAsync(Session, CancellationToken.None);
         await Stepping(time, () => first.IsCompleted);
-        await WaitHarness.PollUntilAsync(() => recorder.ActiveKeys.Count == 0);
+        await Stepping(time, () => settled.Task.IsCompleted);
 
         // Both waits are under way before either is over, and each has the bound from there.
         var asks  = Transport.SilenceAsks;
