@@ -460,6 +460,11 @@ internal sealed partial class InputLog {
         _matches.AddRange(_keepsUnplaced ? matches : matches.Where(match => !match.Unplaced));
 
         if (_entries.Any(entry => !entry.Written)) SuspendLocked("a message may or may not have reached the terminal before a restart");
+
+        // The server may have the first one's row with the match never written down, and its recorder then reads the
+        // second's row first. Of messages with different words, a row can only fit its own.
+        if (_keepsUnplaced && _entries.DistinctBy(entry => entry.TextHash).Count() < _entries.Count)
+            SuspendLocked("two messages with the same words were open before a restart");
     }
 
     // A write the disk refuses leaves the file behind what is held here, and a crash would then recover the older

@@ -261,6 +261,30 @@ public class InputLogsTests {
         await Assert.That(Logs(forHistory: true).Open("kept").Match(1, "line 1", "go")).IsEqualTo(told);
     }
 
+    /// <summary>The disk refused the first match, the server took its row, and the daemon was killed. Its recorder then goes
+    /// on at the second row, ahead of history.</summary>
+    [Test, RunOn(OS.Linux | OS.MacOS)]
+    public async Task Of_two_messages_with_the_same_words_neither_is_given_the_others_row_after_a_restart() {
+        if (OperatingSystem.IsWindows()) return;
+
+        var path      = Sent("go");
+        var directory = Path.GetDirectoryName(path)!;
+        var log       = Logs(forHistory: true).Open("kept");
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(Guid.NewGuid(), "agent-1"), "go"));
+        File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+
+        try {
+            log.Match(1, "line 1", "go");
+        } finally {
+            File.SetUnixFileMode(directory, OwnerOnly | UnixFileMode.UserExecute);
+        }
+
+        var next = Logs(forHistory: true).Open("kept");
+        await Assert.That(next.Match(2, "line 2", "go")).IsEqualTo(LineStamp.Unplaced(2));
+        await Assert.That(next.Match(1, "line 1", "go")).IsEqualTo(LineStamp.Unplaced(1));
+        await Assert.That(next.Match(0, "line 0", "run the tests")?.DispatchId).IsNotNull();
+    }
+
     /// <summary>Beside a recent log, or alone, one moved aside is kept while history can still want it.</summary>
     [Test, RunOn(OS.Linux | OS.MacOS)]
     public async Task A_log_moved_aside_is_reaped_only_once_nobody_wants_it() {
