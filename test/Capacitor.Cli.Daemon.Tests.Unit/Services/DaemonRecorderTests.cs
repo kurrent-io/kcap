@@ -1423,9 +1423,10 @@ public class DaemonRecorderTests {
 
         var claim   = recorder.ClaimAsync(source, CancellationToken.None);
         var disable = recorder.DisableSessionAsync(Session, CancellationToken.None);
-        await Assert.That(claim.IsCompleted).IsFalse();
+        var early   = claim.IsCompleted;
         stuck.Release();
 
+        await Assert.That(early).IsFalse();
         await Assert.That(await claim.WithinDeadlineAsync("the claim")).IsFalse();
         await disable.WithinDeadlineAsync("the disable");
     }
@@ -1440,25 +1441,30 @@ public class DaemonRecorderTests {
         var probe  = new RecordingProbe();
         var source = LeftBehind();
         await using var recorder = NewRecorder(time: time, probe: probe, history: history);
-        Transport.SilenceAnswer = new TaskCompletionSource<bool>().Task;
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Transport.SilenceAnswer = answer.Task;
 
         var restore = recorder.RestoreAsync(InScope, CancellationToken.None);
         time.Advance(DaemonRecorder.AnswerWait);
         await restore.WithinDeadlineAsync("the restore");
         await stuck.Reached.WithinDeadlineAsync("history to reach its store");
         probe.Report(true);
-        await Stepping(time, () => recorder.Holds(source.Key));
+        await Stepping(time, () => recorder.Holds(source.Key) && Transport.Connects > 0);
         var first = recorder.DisableSessionAsync(Session, CancellationToken.None);
         await Stepping(time, () => first.IsCompleted);
         await WaitHarness.PollUntilAsync(() => recorder.ActiveKeys.Count == 0);
 
+        // Both waits are under way before either is over, and each has the bound from there.
+        var asks  = Transport.SilenceAsks;
         var later = recorder.DisableSessionAsync(Session, CancellationToken.None);
-        time.Advance(DaemonRecorder.DisableBound - TimeSpan.FromSeconds(1));
-        stuck.Release();
-        await WaitHarness.PollUntilAsync(() => !recorder.IsRecovering(source.Key));
-        time.Advance(TimeSpan.FromSeconds(1));
+        var asked = Transport.SilenceAsks - asks;
+        var early = later.IsCompleted;
 
-        await Assert.That(await later.WithinDeadlineAsync("the later disable")).IsEqualTo(RecordingDisable.SendInFlight);
+        stuck.Release();
+        answer.SetResult(true);
+        await Assert.That(asked).IsEqualTo(1);
+        await Assert.That(early).IsFalse();
+        await Assert.That(await later.WithinDeadlineAsync("the later disable")).IsEqualTo(RecordingDisable.NotHeld);
     }
 
     string InputLogPath(string key = Session) => Path.Combine(Daemons.Store.StateDirectory(Name), "input-logs", $"{key}.json");

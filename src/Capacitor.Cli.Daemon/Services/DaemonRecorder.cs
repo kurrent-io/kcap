@@ -218,9 +218,6 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     /// session's end.</summary>
     internal bool AwaitsEnd(string key) => _sources.TryGetValue(key, out var tracked) && tracked.EndPending;
 
-    /// <summary>Whether <paramref name="key"/>'s history is still being kept ahead of the server's answer.</summary>
-    internal bool IsRecovering(string key) => _recoveries.ContainsKey(key);
-
     /// <summary>The keys being recorded now.</summary>
     internal IReadOnlyCollection<string> ActiveKeys => _host.IsValueCreated ? _host.Value.ActiveKeys : [];
 
