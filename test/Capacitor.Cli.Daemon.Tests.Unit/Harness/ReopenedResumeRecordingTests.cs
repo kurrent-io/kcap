@@ -118,11 +118,14 @@ public class ReopenedResumeRecordingTests {
     [Arguments("antigravity")]
     [Arguments("pi")]
     public async Task A_resumed_session_is_recorded_past_the_servers_high_water_and_its_first_turn_waits_for_it(string vendor) {
-        var (orch, server, rig) = Build(vendor, TimeSpan.FromSeconds(3));
+        // A resume not accepted within the window goes on under a new id with a new transcript, so a short one fails on a
+        // loaded host. The turn goes out on acceptance, so nothing waits the window out.
+        var (orch, server, rig) = Build(vendor, TimeSpan.FromMinutes(2));
         await using var _ = orch;
+        using var boot = new CancellationTokenSource();
 
         orch.LoadResumeLedger();
-        await orch.ResumeOnBootAsync(CancellationToken.None);
+        var resume = orch.ResumeOnBootAsync(boot.Token);
         await WaitHarness.PollUntilAsync(() => !rig.Turns.IsEmpty);
 
         List<AcpEventEnvelope> sent;
@@ -137,6 +140,9 @@ public class ReopenedResumeRecordingTests {
         await Assert.That(prompt).Contains("This session was interrupted by a kcap daemon restart");
         await Assert.That(rig.ReopenedSession()).IsEqualTo(rig.VendorSession);
         await Assert.That(orch.GetAgentForTest(AgentId)).IsNotNull();
+
+        await boot.CancelAsync();
+        await resume.WithinDeadlineAsync("the resume to stop");
     }
 
     /// <summary>agy proves a reopen only with its first turn, which can land after the readiness window. A reopen
