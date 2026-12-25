@@ -320,6 +320,24 @@ public class HistoryBlockTests {
     }
 
     [Test]
+    public async Task History_waits_while_who_sent_the_lines_cannot_be_written_down() {
+        var path  = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
+        var inner = new Placements();
+        inner.Ready = () => inner.Asked.Count == 0;
+        using var machine = new HistoryMachine();
+        var recorder = machine.Recorder(path, stamper: new SharedRowStamper(inner));
+
+        while (await recorder.StepAsync(final: false, CancellationToken.None)) { }
+        await Assert.That(machine.Reported().Single().Reason).IsEqualTo(HistoryBlockReason.StorageUnavailable);
+        await Assert.That(await machine.EventsAsync()).IsEmpty();
+
+        inner.Ready = () => true;
+        while (await recorder.StepAsync(final: false, CancellationToken.None)) { }
+        await Assert.That(machine.Reported()).IsEmpty();
+        await Assert.That(await machine.EventsAsync()).IsNotEmpty();
+    }
+
+    [Test]
     public async Task A_recorder_that_loses_the_source_while_it_looks_who_sent_the_lines_places_none() {
         var path  = Tmp.CreateFile("t.jsonl", HistoryTranscripts.Text(Codex[..10]));
         var mine  = true;

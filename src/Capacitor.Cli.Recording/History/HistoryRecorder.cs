@@ -187,8 +187,7 @@ sealed class HistoryRecorder(
             return await HoldAsync(HistoryBlockReason.RedactionHeld, "Redacting the line takes longer than allowed so far").ConfigureAwait(false);
 
         // A stamp kept is kept for good.
-        if (!stampers.Keeping.IsReady)
-            return await HoldAsync(HistoryBlockReason.StorageUnavailable, "What says who sent the messages can't be read now").ConfigureAwait(false);
+        if (!stampers.Keeping.IsReady) return await HoldUnplacedAsync().ConfigureAwait(false);
 
         ct.ThrowIfCancellationRequested();
 
@@ -196,6 +195,13 @@ sealed class HistoryRecorder(
         if (!IsOurs()) return await EndAsync(NotOurs).ConfigureAwait(false);
 
         if (Project(lines, captured) is not { } events) return true;
+
+        // Placing them can be what the disk refused, and after a restart the answer could be another.
+        if (!stampers.Keeping.IsReady) {
+            Forget();
+
+            return await HoldUnplacedAsync().ConfigureAwait(false);
+        }
 
         var commit = new HistoryCommit(_checkpoint, chunk.After(captured.Consumed), _projection.StateVersion, _projection.Save(), events);
 
@@ -208,6 +214,9 @@ sealed class HistoryRecorder(
 
         return chunk.More || captured.Consumed < chunk.Lines.Count;
     }
+
+    Task<bool> HoldUnplacedAsync() =>
+        HoldAsync(HistoryBlockReason.StorageUnavailable, "What says who sent the messages can't be read or written now");
 
     /// <summary>Null when a line could not be projected and the ones ahead of it have to be committed first.</summary>
     List<CanonicalBatchEvent>? Project(IReadOnlyList<SourceLine> lines, CapturedLines captured) {
