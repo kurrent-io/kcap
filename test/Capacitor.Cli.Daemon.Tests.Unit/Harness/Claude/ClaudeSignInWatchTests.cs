@@ -289,6 +289,43 @@ public class ClaudeSignInWatchTests {
     }
 
     [Test]
+    public async Task A_queued_login_is_dropped_once_a_dialog_replaces_the_prompt() {
+        var watch = new ClaudeSignInWatch();
+
+        watch.Observe(Marker);
+        var login = watch.Confirm()!;
+        watch.Observe(Marker + "\nDo you want to proceed?\n❯ 1. Yes\n  2. No\n", atPrompt: false);
+
+        await Assert.That(watch.Claim(login)).IsFalse();
+    }
+
+    [Test]
+    public async Task A_login_the_user_opens_after_leaving_a_picker_they_asked_on_is_left_to_them() {
+        var watch = new ClaudeSignInWatch();
+
+        watch.Observe(Marker + "\n" + Picker);
+        watch.Claim(watch.Confirm()!);
+        watch.Observe(Marker);
+
+        await Assert.That(Keys(watch.Observe(Marker + "\n" + Picker))).IsNull();
+        await Assert.That(Keys(watch.Observe(Marker + "\n" + Succeeded))).IsNull();
+    }
+
+    [Test]
+    public async Task A_subscription_write_that_fails_after_the_sign_in_ended_is_not_retried() {
+        var watch = new ClaudeSignInWatch();
+
+        watch.Observe(Marker + "\n" + Picker);
+        var digit = watch.Confirm()!;
+        watch.Claim(digit);
+        watch.Observe("> ");
+        watch.Observe(Marker + "\n" + Picker);
+        watch.Refused(digit);
+
+        await Assert.That(watch.Accepts(digit)).IsFalse();
+    }
+
+    [Test]
     public async Task A_screen_without_the_prompt_keeps_the_requested_sign_in_armed_for_the_success_screen() {
         var watch = new ClaudeSignInWatch();
 

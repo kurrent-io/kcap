@@ -29,7 +29,7 @@ internal sealed class ClaudeSignInWatch {
     bool    _consented;
     // A repeated request whose first reply was lost must not type /login into the picker it opened.
     bool    _loginWritten;
-    // The login screens drew after the written /login, so a return to the prompt means that attempt was abandoned.
+    // The login screens drew for the requested sign-in, so a return to the prompt means that attempt was abandoned.
     bool    _loginOpened;
     // The key handed out and not yet written; the lane checks it before it writes.
     byte[]? _pending;
@@ -59,8 +59,8 @@ internal sealed class ClaudeSignInWatch {
             if (_state == State.Idle && !marker) return null;
             var key = FlowOf(screen);
             if (midRedraw && !marker && key is null) return null;
-            // Only the login depends on the marker; a picker or success key stays queued while its screen is up.
-            if (!Same(key, _flowKey) || !marker && Same(_pending, LoginKeys)) Drop();
+            // Only the login depends on the marker and the prompt; a picker or success key stays queued while its screen is up.
+            if (!Same(key, _flowKey) || !(marker && atPrompt) && Same(_pending, LoginKeys)) Drop();
             (_flowKey, _markerShown, _atPrompt) = (key, marker, atPrompt);
 
             // The marker that arms the watch can arrive on the same screen as the picker, so this falls through.
@@ -90,6 +90,7 @@ internal sealed class ClaudeSignInWatch {
         lock (_gate) {
             if (_state == State.Idle) return null;
             _consented = true;
+            if (_flowKey is not null) _loginOpened = true;
             return Take(login: true);
         }
     }
@@ -128,7 +129,7 @@ internal sealed class ClaudeSignInWatch {
             } else {
                 _pickerAnswered = false;
             }
-            if (Same(keys, _flowKey)) _pending = keys;
+            if (_consented && Same(keys, _flowKey)) _pending = keys;
         }
     }
 
