@@ -1308,6 +1308,8 @@ internal partial class AgentOrchestrator {
     /// <summary>The boot resume lane: reports the entries interrupted at boot, then resumes the
     /// candidates at most <see cref="DaemonConfig.ResumeConcurrency"/> at a time. Never throws.</summary>
     internal async Task ResumeOnBootAsync(CancellationToken ct) {
+        _ = FinishHistoryDeletionsAsync();
+
         // Ahead of the resumes, whose launches claim these same sources.
         await RestoreRecordingAsync(ct);
 

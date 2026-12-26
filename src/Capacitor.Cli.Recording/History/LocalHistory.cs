@@ -2,10 +2,12 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.History;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.Skills;
+using Capacitor.Cli.Recording.Capture;
 
 namespace Capacitor.Cli.Recording.History;
 
@@ -25,12 +27,15 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
     readonly ConcurrentDictionary<string, Lazy<ISessionHistory>> _stores = new(StringComparer.Ordinal);
 
     /// <summary>Deletes what any store on this machine holds of a session, for a person who takes it back. Needs no sign-in
-    /// and works with <see cref="IsOn"/> off, because what is there can be older than either.</summary>
+    /// and works with <see cref="IsOn"/> off, because what is there can be older than either. One cut short is left for
+    /// <see cref="FinishDeletionsAsync"/>.</summary>
     /// <returns>Why some of it may still be there, or null.</returns>
     public static async Task<string?> DeleteAsync(ConfigRoot config, string sessionId, Func<string, ISessionHistory> open, CancellationToken ct) {
         var     location = new HistoryLocation(config);
         var     session  = SessionIds.Canonical(sessionId) ?? sessionId;
         string? failed   = null;
+
+        var unfinished = MarkUnfinished(location, session);
 
         // One that cannot be deleted leaves the others to be.
         foreach (var database in List(location.Databases)) {
@@ -53,12 +58,32 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
 
             foreach (var file in List(() => HistoryLocation.IsThere(location.BlockedDirectory) ? Directory.GetFiles(location.BlockedDirectory, "*.json") : [])) {
                 await TryAsync(() => {
-                    if (Read(file)?.SessionId == session) File.Delete(file);
+                    if (Read(file, HistoryJsonContext.Default.HistoryBlock)?.SessionId == session) File.Delete(file);
 
                     return Task.CompletedTask;
                 }).ConfigureAwait(false);
             }
         }).ConfigureAwait(false);
+
+        foreach (var file in List(() => HistoryLocation.IsThere(config.Path(HeldLines)) ? Directory.GetFiles(config.Path(HeldLines), $"{HeldLinePrefix}*.json") : [])) {
+            await TryAsync(() => {
+                try {
+                    if (Read(file, CaptureJsonContext.Default.HeldLine)?.SessionId is { } held && (SessionIds.Canonical(held) ?? held) == session) File.Delete(file);
+                } catch (FileNotFoundException) {
+                    // Its recorder let go of the line.
+                }
+
+                return Task.CompletedTask;
+            }).ConfigureAwait(false);
+        }
+
+        if (failed is null && unfinished is not null) {
+            try {
+                File.Delete(unfinished);
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+                // Deleting it all again changes nothing.
+            }
+        }
 
         return failed;
 
@@ -81,12 +106,46 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
         }
     }
 
+    /// <summary>Deletes what a <see cref="DeleteAsync"/> that never finished left, for the next process that can.</summary>
+    /// <returns>Each session some of which may still be there, and why.</returns>
+    public static async Task<IReadOnlyList<(string Session, string Reason)>> FinishDeletionsAsync(ConfigRoot config, Func<string, ISessionHistory> open, CancellationToken ct) {
+        var directory = new HistoryLocation(config).DeletingDirectory;
+        var left      = new List<(string, string)>();
+
+        if (!Directory.Exists(directory)) return left;
+
+        foreach (var file in Directory.GetFiles(directory)) {
+            if (SessionIds.TryFileName(Path.GetFileName(file), out var session) && await DeleteAsync(config, session, open, ct).ConfigureAwait(false) is { } reason)
+                left.Add((session, reason));
+        }
+
+        return left;
+    }
+
+    /// <returns>The file that says so, or null when there is no history, or it can't be said: the deletion goes ahead either
+    /// way.</returns>
+    static string? MarkUnfinished(HistoryLocation location, string session) {
+        if (!SessionIds.TryFileName(session, out var name)) return null;
+
+        try {
+            if (!HistoryLocation.IsThere(location.Root) && !HistoryLocation.IsThere(location.BlockedDirectory)) return null;
+
+            var path = Path.Combine(location.DeletingDirectory, name);
+            OwnerOnlyDirectory.CreateVerified(location.DeletingDirectory);
+            AtomicFile.Replace(path, "", OwnerOnly, followLink: false);
+
+            return path;
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) {
+            return null;
+        }
+    }
+
     static IDisposable LockReports(ConfigRoot config) => config.AcquireLock("history-blocked");
 
     /// <summary>Null for one that is damaged.</summary>
-    static HistoryBlock? Read(string report) {
+    static T? Read<T>(string file, JsonTypeInfo<T> type) where T : class {
         try {
-            return JsonSerializer.Deserialize(File.ReadAllText(report), HistoryJsonContext.Default.HistoryBlock);
+            return JsonSerializer.Deserialize(File.ReadAllText(file), type);
         } catch (JsonException) {
             return null;
         }
@@ -99,9 +158,17 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
     /// nothing, even while a call it was in has yet to come back: the source may have its next recorder by then.</summary>
     public Task KeepAsync(
             RecordingSource source, IRowStamper stamper, TimeProvider time, CapacitorServer server, Action<string> log, Func<bool> mayRecord, CancellationToken stop) =>
-        HistoryRecorder.Supports(source.Vendor)
-            ? new HistoryRecorder(source, this, new SharedRowStamper(stamper), time, server, time, log, () => mayRecord() && !stop.IsCancellationRequested).RunAsync(stop)
-            : Task.CompletedTask;
+        HistoryRecorder.Supports(source) ? Alone(source, stamper, time, server, log, mayRecord, stop).RunAsync(stop) : Task.CompletedTask;
+
+    /// <summary>As <see cref="KeepAsync"/>, for a source whose agent has ended: until its transcript is read to the end.</summary>
+    /// <returns>Whether nothing is left to record; false when stopped first.</returns>
+    public Task<bool> KeepToEndAsync(
+            RecordingSource source, IRowStamper stamper, TimeProvider time, CapacitorServer server, Action<string> log, Func<bool> mayRecord, CancellationToken stop) =>
+        HistoryRecorder.Supports(source) ? Alone(source, stamper, time, server, log, mayRecord, stop).RunToEndAsync(stop) : Task.FromResult(true);
+
+    HistoryRecorder Alone(
+            RecordingSource source, IRowStamper stamper, TimeProvider time, CapacitorServer server, Action<string> log, Func<bool> mayRecord, CancellationToken stop) =>
+        new(source, this, new SharedRowStamper(stamper), time, server, time, log, () => mayRecord() && !stop.IsCancellationRequested);
 
     internal Task<HistoryIdentity?> IdentityAsync() => identity();
 
@@ -151,7 +218,7 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
             var there = HistoryLocation.IsThere(path);
 
             if (owns is not true && there) {
-                var theirs = Read(path)?.Generation;
+                var theirs = Read(path, HistoryJsonContext.Default.HistoryBlock)?.Generation;
                 if (owns is null && !(theirs <= generation)) return false;
                 if (owns is false && (theirs is null || theirs != generation)) return true;
             }
@@ -174,7 +241,10 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
 
     /// <summary>The line redaction is held at for history, apart from the one it is held at for sending: the two are not
     /// at the same line.</summary>
-    internal string HeldLine(HistorySource source) => config.Path("held-lines", $"history-{Name(source)}.json");
+    internal string HeldLine(HistorySource source) => config.Path(HeldLines, $"{HeldLinePrefix}{Name(source)}.json");
+
+    const string HeldLines      = "held-lines";
+    const string HeldLinePrefix = "history-";
 
     public void Dispose() {
         foreach (var store in _stores.Values)

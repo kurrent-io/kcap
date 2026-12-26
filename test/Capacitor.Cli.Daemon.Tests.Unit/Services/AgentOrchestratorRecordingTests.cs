@@ -577,6 +577,29 @@ public class AgentOrchestratorRecordingTests {
         await WaitHarness.PollUntilAsync(() => !File.Exists(report));
     }
 
+    /// <summary>A daemon can exit before a deletion it started is over, and the person was only told that some may be
+    /// left.</summary>
+    [Test]
+    public async Task A_history_deletion_cut_short_is_finished_at_the_next_boot() {
+        await using var f = new Fixture(Tmp, new StartingFactory());
+        var reports = new HistoryLocation(f.Config.ConfigRoot).BlockedDirectory;
+        var report  = Path.Combine(reports, "claude.json");
+        var store   = new HistoryLocation(f.Config.ConfigRoot).Database(new("default", f.Config.ServerUrl, "GitHubApp:1"));
+        Directory.CreateDirectory(reports);
+        await File.WriteAllTextAsync(report, $$"""{"vendor":"claude","session_id":"{{Moved}}","agent_id":"","reason":"StorageFull","detail":"","since":"2026-09-04T10:00:00Z"}""");
+        Directory.CreateDirectory(Path.GetDirectoryName(store)!);
+        await File.WriteAllTextAsync(store, "");
+
+        // Stands for the exit: nothing after the store is reached.
+        await Assert.That(async () => await LocalHistory.DeleteAsync(f.Config.ConfigRoot, Moved, _ => throw new OperationCanceledException(), CancellationToken.None))
+            .Throws<OperationCanceledException>();
+        await Assert.That(File.Exists(report)).IsTrue();
+
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None).WithinDeadlineAsync("the boot");
+
+        await WaitHarness.PollUntilAsync(() => !File.Exists(report));
+    }
+
     [Test]
     public async Task The_disable_frame_marks_an_opencode_session() {
         await using var f = new Fixture(Tmp, new StartingFactory());

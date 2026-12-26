@@ -27,7 +27,7 @@ public sealed class TranscriptRecorder(
         RecordingSource source, IRecorderTransport transport, IRowStamper stamper, TimeProvider time, RecorderContext context,
         RecorderClaims? claims = null) : IDisposable {
     // With local history both routes place the same rows, and each needs the answers until it has the line for good.
-    readonly SharedRowStamper? _sharedStamper = context.History is not null && HistoryRecorder.Supports(source.Vendor) ? new(stamper) : null;
+    readonly SharedRowStamper? _sharedStamper = context.History is not null && HistoryRecorder.Supports(source) ? new(stamper) : null;
 
     readonly CancellationTokenSource _historyStop = new();
 
