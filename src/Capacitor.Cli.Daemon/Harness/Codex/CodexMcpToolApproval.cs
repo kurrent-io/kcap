@@ -37,17 +37,22 @@ internal sealed record CodexMcpToolApproval(
 
     public string CardName => $"mcp__{Server}__{Tool}";
 
-    /// <summary>The call's arguments; a question the card's name does not already ask goes ahead of them.</summary>
+    /// <summary>The call's arguments, behind the question and the names where the card's name does not say it all.</summary>
     public JsonElement? CardInput {
         get {
-            if (IsStandard) return Arguments;
+            if (IsStandard && !IsCardNameAmbiguous) return Arguments;
 
-            var input = new JsonObject { ["description"] = Message };
+            var input = new JsonObject { ["description"] = Message, ["server"] = Server, ["tool"] = Tool };
             if (EnvironmentId is not null) input["environment"] = EnvironmentId;
             if (Arguments is { } arguments) input["arguments"] = JsonNode.Parse(arguments.GetRawText());
             return JsonElement.Parse(input.ToJsonString());
         }
     }
+
+    // docs + prod__search and docs__prod + search share one card name, and the tool half may be the server's own word.
+    bool IsCardNameAmbiguous =>
+        Server.Contains("__", StringComparison.Ordinal) || Tool.Contains("__", StringComparison.Ordinal)
+     || Server.EndsWith('_') || Tool.StartsWith('_');
 
     /// <summary>Built from the parts Codex names: splitting the joined name again would misplace a server or tool
     /// whose own name holds the separator, and match the wrong rule.</summary>

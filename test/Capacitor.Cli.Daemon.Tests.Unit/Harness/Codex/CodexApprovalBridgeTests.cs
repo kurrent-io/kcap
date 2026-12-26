@@ -463,6 +463,24 @@ public class CodexApprovalBridgeTests {
     }
 
     [Test]
+    [Arguments("docs", "prod__search")]
+    [Arguments("docs__prod", "search")]
+    [Arguments("docs", "_search")]
+    [Arguments("docs_", "search")]
+    public async Task Names_that_join_into_the_same_card_name_are_shown_apart(string server, string tool) {
+        var (shown, _) = await Show(ElicitationMethod, $$$"""
+            {"threadId":"thread-1","turnId":"turn-1","serverName":"{{{server}}}","mode":"form",
+             "_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"{{{tool}}}","tool_params":{"q":"x"} },
+             "message":"Allow the {{{server}}} MCP server to run tool \"{{{tool}}}\"?",
+             "requestedSchema":{"type":"object","properties":{} } }
+            """);
+
+        await Assert.That(Input(shown, "server")).IsEqualTo(server);
+        await Assert.That(Input(shown, "tool")).IsEqualTo(tool);
+        await Assert.That(shown.ToolInput?.Obj("arguments")?.Str("q")).IsEqualTo("x");
+    }
+
+    [Test]
     [Arguments("url", "")]
     [Arguments("form", "\"codex_requires_user_input\":true,")]
     public async Task An_elicitation_that_needs_more_than_a_yes_declines_without_asking(string mode, string extraMeta) {
