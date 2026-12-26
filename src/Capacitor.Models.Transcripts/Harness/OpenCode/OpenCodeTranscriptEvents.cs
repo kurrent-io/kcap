@@ -31,24 +31,19 @@ public sealed class OpenCodeTranscriptEvents : ITranscriptProjection {
 
     public TranscriptContext CreateContext(string sessionId, string? agentId) => new OpenCodeContext();
 
-    public ProjectionResult Project(string line, int lineNumber, DateTimeOffset receivedAt, TranscriptContext context) {
-        if (string.IsNullOrWhiteSpace(line)) return ProjectionResult.Reject("empty line");
-        JsonDocument doc;
-        try { doc = JsonDocument.Parse(line); } catch (JsonException ex) { return ProjectionResult.Reject($"not JSON: {ex.Message}"); }
+    public ProjectionResult Project(string line, int lineNumber, DateTimeOffset receivedAt, TranscriptContext context) =>
+        TranscriptLine.Read(line, root => Project(root, receivedAt));
 
-        using (doc) {
-            var root = doc.RootElement;
-            if (!root.IsObject) return ProjectionResult.Reject("not a JSON object");
-            if (root.Obj("info") is not { } info) return OpenCodeV2Message.Project(root, receivedAt);
-            if (info.Str("role") is not { } role) return ProjectionResult.Empty;
-            if (!TryCreated(info, receivedAt, out var at, out var recordTs)) return ProjectionResult.Reject("time.created is out of range");
+    internal static ProjectionResult Project(JsonElement root, DateTimeOffset receivedAt) {
+        if (root.Obj("info") is not { } info) return OpenCodeV2Message.Project(root, receivedAt);
+        if (info.Str("role") is not { } role) return ProjectionResult.Empty;
+        if (!TryCreated(info, receivedAt, out var at, out var recordTs)) return ProjectionResult.Reject("time.created is out of range");
 
-            return role switch {
-                "user"      => User(info, root, at, recordTs),
-                "assistant" => Assistant(info, root, at, recordTs),
-                _           => ProjectionResult.Empty,
-            };
-        }
+        return role switch {
+            "user"      => User(info, root, at, recordTs),
+            "assistant" => Assistant(info, root, at, recordTs),
+            _           => ProjectionResult.Empty,
+        };
     }
 
     /// When a message was created, or the time it arrived when it does not say; false for a time out of range.

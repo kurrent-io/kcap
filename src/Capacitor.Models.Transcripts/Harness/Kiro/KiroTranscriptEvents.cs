@@ -32,27 +32,20 @@ public sealed class KiroTranscriptEvents : ITranscriptProjection {
 
     /// The receive time goes unused: a reply or result takes its turn's prompt time, and an event with no prompt
     /// time takes the earliest instant, which is what the server stores for one.
-    public ProjectionResult Project(string line, int lineNumber, DateTimeOffset receivedAt, TranscriptContext context) {
-        var ctx = (KiroContext)context;
-        if (string.IsNullOrWhiteSpace(line)) return ProjectionResult.Reject("empty line");
+    public ProjectionResult Project(string line, int lineNumber, DateTimeOffset receivedAt, TranscriptContext context) =>
+        TranscriptLine.Read(line, root => Project(root, line, (KiroContext)context));
 
-        JsonDocument doc;
-        try { doc = JsonDocument.Parse(line); } catch (JsonException ex) { return ProjectionResult.Reject($"not JSON: {ex.Message}"); }
+    internal static ProjectionResult Project(JsonElement root, string line, KiroContext ctx) {
+        if (KiroKasLine.Payload(root) is { } payload) return Kas(root, payload, line, ctx);
+        if (root.Str("kind") is not { } kind || root.Obj("data") is not { } data) return ProjectionResult.Empty;
 
-        using (doc) {
-            var root = doc.RootElement;
-            if (!root.IsObject) return ProjectionResult.Reject("not a JSON object");
-            if (KiroKasLine.Payload(root) is { } payload) return Kas(root, payload, line, ctx);
-            if (root.Str("kind") is not { } kind || root.Obj("data") is not { } data) return ProjectionResult.Empty;
-
-            return kind switch {
-                "Prompt"              => Prompt(data, line, ctx),
-                "AssistantMessage"    => Assistant(data, line, ctx),
-                "ToolResults"         => ToolResults(data, line, ctx),
-                "KiroUsageBackfilled" => UsageBackfill(data, ctx),
-                _                     => ProjectionResult.Empty,
-            };
-        }
+        return kind switch {
+            "Prompt"              => Prompt(data, line, ctx),
+            "AssistantMessage"    => Assistant(data, line, ctx),
+            "ToolResults"         => ToolResults(data, line, ctx),
+            "KiroUsageBackfilled" => UsageBackfill(data, ctx),
+            _                     => ProjectionResult.Empty,
+        };
     }
 
     static readonly long MinSeconds = DateTimeOffset.MinValue.ToUnixTimeSeconds();

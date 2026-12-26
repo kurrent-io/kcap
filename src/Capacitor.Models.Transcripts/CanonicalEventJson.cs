@@ -18,8 +18,8 @@ public static class CanonicalEventJson {
 
     static readonly JsonFormatter Formatter = new(JsonFormatter.Settings.Default.WithPreserveProtoFieldNames(true));
 
-    /// The stored JSON of a payload, with the snake_case names the server persists. `UsageApplied` is
-    /// never stored as itself, so it has no form.
+    /// The stored JSON of a payload, with the snake_case names the server persists. The `UsageApplied` record a
+    /// recording projection returns is never stored, so it has no form; the schema's message of that name has.
     public static string Write(object payload) {
         _ = CanonicalEventTypes.Of(payload);
         return payload switch {
@@ -52,6 +52,10 @@ public static class CanonicalEventJson {
                 CanonicalEventTypes.SubagentStarted             => Parser.Parse<SubagentStarted>(json),
                 CanonicalEventTypes.SessionStarted              => Parser.Parse<SessionStarted>(json),
                 CanonicalEventTypes.InterruptIssued             => Parser.Parse<InterruptIssued>(json),
+                CanonicalEventTypes.InterruptResolved           => Parser.Parse<InterruptResolved>(json),
+                CanonicalEventTypes.ToolProgressReported        => Parser.Parse<ToolProgressReported>(json),
+                CanonicalEventTypes.ToolResultAmended           => Parser.Parse<ToolResultAmended>(json),
+                CanonicalEventTypes.UsageApplied                => Parser.Parse<Kurrent.Agent.Schema.Events.UsageApplied>(json),
                 CanonicalEventTypes.ContextCompacted            => JsonSerializer.Deserialize(json, TranscriptEventJsonContext.Default.ContextCompactedEvent),
                 CanonicalEventTypes.UserMessageRetracted        => JsonSerializer.Deserialize(json, TranscriptEventJsonContext.Default.UserMessageRetractedEvent),
                 CanonicalEventTypes.CodexUsageBackfilled        => JsonSerializer.Deserialize(json, TranscriptEventJsonContext.Default.CodexUsageBackfilledEvent),
