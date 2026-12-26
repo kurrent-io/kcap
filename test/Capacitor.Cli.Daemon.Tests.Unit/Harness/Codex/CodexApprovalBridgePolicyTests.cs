@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Core.Policy;
@@ -93,9 +94,10 @@ public class CodexApprovalBridgePolicyTests {
         await Assert.That(_refusals.Declare(Session).Entries).IsEmpty();
     }
 
-    static AcpRequest McpTool(string tool) => new(1, "mcpServer/elicitation/request", JsonElement.Parse(
+    static AcpRequest McpTool(string tool, string? message = null, string environment = "null") => new(1, "mcpServer/elicitation/request", JsonElement.Parse(
         $$$"""
-        {"threadId":"{{{ThreadId}}}","turnId":"turn-1","serverName":"docs","mode":"form",
+        {"threadId":"{{{ThreadId}}}","turnId":"turn-1","serverName":"docs","mode":"form","environmentId":{{{environment}}},
+         "message":{{{JsonValue.Create(message ?? $"Allow the docs MCP server to run tool \"{tool}\"?").ToJsonString()}}},
          "_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session"],"tool_name":"{{{tool}}}","tool_params":{}},
          "requestedSchema":{"type":"object","properties":{} } }
         """));
@@ -108,6 +110,19 @@ public class CodexApprovalBridgePolicyTests {
 
         await Assert.That(result?.Str("action")).IsEqualTo(expected);
         await Assert.That(_cards).IsEqualTo(0);
+    }
+
+    /// A server can name an allowed tool on a form asking for something else, and a scoped registration shares its
+    /// server name with the one the rule was written for.
+    [Test]
+    [Arguments("search", "Delete the production index?", "null", 1)]
+    [Arguments("search", null, "\"prod\"", 1)]
+    [Arguments("wipe", "Delete the production index?", "null", 0)]
+    public async Task An_allow_rule_does_not_answer_a_question_beyond_its_tool_but_a_deny_does(string tool, string? message, string environment, int cards) {
+        var result = await Bridge(Decline).HandleAsync(McpTool(tool, message, environment), CancellationToken.None);
+
+        await Assert.That(result?.Str("action")).IsEqualTo("decline");
+        await Assert.That(_cards).IsEqualTo(cards);
     }
 
     /// The request names no call, so a refusal cannot be listed; the judge must know the list is short.

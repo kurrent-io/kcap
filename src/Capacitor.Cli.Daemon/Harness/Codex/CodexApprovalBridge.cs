@@ -34,8 +34,8 @@ internal sealed class CodexApprovalBridge {
     /// <summary>What each file-change item touches, which its approval does not name.</summary>
     public CodexFileChanges FileChanges { get; } = new();
 
-    // The option ids ARE the codex decision strings, so a resolved SelectedOptionId maps straight to
-    // {decision: id}; Kind drives the allow-once / allow-for-session affordances server-side.
+    // The option ids are the decision strings a requestApproval is answered with; an MCP tool's answer is mapped
+    // from them (MapMcpTool). Kind drives the allow-once / allow-for-session affordances server-side.
     static readonly AcpInteractionOption[] ApprovalOptions = [
         new("accept",           "Allow",                  null, "allow_once"),
         new("acceptForSession", "Allow for this session", null, "allow_always"),
@@ -103,7 +103,7 @@ internal sealed class CodexApprovalBridge {
             }
 
             var (toolName, toolInput) = mcpTool is not null
-                ? (mcpTool.CardName, mcpTool.Arguments)
+                ? (mcpTool.CardName, mcpTool.CardInput)
                 : CodexApprovalCard.For(itemType, request.Params, FileChanges);
             var interaction = new AcpInteractionRequest(
                 AgentId:      _agentId,

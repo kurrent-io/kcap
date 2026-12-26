@@ -218,7 +218,7 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
         var title = request is null ? "Agent is idle" : Question(request) ? "Agent has a question" : "Permission requested";
         var detail = request is null ? "Ready for your next message."
             : Question(request) ? request.AcpQuestion?.Prompt ?? request.Questions?.Questions.FirstOrDefault()?.Question ?? "Respond in the app."
-            : $"{request.ToolName}: {ToolDetail.From(request.ToolInputJson, notice.Row.WorktreePath ?? notice.Row.RepoPath)}";
+            : $"{request.ToolName}: {ToolDetail.ForPermission(request.ToolName, request.ToolInputJson, notice.Row.WorktreePath ?? notice.Row.RepoPath)}";
         var body = $"{AgentLabel(notice.Row)}\n{detail}";
         if (body.Length > 300) body = body[..299] + "…";
         _notices.Add(notice.Id, notice);

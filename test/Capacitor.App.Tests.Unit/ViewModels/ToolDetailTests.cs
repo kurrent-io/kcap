@@ -24,6 +24,23 @@ public class ToolDetailTests {
     }
 
     [Test]
+    public async Task Approving_an_mcp_call_lists_every_argument() {
+        await Assert.That(ToolDetail.ForPermission("mcp__kcap-flows__start_flow",
+                """{"definition_id":"spec-review","description":"Check\nit twice","wait":false,"target":{"ref":"main"}}"""))
+            .IsEqualTo("definition_id: spec-review\ndescription: Check it twice\nwait: false\ntarget: {\"ref\":\"main\"}");
+        await Assert.That(ToolDetail.ForPermission("Bash", """{"command":"ls","description":"List files"}""")).IsEqualTo("List files");
+    }
+
+    /// Arguments left out are counted, so the list never reads as the whole call.
+    [Test]
+    public async Task Approving_an_mcp_call_says_how_many_arguments_it_leaves_out() {
+        var input = "{" + string.Join(',', Enumerable.Range(1, 15).Select(i => $"\"a{i}\":{i}")) + "}";
+        var lines = ToolDetail.ForPermission("mcp__docs__search", input).Split('\n');
+        await Assert.That(lines[^2]).IsEqualTo("a12: 12");
+        await Assert.That(lines[^1]).IsEqualTo("+3 more");
+    }
+
+    [Test]
     public async Task AskUserQuestion_uses_the_first_question_text() {
         await Assert.That(ToolDetail.From("""{"questions":[{"question":"Pick one","options":[{"label":"A"}]}]}"""))
             .IsEqualTo("Pick one");

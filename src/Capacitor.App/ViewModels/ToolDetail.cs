@@ -14,6 +14,7 @@ public static class ToolDetail {
     /// A question is read rather than scanned — the row wraps it instead of eliding — so the only
     /// cap on it is the one that keeps an unbounded prompt out of a notification body.
     const int MaxQuestionLength = 400;
+    const int MaxArguments = 12;
     const string WorktreesSegment = "/.capacitor/worktrees/";
 
     static readonly string[] Keys = [
@@ -24,6 +25,24 @@ public static class ToolDetail {
 
     public static string From(string? inputJson, string? root = null, ToolCategory category = ToolCategory.Other) =>
         Read(inputJson, root, category, elidePaths: true).Text;
+
+    /// What a person approving a call reads. An MCP tool's arguments have no known key that says what the call
+    /// does, so each one is listed.
+    public static string ForPermission(string toolName, string? inputJson, string? root = null) {
+        if (!toolName.StartsWith("mcp__", StringComparison.Ordinal) || string.IsNullOrEmpty(inputJson)) return From(inputJson, root);
+        try {
+            using var doc = JsonDocument.Parse(inputJson);
+            if (!doc.RootElement.IsObject) return "";
+            var lines = doc.RootElement.EnumerateObject()
+                .Select(p => TextElision.Middle(OneLine($"{p.Name}: {(p.Value.IsString ? p.Value.GetString() : p.Value.GetRawText())}"), MaxQuestionLength))
+                .ToList();
+            return lines.Count <= MaxArguments
+                ? string.Join('\n', lines)
+                : string.Join('\n', lines.Take(MaxArguments).Append($"+{lines.Count - MaxArguments} more"));
+        } catch (JsonException) {
+            return "";
+        }
+    }
 
     /// Chat trims paths against the row's measured width; notification and permission summaries
     /// use From's character budget instead.
@@ -184,6 +203,10 @@ public static class ToolDetail {
         }
         return rest.Length == 0 ? path : rest;
     }
+
+    /// Keeps every line's text, so what follows a break is not dropped unseen.
+    static string OneLine(string text) =>
+        string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     static string FirstLine(string text) {
         var line = text.Trim();

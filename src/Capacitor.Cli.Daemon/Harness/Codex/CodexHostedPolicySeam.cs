@@ -39,6 +39,11 @@ internal sealed class CodexHostedPolicySeam(
             if (sessionId is null) return CodexHostedVerdict.Forward;
 
             var evaluation = PolicyEngine.Evaluate(snapshot, action, EvaluationMode.Full);
+
+            // A deny holds whoever wrote the question; a yes to one that may ask for more than the call is a person's.
+            if (evaluation.Outcome != PolicyOutcome.Deny && CodexMcpToolApproval.From(method, request) is { IsStandard: false })
+                return CodexHostedVerdict.Forward;
+
             switch (evaluation.Outcome) {
                 case PolicyOutcome.Allow:
                     Emit(sessionId, action, evaluation, "allow", "allow", null);
