@@ -56,7 +56,7 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
 
         _store = new HistoryEventStore(_connectionString, new RawRowSerializer {
             Writing = reached is null ? null : row => { if (row.Type == ControlRow.Committed) reached(CommitPoint.InTransaction); },
-        }, maxPages);
+        }, time, maxPages);
     }
 
     Action<CommitPoint>? Reached { get; }
