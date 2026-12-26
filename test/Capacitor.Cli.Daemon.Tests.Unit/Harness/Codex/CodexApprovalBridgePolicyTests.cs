@@ -21,6 +21,10 @@ public class CodexApprovalBridgePolicyTests {
             outcome: allow
           - match: { kind: shell, command: "rm -rf *" }
             outcome: deny
+          - match: { kind: mcp_tool, server: docs, tool: search }
+            outcome: allow
+          - match: { kind: mcp_tool, server: docs, tool: wipe }
+            outcome: deny
         """;
 
     readonly PermissionRefusalLedger _refusals = new();
@@ -87,5 +91,36 @@ public class CodexApprovalBridgePolicyTests {
 
         await Assert.That(_cards).IsEqualTo(1);
         await Assert.That(_refusals.Declare(Session).Entries).IsEmpty();
+    }
+
+    static AcpRequest McpTool(string tool) => new(1, "mcpServer/elicitation/request", JsonElement.Parse(
+        $$$"""
+        {"threadId":"{{{ThreadId}}}","turnId":"turn-1","serverName":"docs","mode":"form",
+         "_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session"],"tool_name":"{{{tool}}}","tool_params":{}},
+         "requestedSchema":{"type":"object","properties":{} } }
+        """));
+
+    [Test]
+    [Arguments("search", "accept")]
+    [Arguments("wipe", "decline")]
+    public async Task An_mcp_tool_rule_decides_without_a_card(string tool, string expected) {
+        var result = await Bridge(Allow).HandleAsync(McpTool(tool), CancellationToken.None);
+
+        await Assert.That(result?.Str("action")).IsEqualTo(expected);
+        await Assert.That(_cards).IsEqualTo(0);
+    }
+
+    /// The request names no call, so a refusal cannot be listed; the judge must know the list is short.
+    [Test]
+    public async Task A_declined_mcp_tool_leaves_the_declared_refusals_incomplete() {
+        await Assert.That(_refusals.Declare(Session).Complete).IsFalse();
+        var bridge = Bridge(Decline);
+        await Assert.That(_refusals.Declare(Session).Complete).IsTrue();
+
+        var result = await bridge.HandleAsync(McpTool("publish"), CancellationToken.None);
+
+        await Assert.That(result?.Str("action")).IsEqualTo("decline");
+        await Assert.That(_cards).IsEqualTo(1);
+        await Assert.That(_refusals.Declare(Session).Complete).IsFalse();
     }
 }

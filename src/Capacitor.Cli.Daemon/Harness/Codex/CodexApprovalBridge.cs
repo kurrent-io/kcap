@@ -8,8 +8,9 @@ namespace Capacitor.Cli.Daemon.Harness.Codex;
 
 /// <summary>
 /// Interactive approval bridge for hosted Codex on app-server: a server-initiated
-/// <c>*/requestApproval</c> is forwarded to the user through the shared ACP interaction channel and the
-/// user's decision is mapped back to the codex wire shape. Mirrors <see cref="Acp.AcpInteractionBridge"/>.
+/// <c>*/requestApproval</c>, or an elicitation asking to run an MCP tool, is forwarded to the user through the
+/// shared ACP interaction channel and the user's decision is mapped back to the codex wire shape. Mirrors
+/// <see cref="Acp.AcpInteractionBridge"/>.
 ///
 /// <para>Fail-closed by construction: only a recognized affirmative outcome carrying a known option id
 /// grants; every other case (no params, no thread id, timeout, thrown delegate, non-affirmative or
@@ -41,6 +42,8 @@ internal sealed class CodexApprovalBridge {
         new("decline",          "Deny",                   null, "reject_once"),
     ];
 
+    static readonly AcpInteractionOption[] OnceOnlyOptions = [.. ApprovalOptions.Where(o => o.OptionId != "acceptForSession")];
+
     // Approval grants only on an allow-family outcome. Excludes the ACP "answered" outcome — that is an
     // elicitation result, and this bridge handles approvals only.
     static readonly HashSet<string> AffirmativeOutcomes = ["allow", "allow_once", "allow_always"];
@@ -63,9 +66,11 @@ internal sealed class CodexApprovalBridge {
     public async Task<JsonElement?> HandleAsync(AcpRequest request, CancellationToken ct) {
         var method = request.Method;
 
-        // Non-approval server requests (elicitation / requestUserInput / unknown) keep the always-decline
-        // shapes; interactive elicitation is out of scope here.
-        if (!method.EndsWith("/requestApproval", StringComparison.Ordinal))
+        var mcpTool = CodexMcpToolApproval.From(method, request.Params);
+
+        // Every other server request (a form elicitation / requestUserInput / unknown) has no answer a
+        // yes/no card can give, so it is declined.
+        if (mcpTool is null && !method.EndsWith("/requestApproval", StringComparison.Ordinal))
             return DeclineNonApproval(method);
 
         // The permissions grant is a distinct {permissions,scope} response with no decision enum. Route it
@@ -75,7 +80,9 @@ internal sealed class CodexApprovalBridge {
         var isPermissionsGrant = string.Equals(itemType, "permissions", StringComparison.OrdinalIgnoreCase)
                               || string.Equals(itemType, "permission",  StringComparison.OrdinalIgnoreCase);
 
-        JsonElement Deny() => isPermissionsGrant ? EmptyGrant() : DeclineDecision();
+        JsonElement Deny() => mcpTool is not null ? ElicitationAction("decline")
+                            : isPermissionsGrant  ? EmptyGrant()
+                            : DeclineDecision();
 
         try {
             // Correlate on the request's OWN params: no thread id means the server can't correlate — deny.
@@ -89,12 +96,15 @@ internal sealed class CodexApprovalBridge {
             // grant changes what the agent may do rather than running a call, so it stays the human's.
             if (!isPermissionsGrant && _policy is { } policy && request.Params is { } governed) {
                 switch (await policy.EvaluateAsync(method, governed, ct).ConfigureAwait(false)) {
-                    case CodexHostedVerdict.Accept:  return ToElement(new JsonObject { ["decision"] = "accept" });
-                    case CodexHostedVerdict.Decline: return DeclineDecision();
+                    case CodexHostedVerdict.Accept:
+                        return mcpTool is not null ? ElicitationAction("accept") : ToElement(new JsonObject { ["decision"] = "accept" });
+                    case CodexHostedVerdict.Decline: return Deny();
                 }
             }
 
-            var (toolName, toolInput) = CodexApprovalCard.For(itemType, request.Params, FileChanges);
+            var (toolName, toolInput) = mcpTool is not null
+                ? (mcpTool.CardName, mcpTool.Arguments)
+                : CodexApprovalCard.For(itemType, request.Params, FileChanges);
             var interaction = new AcpInteractionRequest(
                 AgentId:      _agentId,
                 AcpSessionId: threadId,
@@ -103,7 +113,7 @@ internal sealed class CodexApprovalBridge {
                 ToolInput:    toolInput,
                 ToolCallId:   request.Params?.Str("itemId"),
                 Prompt:       null,
-                Options:      ApprovalOptions,
+                Options:      mcpTool is { OffersSession: false } ? OnceOnlyOptions : ApprovalOptions,
                 IsMultiSelect: false);
 
             using var cap        = new CancellationTokenSource(_timeout, _time);
@@ -118,6 +128,7 @@ internal sealed class CodexApprovalBridge {
             }
 
             if (isPermissionsGrant) return MapPermissionsGrant(decision, request.Params);
+            if (mcpTool is not null) return MapMcpTool(decision, mcpTool) ?? DeclineRecorded();
 
             var mapped = MapDecision(decision);
             if (mapped.GetProperty("decision").GetString() == "decline" && request.Params is { } refused)
@@ -144,6 +155,20 @@ internal sealed class CodexApprovalBridge {
             ? ToElement(new JsonObject { ["decision"] = decision.SelectedOptionId })
             : DeclineDecision();
 
+    // Null unless the user said yes. Codex remembers a yes only for the scope named in _meta.persist, and only
+    // where the request offered that scope.
+    static JsonElement? MapMcpTool(AcpInteractionDecision decision, CodexMcpToolApproval mcpTool) =>
+        !AffirmativeOutcomes.Contains(decision.Outcome) ? null : decision.SelectedOptionId switch {
+            "accept"                                      => ElicitationAction("accept"),
+            "acceptForSession" when mcpTool.OffersSession => ToElement(new JsonObject {
+                ["action"] = "accept",
+                ["_meta"]  = new JsonObject { ["persist"] = "session" },
+            }),
+            _ => null,
+        };
+
+    static JsonElement ElicitationAction(string action) => ToElement(new JsonObject { ["action"] = action });
+
     // Grant echoes the requested profile only when it is a well-formed object — an affirmative decision
     // over an absent/non-object profile falls to the empty grant rather than an affirmative-scoped empty
     // one (never grant a profile we can't read back). Deny is a valid empty grant.
@@ -167,9 +192,7 @@ internal sealed class CodexApprovalBridge {
     static JsonElement DeclineNonApproval(string method) {
         var isElicitation = method.Contains("elicitation", StringComparison.Ordinal)
                          || method.Contains("requestUserInput", StringComparison.Ordinal);
-        return ToElement(isElicitation
-            ? new JsonObject { ["action"]   = "decline" }
-            : new JsonObject { ["decision"] = "decline" });
+        return isElicitation ? ElicitationAction("decline") : DeclineDecision();
     }
 
     // The item type from item/<type>/requestApproval — routes the permissions grant and labels the prompt.

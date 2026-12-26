@@ -92,6 +92,8 @@ internal sealed class CodexHostedPolicySeam(
     /// against the one the agent runs in.</summary>
     CanonicalAction? Action(string method, JsonElement request) {
         var cwd = request.Str("cwd") ?? workingDirectory;
+        if (CodexMcpToolApproval.From(method, request) is { } mcpTool) return mcpTool.Action(cwd);
+
         switch (ItemType(method)) {
             case "commandExecution" when CodexApprovalRequest.PlainCommand(request) is { } command: {
                 using var input = JsonDocument.Parse(new JsonObject { ["command"] = command }.ToJsonString());
