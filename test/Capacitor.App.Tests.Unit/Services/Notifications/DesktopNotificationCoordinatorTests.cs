@@ -362,6 +362,25 @@ public class DesktopNotificationCoordinatorTests {
         await Assert.That(h.Permissions.Picked.Single()).IsEqualTo(("srv-1", "once-42"));
     }
 
+    /// The notice shows one line, so an MCP call's arguments and environment are read on the card before a yes.
+    [Test]
+    [Arguments("codex", false)]
+    [Arguments("", false)]
+    [Arguments("claude", true)]
+    public async Task An_mcp_call_is_allowed_from_its_notice_only_where_the_server_cannot_word_the_question(string vendor, bool allows) {
+        using var h = new Harness();
+        h.Permissions.Add(new PendingPermissionRequest(new PermissionPendingDto(
+            "mcp-1", "a1", "s1", vendor, "mcp__docs__search", null, null, false, false, "2026-09-19T12:00:00Z",
+            SupportsAllowOnce: true, SupportsAllowAlways: true)));
+        var notification = h.Sink.Shown.Single();
+
+        await Assert.That(notification.Actions.Select(a => a.Id)).IsEquivalentTo(allows ? new[] { "allow", "always", "decline" } : ["open", "decline"]);
+
+        if (allows) return;
+        h.Sink.Callbacks[notification.Id]("allow");
+        await Assert.That(h.Permissions.Resolved).IsEmpty();
+    }
+
     [Test]
     [Arguments("allow_once", "allow")]
     [Arguments("allow_always", "always")]
