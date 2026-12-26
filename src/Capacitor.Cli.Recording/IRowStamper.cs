@@ -8,6 +8,10 @@ public interface IRowStamper {
     /// again.</summary>
     LineStamp? StampFor(int lineNumber, string rawLine);
 
+    /// <summary>False while what it knows of the lines can't be read, so that an answer now may not be the one it gives
+    /// later.</summary>
+    bool IsReady => true;
+
     /// <summary>The server or the spool now holds every line through <paramref name="throughLine"/>.</summary>
     void Acknowledged(int throughLine);
 }

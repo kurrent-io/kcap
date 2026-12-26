@@ -29,6 +29,56 @@ public sealed class ClaudeTranscriptContext(string sessionId) : TranscriptContex
     /// The records descending from the open prompt, so its own answer can be told from a re-delivered
     /// answer to another prompt.
     internal HashSet<string>? OpenLine { get; set; }
+
+    public override int? StateVersion => 1;
+
+    const string UsageKey            = "usage";
+    const string OpenPromptKey       = "open_prompt";
+    const string OpenPromptParentKey = "open_prompt_parent";
+    const string OpenRecord          = "open_record:";
+    const string RetractedBy         = "retracted_by:";
+    const string AnsweredPrompt      = "answered:";
+
+    public override void SaveState(IDictionary<string, string> state) {
+        if (PreviousUsage is { } usage) state[UsageKey] = usage.GetRawText();
+
+        // An open prompt and its records are set and cleared together.
+        if (UnansweredPrompt is { } open) {
+            state[OpenPromptKey] = open.Id.ToString("N");
+            if (open.ParentUuid is { } parent) state[OpenPromptParentKey] = parent;
+            foreach (var record in OpenLine ?? []) state[OpenRecord + record] = "";
+        }
+
+        foreach (var (prompt, cancelled) in Retractions ?? []) state[$"{RetractedBy}{prompt:N}"] = cancelled.ToString("N");
+        foreach (var prompt in Answered ?? []) state[$"{AnsweredPrompt}{prompt:N}"] = "";
+    }
+
+    public override void RestoreState(IReadOnlyDictionary<string, string> state) {
+        if (state.TryGetValue(OpenPromptKey, out var open)) {
+            UnansweredPrompt = (ContinuationText.Id(open), state.GetValueOrDefault(OpenPromptParentKey));
+            OpenLine         = new(StringComparer.OrdinalIgnoreCase);
+        }
+
+        foreach (var (key, value) in state) {
+            if (key is OpenPromptKey || key is OpenPromptParentKey && UnansweredPrompt is not null) continue;
+
+            if (key == UsageKey) PreviousUsage = Usage(value);
+            else if (key.StartsWith(OpenRecord, StringComparison.Ordinal) && OpenLine is { } records) records.Add(key[OpenRecord.Length..]);
+            else if (key.StartsWith(RetractedBy, StringComparison.Ordinal)) (Retractions ??= []).Add(ContinuationText.Id(key[RetractedBy.Length..]), ContinuationText.Id(value));
+            else if (key.StartsWith(AnsweredPrompt, StringComparison.Ordinal)) (Answered ??= []).Add(ContinuationText.Id(key[AnsweredPrompt.Length..]));
+            else throw ContinuationText.Unknown(key);
+        }
+    }
+
+    static JsonElement Usage(string json) {
+        try {
+            using var document = JsonDocument.Parse(json);
+
+            return document.RootElement.Clone();
+        } catch (JsonException e) {
+            throw new FormatException("The saved usage is not readable", e);
+        }
+    }
 }
 
 /// Claude Code's project transcript (`~/.claude/projects/&lt;slug&gt;/&lt;session&gt;.jsonl`): one JSON
@@ -123,15 +173,18 @@ public sealed class ClaudeTranscriptEvents : ITranscriptProjection {
         public IReadOnlyList<CanonicalEvent> Events => _events;
 
         /// The record's usage, for its first emitted event only.
-        public (TokenUsage Usage, long? CacheCreation)? Usage { get; init; }
+        public (TokenUsage Counts, long? CacheCreation, bool IsRepeat)? Usage { get; init; }
 
         public void Add(int blockIndex, IMessage payload, Struct? claudeCode, IReadOnlyList<TranscriptAttachment>? attachments = null) {
             if (claudeCode is not null) SchemaExtensions.Of(payload)![ClaudeCodeExtension.Slug] = claudeCode;
             var first = _events.Count == 0;
             var id    = first ? record.Id : TranscriptIds.ClaudeBlock(record.Id, blockIndex);
-            var usage = first ? Usage : null;
+            var usage = first && Usage is { IsRepeat: false } ? Usage : null;
+            var again = first && Usage is { IsRepeat: true } ? Usage : null;
             _events.Add(new CanonicalEvent(CanonicalEventTypes.Of(payload), payload, id, record.At, record.RecordTimestamp, record.CausedBy,
-                Usage: usage?.Usage, CacheCreationTokens: usage?.CacheCreation, Attachments: attachments is { Count: > 0 } ? attachments : null));
+                Usage: usage?.Counts, CacheCreationTokens: usage?.CacheCreation, Attachments: attachments is { Count: > 0 } ? attachments : null) {
+                RepeatedUsage = again?.Counts, RepeatedCacheCreationTokens = again?.CacheCreation,
+            });
         }
     }
 
@@ -395,17 +448,17 @@ public sealed class ClaudeTranscriptEvents : ITranscriptProjection {
         return emitter.Events;
     }
 
-    /// The record's usage when it is new: compared against the memory and then stored, whether or not the
-    /// record goes on to emit anything. A record without usage leaves the memory as it was.
-    static (TokenUsage, long?)? UsageOf(JsonElement message, ClaudeTranscriptContext ctx) {
+    /// The record's usage, and whether it repeats the last one: compared against the memory and then stored, whether or
+    /// not the record goes on to emit anything. A record without usage leaves the memory as it was.
+    static (TokenUsage, long?, bool)? UsageOf(JsonElement message, ClaudeTranscriptContext ctx) {
         if (message.Obj("usage") is not { } usage) return null;
 
         // The whole object, so a field outside the canonical counts still tells two responses apart.
         var repeat        = ctx.PreviousUsage is { } previous && JsonElement.DeepEquals(previous, usage);
         ctx.PreviousUsage = usage.Clone();
-        if (repeat || UsageOf(message) is not { } token) return null;
+        if (UsageOf(message) is not { } token) return null;
 
-        return (token, usage.Num("cache_creation_input_tokens") is > 0 and var cacheWrite ? cacheWrite : null);
+        return (token, usage.Num("cache_creation_input_tokens") is > 0 and var cacheWrite ? cacheWrite : null, repeat);
     }
 
     /// The usage one record reports, whatever came before it; null when it reports none.
