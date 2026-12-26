@@ -105,6 +105,26 @@ public class DesktopNotificationCoordinatorTests {
         await Assert.That(h.Sink.Shown.Count).IsEqualTo(1);
     }
 
+    /// After a server restart the reconnect marks a held prompt as one only its terminal answers, but macOS keeps the answers
+    /// the notice was posted with. Pressing one opens the agent where the prompt waits and answers nothing.
+    [Test]
+    public async Task An_answer_on_a_notice_whose_prompt_came_to_wait_at_the_terminal_opens_the_agent() {
+        using var h = new Harness();
+        h.Directory.Rows.Clear();
+        h.Directory.Rows.AddOrUpdate(Row(kind: "attached"));
+        var entry = PermissionEntries.ServerEntry();
+        h.Permissions.Add(entry);
+        var notification = h.Sink.Shown.Single();
+
+        entry.Answerable = false;
+        h.Permissions.Cache.AddOrUpdate(entry);
+        h.Sink.Callbacks[notification.Id]("allow");
+
+        await Assert.That(h.Permissions.Resolved).IsEmpty();
+        await Assert.That(h.Opened.Select(r => r.Id)).IsEquivalentTo(["a1"]);
+        await Assert.That(h.Sink.Closed).Contains(notification.Id);
+    }
+
     public enum Held { Here, OnServer, RecordedOnly }
 
     /// An attached session's permission a hook waits on kcap for is answered from the notice, as any agent's is. One the
