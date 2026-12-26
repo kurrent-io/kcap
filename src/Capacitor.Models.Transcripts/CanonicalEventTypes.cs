@@ -20,6 +20,9 @@ public static class CanonicalEventTypes {
     public const string AntigravityUsageBackfilled  = "AntigravityUsageBackfilled";
     public const string CopilotUsageBackfilled      = "CopilotUsageBackfilled";
     public const string CopilotSessionMetrics       = "CopilotSessionMetrics";
+    public const string ToolProgressReported        = "ToolProgressReported";
+    public const string ToolResultAmended           = "ToolResultAmended";
+    public const string InterruptResolved           = "InterruptResolved";
 
     public static string Of(object payload) => payload switch {
         Kurrent.Agent.Schema.Events.UserMessageReceived         => UserMessageReceived,
@@ -28,7 +31,9 @@ public static class CanonicalEventTypes {
         Kurrent.Agent.Schema.Events.AssistantToolCallsGenerated => AssistantToolCallsGenerated,
         Kurrent.Agent.Schema.Events.ToolResultReceived          => ToolResultReceived,
         Kurrent.Agent.Schema.Events.SessionStarted              => SessionStarted,
-        Transcripts.UsageApplied                                => UsageApplied,
+        Kurrent.Agent.Schema.Events.ToolProgressReported        => ToolProgressReported,
+        Kurrent.Agent.Schema.Events.ToolResultAmended           => ToolResultAmended,
+        Transcripts.UsageApplied or Kurrent.Agent.Schema.Events.UsageApplied => UsageApplied,
         Kurrent.Agent.Schema.Events.SubagentCompleted           => SubagentCompleted,
         Kurrent.Agent.Schema.Events.SubagentStarted             => SubagentStarted,
         ContextCompactedEvent                                   => ContextCompacted,
@@ -37,6 +42,7 @@ public static class CanonicalEventTypes {
         Harness.Kiro.KiroUsageBackfill                          => KiroUsageBackfilled,
         Harness.Muse.MuseUsageBackfill                          => MuseUsageBackfilled,
         Kurrent.Agent.Schema.Events.InterruptIssued             => InterruptIssued,
+        Kurrent.Agent.Schema.Events.InterruptResolved           => InterruptResolved,
         Harness.Antigravity.AntigravityUsageBackfill            => AntigravityUsageBackfilled,
         Harness.Copilot.CopilotUsageBackfill                    => CopilotUsageBackfilled,
         Harness.Copilot.CopilotSessionMetrics                   => CopilotSessionMetrics,

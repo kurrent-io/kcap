@@ -40,75 +40,68 @@ public sealed class ClaudeTranscriptEvents : ITranscriptProjection {
 
     public TranscriptContext CreateContext(string sessionId, string? agentId) => new ClaudeTranscriptContext(sessionId);
 
-    public ProjectionResult Project(string line, int lineNumber, DateTimeOffset receivedAt, TranscriptContext context) {
-        if (string.IsNullOrWhiteSpace(line)) return ProjectionResult.Reject("empty line");
-        JsonDocument doc;
-        try { doc = JsonDocument.Parse(line); } catch (JsonException ex) { return ProjectionResult.Reject($"not JSON: {ex.Message}"); }
+    public ProjectionResult Project(string line, int lineNumber, DateTimeOffset receivedAt, TranscriptContext context) =>
+        TranscriptLine.Read(line, root => Project(root, line, lineNumber, receivedAt, (ClaudeTranscriptContext)context));
 
-        using (doc) {
-            var root = doc.RootElement;
-            if (!root.IsObject) return ProjectionResult.Reject("not a JSON object");
-
-            // Only a record the projection reads needs a usable id; every other type is ignored
-            // whatever its uuid holds. A prompt or notification that lands mid-turn is one such
-            // record: an `attachment` rather than the `user` line it would otherwise be — and the
-            // attachments that are anything else are settled here, before the id is read.
-            var ctx  = (ClaudeTranscriptContext)context;
-            var type = root.Str("type");
-            // Followed through every record, the ones ignored below included: they sit between a prompt and its answer.
-            if (ctx.OpenLine is { } openLine && root.Str("parentUuid") is { } fromId && openLine.Contains(fromId)
-             && root.Str("uuid") is { } selfId && Guid.TryParse(selfId, out _)) openLine.Add(selfId);
-            (string Prompt, string Content)? command = type == "system" && root.Str("subtype") == "local_command" ? LocalCommand(root) : null;
-            var compaction = type == "system" ? CompactionBoundary(root) : null;
-            if (type is not ("user" or "assistant" or "attachment") && command is null && compaction is null) {
-                // The server's noise types never reach its usage memory, so a response's blocks may straddle one.
-                if (type is not (null or "progress" or "system" or "file-history-snapshot" or "queue-operation" or "pr-link" or "last-prompt" or "ai-title" or "custom-title"))
-                    ctx.PreviousUsage = null;
-                return ProjectionResult.Empty;
-            }
-
-            var queued = type == "attachment" ? QueuedCommand(root) : null;
-            if (type == "attachment" && queued is null) {
+    internal static ProjectionResult Project(JsonElement root, string line, int lineNumber, DateTimeOffset receivedAt, ClaudeTranscriptContext ctx) {
+        // Only a record the projection reads needs a usable id; every other type is ignored
+        // whatever its uuid holds. A prompt or notification that lands mid-turn is one such
+        // record: an `attachment` rather than the `user` line it would otherwise be — and the
+        // attachments that are anything else are settled here, before the id is read.
+        var type = root.Str("type");
+        // Followed through every record, the ones ignored below included: they sit between a prompt and its answer.
+        if (ctx.OpenLine is { } openLine && root.Str("parentUuid") is { } fromId && openLine.Contains(fromId)
+         && root.Str("uuid") is { } selfId && Guid.TryParse(selfId, out _)) openLine.Add(selfId);
+        (string Prompt, string Content)? command = type == "system" && root.Str("subtype") == "local_command" ? LocalCommand(root) : null;
+        var compaction = type == "system" ? CompactionBoundary(root) : null;
+        if (type is not ("user" or "assistant" or "attachment") && command is null && compaction is null) {
+            // The server's noise types never reach its usage memory, so a response's blocks may straddle one.
+            if (type is not (null or "progress" or "system" or "file-history-snapshot" or "queue-operation" or "pr-link" or "last-prompt" or "ai-title" or "custom-title"))
                 ctx.PreviousUsage = null;
-                return IsResumeHook(root)
-                    ? ProjectionResult.Empty with { RestartedAt = TranscriptTime.Resolve(root.Str("timestamp"), receivedAt).At }
-                    : ProjectionResult.Empty;
-            }
-
-            Guid recordId;
-            switch (root.Prop("uuid")) {
-                case null:
-                    recordId = TranscriptIds.ClaudeFallback(lineNumber, line);
-                    break;
-                case { IsString: true } uuid when Guid.TryParse(uuid.GetString(), out var parsed):
-                    recordId = parsed;
-                    break;
-                default:
-                    return ProjectionResult.Reject("uuid is not a GUID");
-            }
-
-            // Every valid record but an assistant or system one re-arms the usage memory, and an assistant one closes
-            // the open prompt, as the server's does; only the prompt's own answer marks it answered. A rejected one,
-            // above, touches nothing.
-            if (type is not ("assistant" or "system")) ctx.PreviousUsage = null;
-            if (type == "assistant" && ctx.UnansweredPrompt is { } open) {
-                if (root.Str("parentUuid") is { } answering && ctx.OpenLine?.Contains(answering) == true) (ctx.Answered ??= []).Add(open.Id);
-                ctx.UnansweredPrompt = null;
-                ctx.OpenLine         = null;
-            }
-
-            var (at, recordTimestamp) = TranscriptTime.Resolve(root.Str("timestamp"), receivedAt);
-            var record = new Record(recordId, at, recordTimestamp, root.Str("parentUuid"), root.Bool("isSidechain") == true, ctx.SessionId);
-
-            return ProjectionResult.Of(type switch {
-                "user"      => ProjectUser(root, record, ctx),
-                "assistant" => ProjectAssistant(root, record, ctx),
-                "system"    => compaction is { } compacted
-                    ? [new CanonicalEvent(CanonicalEventTypes.ContextCompacted, compacted, record.Id, record.At, record.RecordTimestamp, record.CausedBy)]
-                    : ProjectLocalCommand(command!.Value, root, record),
-                _           => ProjectAttachment(queued!.Value, root, record),
-            });
+            return ProjectionResult.Empty;
         }
+
+        var queued = type == "attachment" ? QueuedCommand(root) : null;
+        if (type == "attachment" && queued is null) {
+            ctx.PreviousUsage = null;
+            return IsResumeHook(root)
+                ? ProjectionResult.Empty with { RestartedAt = TranscriptTime.Resolve(root.Str("timestamp"), receivedAt).At }
+                : ProjectionResult.Empty;
+        }
+
+        Guid recordId;
+        switch (root.Prop("uuid")) {
+            case null:
+                recordId = TranscriptIds.ClaudeFallback(lineNumber, line);
+                break;
+            case { IsString: true } uuid when Guid.TryParse(uuid.GetString(), out var parsed):
+                recordId = parsed;
+                break;
+            default:
+                return ProjectionResult.Reject("uuid is not a GUID");
+        }
+
+        // Every valid record but an assistant or system one re-arms the usage memory, and an assistant one closes
+        // the open prompt, as the server's does; only the prompt's own answer marks it answered. A rejected one,
+        // above, touches nothing.
+        if (type is not ("assistant" or "system")) ctx.PreviousUsage = null;
+        if (type == "assistant" && ctx.UnansweredPrompt is { } open) {
+            if (root.Str("parentUuid") is { } answering && ctx.OpenLine?.Contains(answering) == true) (ctx.Answered ??= []).Add(open.Id);
+            ctx.UnansweredPrompt = null;
+            ctx.OpenLine         = null;
+        }
+
+        var (at, recordTimestamp) = TranscriptTime.Resolve(root.Str("timestamp"), receivedAt);
+        var record = new Record(recordId, at, recordTimestamp, root.Str("parentUuid"), root.Bool("isSidechain") == true, ctx.SessionId);
+
+        return ProjectionResult.Of(type switch {
+            "user"      => ProjectUser(root, record, ctx),
+            "assistant" => ProjectAssistant(root, record, ctx),
+            "system"    => compaction is { } compacted
+                ? [new CanonicalEvent(CanonicalEventTypes.ContextCompacted, compacted, record.Id, record.At, record.RecordTimestamp, record.CausedBy)]
+                : ProjectLocalCommand(command!.Value, root, record),
+            _           => ProjectAttachment(queued!.Value, root, record),
+        });
     }
 
     /// The one trace a resume leaves in the transcript. An async hook's response carries the same name
@@ -407,19 +400,28 @@ public sealed class ClaudeTranscriptEvents : ITranscriptProjection {
     static (TokenUsage, long?)? UsageOf(JsonElement message, ClaudeTranscriptContext ctx) {
         if (message.Obj("usage") is not { } usage) return null;
 
+        // The whole object, so a field outside the canonical counts still tells two responses apart.
+        var repeat        = ctx.PreviousUsage is { } previous && JsonElement.DeepEquals(previous, usage);
+        ctx.PreviousUsage = usage.Clone();
+        if (repeat || UsageOf(message) is not { } token) return null;
+
+        return (token, usage.Num("cache_creation_input_tokens") is > 0 and var cacheWrite ? cacheWrite : null);
+    }
+
+    /// The usage one record reports, whatever came before it; null when it reports none.
+    internal static TokenUsage? UsageOf(JsonElement message) {
+        if (message.Obj("usage") is not { } usage) return null;
+
         var input      = usage.Num("input_tokens");
         var output     = usage.Num("output_tokens");
         var cacheRead  = usage.Num("cache_read_input_tokens");
         var cacheWrite = usage.Num("cache_creation_input_tokens");
         var reasoning  = usage.Num("reasoning_tokens");
         var total      = usage.Num("total_tokens");
-        // The whole object, so a field outside the canonical counts still tells two responses apart.
-        var repeat     = ctx.PreviousUsage is { } previous && JsonElement.DeepEquals(previous, usage);
-        ctx.PreviousUsage = usage.Clone();
-        var extras = StructOf(usage);
+        var extras     = StructOf(usage);
         foreach (var key in CanonicalUsageKeys) extras.Fields.Remove(key);
         var additive = input is not null || output is not null || cacheRead is not null || cacheWrite is not null;
-        if (repeat || !additive && reasoning is null && total is null && extras.Fields.Count == 0) return null;
+        if (!additive && reasoning is null && total is null && extras.Fields.Count == 0) return null;
 
         // A vendor's own total wins: the agent schema maps it to the canonical slot as reported. The computed total is
         // the four additive counts, so a usage with none of them gets no total rather than a reported zero.
@@ -432,7 +434,7 @@ public sealed class ClaudeTranscriptEvents : ITranscriptProjection {
         if (reasoning is { } t) token.ReasoningTokens    = t;
         if (message.Str("model") is { } model) token.Model = model;
         if (extras.Fields.Count > 0) token.AdditionalCounts = extras;
-        return (token, cacheWrite is > 0 ? cacheWrite : null);
+        return token;
     }
 
     /// Every other usage key rides `additional_counts` verbatim, as the agent schema's producers write it:

@@ -1,6 +1,6 @@
 # kcap CLI
 
-**File paths:** CLI source at `src/Capacitor.Cli/`, shared core at `src/Capacitor.Cli.Core/`, transcript normalization at `src/Capacitor.Models.Transcripts/`, transcript recorder at `src/Capacitor.Cli.Recording/`, the usage-data catalog at `src/Capacitor.Telemetry.Catalog/` (dependency-free, so kcap-server references it through its submodule), daemon at `src/Capacitor.Cli.Daemon/`, desktop app at `src/Capacitor.App/`, npm packages at `npm/`, Claude Code plugin at `kcap/`.
+**File paths:** CLI source at `src/Capacitor.Cli/`, shared core at `src/Capacitor.Cli.Core/`, transcript normalization at `src/Capacitor.Models.Transcripts/`, the tool-call presenter over it at `src/Capacitor.Models.ToolViews/`, transcript recorder at `src/Capacitor.Cli.Recording/`, the usage-data catalog at `src/Capacitor.Telemetry.Catalog/` (dependency-free, so kcap-server references it through its submodule), daemon at `src/Capacitor.Cli.Daemon/`, desktop app at `src/Capacitor.App/`, npm packages at `npm/`, Claude Code plugin at `kcap/`.
 
 **Harness layout:** vendor-specific code lives under `Harness/`. Vendors: Antigravity, Claude, Codex, Copilot, Cursor, Gemini, Grok, Kiro, MistralVibe, Muse, OpenCode, Pi.
 
@@ -92,6 +92,13 @@ running notes file that every PR edits.
   fixes the bytes each id hashes; the server dedups by them, and a session it has already ingested
   is never re-projected. A different derivation would append duplicates on the next re-import, so
   the leaf's fixed vectors pin every row and a change needs a migration, not a bump.
+- **The recorder sends what the recording projections return; the fact projections are a second reader.**
+  `FactProjection` in `Capacitor.Models.Transcripts` describes operations, effects, late results and one
+  charge per use, in event types a server refuses until it is told to take them. Nothing that posts to a
+  server may call it, and the recording projections stay byte for byte what they are, because a session
+  already stored is never projected again. A fact carries the id the recording projection gives the same
+  event, so the two can describe one session. `ToolReplay` only reads: it never runs, approves or answers
+  anything it finds in a history.
 - **The daemon never stops a process in its own process group.** Every `Process.Start` child (Pi,
   Antigravity, ACP agents, git) shares the daemon's group, and a launch agent shares launchd's
   session: a stopped member at the moment a reparented grandchild exits makes the kernel SIGHUP
@@ -213,7 +220,7 @@ dotnet build src/Capacitor.Cli/Capacitor.Cli.csproj
 
 ## Test conventions
 
-**Layout:** one test project per prod project, each mirroring that project's directories — `test/Capacitor.Cli.Core.Tests.Unit/`, `test/Capacitor.Cli.Tests.Unit/`, `test/Capacitor.Cli.Daemon.Tests.Unit/`, `test/Capacitor.Models.Transcripts.Tests.Unit/`, plus `test/Capacitor.Cli.Tests.Integration/` and `test/Capacitor.SourceGuards.Tests.Unit/`. A test project references its own prod project and `test/Capacitor.Tests.Helpers/`, never another test project: anything shared across suites goes in Helpers, with a `public` surface (no `InternalsVisibleTo`). Helpers' `Guards/` holds the process-global pins every assembly needs, and Helpers is a global `using` everywhere, so its types need no import.
+**Layout:** one test project per prod project, each mirroring that project's directories — `test/Capacitor.Cli.Core.Tests.Unit/`, `test/Capacitor.Cli.Tests.Unit/`, `test/Capacitor.Cli.Daemon.Tests.Unit/`, `test/Capacitor.Models.Transcripts.Tests.Unit/`, `test/Capacitor.Models.ToolViews.Tests.Unit/`, plus `test/Capacitor.Cli.Tests.Integration/` and `test/Capacitor.SourceGuards.Tests.Unit/`. A test project references its own prod project and `test/Capacitor.Tests.Helpers/`, never another test project: anything shared across suites goes in Helpers, with a `public` surface (no `InternalsVisibleTo`). Helpers' `Guards/` holds the process-global pins every assembly needs, and Helpers is a global `using` everywhere, so its types need no import.
 
 - Throwaway directories come from Helpers' `TempDir` — `using var tmp = new TempDir();` — never a per-class copy. Build paths under it with its own members — `tmp.PathTo(…)` for a path that must not exist yet, `tmp.CreateDir(…)`, `tmp.CreateFile(…)` — not `Path.Combine(tmp.Path, …)` + `Directory.CreateDirectory`/`File.WriteAllText`. When the code under test refuses a symlinked path component, hand it `tmp.GetResolvedPath(…)` instead: a Mac's temp root is under `/var`, a symlink into `/private`, so the plain path is rejected there and nowhere else — CI has no macOS leg to catch it. It is not the default because resolving costs 8 characters of the `sockaddr_un` budget.
 - A file the test will *run* — a stub script, a copied binary — comes from `tmp.CreateExecutable(…)` / `CopyExecutable(…)`, never `CreateFile` + `SetUnixFileMode`. A write handle opened in the test host is copied into whatever child a concurrent test forks, and until that child execs Linux fails the spawn with ETXTBSY; code that swallows a failed spawn turns that into a wrong-value assertion a few milliseconds in. macOS never shows it. A file that only needs the execute bit (a PATH lookup, `access(X_OK)`) is not exposed.
