@@ -84,7 +84,10 @@ sealed class HistoryRecorder(
 
                 await Task.Delay(Poll, time, stop).ConfigureAwait(false);
             }
-        } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        } catch (OperationCanceledException) when (stop.IsCancellationRequested) {
+        } finally {
+            ReleaseIfDisabled();
+        }
     }
 
     /// <summary>Records what the transcript holds now, including a last line without its newline. Never throws.</summary>
@@ -101,7 +104,19 @@ sealed class HistoryRecorder(
             } while (time.GetElapsedTime(started) < LastLineWait);
 
             while (await StepAsync(final: true, ct).ConfigureAwait(false)) { }
-        } catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+        } finally {
+            ReleaseIfDisabled();
+        }
+    }
+
+    /// <summary>The line it holds can have been written down behind the session's deletion, and nothing deletes it again.</summary>
+    /// <returns>Whether a person disabled the session.</returns>
+    bool ReleaseIfDisabled() {
+        var forGood = DisabledSessions.IsDisabledByPerson(recording.SessionId, server.Config);
+        if (forGood) _held.ReleaseBelow(int.MaxValue);
+
+        return forGood;
     }
 
     /// <summary>Records to the end of a transcript nothing writes any more, trying again for as long as something is in the
@@ -365,13 +380,8 @@ sealed class HistoryRecorder(
         Forget();
 
         // Otherwise a later recorder still has to learn who sent the lines: a hook's exclusion lasts only for its run.
-        var forGood = DisabledSessions.IsDisabledByPerson(recording.SessionId, server.Config);
-        if (forGood) {
-            stampers.StopKeeping();
-
-            // It can have been held behind the deletion.
-            _held.ReleaseBelow(int.MaxValue);
-        }
+        var forGood = ReleaseIfDisabled();
+        if (forGood) stampers.StopKeeping();
 
         await local.ReportAsync(_source, _generation, () => Task.FromResult<bool?>(forGood || IsDisabled() && mayRecord()), null).ConfigureAwait(false);
 

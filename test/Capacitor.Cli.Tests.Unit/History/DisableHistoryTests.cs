@@ -61,6 +61,25 @@ public class DisableHistoryTests {
         await Assert.That(HoldsLine(machine)).IsFalse();
     }
 
+    /// <summary>A stop ends the recorder before it next asks whether the session is disabled.</summary>
+    [Test]
+    public async Task A_line_held_behind_the_deletion_goes_when_the_recorder_is_stopped() {
+        var path = Tmp.CreateFile("t.jsonl", """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Summarise it"}]}}""" + "\n");
+        using var stop    = new CancellationTokenSource();
+        using var machine = new HistoryMachine { RedactionClock = new SwitchableRedactionClock { Exhausted = true } };
+
+        // Said just before the line is written down.
+        machine.Logging = () => {
+            DisabledSessions.Mark(HistoryMachine.Session, machine.Config.Root);
+            stop.Cancel();
+        };
+
+        await machine.Recorder(path).RunAsync(stop.Token);
+
+        await Assert.That(machine.Log.Any(message => message.StartsWith("Holding line", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(HoldsLine(machine)).IsFalse();
+    }
+
     /// <summary><c>kcap disable</c> refuses such an id, so a copy under it could not be taken back.</summary>
     [Test]
     [Arguments("a1b2c3d4e5f60718293a4b5c6d7e8f90:agent")]

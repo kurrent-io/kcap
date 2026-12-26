@@ -581,17 +581,22 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
         }
     }
 
-    // Under the key's gate. The claim is left unbeaten, so a hook can still take the source for a watcher, and that ends this.
     void Recover(RecordedSource source, LocalHistory history) =>
-        KeepLocally(source, () => _claims.Holder(source.Key) == _config.Name, (isOurs, stop) =>
+        KeepLocally(source, (isOurs, stop) =>
             history.KeepAsync(source.Recording, StamperOf(source), _time, _server, message => LogRecorder(source.Key, message), isOurs, stop));
 
-    // Under the key's gate.
-    void KeepLocally(RecordedSource source, Func<bool> isOurs, Func<Func<bool>, CancellationToken, Task> keep) {
-        lock (_starting) {
-            if (Volatile.Read(ref _stopping) != 0 || _sources.ContainsKey(source.Key) || IsDisabled(source) || !isOurs() || _liveness.PidAlive(source.Key)) return;
+    // Under the key's gate. The source's claim is left unbeaten, or was let go of, so a hook can still take the source for a
+    // watcher, and that ends this.
+    void KeepLocally(RecordedSource source, Func<Func<bool>, CancellationToken, Task> keep) {
+        bool IsOurs() => (_claims.Holder(source.Key) is not { } holder || holder == _config.Name) && !_liveness.PidAlive(source.Key);
 
-            _recoveries[source.Key] = new LocalRecovery(source, stop => keep(isOurs, stop), Ended, _closed);
+        lock (_starting) {
+            if (Volatile.Read(ref _stopping) != 0 || _sources.ContainsKey(source.Key) || IsDisabled(source) || !IsOurs()) return;
+
+            // One that would not stop stays the one every later stop waits for. The source is still listed for the next boot.
+            if (_recoveries.ContainsKey(source.Key)) return;
+
+            _recoveries[source.Key] = new LocalRecovery(source, stop => keep(IsOurs, stop), Ended, _closed);
         }
 
         // Under the lock, so not ahead of its own entry.
@@ -918,8 +923,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     void KeepToEnd(RecordedSource source, LocalHistory history) {
         _list.TryAdd(source);
 
-        // No claim is held, so a hook is free to have a watcher take the source, and that ends this.
-        KeepLocally(source, () => !_liveness.PidAlive(source.Key) && (_claims.Holder(source.Key) is not { } holder || holder == _config.Name), async (isOurs, stop) => {
+        KeepLocally(source, async (isOurs, stop) => {
             // Ahead of whoever takes the source next, who waits for this before listing it.
             if (await history.KeepToEndAsync(source.Recording, StamperOf(source), _time, _server, message => LogRecorder(source.Key, message), isOurs, stop))
                 _list.Remove(source.Key);

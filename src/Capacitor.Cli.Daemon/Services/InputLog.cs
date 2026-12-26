@@ -85,13 +85,13 @@ internal sealed partial class InputLog {
     }
 
     /// <summary>A reader of the lines, the server's or this machine's history, has yet to take some decision made here, or
-    /// its file could not be read to tell.</summary>
+    /// the rows of a process that was replaced, or its file could not be read to tell.</summary>
     public bool IsOwed {
         get {
             lock (_gate) {
                 CatchUpLocked();
 
-                return _matches.Count > 0 || !IsReadyLocked;
+                return _matches.Count > 0 || _earlier.Count > 0 || !IsReadyLocked;
             }
         }
     }
@@ -322,7 +322,7 @@ internal sealed partial class InputLog {
     /// <summary><see cref="IsOwed"/> of the log at <paramref name="path"/>, whose files are <paramref name="files"/>, without
     /// opening it. A damaged one has no answer left to give</summary>
     public static bool IsOwedAt(string path, IEnumerable<string> files) =>
-        files.Any(file => file != path) || !TryRead(path, out _, out var state) || state is { Matches.Count: > 0 };
+        files.Any(file => file != path) || !TryRead(path, out _, out var state) || state is { Matches.Count: > 0 } or { Earlier.Count: > 0 };
 
     /// <summary>Whether a log is at <paramref name="path"/>, one moved aside included, or can't be told not to be</summary>
     public static bool MayBeAt(string path) => MayBeThere(path) || MayHaveAside(path);
@@ -465,8 +465,8 @@ internal sealed partial class InputLog {
         _aside = left;
     }
 
-    /// <summary>Takes what the log at <paramref name="path"/> placed. Its open messages went to a process that may be gone,
-    /// so they stay behind</summary>
+    /// <summary>Takes what the log at <paramref name="path"/> placed, and the messages of each process a later one is known to
+    /// have replaced. The last one's may have gone to a process that is over, so without that they stay behind</summary>
     /// <returns>False when it can't be read now</returns>
     bool TakePlacedLocked(string path) {
         if (!TryRead(path, out _, out var state)) return false;
@@ -484,7 +484,20 @@ internal sealed partial class InputLog {
 
         _matches.RemoveAll(match => match.Line <= _acknowledgedThrough);
 
+        foreach (var process in state.Earlier ?? []) TakeEarlierLocked(process);
+
+        if (state is { Unfollowed: false, Entries: { } open }) {
+            var replaced = _earlier.Select(process => process.FirstLine).Append(_firstLine).Where(line => line > state.FirstLine).DefaultIfEmpty(state.FirstLine).Min();
+            TakeEarlierLocked(new InputLogProcess(state.FirstLine, replaced, state.Suspended, open));
+        }
+
         return true;
+    }
+
+    // Taken again after a restart, one that is here already may have had rows placed since.
+    void TakeEarlierLocked(InputLogProcess? process) {
+        if (process is null || process.EndLine <= Math.Max(process.FirstLine, _acknowledgedThrough + 1)) return;
+        if (!_earlier.Exists(known => known.FirstLine < process.EndLine && process.FirstLine < known.EndLine)) _earlier.Add(Checked(process));
     }
 
     /// <summary>Makes room for a new file where one stands that history still needs</summary>
@@ -519,13 +532,15 @@ internal sealed partial class InputLog {
 
         if (!_keepsUnplaced) return;
 
-        foreach (var process in state.Earlier ?? []) {
-            if (process is null) continue;
+        foreach (var process in state.Earlier ?? []) TakeEarlierLocked(process);
+    }
 
-            var open   = process.Entries ?? [];
-            var reason = process.Suspended ?? (open.Any(entry => entry?.TextHash is null) ? "its file could not be read" : InDoubt(open));
-            _earlier.Add(process with { Suspended = reason, Entries = reason is null ? open : [] });
-        }
+    /// <summary><paramref name="process"/> as a file held it, suspended when its messages are in doubt</summary>
+    InputLogProcess Checked(InputLogProcess process) {
+        var open   = process.Entries ?? [];
+        var reason = process.Suspended ?? (open.Any(entry => entry?.TextHash is null) ? "its file could not be read" : InDoubt(open));
+
+        return process with { Suspended = reason, Entries = reason is null ? open : [] };
     }
 
     /// <summary>Why a restart leaves it open which of <paramref name="entries"/> a row is, or null</summary>

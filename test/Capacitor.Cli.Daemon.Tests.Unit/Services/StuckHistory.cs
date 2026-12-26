@@ -8,6 +8,11 @@ sealed class StuckHistory(ISessionHistory store) : ISessionHistory {
     readonly TaskCompletionSource _released = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly TaskCompletionSource _reached  = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    /// <summary>Only the first open stands still.</summary>
+    public bool FirstOnly { get; init; }
+
+    int _opens;
+
     /// <summary>A recorder waits on it.</summary>
     public Task Reached => _reached.Task;
 
@@ -15,7 +20,7 @@ sealed class StuckHistory(ISessionHistory store) : ISessionHistory {
 
     public async Task<SourceCheckpoint?> OpenAsync(HistorySource source, Func<bool> mayOpen, CancellationToken ct) {
         _reached.TrySetResult();
-        await _released.Task;
+        if (Interlocked.Increment(ref _opens) == 1 || !FirstOnly) await _released.Task;
 
         return await store.OpenAsync(source, mayOpen, ct);
     }
