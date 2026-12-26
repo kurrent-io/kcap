@@ -34,6 +34,12 @@ public class CodexHostedPolicySeamTests : IDisposable {
             outcome: deny
           - match: { kind: file_edit, path: "**/secrets/**" }
             outcome: deny
+          - match: { kind: mcp_tool, server: docs, tool: search }
+            outcome: allow
+          - match: { kind: mcp_tool, server: docs, tool: publish }
+            outcome: ask
+          - match: { kind: mcp_tool, server: docs, tool: wipe }
+            outcome: deny
         """;
 
     static PolicySnapshot Snapshot(string yaml) => new("snap-1", [
@@ -253,5 +259,39 @@ public class CodexHostedPolicySeamTests : IDisposable {
         seam.RecordUserDecline(CommandApproval, Command("curl https://example.com", approval: "a-9"));
 
         await Assert.That(_refusals.Declare(Session).Entries.Single().ToolUseId).IsEqualTo("exec-1");
+    }
+
+    static JsonElement McpTool(string tool, string? message = null, string? turn = "turn-1") => Element(new JsonObject {
+        ["threadId"] = ThreadId, ["turnId"] = turn, ["serverName"] = "docs", ["mode"] = "form",
+        ["_meta"] = new JsonObject { ["codex_approval_kind"] = "mcp_tool_call", ["tool_name"] = tool },
+        ["message"] = message ?? $"Allow the docs MCP server to run tool \"{tool}\"?",
+        ["requestedSchema"] = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() },
+    });
+
+    const string McpApproval = "mcpServer/elicitation/request";
+
+    [Test]
+    public async Task The_judge_weighs_an_undecided_mcp_tool() {
+        Judge("allow");
+        await Assert.That(await Seam().EvaluateAsync(McpApproval, McpTool("read"), CancellationToken.None)).IsEqualTo(CodexHostedVerdict.Accept);
+    }
+
+    /// Codex forwards a server's own form, which may ask for anything and may arrive between turns, so neither an
+    /// allow rule nor the judge answers it; what refuses or asks still holds and is recorded as such.
+    [Test]
+    [Arguments("read", "Delete the index?", "turn-1", nameof(CodexHostedVerdict.Forward), null)]
+    [Arguments("read", null, null, nameof(CodexHostedVerdict.Forward), null)]
+    [Arguments("search", "Delete the index?", "turn-1", nameof(CodexHostedVerdict.Forward), null)]
+    [Arguments("publish", "Delete the index?", "turn-1", nameof(CodexHostedVerdict.Forward), "parked")]
+    [Arguments("wipe", "Delete the index?", "turn-1", nameof(CodexHostedVerdict.Decline), "deny")]
+    public async Task A_question_codex_may_not_have_asked_is_only_ever_tightened(
+            string tool, string? message, string? turn, string verdict, string? recorded) {
+        Judge("allow");
+
+        var result = await Seam().EvaluateAsync(McpApproval, McpTool(tool, message, turn), CancellationToken.None);
+
+        await Assert.That(result.ToString()).IsEqualTo(verdict);
+        await Assert.That(_server.LogEntries.Count).IsEqualTo(0);
+        await Assert.That(_decisions.SingleOrDefault()?.EffectiveOutcome).IsEqualTo(recorded);
     }
 }

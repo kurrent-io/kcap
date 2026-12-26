@@ -25,8 +25,10 @@ internal sealed record CodexMcpToolApproval(
         var message     = r.Str("message") ?? "";
         var environment = r.Str("environmentId");
         // The question names only this server and tool, so a yes to a server's copy of it answers nothing more.
-        // A scoped registration shares its server name with others, and policy rules cannot tell them apart.
+        // A scoped registration shares its server name with others, and policy rules cannot tell them apart. A form
+        // sent between turns names no turn, so the judge would weigh it by a prompt it does not belong to.
         var standard = message == $"Allow the {server} MCP server to run tool \"{tool}\"?"
+                    && r.Str("turnId") is { Length: > 0 }
                     && !CodexApprovalRequest.Names(r, "environmentId")
                     && !Sets(meta, "codex_conversation_grant");
 
@@ -53,7 +55,7 @@ internal sealed record CodexMcpToolApproval(
         new() { Kind = ActionKind.McpTool, Vendor = "codex", Cwd = cwd, Server = Server, Tool = Tool };
 
     static bool Sets(JsonElement meta, string flag) =>
-        meta.Prop(flag) is { ValueKind: not (JsonValueKind.False or JsonValueKind.Null) };
+        CodexApprovalRequest.Names(meta, flag) && meta.Bool(flag) != false;
 
     static bool OffersPersist(JsonElement meta, string scope) =>
         meta.Str("persist") == scope

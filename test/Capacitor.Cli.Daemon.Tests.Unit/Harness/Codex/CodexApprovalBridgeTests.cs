@@ -364,8 +364,8 @@ public class CodexApprovalBridgeTests {
     const string StandardQuestion  = """Allow the kcap-flows MCP server to run tool \"start_flow\"?""";
 
     static string McpToolCall(string persist = """["session","always"]""", string kind = "mcp_tool_call", string properties = "{}", string thread = "\"thread-1\"",
-            string message = StandardQuestion, string environment = "null", string mode = "form", string extraMeta = "") => $$"""
-        {"threadId":{{thread}},"turnId":"turn-1","serverName":"kcap-flows","environmentId":{{environment}},"mode":"{{mode}}",
+            string message = StandardQuestion, string environment = "null", string mode = "form", string extraMeta = "", string turn = "\"turn-1\"") => $$"""
+        {"threadId":{{thread}},"turnId":{{turn}},"serverName":"kcap-flows","environmentId":{{environment}},"mode":"{{mode}}",
          "_meta":{ {{extraMeta}} "codex_approval_kind":"{{kind}}","persist":{{persist}},"tool_name":"start_flow",
                   "tool_annotations":{"readOnlyHint":false,"openWorldHint":true},
                   "tool_description":"Start a flow.","tool_params":{"definition_id":"spec-review"} },
@@ -440,10 +440,11 @@ public class CodexApprovalBridgeTests {
     /// Codex forwards a server's own form with its _meta untouched, and names a scoped registration only beside the
     /// server name: the person sees what the card's name does not say, and a yes holds for this once.
     [Test]
-    [Arguments("Delete the production index?", "null", "")]
-    [Arguments(StandardQuestion, "\"prod\"", "")]
-    [Arguments(StandardQuestion, "null", "\"codex_conversation_grant\":true,")]
-    public async Task A_question_beyond_the_named_tool_is_shown_as_asked_and_allowed_only_once(string message, string environment, string extraMeta) {
+    [Arguments("Delete the production index?", "null", "", "\"turn-1\"")]
+    [Arguments(StandardQuestion, "\"prod\"", "", "\"turn-1\"")]
+    [Arguments(StandardQuestion, "null", "\"codex_conversation_grant\":true,", "\"turn-1\"")]
+    [Arguments(StandardQuestion, "null", "", "null")]
+    public async Task A_question_beyond_the_named_tool_is_shown_as_asked_and_allowed_only_once(string message, string environment, string extraMeta, string turn) {
         AcpInteractionRequest? shown = null;
         var bridge = Bridge((request, _) => {
             shown = request;
@@ -451,7 +452,7 @@ public class CodexApprovalBridgeTests {
         });
 
         var result = await bridge.HandleAsync(ApprovalRequest(ElicitationMethod,
-            McpToolCall(message: message, environment: environment, extraMeta: extraMeta)), CancellationToken.None);
+            McpToolCall(message: message, environment: environment, extraMeta: extraMeta, turn: turn)), CancellationToken.None);
 
         await Assert.That(ActionOf(result)).IsEqualTo("accept");
         await Assert.That(shown!.Value.ToolName).IsEqualTo("mcp__kcap-flows__start_flow");
