@@ -686,21 +686,23 @@ public class PermissionServiceTests {
     }
 
     /// A card raised before a server restart is still held when the reconnect's reconciliation reads the restarted server's
-    /// mark. Re-emitted as an update, it rebuilds the card that offered answers the server now refuses.
+    /// mark. Re-emitted as a refresh, it has the card read the mark again; an update would rebuild the card and drop an
+    /// answer being typed into it.
     [Test]
     public async Task A_reconciliation_carries_the_servers_mark_onto_a_card_it_already_holds() {
         using var h = new Harness();
         await h.StartAsync();
         h.Service.UpsertServer(ServerPermission("srv-1"));
         var held = h.View.Lookup("server:srv-1").Value;
-        var updates = 0;
-        using var watch = h.Service.Pending.Subscribe(changes => updates += changes.Count(c => c.Reason == ChangeReason.Update));
+        var reasons = new List<ChangeReason>();
+        using var watch = h.Service.Pending.Subscribe(changes =>
+            reasons.AddRange(changes.Select(c => c.Reason).Where(r => r is ChangeReason.Update or ChangeReason.Refresh)));
 
         h.Service.ReplaceServerForSession("s1", [Reconciled("srv-1", answerable: false)], h.Service.SessionMarker("s1"));
 
         await Assert.That(h.View.Lookup("server:srv-1").Value).IsSameReferenceAs(held);
         await Assert.That(held.Answerable).IsFalse();
-        await Assert.That(updates).IsEqualTo(1);
+        await Assert.That(reasons).IsEquivalentTo([ChangeReason.Refresh]);
     }
 
     /// The server pushes a prompt only once it holds it, so a push that landed while the fetch ran is the newer word.
