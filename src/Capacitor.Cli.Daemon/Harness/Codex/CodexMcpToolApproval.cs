@@ -35,7 +35,10 @@ internal sealed record CodexMcpToolApproval(
         return new(server, tool, meta.Obj("tool_params"), message, environment, standard, standard && OffersPersist(meta, "session"));
     }
 
-    public string CardName => $"mcp__{Server}__{Tool}";
+    /// <summary>The title, which every client shows whole; some show little of the input.</summary>
+    public string CardName => IsCardNameAmbiguous
+        ? $"mcp__{Server}__{Tool} (server {Quoted(Server)}, tool {Quoted(Tool)})"
+        : $"mcp__{Server}__{Tool}";
 
     /// <summary>The call's arguments, behind the question and the names where the card's name does not say it all.</summary>
     public JsonElement? CardInput {
@@ -58,6 +61,8 @@ internal sealed record CodexMcpToolApproval(
     /// whose own name holds the separator, and match the wrong rule.</summary>
     public CanonicalAction Action(string? cwd) =>
         new() { Kind = ActionKind.McpTool, Vendor = "codex", Cwd = cwd, Server = Server, Tool = Tool };
+
+    static string Quoted(string name) => JsonValue.Create(name).ToJsonString();
 
     static bool Sets(JsonElement meta, string flag) =>
         CodexApprovalRequest.Names(meta, flag) && meta.Bool(flag) != false;

@@ -471,10 +471,11 @@ public class CodexApprovalBridgeTests {
         var (shown, _) = await Show(ElicitationMethod, $$$"""
             {"threadId":"thread-1","turnId":"turn-1","serverName":"{{{server}}}","mode":"form",
              "_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"{{{tool}}}","tool_params":{"q":"x"} },
-             "message":"Allow the {{{server}}} MCP server to run tool \"{{{tool}}}\"?",
+             "message":"Allow the docs__prod MCP server to run tool \"search\"?",
              "requestedSchema":{"type":"object","properties":{} } }
             """);
 
+        await Assert.That(shown.ToolName).IsEqualTo($"mcp__{server}__{tool} (server \"{server}\", tool \"{tool}\")");
         await Assert.That(Input(shown, "server")).IsEqualTo(server);
         await Assert.That(Input(shown, "tool")).IsEqualTo(tool);
         await Assert.That(shown.ToolInput?.Obj("arguments")?.Str("q")).IsEqualTo("x");
