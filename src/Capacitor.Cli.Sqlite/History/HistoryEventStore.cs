@@ -3,8 +3,8 @@ using Microsoft.Data.Sqlite;
 
 namespace Capacitor.Cli.Sqlite.History;
 
-/// <summary>Eventuous' store with the durability history needs. The package sets write-ahead logging and leaves the rest
-/// to the engine, and Apple's build syncs a commit to the drive only at a checkpoint.</summary>
+/// <summary>Eventuous' store with the durability history needs. The package sets write-ahead logging alone, and Apple's
+/// build syncs a commit to the drive only at a checkpoint.</summary>
 sealed class HistoryEventStore(string connectionString, RawRowSerializer rows, TimeProvider time, long? maxPages)
     : SqliteStore(new SqliteStoreOptions { ConnectionString = connectionString }, rows, rows) {
     // A commit returns once the drive has it. F_FULLFSYNC is what reaches the drive on macOS; elsewhere it changes nothing.
@@ -20,26 +20,25 @@ sealed class HistoryEventStore(string connectionString, RawRowSerializer rows, T
     static readonly TimeSpan OpenRetryGap = TimeSpan.FromMilliseconds(50);
 
     protected override async ValueTask<SqliteConnection> OpenConnection(CancellationToken cancellationToken) {
-        var connection = await OpenOnceLetGoAsync(cancellationToken).ConfigureAwait(false);
-
-        try {
-            connection.Execute(maxPages is { } pages ? $"{Durable} PRAGMA max_page_count={pages};" : Durable);
-
-            return connection;
-        } catch {
-            await connection.DisposeAsync().ConfigureAwait(false);
-
-            throw;
-        }
-    }
-
-    async ValueTask<SqliteConnection> OpenOnceLetGoAsync(CancellationToken ct) {
         for (var attempt = 1;; attempt++) {
+            // The package's own opening leaves a connection it could not set up open.
+            var connection = new SqliteConnection(connectionString);
+
             try {
-                return await base.OpenConnection(ct).ConfigureAwait(false);
+                await connection.OpenAsync(cancellationToken).ConfigureAwait(false);
+                connection.Execute($"PRAGMA journal_mode=WAL; {Durable}");
+                if (maxPages is { } pages) connection.Execute($"PRAGMA max_page_count={pages}");
+
+                return connection;
             } catch (SqliteException e) when (e.SqliteExtendedErrorCode == TruncateRefused && attempt < OpenAttempts) {
-                await Task.Delay(OpenRetryGap, time, ct).ConfigureAwait(false);
+                await connection.DisposeAsync().ConfigureAwait(false);
+            } catch {
+                await connection.DisposeAsync().ConfigureAwait(false);
+
+                throw;
             }
+
+            await Task.Delay(OpenRetryGap, time, cancellationToken).ConfigureAwait(false);
         }
     }
 
