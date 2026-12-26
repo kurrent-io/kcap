@@ -26,7 +26,7 @@ internal sealed record CodexMcpToolApproval(
         var environment = r.Str("environmentId");
         // The question names only this server and tool, so a yes to a server's copy of it answers nothing more.
         // A scoped registration shares its server name with others, and policy rules cannot tell them apart. A form
-        // sent between turns names no turn, so the judge would weigh it by a prompt it does not belong to.
+        // naming no turn was sent between turns, so it is not Codex's.
         var standard = message == $"Allow the {server} MCP server to run tool \"{tool}\"?"
                     && r.Str("turnId") is { Length: > 0 }
                     && !CodexApprovalRequest.Names(r, "environmentId")

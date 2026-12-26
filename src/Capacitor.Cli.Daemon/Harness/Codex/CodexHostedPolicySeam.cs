@@ -55,6 +55,10 @@ internal sealed class CodexHostedPolicySeam(
             }
 
             if (mode == EvaluationMode.TightenOnly || judge is null || !snapshot.JudgeEnabled) return CodexHostedVerdict.Forward;
+            // Codex stamps a server's own form with whichever turn is running, a compaction included, so the judge
+            // would weigh it by the prompt of a turn already over.
+            if (action.Kind == ActionKind.McpTool && (Turns.Recent() is not [.., var newest] || newest.TurnId != request.Str("turnId")))
+                return CodexHostedVerdict.Forward;
 
             var judged = await ConsultAsync(sessionId, action, ct).ConfigureAwait(false);
             switch (judged.Outcome) {

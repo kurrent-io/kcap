@@ -270,10 +270,18 @@ public class CodexHostedPolicySeamTests : IDisposable {
 
     const string McpApproval = "mcpServer/elicitation/request";
 
+    /// A compaction runs a turn of its own with no prompt, and a server's form sent then is stamped with it.
     [Test]
-    public async Task The_judge_weighs_an_undecided_mcp_tool() {
+    [Arguments("turn-1", nameof(CodexHostedVerdict.Accept))]
+    [Arguments("turn-2", nameof(CodexHostedVerdict.Forward))]
+    public async Task The_judge_weighs_an_mcp_tool_only_by_its_own_turns_prompt(string turn, string verdict) {
         Judge("allow");
-        await Assert.That(await Seam().EvaluateAsync(McpApproval, McpTool("read"), CancellationToken.None)).IsEqualTo(CodexHostedVerdict.Accept);
+        var seam = Seam(new FakeProbe("m1"));
+        seam.Turns.Observe(new AcpEventEnvelope(Kind: AcpEventKind.UserMessage, Text: "read the docs", ItemId: "m1", TurnId: "turn-1"));
+
+        var result = await seam.EvaluateAsync(McpApproval, McpTool("read", turn: turn), CancellationToken.None);
+
+        await Assert.That(result.ToString()).IsEqualTo(verdict);
     }
 
     /// Codex forwards a server's own form, which may ask for anything and may arrive between turns, so neither an
