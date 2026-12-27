@@ -1014,6 +1014,8 @@ internal partial class AgentOrchestrator {
                 LogDisableMarkFailed(ex, session);
                 markFailed = true;
             }
+
+            LocalHistory.NoteDeletion(_config.ConfigRoot, session);
         }
 
         var outcome = _recorder is { } recorder ? await recorder.DisableSessionAsync(sessionId, ct) : RecordingDisable.NotHeld;

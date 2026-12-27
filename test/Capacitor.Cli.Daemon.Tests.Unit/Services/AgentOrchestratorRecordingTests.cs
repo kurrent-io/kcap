@@ -600,6 +600,23 @@ public class AgentOrchestratorRecordingTests {
         await WaitHarness.PollUntilAsync(() => !File.Exists(report));
     }
 
+    /// <summary>Stopping the recording comes first and can take seconds, and an exit within them must not lose the deletion.</summary>
+    [Test]
+    public async Task A_disable_is_noted_for_the_next_boot_before_the_recording_has_stopped() {
+        await using var f = new Fixture(Tmp, new StartingFactory());
+        var location = new HistoryLocation(f.Config.ConfigRoot);
+        Directory.CreateDirectory(location.Root);
+        var transcript = Tmp.CreateFile("moved.jsonl", "");
+        await f.Recorder.TryRecordAsync(new RecordedSource("live", Moved, null, transcript, "claude", null, SkipTitle: false), CancellationToken.None);
+        f.Transport.SilenceAnswer = new TaskCompletionSource<bool>().Task;
+        using var cut = new CancellationTokenSource();
+        await cut.CancelAsync();
+
+        await Assert.That(async () => await f.Orch.HandleLocalDisableSessionAsync(Moved, Stream.Null, cut.Token)).Throws<OperationCanceledException>();
+
+        await Assert.That(File.Exists(Path.Combine(location.DeletingDirectory, SessionIds.Canonical(Moved)!))).IsTrue();
+    }
+
     [Test]
     public async Task The_disable_frame_marks_an_opencode_session() {
         await using var f = new Fixture(Tmp, new StartingFactory());

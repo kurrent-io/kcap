@@ -35,7 +35,7 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
         var     session  = SessionIds.Canonical(sessionId) ?? sessionId;
         string? failed   = null;
 
-        var unfinished = MarkUnfinished(location, session);
+        var unfinished = NoteDeletion(config, session);
 
         // One that cannot be deleted leaves the others to be.
         foreach (var database in List(location.Databases)) {
@@ -136,10 +136,14 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
         return left;
     }
 
+    /// <summary>Has <see cref="FinishDeletionsAsync"/> delete the session should <see cref="DeleteAsync"/> not get to. For a
+    /// caller that has something to wait for first.</summary>
     /// <returns>The file that says so, or null when there is no history, or it can't be said: the deletion goes ahead either
     /// way.</returns>
-    static string? MarkUnfinished(HistoryLocation location, string session) {
-        if (!SessionIds.TryFileName(session, out var name)) return null;
+    public static string? NoteDeletion(ConfigRoot config, string sessionId) {
+        if (!SessionIds.TryFileName(sessionId, out var name)) return null;
+
+        var location = new HistoryLocation(config);
 
         try {
             if (!HistoryLocation.IsThere(location.Root) && !HistoryLocation.IsThere(location.BlockedDirectory)) return null;

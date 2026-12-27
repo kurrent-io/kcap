@@ -385,6 +385,23 @@ public class InputLogsTests {
         await Assert.That(Logs(forHistory: true).Open("kept").Match(1, "line 1", "go")).IsEqualTo(told);
     }
 
+    /// <summary>What the server is told has to be what the log says after a restart.</summary>
+    [Test, RunOn(OS.Linux | OS.MacOS)]
+    public async Task A_replaced_processs_row_is_given_to_no_one_while_the_log_cannot_be_written() {
+        if (OperatingSystem.IsWindows()) return;
+
+        var directory = Path.GetDirectoryName(Sent("go"))!;
+        var log       = Logs(forHistory: true).Open("kept");
+        File.SetUnixFileMode(directory, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+
+        try {
+            log.ResetForNewProcess(2);
+            await Assert.That(log.Match(1, "line 1", "go")).IsEqualTo(LineStamp.Unplaced(1));
+        } finally {
+            File.SetUnixFileMode(directory, OwnerOnly | UnixFileMode.UserExecute);
+        }
+    }
+
     /// <summary>The disk refused the first match, the server took its row, and the daemon was killed. Its recorder then goes
     /// on at the second row, ahead of history.</summary>
     [Test, RunOn(OS.Linux | OS.MacOS)]

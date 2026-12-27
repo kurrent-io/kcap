@@ -27,6 +27,8 @@ class DisableCommand(ConfigRoot config, WatcherManager watchers, HostedAgent hos
         var markFailed = Failure(() => DisabledSessions.Mark(sessionId, config));
         var marked     = markFailed is null;
 
+        LocalHistory.NoteDeletion(config, sessionId);
+
         var stopped   = await watchers.StopRecordingAsync(sessionId, stderr);
         var live      = stopped.AgentLive || RunsHostedAgent(sessionId);
         var confirmed = marked && stopped.Confirmed;

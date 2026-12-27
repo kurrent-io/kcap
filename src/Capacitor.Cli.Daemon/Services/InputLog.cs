@@ -188,8 +188,9 @@ internal sealed partial class InputLog {
 
     // What it can't place says nothing about the process that came after.
     LineStamp? MatchEarlierLocked(InputLogProcess process, int lineNumber, string rawLine, string personText) {
-        // With a log still unread, where one process ended and the next began is not known.
-        if (!_aside && process is { Suspended: null, Entries: [var next, ..] entries } && next.TextHash == TextHash(personText)) return PlaceLocked(entries, lineNumber, rawLine);
+        // With a log still unread, where one process ended and the next began is not known, and what can't be written down a
+        // restart would answer otherwise.
+        if (!_aside && !_writeFailing && process is { Suspended: null, Entries: [var next, ..] entries } && next.TextHash == TextHash(personText)) return PlaceLocked(entries, lineNumber, rawLine);
 
         SuspendEarlierLocked(process, "a person-authored row is not the next message");
         MarkUnplacedLocked(lineNumber, rawLine);
