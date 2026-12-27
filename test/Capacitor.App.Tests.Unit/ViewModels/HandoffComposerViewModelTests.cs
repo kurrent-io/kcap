@@ -177,6 +177,13 @@ public class HandoffComposerViewModelTests {
         await body(rig);
     });
 
+    /// For a test that sets Rig.Memory: the memory loads on a pool thread, and Run's scheduler would apply it there,
+    /// racing the test over state only the UI thread may touch.
+    static Task RunOnUi(Func<Rig, Task> body) => AvaloniaSession.RunOnUiAsync(async () => {
+        using var rig = new Rig();
+        await body(rig);
+    });
+
     // ---- eligibility ----
 
     [Test]
@@ -1494,7 +1501,7 @@ public class HandoffComposerViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task An_account_picked_for_a_checkout_is_offered_again_by_the_next_composer() => Run(async rig => {
+    public Task An_account_picked_for_a_checkout_is_offered_again_by_the_next_composer() => RunOnUi(async rig => {
         using var tmp = new TempDir();
         rig.Memory = new AppStateStore(tmp.PathTo("app-state.json"));
         rig.UseAccounts();
@@ -1558,7 +1565,7 @@ public class HandoffComposerViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task A_returned_draft_sent_on_the_default_account_keeps_it_over_a_remembered_one() => Run(async rig => {
+    public Task A_returned_draft_sent_on_the_default_account_keeps_it_over_a_remembered_one() => RunOnUi(async rig => {
         using var tmp = new TempDir();
         rig.Memory = await RememberedAsync(tmp, "a2");
         rig.UseAccounts();
@@ -1574,7 +1581,7 @@ public class HandoffComposerViewModelTests {
     /// The draft comes back before the checkout is found, and finding it must not swap the account for the one remembered there.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task A_returned_draft_keeps_its_account_once_the_checkout_is_found() => Run(async rig => {
+    public Task A_returned_draft_keeps_its_account_once_the_checkout_is_found() => RunOnUi(async rig => {
         using var tmp = new TempDir();
         rig.Memory = await RememberedAsync(tmp, "a1");
         rig.UseAccounts();
@@ -1610,7 +1617,7 @@ public class HandoffComposerViewModelTests {
     /// A pick made while the session's own folder stands in for the checkout holds once the checkout is found.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task An_account_picked_before_the_checkout_is_found_is_kept_for_it() => Run(async rig => {
+    public Task An_account_picked_before_the_checkout_is_found_is_kept_for_it() => RunOnUi(async rig => {
         using var tmp = new TempDir();
         rig.Memory = await RememberedAsync(tmp, "a1");
         rig.UseAccounts();
@@ -1632,7 +1639,7 @@ public class HandoffComposerViewModelTests {
     /// Origin can pass over the strip's checkout for a sibling with another remembered account; nothing launches on it unseen.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task An_account_the_origin_answer_changes_is_shown_rather_than_launched() => Run(async rig => {
+    public Task An_account_the_origin_answer_changes_is_shown_rather_than_launched() => RunOnUi(async rig => {
         const string sibling = "/w/widgets-2";
         using var tmp = new TempDir();
         rig.Memory = await RememberedAsync(tmp, "a2", sibling);
@@ -1646,7 +1653,7 @@ public class HandoffComposerViewModelTests {
             : new HandoffProbeReplyDto(HandoffRefusals.RepoNotAllowed, null, null, null, null);
         rig.Accounts.OnNext(AccountsSnapshot(Home, Work));
         var vm = await rig.ReadyAsync();
-        // The memory loads on a pool thread here, so wait on the flag Start gates on: the text clears first.
+        // The memory can still be loading, so wait on the flag Start gates on: the text clears first.
         await vm.ChoicesForTesting.WhenAnyValue(x => x.AccountPending).Where(p => !p).FirstAsync().Timeout(TimeSpan.FromSeconds(5));
         await Assert.That(vm.Choices.SelectedAccountLabel).IsNull();
 
