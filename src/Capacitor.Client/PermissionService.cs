@@ -341,12 +341,13 @@ public sealed class PermissionService : IPermissionService {
             if (LocalQuestionClaimant(item) is { } claimant) { ShadowTwin(claimant, item); return; }
             if (_cache.Lookup(item.Key) is { HasValue: true, Value: var live }) {
                 // A live card keeps its instance, not its stamp. It takes the incoming answerable mark unless that was
-                // fetched before a push the card has had since.
+                // fetched before a push the card has had since. A refresh, not an update: an update rebuilds the card,
+                // dropping an answer being typed into it.
                 var newer = fetchedAt is not { } at || live.LiveSequence <= at;
                 live.LiveSequence = item.LiveSequence;
                 if (newer && live.Answerable != item.Answerable) {
                     live.Answerable = item.Answerable;
-                    _cache.AddOrUpdate(live);
+                    _cache.Refresh(live);
                 }
                 return;
             }
