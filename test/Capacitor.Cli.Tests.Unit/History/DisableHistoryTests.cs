@@ -1,6 +1,9 @@
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.History;
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.Recording;
+using Capacitor.Cli.Recording.History;
 using NSubstitute;
 using TUnit.Core.Enums;
 
@@ -30,6 +33,86 @@ public class DisableHistoryTests {
 
         await Assert.That(machine.Reported()).IsEmpty();
         await Assert.That(machine.FilesHolding(said)).IsEmpty();
+    }
+
+    /// <summary>It says which line of which session was held, and its hash.</summary>
+    [Test]
+    public async Task Disabling_a_session_deletes_the_line_history_held() {
+        var path = Tmp.CreateFile("t.jsonl", """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Summarise it"}]}}""" + "\n");
+        using var machine = new HistoryMachine { RedactionClock = new SwitchableRedactionClock { Exhausted = true } };
+        await machine.RecordAsync(path);
+        await Assert.That(HoldsLine(machine)).IsTrue();
+
+        await Disable(machine);
+
+        await Assert.That(HoldsLine(machine)).IsFalse();
+    }
+
+    /// <summary>A recorder in the middle of a line when the session is disabled can hold it behind the deletion.</summary>
+    [Test]
+    public async Task A_line_held_behind_the_deletion_goes_when_the_recorder_ends() {
+        var path = Tmp.CreateFile("t.jsonl", """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Summarise it"}]}}""" + "\n");
+        using var machine = new HistoryMachine { RedactionClock = new SwitchableRedactionClock { Exhausted = true } };
+        var recorder = await machine.RecordAsync(path);
+
+        DisabledSessions.Mark(HistoryMachine.Session, machine.Config.Root);
+        await recorder.StepAsync(final: false, CancellationToken.None);
+
+        await Assert.That(recorder.Ended).IsTrue();
+        await Assert.That(HoldsLine(machine)).IsFalse();
+    }
+
+    /// <summary>A stop ends the recorder before it next asks whether the session is disabled.</summary>
+    [Test]
+    public async Task A_line_held_behind_the_deletion_goes_when_the_recorder_is_stopped() {
+        var path = Tmp.CreateFile("t.jsonl", """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Summarise it"}]}}""" + "\n");
+        using var stop    = new CancellationTokenSource();
+        using var machine = new HistoryMachine { RedactionClock = new SwitchableRedactionClock { Exhausted = true } };
+
+        // Said just before the line is written down.
+        machine.Logging = () => {
+            DisabledSessions.Mark(HistoryMachine.Session, machine.Config.Root);
+            stop.Cancel();
+        };
+
+        await machine.Recorder(path).RunAsync(stop.Token);
+
+        await Assert.That(machine.Log.Any(message => message.StartsWith("Holding line", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(HoldsLine(machine)).IsFalse();
+    }
+
+    /// <summary>The recorder was killed with the line written down behind a deletion that was over.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_held_line_of_a_disabled_session_goes_at_the_next_boot(bool disabled) {
+        var path = Tmp.CreateFile("t.jsonl", """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Summarise it"}]}}""" + "\n");
+        using var machine = new HistoryMachine { RedactionClock = new SwitchableRedactionClock { Exhausted = true } };
+        await machine.RecordAsync(path);
+        if (disabled) DisabledSessions.Mark(HistoryMachine.Session, machine.Config.Root);
+
+        await LocalHistory.FinishDeletionsAsync(machine.Config.Root, _ => throw new InvalidOperationException(), CancellationToken.None);
+
+        await Assert.That(HoldsLine(machine)).IsEqualTo(!disabled);
+    }
+
+    /// <summary><c>kcap disable</c> refuses such an id, so a copy under it could not be taken back.</summary>
+    [Test]
+    [Arguments("a1b2c3d4e5f60718293a4b5c6d7e8f90:agent")]
+    [Arguments("sess-1")]
+    public async Task A_session_that_could_not_be_disabled_gets_no_history(string session) {
+        var path = Tmp.CreateFile("t.jsonl", """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Summarise it"}]}}""" + "\n");
+        using var machine = new HistoryMachine();
+        using var stop    = new CancellationTokenSource();
+        var local   = machine.Local();
+        var context = machine.Context(local);
+
+        var keeping = local.KeepAsync(new(session, null, path, "codex", null), new NoStamps(), machine.Time, context.Server, context.Log, () => true, stop.Token);
+
+        await Assert.That(keeping.IsCompletedSuccessfully).IsTrue();
+        await stop.CancelAsync();
+        await keeping;
+        await Assert.That(Directory.Exists(new HistoryLocation(machine.Config.Root).Root)).IsFalse();
     }
 
     [Test]
@@ -70,6 +153,9 @@ public class DisableHistoryTests {
 
         await Assert.That(machine.FilesHolding(said)).IsEmpty();
     }
+
+    static bool HoldsLine(HistoryMachine machine) =>
+        machine.FilesHolding(HistoryMachine.Session).Any(name => name.StartsWith("history-", StringComparison.Ordinal));
 
     static async Task<(int Exit, string Printed)> Disable(HistoryMachine machine) {
         using var printed = new StringWriter();

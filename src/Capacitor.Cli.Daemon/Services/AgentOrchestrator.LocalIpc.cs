@@ -1014,6 +1014,8 @@ internal partial class AgentOrchestrator {
                 LogDisableMarkFailed(ex, session);
                 markFailed = true;
             }
+
+            LocalHistory.NoteDeletion(_config.ConfigRoot, session);
         }
 
         var outcome = _recorder is { } recorder ? await recorder.DisableSessionAsync(sessionId, ct) : RecordingDisable.NotHeld;
@@ -1039,7 +1041,7 @@ internal partial class AgentOrchestrator {
     static readonly TimeSpan HistoryDeleteBound = TimeSpan.FromSeconds(2);
 
     /// <summary>Whether or not this daemon keeps history now: what is there can be from a run that did. A deletion that
-    /// outlasts <see cref="HistoryDeleteBound"/> goes on.</summary>
+    /// outlasts <see cref="HistoryDeleteBound"/> goes on, and one the daemon's exit cuts short is finished by the next boot.</summary>
     /// <returns>False when some of it is, or may still be, there.</returns>
     async Task<bool> DeleteHistoryAsync(string session) {
         // Off this thread, because waiting for a store or a lock can block it.
@@ -1056,6 +1058,16 @@ internal partial class AgentOrchestrator {
             return false;
         }
     }
+
+    /// <summary>Finishes what a disable began and an exit cut short. Beside the boot, which a store can hold up. Never throws.</summary>
+    Task FinishHistoryDeletionsAsync() => Task.Run(async () => {
+        try {
+            foreach (var (session, reason) in await LocalHistory.FinishDeletionsAsync(_config.ConfigRoot, path => DaemonHistory.Open(path, _time), CancellationToken.None))
+                LogDisableHistoryLeft(session, reason);
+        } catch (Exception ex) {
+            LogHistoryDeletionsUnfinished(ex);
+        }
+    });
 
     // A disable leaves a live agent's output going, whichever runtime carries it, so the person has to be told: a PTY's
     // terminal mirror, or an ACP agent's transcript, whose forwarder starts at the bind and sends what came before it.
@@ -1297,4 +1309,7 @@ internal partial class AgentOrchestrator {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Disable: this daemon may still hold local history of session {SessionId}: {Reason}")]
     partial void LogDisableHistoryLeft(string sessionId, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The history deletions an earlier run left could not be finished")]
+    partial void LogHistoryDeletionsUnfinished(Exception ex);
 }

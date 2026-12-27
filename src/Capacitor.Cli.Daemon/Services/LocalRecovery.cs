@@ -2,7 +2,8 @@ using Capacitor.Cli.Recording.History;
 
 namespace Capacitor.Cli.Daemon.Services;
 
-/// <summary>A source the last daemon left whose history goes on here while the server has not answered.</summary>
+/// <summary>A source the last daemon left whose history goes on here with nothing sending it: until the server has answered, or to
+/// the transcript's end when no recorder is coming for it.</summary>
 sealed class LocalRecovery {
     readonly CancellationTokenSource _stopping;
 

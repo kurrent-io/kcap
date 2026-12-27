@@ -70,7 +70,9 @@ sealed class HistoryRecorder(
 
     public SourceCheckpoint? Checkpoint => _checkpoint;
 
-    public static bool Supports(string vendor) => HistoryProjection.Supports(vendor);
+    /// <summary>Whether a source gets local history. A session <c>kcap disable</c> would refuse by its id gets none, because
+    /// nobody could take its copy back.</summary>
+    public static bool Supports(RecordingSource source) => HistoryProjection.Supports(source.Vendor) && SessionIds.TryFileName(source.SessionId, out _);
 
     /// <summary>Records until stopped. Never throws.</summary>
     public async Task RunAsync(CancellationToken stop) {
@@ -82,7 +84,10 @@ sealed class HistoryRecorder(
 
                 await Task.Delay(Poll, time, stop).ConfigureAwait(false);
             }
-        } catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        } catch (OperationCanceledException) when (stop.IsCancellationRequested) {
+        } finally {
+            ReleaseIfDisabled();
+        }
     }
 
     /// <summary>Records what the transcript holds now, including a last line without its newline. Never throws.</summary>
@@ -99,7 +104,40 @@ sealed class HistoryRecorder(
             } while (time.GetElapsedTime(started) < LastLineWait);
 
             while (await StepAsync(final: true, ct).ConfigureAwait(false)) { }
-        } catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+        } finally {
+            ReleaseIfDisabled();
+        }
+    }
+
+    /// <summary>The line it holds can have been written down behind the session's deletion, and nothing deletes it again.</summary>
+    /// <returns>Whether a person disabled the session.</returns>
+    bool ReleaseIfDisabled() {
+        var forGood = DisabledSessions.IsDisabledByPerson(recording.SessionId, server.Config);
+        if (forGood) _held.ReleaseBelow(int.MaxValue);
+
+        return forGood;
+    }
+
+    /// <summary>Records to the end of a transcript nothing writes any more, trying again for as long as something is in the
+    /// way. Never throws.</summary>
+    /// <returns>Whether nothing is left to record here; false when stopped first.</returns>
+    public async Task<bool> RunToEndAsync(CancellationToken stop) {
+        try {
+            while (true) {
+                if (time.GetUtcNow() >= _retryAt) {
+                    await FinishAsync(stop).ConfigureAwait(false);
+                    stop.ThrowIfCancellationRequested();
+
+                    // A transcript that is gone does not come back.
+                    if (Ended || Blocked is null or { Reason: HistoryBlockReason.SourceChanged }) return true;
+                }
+
+                await Task.Delay(Poll, time, stop).ConfigureAwait(false);
+            }
+        } catch (OperationCanceledException) when (stop.IsCancellationRequested) {
+            return false;
+        }
     }
 
     /// <summary>Records the next run of lines.</summary>
@@ -342,7 +380,7 @@ sealed class HistoryRecorder(
         Forget();
 
         // Otherwise a later recorder still has to learn who sent the lines: a hook's exclusion lasts only for its run.
-        var forGood = DisabledSessions.IsDisabledByPerson(recording.SessionId, server.Config);
+        var forGood = ReleaseIfDisabled();
         if (forGood) stampers.StopKeeping();
 
         await local.ReportAsync(_source, _generation, () => Task.FromResult<bool?>(forGood || IsDisabled() && mayRecord()), null).ConfigureAwait(false);

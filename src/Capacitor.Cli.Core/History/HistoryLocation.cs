@@ -35,4 +35,7 @@ public sealed class HistoryLocation(ConfigRoot config) {
 
     /// <summary>Where a blocked source says why, outside any store, because the store may be what failed.</summary>
     public string BlockedDirectory => config.Path("history-blocked");
+
+    /// <summary>Names each session whose deletion has begun and is not known to be over.</summary>
+    public string DeletingDirectory => config.Path("history-deleting");
 }

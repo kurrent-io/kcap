@@ -25,6 +25,9 @@ internal sealed partial class InputLog {
     // An unfollowed log's file carries this as its suspension, so a daemon that reads no Unfollowed stamps nothing from it.
     const string AwaitingFirstRecorder = "no recorder has asked about the process's lines yet";
 
+    const string Unreadable  = "its file could not be read";
+    const string ChangedLine = "a line already placed came back changed";
+
     readonly string _path;
     readonly TimeProvider _time;
     readonly ILogger _logger;
@@ -33,6 +36,12 @@ internal sealed partial class InputLog {
     readonly Lock _gate = new();
     readonly List<InputLogEntry> _entries = [];
     readonly List<InputLogMatch> _matches = [];
+
+    // History can fall behind a session's next process, and its rows then still belong to the one before.
+    readonly List<InputLogProcess> _earlier = [];
+
+    // Whether the log has followed a process at all: the lines from before its first are not its to answer for.
+    bool _followed;
 
     int _firstLine;
     // A line at or below it is the server's already, so a rewind that delivers it again must not place it against a
@@ -77,13 +86,13 @@ internal sealed partial class InputLog {
     }
 
     /// <summary>A reader of the lines, the server's or this machine's history, has yet to take some decision made here, or
-    /// its file could not be read to tell.</summary>
+    /// the rows of a process that was replaced, or its file could not be read to tell.</summary>
     public bool IsOwed {
         get {
             lock (_gate) {
                 CatchUpLocked();
 
-                return _matches.Count > 0 || !IsReadyLocked;
+                return _matches.Count > 0 || _earlier.Count > 0 || !IsReadyLocked;
             }
         }
     }
@@ -105,6 +114,8 @@ internal sealed partial class InputLog {
     public long AppendPending(InputAuthor author, string text) {
         lock (_gate) {
             CatchUpLocked();
+
+            _followed = true;
 
             var position = _nextPosition++;
             _entries.Add(new InputLogEntry(position, author.DispatchId, author.AgentId, author.IsOwner, TextHash(BracketedPaste.Content(text)), Written: false, _time.GetUtcNow()));
@@ -152,22 +163,52 @@ internal sealed partial class InputLog {
                 if (_matches.Find(match => match.Line == lineNumber && match.LineHash == lineHash) is { } placed)
                     return placed.Unplaced ? LineStamp.Unplaced(lineNumber) : Stamp(lineNumber, placed.DispatchId, placed.AgentId, placed.Local);
 
-                if (SuspendLocked("a line already placed came back changed")) Persist();
+                if (EarlierLocked(lineNumber) is { } changed ? SuspendEarlierLocked(changed, ChangedLine) : SuspendLocked(ChangedLine)) Persist();
             }
 
             if (personText is null || !CoversLocked(lineNumber)) return null;
+            if (EarlierLocked(lineNumber) is { } earlier) return MatchEarlierLocked(earlier, lineNumber, rawLine, personText);
             if (_suspended is { } already) return Unplace(lineNumber, rawLine, already);
             if (_entries.Count == 0) return Unplace(lineNumber, rawLine, "a person-authored row has no message to match");
 
-            var next = _entries[0];
-            if (next.TextHash != TextHash(personText)) return Unplace(lineNumber, rawLine, "a person-authored row is not the next message");
+            if (_entries[0].TextHash != TextHash(personText)) return Unplace(lineNumber, rawLine, "a person-authored row is not the next message");
 
-            _entries.RemoveAt(0);
-            _matches.Add(new InputLogMatch(lineNumber, Hash(rawLine), next.DispatchId, next.AgentId, next.Local));
-            Persist();
-
-            return Stamp(lineNumber, next.DispatchId, next.AgentId, next.Local);
+            return PlaceLocked(_entries, lineNumber, rawLine);
         }
+    }
+
+    LineStamp? PlaceLocked(List<InputLogEntry> entries, int lineNumber, string rawLine) {
+        var next = entries[0];
+        entries.RemoveAt(0);
+        _matches.Add(new InputLogMatch(lineNumber, Hash(rawLine), next.DispatchId, next.AgentId, next.Local));
+        Persist();
+
+        return Stamp(lineNumber, next.DispatchId, next.AgentId, next.Local);
+    }
+
+    // What it can't place says nothing about the process that came after.
+    LineStamp? MatchEarlierLocked(InputLogProcess process, int lineNumber, string rawLine, string personText) {
+        // With a log still unread, where one process ended and the next began is not known, and what can't be written down a
+        // restart would answer otherwise.
+        if (!_aside && !_writeFailing && process is { Suspended: null, Entries: [var next, ..] entries } && next.TextHash == TextHash(personText)) return PlaceLocked(entries, lineNumber, rawLine);
+
+        SuspendEarlierLocked(process, "a person-authored row is not the next message");
+        MarkUnplacedLocked(lineNumber, rawLine);
+        Persist();
+
+        return LineStamp.Unplaced(lineNumber);
+    }
+
+    InputLogProcess? EarlierLocked(int lineNumber) =>
+        lineNumber >= _firstLine ? null : _earlier.Find(process => Covers(process, lineNumber));
+
+    bool SuspendEarlierLocked(InputLogProcess process, string reason) {
+        if (process.Suspended is not null) return false;
+
+        _earlier[_earlier.IndexOf(process)] = process with { Suspended = reason, Entries = [] };
+        LogSuspended(_key, reason);
+
+        return true;
     }
 
     /// <summary>The server or the spool holds every line through <paramref name="throughLine"/>, so their match records
@@ -178,17 +219,24 @@ internal sealed partial class InputLog {
             if (throughLine <= _acknowledgedThrough) return;
 
             _acknowledgedThrough = throughLine;
-            if (_matches.RemoveAll(match => match.Line <= throughLine) > 0) Persist();
+            if (_matches.RemoveAll(match => match.Line <= throughLine) + _earlier.RemoveAll(process => process.EndLine <= throughLine + 1) > 0) Persist();
         }
     }
 
-    /// <summary>A new process is about to replace the session's last one, which can add no row now. Its open entries
-    /// go, and stamping starts again from <paramref name="firstLine"/>, the first line the old process didn't write</summary>
+    /// <summary>A new process is about to replace the session's last one, which can add no row now. Stamping
+    /// starts again from <paramref name="firstLine"/>, the first line the old process didn't write. Its open entries go,
+    /// unless they are kept for history that has yet to read its rows</summary>
     /// <param name="claimed">This daemon records the process from its first line. Otherwise a recorder that starts past
     /// it suspends stamping, because another one read the lines in between and the rows of their messages with them</param>
     public void ResetForNewProcess(int firstLine, bool claimed = true) {
         lock (_gate) {
             CatchUpLocked();
+
+            // Another recorder read the lines of a process nobody followed here.
+            if (_keepsUnplaced && _followed && !_unfollowed && firstLine > Math.Max(_firstLine, _acknowledgedThrough + 1))
+                _earlier.Add(new InputLogProcess(_firstLine, firstLine, _suspended, _suspended is null ? [.. _entries] : []));
+
+            _followed = true;
             _entries.Clear();
             _suspended   = null;
             _suspendedAt = null;
@@ -212,7 +260,7 @@ internal sealed partial class InputLog {
     bool CoversLocked(int lineNumber) {
         if (_unfollowed) FollowLocked(lineNumber);
 
-        return lineNumber >= _firstLine && lineNumber > _acknowledgedThrough;
+        return lineNumber > _acknowledgedThrough && (lineNumber >= _firstLine || EarlierLocked(lineNumber) is not null);
     }
 
     // The first line a recorder asks about is where it started reading.
@@ -224,7 +272,8 @@ internal sealed partial class InputLog {
 
     void Update(long position, Func<InputLogEntry, InputLogEntry>? change) {
         lock (_gate) {
-            var index = _entries.FindIndex(entry => entry.Position == position);
+            var entries = _earlier.Select(process => process.Entries!).FirstOrDefault(open => open.Exists(entry => entry.Position == position)) ?? _entries;
+            var index   = entries.FindIndex(entry => entry.Position == position);
 
             if (index < 0) {
                 if (!IsReadyLocked) Persist();
@@ -232,8 +281,8 @@ internal sealed partial class InputLog {
                 return;
             }
 
-            if (change is null) _entries.RemoveAt(index);
-            else _entries[index] = change(_entries[index]);
+            if (change is null) entries.RemoveAt(index);
+            else entries[index] = change(entries[index]);
 
             Persist();
         }
@@ -243,7 +292,7 @@ internal sealed partial class InputLog {
         var changed = SuspendLocked(reason);
 
         if (_keepsUnplaced) {
-            _matches.Add(new InputLogMatch(lineNumber, Hash(rawLine), DispatchId: null, AgentId: null, Local: false) { Unplaced = true });
+            MarkUnplacedLocked(lineNumber, rawLine);
             changed = true;
         }
 
@@ -251,6 +300,9 @@ internal sealed partial class InputLog {
 
         return LineStamp.Unplaced(lineNumber);
     }
+
+    void MarkUnplacedLocked(int lineNumber, string rawLine) =>
+        _matches.Add(new InputLogMatch(lineNumber, Hash(rawLine), DispatchId: null, AgentId: null, Local: false) { Unplaced = true });
 
     bool SuspendLocked(string reason) {
         if (_suspended is not null) return false;
@@ -273,7 +325,7 @@ internal sealed partial class InputLog {
     /// <summary><see cref="IsOwed"/> of the log at <paramref name="path"/>, whose files are <paramref name="files"/>, without
     /// opening it. A damaged one has no answer left to give</summary>
     public static bool IsOwedAt(string path, IEnumerable<string> files) =>
-        files.Any(file => file != path) || !TryRead(path, out _, out var state) || state is { Matches.Count: > 0 };
+        files.Any(file => file != path) || !TryRead(path, out _, out var state) || state is { Matches.Count: > 0 } or { Earlier.Count: > 0 };
 
     /// <summary>Whether a log is at <paramref name="path"/>, one moved aside included, or can't be told not to be</summary>
     public static bool MayBeAt(string path) => MayBeThere(path) || MayHaveAside(path);
@@ -351,7 +403,7 @@ internal sealed partial class InputLog {
         _unread = true;
         _aside  = MayHaveAside(_path);
         CatchUpLocked();
-        if (_unread) SuspendLocked("its file could not be read");
+        if (_unread) SuspendLocked(Unreadable);
     }
 
     void CatchUpLocked() {
@@ -380,6 +432,7 @@ internal sealed partial class InputLog {
 
         _acknowledgedThrough = Math.Max(acknowledged, _acknowledgedThrough);
         _matches.RemoveAll(match => match.Line <= _acknowledgedThrough);
+        _earlier.RemoveAll(process => process.EndLine <= _acknowledgedThrough + 1);
     }
 
     void TakeBackLocked() {
@@ -415,8 +468,8 @@ internal sealed partial class InputLog {
         _aside = left;
     }
 
-    /// <summary>Takes what the log at <paramref name="path"/> placed. Its open messages went to a process that may be gone,
-    /// so they stay behind</summary>
+    /// <summary>Takes what the log at <paramref name="path"/> placed, and the messages of each process a later one is known to
+    /// have replaced. The last one's may have gone to a process that is over, so without that they stay behind</summary>
     /// <returns>False when it can't be read now</returns>
     bool TakePlacedLocked(string path) {
         if (!TryRead(path, out _, out var state)) return false;
@@ -434,8 +487,37 @@ internal sealed partial class InputLog {
 
         _matches.RemoveAll(match => match.Line <= _acknowledgedThrough);
 
+        foreach (var process in state.Earlier ?? []) TakeRecoveredLocked(process);
+
+        if (state is { Unfollowed: false, Entries: { } open }) {
+            var replaced = _earlier.Select(process => process.FirstLine).Append(_firstLine).Where(line => line > state.FirstLine).DefaultIfEmpty(state.FirstLine).Min();
+            TakeRecoveredLocked(new InputLogProcess(state.FirstLine, replaced, state.Suspended, open));
+        }
+
         return true;
     }
+
+    void TakeRecoveredLocked(InputLogProcess? process) {
+        if (process is null || process.EndLine <= Math.Max(process.FirstLine, _acknowledgedThrough + 1)) return;
+
+        // Taken again after a restart, one that is here already may have had rows placed since. What was sent while the file
+        // was out of reach stands under no known first line, and nothing says which of the two a row there answers.
+        if (_earlier.Exists(known => known.FirstLine == process.FirstLine || known.Suspended == Unreadable && Covers(known, process.FirstLine))) return;
+
+        // A process that began inside another's lines ended it there.
+        for (var i = 0; i < _earlier.Count; i++)
+            if (Covers(_earlier[i], process.FirstLine)) _earlier[i] = _earlier[i] with { EndLine = process.FirstLine };
+
+        var taken = Checked(process);
+
+        // A row given to no one while the file was out of reach may have answered any of its messages.
+        if (_matches.Exists(match => match.Unplaced && Covers(taken, match.Line))) taken = taken with { Suspended = taken.Suspended ?? Unreadable, Entries = [] };
+
+        // Its places are the last daemon's, and this one can have given out the same.
+        _earlier.Add(taken with { Entries = [.. taken.Entries!.Select(entry => entry with { Position = -1 })] });
+    }
+
+    static bool Covers(InputLogProcess process, int lineNumber) => lineNumber >= process.FirstLine && lineNumber < process.EndLine;
 
     /// <summary>Makes room for a new file where one stands that history still needs</summary>
     void MakeRoomLocked() {
@@ -450,11 +532,12 @@ internal sealed partial class InputLog {
     void LoadLocked(InputLogState? state) {
         if (state is not { Entries: { } entries, Matches: { } matches }
          || entries.Any(entry => entry?.TextHash is null) || matches.Any(match => match?.LineHash is null)) {
-            SuspendLocked("its file could not be read");
+            SuspendLocked(Unreadable);
 
             return;
         }
 
+        _followed            = true;
         _firstLine           = state.FirstLine;
         _acknowledgedThrough = state.AcknowledgedThrough;
         _nextPosition        = state.NextPosition;
@@ -464,12 +547,30 @@ internal sealed partial class InputLog {
         _entries.AddRange(entries);
         _matches.AddRange(_keepsUnplaced ? matches : matches.Where(match => !match.Unplaced));
 
-        if (_entries.Any(entry => !entry.Written)) SuspendLocked("a message may or may not have reached the terminal before a restart");
+        if (InDoubt(_entries) is { } doubt) SuspendLocked(doubt);
+
+        if (!_keepsUnplaced) return;
+
+        _earlier.AddRange((state.Earlier ?? []).OfType<InputLogProcess>().Select(Checked));
+    }
+
+    /// <summary><paramref name="process"/> as a file held it, suspended when its messages are in doubt</summary>
+    InputLogProcess Checked(InputLogProcess process) {
+        var open   = process.Entries ?? [];
+        var reason = process.Suspended ?? (open.Any(entry => entry?.TextHash is null) ? Unreadable : InDoubt(open));
+
+        return process with { Suspended = reason, Entries = reason is null ? open : [] };
+    }
+
+    /// <summary>Why a restart leaves it open which of <paramref name="entries"/> a row is, or null</summary>
+    string? InDoubt(List<InputLogEntry> entries) {
+        if (entries.Any(entry => !entry.Written)) return "a message may or may not have reached the terminal before a restart";
 
         // The server may have the first one's row with the match never written down, and its recorder then reads the
         // second's row first. Of messages with different words, a row can only fit its own.
-        if (_keepsUnplaced && _entries.DistinctBy(entry => entry.TextHash).Count() < _entries.Count)
-            SuspendLocked("two messages with the same words were open before a restart");
+        return _keepsUnplaced && entries.DistinctBy(entry => entry.TextHash).Count() < entries.Count
+            ? "two messages with the same words were open before a restart"
+            : null;
     }
 
     // A write the disk refuses leaves the file behind what is held here, and a crash would then recover the older
@@ -485,7 +586,8 @@ internal sealed partial class InputLog {
             if (_unread) MakeRoomLocked();
 
             var suspended = _suspended ?? (_unfollowed ? AwaitingFirstRecorder : null);
-            var state     = new InputLogState(_firstLine, _acknowledgedThrough, _nextPosition, suspended, _suspendedAt, [.. _entries], _unfollowed, [.. _matches]);
+            var state     = new InputLogState(_firstLine, _acknowledgedThrough, _nextPosition, suspended, _suspendedAt, [.. _entries], _unfollowed,
+                _earlier.Count == 0 ? null : [.. _earlier], [.. _matches]);
 
             AtomicFile.Replace(_path, JsonSerializer.Serialize(state, InputLogJsonContext.Default.InputLogState), OwnerOnly, followLink: false, durable: true);
             _writeFailing = false;

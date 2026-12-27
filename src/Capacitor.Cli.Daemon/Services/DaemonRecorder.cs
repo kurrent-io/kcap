@@ -98,12 +98,15 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     readonly ConcurrentDictionary<string, Tracked> _sources = new(StringComparer.Ordinal);
     readonly KeyedAsyncGate _agentGates = new();
     readonly ConcurrentDictionary<Task, string> _moves = new();
-    readonly ConcurrentQueue<(RecordedSource Source, bool MayImport)> _letGo = new();
+    readonly ConcurrentQueue<(RecordedSource Source, bool InScope, bool MayImport)> _letGo = new();
     // A log a launch opened without a claim, by source key, with the agent it was opened for, until a hook hands the
     // source over.
     readonly ConcurrentDictionary<string, string> _unclaimedLogs = new(StringComparer.Ordinal);
     readonly ConcurrentDictionary<string, LocalRecovery> _recoveries = new(StringComparer.Ordinal);
     readonly CancellationTokenSource _closing = new();
+
+    // Taken up front, because its source can be disposed under a late restore.
+    readonly CancellationToken _closed;
     readonly Lazy<RecorderHost> _host;
 
     // A first source creates the host, and a stop finding none has to know no source will.
@@ -126,6 +129,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
             Func<RecordedSource, Action<string>, Action, Action, IRecorderHousekeeping> housekeeping, TimeProvider time, ILogger<DaemonRecorder> logger,
             Func<ProcessIncarnation, bool>? processExited = null, Func<RecordedSource, JsonObject, Task<SessionEndDelivery>>? postSessionEnd = null,
             LocalHistory? history = null) {
+        _closed        = _closing.Token;
         _config        = config;
         _server        = server;
         _serverRecords = serverRecords;
@@ -570,22 +574,29 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
 
                 using var _ = await _keys.EnterAsync(source.Key, closing);
 
-                Recover(source, history, closing);
+                Recover(source, history);
             }
         } catch (Exception ex) when (ex is not OperationCanceledException) {
             LogLocalRecoveryFailed(ex);
         }
     }
 
-    // Under the key's gate. The claim is left unbeaten, so a hook can still take the source for a watcher, and that ends this.
-    void Recover(RecordedSource source, LocalHistory history, CancellationToken closing) {
-        bool IsOurs() => _claims.Holder(source.Key) == _config.Name;
+    void Recover(RecordedSource source, LocalHistory history) =>
+        KeepLocally(source, (isOurs, stop) =>
+            history.KeepAsync(source.Recording, StamperOf(source), _time, _server, message => LogRecorder(source.Key, message), isOurs, stop));
+
+    // Under the key's gate. The source's claim is left unbeaten, or was let go of, so a hook can still take the source for a
+    // watcher, and that ends this.
+    void KeepLocally(RecordedSource source, Func<Func<bool>, CancellationToken, Task> keep) {
+        bool IsOurs() => (_claims.Holder(source.Key) is not { } holder || holder == _config.Name) && !_liveness.PidAlive(source.Key);
 
         lock (_starting) {
-            if (Volatile.Read(ref _stopping) != 0 || _sources.ContainsKey(source.Key) || IsDisabled(source) || !IsOurs() || _liveness.PidAlive(source.Key)) return;
+            if (Volatile.Read(ref _stopping) != 0 || _sources.ContainsKey(source.Key) || IsDisabled(source) || !IsOurs()) return;
 
-            _recoveries[source.Key] = new LocalRecovery(
-                source, stop => history.KeepAsync(source.Recording, StamperOf(source), _time, _server, message => LogRecorder(source.Key, message), IsOurs, stop), Ended, closing);
+            // One that would not stop stays the one every later stop waits for. The source is still listed for the next boot.
+            if (_recoveries.ContainsKey(source.Key)) return;
+
+            _recoveries[source.Key] = new LocalRecovery(source, stop => keep(IsOurs, stop), Ended, _closed);
         }
 
         // Under the lock, so not ahead of its own entry.
@@ -650,7 +661,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
             else _ = FinishQuietlyAsync(tracked.Source.Key, CancellationToken.None);
         }
 
-        while (_letGo.TryDequeue(out var left)) await SettleLetGoAsync(left.Source, left.MayImport, agentIsLive);
+        while (_letGo.TryDequeue(out var left)) await SettleLetGoAsync(left.Source, left.InScope, left.MayImport, agentIsLive);
     }
 
     /// <summary>Stops every source of a session a person disabled, its subagents' included, where each stands, for
@@ -880,11 +891,14 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
 
         await LetGoOfOwnClaimAsync(source.Key, ct);
 
-        if (scope.Readable) _letGo.Enqueue((source, scope.MayImport(source.Cwd)));
+        if (scope.Readable) {
+            var inScope = _history is not null && await scope.Verdict(source.Cwd) == CaptureVerdict.InScope;
+            _letGo.Enqueue((source, inScope, scope.MayImport(source.Cwd)));
+        }
         else LogScopeUnreadable(source.Key);
     }
 
-    async Task SettleLetGoAsync(RecordedSource source, bool mayImport, Func<string, bool> agentIsLive) {
+    async Task SettleLetGoAsync(RecordedSource source, bool inScope, bool mayImport, Func<string, bool> agentIsLive) {
         using var _ = await _keys.EnterAsync(source.Key, CancellationToken.None);
 
         // A hook got here first, and the entry is its recorder's.
@@ -896,9 +910,24 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
             return;
         }
 
-        if (mayImport && !source.Drained && !IsRunning(source, agentIsLive) && !_liveness.PidAlive(source.Key)) MarkForImport(source);
+        var isOver = !IsRunning(source, agentIsLive) && !_liveness.PidAlive(source.Key);
 
-        _list.Remove(source.Key);
+        if (isOver && mayImport && !source.Drained) MarkForImport(source);
+
+        if (isOver && inScope && _history is { } history) KeepToEnd(source with { Drained = source.Drained || mayImport }, history);
+        else _list.Remove(source.Key);
+    }
+
+    /// <summary>Has local history read what an ended source wrote last, which no recorder is coming for. The source stays
+    /// listed until then, so the next boot goes on with what this one doesn't get to.</summary>
+    void KeepToEnd(RecordedSource source, LocalHistory history) {
+        _list.TryAdd(source);
+
+        KeepLocally(source, async (isOurs, stop) => {
+            // Ahead of whoever takes the source next, who waits for this before listing it.
+            if (await history.KeepToEndAsync(source.Recording, StamperOf(source), _time, _server, message => LogRecorder(source.Key, message), isOurs, stop))
+                _list.Remove(source.Key);
+        });
     }
 
     // Nothing of it is left to pick up: no mark, which would ask for what the person deleted to be sent again.

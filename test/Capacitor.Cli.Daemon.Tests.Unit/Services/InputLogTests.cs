@@ -154,6 +154,101 @@ public class InputLogTests {
         await Assert.That(Open(keepsUnplaced: true).Match(3, "line 3", "typed at the terminal")).IsEqualTo(LineStamp.Unplaced(3));
     }
 
+    /// <summary>The next process can start before history has read the last one's rows, and its messages are its own.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_replaced_processs_rows_still_say_who_sent_them_to_history(bool restarted) {
+        const string next = "4000000000004000800000000000000b";
+        var log = Written(keepsUnplaced: true, (InputAuthor.Dispatch(First, Agent), "run the tests"));
+
+        log.ResetForNewProcess(firstLine: 4);
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(Second, next), "run the tests"));
+        if (restarted) log = Open(keepsUnplaced: true);
+
+        await Assert.That(log.Match(3, "line 3", "run the tests")).IsEqualTo(new LineStamp(3, First, Agent, IsLocal: false));
+        await Assert.That(log.Match(4, "line 4", "run the tests")).IsEqualTo(new LineStamp(4, Second, next, IsLocal: false));
+    }
+
+    [Test]
+    public async Task Each_of_several_replaced_processes_keeps_its_own_messages() {
+        var third = Guid.Parse("40000000-0000-4000-8000-000000000003");
+        var log   = Written(keepsUnplaced: true, (InputAuthor.Dispatch(First, Agent), "run the tests"));
+
+        log.ResetForNewProcess(firstLine: 4);
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(Second, Agent), "and the linter"));
+        log.ResetForNewProcess(firstLine: 8);
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(third, Agent), "now commit"));
+
+        await Assert.That(log.Match(2, "line 2", "run the tests")?.DispatchId).IsEqualTo(First);
+        await Assert.That(log.Match(5, "line 5", "and the linter")?.DispatchId).IsEqualTo(Second);
+        await Assert.That(log.Match(9, "line 9", "now commit")?.DispatchId).IsEqualTo(third);
+    }
+
+    /// <summary>A row nobody can account for ends the stamping of the process it came from, not of the one after it.</summary>
+    [Test]
+    public async Task A_replaced_processs_unplaced_row_leaves_the_next_process_stamping() {
+        var log = Written(keepsUnplaced: true, (InputAuthor.Dispatch(First, Agent), "run the tests"));
+        log.ResetForNewProcess(firstLine: 4);
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(Second, Agent), "and the linter"));
+
+        await Assert.That(log.Match(2, "line 2", "typed at the terminal")).IsEqualTo(LineStamp.Unplaced(2));
+        await Assert.That(log.Match(3, "line 3", "run the tests")).IsEqualTo(LineStamp.Unplaced(3));
+        await Assert.That(log.IsSuspended).IsFalse();
+        await Assert.That(log.Match(4, "line 4", "and the linter")?.DispatchId).IsEqualTo(Second);
+    }
+
+    [Test]
+    public async Task A_suspended_processs_rows_stay_unplaced_once_it_is_replaced() {
+        var log = Written(keepsUnplaced: true, (InputAuthor.Dispatch(First, Agent), "run the tests"));
+        log.Suspend("a raw Enter reached the terminal");
+        log.ResetForNewProcess(firstLine: 4);
+
+        await Assert.That(log.Match(3, "line 3", "run the tests")).IsEqualTo(LineStamp.Unplaced(3));
+        await Assert.That(log.IsSuspended).IsFalse();
+    }
+
+    /// <summary>A match against the oldest could then be the wrong one: its row may have been read with the match never
+    /// written down.</summary>
+    [Test]
+    public async Task A_replaced_processs_messages_with_the_same_words_are_unplaced_after_a_restart() {
+        var log = Written(keepsUnplaced: true, (InputAuthor.Dispatch(First, Agent), "run the tests"), (InputAuthor.Dispatch(Second, Agent), "run the tests"));
+        log.ResetForNewProcess(firstLine: 4);
+
+        await Assert.That(Open(keepsUnplaced: true).Match(3, "line 3", "run the tests")).IsEqualTo(LineStamp.Unplaced(3));
+    }
+
+    /// <summary>The write can end after its process was replaced, and an entry left pending would read as in doubt after a
+    /// restart.</summary>
+    [Test]
+    public async Task A_write_that_ends_after_its_process_was_replaced_is_marked() {
+        var log      = Open(keepsUnplaced: true);
+        var position = log.AppendPending(InputAuthor.Dispatch(First, Agent), "run the tests");
+        log.ResetForNewProcess(firstLine: 4);
+        log.MarkWritten(position);
+
+        await Assert.That(Open(keepsUnplaced: true).Match(3, "line 3", "run the tests")?.DispatchId).IsEqualTo(First);
+    }
+
+    /// <summary>Lines from before the first process this log followed are not its to answer for.</summary>
+    [Test]
+    public async Task Rows_from_before_the_logs_first_process_are_left_unstamped() {
+        var log = Open(keepsUnplaced: true);
+        log.ResetForNewProcess(firstLine: 4);
+
+        await Assert.That(log.Match(3, "line 3", "typed at the terminal")).IsNull();
+    }
+
+    [Test]
+    public async Task A_replaced_process_is_forgotten_once_its_lines_are_acknowledged() {
+        var log = Written(keepsUnplaced: true, (InputAuthor.Dispatch(First, Agent), "run the tests"));
+        log.ResetForNewProcess(firstLine: 4);
+        log.Acknowledge(3);
+
+        await Assert.That(log.Match(3, "line 3", "run the tests")).IsNull();
+        await Assert.That(File.ReadAllText(LogPath)).DoesNotContain(First.ToString());
+    }
+
     /// <summary>What a send repeats after the log started over does not depend on history having been on: the row is no
     /// longer the log's, whoever wrote the file.</summary>
     [Test]

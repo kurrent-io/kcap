@@ -577,6 +577,46 @@ public class AgentOrchestratorRecordingTests {
         await WaitHarness.PollUntilAsync(() => !File.Exists(report));
     }
 
+    /// <summary>A daemon can exit before a deletion it started is over, and the person was only told that some may be
+    /// left.</summary>
+    [Test]
+    public async Task A_history_deletion_cut_short_is_finished_at_the_next_boot() {
+        await using var f = new Fixture(Tmp, new StartingFactory());
+        var reports = new HistoryLocation(f.Config.ConfigRoot).BlockedDirectory;
+        var report  = Path.Combine(reports, "claude.json");
+        var store   = new HistoryLocation(f.Config.ConfigRoot).Database(new("default", f.Config.ServerUrl, "GitHubApp:1"));
+        Directory.CreateDirectory(reports);
+        await File.WriteAllTextAsync(report, $$"""{"vendor":"claude","session_id":"{{Moved}}","agent_id":"","reason":"StorageFull","detail":"","since":"2026-09-04T10:00:00Z"}""");
+        Directory.CreateDirectory(Path.GetDirectoryName(store)!);
+        await File.WriteAllTextAsync(store, "");
+
+        // Stands for the exit: nothing after the store is reached.
+        await Assert.That(async () => await LocalHistory.DeleteAsync(f.Config.ConfigRoot, Moved, _ => throw new OperationCanceledException(), CancellationToken.None))
+            .Throws<OperationCanceledException>();
+        await Assert.That(File.Exists(report)).IsTrue();
+
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None).WithinDeadlineAsync("the boot");
+
+        await WaitHarness.PollUntilAsync(() => !File.Exists(report));
+    }
+
+    /// <summary>Stopping the recording comes first and can take seconds, and an exit within them must not lose the deletion.</summary>
+    [Test]
+    public async Task A_disable_is_noted_for_the_next_boot_before_the_recording_has_stopped() {
+        await using var f = new Fixture(Tmp, new StartingFactory());
+        var location = new HistoryLocation(f.Config.ConfigRoot);
+        Directory.CreateDirectory(location.Root);
+        var transcript = Tmp.CreateFile("moved.jsonl", "");
+        await f.Recorder.TryRecordAsync(new RecordedSource("live", Moved, null, transcript, "claude", null, SkipTitle: false), CancellationToken.None);
+        f.Transport.SilenceAnswer = new TaskCompletionSource<bool>().Task;
+        using var cut = new CancellationTokenSource();
+        await cut.CancelAsync();
+
+        await Assert.That(async () => await f.Orch.HandleLocalDisableSessionAsync(Moved, Stream.Null, cut.Token)).Throws<OperationCanceledException>();
+
+        await Assert.That(File.Exists(Path.Combine(location.DeletingDirectory, SessionIds.Canonical(Moved)!))).IsTrue();
+    }
+
     [Test]
     public async Task The_disable_frame_marks_an_opencode_session() {
         await using var f = new Fixture(Tmp, new StartingFactory());

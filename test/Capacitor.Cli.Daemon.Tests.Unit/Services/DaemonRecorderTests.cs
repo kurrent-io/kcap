@@ -2878,6 +2878,128 @@ public class DaemonRecorderTests {
         await Assert.That(List.Load()).IsEmpty();
     }
 
+    /// <summary>No hook is coming for a source whose agent has ended, so nothing else would read what it wrote last.</summary>
+    [Test]
+    public async Task A_restore_on_a_server_without_recording_keeps_the_history_of_what_it_lets_go() {
+        using var store   = Store();
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => store);
+        var source = LeftBehind();
+        await using var recorder = NewRecorder(probe: Refusing(), history: history);
+
+        await recorder.RestoreAsync(InScope, CancellationToken.None).WithinDeadlineAsync("the restore");
+        await recorder.SettleRestoredAsync(_ => false);
+
+        await WaitHarness.PollUntilAsync(async () => await store.ReadAsync(Session, 0, CancellationToken.None).AnyAsync(), "history to be kept");
+        await WaitHarness.PollUntilAsync(() => List.Load().Count == 0);
+        await Assert.That(Claims.Read(source.Key)).IsEqualTo(RecorderClaimState.None);
+        await Assert.That(MarkedForImport).IsTrue();
+    }
+
+    [Test]
+    public async Task History_that_cannot_finish_a_source_let_go_is_finished_by_the_next_daemon() {
+        using var store = Store();
+        HistoryIdentity? signedIn = null;
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult(signedIn), _ => store);
+        LeftBehind();
+
+        await using (var first = NewRecorder(probe: Refusing(), history: history)) {
+            await first.RestoreAsync(InScope, CancellationToken.None).WithinDeadlineAsync("the restore");
+            await first.SettleRestoredAsync(_ => false);
+            await first.StopAsync(_ => false, CancellationToken.None).WithinDeadlineAsync("the stop");
+        }
+
+        await Assert.That(List.Load().Count).IsEqualTo(1);
+
+        signedIn = new("default", Url, "GitHubApp:1");
+        await using var next = NewRecorder(probe: Refusing(), history: history);
+        await next.RestoreAsync(InScope, CancellationToken.None).WithinDeadlineAsync("the restore");
+        await next.SettleRestoredAsync(_ => false);
+
+        await WaitHarness.PollUntilAsync(async () => await store.ReadAsync(Session, 0, CancellationToken.None).AnyAsync(), "history to be kept");
+        await WaitHarness.PollUntilAsync(() => List.Load().Count == 0);
+    }
+
+    /// <summary>The claim is gone by then, and history needs no server to go on.</summary>
+    [Test]
+    public async Task History_of_a_source_let_go_goes_on_while_the_next_daemon_waits_for_an_answer() {
+        using var store = Store();
+        HistoryIdentity? signedIn = null;
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult(signedIn), _ => store);
+        LeftBehind();
+
+        await using (var first = NewRecorder(probe: Refusing(), history: history)) {
+            await first.RestoreAsync(InScope, CancellationToken.None).WithinDeadlineAsync("the restore");
+            await first.SettleRestoredAsync(_ => false);
+            await first.StopAsync(_ => false, CancellationToken.None).WithinDeadlineAsync("the stop");
+        }
+
+        signedIn = new("default", Url, "GitHubApp:1");
+        var time = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var next = NewRecorder(time: time, probe: new RecordingProbe(), history: history);
+        var restore = next.RestoreAsync(InScope, CancellationToken.None);
+        time.Advance(DaemonRecorder.AnswerWait);
+        await restore.WithinDeadlineAsync("the restore");
+
+        await WaitHarness.PollUntilAsync(async () => await store.ReadAsync(Session, 0, CancellationToken.None).AnyAsync(), "history to be kept");
+    }
+
+    /// <summary>The deletion that follows a disable would otherwise be called final with a recorder still in the store.</summary>
+    [Test]
+    public async Task A_disable_still_waits_for_history_that_would_not_stop_when_its_source_was_let_go() {
+        using var store   = Store();
+        var       stuck   = new StuckHistory(store) { FirstOnly = true };
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => stuck);
+        var time   = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var probe  = new RecordingProbe();
+        LeftBehind();
+        await using var recorder = NewRecorder(time: time, probe: probe, history: history);
+
+        var restore = recorder.RestoreAsync(InScope, CancellationToken.None);
+        time.Advance(DaemonRecorder.AnswerWait);
+        await restore.WithinDeadlineAsync("the restore");
+        await stuck.Reached.WithinDeadlineAsync("history to reach its store");
+        await recorder.SettleRestoredAsync(_ => false);
+
+        try {
+            probe.Report(false);
+            await Stepping(time, () => MarkedForImport);
+
+            // Room for a second reader of the source, were there one, to come and go.
+            var room = System.Diagnostics.Stopwatch.StartNew();
+            while (List.Load().Count > 0 && room.Elapsed < TimeSpan.FromSeconds(2)) await Task.Delay(TimeSpan.FromMilliseconds(20), TimeProvider.System);
+
+            DisabledSessions.Mark(Session, Config.Root);
+            var disable = recorder.DisableSessionAsync(Session, CancellationToken.None);
+            await Stepping(time, () => disable.IsCompleted);
+
+            await Assert.That(await disable).IsEqualTo(RecordingDisable.StillStopping);
+        } finally {
+            stuck.Release();
+        }
+    }
+
+    [Test]
+    public async Task A_source_let_go_out_of_scope_gets_no_history() {
+        using var store   = Store();
+        using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => store);
+        LeftBehind();
+        await using var recorder = NewRecorder(probe: Refusing(), history: history);
+
+        await recorder.RestoreAsync(
+            () => Task.FromResult(new RecordingScope(_ => Task.FromResult(CaptureVerdict.LeftToHook), _ => false)), CancellationToken.None).WithinDeadlineAsync("the restore");
+        await recorder.SettleRestoredAsync(_ => false);
+
+        await Assert.That(List.Load()).IsEmpty();
+        await Assert.That(await store.ReadAsync(Session, 0, CancellationToken.None).AnyAsync()).IsFalse();
+    }
+
+    static RecordingProbe Refusing() {
+        var probe = new RecordingProbe();
+        probe.Report(false);
+
+        return probe;
+    }
+
     /// <summary>A flag that is off has no use for the answer, which never comes.</summary>
     [Test]
     public async Task A_restore_with_the_flag_off_waits_for_nothing() {
