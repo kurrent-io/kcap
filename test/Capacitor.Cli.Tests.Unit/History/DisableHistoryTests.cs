@@ -3,6 +3,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.History;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Recording;
+using Capacitor.Cli.Recording.History;
 using NSubstitute;
 using TUnit.Core.Enums;
 
@@ -78,6 +79,21 @@ public class DisableHistoryTests {
 
         await Assert.That(machine.Log.Any(message => message.StartsWith("Holding line", StringComparison.Ordinal))).IsTrue();
         await Assert.That(HoldsLine(machine)).IsFalse();
+    }
+
+    /// <summary>The recorder was killed with the line written down behind a deletion that was over.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_held_line_of_a_disabled_session_goes_at_the_next_boot(bool disabled) {
+        var path = Tmp.CreateFile("t.jsonl", """{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Summarise it"}]}}""" + "\n");
+        using var machine = new HistoryMachine { RedactionClock = new SwitchableRedactionClock { Exhausted = true } };
+        await machine.RecordAsync(path);
+        if (disabled) DisabledSessions.Mark(HistoryMachine.Session, machine.Config.Root);
+
+        await LocalHistory.FinishDeletionsAsync(machine.Config.Root, _ => throw new InvalidOperationException(), CancellationToken.None);
+
+        await Assert.That(HoldsLine(machine)).IsEqualTo(!disabled);
     }
 
     /// <summary><c>kcap disable</c> refuses such an id, so a copy under it could not be taken back.</summary>

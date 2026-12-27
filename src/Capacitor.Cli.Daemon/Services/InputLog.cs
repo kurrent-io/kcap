@@ -25,6 +25,7 @@ internal sealed partial class InputLog {
     // An unfollowed log's file carries this as its suspension, so a daemon that reads no Unfollowed stamps nothing from it.
     const string AwaitingFirstRecorder = "no recorder has asked about the process's lines yet";
 
+    const string Unreadable  = "its file could not be read";
     const string ChangedLine = "a line already placed came back changed";
 
     readonly string _path;
@@ -187,7 +188,8 @@ internal sealed partial class InputLog {
 
     // What it can't place says nothing about the process that came after.
     LineStamp? MatchEarlierLocked(InputLogProcess process, int lineNumber, string rawLine, string personText) {
-        if (process is { Suspended: null, Entries: [var next, ..] entries } && next.TextHash == TextHash(personText)) return PlaceLocked(entries, lineNumber, rawLine);
+        // With a log still unread, where one process ended and the next began is not known.
+        if (!_aside && process is { Suspended: null, Entries: [var next, ..] entries } && next.TextHash == TextHash(personText)) return PlaceLocked(entries, lineNumber, rawLine);
 
         SuspendEarlierLocked(process, "a person-authored row is not the next message");
         MarkUnplacedLocked(lineNumber, rawLine);
@@ -197,7 +199,7 @@ internal sealed partial class InputLog {
     }
 
     InputLogProcess? EarlierLocked(int lineNumber) =>
-        lineNumber >= _firstLine ? null : _earlier.Find(process => lineNumber >= process.FirstLine && lineNumber < process.EndLine);
+        lineNumber >= _firstLine ? null : _earlier.Find(process => Covers(process, lineNumber));
 
     bool SuspendEarlierLocked(InputLogProcess process, string reason) {
         if (process.Suspended is not null) return false;
@@ -400,7 +402,7 @@ internal sealed partial class InputLog {
         _unread = true;
         _aside  = MayHaveAside(_path);
         CatchUpLocked();
-        if (_unread) SuspendLocked("its file could not be read");
+        if (_unread) SuspendLocked(Unreadable);
     }
 
     void CatchUpLocked() {
@@ -484,21 +486,37 @@ internal sealed partial class InputLog {
 
         _matches.RemoveAll(match => match.Line <= _acknowledgedThrough);
 
-        foreach (var process in state.Earlier ?? []) TakeEarlierLocked(process);
+        foreach (var process in state.Earlier ?? []) TakeRecoveredLocked(process);
 
         if (state is { Unfollowed: false, Entries: { } open }) {
             var replaced = _earlier.Select(process => process.FirstLine).Append(_firstLine).Where(line => line > state.FirstLine).DefaultIfEmpty(state.FirstLine).Min();
-            TakeEarlierLocked(new InputLogProcess(state.FirstLine, replaced, state.Suspended, open));
+            TakeRecoveredLocked(new InputLogProcess(state.FirstLine, replaced, state.Suspended, open));
         }
 
         return true;
     }
 
-    // Taken again after a restart, one that is here already may have had rows placed since.
-    void TakeEarlierLocked(InputLogProcess? process) {
+    void TakeRecoveredLocked(InputLogProcess? process) {
         if (process is null || process.EndLine <= Math.Max(process.FirstLine, _acknowledgedThrough + 1)) return;
-        if (!_earlier.Exists(known => known.FirstLine < process.EndLine && process.FirstLine < known.EndLine)) _earlier.Add(Checked(process));
+
+        // Taken again after a restart, one that is here already may have had rows placed since. What was sent while the file
+        // was out of reach stands under no known first line, and nothing says which of the two a row there answers.
+        if (_earlier.Exists(known => known.FirstLine == process.FirstLine || known.Suspended == Unreadable && Covers(known, process.FirstLine))) return;
+
+        // A process that began inside another's lines ended it there.
+        for (var i = 0; i < _earlier.Count; i++)
+            if (Covers(_earlier[i], process.FirstLine)) _earlier[i] = _earlier[i] with { EndLine = process.FirstLine };
+
+        var taken = Checked(process);
+
+        // A row given to no one while the file was out of reach may have answered any of its messages.
+        if (_matches.Exists(match => match.Unplaced && Covers(taken, match.Line))) taken = taken with { Suspended = taken.Suspended ?? Unreadable, Entries = [] };
+
+        // Its places are the last daemon's, and this one can have given out the same.
+        _earlier.Add(taken with { Entries = [.. taken.Entries!.Select(entry => entry with { Position = -1 })] });
     }
+
+    static bool Covers(InputLogProcess process, int lineNumber) => lineNumber >= process.FirstLine && lineNumber < process.EndLine;
 
     /// <summary>Makes room for a new file where one stands that history still needs</summary>
     void MakeRoomLocked() {
@@ -513,7 +531,7 @@ internal sealed partial class InputLog {
     void LoadLocked(InputLogState? state) {
         if (state is not { Entries: { } entries, Matches: { } matches }
          || entries.Any(entry => entry?.TextHash is null) || matches.Any(match => match?.LineHash is null)) {
-            SuspendLocked("its file could not be read");
+            SuspendLocked(Unreadable);
 
             return;
         }
@@ -532,13 +550,13 @@ internal sealed partial class InputLog {
 
         if (!_keepsUnplaced) return;
 
-        foreach (var process in state.Earlier ?? []) TakeEarlierLocked(process);
+        _earlier.AddRange((state.Earlier ?? []).OfType<InputLogProcess>().Select(Checked));
     }
 
     /// <summary><paramref name="process"/> as a file held it, suspended when its messages are in doubt</summary>
     InputLogProcess Checked(InputLogProcess process) {
         var open   = process.Entries ?? [];
-        var reason = process.Suspended ?? (open.Any(entry => entry?.TextHash is null) ? "its file could not be read" : InDoubt(open));
+        var reason = process.Suspended ?? (open.Any(entry => entry?.TextHash is null) ? Unreadable : InDoubt(open));
 
         return process with { Suspended = reason, Entries = reason is null ? open : [] };
     }

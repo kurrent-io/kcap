@@ -65,13 +65,9 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
             }
         }).ConfigureAwait(false);
 
-        foreach (var file in List(() => HistoryLocation.IsThere(config.Path(HeldLines)) ? Directory.GetFiles(config.Path(HeldLines), $"{HeldLinePrefix}*.json") : [])) {
+        foreach (var file in List(() => HeldLineFiles(config))) {
             await TryAsync(() => {
-                try {
-                    if (Read(file, CaptureJsonContext.Default.HeldLine)?.SessionId is { } held && (SessionIds.Canonical(held) ?? held) == session) File.Delete(file);
-                } catch (FileNotFoundException) {
-                    // Its recorder let go of the line.
-                }
+                DeleteHeldLine(file, held => (SessionIds.Canonical(held) ?? held) == session);
 
                 return Task.CompletedTask;
             }).ConfigureAwait(false);
@@ -106,17 +102,35 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
         }
     }
 
-    /// <summary>Deletes what a <see cref="DeleteAsync"/> that never finished left, for the next process that can.</summary>
+    static string[] HeldLineFiles(ConfigRoot config) =>
+        HistoryLocation.IsThere(config.Path(HeldLines)) ? Directory.GetFiles(config.Path(HeldLines), $"{HeldLinePrefix}*.json") : [];
+
+    static void DeleteHeldLine(string file, Func<string, bool> ofSession) {
+        try {
+            if (Read(file, CaptureJsonContext.Default.HeldLine)?.SessionId is { } session && ofSession(session)) File.Delete(file);
+        } catch (FileNotFoundException) {
+            // Its recorder let go of the line.
+        }
+    }
+
+    /// <summary>Deletes what a <see cref="DeleteAsync"/> that never finished left, for the next process that can, and any line
+    /// a recorder killed since held behind one that did.</summary>
     /// <returns>Each session some of which may still be there, and why.</returns>
     public static async Task<IReadOnlyList<(string Session, string Reason)>> FinishDeletionsAsync(ConfigRoot config, Func<string, ISessionHistory> open, CancellationToken ct) {
         var directory = new HistoryLocation(config).DeletingDirectory;
         var left      = new List<(string, string)>();
 
-        if (!Directory.Exists(directory)) return left;
-
-        foreach (var file in Directory.GetFiles(directory)) {
+        foreach (var file in Directory.Exists(directory) ? Directory.GetFiles(directory) : []) {
             if (SessionIds.TryFileName(Path.GetFileName(file), out var session) && await DeleteAsync(config, session, open, ct).ConfigureAwait(false) is { } reason)
                 left.Add((session, reason));
+        }
+
+        foreach (var file in HeldLineFiles(config)) {
+            try {
+                DeleteHeldLine(file, session => DisabledSessions.IsDisabledByPerson(session, config));
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+                // The next boot tries again, and the others need not wait for that.
+            }
         }
 
         return left;

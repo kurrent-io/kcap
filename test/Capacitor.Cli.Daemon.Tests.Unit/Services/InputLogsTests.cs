@@ -182,6 +182,83 @@ public class InputLogsTests {
         await Assert.That(log.IsSuspended).IsFalse();
     }
 
+    /// <summary>Until both can be read, nothing says where the first process ended and the second began.</summary>
+    [Test, RunOn(OS.Linux | OS.MacOS)]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Two_logs_that_could_not_be_read_each_keep_their_own_processs_messages(bool firstAlone) {
+        if (OperatingSystem.IsWindows()) return;
+
+        var path = Logs(forHistory: true).PathFor("kept");
+        Guid first = Guid.NewGuid(), second = Guid.NewGuid();
+        var log = Logs(forHistory: true).Open("kept");
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(first, "agent-1"), "go"));
+        File.SetUnixFileMode(path, UnixFileMode.None);
+
+        log = Logs(forHistory: true).Open("kept");
+        log.ResetForNewProcess(1);
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(second, "agent-1"), "go"));
+        var older = Aside(path).Single();
+        File.SetUnixFileMode(path, UnixFileMode.None);
+
+        log = Logs(forHistory: true).Open("kept");
+        log.ResetForNewProcess(2);
+        var newer = Aside(path).Single(file => file != older);
+
+        File.SetUnixFileMode(firstAlone ? older : newer, OwnerOnly);
+        Time.Advance(TimeSpan.FromSeconds(1));
+        await Assert.That(log.IsReady).IsFalse();
+        Unlock(path);
+        await Assert.That(log.IsReady).IsTrue();
+
+        await Assert.That(log.Match(1, "line 1", "go")?.DispatchId).IsEqualTo(second);
+        await Assert.That(log.Match(0, "line 0", "go")?.DispatchId).IsEqualTo(first);
+    }
+
+    /// <summary>The row may be the other process's, and the server is told as it is read.</summary>
+    [Test, RunOn(OS.Linux | OS.MacOS)]
+    public async Task A_row_is_given_to_no_one_while_another_log_cannot_be_read() {
+        if (OperatingSystem.IsWindows()) return;
+
+        var path = Sent("go");
+        File.SetUnixFileMode(path, UnixFileMode.None);
+        var log = Logs(forHistory: true).Open("kept");
+        log.ResetForNewProcess(2);
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(Guid.NewGuid(), "agent-1"), "go"));
+        var older = Aside(path).Single();
+        File.SetUnixFileMode(path, UnixFileMode.None);
+        log = Logs(forHistory: true).Open("kept");
+        log.ResetForNewProcess(3);
+
+        File.SetUnixFileMode(older, OwnerOnly);
+        Time.Advance(TimeSpan.FromSeconds(1));
+
+        await Assert.That(log.Match(2, "line 2", "go")).IsEqualTo(LineStamp.Unplaced(2));
+    }
+
+    /// <summary>The next process's paste is under way as the file becomes readable, and its place can be one the file has too.</summary>
+    [Test, RunOn(OS.Linux | OS.MacOS)]
+    public async Task A_paste_that_never_starts_takes_back_its_own_message_and_no_recovered_one() {
+        if (OperatingSystem.IsWindows()) return;
+
+        Guid first = Guid.NewGuid(), second = Guid.NewGuid();
+        var path = Logs(forHistory: true).PathFor("kept");
+        var log  = Logs(forHistory: true).Open("kept");
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(first, "agent-1"), "run the tests"));
+        File.SetUnixFileMode(path, UnixFileMode.None);
+
+        log = Logs(forHistory: true).Open("kept");
+        log.ResetForNewProcess(1);
+        var pasting = log.AppendPending(InputAuthor.Dispatch(Guid.NewGuid(), "agent-1"), "never pasted");
+        Unlock(path);
+        await Assert.That(log.IsReady).IsTrue();
+        log.Abandon(pasting);
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(second, "agent-1"), "and the linter"));
+
+        await Assert.That(log.Match(0, "line 0", "run the tests")?.DispatchId).IsEqualTo(first);
+        await Assert.That(log.Match(1, "line 1", "and the linter")?.DispatchId).IsEqualTo(second);
+    }
+
     [Test, RunOn(OS.Linux | OS.MacOS)]
     [Arguments(true)]
     [Arguments(false)]
