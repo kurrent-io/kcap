@@ -2,8 +2,11 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Commands.Harness;
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Grok;
+using Capacitor.Cli.Recording.Harness.Grok;
 using Capacitor.Cli.Recording.PrDetection;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
@@ -78,6 +81,31 @@ public class GrokHookCommandTests : IDisposable {
         await Assert.That(spawned.Vendor).IsEqualTo("grok");
         await Assert.That(spawned.TranscriptPath).IsEqualTo(
             Path.Combine(Home.Path, ".grok", "sessions", "%2Frepo%2Fdemo", DashedSessionId, "updates.jsonl"));
+    }
+
+    [Test, NotInParallel]
+    public async Task Session_start_watches_the_unified_copy_before_the_first_turn_is_written() {
+        _server.Given(Request.Create().WithPath("/hooks/session-start/grok").UsingPost())
+            .RespondWith(Response.Create().WithStatusCode(200));
+        Home.CreateDir(".grok", "agent-host", "sessions", DashedSessionId);
+
+        await RunAsync(Payload("session_start", "/repo/demo"));
+
+        await Assert.That(_spawner.Spawned.Single().TranscriptPath)
+            .IsEqualTo(GrokLiveTranscript.PathFor(Config.Root, Guid.Parse(DashedSessionId)));
+    }
+
+    [Test, NotInParallel]
+    public async Task Unified_session_end_is_handed_to_a_watcher_before_it_posts() {
+        Home.CreateDir(".grok", "agent-host", "sessions", DashedSessionId);
+
+        await RunAsync(Payload("session_end", "/repo/demo"));
+
+        var request = HandedSessionEndRequest.ClaimHandedEnd(WatcherPaths.FromEnvironment(Config.Root), SessionId, _server.Url!, TimeProvider.System);
+        await Assert.That(request?.Route).IsEqualTo("session-end/grok");
+        await Assert.That(_spawner.Spawned.Single().TranscriptPath)
+            .IsEqualTo(GrokLiveTranscript.PathFor(Config.Root, Guid.Parse(DashedSessionId)));
+        await Assert.That(_server.FindLogEntries(Request.Create().WithPath("/hooks/session-end/grok").UsingPost())).IsEmpty();
     }
 
     /// <summary>The marker alone does not stand the hook down: every process a hosted Grok starts inherits

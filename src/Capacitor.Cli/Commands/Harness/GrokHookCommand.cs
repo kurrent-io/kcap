@@ -8,6 +8,7 @@ using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Harness.Grok;
 using Capacitor.Cli.Recording.PrDetection;
 using Capacitor.Cli.Recording;
+using Capacitor.Cli.Recording.Harness.Grok;
 using Capacitor.Cli.Workspace;
 using Capacitor.Cli.Core.Workspace;
 
@@ -15,8 +16,7 @@ namespace Capacitor.Cli.Commands.Harness;
 
 /// <summary>
 /// <c>kcap hook --grok</c>, run by Grok Build for the events <see cref="GrokHooksInstaller"/> registers.
-/// Session start posts the session and starts the watcher on the session's <c>updates.jsonl</c>; Stop
-/// restarts a watcher that is gone. The watcher ends the session itself once Grok exits.
+/// SessionStart registers the session, Stop re-arms capture, and SessionEnd lets the watcher drain a unified session.
 /// </summary>
 /// <remarks>
 /// Grok reads a passive hook's exit code and nothing else, and a non-zero exit from Stop could hold the
@@ -49,7 +49,7 @@ sealed class GrokHookCommand(
         if (GrokHostedSession.IsDaemonHosted()) return;
 
         var dashedSessionId = Str(node, "sessionId");
-        if (string.IsNullOrEmpty(dashedSessionId) || !Guid.TryParse(dashedSessionId, out _)) return;
+        if (string.IsNullOrEmpty(dashedSessionId) || !Guid.TryParse(dashedSessionId, out var session)) return;
 
         var sessionId = dashedSessionId.Replace("-", "");
         if (DisabledSessions.IsDisabled(sessionId, config)) return;
@@ -59,17 +59,48 @@ sealed class GrokHookCommand(
 
         if (PathExclusion.IsOutOfScope(cwd, activeProfile?.AllowedPaths, activeProfile?.ExcludedPaths, home)) return;
 
+        var paths = harnesses.Of<GrokHarness>().Paths;
+
         switch (Str(node, "hookEventName")) {
             // Session start carries no transcript path, and a cwd too long to encode resolves only once
             // Grok writes its .cwd file, so the start is posted whether or not the file can be found yet.
             case "session_start":
-                var derived = cwd is null ? null : harnesses.Of<GrokHarness>().Paths.UpdatesJsonl(cwd, dashedSessionId);
-                await StartRecording(node, sessionId, cwd, activeProfile, derived);
+                if (Str(node, "source") is "load" or "resume")
+                    HandedSessionEndRequest.DiscardForResume(WatcherPaths.FromEnvironment(config), sessionId, Url);
+                var legacy = cwd is null ? null : paths.UpdatesJsonl(cwd, dashedSessionId);
+                await StartRecording(node, sessionId, cwd, activeProfile, GrokLiveTranscript.Select(config, paths, session, legacy));
                 break;
-            case "stop" when Str(node, "transcriptPath") is { } named && !watchers.IsWatcherAlive(sessionId):
-                await EnsureWatcher(sessionId, named, cwd, skipTitle: true);
+            case "stop" when !watchers.IsWatcherAlive(sessionId):
+                if (GrokLiveTranscript.Select(config, paths, session, Str(node, "transcriptPath")) is { } transcript)
+                    await EnsureWatcher(sessionId, transcript, cwd, skipTitle: true);
+                break;
+            case "session_end" when paths.HasUnifiedSession(session):
+                await HandOffEnd(node, sessionId, cwd, GrokLiveTranscript.PathFor(config, session));
                 break;
         }
+    }
+
+    async Task HandOffEnd(JsonNode node, string sessionId, string? cwd, string transcriptPath) {
+        if (!HookHttp.IsPostable(Url)) return;
+
+        var forwarded = new JsonObject {
+            ["hook_event_name"] = "SessionEnd",
+            ["session_id"] = sessionId,
+            ["cwd"] = cwd ?? "",
+            ["home_dir"] = home.Path,
+            ["reason"] = Str(node, "reason") ?? "other",
+            ["ended_at"] = (Timestamp(node) ?? clock.Time.GetUtcNow()).ToString("O"),
+        };
+
+        // Publish before probing the watcher. Windows shutdown can finish while the hook is still running.
+        var watcherPaths = WatcherPaths.FromEnvironment(config);
+        var handedAt = clock.Time.GetTimestamp();
+        HandedSessionEndRequest.Write(watcherPaths, sessionId, forwarded.ToJsonString(), Url, vendor: "grok");
+        await EnsureWatcher(sessionId, transcriptPath, cwd, skipTitle: true);
+
+        while (OperatingSystem.IsWindows() && clock.Time.GetElapsedTime(handedAt) < TimeSpan.FromSeconds(4)
+               && HandedSessionEndRequest.Outstanding(watcherPaths, sessionId))
+            await Task.Delay(TimeSpan.FromMilliseconds(100), clock.Time);
     }
 
     async Task StartRecording(JsonNode node, string sessionId, string? cwd, Profile? activeProfile, string? transcriptPath) {

@@ -19,6 +19,8 @@ public interface IRecorderHousekeeping {
     /// has to be brought up to date.</summary>
     void RefreshTranscript(string transcriptPath);
 
+    string ResolveTranscript(string transcriptPath) => transcriptPath;
+
     Task BeforeDrainAsync(WatchState state, CancellationToken ct);
 
     Task AfterDrainAsync(WatchState state, string transcriptPath, IReadOnlyList<string> drained, CancellationToken ct);

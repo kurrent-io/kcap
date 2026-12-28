@@ -774,6 +774,7 @@ public sealed class TranscriptRecorder(
         // A recorder woken from housekeeping its host gave up on would otherwise read, title and capture for nobody.
         if (Abandoned?.Invoke() == true && HasLostClaim()) return Task.FromResult<IReadOnlyList<string>>([]);
 
+        if (State.LinesProcessed == 0) TranscriptPath = context.Housekeeping.ResolveTranscript(TranscriptPath);
         context.Housekeeping.RefreshTranscript(TranscriptPath);
 
         return GatedDrainNewLinesAsync(_rewindGate, State, ct, isFinalDrain, _cursorGuard, OnCursorRewriteDetected);
