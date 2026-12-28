@@ -8,7 +8,8 @@ namespace Capacitor.App.Platform.Linux;
 /// its plugin are copied out to a fixed directory, and a relaunch starts the image, not the mount.
 public sealed record AppImageInstall(string Image) {
     const string DaemonFile = "kcap-daemon";
-    static readonly string[] CliFiles = ["kcap", DaemonFile, "libpty_shim.so", "libe_sqlite3.so"];
+    // In copy order: both binaries load the engine from beside them, so neither may arrive ahead of it.
+    static readonly string[] CliFiles = ["libe_sqlite3.so", "kcap", DaemonFile, "libpty_shim.so"];
 
     public static AppImageInstall? Detect(Func<string, string?> getEnv) =>
         getEnv("APPIMAGE") is { Length: > 0 } image ? new(image) : null;

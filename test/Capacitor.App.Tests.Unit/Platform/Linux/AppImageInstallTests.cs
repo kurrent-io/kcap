@@ -42,6 +42,23 @@ public class AppImageInstallTests {
     }
 
     [Test]
+    public async Task Neither_binary_is_replaced_when_the_engine_they_load_cannot_be_copied() {
+        Tmp.CreateFile("mount/bin/kcap", "cli v2");
+        Tmp.CreateFile("mount/bin/kcap-daemon", "daemon v2");
+        Tmp.CreateFile("mount/bin/libe_sqlite3.so", "engine v2");
+        var cli    = Tmp.CreateFile("home/.local/share/kcap/desktop/bin/kcap", "cli v1");
+        var daemon = Tmp.CreateFile("home/.local/share/kcap/desktop/bin/kcap-daemon", "daemon v1");
+        Tmp.CreateDir("home/.local/share/kcap/desktop/bin/libe_sqlite3.so");
+
+        new AppImageInstall("/apps/Kcap.AppImage")
+            .TakeCliOutOfMount(_ => null, new UserHome(Tmp.PathTo("home")), Tmp.PathTo("mount"), out var failure, "1.4.0");
+
+        await Assert.That(File.ReadAllText(cli)).IsEqualTo("cli v1");
+        await Assert.That(File.ReadAllText(daemon)).IsEqualTo("daemon v1");
+        await Assert.That(failure!.DaemonCopied).IsFalse();
+    }
+
+    [Test]
     public async Task The_cli_runs_from_bin_when_the_bundle_has_one_and_beside_the_app_otherwise() {
         Tmp.CreateFile("linux/bin/kcap", "cli");
         Tmp.CreateFile("mac/kcap", "cli");

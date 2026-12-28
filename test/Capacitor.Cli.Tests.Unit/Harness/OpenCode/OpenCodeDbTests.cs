@@ -450,18 +450,54 @@ public class OpenCodeDbTests {
         var db = BuildDb(tmp.Path);
         InsertSession(db, "ses_closed", null, "/w", "Closed", 100);
 
+        using (var pooled = new SqliteConnection($"Data Source={db}")) SqliteConnection.ClearPool(pooled);
         using (var writer = new SqliteConnection($"Data Source={db};Pooling=False")) {
             writer.Open();
             Exec(writer, "PRAGMA journal_mode=WAL;");
         }
 
-        SqliteConnection.ClearAllPools();
         File.Delete(db + "-wal");
         File.Delete(db + "-shm");
 
         using var ocdb = new OpenCodeDb(db);
 
         await Assert.That(ocdb.QueryRoots().Select(r => r.Id)).Contains("ses_closed");
+    }
+
+    /// <summary>Where no <c>-shm</c> can be created, the commits still in a <c>-wal</c> cannot be read. The open fails,
+    /// because a read that left them out would import as complete.</summary>
+    [Test]
+    public async Task a_wal_that_cannot_be_read_refuses_the_open() {
+        Skip.Unless(!OperatingSystem.IsWindows() && !Environment.IsPrivilegedProcess, "needs POSIX permissions and an unprivileged user");
+        if (OperatingSystem.IsWindows()) return;
+
+        using var tmp = new TempDir();
+        var db   = BuildDb(tmp.Path);
+        var dir  = tmp.CreateDir("readonly");
+        var copy = dir.PathTo("copy.db");
+
+        await using (var writer = new SqliteConnection($"Data Source={db}")) {
+            writer.Open();
+            Exec(writer, "PRAGMA journal_mode=WAL;");
+            Exec(writer, "INSERT INTO session(id,directory,title,version,time_created,time_updated) VALUES('ses_in_wal','/w','Live','',100,100);");
+            CopyShared(db, copy);
+            CopyShared(db + "-wal", copy + "-wal");
+        }
+
+        await Assert.That(new FileInfo(copy + "-wal").Length).IsGreaterThan(0);
+        File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+
+        try {
+            await Assert.That(() => new OpenCodeDb(copy).Dispose()).Throws<SqliteException>();
+        } finally {
+            File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    static void CopyShared(string from, string to) {
+        using var source = new FileStream(from, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var target = File.Create(to);
+        source.CopyTo(target);
     }
 
     [Test]
