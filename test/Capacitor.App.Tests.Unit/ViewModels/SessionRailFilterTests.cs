@@ -201,11 +201,42 @@ public class SessionRailFilterTests {
 
             rail.ApplyPreferences(RailPreferences.Default with { HiddenHarnesses = ["Grok", "not-a-harness"] });
             await Assert.That(Option(rail, "grok").IsChecked).IsFalse();
-            await Assert.That(rail.Preferences.HiddenHarnesses).IsEquivalentTo(["grok"]);
+            await Assert.That(rail.Preferences.HiddenHarnesses).IsEquivalentTo(["cursor", "grok"]);
 
             using var reopened = Build(directory, preferences: rail.Preferences);
             await Assert.That(Option(reopened, "grok").IsChecked).IsFalse();
             await Assert.That(reopened.AllHarnessesChecked).IsNull();
+        });
+    }
+
+    /// Cursor and Grok sessions sit behind one Cursor/Grok Build option: it counts both, hiding it hides both,
+    /// and a set saved with either token alone reads as hidden and is written back with both.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments("grok")]
+    [Arguments("cursor")]
+    public async Task One_option_filters_both_cursor_and_grok_sessions(string stored) {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            directory.Rows.AddOrUpdate([Row("c1", "claude"), Row("u1", "cursor"), Row("g1", "grok")]);
+            var persisted = new List<RailPreferences>();
+            using var rail = Build(directory, persist: persisted.Add);
+            var option = rail.Harnesses.Single(h => h.Label == "Cursor/Grok Build");
+
+            await Assert.That(rail.Harnesses.Count(h => h.Vendors.Contains("cursor") || h.Vendors.Contains("grok"))).IsEqualTo(1);
+            await Assert.That(option.Count).IsEqualTo(2);
+
+            option.IsChecked = false;
+            await Assert.That(Shown(rail)).IsEqualTo("c1");
+            await Assert.That(persisted[^1].HiddenHarnesses).IsEquivalentTo(["cursor", "grok"]);
+
+            await option.OnlyCommand.Execute();
+            await Assert.That(Shown(rail)).IsEqualTo("g1,u1");
+
+            using var reopened = Build(directory, preferences: RailPreferences.Default with { HiddenHarnesses = [stored] });
+            await Assert.That(reopened.Harnesses.Single(h => h.Label == "Cursor/Grok Build").IsChecked).IsFalse();
+            await Assert.That(Shown(reopened)).IsEqualTo("c1");
+            await Assert.That(reopened.Preferences.HiddenHarnesses).IsEquivalentTo(["cursor", "grok"]);
         });
     }
 }

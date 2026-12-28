@@ -198,8 +198,7 @@ public class AcpVendorDescriptorTests {
     }
 
     /// <summary>Injection is declared only where a <c>session/new</c> server was measured to replace the
-    /// vendor's own same-named one; elsewhere it could start every kcap server twice, and Gemini's
-    /// interactive name gate admits nothing it would have to be widened for.</summary>
+    /// vendor's own same-named one; elsewhere it could start every kcap server twice.</summary>
     [Test]
     public async Task Only_Grok_is_handed_kcaps_servers_on_an_interactive_launch() {
         AcpVendorDescriptor[] all = [
