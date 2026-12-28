@@ -217,12 +217,6 @@ jobs:
       - name: Stage e_sqlite3 native release asset
         run: bash scripts/stage-sqlite-native.sh ${{ matrix.rid }} publish/cli sqlite-native
 
-      # After signing: on macOS the signature decides which SQLite engine each binary may load.
-      - name: Verify local history on the published binaries
-        env:
-          DO_NOT_TRACK: "1"
-        run: bash scripts/verify-local-history.sh ${{ matrix.rid }} sqlite-native
-
       - name: Package the CLI
         run: bash scripts/package-cli.sh ${{ matrix.rid }} "$VERSION" ${{ matrix.npm-package }} ${{ steps.daemon-digest.outputs.DIGEST }}
 
@@ -244,3 +238,51 @@ jobs:
         with:
           name: release-sqlite-native-${{ matrix.rid }}
           path: sqlite-native/
+
+  # Against the uploaded archive, because on macOS the signature decides which SQLite engine each binary
+  # may load. A job of its own: the build job holds the signing credentials, and this runs test code and
+  # its packages.
+  local-history:
+    name: Local history (${{ matrix.rid }})
+    needs: [plan, build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container || '' }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install Alpine build dependencies
+        if: matrix.container != ''
+        shell: sh
+        run: |
+          apk add --no-cache bash curl git icu-libs krb5-libs libgcc libstdc++ zlib clang build-base zlib-dev linux-headers openssl tar
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: ./.github/actions/setup-dotnet
+
+      - name: Download the release archive
+        uses: actions/download-artifact@v8
+        with:
+          name: release-${{ matrix.rid }}
+          path: release/
+
+      - name: Download the e_sqlite3 native asset
+        uses: actions/download-artifact@v8
+        with:
+          name: release-sqlite-native-${{ matrix.rid }}
+          path: sqlite-native/
+
+      - name: Verify local history on the shipped binaries
+        env:
+          DO_NOT_TRACK: "1"
+        run: bash scripts/verify-local-history.sh ${{ matrix.rid }} release sqlite-native
