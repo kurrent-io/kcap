@@ -12,6 +12,10 @@ interface IIntelligenceQuestions {
 
     string Model(IntelligenceVendor vendor);
 
+    /// <summary>Asked only of a vendor that runs on the user's own endpoint.</summary>
+    /// <returns>The endpoint, or null for the vendor's hosted API.</returns>
+    string? BaseUrl(IntelligenceVendor vendor);
+
     /// <summary>Asks for the key without echoing it.</summary>
     string? Key(IntelligenceVendor vendor);
 

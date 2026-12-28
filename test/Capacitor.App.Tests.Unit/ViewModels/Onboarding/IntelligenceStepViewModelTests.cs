@@ -108,6 +108,27 @@ public class IntelligenceStepViewModelTests {
         await Assert.That(h.Vm.Applied!.ResolvesTitles).IsTrue();
     }
 
+    /// <summary>An on-premises Cohere authenticates at its network boundary, so its endpoint alone lets the step go on, and
+    /// the import answer that follows resends it</summary>
+    [Test]
+    public async Task Cohere_on_its_own_endpoint_goes_on_without_a_key() {
+        var h = new Harness();
+        await h.EnterAsync();
+        h.Option(IntelligenceOption.ProviderToken).IsSelected = true;
+        h.Vm.SelectedVendor = IntelligenceVendor.Cohere;
+
+        await Assert.That(h.Vm.OffersBaseUrl).IsTrue();
+        await Assert.That(h.Vm.CanContinue).IsFalse();
+        h.Vm.BaseUrl = " https://cohere.internal ";
+        await Assert.That(h.Vm.CanContinue).IsTrue();
+
+        await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None);
+        await h.Vm.ApplyImportOutcomesAsync(true, CancellationToken.None);
+
+        await Assert.That(string.Join(",", h.Cli.IntelligenceCalls.Select(c => c.BaseUrl))).IsEqualTo("https://cohere.internal,https://cohere.internal");
+        await Assert.That(h.Cli.IntelligenceCalls[0].Key).IsEqualTo("");
+    }
+
     [Test]
     public async Task A_provider_needs_a_key_and_leaves_an_untouched_default_model_to_the_server() {
         var h = new Harness();
@@ -178,6 +199,40 @@ public class IntelligenceStepViewModelTests {
         await Assert.That(h.Vm.Error).Contains("connection refused");
     }
 
+    /// <summary>The answer is stored, so the page shows why search was not moved off Cohere once, then lets the wizard
+    /// go on without sending it again</summary>
+    [Test]
+    public async Task A_saved_answer_that_left_search_on_cohere_says_why_then_goes_on() {
+        var h = new Harness();
+        h.Cli.IntelligenceBehavior = _ => Task.FromResult<IntelligenceSetupOutcome>(
+            new IntelligenceSetupOutcome.Applied(new("local_agent", "claude", null, true, 200, ["titles"]), SearchResetFailure.NotMoved));
+        await h.EnterAsync();
+
+        await Assert.That(await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsFalse();
+        await Assert.That(h.Vm.Error).IsEqualTo(Capacitor.App.ViewModels.SearchNotResetText.For(SearchResetFailure.NotMoved));
+        await Assert.That(h.Vm.Applied).IsNotNull();
+
+        await Assert.That(await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsTrue();
+        await Assert.That(h.Cli.IntelligenceCalls.Count).IsEqualTo(1);
+    }
+
+    /// <summary>A note stands only for the answer stored last: coming back to it after another was stored sends it again</summary>
+    [Test]
+    public async Task An_answer_noted_before_another_was_stored_is_sent_again() {
+        var h = new Harness();
+        h.Cli.IntelligenceBehavior = answer => Task.FromResult<IntelligenceSetupOutcome>(
+            new IntelligenceSetupOutcome.Applied(new("local_agent", answer.Harness, null, true, 200, ["titles"]), answer.Harness == "claude" ? SearchResetFailure.NotMoved : null));
+        await h.EnterAsync();
+
+        await Assert.That(await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsFalse();
+        h.Option("codex").IsSelected = true;
+        await Assert.That(await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsTrue();
+        h.Option("claude").IsSelected = true;
+        await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None);
+
+        await Assert.That(h.Cli.IntelligenceCalls.Select(c => c.Answer.Harness ?? "")).IsEquivalentTo(["claude", "codex", "claude"], CollectionOrdering.Matching);
+    }
+
     [Test]
     public async Task Not_now_and_skip_store_nothing() {
         var h = new Harness();
@@ -202,6 +257,6 @@ public class IntelligenceStepViewModelTests {
         await h.Vm.ApplyImportOutcomesAsync(false, CancellationToken.None);
 
         await Assert.That(h.Cli.IntelligenceCalls[1]).IsEqualTo((IntelligenceAnswer.Provider(IntelligenceVendor.Cohere),
-            (string?)null, (string?)"co", (bool?)false));
+            (string?)null, (string?)"co", (bool?)false, (string?)null));
     }
 }

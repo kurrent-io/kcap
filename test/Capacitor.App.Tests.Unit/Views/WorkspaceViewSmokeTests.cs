@@ -197,7 +197,7 @@ public class WorkspaceViewSmokeTests {
         Banner(window).GetVisualDescendants().OfType<T>().First(c => c.Name == name);
 
     static bool IsOffscreen(Control control) =>
-        Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(control).IsOffscreen();
+        ControlAutomationPeer.CreatePeerForElement(control).IsOffscreen();
 
     /// Everything a real Tab from `start` reaches, in order, until it comes back round. Avalonia's
     /// own navigation handler is internal, so the ring is walked by pressing the key.

@@ -46,7 +46,7 @@ public class ServerChatInputTests {
             await Assert.That(captured).IsNotNull();
             await Assert.That(captured!.UserId).IsEqualTo("canonical-user");
             aliases[0] = "github:99";
-            await Assert.That(captured.Owns("42")).IsTrue();
+            await Assert.That(captured.Owns("github:42")).IsTrue();
             await Assert.That(captured.Owns("github:99")).IsFalse();
             await Assert.That(await h.Input.SendAsync("hello", [], CancellationToken.None)).IsEqualTo(ChatSendOutcome.Accepted);
             await Assert.That(h.Lane.UserInputs).Contains(("a1", "hello"));

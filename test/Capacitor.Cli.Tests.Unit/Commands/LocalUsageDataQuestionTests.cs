@@ -41,7 +41,7 @@ internal sealed class LocalUsageDataQuestionTests {
         await Assert.That(probe.Telemetry.AwaitingChoice).IsFalse();
         await probe.Telemetry.FlushAndClose();
         await Assert.That(probe.Sink.Flushes).IsEqualTo(1);
-        await Assert.That(probe.Names).Contains("cli_setup_started");
+        await Assert.That(probe.Names).Contains("setup_started");
     }
 
     [Test]

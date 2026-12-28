@@ -44,6 +44,16 @@ public class SessionStartAudienceTests {
     }
 
     [Test]
+    [Arguments(true, false, true)]
+    [Arguments(true, true, false)]
+    [Arguments(false, false, false)]
+    public async Task Only_a_hosted_run_that_keeps_going_can_be_woken(bool hosted, bool headless, bool wakeable) {
+        var audience = new SessionStartAudience(hosted, IsFlowParticipant: false) { IsHeadless = headless };
+
+        await Assert.That(audience.GetsWakeUps).IsEqualTo(wakeable);
+    }
+
+    [Test]
     [Arguments("""{"session_kind":"flow_participant"}""")]
     [Arguments("""{"session_kind":"hosted_agent"}""")]
     [Arguments("{}")]

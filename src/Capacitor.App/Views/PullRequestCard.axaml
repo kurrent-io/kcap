@@ -19,7 +19,7 @@
             <ComboBox x:Name="PullRequestSelector" Classes="kcapField prSelectorTip"
                       ItemsSource="{Binding Choices}" SelectedItem="{Binding Selected, Mode=TwoWay}"
                       IsVisible="{Binding HasMultipleChoices}" HorizontalAlignment="Stretch" FontSize="{StaticResource KcapFontSizeBody}"
-                      AutomationProperties.Name="Linked pull request">
+                      AutomationProperties.Name="Linked pull request" DropDownOpened="OnSelectorOpened">
                 <ComboBox.ItemTemplate>
                     <DataTemplate x:DataType="vm:PullRequestChoice">
                         <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" IsHitTestVisible="False" />

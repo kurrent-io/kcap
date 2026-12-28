@@ -52,6 +52,18 @@ public class DisclosureWordingTests {
         await Assert.That(section).Contains("join_id");
     }
 
+    /// <summary>Flag names are not sent, so neither surface may say they are.</summary>
+    [Test]
+    public async Task Both_surfaces_say_flag_names_are_not_sent() {
+        var notice = await File.ReadAllTextAsync(
+            Path.Combine(RepoRoot(), "src", "Capacitor.Cli.Core", "Telemetry", "CliTelemetry.cs"));
+        var readme = await File.ReadAllTextAsync(Path.Combine(RepoRoot(), "README.md"));
+
+        await Assert.That(notice).Contains("never flag names");
+        await Assert.That(readme).Contains("never flag names");
+        await Assert.That(readme).DoesNotContain("command and flag names");
+    }
+
     // A third surface: `kcap config` help text, which the repo's own rule counts as user-facing
     // CLI surface.
     [Test]

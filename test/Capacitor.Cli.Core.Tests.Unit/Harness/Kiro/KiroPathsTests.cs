@@ -31,4 +31,22 @@ public class KiroPathsTests {
         await Assert.That(Under("/h", "/custom/kiro").ConfigRoot).IsEqualTo("/custom/kiro");
         await Assert.That(Under("/h").ConfigRoot).IsEqualTo(Path.Combine("/h", ".kiro"));
     }
+
+    [Test]
+    public async Task A_session_kas_holds_is_read_from_its_kas_log() {
+        using var tmp = new TempDir();
+        var id  = Guid.Parse("5f76193c-b84c-4a21-b059-444bf6baf0da");
+        var dir = tmp.CreateDir(".kiro", "sessions", "3cf6183eec465fec", $"sess_{id:D}");
+
+        await Assert.That(Under(tmp.Path).TranscriptPath(id)).IsEqualTo(dir.PathTo("messages.jsonl"));
+    }
+
+    [Test]
+    public async Task Any_other_session_is_read_from_its_kiro_cli_log() {
+        using var tmp = new TempDir();
+        var id    = Guid.Parse("b25e53e4-ad33-413d-b74f-d212165b1dfb");
+        var paths = Under(tmp.Path);
+
+        await Assert.That(paths.TranscriptPath(id)).IsEqualTo(paths.SessionJsonl(id.ToString("D")));
+    }
 }

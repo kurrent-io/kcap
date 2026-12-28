@@ -1,5 +1,6 @@
 using System.Collections.Frozen;
 using System.Net.Sockets;
+using System.Text;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Config;
@@ -111,14 +112,27 @@ internal sealed class AgentCommand(
             return 1;
         }
 
+        var hasTerminal = HarnessId.From(parsed.Vendor) is HarnessId.Claude or HarnessId.Codex;
+
+        // A daemon still starting is left to refuse the start itself.
+        if (!hasTerminal && await HelloProbe.RunAsync(store, name, time, HelloTimeout) is { Reachable: true } hello
+         && !hello.Capabilities.Contains(HostedStartWire.Capability)) {
+            await console.Error.WriteLineAsync(
+                $"kcap agent start: this daemon starts only claude and codex; update kcap on this machine, then run `kcap daemon restart --name {name}`");
+
+            return 1;
+        }
+
         var sock = store.SocketPath(name);
         var work = parsed.Worktree ? WorkLocation.OwnedWorktree : WorkLocation.BorrowedCwd;
         var (cols, rows) = TermSize();
         var spawn = FrameCodec.Spawn(
             parsed.Vendor, work, parsed.Private, workdir.Path, parsed.Passthrough, cols, rows, parsed.StartTitle, account?.AccountId);
 
+        if (!hasTerminal) return await SpawnAsync(sock, spawn, (_, text) => text.TrimEnd());
+
         return parsed.Detached
-            ? await SpawnDetachedAsync(sock, spawn)
+            ? await SpawnAsync(sock, spawn, (id, _) => $"Started agent {id} (detached). Attach with: kcap agent attach {id}")
             : await LocalAgentClient.RunAsync(sock, spawn, time, CancellationToken.None);
     }
 
@@ -133,7 +147,7 @@ internal sealed class AgentCommand(
             return null;
         }
 
-        if (HarnessNames.From(parsed.Vendor) is not ({ } vendor and (HarnessId.Claude or HarnessId.Codex))) {
+        if (HarnessId.From(parsed.Vendor) is not ({ } vendor and (HarnessId.Claude or HarnessId.Codex))) {
             await console.Error.WriteLineAsync($"kcap agent start: cannot use --account with {parsed.Vendor}: accounts apply to claude and codex only");
 
             return null;
@@ -315,10 +329,10 @@ internal sealed class AgentCommand(
 
             if (targets.Length == 0) {
                 if (review.Count == 0 && steered.Count == 0) console.Out.WriteLine("No agents.");
-                else if (review.Count == 0) console.Out.WriteLine($"No agents to stop. {steered.Count} steered terminal session(s) left alone — {ForceDisconnects}.");
+                else if (review.Count == 0) console.Out.WriteLine($"No agents to stop. {steered.Count} steered session(s) left alone — {ForceDisconnects}.");
                 else {
                     console.Out.WriteLine($"No agents to stop. {review.Count} review agent(s) skipped — pass --force to include them.");
-                    if (steered.Count > 0) console.Out.WriteLine($"{steered.Count} steered terminal session(s) left alone — {ForceDisconnects}.");
+                    if (steered.Count > 0) console.Out.WriteLine($"{steered.Count} steered session(s) left alone — {ForceDisconnects}.");
                 }
 
                 return 0;
@@ -341,8 +355,8 @@ internal sealed class AgentCommand(
 
             if (steered.Count > 0) {
                 console.Out.WriteLine(force
-                    ? $"Will disconnect steering from {steered.Count} terminal session(s); their Claude Code sessions keep running:"
-                    : $"Leaving {steered.Count} steered terminal session(s) alone — {ForceDisconnects}:");
+                    ? $"Will disconnect steering from {steered.Count} session(s); their Claude Code sessions keep running:"
+                    : $"Leaving {steered.Count} steered session(s) alone — {ForceDisconnects}:");
                 foreach (var id in agents.Select(a => a.Id).Where(steered.Contains))
                     console.Out.WriteLine($"  • {id}");
             }
@@ -453,9 +467,9 @@ internal sealed class AgentCommand(
     /// steering, never stopped: its process is the person's.</summary>
     internal static (string Line, bool Error) StopLine(StopAckOutcome outcome, string id, bool steered) => (outcome, steered) switch {
         (StopAckOutcome.Stopped, false)        => ($"Stopped {id}.", false),
-        (StopAckOutcome.Stopped, true)         => ($"Disconnected steering from {id}. Its Claude Code session keeps running in its terminal.", false),
+        (StopAckOutcome.Stopped, true)         => ($"Disconnected steering from {id}. Its Claude Code session keeps running.", false),
         (StopAckOutcome.Skipped, false)        => ($"Skipped {id} — review agent; pass --force to stop it.", false),
-        (StopAckOutcome.Skipped, true)         => ($"Left {id} alone — steered terminal session; pass --force to disconnect steering from it.", false),
+        (StopAckOutcome.Skipped, true)         => ($"Left {id} alone — steered session; pass --force to disconnect steering from it.", false),
         (StopAckOutcome.AlreadyStopped, false) => ($"Already stopped {id}.", false),
         (StopAckOutcome.AlreadyStopped, true)  => ($"Steering was already disconnected from {id}.", false),
         (StopAckOutcome.NoSuchAgent, _)        => ($"kcap: no such agent {id}", true),
@@ -531,7 +545,7 @@ internal sealed class AgentCommand(
     internal static string Activity(AgentStatusDto? detail) =>
         detail is not { Status: "Running" } ? ""
         : UsageLimitNoticeDto.IsQuestion(detail.UsageLimit) || detail.TerminalDialog is not null ? "needs you"
-        : detail.AwaitingInput == false || detail.LiveSubagents > 0 ? "working"
+        : detail.AwaitingInput == false ? "working"
         : detail.AwaitingInput == true ? "idle"
         : "";
 
@@ -660,7 +674,9 @@ internal sealed class AgentCommand(
 
     // ── helpers ──────────────────────────────────────────────────────────
 
-    async Task<int> SpawnDetachedAsync(string sock, LocalFrame spawn) {
+    /// <summary>Starts the agent without attaching, and prints what <paramref name="started"/> makes of its id and the text
+    /// the daemon sent with it.</summary>
+    async Task<int> SpawnAsync(string sock, LocalFrame spawn, Func<string, string, string> started) {
         using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         await socket.ConnectAsync(new UnixDomainSocketEndPoint(sock));
         await using var stream = new NetworkStream(socket, ownsSocket: false);
@@ -670,8 +686,8 @@ internal sealed class AgentCommand(
 
         switch (f?.Type) {
             case FrameType.Attached:
-                var (id, _) = FrameCodec.Attached(f);
-                console.Out.WriteLine($"Started agent {id} (detached). Attach with: kcap agent attach {id}");
+                var (id, text) = FrameCodec.Attached(f);
+                console.Out.WriteLine(started(id, Encoding.UTF8.GetString(text)));
 
                 return 0;
             case FrameType.Error:

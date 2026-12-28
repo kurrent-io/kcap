@@ -170,6 +170,11 @@ internal partial class AgentOrchestrator {
     /// <summary>Replaces the takeover run, given the run's client, the source, the successor and the run's token.</summary>
     internal Func<HttpClient, string, string, CancellationToken, Task<TakeoverResult>>? RunHandoffTakeoverForTest { get; set; }
 
+    /// <summary>Completes once every takeover run started so far has finished, its cleanup included.</summary>
+    internal Task HandoffTakeoversForTest() {
+        lock (_handoffTakeoversLock) return Task.WhenAll(_handoffTakeovers);
+    }
+
     /// <summary>Answers with the outcome kept for a successor session, or none. The store outlives the agent, so a
     /// session that has ended is answered too.</summary>
     public async Task HandleLocalHandoffOutcomeQueryAsync(string sessionId, Stream stream, CancellationToken ct) {
@@ -245,16 +250,19 @@ internal partial class AgentOrchestrator {
         }
 
         // The source stays until the outcome is on disk: a restart reads the stored running as interrupted.
-        if (PutHandoffOutcome(successor, outcome)) SettleHandoffSource(agentId);
+        if (PutHandoffOutcome(successor, outcome)) SettleHandoffSource(agentId, successor);
         LogHandoffTakeover(agentId, source.SessionId, successor, outcome.State, outcome.Detail);
     }
 
-    void SettleHandoffSource(string agentId) {
-        if (_agents.TryGetValue(agentId, out var agent)) agent.HandoffSource = null;
+    /// <summary>Only while the agent still runs <paramref name="successor"/>: a relaunch under the same agent id with
+    /// another session keeps the source its own takeover recovers from.</summary>
+    void SettleHandoffSource(string agentId, string successor) {
+        if (_agents.TryGetValue(agentId, out var agent) && SessionIds.Canonical(agent.SessionId) == successor) agent.HandoffSource = null;
         if (ResumeLedger is null) return;
 
         lock (_ledgerLock) {
-            if (TryReadLedger(agentId) is not { Launch.HandoffSource: not null } entry) return;
+            if (TryReadLedger(agentId) is not { Launch.HandoffSource: not null } entry || SessionIds.Canonical(entry.SessionId) != successor)
+                return;
 
             TryWriteLedger(agentId, () => entry with { Launch = entry.Launch with { HandoffSource = null }, UpdatedAt = _time.GetUtcNow() });
         }
@@ -265,8 +273,10 @@ internal partial class AgentOrchestrator {
     /// that fails cancels the run at once, since the server may already have given the source to someone else.</summary>
     async Task<HandoffOutcomeDto> TakeOverHandoffAsync(string agentId, HandoffSourceContext source, string successor, CancellationToken ct) {
         var sourceWire = SessionIds.Canonical(source.SessionId) ?? source.SessionId;
-        if (SessionId.Parse(sourceWire) is { } sourceId && HostsSession(sourceId))
-            return HandoffOutcomeDto.Refused(source.SessionId, source.Title, SourceActive);
+        if (SessionId.Parse(sourceWire) is { } sourceId) {
+            await StopsSettledAsync(sourceId, ct);
+            if (HostsSession(sourceId)) return HandoffOutcomeDto.Refused(source.SessionId, source.Title, SourceActive);
+        }
 
         HandoffTakeoverAdmission admission;
         switch (await BeginHandoffTakeoverAsync(sourceWire, successor, ct)) {
@@ -375,8 +385,34 @@ internal partial class AgentOrchestrator {
         }
     }
 
-    bool HostsSession(SessionId session) =>
-        _agents.Values.Any(a => a.Status is not ("Completed" or "Failed") && SessionId.Parse(SessionIds.Canonical(a.SessionId)) == session);
+    /// <summary>A stop under way decides whether the session still runs here, so its refusal would hold only until the
+    /// stop settles: the takeover waits for that instead of being refused for good, and for a retry that starts as one
+    /// settles, within one deadline.</summary>
+    async Task StopsSettledAsync(SessionId session, CancellationToken ct) {
+        var deadline = _time.GetUtcNow() + StopSettleWait;
+
+        while (true) {
+            Task[] settling;
+            lock (_ledgerLock) {
+                settling = [
+                    .. _agents.Values
+                        .Where(a => a.StopUnsettled && RunsSession(a, session))
+                        .Select(a => a.StopAttempt.Task),
+                ];
+            }
+            var left = deadline - _time.GetUtcNow();
+            if (settling.Length == 0 || left <= TimeSpan.Zero) return;
+
+            try { await Task.WhenAll(settling).WaitAsync(left, _time, ct); } catch (TimeoutException) { return; }
+        }
+    }
+
+    bool HostsSession(SessionId session) => _agents.Values.Any(a => RunsSession(a, session));
+
+    /// <summary>By the status a client is shown: an agent a stop marked Completed runs its session until the stop
+    /// settles, unless it had already ended when the stop began.</summary>
+    static bool RunsSession(AgentInstance agent, SessionId session) =>
+        agent.ShownStatus is not ("Completed" or "Failed") && SessionId.Parse(SessionIds.Canonical(agent.SessionId)) == session;
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Hand-off: agent {AgentId} session {Successor} took over {Source}: {State} {Detail}")]
     partial void LogHandoffTakeover(string agentId, string source, string successor, string state, string? detail);

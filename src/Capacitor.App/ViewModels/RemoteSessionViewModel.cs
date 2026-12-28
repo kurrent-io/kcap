@@ -7,6 +7,7 @@ using System.Reactive.Subjects;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.PullRequests;
+using Capacitor.Telemetry.Catalog;
 using Capacitor.Remote.Models;
 using DynamicData;
 using ReactiveUI.Reactive;
@@ -56,6 +57,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
     bool _hadSession;
     AgentRow _row;
     readonly BehaviorSubject<AgentRow> _rows;
+    readonly RemoteTranscriptCache? _transcripts;
     readonly HeldMessagesViewModel? _held;
     readonly BehaviorSubject<string> _titles;
     string? _viewerSubject;
@@ -108,7 +110,24 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
 
     bool CanPrefillComposer() => Chat.ShowsComposer;
 
-    void ShowArtefacts() { if (ShowsArtefactsTab) ActiveTab = RemoteTab.Artefacts; }
+    /// The app's own move to the tab, which reports nothing; the tab commands are the user's.
+    public void ShowArtefacts() { if (ShowsArtefactsTab) ActiveTab = RemoteTab.Artefacts; }
+
+    /// <inheritdoc cref="ShowArtefacts"/>
+    public void ShowTerminal() { if (ShowsTerminalTab) ActiveTab = RemoteTab.Terminal; }
+
+    readonly DesktopUsage _usage;
+
+    void Choose(RemoteTab tab) {
+        if (ActiveTab == tab) return;
+        ActiveTab = tab;
+        _usage.TabViewed(tab switch {
+            RemoteTab.Chat        => SessionTab.Chat,
+            RemoteTab.Terminal    => SessionTab.Terminal,
+            RemoteTab.PullRequest => SessionTab.PullRequest,
+            _                     => SessionTab.Artefacts,
+        }, IsSessionOnly ? AgentOpenOrigin.Server : AgentOpenOrigin.OtherMachine);
+    }
 
     /// A chat card's Open: a declared document selects in the tab, a page link goes where the tab sends it.
     internal void OpenCard(ToolCard card) {
@@ -160,7 +179,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
     /// agent's liveness, and there is nothing to stop, attach to or message.
     public bool IsSessionOnly => _row.Origin == AgentOrigin.Server;
     public bool ShowsStop => !IsSessionOnly;
-    /// Stopping an attached agent removes the steering and leaves its session running in the terminal.
+    /// Stopping an attached agent removes the steering and leaves its session running.
     public string StopLabel => _row.IsAttached ? AttachedAgentCopy.DisconnectSteering : "Stop";
 
     /// Why the viewer may not stop this agent, when their rights are the reason.
@@ -221,6 +240,11 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
         get;
         private set {
             this.RaiseAndSetIfChanged(ref field, value);
+            if (value == RemoteSessionAccess.Denied) {
+                Chat?.InvalidateReadingPosition(_sessionIds.Value);
+                if (Subagent?.Chat is { ReadingFeedKey: { } subagentFeed } child)
+                    child.InvalidateReadingPosition(subagentFeed);
+            }
             this.RaisePropertyChanged(nameof(AccessNote));
             RaiseTabProjections();
         }
@@ -296,11 +320,6 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
 
     public string AccessNote => OriginChangedToLocal ? OriginChangedNote : Access switch {
         RemoteSessionAccess.Connecting => "Connecting to the session…",
-        // The chat pane, and the hand-off composer in it, is hidden here, so the note carries its reason.
-        RemoteSessionAccess.Denied when IsSessionOnly && _row.AccessLevel is { Length: > 0 } level && level != "full" =>
-            SessionEnded && _handoffFactory is not null
-                ? $"Shared with you at {level} access only · open it in web · {HandoffComposerViewModel.NeedsFullAccess}"
-                : $"Shared with you at {level} access only · open it in web",
         RemoteSessionAccess.Denied => "You no longer have access to this session",
         RemoteSessionAccess.Offline => "Not connected to the server",
         RemoteSessionAccess.NoSession => !SessionEnded ? "Waiting for the session to start"
@@ -334,7 +353,8 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             Func<bool>? inAppPages = null, Func<Task>? retryConnection = null, LocalServerRecoveryViewModel? localServer = null,
             IAttachmentUploader? uploader = null, RemoteTranscriptCache? transcripts = null,
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null,
-            PromptImageFiles? promptImages = null) {
+            PromptImageFiles? promptImages = null, ChatReadingPositions? readingPositions = null, DesktopUsage? usage = null) {
+        _usage = usage ?? DesktopUsage.Off;
         _drafts = drafts;
         _localMachine = localMachine;
         _handoffFactory = handoff;
@@ -349,6 +369,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             localServer.WhenAnyValue(x => x.ServerDown, x => x.IsStarting, x => x.StartOffered)
                 .ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(_ => RaiseConnectionNotice()).DisposeWith(_disposables);
         _permissions = permissions;
+        _transcripts = transcripts;
         _readSubagent = readSubagent;
         _row = row;
         _rows = new BehaviorSubject<AgentRow>(row);
@@ -396,7 +417,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
                 }).DisposeWith(_disposables);
         lane.Status.Select(s => s.State).DistinctUntilChanged().Skip(1)
             .Where(state => state == ServerLaneState.Connected).ObserveOn(RxSchedulers.MainThreadScheduler)
-            .Subscribe(_ => { PullRequests?.Reconnected(); _held?.Refresh(); }).DisposeWith(_disposables);
+            .Subscribe(_ => { PullRequests?.ServerReconnected(); _held?.Refresh(); }).DisposeWith(_disposables);
 
         WorkContext.PullRequests = PullRequests;
         _accessStates.Where(s => s == SessionAccessState.Established)
@@ -409,7 +430,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
                 _artefactsGrantSession = session;
             }).DisposeWith(_disposables);
         var viewer = _rows.Select(r => AgentViewerAccess.From(r.ViewerRights) with { AtTerminal = r.IsAttached }).DistinctUntilChanged();
-        // An attached agent has no terminal here: its session runs in its owner's.
+        // An attached agent has no terminal here: its session runs wherever its owner started it.
         var hasTerminal = !row.IsAttached && HostedHarnessCatalog.ShowsTerminal(null, row.Vendor);
         ChatInput input = row.Origin == AgentOrigin.Server
             ? new ReadOnlyChatInput()
@@ -424,19 +445,21 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             : new HeldMessagesViewModel(row.Id, heldMessages, lane.HeldMessagesChanged, HeldViewer(lane.Status, _rows));
         Chat = new ChatTabViewModel(
             row.Id, AgentOrigin.Remote, _session, Observable.Return<string[]?>(null), input, uploader ?? new NoAttachmentUploader(),
-            key => new RemoteTranscriptFeed(key, row.Vendor, _accessStates, readEvents, lane, time, Log, cache: transcripts),
+            key => new RemoteTranscriptFeed(key, row.Vendor, _accessStates, readEvents, lane, time, Log, cache: transcripts,
+                canCopySession: () => CanCopyTranscript(key)),
             // A session-only chat has no agent here to answer for it: no session, no cards, no send.
             opener, time, permissions, runs, missingNote: MissingNote, sessionId: IsSessionOnly ? Observable.Return<string?>(null) : _sessionIds,
+            localDaemonOnAppServer: directory.LocalDaemonOnAppServer,
             serverQueue: Observable.Switch(_sessionIds
                 .Select(sid => sid is null
                     ? Observable.Empty<IReadOnlyList<QueuedInputItem>>()
                     : lane.PendingInputChanged.Where(u => u.SessionId == sid).Select(u => u.Items))),
-            planActivity: planActivity, openCard: OpenCard, drafts: drafts, models: models, chatMarks: chatMarks, senders: senders, promptImages: promptImages,
+            planActivity: planActivity, openCard: OpenCard, drafts: drafts, models: models, chatMarks: chatMarks, senders: senders, promptImages: promptImages, readingPositions: readingPositions,
             accountReadings: row.MachineBadge is { } daemon ? readings?.Remote(daemon) : null, usageClock: readings?.Clock,
             signInCompleted: signInCompleted,
             handoffOutcome: handoffOutcomes is null ? null : Observable.Switch(_sessionIds.DistinctUntilChanged()
                 .Select(sid => HandoffOutcomeReader.CardFor(handoffOutcomes, sid))),
-            openLink: Artefacts.OpenLink, viewerAccess: viewer, heldMessages: _held, findMemory: finds, wakeUps: wakeUps) { InputSending = inputSending, Reclaimer = HeapReclaimer.Shared };
+            openLink: Artefacts.OpenLink, viewerAccess: viewer, heldMessages: _held, findMemory: finds, wakeUps: wakeUps, usage: _usage) { InputSending = inputSending, Reclaimer = HeapReclaimer.Shared };
         WorkContext.Topics = Chat.Topics;
         WorkContext.Bookmarks = Chat.Bookmarks;
         Chat.Topics.Revealing += ShowTopic;
@@ -496,7 +519,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
                 .Filter(r => r.Key == row.Key)
                 .SelectMany(changes => changes.Where(c => c.Reason != ChangeReason.Remove).Select(c => c.Current))
                 .Where(r => r.IsEndedSession)
-                .DistinctUntilChanged(r => (r.AccessLevel, r.RepoGroupKey, r.Branch, r.RepoPath, r.Vendor, r.Title))
+                .DistinctUntilChanged(r => (r.RepoGroupKey, r.Branch, r.RepoPath, r.WorktreePath, r.Vendor, r.Title, r.Recording))
                 .ObserveOn(RxSchedulers.MainThreadScheduler)
                 .Subscribe(r => _handoff?.UpdateSource(HandoffComposerViewModel.SourceOf(r)))
                 .DisposeWith(_disposables);
@@ -557,15 +580,15 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
                     if (SessionEnded) _ended.OnNext(Unit.Default);
                 })),
             canStop);
-        ShowPullRequestCommand = ReactiveCommand.Create(() => { if (ShowsPullRequestTab) ActiveTab = RemoteTab.PullRequest; });
+        ShowPullRequestCommand = ReactiveCommand.Create(() => { if (ShowsPullRequestTab) Choose(RemoteTab.PullRequest); });
         _disposables.Add(ShowPullRequestCommand);
-        ShowChatCommand = ReactiveCommand.Create(() => { ActiveTab = RemoteTab.Chat; });
-        ShowTerminalCommand = ReactiveCommand.Create(() => { if (ShowsTerminalTab) ActiveTab = RemoteTab.Terminal; });
+        ShowChatCommand = ReactiveCommand.Create(() => Choose(RemoteTab.Chat));
+        ShowTerminalCommand = ReactiveCommand.Create(() => { if (ShowsTerminalTab) Choose(RemoteTab.Terminal); });
         _disposables.Add(OpenInWebCommand);
         _disposables.Add(StopCommand);
         _disposables.Add(ShowChatCommand);
         _disposables.Add(ShowTerminalCommand);
-        ShowArtefactsCommand = ReactiveCommand.Create(ShowArtefacts);
+        ShowArtefactsCommand = ReactiveCommand.Create(() => { if (ShowsArtefactsTab) Choose(RemoteTab.Artefacts); });
         _disposables.Add(ShowArtefactsCommand);
         _disposables.Add(_lease);
         RaiseConnectionNotice();
@@ -606,7 +629,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
         _rows.OnNext(row);
         RepoLabelText = row.Origin == AgentOrigin.Server
             ? row.OwnerName is { Length: > 0 } owner ? $"{row.RepoGroupLabel} · {owner}" : row.RepoGroupLabel
-            : row.IsAttached ? AttachedAgentCopy.TerminalSession
+            : row.IsAttached ? AttachedAgentCopy.SteeredSession
             : $"{row.RepoGroupLabel} · on {row.MachineBadge}";
         if (row.Origin == AgentOrigin.Server) {
             // The lease follows the session: acquired whatever its status, never released on an end,
@@ -614,11 +637,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             SessionEnded = row.IsEndedSession;
             _seenLive |= !SessionEnded;
             SyncHandoff();
-            // Below full access the server grants no chat; the note names the level instead of a loss.
-            if (row.AccessLevel is { Length: > 0 } level && level != "full") {
-                if (_leasedSession is not null) Release();
-                Access = RemoteSessionAccess.Denied;
-            } else if (sessionId is { Length: > 0 } && sessionId != _leasedSession) AcquireLease(sessionId);
+            if (sessionId is { Length: > 0 } && sessionId != _leasedSession) AcquireLease(sessionId);
             PublishSession(ended: SessionEnded);
             this.RaisePropertyChanged(nameof(IsSessionOnly));
             this.RaisePropertyChanged(nameof(ShowsStop));
@@ -707,10 +726,10 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
     /// Only a session hosted by one of the signed-in account's daemons, which fetches the files with its
     /// owner's credential. The daemon listing is that proof: the server folds it through the account's
     /// aliases and the service empties it on an account switch, so a daemon kept under a merged older id
-    /// still qualifies. An attached terminal session submits text alone, and a review participant's daemon
+    /// still qualifies. An attached session submits text alone, and a review participant's daemon
     /// refuses files. A missing launch kind stays attachable: an older server does not send one.
     internal static bool AcceptsAttachments(AgentRow row, IReadOnlyList<DaemonInfo> daemons, string? viewer) =>
-        !row.IsAttached && row.LaunchKind is null or "Default"
+        row is { IsAttached: false, LaunchKind: null or "Default" }
         && viewer is { Length: > 0 } && row is { OwnerUserId: { Length: > 0 } owner, MachineBadge: { } name }
         && daemons.FirstOrDefault(d => d.Name == name && d.OwnerUserId == owner) is { } daemon
         && LaunchAttachments.IsCapable(daemon.Version);
@@ -747,6 +766,9 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
         _accessStates.OnNext(SessionAccessState.Unavailable);
     }
 
+    bool CanCopyTranscript(string sessionId) =>
+        _sessionIds.Value == sessionId && Access != RemoteSessionAccess.Denied;
+
     static void Log(string note) => Console.Error.WriteLine($"kcap: remote chat: {note}");
 
     public void HandDraftTo(AgentOrigin origin) {
@@ -766,8 +788,9 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
         // The chat opens its feed while the pane is still being built; until then the row it opened on answers.
         pane = new SubagentPaneViewModel(
             _runs, row, Title, AgentOrigin.Remote, AgentId, vendor, $"{sessionId}/{subagentId}",
-            _ => new RemoteSubagentFeed(sessionId, subagentId, vendor, read, () => pane?.IsRunning ?? row.IsRunning, _time, Log),
-            _opener, _time, _permissions, CloseSubagent);
+            _ => new RemoteSubagentFeed(sessionId, subagentId, vendor, read, () => pane?.IsRunning ?? row.IsRunning, _time, Log,
+                _accessStates, () => CanCopyTranscript(sessionId), _transcripts is { } cache ? () => cache.Stamp(sessionId).Generation : null),
+            _opener, _time, _permissions, CloseSubagent, _usage, Chat?.ReadingPositions);
         ReplaceSubagent(pane);
         ActiveTab = RemoteTab.Chat;
     }

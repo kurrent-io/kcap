@@ -163,8 +163,6 @@ public class BrowserFirstRunFlowTests {
     /// is the production one rather than a second implementation of it.
     /// </summary>
     sealed class FakeInterrupts(Log log) : IFirstRunInterrupts {
-        readonly Log _log = log;
-
         // The notice itself is the LEG's to dispose, so only its interrupt entry point is held here.
         Action<TimeSpan>? _interrupt;
 
@@ -172,9 +170,9 @@ public class BrowserFirstRunFlowTests {
 
         public IFirstRunNotice Arm(Func<string, CancellationToken, Task> send, Func<string?> interruptReason) {
             Arms++;
-            _log.Add("arm");
+            log.Add("arm");
 
-            var notice = new FirstRunNotice(send, interruptReason, onDispose: _ => _log.Add("disarm"));
+            var notice = new FirstRunNotice(send, interruptReason, onDispose: _ => log.Add("disarm"));
 
             _interrupt = notice.RunBeforeExit;
 

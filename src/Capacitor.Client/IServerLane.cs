@@ -1,4 +1,6 @@
+using Capacitor.Cli.Core.Files;
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.Core.LocalIpc;
 using Eventuous.SignalR;
 
 namespace Capacitor.Client;
@@ -22,6 +24,8 @@ public interface IServerLane {
     /// Replay-1; initial value (Dormant) published synchronously at construction.
     IObservable<ServerLaneStatus> Status { get; }
     IObservable<System.Reactive.Unit> AgentInstancesChanged { get; }
+    /// Some live agent the viewer holds in full moved its tool call, turn, plan or review; names no agent.
+    IObservable<System.Reactive.Unit> AgentActivityChanged { get; }
     IObservable<System.Reactive.Unit> DaemonsChanged { get; }
     IObservable<System.Reactive.Unit> DaemonAccountsChanged { get; }
     IObservable<LaunchFailure> LaunchFailures { get; }
@@ -59,6 +63,22 @@ public interface IServerLane {
     Task<HubCallOutcome> RequestResizeTerminalAsync(string agentId, int cols, int rows, CancellationToken ct);
     Task<HubCallOutcome> ReleaseResizeTerminalAsync(string agentId, CancellationToken ct);
     Task<HubCallOutcome> SendUserInputAsync(string agentId, string text, IReadOnlyList<string> attachmentIds, CancellationToken ct);
+
+    /// Sends text and reads whether the server accepted it, held it for the owner's approval or dropped it. The receipt is
+    /// null on a server without the receipted method, which sends the same way and does not say; one it answered but that
+    /// cannot be read is a failed call.
+    async Task<(HubCallOutcome Outcome, Capacitor.Remote.Models.SendUserInputReceiptDto? Receipt)> SendUserInputWithReceiptAsync(
+            string agentId, string text, CancellationToken ct) =>
+        (await SendUserInputAsync(agentId, text, [], ct).ConfigureAwait(false), null);
+    /// Asks the daemon running an agent, or the one named to start it, which commands it has. Null when the lane has no
+    /// live connection or the call failed.
+    Task<CommandsQueryReplyDto?> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) =>
+        Task.FromResult<CommandsQueryReplyDto?>(null);
+
+    /// Asks the daemon running an agent, or the one named to start it, for the files a message can mention. Null when the
+    /// lane has no live connection or the call failed.
+    Task<FileSearchResult?> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) =>
+        Task.FromResult<FileSearchResult?>(null);
     Task<HubCallOutcome> DiscardQueuedInputAsync(string agentId, Guid dispatchId, CancellationToken ct);
     Task<HubCallOutcome> SendSpecialKeyAsync(string agentId, string key, CancellationToken ct);
     Task<HubCallOutcome> SendTerminalInputAsync(string agentId, byte[] data, CancellationToken ct);

@@ -65,6 +65,9 @@ public sealed class TranscriptChatProjection(ITranscriptProjection projection, I
 public static class TranscriptChat {
     public static readonly IChatTranscriptProjection Journal = new EnvelopeJournalProjection();
 
+    /// One subagent's part of the journal its session's agents share.
+    public static IChatTranscriptProjection SubagentJournal(string agentId) => new EnvelopeJournalProjection(agentId);
+
     public static TranscriptChatProjection? For(string vendor) =>
         TranscriptProjection.For(vendor) is { } projection && RulesFor(vendor) is { } rules
             ? new TranscriptChatProjection(projection, rules)
@@ -138,6 +141,6 @@ public static class TranscriptChat {
 
         // Keyed by the start too: an id can start a second run, and the record's own time keeps a replay one row.
         var key = $"agent:{agentId}:{at.UtcTicks}";
-        return [new RunSignal.Started(key, agentType is { Length: > 0 } type ? type : "agent", "", at), new RunSignal.Identified(key, agentId)];
+        return [new RunSignal.Started(key, agentType is { Length: > 0 } ? agentType : "agent", "", at), new RunSignal.Identified(key, agentId)];
     }
 }

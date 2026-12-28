@@ -40,6 +40,24 @@ public class HandoffDraftsTests {
         await Assert.That(drafts.ResumeFailed("source-1")).IsTrue();
     }
 
+    /// <summary>A refusal that holds only while the session is still active returns the draft, before or after the hold,
+    /// without ruling Resume out.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_still_active_refusal_does_not_rule_resume_out(bool failureFirst) {
+        var time = new FakeTimeProvider();
+        using var failures = new Subject<LaunchFailure>();
+        using var drafts = new HandoffDrafts(failures, directory: null, time);
+
+        if (failureFirst) failures.OnNext(new LaunchFailure("agent-1", "resume_source_active"));
+        drafts.HoldResume("source-1", "agent-1", Draft);
+        if (!failureFirst) failures.OnNext(new LaunchFailure("agent-1", "resume_source_active"));
+
+        await Assert.That(drafts.TakeFailed("source-1")?.Text).IsEqualTo("carry on");
+        await Assert.That(drafts.ResumeFailed("source-1")).IsFalse();
+    }
+
     /// <summary>A resume whose agent showed up as a row started: its expiry returns nothing.</summary>
     [Test]
     public async Task An_expired_resume_that_started_returns_nothing() {
@@ -111,6 +129,24 @@ public class HandoffDraftsTests {
         });
     }
 
+    /// <summary>A failure's notification does nothing once the drafts are disposed, even when disposal lands after the UI
+    /// thread has picked the notification up.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_failure_notification_running_past_disposal_does_not_throw() {
+        var time = new FakeTimeProvider();
+        using var failures = new Subject<LaunchFailure>();
+        var drafts = new HandoffDrafts(failures, directory: null, time);
+        drafts.Hold("source-1", "agent-1", Draft, onFailed: _ => drafts.Dispose());
+
+        failures.OnNext(new LaunchFailure("agent-1", "launch_failed"));
+
+        await AvaloniaSession.DispatchAsync(() => {
+            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+            return 0;
+        });
+    }
+
     /// <summary>A silent expiry offers only the hand-off, but only until that resume's agent turns up after all.</summary>
     [Test]
     public async Task A_resume_that_turns_up_after_its_expiry_is_offered_again() {
@@ -146,5 +182,22 @@ public class HandoffDraftsTests {
         if (!rowFirst) directory.Rows.AddOrUpdate(LocalRow("agent-1"));
 
         await Assert.That(drafts.ResumeFailed("source-1")).IsTrue();
+    }
+
+    /// <summary>A refusal that holds only while the session is still active, arriving after the hold expired, settles
+    /// that nothing started and leaves Resume offered.</summary>
+    [Test]
+    public async Task A_late_still_active_refusal_for_an_expired_resume_does_not_rule_it_out() {
+        var time = new FakeTimeProvider();
+        using var failures = new Subject<LaunchFailure>();
+        using var drafts = new HandoffDrafts(failures, new FakeAgentDirectory(), time);
+
+        drafts.HoldResume("source-1", "agent-1", Draft);
+        time.Advance(TimeSpan.FromMinutes(10));
+        await Assert.That(drafts.ResumeFailed("source-1")).IsTrue();
+
+        failures.OnNext(new LaunchFailure("agent-1", "resume_source_active"));
+
+        await Assert.That(drafts.ResumeFailed("source-1")).IsFalse();
     }
 }

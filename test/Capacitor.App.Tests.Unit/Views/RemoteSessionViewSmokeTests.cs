@@ -14,6 +14,7 @@ using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.App.Views;
 using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Cli.Core.PullRequests;
 using Capacitor.Cli.Core.WorkItems;
 using Capacitor.Remote.Models;
 using DynamicData;
@@ -30,6 +31,36 @@ namespace Capacitor.App.Tests.Unit.Views;
 /// scheduler marshals that onto the UI thread before it reaches a binding.
 [NotInParallel(nameof(AvaloniaSession))]
 public class RemoteSessionViewSmokeTests {
+    [Test]
+    public Task Unified_reader_opens_from_the_remote_workspace_and_masks_content_while_away() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var preview = new AppearanceScope();
+        preview.Apply(DesktopTheme.Dark);
+        var source = new FakePullRequestSource(new FakeTimeProvider()) { TotalPages = 1 };
+        using var host = new Host(pullRequests: source);
+        try {
+            host.Window.Resources[PullRequestReaderHost.UnifiedReaderResource] = true;
+            host.Vm.PullRequests!.SetForeground(true);
+            await host.SettleUntilAsync(() => host.Vm.Access == RemoteSessionAccess.Ready && host.Vm.PullRequests.CanReveal, "PR access");
+            var tab = host.View.FindControl<Button>("PullRequestTabButton")!;
+            await Assert.That(tab.Focus(NavigationMethod.Tab)).IsTrue();
+            AppearanceScope.Press(host.Window, PhysicalKey.Enter);
+            await host.SettleUntilAsync(() => host.Vm.IsPullRequestActive &&
+                host.View.GetVisualDescendants().OfType<UnifiedPullRequestReader>().Any(), "unified reader");
+            var reader = host.View.GetVisualDescendants().OfType<UnifiedPullRequestReader>().Single();
+            var page = (UnifiedPullRequestPage)reader.DataContext!;
+            await Assert.That(page.Description).IsEqualTo("Private description");
+
+            await host.Vm.ShowChatCommand.Execute();
+            host.Settle();
+            await Assert.That(reader.IsEffectivelyVisible).IsFalse();
+            await Assert.That(page.Description).IsNull();
+            await host.Vm.ShowPullRequestCommand.Execute();
+            host.Settle();
+            await Assert.That(reader.IsEffectivelyVisible).IsTrue();
+            await Assert.That(page.Description).IsEqualTo("Private description");
+        } finally { await host.Vm.TeardownAsync(); }
+    });
+
     [Test]
     public async Task An_unresolved_server_attempt_can_be_discarded_without_sending_a_prompt() {
         await AvaloniaSession.DispatchAsync(async () => {
@@ -121,6 +152,10 @@ public class RemoteSessionViewSmokeTests {
                 """{"content":"I’ll check how chat and work details recover after a connection loss."}""")));
             try {
                 await host.SettleUntilAsync(() => host.Vm is { Access: RemoteSessionAccess.Ready, Chat.Items.Count: > 0, WorkContext.IsReady: true }, "chat and details loaded");
+                var input = Named<TextBox>(host.View, "ComposerInput");
+                input.Focus();
+                host.Window.KeyTextInput("Retain this draft");
+                host.Settle();
                 var count = host.Vm.Chat.Items.Count;
                 host.Lane.StatusSubject.OnNext(new ServerLaneStatus(ServerLaneState.Retrying));
                 await host.SettleUntilAsync(() => host.Vm.Access == RemoteSessionAccess.Offline, "connection dropped");
@@ -142,6 +177,7 @@ public class RemoteSessionViewSmokeTests {
                 host.Window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
                 await host.SettleUntilAsync(() => retries == 1, "keyboard retry reached its callback");
                 await Assert.That(retries).IsEqualTo(1);
+                await Assert.That(host.Vm.Chat.ComposerText).IsEqualTo("Retain this draft");
                 // Re-establishment must keep the transcript visible too, until the watch answers.
                 var watch = new TaskCompletionSource<HubCallOutcome>();
                 host.Lane.AccessWatchHandler = _ => watch.Task;
@@ -271,7 +307,7 @@ public class RemoteSessionViewSmokeTests {
                 await host.SettleUntilAsync(() => host.Vm.Terminal!.IsLive, "live terminal");
                 host.Window.Height = 450;
                 host.Lane.TerminalDimensionsSubject.OnNext(new TerminalSize("a1", 100, 54));
-                var feed = string.Concat(Enumerable.Range(0, 120).Select(i => $"line {i}\r\n")) + "\x1b[?1000h\x1b[?1006h";
+                var feed = string.Concat(Enumerable.Range(0, 120).Select(i => $"line {i}\r\n")) + "\e[?1000h\e[?1006h";
                 host.Lane.TerminalOutputSubject.OnNext(new TerminalOutputFrame("a1",
                     Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(feed))));
                 host.Settle();
@@ -327,7 +363,7 @@ public class RemoteSessionViewSmokeTests {
 
         public Host(IPlanArtifactSource? planArtifacts = null, string sessionId = "s1", IWindowImpl? windowImpl = null, bool realTerminal = false,
                 AgentRow? row = null, Func<AgentRow, HandoffComposerViewModel>? handoff = null, FakeWorkContextSource? workSource = null, SessionDetailDto? detail = null, Func<Task>? retryConnection = null,
-                Func<FakeServerLane, LocalServerRecoveryViewModel>? localServer = null) {
+                Func<FakeServerLane, LocalServerRecoveryViewModel>? localServer = null, IPullRequestSource? pullRequests = null) {
             _access = new SessionAccessService(Lane, Time);
             Lane.StatusSubject.OnNext(new ServerLaneStatus(ServerLaneState.Connected, Subject: "u1", Epoch: 1));
             row ??= AgentRow.FromRemote(new AgentInstanceDto {
@@ -340,7 +376,7 @@ public class RemoteSessionViewSmokeTests {
                 FakeSessionEvents.Paged(_ => Task.FromResult(new SessionDetailFetch(detail ?? Detail()))), new RecordingOpener(), Time, workSource ?? new FakeWorkContextSource(),
                 () => realTerminal ? new XtermTerminalSurface(130, 54) : new FakeTerminalSurface(), planArtifacts,
                 remoteAgents: Remote, notifier: new RecordingNotifier(), handoff: handoff, retryConnection: retryConnection,
-                localServer: _localServer);
+                localServer: _localServer, pullRequests: pullRequests);
             View = new RemoteSessionView { DataContext = Vm };
             Window = windowImpl is null ? new Window() : new Window(windowImpl);
             Window.Content = View;
@@ -380,7 +416,7 @@ public class RemoteSessionViewSmokeTests {
     // ── the ended session's hand-off composer ──────────────────────────────────────────────────
 
     static AgentRow EndedServerRow() => AgentRow.FromServer(new RepoSessionDto {
-        SessionId = "s1", Status = "ended", AccessLevel = "full", Vendor = "claude", Title = "Widgets",
+        SessionId = "s1", Status = "ended", Vendor = "claude", Title = "Widgets",
         Owner = new() { UserId = "u1", DisplayName = "Alexey" }, Branch = "feature/x",
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch.AddHours(1),
         EndedAt = DateTimeOffset.UnixEpoch.AddHours(1),
@@ -390,7 +426,7 @@ public class RemoteSessionViewSmokeTests {
     const string Machine = "machine-1";
 
     static AgentRow ResumableServerRow(string? cwd = null) => AgentRow.FromServer(new RepoSessionDto {
-        SessionId = "s1", Status = "ended", AccessLevel = "full", Vendor = "claude", Title = "Widgets",
+        SessionId = "s1", Status = "ended", Vendor = "claude", Title = "Widgets",
         Owner = new() { UserId = "u1", DisplayName = "Alexey" }, Branch = "feature/x", Cwd = cwd ?? HandoffComposerFixture.Checkout,
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch.AddHours(1),
         EndedAt = DateTimeOffset.UnixEpoch.AddHours(1),
@@ -450,12 +486,34 @@ public class RemoteSessionViewSmokeTests {
     [Test]
     public Task Clicking_resume_launches_it_in_place() => WithHandoffAsync(async (host, fixture, view) => {
         await host.SettleUntilAsync(() => host.Vm.Chat.Handoff!.ResumeOffered, "resume offered");
-        await Assert.That(Named<StackPanel>(view, "HandoffStrip").IsEffectivelyVisible).IsFalse();
+        await Assert.That(view.FindControl<StackPanel>("HandoffStrip")!.IsVisible).IsFalse();
 
         Click(host, Named<Button>(view, "ResumeButton"));
         await host.SettleUntilAsync(() => fixture.Launch.Requests.Count == 1, "the launch");
 
         await Assert.That(fixture.Launch.Requests.Single().Resume).IsEqualTo(new ResumeLaunchPayload("s1", HandoffComposerFixture.Checkout));
+    }, fixture => fixture.OfferResume(Machine), ResumableServerRow());
+
+    /// <summary>Each choice explains itself without a pointer: screen readers read it from the button, and Shift+F1
+    /// on the focused button shows it until Escape.</summary>
+    [Test]
+    public Task Resume_and_Hand_off_each_explain_what_they_do_from_the_keyboard() => WithHandoffAsync(async (host, _, view) => {
+        await host.SettleUntilAsync(() => host.Vm.Chat.Handoff!.ResumeOffered, "resume offered");
+
+        foreach (var (name, says) in new[] { ("ResumeButton", "Carry on in this session"), ("HandoffButton", "agent, model and permissions") }) {
+            var button = Named<Button>(view, name);
+            await Assert.That(ControlAutomationPeer.CreatePeerForElement(button).GetHelpText()).Contains(says);
+
+            button.Focus(NavigationMethod.Tab);
+            host.Window.KeyPressQwerty(PhysicalKey.F1, RawInputModifiers.Shift);
+            host.Window.KeyReleaseQwerty(PhysicalKey.F1, RawInputModifiers.Shift);
+            host.Settle();
+            await Assert.That(ToolTip.GetIsOpen(button)).IsTrue();
+
+            host.Window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            host.Settle();
+            await Assert.That(ToolTip.GetIsOpen(button)).IsFalse();
+        }
     }, fixture => fixture.OfferResume(Machine), ResumableServerRow());
 
     const string ManagedWorktree = HandoffComposerFixture.Checkout + "/.capacitor/worktrees/warm-drum";
@@ -908,6 +966,40 @@ public class RemoteSessionViewSmokeTests {
         });
     }
 
+    /// On a narrow pane Interrupt folds into More composer actions, which opens and interrupts from
+    /// the keyboard without touching the draft, and goes with Interrupt once the turn is idle.
+    [Test]
+    public Task A_narrow_composer_interrupts_from_the_keyboard_menu_without_losing_the_draft() =>
+        AvaloniaSession.DispatchAsync(async () => {
+            using var host = new Host();
+            try {
+                host.Window.Width = 470;
+                host.Window.Height = 400;
+                await host.SettleUntilAsync(() => host.Vm.Access == RemoteSessionAccess.Ready, "ready");
+                var composer = Named<TextBox>(host.View, "ComposerInput");
+                var more = Named<Button>(host.View, "ComposerMoreButton");
+                composer.Focus();
+                host.Window.KeyTextInput("keep this draft");
+                host.Settle();
+
+                await Assert.That(more.IsEffectivelyVisible).IsTrue();
+                await Assert.That(Named<Button>(host.View, "InterruptButton").IsEffectivelyVisible).IsFalse();
+                more.Focus(NavigationMethod.Tab);
+                host.Window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                host.Window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                host.Settle();
+                await Assert.That(((Flyout)more.Flyout!).IsOpen).IsTrue();
+                host.Window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                host.Window.KeyReleaseQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                await host.SettleUntilAsync(() => host.Lane.SpecialKeys.Count == 1, "interrupt delivered");
+                await Assert.That(((Flyout)more.Flyout!).IsOpen).IsFalse();
+                await Assert.That(host.Vm.Chat.ComposerText).IsEqualTo("keep this draft");
+                host.SetStatus("Idle");
+                await Assert.That(more.IsEffectivelyVisible).IsFalse();
+            } finally { await host.Vm.TeardownAsync(); }
+            return true;
+        });
+
     [Test]
     public async Task A_remote_running_turn_without_turn_details_can_be_interrupted_explicitly_until_idle_or_disconnected() {
         await AvaloniaSession.DispatchAsync(async () => {
@@ -986,8 +1078,7 @@ public class RemoteSessionViewSmokeTests {
     [Test]
     public async Task The_artefacts_tab_hosts_the_list_and_reader_and_open_in_web_is_an_icon() {
         await AvaloniaSession.DispatchAsync(async () => {
-            var source = new FakePlanArtifactSource();
-            source.Default = Ready(Doc("docs/x-design.md"));
+            var source = new FakePlanArtifactSource { Default = Ready(Doc("docs/x-design.md")) };
             using var host = new Host(source, DocumentSession);
             await host.SettleUntilAsync(() => host.Vm.Access == RemoteSessionAccess.Ready, "ready");
             await (host.Vm.Artefacts.PendingReadForTesting ?? Task.CompletedTask);

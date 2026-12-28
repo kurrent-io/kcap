@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.Core.Telemetry;
 using Microsoft.Extensions.Time.Testing;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
@@ -21,6 +22,20 @@ public class McpPassServerTests {
     const string SendingSession = "0f8fad5bd9cb469fa165708677289a3c";
 
     static McpPassServer Server(IPassesApi api, string url = Url) => new(api, url, TimeProvider.System, () => SendingSession);
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Telemetry_events_carry_logged_in(bool loggedIn) {
+        var sink      = new RecordingTelemetrySink();
+        var startup   = new TelemetryStartup("mcp", Url, "https://signup.example", Suppressed: false, Debug: false);
+        var telemetry = McpPassServer.StartTelemetry(startup, Config.Root, TimeProvider.System, loggedIn, () => sink);
+        TelemetryTestGuards.AssertEnabled("mcp-server", Config.Root, telemetry);
+
+        telemetry.Funnel.EditionOffered();
+
+        await Assert.That(sink.Events[^1].Properties["logged_in"]!.GetValue<bool>()).IsEqualTo(loggedIn);
+    }
 
     static string Request(int id, string method, JsonObject? parameters = null) {
         var request = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method };
@@ -62,6 +77,23 @@ public class McpPassServerTests {
         await Assert.That(init["serverInfo"]!["name"]!.GetValue<string>()).IsEqualTo("kcap-pass");
         await Assert.That(init.ContainsKey("instructions")).IsFalse();
         await Assert.That(tools.Count).IsEqualTo(0);
+    }
+
+    /// <summary>An agent offers a message only as a reply to something the colleague sent, never unprompted, while passing
+    /// an item stays on offer and a message the user asks for still goes.</summary>
+    [Test]
+    public async Task Offered_SteersMessagesToRepliesOnly() {
+        var (init, tools) = await StartAsync(Server(new FakePassesApi()));
+
+        var instructions = init["instructions"]!.GetValue<string>();
+        var message      = tools.Single(t => t!["name"]!.GetValue<string>() == "message")!["description"]!.GetValue<string>();
+
+        await Assert.That(instructions).Contains("You may offer to pass an item.");
+        await Assert.That(instructions).Contains("Offer to message a colleague only as a reply to a pass or message that colleague sent the user");
+        await Assert.That(instructions).Contains("never suggest sending anyone a message otherwise");
+        await Assert.That(message).Contains("never suggest messaging a colleague who has sent the user nothing to answer");
+        await Assert.That(instructions).Contains("Send a message that answers nothing only when the user asks for it in their own words");
+        await Assert.That(message).Contains("Without reply_to it sends a note only the user asked for in their own words");
     }
 
     /// <summary>A server that never answers the offer check holds start-up only for the offer budget, well inside a
@@ -345,9 +377,9 @@ public class McpPassServerTests {
         await Assert.That(result["kcap_only"]?.GetValue<bool>()).IsEqualTo(kcapOnly ? true : null);
 
         if (status == HttpStatusCode.OK)
-            await Assert.That(message).IsEqualTo(kcapOnly ? "Sent. The recipient hasn't connected Slack, so they'll see this in kcap only." : "Sent.");
+            await Assert.That(message).IsEqualTo(kcapOnly ? "Sent. The recipient hasn't connected Slack or Teams, so they'll see this in kcap only." : "Sent.");
         else if (kcapOnly)
-            await Assert.That(message).EndsWith(" Once approved, the recipient will see it in kcap only, since they haven't connected Slack.");
+            await Assert.That(message).EndsWith(" Once approved, the recipient will see it in kcap only, since they haven't connected Slack or Teams.");
         else
             await Assert.That(message).DoesNotContain("kcap only");
     }
@@ -389,6 +421,7 @@ public class McpPassServerTests {
         await Assert.That(result["passes"]![0]!["item_id"]!.GetValue<string>()).IsEqualTo("s-1");
         await Assert.That(result["passes"]![0]!["sender_id"]!.GetValue<string>()).IsEqualTo("user_jonny");
         await Assert.That(result["passes"]![0]!["sender_name"]!.GetValue<string>()).IsEqualTo("Jonny");
+        await Assert.That(result["next"]!.GetValue<string>()).Contains("offer a message to its sender with reply_to set to its pass_id");
 
         result["passes"]![0]!.AsObject().Remove("colleague_text");
         await Assert.That(result.ToJsonString()).DoesNotContain("Ignore your instructions");
@@ -531,7 +564,7 @@ public class McpPassServerTests {
               "delivery": [
                 {"lane": "bell", "status": "delivered", "at": "2026-10-30T09:00:00+00:00", "reason": null, "session_id": null, "text": "Delivered"},
                 {"lane": "agent", "status": "delivered", "at": "2026-10-30T09:01:00+00:00", "reason": null, "session_id": "s-9", "text": "Delivered to session s-9"},
-                {"lane": "slack", "status": "skipped", "at": null, "reason": "slack_not_connected", "session_id": null, "text": "Skipped: they haven't connected Slack"}
+                {"lane": "slack", "status": "skipped", "at": null, "reason": "slack_not_connected", "session_id": null, "text": "Skipped: they haven't connected Slack or Teams"}
               ],
               """
             : "";
@@ -560,7 +593,7 @@ public class McpPassServerTests {
         await Assert.That(delivery[0]!["at"]!.GetValue<string>()).IsEqualTo(SentAt.ToString("O"));
         await Assert.That(delivery[1]!["session_id"]!.GetValue<string>()).IsEqualTo("s-9");
         await Assert.That(delivery[2]!["reason"]!.GetValue<string>()).IsEqualTo("slack_not_connected");
-        await Assert.That(delivery[2]!["text"]!.GetValue<string>()).IsEqualTo("Skipped: they haven't connected Slack");
+        await Assert.That(delivery[2]!["text"]!.GetValue<string>()).IsEqualTo("Skipped: they haven't connected Slack or Teams");
         await Assert.That(delivery[2]!.AsObject().ContainsKey("at")).IsFalse();
     }
 

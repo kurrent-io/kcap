@@ -397,7 +397,7 @@ internal sealed class OpenCodeDb : IDisposable {
                 if (curId is not null) yield return BuildV2Line(curId, curType, curData, parts!);
                 (curId, curType, curData, parts) = (id, r.GetString(1), r.GetString(2), new JsonArray());
             }
-            if (!r.IsDBNull(3)) parts!.Add((JsonNode?)JsonNode.Parse(r.GetString(3)));
+            if (!r.IsDBNull(3)) parts!.Add(JsonNode.Parse(r.GetString(3)));
         }
         if (curId is not null) yield return BuildV2Line(curId, curType, curData, parts!);
     }

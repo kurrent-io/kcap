@@ -1,5 +1,4 @@
 using System.Reactive.Linq;
-using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness.Claude;
@@ -85,7 +84,7 @@ public partial class HomeViewModelTests {
             vm.Goal = "go";
 
             await vm.SelectRepositoryAsync("/repo/a");
-            await Assert.That(vm.SelectedPermissionMode).IsEqualTo(HomeViewModel.DefaultPermissionMode);
+            await Assert.That(vm.SelectedPermissionMode).IsEqualTo(HostedHarnessCatalog.DefaultPermissionMode);
 
             await vm.StartCommand.Execute();
             await Assert.That(launch.Last!.PermissionMode).IsEqualTo(ClaudePermissionModes.Manual);

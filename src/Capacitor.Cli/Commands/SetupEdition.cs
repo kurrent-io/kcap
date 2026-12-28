@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core.Auth;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Commands;
 
@@ -16,11 +17,10 @@ static class SetupEdition {
         _            => ExistingLabel,
     };
 
-    /// <summary>The value <c>cli_setup_edition_chosen</c> carries, the same three the app sends.</summary>
-    public static string Wire(Choice choice) => choice switch {
-        Choice.Local => "local",
-        Choice.Cloud => "cloud",
-        _            => "existing_workspace",
+    public static SetupEditionChoice Telemetry(Choice choice) => choice switch {
+        Choice.Local => SetupEditionChoice.Local,
+        Choice.Cloud => SetupEditionChoice.Cloud,
+        _            => SetupEditionChoice.ExistingWorkspace,
     };
 
     /// <summary>kcap-web's sign-up, on the Team plan: creating a cloud workspace is kcap-web's job end to end.</summary>

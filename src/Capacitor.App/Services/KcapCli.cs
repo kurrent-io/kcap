@@ -152,9 +152,10 @@ public interface IKcapCli {
 
     /// <summary><c>local intelligence &lt;answer&gt; --json</c>: tells the local server who runs its background model
     /// calls. A provider's key goes in the child's environment, never its arguments, which any local user can read.
-    /// <paramref name="importOutcomes"/> null leaves the server's choice as it is.</summary>
+    /// <paramref name="importOutcomes"/> null leaves the server's choice as it is; <paramref name="baseUrl"/> null means
+    /// the provider's hosted API.</summary>
     Task<IntelligenceSetupOutcome> LocalIntelligenceAsync(
-        IntelligenceAnswer answer, string? model, string? apiKey, bool? importOutcomes, CancellationToken ct);
+        IntelligenceAnswer answer, string? model, string? apiKey, string? baseUrl, bool? importOutcomes, CancellationToken ct);
 
     /// <summary><c>local intelligence status --json</c>: the local server's background intelligence settings.</summary>
     Task<IntelligenceSettingsOutcome> LocalIntelligenceStatusAsync(CancellationToken ct);
@@ -519,24 +520,36 @@ public sealed class KcapCli : IKcapCli {
     }
 
     public async Task<IntelligenceSetupOutcome> LocalIntelligenceAsync(
-            IntelligenceAnswer answer, string? model, string? apiKey, bool? importOutcomes, CancellationToken ct) {
+            IntelligenceAnswer answer, string? model, string? apiKey, string? baseUrl, bool? importOutcomes, CancellationToken ct) {
         if (CliPath is not { } cliPath) return new IntelligenceSetupOutcome.Failed("kcap CLI not found");
 
         List<string> args = ["local", "intelligence", answer.Token];
         if (answer.Vendor is not null && !string.IsNullOrWhiteSpace(model)) args.AddRange(["--model", model.Trim()]);
+        if (answer.Vendor is { OnPremises: true } && !string.IsNullOrWhiteSpace(baseUrl)) args.AddRange(["--base-url", baseUrl.Trim()]);
         if (importOutcomes is { } outcomes) args.Add(outcomes ? "--import-outcomes" : "--no-import-outcomes");
         args.AddRange(["--json", "--no-update-check"]);
 
         var env = await SpawnEnvAsync(ct).ConfigureAwait(false);
-        if (answer.Vendor is { } vendor && apiKey is not null) env[vendor.KeyVariable] = apiKey;
+        if (answer.Vendor is { } vendor && !string.IsNullOrWhiteSpace(apiKey)) env[vendor.KeyVariable] = apiKey;
 
-        var result = await Run(cliPath, [.. args], new RunOptions(EnvOverlay: env, Timeout: IntelligenceTimeout), ct).ConfigureAwait(false);
+        // An answer leaving Cohere can download the built-in model and restart the server, which no fixed deadline
+        // bounds; like setup, it stops only when asked, with setup's grace to finish replacing the server's unit.
+        var stdout = new List<string>();
+        var result = await _runner.RunStreamingAsync(cliPath, [.. args],
+            new RunOptions(EnvOverlay: env, Interrupt: ct, InterruptGrace: SetupInterruptGrace), line => {
+                if (line.Kind != ProcessStreamKind.Stdout) return;
+                lock (stdout) stdout.Add(line.Text);
+            }, CancellationToken.None).ConfigureAwait(false);
 
-        return IntelligenceLine(result) switch {
-            { Applied: { } applied }            => new IntelligenceSetupOutcome.Applied(applied),
+        string? last;
+        lock (stdout) last = stdout.LastOrDefault(l => !string.IsNullOrWhiteSpace(l))?.Trim();
+
+        return IntelligenceLine(last) switch {
+            { Applied: { } applied } line       => new IntelligenceSetupOutcome.Applied(applied, SearchFailure(line)),
             { Ok: false, Error: { } error } when result.ExitCode == 2 => new IntelligenceSetupOutcome.Refused(error),
             { Ok: false, Error: { } error }     => new IntelligenceSetupOutcome.Failed(error),
-            _                                   => new IntelligenceSetupOutcome.Failed(Unanswered(result)),
+            _                                   => new IntelligenceSetupOutcome.Failed(
+                $"kcap exited {result.ExitCode}: {string.Join('\n', result.Tail.Where(l => l.Kind == ProcessStreamKind.Stderr).Select(l => l.Text)).Trim()}"),
         };
     }
 
@@ -566,9 +579,19 @@ public sealed class KcapCli : IKcapCli {
         };
     }
 
-    static IntelligenceCliLine? IntelligenceLine(ProcessResult result) {
+    /// <summary>The kind the UI words its message from; the detail, which may hold URLs and exception text, is only logged.</summary>
+    static SearchResetFailure? SearchFailure(IntelligenceCliLine line) {
+        if (line.SearchError is null && line.SearchErrorKind is null) return null;
+
+        Console.Error.WriteLine($"kcap app: search was not moved off Cohere ({line.SearchErrorKind}): {line.SearchError}");
+        return SearchResetFailureNames.Parse(line.SearchErrorKind);
+    }
+
+    static IntelligenceCliLine? IntelligenceLine(ProcessResult result) =>
+        IntelligenceLine(result.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault());
+
+    static IntelligenceCliLine? IntelligenceLine(string? last) {
         try {
-            var last = result.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault();
             return last is null ? null : JsonSerializer.Deserialize(last, IntelligenceCliJsonContext.Default.IntelligenceCliLine);
         } catch (JsonException) {
             return null;

@@ -6,8 +6,9 @@ namespace Capacitor.Cli.Core.LocalIpc;
 /// JSON payloads for the permission control frames. snake_case on the wire; shared verbatim
 /// by the daemon, the CLI, and the desktop app. Every member is always emitted (nulls written).
 /// ServerRequestId is the server's id for the same request once the daemon's server leg holds
-/// one — null until then, and always null from a daemon that predates it — so a client hearing
-/// both lanes can pair the two copies without guessing.
+/// one: null until then, and always null from a daemon that predates it. A server names the
+/// request by RequestId, so a client pairs the two copies by that; ServerRequestId differs from it
+/// only on a server older than kcap-server 1.4.3, which mints its own id.
 public sealed record PermissionPendingDto(
     string RequestId, string AgentId, string SessionId, string Vendor, string ToolName,
     JsonElement? ToolInput, JsonElement? Suggestions, bool ToolInputOmitted, bool SuggestionsOmitted,
@@ -23,7 +24,7 @@ public static class PermissionResolveDecisions {
     public const string Allow = "allow", Deny = "deny", Withdraw = "withdraw";
 }
 
-/// Outcome: allow|deny|withdrawn. Source: app|server|policy|agent_gone|no_ui|daemon_shutdown|tool_settled.
+/// Outcome: allow|deny|withdrawn. Source: app|server|policy|agent_gone|no_ui|daemon_shutdown|timeout|tool_settled|turn_ended|transcript|hook_gone|interrupted.
 public sealed record PermissionResolvedDto(string RequestId, string Outcome, string Source);
 
 public sealed record PermissionAckDto(bool Ok, string? Error);

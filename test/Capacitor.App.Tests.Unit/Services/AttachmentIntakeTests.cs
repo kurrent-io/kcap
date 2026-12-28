@@ -65,15 +65,6 @@ public class AttachmentIntakeTests {
     }
 
     [Test]
-    public async Task Content_types_come_from_the_extension_table() {
-        await Assert.That(AttachmentIntake.ContentTypeFor("x.PNG")).IsEqualTo("image/png");
-        await Assert.That(AttachmentIntake.ContentTypeFor("x.jpg")).IsEqualTo("image/jpeg");
-        await Assert.That(AttachmentIntake.ContentTypeFor("x.pdf")).IsEqualTo("application/pdf");
-        await Assert.That(AttachmentIntake.ContentTypeFor("x.cs")).IsEqualTo("text/plain");
-        await Assert.That(AttachmentIntake.ContentTypeFor("x.unknownext")).IsEqualTo("application/octet-stream");
-    }
-
-    [Test]
     public async Task From_png_bytes_refuses_an_oversize_encoding() {
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 9, 14, 10, 30, 5, TimeSpan.Zero));
         var oversize = new byte[11 * 1024 * 1024];

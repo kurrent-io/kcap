@@ -15,6 +15,14 @@ public static class PiExtension {
         ("source", Value.ForNull()),
         ("pi_version", Value.ForNull()));
 
+    public const string CustomType = "custom_type";
+
+    /// On a message a Pi extension sent with <c>pi.sendMessage</c>, which Pi hands the model as the user's.
+    public static Struct Custom(string customType, bool? display, JsonElement? details) => Block(
+        (CustomType, Text(customType)),
+        ("display", Flag(display)),
+        ("details", Json(details)));
+
     /// On an assistant message's first event. <paramref name="cost"/> is Pi's own dollar figure for the
     /// message, which has no canonical home.
     public static Struct Turn(string? provider, string? model, string? stopReason, string? parentId, double? cost) => Block(

@@ -6,9 +6,10 @@ internal static class SessionStartMemoryLifecyclePolicy {
             SessionStartMemoryIdentity.NormalizeSessionId(lifecycle.Harness, lifecycle.SessionId) is null ||
             lifecycle.Reason == SessionLifecycleReason.Unknown)
             return SessionMemoryLifecycleDecision.RetryLaterNoCommit;
-        if (!lifecycle.IsTopLevel || lifecycle.Reason == SessionLifecycleReason.Compact)
+        if (!lifecycle.IsTopLevel)
             return SessionMemoryLifecycleDecision.IneligibleNoCommit;
-        if (!lifecycle.HostKeepsContext)
+        // A compaction drops what the session was handed, so a lease it already spent must not withhold it.
+        if (!lifecycle.HostKeepsContext || lifecycle.Reason == SessionLifecycleReason.Compact)
             return SessionMemoryLifecycleDecision.EligibleEveryStart;
         return lifecycle.CallbackMayRepeat
             ? SessionMemoryLifecycleDecision.EligibleWithLease

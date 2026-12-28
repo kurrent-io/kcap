@@ -80,7 +80,7 @@ public class ServerSessionsServicePinTests {
     static readonly PinPresentation Presentation = new("bob", "Bob B", "https://b/avatar");
 
     static RepoSessionDto Row(string id, string status = "ended", string owner = "me") => new() {
-        SessionId = id, Status = status, AccessLevel = "full", Vendor = "claude", Title = id,
+        SessionId = id, Status = status, Vendor = "claude", Title = id,
         Owner = new() { UserId = owner, DisplayName = owner },
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
         EndedAt = status == "ended" ? DateTimeOffset.UnixEpoch : null,

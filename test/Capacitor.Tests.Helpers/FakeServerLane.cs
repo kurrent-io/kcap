@@ -5,6 +5,8 @@ using System.Globalization;
 using System.Reactive.Subjects;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
+using Capacitor.Cli.Core.Files;
+using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Client;
 using Capacitor.Remote.Models;
 using Eventuous.SignalR;
@@ -18,6 +20,7 @@ namespace Capacitor.Tests.Helpers;
 public sealed class FakeServerLane : IServerLane {
     public BehaviorSubject<ServerLaneStatus> StatusSubject { get; } = new(new(ServerLaneState.Dormant));
     public Subject<ReactiveUnit> AgentsChangedSubject { get; } = new();
+    public Subject<ReactiveUnit> AgentActivitySubject { get; } = new();
     public Subject<ReactiveUnit> DaemonsChangedSubject { get; } = new();
     public Subject<ReactiveUnit> DaemonAccountsChangedSubject { get; } = new();
     public Subject<LaunchFailure> LaunchFailuresSubject { get; } = new();
@@ -76,6 +79,7 @@ public sealed class FakeServerLane : IServerLane {
 
     public IObservable<ServerLaneStatus> Status => StatusSubject;
     public IObservable<ReactiveUnit> AgentInstancesChanged => AgentsChangedSubject;
+    public IObservable<ReactiveUnit> AgentActivityChanged => AgentActivitySubject;
     public IObservable<ReactiveUnit> DaemonsChanged => DaemonsChangedSubject;
     public IObservable<ReactiveUnit> DaemonAccountsChanged => DaemonAccountsChangedSubject;
     public IObservable<LaunchFailure> LaunchFailures => LaunchFailuresSubject;
@@ -184,7 +188,28 @@ public sealed class FakeServerLane : IServerLane {
         return UserInputHandler(agentId);
     }
 
+    /// <summary>What the server passes back from a daemon about an agent's commands; null as with no live connection.</summary>
+    public Func<CommandsQueryDto, CommandsQueryReplyDto?> QueryCommands { get; set; } = _ => null;
+
+    public Task<CommandsQueryReplyDto?> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) =>
+        Task.FromResult(QueryCommands(query));
+
+    /// <summary>What the server passes back from a daemon's file search; null as with no live connection.</summary>
+    public Func<FilesQueryDto, FileSearchResult?> QueryFiles { get; set; } = _ => null;
+
+    public Task<FileSearchResult?> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) =>
+        Task.FromResult(QueryFiles(query));
+
     public Task<HubCallOutcome> DiscardQueuedInputAsync(string agentId, Guid dispatchId, CancellationToken ct) => DiscardHandler(dispatchId);
+
+    /// <summary>What a receipted send answers once the hub took it; null as from a server without the receipted method.</summary>
+    public Func<string, SendUserInputReceiptDto?> Receipt { get; set; } = _ => null;
+
+    public async Task<(HubCallOutcome Outcome, SendUserInputReceiptDto? Receipt)> SendUserInputWithReceiptAsync(
+            string agentId, string text, CancellationToken ct) {
+        var outcome = await SendUserInputAsync(agentId, text, [], ct);
+        return (outcome, outcome.Result == HubCallResult.Ok ? Receipt(agentId) : null);
+    }
 
     public Task<HubCallOutcome> SendSpecialKeyAsync(string agentId, string key, CancellationToken ct) {
         Append(ref _calls, $"key:{agentId}:{key}");

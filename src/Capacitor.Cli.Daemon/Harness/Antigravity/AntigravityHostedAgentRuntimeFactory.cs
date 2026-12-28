@@ -30,7 +30,7 @@ internal interface IAgyTurnDiagnostics {
 /// <see cref="AntigravityHostedAgentRuntime"/>.
 /// <para>The two shapes differ only in <c>--dangerously-skip-permissions</c> (hosted) and the home's
 /// settings and injected MCP surface (review). Both run under an isolated <c>HOME</c>: under the operator's home the hook
-/// lane would capture the session a second time. A PR review (<c>ctx.IsReview</c>) is refused.</para>
+/// lane would capture the session a second time. A PR review is a hosted launch whose <c>kcap-review</c> is bound to its PR.</para>
 /// <para><see cref="StartAsync"/> does not return until turn 1's <c>init</c> has resolved the
 /// conversation id, because the orchestrator reads <c>transcript.AcpSessionId</c> as soon as a launch
 /// returns and would otherwise bind the transcript to <c>""</c> forever.</para>
@@ -95,6 +95,9 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
                 retry: () => requestCatalogRefresh?.Invoke(Vendor));
 
     public IReadOnlyList<string> CatalogFingerprintPaths => modelList?.FingerprintPaths ?? [];
+
+    /// <summary>A hosted PR review runs as an interactive launch, with <c>kcap-review</c> bound to its PR.</summary>
+    public bool SupportsPrReview => true;
 
     public bool SupportsUnattended => DescribeUnattendedSupport().Supported;
 
@@ -184,22 +187,9 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
     internal static ReviewerVersionStore VersionStoreFor(DaemonConfig config) =>
         new(ReviewerStateDir(config), DaemonRunner.AntigravityVendor);
 
-    public async Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
-        // A THIRD launch shape. Everything hosted below keys off !ctx.IsReviewFlow, which is true for
-        // LaunchKind.Default AND LaunchKind.Review — so without this a PR-review launch takes the
-        // hosted arm and runs with --dangerously-skip-permissions, an EMPTY MCP surface and no review
-        // system prompt, because only PtyHostedAgentRuntimeFactory builds LauncherContext.ReviewLaunch
-        // (the `kcap mcp review` config and that prompt). A PR-review agent silently missing every
-        // review tool is worse than none; refuse it.
-        //
-        // FIRST, ahead of the containment ladder: no install, affirmation or consent can make this
-        // shape work, so an operator should read that rather than a remedy that would not help.
-        if (ctx.IsReview)
-            throw new InvalidOperationException(
-                "antigravity_pr_review_unsupported: this runtime hosts interactive agents and "
-              + "review-flow reviewers only. A PR review needs the `kcap mcp review` tool surface and "
-              + "review prompt, which only the PTY launchers build — launch the PR review with Claude.");
+    public bool RequiresOwnedWorktree => true;
 
+    public async Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
         // ONE ladder, told which shape of launch it is judging. Every arm but consent applies to both
         // — they protect the per-launch isolated home below, which a hosted launch relies on exactly
         // as a review does. Defence in depth for a review (the orchestrator's unattended gate runs
@@ -228,11 +218,7 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         // meaninglessly, and validating that channel's inputs would refuse a hosted launch for a
         // channel it never needed. The allowlist is the review-flow DEFINITION's, so its rejection is
         // review-only for the same reason.
-        //
-        // The hosted arm forwards ctx.McpServers, mirroring the ACP factory's hosted arm. No caller
-        // populates that field today (see its comment on RuntimeStartContext), so a hosted launch's
-        // surface is empty — deliberately, because nothing is offered, rather than by a drop here.
-        var injected = ctx.IsReviewFlow ? BuildReviewFlowMcp(ctx) : ctx.McpServers ?? [];
+        var injected = ctx.IsReviewFlow ? BuildReviewFlowMcp(ctx) : AntigravityHostedKcap.McpServers(ctx);
 
         LogLaunching(ctx.AgentId, ctx.Worktree.Path, ctx.IsReviewFlow);
 
@@ -275,7 +261,7 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
             launchDeadline: TimeSpan.FromSeconds(Math.Max(1, config.AntigravityReviewerLaunchTimeoutSeconds)),
             turnDeadline: TimeSpan.FromSeconds(Math.Max(1, config.AntigravityReviewerTurnTimeoutSeconds)),
             onDisposed: HomeDisposal(ctx, home, stateDir, _logger),
-            journal: ctx.Journal,
+            conversationStore: new AgyConversationStore(home, time),
             resumeConversationId: ctx.ResumeSessionId);
 
         // MUST precede the first turn: a clock assigned later makes every stamp inside the launch a
@@ -330,7 +316,7 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
     }
 
     /// <summary>Whether this launch reopens a hosted agent's conversation. A reviewer always starts afresh.</summary>
-    internal static bool IsResume(RuntimeStartContext ctx) => !ctx.IsReviewFlow && ctx.ResumeSessionId is not null;
+    internal static bool IsResume(RuntimeStartContext ctx) => ctx is { IsReviewFlow: false, ResumeSessionId: not null };
 
     /// <summary>What a runtime does with its home once its children are confirmed gone: a reviewer's goes, since it
     /// holds review context; a hosted agent's stays for <see cref="AntigravityAgentHome.Release"/>.</summary>
@@ -467,19 +453,19 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
     /// wait, and both only ever change which REASON a launch that already failed reports.
     /// </summary>
     internal static bool LooksLikeAuthFailure(string? diagnostics) =>
-        diagnostics is { Length: > 0 } text
-     && (text.Contains("authentication required", StringComparison.OrdinalIgnoreCase)
-      || text.Contains("log in", StringComparison.OrdinalIgnoreCase)
-      || text.Contains("oauth", StringComparison.OrdinalIgnoreCase));
+        diagnostics is { Length: > 0 }
+     && (diagnostics.Contains("authentication required", StringComparison.OrdinalIgnoreCase)
+      || diagnostics.Contains("log in", StringComparison.OrdinalIgnoreCase)
+      || diagnostics.Contains("oauth", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Whether a child refused <c>--input-format</c>, which agy builds before 1.1.15 do not
     /// have. Go's flag parser names the flag it does not know with one dash or two depending on the
     /// build, so the match is on the name and the verdict rather than the whole line.</summary>
     internal static bool LooksLikeUnknownInputFormat(string? diagnostics) =>
-        diagnostics is { Length: > 0 } text
-     && text.Contains("input-format", StringComparison.OrdinalIgnoreCase)
-     && (text.Contains("not defined", StringComparison.OrdinalIgnoreCase)
-      || text.Contains("unknown flag", StringComparison.OrdinalIgnoreCase));
+        diagnostics is { Length: > 0 }
+     && diagnostics.Contains("input-format", StringComparison.OrdinalIgnoreCase)
+     && (diagnostics.Contains("not defined", StringComparison.OrdinalIgnoreCase)
+      || diagnostics.Contains("unknown flag", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The effective reviewer model — the launch's own override, else the daemon-wide
     /// default. ONE derivation, read by both the argv builder and the runtime's
@@ -628,9 +614,7 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         // writes are removed with the home rather than left in the operator's tree.
         RedirectUserDirectories(psi.Environment, home, windowsHost ?? OperatingSystem.IsWindows());
 
-        // The home is only where a nested kcap would DERIVE its root, so an operator with
-        // KCAP_CONFIG_DIR exported had agy's own hooks reading the real profile by inheritance.
-        psi.Environment[ConfigRoot.ConfigDirEnvVar] = ConfigRoot.UnderHome(home).Directory;
+        AntigravityHostedKcap.ApplyRoots(psi.Environment, config, ctx.IsReviewFlow, home);
 
         // GEMINI_CLI_HOME replaces the Gemini root agy derives from HOME, so an inherited one points
         // its config, MCP servers and result channel at the operator's profile, not this home.

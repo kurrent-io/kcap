@@ -3,8 +3,8 @@ using Capacitor.Cli.Core.Http;
 
 namespace Capacitor.Cli.Recording.Harness.Kiro;
 
-/// <summary>Kiro's per-session <c>{id}.json</c> sidecar carries its own auto-generated <c>title</c> — the same
-/// file <c>KiroImportSource</c> reads for import. Kiro names every session on its own; there is no
+/// <summary>Kiro's per-session metadata (<c>{id}.json</c>, or KAS's <c>session.json</c>) carries its own
+/// auto-generated <c>title</c> — the same file <c>KiroImportSource</c> reads for import. Kiro names every session on its own; there is no
 /// user-rename signal to distinguish, so a title here always reads as <see cref="HarnessTitleKind.Auto"/>.</summary>
 public sealed class KiroSessionTitle(string sessionJsonPath) : IHarnessTitleStore {
     public bool RecordsChangeTime => false;

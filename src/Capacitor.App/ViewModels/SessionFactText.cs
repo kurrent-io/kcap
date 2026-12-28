@@ -3,7 +3,7 @@ using Capacitor.Cli.Core.WorkItems;
 
 namespace Capacitor.App.ViewModels;
 
-/// The SESSION section's server-derived facts in words, matching the web's session figures.
+/// The session sections' server-derived facts in words, matching the web's session figures.
 public static class SessionFactText {
     public const string Unknown = "—";
 
@@ -17,37 +17,15 @@ public static class SessionFactText {
             ? $"{Count(usage.Sum(t => t.InputTokens))} in · {Count(usage.Sum(t => t.OutputTokens))} out"
             : Unknown;
 
+    /// Input and output together, the figure the usage card leads with.
+    public static string TokenTotal(SessionStatsDto? stats) =>
+        stats is { TokenUsageByModel: { Count: > 0 } usage }
+            ? Count(usage.Sum(t => t.InputTokens + t.OutputTokens))
+            : Unknown;
+
+    /// An estimate from list prices; the surfaces showing it say so.
     public static string Cost(SessionStatsDto? stats) =>
-        stats?.EstimatedCostUsd is { } usd ? "≈ $" + usd.ToString("0.00", CultureInfo.InvariantCulture) : Unknown;
-
-    /// "142k / 200k (71%)", or as much of it as is known.
-    public static string Context(SessionStatsDto? stats) {
-        if (stats is null) return Unknown;
-        var peak = stats.PeakContextTokens;
-        // An older server sends no resolved window; a stored zero means none was reported.
-        var window = stats.ContextWindow ?? (stats.PeakContextWindow is > 0 ? stats.PeakContextWindow : null);
-        var pct = stats.ContextUsagePercent;
-        if (peak > 0 && window is > 0)
-            return $"{Count(peak)} / {Count(window.Value)} ({Math.Round(pct ?? 100.0 * peak / window.Value)}%)";
-        if (pct is { } p) return $"{Math.Round(p)}% ctx";
-        if (peak > 0) return $"{Count(peak)} ctx";
-        return Unknown;
-    }
-
-    /// The context in use now, "compacted" while a compaction awaits its next reading, or null when
-    /// the server reports neither.
-    public static string? CurrentContext(SessionStatsDto? stats) {
-        if (stats is null) return null;
-        if (stats.AwaitingContextReading) return "compacted";
-        var tokens = stats.CurrentContextTokens;
-        var window = stats.CurrentContextWindow;
-        var pct = stats.CurrentContextPercent;
-        if (tokens is > 0 && window is > 0)
-            return $"{Count(tokens.Value)} / {Count(window.Value)} ({Math.Round(pct ?? 100.0 * tokens.Value / window.Value)}%)";
-        if (pct is { } p) return $"{Math.Round(p)}% ctx";
-        if (tokens is > 0) return $"{Count(tokens.Value)} ctx";
-        return null;
-    }
+        stats?.EstimatedCostUsd is { } usd ? "$" + usd.ToString("0.00", CultureInfo.InvariantCulture) : Unknown;
 
     public static double? CurrentContextPercent(SessionStatsDto? stats) =>
         stats?.CurrentContextPercent
@@ -55,12 +33,9 @@ public static class SessionFactText {
             ? 100.0 * stats.CurrentContextTokens.Value / stats.CurrentContextWindow.Value
             : null);
 
-    /// Who sees the session, and how much of it when anyone else does.
-    public static string SessionSharing(SessionSummaryDto summary) {
-        var audience = summary.Visibility ?? DefaultAudience(summary.DefaultVisibility);
-        if (audience == "none") return Audience(audience);
-        return Level(summary.DetailLevel) is { } level ? $"{Audience(audience)} · {level}" : Audience(audience);
-    }
+    /// Who sees the session.
+    public static string SessionSharing(SessionSummaryDto summary) =>
+        Audience(summary.Visibility ?? DefaultAudience(summary.DefaultVisibility));
 
     public static string AgentSharing(string? visibility) => visibility is null ? Unknown : Audience(visibility);
 
@@ -84,12 +59,5 @@ public static class SessionFactText {
         "project" => "Project members",
         "public"  => "Public link",
         _         => visibility,
-    };
-
-    static string? Level(string? detailLevel) => detailLevel switch {
-        "overview" => "Overview",
-        "activity" => "Activity",
-        "full"     => "Full",
-        _          => null,
     };
 }

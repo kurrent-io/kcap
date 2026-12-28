@@ -26,6 +26,12 @@
         <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="All" />
         <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.txt" Visible="false" />
     </ItemGroup>
+    <!-- Eventuous.Sqlite brings these, and with them a second native e_sqlite3 beside the one SqliteNativeResolver
+         pins. kcap's own Microsoft.Data.Sqlite is a later version and stays. -->
+    <ItemGroup>
+        <PrunePackageReference Include="Microsoft.Data.Sqlite" Version="10.0.10" />
+        <PrunePackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="2.1.12" />
+    </ItemGroup>
     <!-- Set only by release.yml's builds; a build without this stamp is a dev build and sends no telemetry. -->
     <ItemGroup Condition="'$(KcapReleaseBuild)' == 'true'">
         <AssemblyMetadata Include="KcapReleaseBuild" Value="true" />

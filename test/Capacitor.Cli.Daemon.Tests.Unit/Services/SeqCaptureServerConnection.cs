@@ -32,5 +32,5 @@ internal sealed class SeqCaptureServerConnection() : ServerConnection(
         string? sandboxPolicy = null, string? approvalPolicy = null, string? permissionPreset = null,
         string? runtimeTransport = null, string? vendor = null, AgentStartTitle? title = null, string? continuesAgentId = null,
         string? accountDirectory = null, string? accountId = null, string? accountLabel = null,
-        string? resumedSessionId = null, bool resumeFirstAnnounce = false) => Task.FromResult(AgentRegisteredResponse.Accepted);
+        string? resumedSessionId = null, bool resumeFirstAnnounce = false, string? kcapSessionId = null) => Task.FromResult(AgentRegisteredResponse.Accepted);
 }

@@ -23,7 +23,7 @@ public static class HarnessNudge {
 
         foreach (var harness in harnesses) {
             if (!harnesses.Detected(harness.Id)) continue;
-            if (harness.Signals.IsWired) continue;
+            if (harnesses.IsWired(harness.Id)) continue;
             var entry = ledger.Entry(harness.Id);
             if (entry is { Declined: true }) continue;
             // A given vendor re-nudges at most once per floor even on a fully active machine.
@@ -37,6 +37,6 @@ public static class HarnessNudge {
     /// <summary>Detected harnesses kcap is not wired into and has never offered or been told to leave alone: they
     /// appeared after setup, so nobody has chosen whether to store their sessions.</summary>
     public static IReadOnlyList<IHarness> NeverOffered(HarnessRegistry harnesses, HarnessOfferLedger ledger) =>
-        [.. harnesses.Where(h => harnesses.Detected(h.Id) && !h.Signals.IsWired
+        [.. harnesses.Where(h => harnesses.Detected(h.Id) && !harnesses.IsWired(h.Id)
             && ledger.Entry(h.Id) is null or { Declined: false, LastOffered: null })];
 }

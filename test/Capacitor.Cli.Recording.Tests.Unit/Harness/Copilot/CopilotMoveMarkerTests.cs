@@ -37,7 +37,7 @@ public class CopilotMoveMarkerTests {
     /// <summary>A workspace in VS Code's storage open on <paramref name="folder"/>, holding a Local chat log whose one
     /// request has the given time and prompt.</summary>
     string Workspace(string name, string folder, string chatId, long sentAt = SentAt, string prompt = Prompt) {
-        Tmp.CreateFile(Path.Combine(_storage, name, "workspace.json"), new JsonObject { ["folder"] = new Uri(folder).AbsoluteUri }.ToJsonString());
+        Tmp.CreateFile(Path.Combine(_storage, name, "workspace.json"), new JsonObject { ["folder"] = VsCodeFolderUri.For(folder) }.ToJsonString());
 
         var request = new JsonObject { ["requestId"] = "request_1", ["timestamp"] = sentAt, ["message"] = new JsonObject { ["text"] = prompt } };
         var log     = new JsonObject { ["kind"] = 0, ["v"] = new JsonObject { ["version"] = 3, ["sessionId"] = chatId, ["requests"] = new JsonArray(request) } };
@@ -227,7 +227,7 @@ public class CopilotMoveMarkerTests {
     public async Task A_workspace_naming_an_impossible_folder_is_passed_over() {
         var storage = Workspace("a", Cwd, LocalId);
         var file    = Tmp.CreateFile(Path.Combine("defs", "bad.code-workspace"), "{\"folders\":[{\"path\":\"bad\\u0000path\"}]}");
-        Tmp.CreateFile(Path.Combine(_storage, "b", "workspace.json"), new JsonObject { ["workspace"] = new Uri(file).AbsoluteUri }.ToJsonString());
+        Tmp.CreateFile(Path.Combine(_storage, "b", "workspace.json"), new JsonObject { ["workspace"] = VsCodeFolderUri.For(file) }.ToJsonString());
 
         await Assert.That(Find(storage, Transcript())).IsEqualTo(LocalId);
     }

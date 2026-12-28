@@ -63,7 +63,7 @@ public partial class PassCommandTests {
     /// <summary>A sent pass names the recipient; one the server says has no chat DM also says they see it in kcap only.</summary>
     [Test]
     [Arguments(false, "Sent to Sam Jones.")]
-    [Arguments(true, "Sent to Sam Jones. They haven't connected Slack, so they'll see this in kcap only.")]
+    [Arguments(true, "Sent to Sam Jones. They haven't connected Slack or Teams, so they'll see this in kcap only.")]
     public async Task PassCommand_Sent_SaysWhetherTheRecipientSeesItInKcapOnly(bool kcapOnly, string says) {
         var api = new FakePassesApi { SendResult = new PassSendResult.Sent(new("p1", "sent", [], null, null, null, kcapOnly)) };
 
@@ -85,7 +85,7 @@ public partial class PassCommandTests {
 
         var run = await PassAsync(api, interactive: true, "Sam", "--session", "s-1");
 
-        const string line = "Once approved, Sam Jones will see it in kcap only, since they haven't connected Slack.";
+        const string line = "Once approved, Sam Jones will see it in kcap only, since they haven't connected Slack or Teams.";
         if (kcapOnly) {
             await Assert.That(run.Error).Contains(line);
             await Assert.That(run.Error.IndexOf(line, StringComparison.Ordinal)).IsLessThan(run.Error.IndexOf("Share and send?", StringComparison.Ordinal));

@@ -74,7 +74,7 @@ static class PassSending {
     static async Task<int> OutcomeAsync(IPassesApi passes, string serverUrl, PassSendResult result, string recipientName, PassTerminal terminal) {
         switch (result) {
             case PassSendResult.Sent { Pass.KcapOnly: var kcapOnly }:
-                await terminal.Out.WriteLineAsync($"Sent to {recipientName}." + (kcapOnly ? " They haven't connected Slack, so they'll see this in kcap only." : ""));
+                await terminal.Out.WriteLineAsync($"Sent to {recipientName}." + (kcapOnly ? " They haven't connected Slack or Teams, so they'll see this in kcap only." : ""));
 
                 return 0;
             case PassSendResult.AwaitingApproval { Pass: var pass }:
@@ -97,7 +97,7 @@ static class PassSending {
                                               + (grant.AlsoAllows is { Length: > 0 } also ? $"; it also lets them {also}" : ""));
         }
 
-        if (pass.KcapOnly) await terminal.Error.WriteLineAsync($"Once approved, {recipientName} will see it in kcap only, since they haven't connected Slack.");
+        if (pass.KcapOnly) await terminal.Error.WriteLineAsync($"Once approved, {recipientName} will see it in kcap only, since they haven't connected Slack or Teams.");
 
         if (!terminal.Interactive) {
             await terminal.Out.WriteLineAsync($"{WaitingForApproval}: {PassLinks.Sent(serverUrl)}");

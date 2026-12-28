@@ -93,4 +93,28 @@ public class DaemonNameHolderTests {
 
         await Assert.That(DaemonNameHolder.FirstFree("studio", held)).IsEqualTo("studio-2");
     }
+
+    /// <summary>A profile that saves no name already has a daemon running under the default; offering the
+    /// machine's name beside it installs a second daemon for the same profile.</summary>
+    [Test]
+    public async Task Setup_keeps_the_default_name_a_daemon_here_already_runs_under() {
+        var runtime = DaemonStore.Sanitize(DaemonNameResolver.Default());
+        string? asked = null;
+
+        var offered = await DaemonNameHolder.SetupDefaultAsync((name, _) => { asked = name; return Task.FromResult(true); }, CancellationToken.None);
+
+        await Assert.That(asked).IsEqualTo(runtime);
+        await Assert.That(offered).IsEqualTo(runtime);
+    }
+
+    [Test]
+    public async Task Setup_offers_the_machines_name_when_no_daemon_here_runs_under_the_default() {
+        var offered = await DaemonNameHolder.SetupDefaultAsync((_, _) => Task.FromResult(false), CancellationToken.None);
+
+        await Assert.That(offered).IsEqualTo(DaemonNameHolder.MachineDefault());
+    }
+
+    [Test]
+    public async Task Setup_without_a_probe_offers_the_machines_name() =>
+        await Assert.That(await DaemonNameHolder.SetupDefaultAsync(null, CancellationToken.None)).IsEqualTo(DaemonNameHolder.MachineDefault());
 }

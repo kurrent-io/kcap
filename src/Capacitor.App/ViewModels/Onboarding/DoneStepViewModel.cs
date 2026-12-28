@@ -14,7 +14,9 @@ namespace Capacitor.App.ViewModels.Onboarding;
 /// the history import runs, its figures fill in here and the page can be left at any time.
 /// </summary>
 public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
-    public const string ServiceTitle = "Background service";
+    public const string BackgroundServiceTitle = "Background service";
+    public const string ScheduledTaskTitle     = "Background task";
+    public const string ScheduledTaskNote      = "kcap runs as a Scheduled Task. It starts when you sign in.";
     public const string FirstSessionLine = "Your next session will be the first one stored";
 
     readonly Func<DoneFacts> _facts;
@@ -58,11 +60,22 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
     public bool         Satisfied  => true; // a summary step is never itself incomplete
     public string?      NextLabel  => "Open kcap";
 
+    /// The supervisor setup reported for this machine: true where a Scheduled Task, not a Windows service, runs it.
+    bool TaskSupervised => _current.ServiceRunsAsTask;
+
+    /// "Installing…" means an operation is in flight. A Scheduled Task supervisor that has heard nothing
+    /// yet reads "Checking…"; any other supervisor reads "Installing…" until a problem or a readiness
+    /// failure reports the daemon not running.
     public BackgroundServiceState ServiceState =>
         _current.DaemonRunning ? BackgroundServiceState.Running
-        : !_current.DaemonBusy && (_current.DaemonProblem is not null || Readiness == WorkspaceReadiness.DaemonNotRunning)
-            ? BackgroundServiceState.NotRunning
-            : BackgroundServiceState.Installing;
+        : TaskSupervised
+            ? _current.DaemonBusy ? BackgroundServiceState.Installing
+              : _current.DaemonProblem is not null || Readiness == WorkspaceReadiness.DaemonNotRunning
+                ? BackgroundServiceState.NotRunning
+                : BackgroundServiceState.Checking
+            : !_current.DaemonBusy && (_current.DaemonProblem is not null || Readiness == WorkspaceReadiness.DaemonNotRunning)
+                ? BackgroundServiceState.NotRunning
+                : BackgroundServiceState.Installing;
 
     public string Eyebrow => ServiceState switch {
         BackgroundServiceState.Running    => "Ready",
@@ -183,19 +196,32 @@ public sealed class DoneStepViewModel : ReactiveObject, IWizardStep {
         ? "Keeps kcap storing sessions when the app is closed"
         : $"Keeps kcap storing sessions when the app is closed, and lets you start agents on {ThisDevice.Name} from anywhere";
 
+    /// What supervises the daemon, so a task-run machine is not told a service runs.
+    public string ServiceTitle => _current.ServiceRunsAsTask ? ScheduledTaskTitle : BackgroundServiceTitle;
+
+    /// How the daemon is supervised, without claiming a Windows service was offered and refused: a cloud
+    /// install never shows that page's offer, and a service install that failed falls back to the task.
+    public string? ServiceSupervision => _current.ServiceRunsAsTask ? ScheduledTaskNote : null;
+
+    public bool ServiceSupervisionVisible => ServiceSupervision is not null;
+
     public string ServiceStatus => ServiceState switch {
         BackgroundServiceState.Running    => "Running",
         BackgroundServiceState.NotRunning => "Not running",
+        BackgroundServiceState.Checking   => "Checking…",
         _                                 => "Installing…",
     };
 
     public bool ServiceRunning => ServiceState == BackgroundServiceState.Running;
 
-    public bool ServiceInstalling => ServiceState == BackgroundServiceState.Installing;
+    /// The badge and its loader are in flight both while an install runs and while nothing has reported yet.
+    public bool ServicePending => ServiceState is BackgroundServiceState.Installing or BackgroundServiceState.Checking;
 
     public bool ServiceFailed => ServiceState == BackgroundServiceState.NotRunning;
 
-    public string ServiceProblemTitle => $"kcap couldn't start the background service on {_current.MachineName}";
+    public string ServiceProblemTitle => TaskSupervised
+        ? $"kcap couldn't start the background task on {_current.MachineName}"
+        : $"kcap couldn't start the background service on {_current.MachineName}";
 
     /// The daemon's own account of what stopped it, behind See details.
     public string ServiceDetails {

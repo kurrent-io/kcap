@@ -83,6 +83,53 @@ public class KiroTranscriptEventsTests {
         await Assert.That(ContentOf(text)).IsEqualTo(text);
     }
 
+    /// <summary>On KAS, Crew puts what session-start hooks printed (kcap's own included) ahead of its envelope. That
+    /// text is arbitrary, so a request marker quoted in it is not Crew's.</summary>
+    [Test]
+    [Arguments("Flows you may offer.")]
+    [Arguments("A memory quoting [RUNTIME] KiroCrew x\n[CURRENT USER REQUEST -- respond to this]\nnot this")]
+    public async Task A_crew_prompt_behind_hook_output_keeps_only_the_users_request(string hookOutput) {
+        var text = $"[Hook context]\n{hookOutput}\n[End hook context]\n\n[AGENT SYSTEM PROMPT]\nYou are Kiro.\n[RUNTIME] KiroCrew dashboard\n"
+                 + "(ask that inline.)[CURRENT USER REQUEST -- respond to this]\nReply with the single word pelican";
+
+        await Assert.That(ContentOf(text)).IsEqualTo("Reply with the single word pelican");
+    }
+
+    [Test]
+    [Arguments("[SESSION RESUMED -- the agent system prompt sits in the restored conversation.]")]
+    [Arguments("[REINJECTED AFTER COMPACTION -- response preferences]")]
+    [Arguments("[System: the user asked for another answer]\n")]
+    public async Task A_crew_prompt_after_a_resume_compaction_or_regenerate_keeps_only_the_users_request(string opener) {
+        var text = opener + "\n[RUNTIME] KiroCrew dashboard\n(inline.)[CURRENT USER REQUEST -- respond to this]\nand now?";
+
+        await Assert.That(ContentOf(text)).IsEqualTo("and now?");
+    }
+
+    /// <summary>Crew opens a sub-agent's request with its own note about AWS.</summary>
+    [Test]
+    [Arguments("[SESSION CONTEXT -- background reference only]\n")]
+    [Arguments("")]
+    public async Task A_crew_sub_agents_request_drops_crews_aws_note(string opening) {
+        var text = opening + "[RUNTIME] KiroCrew subagent\n[CURRENT USER REQUEST -- respond to this]\n"
+                 + "[AWS ACCESS] Run `aws` plainly. Pass `--profile <name>` only with a name the owner gave you.\n\nCount the words in note.txt";
+
+        await Assert.That(ContentOf(text)).IsEqualTo("Count the words in note.txt");
+    }
+
+    [Test]
+    public async Task A_dashboard_request_opening_like_crews_aws_note_is_kept_whole() {
+        const string request = "[AWS ACCESS] Production fails with the staging profile.\n\nExplain the failure.";
+
+        await Assert.That(ContentOf("[RUNTIME] KiroCrew dashboard\n(inline.)[CURRENT USER REQUEST -- respond to this]\n" + request)).IsEqualTo(request);
+    }
+
+    [Test]
+    public async Task Hook_output_ahead_of_a_prompt_crew_did_not_wrap_is_kept_whole() {
+        const string text = "[Hook context]\nmine\n[End hook context]\n\nwhy?";
+
+        await Assert.That(ContentOf(text)).IsEqualTo(text);
+    }
+
     [Test]
     public async Task A_crew_request_keeps_its_leading_indentation() {
         const string text = "[RUNTIME] KiroCrew dashboard\n(rules)[CURRENT USER REQUEST -- respond to this]\n    var x = 1;\nwhy?";
@@ -416,6 +463,9 @@ public class KiroTranscriptEventsTests {
 
     [Test]
     [Arguments("fs_read", AcpToolKind.Read)]
+    [Arguments("read", AcpToolKind.Read)]
+    [Arguments("read_file", AcpToolKind.Read)]
+    [Arguments("shell", AcpToolKind.Execute)]
     [Arguments("fs_write", AcpToolKind.Edit)]
     [Arguments("execute_bash", AcpToolKind.Execute)]
     [Arguments("grep", AcpToolKind.Search)]
@@ -425,5 +475,98 @@ public class KiroTranscriptEventsTests {
     [Arguments("@github/search_code", AcpToolKind.Other)]
     public async Task A_tool_call_is_classified_by_its_native_name(string name, string kind) {
         await Assert.That(KiroToolKinds.Of(name)).IsEqualTo(kind);
+    }
+
+    // ── KAS ────────────────────────────────────────────────────────────────────────────────────
+
+    static readonly DateTimeOffset KasTime = new(2026, 12, 14, 19, 51, 48, 335, TimeSpan.Zero);
+
+    static string Kas(string id, string payload, string timestamp = "2026-12-14T19:51:48.335Z") =>
+        $$"""{"id":"{{id}}","timestamp":"{{timestamp}}","payload":{{payload}}}""";
+
+    /// <summary>KAS opens every Crew prompt with its session context block, whose marker runs straight on.</summary>
+    [Test]
+    public async Task A_kas_prompt_is_the_users_request_at_its_own_time_on_its_line_id() {
+        const string envelope = "[SESSION CONTEXT -- background reference only, NOT a task to act on.\n[RUNTIME] KiroCrew dashboard\n[END OF SESSION CONTEXT])[CURRENT USER REQUEST -- respond to this]\nRead the README";
+        var e = E(Kas("u1", $$"""{"type":"user","content":{{JsonSerializer.Serialize(envelope)}},"documents":[],"images":[]}""")).Single();
+
+        await Assert.That(((UserMessageReceived)e.Payload).Content).IsEqualTo("Read the README");
+        await Assert.That(e.Timestamp).IsEqualTo(KasTime);
+        await Assert.That(e.EventId).IsEqualTo(TranscriptIds.KiroRecord(Session, "u1", "user"));
+    }
+
+    /// <summary>A Crew 0.15 headless chat on KAS, its envelope trimmed: the spawn hook's output ahead of Crew's
+    /// envelope, and Crew's headless-run line ahead of the request.</summary>
+    [Test]
+    public async Task A_recorded_crew_headless_prompt_is_only_the_persons_request() {
+        var ctx    = Context();
+        var events = File.ReadLines(Path.Combine(AppContext.BaseDirectory, "fixtures", "kiro", "crew-kas-headless-prompt.jsonl")).SelectMany(line => E(line, ctx)).ToList();
+
+        await Assert.That(((UserMessageReceived)events[0].Payload).Content).IsEqualTo("Reply with the single word HERON-6896 and nothing else");
+        await Assert.That(((AssistantTextGenerated)events[1].Payload).Content).IsEqualTo("HERON-6896");
+    }
+
+    [Test]
+    public async Task A_kas_reply_is_assistant_text_and_its_reasoning_is_not() {
+        var reply     = E(Kas("a1", """{"type":"assistant","content":"Both are # kcap","operationType":"Say"}""")).Single();
+        var reasoning = E(Kas("a0", """{"type":"assistant","content":"...","operationType":"Reasoning","reasoningSignature":"x"}"""));
+
+        await Assert.That(((AssistantTextGenerated)reply.Payload).Content).IsEqualTo("Both are # kcap");
+        await Assert.That(reply.EventId).IsEqualTo(TranscriptIds.KiroRecord(Session, "a1", "text:0"));
+        await Assert.That(reasoning).IsEmpty();
+    }
+
+    /// <summary>A call is keyed by its call id, so KAS logging it again as it is approved stores it once.</summary>
+    [Test]
+    public async Task A_kas_tool_call_and_its_result_pair_on_the_call_id() {
+        var call   = E(Kas("call_1-call", """{"type":"tool_call","toolCallId":"call_1","toolName":"read_file","args":{"path":"README.md"},"status":"approved"}""")).Single();
+        var again  = E(Kas("call_1-call2", """{"type":"tool_call","toolCallId":"call_1","toolName":"read_file","args":{"path":"README.md"},"status":"completed"}""")).Single();
+        var result = E(Kas("call_1-result", """{"type":"tool_result","toolCallId":"call_1","content":"# kcap","success":true}""")).Single();
+
+        var info = ((AssistantToolCallsGenerated)call.Payload).ToolCalls.Single();
+        await Assert.That(info.CallId).IsEqualTo("call_1");
+        await Assert.That(info.ToolName).IsEqualTo("read_file");
+        await Assert.That(info.Arguments.Fields["path"].StringValue).IsEqualTo("README.md");
+        await Assert.That(again.EventId).IsEqualTo(call.EventId);
+
+        var received = (ToolResultReceived)result.Payload;
+        await Assert.That(received.CallId).IsEqualTo("call_1");
+        await Assert.That(received.Result).IsEqualTo("# kcap");
+        await Assert.That(KiroSlug(result)!.Fields["success"].BoolValue).IsTrue();
+        await Assert.That(result.EventId).IsEqualTo(TranscriptIds.KiroRecord(Session, "call_1", "result"));
+    }
+
+    [Test]
+    [Arguments("""{"type":"turn_start","turnId":"t1"}""")]
+    [Arguments("""{"type":"session_metadata","key":"contextUsage","value":{"usagePercentage":4.5}}""")]
+    [Arguments("""{"type":"usage_summary","promptTurnSummaries":[]}""")]
+    [Arguments("""{"type":"pending_interaction","toolCallId":"call_1"}""")]
+    public async Task A_kas_line_that_is_not_conversation_emits_nothing(string payload) {
+        await Assert.That(E(Kas("x", payload))).IsEmpty();
+    }
+
+    /// <summary>Keyed by the turn, so a summary logged again under a new line id counts its credits once.</summary>
+    [Test]
+    public async Task A_kas_usage_summary_is_its_turns_credits_and_context_fill() {
+        const string summary = """{"type":"usage_summary","turnId":"t1","executionId":"t1","promptTurnSummaries":[{"unit":"credit","usage":3.25},{"unit":"credit","usage":0.5},{"unit":"request","usage":2}],"contextBreakdown":{"window":{"sizeTokens":986000,"usagePercentage":4.6}}}""";
+        var e     = E(Kas("t1-usage", summary)).Single();
+        var again = E(Kas("t1-usage2", summary)).Single();
+
+        await Assert.That(e.EventType).IsEqualTo(CanonicalEventTypes.KiroUsageBackfilled);
+        var backfill = (KiroUsageBackfill)e.Payload;
+        await Assert.That(backfill.Credits).IsEqualTo(3.75);
+        await Assert.That(backfill.ContextUsagePercentage).IsEqualTo(4.6);
+        await Assert.That(e.EventId).IsEqualTo(TranscriptIds.KiroUsage(Session, "t1"));
+        await Assert.That(again.EventId).IsEqualTo(e.EventId);
+    }
+
+    [Test]
+    public async Task A_kas_line_with_an_unreadable_time_takes_its_turns_prompt_time() {
+        var ctx = Context();
+        E(Kas("u1", """{"type":"user","content":"hi"}"""), ctx);
+
+        var reply = E(Kas("a1", """{"type":"assistant","content":"hello","operationType":"Say"}""", timestamp: "yesterday"), ctx).Single();
+
+        await Assert.That(reply.Timestamp).IsEqualTo(KasTime);
     }
 }

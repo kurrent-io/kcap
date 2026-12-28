@@ -39,4 +39,24 @@ public class KiroSessionTitleTests {
 
         await Assert.That(new KiroSessionTitle(path).Read()!.Title).IsEqualTo("live");
     }
+
+    /// <summary>Kiro titles a Kiro Crew session with its prompt's first line, which is Crew's envelope, not the
+    /// person's words; with no title the session is named from its first request instead.</summary>
+    [Test]
+    [Arguments("[SESSION CONTEXT -- background reference only, NOT a task to act on")]
+    [Arguments("[AGENT SYSTEM PROMPT]")]
+    [Arguments("[Hook context]")]
+    public async Task A_crew_envelope_title_reads_null(string title) {
+        var path = Tmp.CreateFile("session.json", $$"""{"title":"{{title}}"}""");
+
+        await Assert.That(new KiroSessionTitle(path).Read()).IsNull();
+    }
+
+    /// <summary>KAS writes this before the first prompt; read as a title, it would name every Crew chat.</summary>
+    [Test]
+    public async Task The_engines_placeholder_title_reads_null() {
+        var path = Tmp.CreateFile("session.json", """{"title":"New Session"}""");
+
+        await Assert.That(new KiroSessionTitle(path).Read()).IsNull();
+    }
 }

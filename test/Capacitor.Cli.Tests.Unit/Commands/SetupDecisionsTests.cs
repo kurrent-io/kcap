@@ -117,11 +117,11 @@ public class SetupDecisionsTests {
 
     [Test]
     public async Task DetectedAgentsSummary_MultipleDetected_CommaJoinsFriendlyNames() {
-        var detected = new CodingAgentsStep.DetectedAgents(Claude: true, Codex: true, Cursor: false, Copilot: false);
+        var detected = new CodingAgentsStep.DetectedAgents(Claude: true, Codex: true, Cursor: false, Copilot: false, Grok: true);
 
         var summary = SetupDecisions.DetectedAgentsSummary(detected);
 
-        await Assert.That(summary).IsEqualTo("Claude Code, Codex");
+        await Assert.That(summary).IsEqualTo("Claude Code, Codex, Grok Build");
     }
 
     [Test]

@@ -249,6 +249,21 @@ public class AppMutationLaneWiringTests {
         await Assert.That(surface.AttentionMessages[0]).DoesNotContain("verify_readiness_timeout");
     }
 
+    // The capture refusal is not a viability failure: nothing was installed and no daemon failed to start,
+    // so its copy names the uninstall that clears the unreadable unit instead of offering Start daemon again.
+    [Test]
+    public async Task Failed_unit_unreadable_falls_back_to_its_own_copy_naming_the_uninstall() {
+        var surface = new FakeLifecycleSurface();
+        var envelope = Envelope(new MutationOutcome.Failed(VerifyExitCodes.UnitUnreadable, null, RecoverySurface.Attention));
+
+        await AppUnderTest.PresentOutcomeAsync(
+            surface, envelope, NeverRunMutation, FixedTerminalPath("/usr/bin"), () => null, CancellationToken.None);
+
+        await Assert.That(surface.AttentionMessages[0]).Contains("kcap daemon service uninstall --name");
+        await Assert.That(surface.AttentionMessages[0]).DoesNotContain("didn't come up");
+        await Assert.That(surface.AttentionMessages[0]).DoesNotContain("verify_unit_unreadable");
+    }
+
     // DigestGate (43) is DaemonCommands' own gate, not a ServiceVerify exit code, but it still
     // needs a real presentable token when the CLI emits no reason line — falling back to
     // "verify_unknown_43" would surface a meaningless code to the user.

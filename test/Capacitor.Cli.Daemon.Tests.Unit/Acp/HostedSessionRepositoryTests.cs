@@ -25,6 +25,25 @@ public class HostedSessionRepositoryTests {
     }
 
     [Test]
+    public async Task An_origin_carrying_a_token_is_reported_without_it() {
+        using var repo = GitRepo.CreateWithCommit();
+        repo.Do("remote", "add", "origin", "https://x-access-token:ghp_0123456789abcdefghij@github.com/kurrent-io/widgets.git");
+
+        await Assert.That(HostedSessionRepository.Read(repo.Path, Local)?.RemoteUrl).IsEqualTo("https://github.com/kurrent-io/widgets.git");
+    }
+
+    [Test]
+    [Arguments("https://ghp_token@github.com/o/r.git", "https://github.com/o/r.git")]
+    [Arguments("HTTP://user:p@ss@host:8080/o/r", "HTTP://host:8080/o/r")]
+    [Arguments("https://github.com/o/r@v1", "https://github.com/o/r@v1")]
+    [Arguments("https://host?user=a@b/team/repo.git", "https://host?user=a@b/team/repo.git")]
+    [Arguments("https://host#a@b/team/repo.git", "https://host#a@b/team/repo.git")]
+    [Arguments("git@github.com:o/r.git", "git@github.com:o/r.git")]
+    [Arguments("ssh://git@github.com/o/r.git", "ssh://git@github.com/o/r.git")]
+    public async Task Only_an_http_origins_userinfo_is_dropped(string url, string expected) =>
+        await Assert.That(HostedSessionRepository.WithoutCredentials(url)).IsEqualTo(expected);
+
+    [Test]
     public async Task A_session_in_a_subdirectory_reports_its_checkouts_origin() {
         using var repo = GitRepo.CreateWithCommit();
         repo.Do("remote", "add", "origin", "https://github.com/kurrent-io/widgets.git");

@@ -33,13 +33,13 @@ sealed class LocalIntelligenceStep(
             if (given == IntelligenceAnswer.None) return NotNow();
 
             var (key, error) = given.Vendor is { } vendor
-                ? IntelligenceKey.Resolve(vendor, variable, questions is null ? null : () => questions.Key(vendor))
+                ? IntelligenceKey.Resolve(vendor, variable, questions is null ? null : () => questions.Key(vendor), onPremises: args.IntelligenceBaseUrl is not null)
                 : (null, null);
 
             if (error is not null) return Unset(error);
 
-            return await ApplyAsync(given.Request(args.IntelligenceModel, key, args.ImportOutcomes)) switch {
-                IntelligenceSetupOutcome.Applied { Response: var applied } => Applied(applied),
+            return await ApplyAsync(given.Request(args.IntelligenceModel, key, args.ImportOutcomes, args.IntelligenceBaseUrl)) switch {
+                IntelligenceSetupOutcome.Applied { Response: var applied } => Applied(applied, args.IntelligenceBaseUrl),
                 IntelligenceSetupOutcome.Refused { Error: var code }       => Unset(IntelligenceRefusals.Describe(code)),
                 IntelligenceSetupOutcome.Failed { Problem: var problem }   => Unset($"Could not reach the local server: {problem}"),
                 _                                                          => null,
@@ -60,12 +60,13 @@ sealed class LocalIntelligenceStep(
             if (choice == IntelligenceAnswer.NoneToken) return NotNow();
 
             IntelligenceAnswer answer;
-            string? model = null, key = null;
+            string? model = null, key = null, baseUrl = null;
 
             if (choice == ProviderChoice) {
                 var vendor = questions.Vendor();
-                model = questions.Model(vendor);
-                (key, var error) = IntelligenceKey.Resolve(vendor, variable, () => questions.Key(vendor));
+                model   = questions.Model(vendor);
+                baseUrl = vendor.OnPremises ? questions.BaseUrl(vendor) : null;
+                (key, var error) = IntelligenceKey.Resolve(vendor, variable, () => questions.Key(vendor), onPremises: baseUrl is not null);
 
                 if (error is not null) {
                     say(error);
@@ -80,9 +81,9 @@ sealed class LocalIntelligenceStep(
 
             var outcomes = args.ImportOutcomes ?? questions.ImportOutcomes();
 
-            switch (await ApplyAsync(answer.Request(model, key, outcomes))) {
+            switch (await ApplyAsync(answer.Request(model, key, outcomes, baseUrl))) {
                 case IntelligenceSetupOutcome.Applied { Response: var applied }:
-                    return Applied(applied);
+                    return Applied(applied, baseUrl);
                 case IntelligenceSetupOutcome.Refused { Error: var code }:
                     say(IntelligenceRefusals.Describe(code));
 
@@ -95,8 +96,8 @@ sealed class LocalIntelligenceStep(
 
     Task<IntelligenceSetupOutcome> ApplyAsync(IntelligenceSetupRequest request) => apply(request);
 
-    IntelligenceSetupResponse Applied(IntelligenceSetupResponse applied) {
-        foreach (var line in LocalIntelligenceCommand.Summary(applied)) say(line);
+    IntelligenceSetupResponse Applied(IntelligenceSetupResponse applied, string? baseUrl) {
+        foreach (var line in LocalIntelligenceCommand.Summary(applied, baseUrl)) say(line);
 
         if (!LocalIntelligenceCommand.Record(config, installationId, applied)) say(LocalIntelligenceCommand.RecordNotSavedLine);
 

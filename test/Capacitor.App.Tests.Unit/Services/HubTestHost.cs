@@ -22,6 +22,8 @@ public sealed class HubTestHost : IAsyncDisposable {
     public static Func<JsonElement, string> LaunchHandler { get; set; } = _ => "agent-1";
     /// Null throws a HubException from the handler, which is not a missing method.
     public static Func<string[]>? LaunchFeaturesHandler { get; set; }
+    /// What the receipted send answers, serialized with the hub's own JSON policy.
+    public static Func<object?> ReceiptHandler { get; set; } = () => null;
     static int _launchCalls;
     public static int LaunchCalls => _launchCalls;
 
@@ -50,6 +52,11 @@ public sealed class HubTestHost : IAsyncDisposable {
     public static List<string[]?> UserInputAttachments { get; } = [];
     public static List<DiscardQueuedInputRequest> Discards { get; } = [];
     public static List<(string AgentId, string Key)> SpecialKeys { get; } = [];
+    static int _activityWatches;
+    public static int ActivityWatches => Volatile.Read(ref _activityWatches);
+    static int _activityWatchFailures;
+    /// How many watches, counted from the first, the hub fails with an error of its own.
+    public static int ActivityWatchFailures { set => Volatile.Write(ref _activityWatchFailures, value); }
     /// While true, every negotiation is answered 503, the way a restarting server answers.
     public static bool RefuseNegotiation { get => Volatile.Read(ref field); set => Volatile.Write(ref field, value); }
     static int _refusedNegotiations;
@@ -58,6 +65,8 @@ public sealed class HubTestHost : IAsyncDisposable {
     public static int UnauthorizedNegotiations { set => Volatile.Write(ref _unauthorizedNegotiations, value); }
     public static int RefusedNegotiations => Volatile.Read(ref _refusedNegotiations);
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, HubCallerContext> Live = new();
+    /// How many connections <see cref="BroadcastAsync"/> reaches now.
+    public static int AdmittedCount => Live.Count;
 
     /// <param name="admissionDelay">Holds back the server's registration of each connection, to widen
     /// the gap <see cref="BroadcastAsync"/> waits out into one a test can rely on.</param>
@@ -68,6 +77,7 @@ public sealed class HubTestHost : IAsyncDisposable {
         DaemonsHandler = () => [];
         LaunchHandler = _ => "agent-1";
         LaunchFeaturesHandler = null;
+        ReceiptHandler = () => null;
         _launchCalls = 0;
         ChatSubscribeHandler = _ => true;
         AccessWatchHandler = sid => ChatSubscribeHandler(sid);
@@ -90,6 +100,8 @@ public sealed class HubTestHost : IAsyncDisposable {
         UserInputAttachments.Clear();
         Discards.Clear();
         SpecialKeys.Clear();
+        _activityWatches = 0;
+        _activityWatchFailures = 0;
         RefuseNegotiation = false;
         _refusedNegotiations = 0;
         _unauthorizedNegotiations = 0;
@@ -238,6 +250,11 @@ public sealed class HubTestHost : IAsyncDisposable {
 
         public List<DaemonInfo> GetConnectedDaemons() => DaemonsHandler();
 
+        public Task WatchAgentActivity() =>
+            Interlocked.Increment(ref _activityWatches) <= Volatile.Read(ref _activityWatchFailures)
+                ? throw new HubException("watch refused")
+                : Task.CompletedTask;
+
         public string[] GetLaunchFeatures() =>
             LaunchFeaturesHandler?.Invoke() ?? throw new HubException("Method does not exist");
 
@@ -286,6 +303,10 @@ public sealed class HubTestHost : IAsyncDisposable {
             UserInputs.Add((agentId, text));
             UserInputAttachments.Add(attachmentIds);
             return Task.CompletedTask;
+        }
+        public object? SendUserInputWithReceipt(string agentId, string text, string[]? attachmentIds) {
+            UserInputs.Add((agentId, text));
+            return ReceiptHandler();
         }
         public Task DiscardQueuedInput(DiscardQueuedInputRequest request) { Discards.Add(request); return Task.CompletedTask; }
         public Task SendSpecialKey(string agentId, string key) { SpecialKeys.Add((agentId, key)); return Task.CompletedTask; }

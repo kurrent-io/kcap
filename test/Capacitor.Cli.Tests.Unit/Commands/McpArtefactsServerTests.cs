@@ -113,6 +113,18 @@ public class McpArtefactsServerTests {
                     .Throws<ArgumentException>().WithMessage(McpArtefactsServer.UpdateLinksNothingMessage);
     }
 
+    /// <summary>A revision that names no description, or an empty one, leaves the page's own.</summary>
+    [Test]
+    [Arguments("""{"title":"Plan","update_id":"a1","description":"Final"}""", "Final")]
+    [Arguments("""{"title":"Plan","update_id":"a1","description":""}""", null)]
+    [Arguments("""{"title":"Plan","update_id":"a1"}""", null)]
+    public async Task A_revision_carries_only_the_description_it_names(string args, string? expected) {
+        var (_, body) = McpArtefactsServer.BuildPublishRequest("https://kcap.test", Args(args), "<p>x</p>");
+
+        await Assert.That(body["description"]?.GetValue<string>()).IsEqualTo(expected);
+        await Assert.That(body.ContainsKey("title")).IsFalse();
+    }
+
     [Test]
     [NotInParallel(SessionEnvVarMutation)]
     public async Task Publish_body_cites_the_ambient_session_without_being_asked() {
@@ -234,6 +246,23 @@ public class McpArtefactsServerTests {
     [MethodDataSource(nameof(AnswerableSteeringSurfaces))]
     public async Task Every_surface_about_answerable_pages_points_at_the_guide(string surface, string text) =>
         await Assert.That(text).Contains("get_page_guide").Because(surface);
+
+    public static IEnumerable<Func<(string Surface, string Text)>> PublishingSurfaces() {
+        var publish = McpArtefactsServer.BuildToolsList().Single(t => t.Name == "publish_page");
+
+        yield return () => ("server instructions", McpArtefactsServer.ServerInstructions);
+        yield return () => ("out-of-scope instructions", McpArtefactsServer.OutOfScopeInstructions);
+        yield return () => ("publish_page description", publish.Description);
+        yield return () => ("pages skill", File.ReadAllText(Path.Combine(RepoTree.SkillsSource(), "pages", "SKILL.md")));
+        yield return () => ("connect-kcap skill", File.ReadAllText(Path.Combine(RepoTree.SkillsSource(), "connect-kcap", "SKILL.md")));
+    }
+
+    /// <summary>A page coloured with fixed values ignores the viewer's theme, so every surface an agent
+    /// reads before publishing has to send it to the --kcap-* tokens.</summary>
+    [Test]
+    [MethodDataSource(nameof(PublishingSurfaces))]
+    public async Task Every_publishing_surface_steers_to_the_theme_tokens(string surface, string text) =>
+        await Assert.That(text).Contains("var(--kcap-bg)").Because(surface);
 
     [Test]
     public async Task Search_pages_requires_a_query_and_only_reads() {

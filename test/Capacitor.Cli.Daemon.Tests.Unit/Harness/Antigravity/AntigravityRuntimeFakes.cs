@@ -1,6 +1,5 @@
 using System.Runtime.CompilerServices;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
-using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity;
@@ -160,8 +159,7 @@ internal static class AntigravityRuntimeFakes {
             FakeTurn           turn     = FakeTurn.Normal,
             Action<string>?    onSpawn  = null,
             int                queueCap = 64,
-            TimeProvider?      time     = null,
-            TranscriptJournal? journal  = null) {
+            TimeProvider?      time     = null) {
         Func<string, string?, CancellationToken, Task<IAgyTurnProcess>> spawn = (prompt, _, _) => {
             onSpawn?.Invoke(prompt);
             return Task.FromResult<IAgyTurnProcess>(new FakeAgyTurnProcess(turn, FixedConversationId));
@@ -171,7 +169,6 @@ internal static class AntigravityRuntimeFakes {
             spawnTurn: spawn,
             logger: NullLogger.Instance,
             pendingTurnsCapacity: queueCap,
-            timeProvider: time ?? TimeProvider.System,
-            journal: journal);
+            timeProvider: time ?? TimeProvider.System);
     }
 }

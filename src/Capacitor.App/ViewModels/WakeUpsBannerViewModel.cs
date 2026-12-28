@@ -1,7 +1,6 @@
 using System.Reactive;
 using System.Reactive.Concurrency;
 using Avalonia.Collections;
-using Capacitor.App.Services;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;

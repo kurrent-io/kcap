@@ -42,7 +42,7 @@
         </Border>
 
         <Border Classes="onboardingCard" IsVisible="{Binding ChoiceVisible}">
-            <icons:SearchChoiceView DataContext="{Binding Search}" />
+            <icons:SearchChoiceView Classes="setupChoice" DataContext="{Binding Search}" />
         </Border>
 
         <Border Classes="onboardingCallout" IsVisible="{Binding WindowsServiceVisible}">

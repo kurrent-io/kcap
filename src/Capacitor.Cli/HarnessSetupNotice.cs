@@ -18,9 +18,12 @@ internal static class HarnessSetupNotice {
     /// (<see cref="CrashReporter.FailOpenCommands"/>), for the non-interactive/long-lived families
     /// (<c>mcp</c>, <c>watch</c>, <c>daemon</c>, <c>completion</c>), for <c>update</c>/<c>uninstall</c>
     /// (noise mid-command), for the <c>harness</c> group itself (dismissing must never print a fresh
-    /// nudge), and for <c>status</c> (which already shows an inline "not configured" line).
+    /// nudge), and for <c>status</c> (which already shows an inline "not configured" line). Also for an
+    /// agent kcap runs headless (<c>KCAP_SKIP</c>): a model reads that stderr, and the notice would spend
+    /// the operator's throttle window on harnesses its isolated home only seems to lack.
     /// </summary>
-    internal static bool ShouldNotify(string command) {
+    internal static bool ShouldNotify(string command, Func<string, string?> getEnv) {
+        if (getEnv(HostedAgent.SkipVar) is "1") return false;
         if (CrashReporter.FailOpenCommands.Contains(command)) return false;
         return command is not ("mcp" or "watch" or "daemon" or "muse-assistant" or "grok-bot" or "ide" or "completion"
             or "update" or "uninstall" or "harness" or "status");
@@ -30,7 +33,7 @@ internal static class HarnessSetupNotice {
             string command, ConfigRoot config, ProfileContext profiles, Func<HarnessRegistry> harnesses,
             TimeProvider time) {
         try {
-            if (!ShouldNotify(command)) return;
+            if (!ShouldNotify(command, Environment.GetEnvironmentVariable)) return;
             if (Console.IsErrorRedirected) return; // scripts/pipelines never see it
 
             var profile = profiles.Effective;

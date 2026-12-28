@@ -4,6 +4,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness.Pi;
 using Capacitor.Cli.Recording.Harness.Codex;
 using Capacitor.Cli.Recording.Harness.Gemini;
+using Capacitor.Models.Transcripts.Harness.Kiro;
 
 namespace Capacitor.Cli.Recording;
 
@@ -154,6 +155,8 @@ public static partial class TranscriptLineText {
                 // Prompt / AssistantMessage are the conversational lines;
                 // ToolResults is plumbing and must not count toward the
                 // title-generation event threshold.
+                if (KiroKasLine.Payload(root) is { } payload) return KiroKasLine.UserText(payload) is not null || KiroKasLine.ReplyText(payload) is not null;
+
                 return root.Str("kind") is "Prompt" or "AssistantMessage";
             }
 
@@ -332,9 +335,11 @@ public static partial class TranscriptLineText {
     // Kiro CLI writes ~/.kiro/sessions/cli/{id}.jsonl as {"version","kind","data"}
     // lines: kind "Prompt" (user) / "AssistantMessage" / "ToolResults", whose
     // data.content[] holds {"kind":"text"|"toolUse"|"toolResult","data":…} blocks.
-    // For titles we want the first user prompt and the first assistant text.
+    // KAS writes KiroKasLine lines instead. For titles we want the first user prompt,
+    // without a Kiro Crew envelope, and the first assistant text.
 
-    static string? TryExtractKiroUserText(string line) => KiroLineText(line, "Prompt");
+    static string? TryExtractKiroUserText(string line) =>
+        KiroLineText(line, "Prompt") is { } text ? KiroCrewPromptEnvelope.Unwrap(text) : null;
 
     static string? TryExtractKiroAssistantText(string line) => KiroLineText(line, "AssistantMessage");
 
@@ -342,6 +347,9 @@ public static partial class TranscriptLineText {
         try {
             using var doc  = JsonDocument.Parse(line);
             var       root = doc.RootElement;
+
+            if (KiroKasLine.Payload(root) is { } payload)
+                return (kind == "Prompt" ? KiroKasLine.UserText(payload) : KiroKasLine.ReplyText(payload))?.Trim() is { Length: > 0 } said ? said : null;
 
             if (root.Str("kind") != kind) return null;
             if (root.Obj("data")?.Arr("content") is not { } content) return null;

@@ -16,11 +16,11 @@ static class McpServerHost {
         var loggedIn = false;
         try { loggedIn = await tokens.LoadForProfileAsync(profiles.Name) is not null; } catch { /* ignored */ }
 
-        // The top-level "mcp" command is denylisted; the reportable "mcp-server" is what lets per-call events leave.
+        // The top-level "mcp" command is denylisted; the reportable "mcp-server" is what lets tool use leave.
         var telemetry = CliTelemetry.Start(startup with { Command = "mcp-server" }, config, time);
         telemetry.AddSharedProperty("logged_in", loggedIn);
 
-        await using var mcp = new McpTelemetry(telemetry);
+        await using var mcp = new McpTelemetry(telemetry, config, server.Name, server.Tools.Select(t => t.Name).ToHashSet(), time);
 
         var urlOk = HttpClientExtensions.IsAcceptableUrl(baseUrl);
 
@@ -55,7 +55,7 @@ static class McpServerHost {
                 ok = McpTelemetry.ResponseOk(response);
                 return response;
             } finally {
-                mcp.ToolCalled(server.Name, tool, ok, CommandTiming.ElapsedMs(start, time));
+                mcp.ToolCalled(tool, ok, time.GetElapsedTime(start));
             }
         }
 

@@ -184,6 +184,29 @@ public partial class ChatTabViewModelTests {
         });
     }
 
+    /// A refused send stays reported until the draft changes, including when the session's other lane
+    /// hands its draft over and replaces the refused text.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_refused_send_note_clears_when_the_stored_draft_replaces_it() {
+        await RunOnUiAsync(async () => {
+            var drafts = new ComposerDrafts();
+            var input = new ScriptedInput();
+            var h = new Harness(TranscriptChat.Journal, input: input, drafts: drafts);
+            h.Chat.ComposerText = "refused";
+            var send = h.Chat.SendCommand.Execute().ToTask();
+            input.Pending!.SetResult(ChatSendOutcome.Rejected);
+            await send;
+            await Assert.That(h.Chat.ComposerFeedback?.Title).IsEqualTo(ChatTabViewModel.SendRejectedNote);
+
+            drafts.Set(AgentOrigin.Remote, "a1", "from the other lane");
+            drafts.Move(AgentOrigin.Remote, AgentOrigin.Local, "a1");
+            await Assert.That(h.Chat.ComposerText).IsEqualTo("from the other lane");
+            await Assert.That(h.Chat.ComposerFeedback).IsNull();
+            await h.TeardownAsync();
+        });
+    }
+
     /// Pins that a draft outlives its tab, which navigation tears down, and that a sent one does not.
     [Test]
     [NotInParallel("AvaloniaSession")]
@@ -698,6 +721,26 @@ public partial class ChatTabViewModelTests {
         });
     }
 
+    /// Background subagents leave the agent's own prompt open: a send there goes to the chat as
+    /// sending rather than queueing behind them, and an unechoed one gets its second Enter.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_send_while_only_subagents_run_goes_to_the_open_prompt() {
+        await RunOnUiAsync(async () => {
+            var input = new ScriptedInput { CanResubmitValue = true };
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
+            await h.PushAsync(Dto(path) with { AwaitingInput = true, LiveSubagents = 2 });
+            await SendAsync(h, input, "look");
+            await Assert.That(h.Chat.QueuedMessages).IsEmpty();
+            await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Single(t => t.IsSending).Text).IsEqualTo("look");
+
+            await TickForAsync(h, ChatTabViewModel.PickupWait);
+            await Assert.That(input.Resubmits).IsEqualTo(1);
+            await h.TeardownAsync();
+        });
+    }
+
     /// A subagent still running when the agent's own prompt waits does not make a send there a
     /// mid-turn one: the agent's next attested turn is the send's.
     [Test]
@@ -709,7 +752,6 @@ public partial class ChatTabViewModelTests {
             var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
             await h.PushAsync(Dto(path) with { AwaitingInput = true, LiveSubagents = 1 });
             await SendAsync(h, input, "look");
-            var queued = h.Chat.QueuedMessages.Single();
 
             await h.PushAsync(Dto(path) with { AwaitingInput = false, TurnAttested = true, LiveSubagents = 1 });
             await TickForAsync(h, ChatTabViewModel.PickupWait);
@@ -717,7 +759,8 @@ public partial class ChatTabViewModelTests {
             await TickForAsync(h, ChatTabViewModel.PickupWait * 4);
 
             await Assert.That(input.Resubmits).IsEqualTo(0);
-            await Assert.That(queued.IsNotPickedUp).IsFalse();
+            await Assert.That(h.Chat.QueuedMessages).IsEmpty().Because("a row not picked up would move to the banner");
+            await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Single(t => t.IsSending).Text).IsEqualTo("look");
             await h.TeardownAsync();
         });
     }

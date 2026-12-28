@@ -60,7 +60,7 @@ public class LocalControlClientTests {
         public async ValueTask DisposeAsync() {
             _cts.Cancel();
             _listener.Dispose();
-            if (_accept is { } a) { try { await a; } catch { /* ignored */ } }
+            try { await _accept; } catch { /* ignored */ }
         }
     }
 

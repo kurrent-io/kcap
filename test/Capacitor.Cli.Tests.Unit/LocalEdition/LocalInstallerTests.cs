@@ -675,7 +675,7 @@ public class LocalInstallerTests {
         using var ollama = new FakeOllama().Running($"{OllamaClient.DefaultModel}:latest").Embeds(1024);
         await Install();
         Directory.CreateDirectory(Path.GetDirectoryName(LocalEmbeddingFile.PathFor(Root))!);
-        File.WriteAllText(LocalEmbeddingFile.PathFor(Root), """{"provider":"cohere"}""");
+        File.WriteAllText(LocalEmbeddingFile.PathFor(Root), """{"provider":"voyage"}""");
         _log.Clear();
 
         if (builtin) await ReuseOffering(new LocalEmbeddingAnswer.Builtin(), ollama);
@@ -683,7 +683,7 @@ public class LocalInstallerTests {
 
         await Assert.That(Models.Requests.Where(r => r.StartsWith("/local/models/", StringComparison.Ordinal))).IsEmpty();
         await Assert.That(_log).DoesNotContain("install");
-        await Assert.That(File.ReadAllText(LocalEmbeddingFile.PathFor(Root))).IsEqualTo("""{"provider":"cohere"}""");
+        await Assert.That(File.ReadAllText(LocalEmbeddingFile.PathFor(Root))).IsEqualTo("""{"provider":"voyage"}""");
         await Assert.That(_events.Reports.OfType<LocalInstallEvent.EmbeddingsSkipped>().Single().Code).IsEqualTo(LocalEmbeddingSkipCode.UnrecognisedProvider);
         await Assert.That(_events.Reports.OfType<LocalInstallEvent.EmbeddingsConfigured>()).IsEmpty();
     }

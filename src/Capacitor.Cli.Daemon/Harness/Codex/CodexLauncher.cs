@@ -450,9 +450,7 @@ internal sealed partial class CodexLauncher(
     }
 
     /// Review launch: inject the same kcap-review MCP server Claude gets, but via
-    /// ephemeral `-c` overrides (no config.toml mutation, nothing to clean
-    /// up), and pass the rendered review prompt as Codex's initial prompt (Codex has
-    /// no --system-prompt equivalent).
+    /// ephemeral `-c` overrides (no config.toml mutation, nothing to clean up).
     ///
     /// The posture is FIXED here, Codex auto-review deciding each request: a posture supplied with
     /// this launch kind is rejected upstream by CodexPosturePolicy rather than reaching this method.
@@ -484,8 +482,11 @@ internal sealed partial class CodexLauncher(
         AddModelArg(args, ctx);
 
         args.Add("--no-alt-screen");
-        args.Add("--");
-        args.Add(launch.SystemPrompt);
+
+        if (!string.IsNullOrEmpty(ctx.Prompt)) {
+            args.Add("--");
+            args.Add(ctx.Prompt);
+        }
 
         return new([.. args], McpConfigPath: null);
     }

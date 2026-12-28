@@ -12,6 +12,7 @@ public class AgentOrchestratorRepoPathTests {
     /// the runtime must be given the target, never the link that could be repointed after the check.</summary>
     [Test]
     public async Task A_launch_runs_from_the_directory_its_allow_check_resolved_and_reports_the_path_sent() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         using var repo = GitRepo.CreateWithCommit();
         var canonical  = CanonicalPath.Resolve(repo);
         var link       = Tmp.PathTo("link");

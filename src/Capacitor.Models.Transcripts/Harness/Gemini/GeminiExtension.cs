@@ -17,21 +17,25 @@ public static class GeminiExtension {
     public static Struct? ToolCall(string? displayName, string? description, string? agentId) {
         if (displayName is null && description is null && agentId is null) return null;
 
-        var block = new Struct();
-        block.Fields[DisplayName] = Text(displayName);
-        block.Fields[Description] = Text(description);
-        block.Fields[AgentId]     = Text(agentId);
-        return block;
+        return new Struct {
+            Fields = {
+                [DisplayName] = Text(displayName),
+                [Description] = Text(description),
+                [AgentId]     = Text(agentId),
+            },
+        };
     }
 
     /// Null when the call has no status; any status but `success` is a failure.
     public static Struct? ToolResult(string? status) {
         if (status is null) return null;
 
-        var block = new Struct();
-        block.Fields[Success] = Value.ForBool(status == "success");
-        block.Fields[Status]  = Value.ForString(status);
-        return block;
+        return new Struct {
+            Fields = {
+                [Success] = Value.ForBool(status == "success"),
+                [Status]  = Value.ForString(status),
+            },
+        };
     }
 
     static Value Text(string? value) => value is null ? Value.ForNull() : Value.ForString(value);

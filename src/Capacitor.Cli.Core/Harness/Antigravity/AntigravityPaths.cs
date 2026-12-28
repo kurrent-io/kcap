@@ -78,8 +78,10 @@ public sealed class AntigravityPaths(GeminiPaths gemini) {
     public string MessagesDir(string conversationId) => MessagesDirUnder(Root, conversationId);
 
     /// <summary>Per-conversation SQLite db (protobuf gen_metadata → tokens/model): <c>&lt;root&gt;/conversations/&lt;id&gt;.db</c>.</summary>
-    public string ConversationDb(string conversationId)
-        => Path.Combine(Root, "conversations", $"{conversationId}.db");
+    public string ConversationDb(string conversationId) => ConversationDbUnder(Root, conversationId);
+
+    /// <summary>The <c>agy</c> CLI's per-conversation SQLite db: <c>&lt;cli-config&gt;/conversations/&lt;id&gt;.db</c>.</summary>
+    public string CliConversationDb(string conversationId) => ConversationDbUnder(CliConfigRoot, conversationId);
 
     /// <summary>Global hooks config the kcap plugin installs into: <c>&lt;plugin-dir&gt;/hooks.json</c>.</summary>
     public string GlobalHooksJson => Path.Combine(PluginDir, "hooks.json");
@@ -92,6 +94,10 @@ public sealed class AntigravityPaths(GeminiPaths gemini) {
     /// resolves paths through; the instance members above fix the root to the GUI's.</summary>
     public string BrainDirUnder(string productRoot, string conversationId)
         => Path.Combine(productRoot, "brain", conversationId);
+
+    /// <summary>Per-conversation SQLite db under an explicit product root.</summary>
+    public static string ConversationDbUnder(string productRoot, string conversationId)
+        => Path.Combine(productRoot, "conversations", $"{conversationId}.db");
 
     /// <summary>Full JSONL transcript under an explicit product root.</summary>
     public string TranscriptFullPathUnder(string productRoot, string conversationId)
@@ -118,12 +124,12 @@ public sealed class AntigravityPaths(GeminiPaths gemini) {
     /// <c>&lt;root&gt;/brain/&lt;id&gt;/.system_generated/logs/transcript_full.jsonl</c> shape.
     /// </summary>
     public static string? ConversationDbFromTranscript(string transcriptPath) =>
-        RootAndIdFromTranscript(transcriptPath) is (var root, var convId) ? Path.Combine(root, "conversations", $"{convId}.db") : null;
+        RootAndIdFromTranscript(transcriptPath) is var (root, convId) ? Path.Combine(root, "conversations", $"{convId}.db") : null;
 
     /// <summary>The product root's single <c>conversation_summaries.db</c>, keyed by the dashed conversation id
     /// this returns beside it. Null when the path is not a <c>transcript_full.jsonl</c> in the expected shape.</summary>
     public static (string DbPath, string ConversationId)? SummaryDbFromTranscript(string transcriptPath) =>
-        RootAndIdFromTranscript(transcriptPath) is (var root, var convId) ? (Path.Combine(root, "conversation_summaries.db"), convId) : null;
+        RootAndIdFromTranscript(transcriptPath) is var (root, convId) ? (Path.Combine(root, "conversation_summaries.db"), convId) : null;
 
     // Requires exactly <root>/brain/<id>/.system_generated/logs/transcript_full.jsonl, so an unexpected
     // path yields null rather than a guessed location.

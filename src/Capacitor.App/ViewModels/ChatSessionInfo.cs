@@ -27,7 +27,9 @@ public sealed record ChatSessionInfo(
         // The local daemon's proof that a turn is running. Null on the remote lane and from an older daemon.
         bool? TurnAttested = null,
         // The local daemon saw no turn follow the launch prompt. Null on the remote lane and from an older daemon.
-        bool? LaunchPromptUnconfirmed = null) {
+        bool? LaunchPromptUnconfirmed = null,
+        // Claude's sign-in lapsed on the local daemon's screen and has not yet succeeded. Null from an older daemon or the remote lane.
+        bool? SignInRequired = null) {
     /// True when this session is waiting on the user. Independent of the status word.
     public bool WaitsOnUser { get; init; }
 
@@ -38,6 +40,9 @@ public sealed record ChatSessionInfo(
 
     /// A terminal session the daemon steers rather than hosts.
     public bool IsAttached { get; init; }
+
+    /// An attached session whose mod stops its running turn when its owner interrupts it.
+    public bool ModInterrupts { get; init; }
 
     /// Nothing writes the transcript any more. Only the local lane knows: the daemon drops an agent
     /// after completing its journal, while its status reads ended before the agent has exited.
@@ -57,8 +62,8 @@ public sealed record ChatSessionInfo(
         dto.WorktreePath ?? dto.RepoPath, dto.AwaitingInput,
         ended || SessionStatusDots.IsTerminal(dto.Status), ChatTabViewModel.ParticipantNotice(dto), dto.TranscriptPath,
         dto.LiveSubagents, dto.UsageLimit, dto.TerminalDialog, dto.Interruption, dto.WorkingSince,
-        dto.AccountDirectory, dto.AccountId, dto.AccountLabel, dto.TurnAttested, dto.LaunchPromptUnconfirmed) {
-        WaitsOnUser = SessionStatusDots.WaitsOnUser(dto), TakesAttachments = dto.Kind == "agent",
+        dto.AccountDirectory, dto.AccountId, dto.AccountLabel, dto.TurnAttested, dto.LaunchPromptUnconfirmed, dto.SignInRequired) {
+        WaitsOnUser = AgentAttention.WaitsOnUser(dto), TakesAttachments = dto.Kind == "agent",
         IsAttached = dto.Kind == AgentActionService.AttachedKind, Host = ModelHost.Local,
     };
 
@@ -68,7 +73,7 @@ public sealed record ChatSessionInfo(
         row.WorktreePath ?? row.RepoPath, row.AwaitingInput, ended || SessionStatusDots.IsTerminal(row.Status), readOnlyNotice, row.SessionId,
         TerminalDialog: row.TerminalDialog,
         AccountDirectory: row.AccountDirectory, AccountId: row.AccountId, AccountLabel: row.AccountLabel) {
-        WaitsOnUser = SessionStatusDots.WaitsOnUser(row), TakesAttachments = row.Kind == "agent",
-        IsAttached = row.IsAttached, Host = ModelHost.Of(row),
+        WaitsOnUser = AgentAttention.WaitsOnUser(row), TakesAttachments = row.Kind == "agent",
+        IsAttached = row.IsAttached, ModInterrupts = row.ModInterrupts, Host = ModelHost.Of(row),
     };
 }

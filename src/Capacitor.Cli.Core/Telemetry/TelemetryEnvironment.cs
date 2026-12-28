@@ -51,26 +51,20 @@ public static class TelemetryEnvironment {
     public static bool IsDevBuild() =>
         IsDevBuild(typeof(TelemetryEnvironment).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>());
 
-    /// <summary>
-    /// "release" | "prerelease" | "unknown". Exists so insights can exclude dev-loop noise with a
-    /// property filter rather than a `cli_version NOT LIKE '%alpha%'` string match that every
-    /// future query has to remember to include. Local dev and Aspire-spawned dev daemons run
-    /// prerelease builds against throwaway KCAP_CONFIG_DIRs, minting a device id per run, and
-    /// they are not tagged is_ci — the version is the only thing that separates them from users.
-    /// </summary>
-    public static string BuildChannel(string? version) {
-        if (string.IsNullOrWhiteSpace(version)) return "unknown";
-
-        var s = version.Trim();
-        if (string.Equals(s, "unknown", StringComparison.Ordinal)) return "unknown";
-
-        // Build metadata may itself contain a hyphen (`+feature-branch.1`), so it has to go
-        // before the prerelease test — otherwise a release build reads as a prerelease.
+    /// <summary>The version without its <c>+</c> build metadata.</summary>
+    public static string AppVersion(string version) {
+        var s    = version.Trim();
         var plus = s.IndexOf('+');
-        if (plus >= 0) s = s[..plus];
 
-        return s.Contains('-') ? "prerelease" : "release";
+        return plus >= 0 ? s[..plus] : s;
     }
+
+    /// <summary>"release" | "prerelease" | "other" for a version that is blank or unknown. The build metadata goes first:
+    /// it may itself contain a hyphen.</summary>
+    public static string BuildChannel(string version) => AppVersion(version) switch {
+        "" or "unknown" => "other",
+        var v           => v.Contains('-') ? "prerelease" : "release",
+    };
 
     static IReadOnlyDictionary<string, string?> ReadEnv() {
         var env = new Dictionary<string, string?>(ProviderVariables.Length + 1) {

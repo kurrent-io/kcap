@@ -4,6 +4,7 @@
     <Style Selector="Button.kcapChip">
         <Setter Property="Background" Value="{StaticResource KcapChipBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapChipRimBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
         <Setter Property="Padding" Value="{DynamicResource KcapChoicePadding}" />
@@ -86,6 +87,7 @@
     <Style Selector="Button.kcapPrimary">
         <Setter Property="Background" Value="{StaticResource KcapPrimaryBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapPrimaryBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Foreground" Value="{StaticResource KcapOnPrimaryBrush}" />
         <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
         <Setter Property="Padding" Value="{DynamicResource KcapActionPadding}" />

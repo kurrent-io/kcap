@@ -200,6 +200,19 @@ public class IdeRpcLoopTests {
     }
 
     [Test]
+    public async Task A_request_handled_aside_does_not_hold_up_the_next() {
+        var held   = new TaskCompletionSource<JsonNode?>();
+        var output = new Lines();
+        var loop   = new IdeRpcLoop(new StringReader(string.Join('\n', Request("1", "slow"), Request("2", "quick"))), output);
+        loop.HandleAside("slow", (_, _) => held.Task);
+        loop.Handle("quick", (_, _) => Task.FromResult<JsonNode?>(null));
+
+        await loop.RunAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(output.All.Single()["id"]!.GetValue<int>()).IsEqualTo(2);
+    }
+
+    [Test]
     public async Task Run_returns_at_end_of_input() {
         var loop = new IdeRpcLoop(new StringReader(""), new Lines());
 
@@ -295,6 +308,50 @@ public class IdeRpcLoopTests {
         var ex = Assert.Throws<InvalidOperationException>(() => loop.HandleThen("once", (_, _) => Task.FromResult(new IdeReply(null))));
 
         await Assert.That(ex.Message).Contains("once");
+    }
+
+    [Test]
+    public async Task A_reply_out_of_date_when_it_would_be_written_is_answered_again() {
+        var output  = new Lines();
+        var loop    = new IdeRpcLoop(new StringReader(Request("1", "list")), output);
+        var answers = 0;
+        loop.HandleThen("list", (_, _) => {
+            var answer = ++answers;
+            return Task.FromResult(new IdeReply(new JsonObject { ["answer"] = answer }, Current: () => answer == 2));
+        });
+
+        await loop.RunAsync(CancellationToken.None);
+
+        await Assert.That(answers).IsEqualTo(2);
+        await Assert.That(output.All.Select(m => m.ToJsonString())).IsEquivalentTo(["""{"jsonrpc":"2.0","id":1,"result":{"answer":2}}"""]);
+    }
+
+    [Test]
+    public async Task A_third_answer_that_is_current_is_written() {
+        var output  = new Lines();
+        var loop    = new IdeRpcLoop(new StringReader(Request("1", "list")), output);
+        var answers = 0;
+        loop.HandleThen("list", (_, _) => {
+            var answer = ++answers;
+            return Task.FromResult(new IdeReply(new JsonObject { ["answer"] = answer }, Current: () => answer == 3));
+        });
+
+        await loop.RunAsync(CancellationToken.None);
+
+        await Assert.That(output.All.Select(m => m.ToJsonString())).IsEquivalentTo(["""{"jsonrpc":"2.0","id":1,"result":{"answer":3}}"""]);
+    }
+
+    [Test]
+    public async Task A_request_whose_answers_keep_going_out_of_date_is_refused_rather_than_answered_stale() {
+        var output = new Lines();
+        var loop   = new IdeRpcLoop(new StringReader(Request("1", "list")), output);
+        loop.HandleThen("list", (_, _) => Task.FromResult(new IdeReply(new JsonObject { ["stale"] = true }, Current: () => false)));
+
+        await loop.RunAsync(CancellationToken.None);
+
+        var all = output.All;
+        await Assert.That(all.Count).IsEqualTo(1);
+        await Assert.That(all[0]["error"]?["code"]?.GetValue<int>()).IsEqualTo(IdeErrorCodes.InternalError);
     }
 
     [Test]

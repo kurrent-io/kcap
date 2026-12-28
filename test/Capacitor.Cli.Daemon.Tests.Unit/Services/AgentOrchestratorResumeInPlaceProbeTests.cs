@@ -1,6 +1,8 @@
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Cursor;
+using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
@@ -55,7 +57,7 @@ public class AgentOrchestratorResumeInPlaceProbeTests {
         AgentOrchestratorHarness.BuildOrchestrator(
             new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher> { [_claude.Vendor] = _claude },
             allowedRepoPath: allowedRepo ?? Repo,
-            extraRuntimeFactories: [new LoadableAcp("cursor") { Available = cursorAvailable }],
+            extraRuntimeFactories: [new LoadableAcp("cursor") { Available = cursorAvailable }, new LoadableAcp("kiro")],
             configure: c => {
                 c.Accounts           = Store;
                 c.DefaultDirectories = new Dictionary<HarnessId, string> { [HarnessId.Claude] = ClaudeDefault };
@@ -96,6 +98,7 @@ public class AgentOrchestratorResumeInPlaceProbeTests {
 
     [Test]
     public async Task A_store_whose_link_was_retargeted_is_refused() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         var target = Tmp.CreateDir("claude-target");
         var link   = Tmp.PathTo("claude-link");
         Directory.CreateSymbolicLink(link, target);
@@ -104,6 +107,52 @@ public class AgentOrchestratorResumeInPlaceProbeTests {
 
         await Assert.That(await orch.InPlaceResumeRefusalAsync("claude", Session, Repo, "acct-link", link))
             .IsEqualTo(ResumeInPlaceRefusals.StoreChanged);
+    }
+
+    /// <summary>A stop marks its agent Completed as it starts, while the process can run on for the whole stop: the
+    /// session stays hosted here until the stop settles.</summary>
+    [Test]
+    public async Task A_session_whose_agent_is_being_stopped_is_active_until_the_process_is_gone() {
+        await using var orch = Build();
+        var pty = new SlowToDiePtyProcess();
+        orch.SeedAgentForTest("stopping-1", pty: pty, vendor: "claude").SessionId = Session;
+        await using var client = new DuplexTestStream(new MemoryStream(), new MemoryStream());
+
+        var stop = orch.HandleLocalStopAsync("stopping-1", client, default);
+        await pty.Killing.WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(await orch.InPlaceResumeRefusalAsync("claude", Session, Repo, null, ClaudeDefault))
+            .IsEqualTo(ResumeInPlaceRefusals.SourceActive);
+
+        pty.Die();
+        await stop.WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(await orch.InPlaceResumeRefusalAsync("claude", Session, Repo, null, ClaudeDefault)).IsNull();
+    }
+
+    /// <summary>A stop retried after one that left the process running settles on its own: the session stays hosted
+    /// here until the retry does.</summary>
+    [Test]
+    public async Task A_session_whose_agent_is_stopped_again_is_active_until_the_retry_settles() {
+        await using var orch = Build();
+        var pty = new SlowToDiePtyProcess();
+        orch.SeedAgentForTest("stopping-1", pty: pty, vendor: "claude").SessionId = Session;
+        await using var client = new DuplexTestStream(new MemoryStream(), new MemoryStream());
+
+        var failed = orch.HandleLocalStopAsync("stopping-1", client, default);
+        await pty.Killing.WaitAsync(TimeSpan.FromSeconds(30));
+        pty.Outlast();
+        await failed.WaitAsync(TimeSpan.FromSeconds(30));
+        await Assert.That(orch.GetAgentForTest("stopping-1")!.Status).IsEqualTo("Failed");
+
+        var retry = orch.HandleLocalStopAsync("stopping-1", client, default);
+        await pty.Killing.WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(await orch.InPlaceResumeRefusalAsync("claude", Session, Repo, null, ClaudeDefault))
+            .IsEqualTo(ResumeInPlaceRefusals.SourceActive);
+
+        pty.Die();
+        await retry.WaitAsync(TimeSpan.FromSeconds(30));
     }
 
     [Test]
@@ -153,6 +202,24 @@ public class AgentOrchestratorResumeInPlaceProbeTests {
         await Assert.That(await orch.InPlaceResumeRefusalAsync("cursor", "sess-1", Repo, null, AccountDirectory.Normalize(root))).IsNull();
         await Assert.That(await orch.InPlaceResumeRefusalAsync("cursor", "sess-1", Repo, null, ClaudeDefault))
             .IsEqualTo(ResumeInPlaceRefusals.StoreChanged);
+    }
+
+    /// <summary>The server lists a hosted KAS session by a token of its id, while its agent here holds the id itself.</summary>
+    [Test]
+    public async Task A_kiro_session_listed_by_its_token_is_resumable_unless_an_agent_here_runs_it() {
+        const string kas = "sess_01234567-89ab-cdef-0123-456789abcdef";
+        var token = SessionIds.ServerToken(kas);
+        await using var orch = Build();
+        var paths = orch.HarnessesForTest.Of<KiroHarness>().Paths;
+        Directory.CreateDirectory(Path.Combine(paths.SessionsRoot, "3cf6183eec465fec", kas));
+        var store = AccountDirectory.Normalize(paths.ConfigRoot);
+
+        await Assert.That(await orch.InPlaceResumeRefusalAsync("kiro", token, Repo, null, store)).IsNull();
+
+        orch.SeedAgentForTest("running-1", vendor: "kiro").SessionId = kas;
+
+        await Assert.That(await orch.InPlaceResumeRefusalAsync("kiro", token, Repo, null, store))
+            .IsEqualTo(ResumeInPlaceRefusals.SourceActive);
     }
 
     /// <summary>A vendor whose executable has gone cannot start the resume, so the probe does not offer it.</summary>

@@ -38,6 +38,7 @@ public class RepoPathPatternTests {
 
     [Test]
     public async Task A_symlink_out_of_the_allowed_tree_is_refused_and_one_into_it_is_not() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         var allowed = Tmp.CreateDir("allowed");
         var outside = Tmp.CreateDir("outside");
         var real    = allowed.CreateDir("proj");
@@ -54,7 +55,7 @@ public class RepoPathPatternTests {
     /// <summary>The walk itself is pinned in <c>CanonicalPathTests</c>; here a relative path is refused
     /// whatever it resolves to, and a relative pattern admits nothing.</summary>
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task A_relative_path_through_a_symlink_and_dot_dot_is_refused() {
         var allowed = Tmp.CreateDir("allowed");
         var parent  = Tmp.CreateDir("outside", "parent");
@@ -72,7 +73,7 @@ public class RepoPathPatternTests {
     }
 
     [Test]
-    [RunOn(OS.Linux | OS.MacOs)]
+    [RunOn(OS.Linux | OS.MacOS)]
     public async Task A_backslash_in_a_posix_name_is_not_a_separator() {
         var allowed = Tmp.CreateDir("allowed");
         allowed.CreateDir("secret");
@@ -159,6 +160,7 @@ public class RepoPathPatternTests {
 
     [Test]
     public async Task A_symlink_cycle_matches_nothing() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         var allowed = Tmp.CreateDir("allowed");
         Directory.CreateSymbolicLink(allowed.PathTo("a"), allowed.PathTo("b"));
         Directory.CreateSymbolicLink(allowed.PathTo("b"), allowed.PathTo("a"));

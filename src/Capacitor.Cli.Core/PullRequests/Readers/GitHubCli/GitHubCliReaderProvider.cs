@@ -5,7 +5,6 @@ namespace Capacitor.Cli.Core.PullRequests.Readers.GitHubCli;
 public sealed class GitHubCliReaderProvider(GitHubCliRunner cli, TimeProvider time) : IPullRequestReaderProvider, IDisposable, IAsyncDisposable {
     static readonly PullRequestReaderTool GitHubCliTool = new("GitHub CLI", "https://cli.github.com",
         host => host is null ? "gh auth login" : "gh auth login --hostname " + host);
-    readonly TimeProvider _time = time;
     // Counted from the fetch, so a cached read carries only what is left of it.
     static readonly TimeSpan Lease = TimeSpan.FromSeconds(30);
     static readonly TimeSpan FreshFor = TimeSpan.FromSeconds(10);
@@ -36,7 +35,7 @@ public sealed class GitHubCliReaderProvider(GitHubCliRunner cli, TimeProvider ti
     public async Task<PullRequestReaderStatus> ProbeAsync(bool refresh, CancellationToken ct) {
         await _probeGate.WaitAsync(ct).ConfigureAwait(false);
         try {
-            if (_status is { } cached && !refresh && _time.GetElapsedTime(_probedAt) < _ttl) return cached;
+            if (_status is { } cached && !refresh && time.GetElapsedTime(_probedAt) < _ttl) return cached;
             if (await cli.LocateAsync(refresh, ct).ConfigureAwait(false) is null) return Save(new(PullRequestReaderStatusKind.ToolMissing), []);
             var result = await cli.RunAsync(["auth", "status", "--json", "hosts"], ct: ct).ConfigureAwait(false);
             // gh was found but failed to start: back off and relocate rather than telling the user it's missing.
@@ -58,7 +57,7 @@ public sealed class GitHubCliReaderProvider(GitHubCliRunner cli, TimeProvider ti
         _hosts = new HashSet<string>(accounts.Keys, StringComparer.OrdinalIgnoreCase);
         _accounts = accounts;
         _status = status;
-        _probedAt = _time.GetTimestamp();
+        _probedAt = time.GetTimestamp();
         // A switched account can still return the previous one's view from the cache; drop it rather than serve it under a new identity.
         if (Identity != previousIdentity) { ResetReadCache(); _cursors.Clear(); }
         return status;
@@ -88,7 +87,7 @@ public sealed class GitHubCliReaderProvider(GitHubCliRunner cli, TimeProvider ti
         lock (_views) {
             var generation = _cacheGeneration;
             key += "|" + generation.ToString(CultureInfo.InvariantCulture);
-            var age = _recentDiscovery.TryGetValue(key, out var recent) ? _time.GetElapsedTime(recent.At) : TimeSpan.MaxValue;
+            var age = _recentDiscovery.TryGetValue(key, out var recent) ? time.GetElapsedTime(recent.At) : TimeSpan.MaxValue;
             if (age < FreshFor) return Task.FromResult(recent.Links);
             if (!_inflightDiscovery.TryGetValue(key, out task!)) {
                 task = FetchDiscoveryAsync(repository, branch, key, generation);
@@ -101,7 +100,7 @@ public sealed class GitHubCliReaderProvider(GitHubCliRunner cli, TimeProvider ti
 
     async Task<IReadOnlyList<PullRequestLinkDto>> FetchDiscoveryAsync(PullRequestRepository repository, string branch, string key, long generation) {
         try {
-            var fetched = _time.GetTimestamp();
+            var fetched = time.GetTimestamp();
             var result = await cli.RunAsync(["pr", "list", "--repo", Repo(repository.Host, repository.Owner, repository.RepoName), "--head", branch,
                 "--state", "all", "--limit", "20", "--json", "number,title,url,headRefName,state,isDraft"], ct: CancellationToken.None).ConfigureAwait(false);
             if (result.Outcome != GitHubCliOutcome.Ok) {
@@ -140,7 +139,7 @@ public sealed class GitHubCliReaderProvider(GitHubCliRunner cli, TimeProvider ti
         if (section == "threads") return (PullRequestRead<PullRequestPageDto<T>>)(object)await ThreadsAsync(subject, cursor, resolved ?? "unresolved", ct).ConfigureAwait(false);
         if (section == "thread_comments") return (PullRequestRead<PullRequestPageDto<T>>)(object)await ThreadCommentsAsync(subject, cursor, threadId!, ct).ConfigureAwait(false);
         var key = Key(subject) + "|" + section;
-        if (cursor is not null) return Slice<T>(cursor, key, null, subject, _time.GetTimestamp());
+        if (cursor is not null) return Slice<T>(cursor, key, null, subject, time.GetTimestamp());
         var (view, result, fetched) = await ViewAsync(subject, ct).ConfigureAwait(false);
         if (view is null) return result.Outcome == GitHubCliOutcome.Ok ? Invalid<PullRequestPageDto<T>>(subject) : GitHubCliMapping.Failure<PullRequestPageDto<T>>(result, subject, Now);
         (object Items, bool Capped) frozen = section switch {
@@ -169,7 +168,7 @@ public sealed class GitHubCliReaderProvider(GitHubCliRunner cli, TimeProvider ti
 
     async Task<PullRequestRead<PullRequestPageDto<PullRequestThreadDto>>> ThreadsAsync(PullRequestSubjectDto subject, string? cursor, string resolved, CancellationToken ct) {
         var key = Key(subject) + "|threads|" + resolved;
-        var started = _time.GetTimestamp();
+        var started = time.GetTimestamp();
         var entry = cursor is null ? new GitHubCliCursorEntry(GitHubCliCursors.NewHandle(), key, Now, null) : _cursors.Get(cursor);
         if (entry is null || entry.Key != key) return new(PullRequestReadKind.Restart, Subject: subject, Reason: "snapshot_expired");
         var after = entry.After;
@@ -209,7 +208,7 @@ public sealed class GitHubCliReaderProvider(GitHubCliRunner cli, TimeProvider ti
 
     async Task<PullRequestRead<PullRequestPageDto<PullRequestCommentDto>>> ThreadCommentsAsync(PullRequestSubjectDto subject, string? cursor, string threadId, CancellationToken ct) {
         var key = Key(subject) + "|thread_comments|" + threadId;
-        var started = _time.GetTimestamp();
+        var started = time.GetTimestamp();
         var entry = cursor is null ? new GitHubCliCursorEntry(GitHubCliCursors.NewHandle(), key, Now, null) : _cursors.Get(cursor);
         if (entry is null || entry.Key != key) return new(PullRequestReadKind.Restart, Subject: subject, Reason: "snapshot_expired");
         string[] args = ["api", "graphql", "--hostname", subject.Host, "-f", "query=" + GitHubCliMapping.ThreadCommentsQuery, "-f", "id=" + threadId];
@@ -236,7 +235,7 @@ public sealed class GitHubCliReaderProvider(GitHubCliRunner cli, TimeProvider ti
         lock (_views) {
             var generation = _cacheGeneration;
             key += "|" + generation.ToString(CultureInfo.InvariantCulture);
-            var age = _recent.TryGetValue(key, out var recent) ? _time.GetElapsedTime(recent.At) : TimeSpan.MaxValue;
+            var age = _recent.TryGetValue(key, out var recent) ? time.GetElapsedTime(recent.At) : TimeSpan.MaxValue;
             if (age < FreshFor) return Hit(recent);
             if (!_inflight.TryGetValue(key, out task!)) {
                 task = FetchAsync(subject, key, generation);
@@ -254,7 +253,7 @@ public sealed class GitHubCliReaderProvider(GitHubCliRunner cli, TimeProvider ti
     // A shared fetch runs on its own token: one caller's cancellation must not fail its peers, and the runner's deadline bounds it.
     async Task<(GitHubCliView?, GitHubCliResult, long)> FetchAsync(PullRequestSubjectDto subject, string key, long generation) {
         try {
-            var fetched = _time.GetTimestamp();
+            var fetched = time.GetTimestamp();
             var result = await cli.RunAsync(["pr", "view", subject.Number.ToString(CultureInfo.InvariantCulture), "--repo", Repo(subject.Host, subject.Owner, subject.RepoName),
                 "--json", GitHubCliMapping.ViewFields], GitHubCliRunner.ViewOutputLimit, CancellationToken.None).ConfigureAwait(false);
             var view = result.Outcome == GitHubCliOutcome.Ok ? GitHubCliMapping.View(result.Stdout, Now) : null;
@@ -281,7 +280,7 @@ public sealed class GitHubCliReaderProvider(GitHubCliRunner cli, TimeProvider ti
         => new(PullRequestReadKind.Ready, data, subject, fetchedAt, PollAfterSeconds: 30, AccessValidForSeconds: (int)Lease.TotalSeconds, RequestStarted: started);
     static PullRequestRead<T> Invalid<T>(PullRequestSubjectDto subject) where T : class
         => new(PullRequestReadKind.InvalidProtocol, Subject: subject, Reason: "protocol_error", AccessFailure: "invalid");
-    DateTime Now => _time.GetUtcNow().UtcDateTime;
+    DateTime Now => time.GetUtcNow().UtcDateTime;
     static string Key(PullRequestSubjectDto subject) => $"{subject.Host}|{subject.Owner}|{subject.RepoName}|{subject.Number.ToString(CultureInfo.InvariantCulture)}".ToLowerInvariant();
 
     public void ResetSession(string sessionId) => ResetReadCache();

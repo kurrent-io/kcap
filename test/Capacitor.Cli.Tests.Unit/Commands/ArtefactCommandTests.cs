@@ -66,6 +66,20 @@ public class ArtefactCommandTests {
     }
 
     [Test]
+    [Arguments(new[] { "--description", "Final" }, "Final")]
+    [Arguments(new string[0], null)]
+    public async Task An_update_carries_only_the_description_it_names(string[] flags, string? expected) {
+        var api = new RecordingArtefactsApi();
+
+        using var console = ConsoleOutput.StartFullCapture();
+        var exit = await new ArtefactCommand(api).HandleAsync(["page", "publish", Page(), "--update", "a1", .. flags]);
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(api.Calls).IsEquivalentTo(["version:a1"]);
+        await Assert.That(api.VersionDescription).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task An_update_naming_a_title_is_refused_and_says_what_it_may_change() {
         var api = new RecordingArtefactsApi();
 
@@ -74,7 +88,7 @@ public class ArtefactCommandTests {
 
         await Assert.That(exit).IsEqualTo(1);
         await Assert.That(api.Calls).IsEmpty();
-        await Assert.That(console.GetCapturedError()).Contains("may change --kind and --session");
+        await Assert.That(console.GetCapturedError()).Contains("may change --description, --kind and --session");
     }
 
     [Test]
@@ -309,11 +323,15 @@ public class ArtefactCommandTests {
         public List<string>? VersionSources { get; private set; }
         public string?       VersionKind    { get; private set; }
 
+        public string? VersionDescription { get; private set; }
+
         public Task<ArtefactWriteResult> PublishVersionAsync(string artefactId, string html, List<string>? sources, string? kind = null,
-                                                             CancellationToken ct = default) {
+                                                             string? description = null, CancellationToken ct = default) {
             Calls.Add($"version:{artefactId}");
             VersionSources = sources;
             VersionKind    = kind;
+
+            VersionDescription = description;
             return Task.FromResult(Written(artefactId));
         }
 

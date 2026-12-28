@@ -16,6 +16,17 @@ public class ChatTimestampTests {
     static readonly TimeZoneInfo PlusTwo = TimeZoneInfo.CreateCustomTimeZone("plus-two", TimeSpan.FromHours(2), "plus-two", "plus-two");
 
     [Test]
+    public async Task The_day_and_the_time_of_day_are_also_offered_apart() {
+        var today = ChatTimestamp.Of(Utc("2026-11-02T07:05:09Z"), At("2026-11-02T12:00:00Z", PlusTwo))!;
+        var older = ChatTimestamp.Of(Utc("2026-10-20T07:05:00Z"), At("2026-11-02T12:00:00Z", TimeZoneInfo.Utc))!;
+
+        await Assert.That(today.Day).IsEqualTo("Today");
+        await Assert.That(today.Clock).IsEqualTo("09:05");
+        await Assert.That(older.Day).IsEqualTo("Oct 20");
+        await Assert.That(older.Clock).IsEqualTo("07:05");
+    }
+
+    [Test]
     public async Task No_stamp_shows_no_time() =>
         await Assert.That(ChatTimestamp.Of(null, At("2026-11-02T12:00:00Z", TimeZoneInfo.Utc))).IsNull();
 

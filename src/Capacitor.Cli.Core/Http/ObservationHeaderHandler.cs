@@ -1,12 +1,12 @@
 namespace Capacitor.Cli.Core.Http;
 
 /// <summary>
-/// Tags every request with the headers the server's update-notification pipeline reads.
+/// Tags every request with the User-Agent and the headers the server's update-notification pipeline reads.
 ///
 /// <para>Takes the two values rather than resolving them: both are fixed for the process, and a
 /// handler that reads a profile for itself cannot be registered by a host that has none.</para>
 /// </summary>
-internal sealed class ObservationHeaderHandler(string? version, bool updateCheckOff) : DelegatingHandler {
+internal sealed class ObservationHeaderHandler(string? version, bool updateCheckOff, ClientAgent agent) : DelegatingHandler {
     /// <summary>
     /// The version tag this process sends, or null when it cannot name a real one — "unknown" on the
     /// wire is worse than an absent header, since the pipeline reads it as a version.
@@ -15,6 +15,9 @@ internal sealed class ObservationHeaderHandler(string? version, bool updateCheck
 
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) {
         if (version is not null) request.Headers.TryAddWithoutValidation(HttpClientExtensions.CliVersionHeader, version);
+
+        // The server maps the agent's last token to the channel; a caller's own agent stays.
+        if (request.Headers.UserAgent.Count == 0) request.Headers.TryAddWithoutValidation("User-Agent", agent.UserAgent);
 
         // Sent ONLY to declare the preference is off; its absence means on.
         if (updateCheckOff)

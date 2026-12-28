@@ -42,7 +42,7 @@ public partial class SessionRailView : UserControl {
                 var target = ReferenceEquals(focused, RailNewSessionButton) ? SimplifiedNewSessionButton
                     : ReferenceEquals(focused, RailSearchButton) ? SimplifiedSearchButton
                     : SimplifiedFilterButton;
-                Avalonia.Threading.Dispatcher.UIThread.Post(() => target.Focus(NavigationMethod.Tab));
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => target.Focus(InputModality.Method()));
             }
         } else {
             var hadHeaderFocus = Within(focused, SimplifiedRailHeader, SimplifiedFilterButton);
@@ -51,7 +51,7 @@ public partial class SessionRailView : UserControl {
                 var target = ReferenceEquals(focused, SimplifiedNewSessionButton) ? RailNewSessionButton
                     : ReferenceEquals(focused, SimplifiedSearchButton) ? RailSearchButton
                     : RailFilterButton;
-                Avalonia.Threading.Dispatcher.UIThread.Post(() => target.Focus(NavigationMethod.Tab));
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => target.Focus(InputModality.Method()));
             }
         }
     }
@@ -114,17 +114,14 @@ public partial class SessionRailView : UserControl {
     static void KeyboardDismissible(Button anchor) {
         if (anchor.Flyout is not Flyout { Content: Control content } flyout) return;
 
-        var byKeyboard = false;
-        anchor.AddHandler(KeyDownEvent, (_, e) => byKeyboard = e.Key is Key.Enter or Key.Space, RoutingStrategies.Tunnel, handledEventsToo: true);
-        anchor.AddHandler(PointerPressedEvent, (_, _) => byKeyboard = false, RoutingStrategies.Tunnel, handledEventsToo: true);
         flyout.Opened += (_, _) => content.GetLogicalDescendants().OfType<InputElement>()
             .FirstOrDefault(c => c is Button or RadioButton or CheckBox && c is { Focusable: true, IsEffectivelyVisible: true, IsEffectivelyEnabled: true })
-            ?.Focus(byKeyboard ? NavigationMethod.Tab : NavigationMethod.Unspecified);
+            ?.Focus(InputModality.Method());
         content.AddHandler(KeyDownEvent, (_, e) => {
             if (e.Key != Key.Escape || e.Handled) return;
             e.Handled = true;
             flyout.Hide();
-            anchor.Focus(NavigationMethod.Tab);
+            anchor.Focus(InputModality.Method());
         }, RoutingStrategies.Bubble);
     }
 
@@ -155,14 +152,14 @@ public partial class SessionRailView : UserControl {
                 .FirstOrDefault(c => !ReferenceEquals(c, SimplifiedResetFiltersButton)
                     && c is Button or RadioButton or CheckBox
                     && c is { Focusable: true, IsEffectivelyVisible: true, IsEffectivelyEnabled: true })
-                ?.Focus(NavigationMethod.Tab);
+                ?.Focus(InputModality.Method());
         });
 
     // Clearing an active filter pill removes that pill; return focus to the filter trigger when needed.
     void OnSimplifiedFilterPillClick(object? sender, RoutedEventArgs e) =>
         Avalonia.Threading.Dispatcher.UIThread.Post(() => {
             if (sender is InputElement { IsEffectivelyVisible: false })
-                SimplifiedFilterButton.Focus(NavigationMethod.Tab);
+                SimplifiedFilterButton.Focus(InputModality.Method());
         });
 
     // An automation Select() checks a radio without running its Command; a pointer click runs both, and the setting is idempotent.

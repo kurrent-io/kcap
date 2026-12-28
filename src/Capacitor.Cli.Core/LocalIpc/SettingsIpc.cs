@@ -13,6 +13,7 @@ public sealed record DaemonSettingsAckDto(bool Ok, string? Reason, int? MaxAgent
 public static class DaemonSettingsReasons {
     public const string Malformed       = "malformed";
     public const string InvalidMaxAgents = "invalid_max_agents";
+    public const string Managed         = "managed";
     /// Client-side only: the request or the reply never crossed the socket.
     public const string Transport       = "transport";
 }
@@ -24,7 +25,7 @@ public static class SettingsWire {
     /// STJ source-gen leaves a missing member null and `{}` decodes fine, so "nothing to apply" is
     /// decided here rather than by the parser.
     public static bool HasAnySetting(DaemonSettingsPutDto? dto) =>
-        dto is not null && dto.MaxAgents is not null;
+        dto?.MaxAgents is not null;
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]

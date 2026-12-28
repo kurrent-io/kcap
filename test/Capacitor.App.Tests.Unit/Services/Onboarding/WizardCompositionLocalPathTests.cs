@@ -99,6 +99,132 @@ public class WizardCompositionLocalPathTests {
         await Assert.That(requests.Single().Verb).IsEqualTo(MutationVerb.Install);
     }
 
+    /// The Done page's card names what supervises the daemon, so a machine run by a Scheduled Task is never
+    /// called a service.
+    [Test]
+    [Arguments(null, "Background service", null)]
+    [Arguments(DaemonSupervisors.ScheduledTask, "Background task", DoneStepViewModel.ScheduledTaskNote)]
+    public async Task The_done_page_names_what_supervises_the_daemon(string? supervisor, string title, string? supervision) {
+        using var harness = new WizardFixtures.GraphHarness(Config.Root);
+        harness.Cli.StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(NotInstalled() with { Supervisor = supervisor });
+        var exit = new TaskCompletionSource<StreamingResult>();
+        Action<StreamedLine>? print = null;
+        harness.Cli.SetupLocalBehavior = (onLine, _, _) => {
+            print = onLine;
+            return exit.Task;
+        };
+
+        var (cardTitle, cardSupervision, status) = await AvaloniaSession.DispatchAsync(async () => {
+            var graph = WizardComposition.BuildGraph(harness.Options());
+            await graph.ViewModel.PendingEnterForTesting;
+
+            await graph.Steps.OfType<EditionStepViewModel>().Single().ChooseLocalCommand.Execute().ToTask();
+            await graph.ViewModel.PendingAdvanceForTesting;
+            await graph.ViewModel.NextCommand.Execute().ToTask();
+
+            print!(new StreamedLine(ProcessStreamKind.Stdout, LocalSetupScript.Committed));
+            exit.SetResult(new StreamingResult(0, false, []));
+            await WizardFixtures.WaitUntilAsync(
+                () => harness.Lane.Requests.Count == 1, what: "the settled install to enable the daemon");
+
+            var done = graph.Steps.OfType<DoneStepViewModel>().Single();
+            await done.OnEnterAsync(CancellationToken.None);
+            await WizardFixtures.WaitUntilAsync(() => done.ServiceStatus == "Running", what: "the daemon's own outcome");
+
+            return (done.ServiceTitle, done.ServiceSupervision, done.ServiceStatus);
+        }).WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(cardTitle).IsEqualTo(title);
+        await Assert.That(cardSupervision).IsEqualTo(supervision);
+        await Assert.That(status).IsEqualTo("Running");
+    }
+
+    /// A ticked Windows-service install registers a different supervisor than the enabler read before it,
+    /// and a satisfied enabler answers EnsureAsync without reading again, so the settled install re-reads it.
+    [Test]
+    public async Task A_settled_install_reads_the_supervisor_it_registered() {
+        Skip.When(!OperatingSystem.IsWindows(), "the re-read after a settled install is Windows-only");
+
+        using var harness = new WizardFixtures.GraphHarness(Config.Root);
+        harness.Cli.StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(NotInstalled() with {
+            Supervisor = harness.Lane.Requests.Count == 0 ? DaemonSupervisors.ScheduledTask : DaemonSupervisors.WindowsService,
+        });
+        var exit = new TaskCompletionSource<StreamingResult>();
+        Action<StreamedLine>? print = null;
+        harness.Cli.SetupLocalBehavior = (onLine, _, _) => {
+            print = onLine;
+            return exit.Task;
+        };
+
+        var (supervisor, title) = await AvaloniaSession.DispatchAsync(async () => {
+            var graph = WizardComposition.BuildGraph(harness.Options());
+            await graph.ViewModel.PendingEnterForTesting;
+
+            await graph.Steps.OfType<EditionStepViewModel>().Single().ChooseLocalCommand.Execute().ToTask();
+            await graph.ViewModel.PendingAdvanceForTesting;
+            await graph.ViewModel.NextCommand.Execute().ToTask();
+
+            print!(new StreamedLine(ProcessStreamKind.Stdout, LocalSetupScript.Committed));
+            exit.SetResult(new StreamingResult(0, false, []));
+            await WizardFixtures.WaitUntilAsync(
+                () => harness.Lane.Requests.Count == 1, what: "the settled install to enable the daemon");
+            await WizardFixtures.WaitUntilAsync(
+                () => graph.Daemon.Supervisor == DaemonSupervisors.WindowsService, what: "the supervisor the install registered");
+
+            var done = graph.Steps.OfType<DoneStepViewModel>().Single();
+            await done.OnEnterAsync(CancellationToken.None);
+
+            return (graph.Daemon.Supervisor, done.ServiceTitle);
+        }).WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(supervisor).IsEqualTo(DaemonSupervisors.WindowsService);
+        await Assert.That(title).IsEqualTo("Background service");
+    }
+
+    /// The Done page re-reads its facts when the supervisor changes, so a page opened before the read
+    /// that names one follows it without another entry.
+    [Test]
+    public async Task A_later_supervisor_read_retitles_the_open_done_page() {
+        using var harness = new WizardFixtures.GraphHarness(Config.Root);
+        harness.Cli.StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(NotInstalled() with { Supervisor = DaemonSupervisors.ScheduledTask });
+        var exit = new TaskCompletionSource<StreamingResult>();
+        Action<StreamedLine>? print = null;
+        harness.Cli.SetupLocalBehavior = (onLine, _, _) => {
+            print = onLine;
+            return exit.Task;
+        };
+
+        var (beforeTitle, beforeNote, afterTitle, afterNote) = await AvaloniaSession.DispatchAsync(async () => {
+            var graph = WizardComposition.BuildGraph(harness.Options());
+            await graph.ViewModel.PendingEnterForTesting;
+
+            await graph.Steps.OfType<EditionStepViewModel>().Single().ChooseLocalCommand.Execute().ToTask();
+            await graph.ViewModel.PendingAdvanceForTesting;
+            await graph.ViewModel.NextCommand.Execute().ToTask();
+
+            print!(new StreamedLine(ProcessStreamKind.Stdout, LocalSetupScript.Committed));
+            exit.SetResult(new StreamingResult(0, false, []));
+            await WizardFixtures.WaitUntilAsync(
+                () => harness.Lane.Requests.Count == 1, what: "the settled install to enable the daemon");
+
+            var done = graph.Steps.OfType<DoneStepViewModel>().Single();
+            await done.OnEnterAsync(CancellationToken.None);
+            var (title, note) = (done.ServiceTitle, done.ServiceSupervision);
+
+            harness.Cli.StatusBehavior = _ => Task.FromResult<ServiceSnapshot?>(NotInstalled() with { Supervisor = DaemonSupervisors.WindowsService });
+            await graph.Daemon.RefreshSupervisorAsync(CancellationToken.None);
+            await WizardFixtures.WaitUntilAsync(
+                () => done.ServiceTitle == "Background service", what: "the card to follow the later supervisor read");
+
+            return (title, note, done.ServiceTitle, done.ServiceSupervision);
+        }).WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(beforeTitle).IsEqualTo("Background task");
+        await Assert.That(beforeNote).IsEqualTo(DoneStepViewModel.ScheduledTaskNote);
+        await Assert.That(afterTitle).IsEqualTo("Background service");
+        await Assert.That(afterNote).IsNull();
+    }
+
     /// The terminal command is part of the install itself, before any harness is chosen; otherwise
     /// the app offers it on first launch after setup has finished.
     [Test]

@@ -1,5 +1,4 @@
 using System.Text.Json;
-using Capacitor.App.Services;
 using Capacitor.Cli.Core;
 using Capacitor.Models.Transcripts.UserMessages;
 using Capacitor.Remote.Models;
@@ -19,17 +18,13 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
     /// Events in the seed and in each older page.
     internal const int Window = 300;
     /// The server's cap on one page.
-    const int MaxPage = 1000;
+    internal const int MaxPage = 1000;
     /// Corrections one page may take for events aging out while it is asked for, before its gap is accepted.
     const int MaxRealignments = 3;
-    /// Events a session loads without the reader scrolling up. Each older page grows the scroll range
-    /// under the reader, so paging in behind the tail settles the scrollbar before it is used.
-    internal const int Prefetch = 5000;
 
     readonly string _sessionId;
     /// Null seeds the whole session.
     readonly int? _window;
-    readonly int _prefetch;
     readonly IChatDisplayRules? _rules;
     /// A seed fills its own and it replaces this one only when the seed is taken, so a seed abandoned
     /// half way leaves nothing behind. Tails add to it in stream order, locked on the instance: a
@@ -65,6 +60,8 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
     List<ProjectedLine>? _liveDuringReread;
     /// Older lines not yet drained, oldest first.
     readonly List<ProjectedLine> _older = new();
+    /// The count of events before the oldest loaded one when the first undrained older page committed.
+    long _earlierBeforeOlder;
     Task? _olderRun;
     /// Set by a refused older page; asking again would be refused the same way until access is granted anew.
     bool _olderRefused;
@@ -75,6 +72,26 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
     readonly List<ProjectedLine>? _loaded;
     /// The session refused this reader, so what it loaded is not kept.
     bool _lost;
+    int _copyRevision;
+    bool _copyDenied;
+    /// The server refused this reader, as opposed to a read that failed; only a refusal withdraws its reading position.
+    bool _accessRefused;
+    readonly Func<bool>? _canCopySession;
+
+    internal bool HasCurrentReadingAccount {
+        get {
+            if (_cache is null) return true;
+            int generation;
+            lock (_lock) generation = _stamp.Generation;
+            return generation == _cache.Stamp(_sessionId).Generation;
+        }
+    }
+
+    internal bool ReadingAccessRevoked { get { lock (_lock) return _accessRefused || !(_canCopySession?.Invoke() ?? true); } }
+
+    internal bool CanCopy(int revision) {
+        lock (_lock) return !_disposed && !_copyDenied && revision == _copyRevision && (_canCopySession?.Invoke() ?? true);
+    }
     /// The cache's stamp when the loaded lines were read.
     (int Generation, int Refusals) _stamp;
     /// A snapshot taken from the cache, with the stamp it was handed out under, until a resume publishes or rejects
@@ -98,6 +115,7 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
 
     /// Whether events before the oldest loaded one remain on the server.
     internal bool HasOlder { get { lock (_lock) return _earliest > 0 && !_olderRefused; } }
+    internal bool IsLoadingOlder { get { lock (_lock) return _olderRun is not null; } }
 
     /// Whether the oldest event loaded is the session's first; a refused older page leaves it false.
     internal bool ReachedStart { get { lock (_lock) return _earliest is not > 0; } }
@@ -108,8 +126,8 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
     /// Older lines fetched that the pane has not taken yet.
     internal bool HasUndrainedOlder { get { lock (_lock) return _older.Count > 0; } }
 
-    /// Whether the next older page is loaded without the reader asking for it.
-    internal bool PrefetchesOlder { get { lock (_lock) return _earliest > 0 && !_olderRefused && _position - _oldest + 1 < _prefetch; } }
+    /// Earlier events few enough for the reader to take right after the seed, so a short session opens whole.
+    internal int ReadsAheadWithin { get; init; } = MaxPage;
 
     internal Task? PendingRunForTesting { get; private set; }
     internal Task? PendingOlderForTesting { get; private set; }
@@ -118,10 +136,10 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
     public RemoteTranscriptFeed(
             string sessionId, string vendor, IObservable<SessionAccessState> access, SessionEventsReader readEvents,
             IServerLane lane, TimeProvider time, Action<string> log, int? window = Window, RemoteTranscriptCache? cache = null,
-            int prefetch = Prefetch) {
+            Func<bool>? canCopySession = null) {
         _sessionId = sessionId;
+        _canCopySession = canCopySession;
         _window = window;
-        _prefetch = prefetch;
         _cache = cache;
         _loaded = cache is null ? null : [];
         _rules = TranscriptChat.RulesFor(vendor);
@@ -131,8 +149,7 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
         _log = log;
         _access = access.Subscribe(state => {
             if (state == SessionAccessState.Established) Restart();
-            else StopTail();
-            if (state == SessionAccessState.Denied) Forget();
+            else StopTail(state == SessionAccessState.Denied);
         });
     }
 
@@ -142,7 +159,11 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
 
     public FeedRead ReadAppended() {
         lock (_lock) {
+            var copyRevision = _position is not null && !_copyDenied ? _copyRevision : (int?)null;
+            var earlier = EarlierLocked();
             if (_pendingStatus == FeedStatus.Reset) {
+                // Older lines committed behind the seed go out with the next read, and their events count until then.
+                if (_older.Count > 0 && !_olderRefused) earlier = Math.Max(earlier, _earlierBeforeOlder);
                 var seed = _pending.GetRange(0, _resetCount);
                 _pending.RemoveRange(0, _resetCount);
                 var boundary = _seedBoundary;
@@ -150,7 +171,7 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
                 _resetCount = 0;
                 _seedBoundary = null;
                 _pendingStatus = FeedStatus.Ok;
-                return new(FeedStatus.Reset, seed, boundary);
+                return new(FeedStatus.Reset, seed, boundary) { CopyRevision = copyRevision, Earlier = earlier };
             }
             if (_pending.Count > 0 || _older.Count > 0) {
                 var lines = _pending.ToArray();
@@ -158,15 +179,19 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
                 if (lines.Length > 0) _delivered = Math.Max(_delivered, lines[^1].Offset);
                 _pending.Clear();
                 _older.Clear();
-                return new(FeedStatus.Ok, lines) { Older = older };
+                return new(FeedStatus.Ok, lines) { Older = older, CopyRevision = copyRevision, Earlier = earlier };
             }
             if (_verdict is { } verdict) {
                 _verdictRead = true;
-                return new(verdict.Status, [], null, verdict.Failure);
+                return new(verdict.Status, [], null, verdict.Failure) { Earlier = earlier };
             }
-            return new(FeedStatus.Ok, []);
+            return new(FeedStatus.Ok, []) { CopyRevision = copyRevision, Earlier = earlier };
         }
     }
+
+    // Read with the lines it goes out with: a page committed but not yet drained has not reached the pane.
+    // Access refused leaves nothing the reader can page in, while another failure leaves it on the server.
+    long EarlierLocked() => _olderRefused || _accessRefused ? 0 : Math.Max(0, _earliest ?? 0);
 
     long? CurrentOffsetLocked() => _position is { } p ? p + 1 : null;
 
@@ -176,6 +201,8 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
             _tailCts?.Cancel();
             _verdict = null;
             _olderRefused = false;
+            _copyDenied = false;
+            _accessRefused = false;
             var cts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
             _tailCts = cts;
             var attempt = ++_attempt;
@@ -188,12 +215,19 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
         Changed?.Invoke();
     }
 
-    void StopTail() {
+    void StopTail(bool denied) {
         lock (_lock) {
             _tailCts?.Cancel();
             _tailCts = null;
             _attempt++;
+            if (denied) {
+                ForgetLocked();
+                _accessRefused = true;
+            }
         }
+        if (!denied) return;
+        _cache?.Drop(_sessionId);
+        Changed?.Invoke();
     }
 
     bool IsCurrent(int attempt) { lock (_lock) return _attempt == attempt; }
@@ -210,7 +244,9 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
                 // The hub refused the subscribe, and a refusal it repeats is not worth retrying:
                 // report it and stop, rather than tailing a stream this caller cannot read.
                 LogOnce(attempt, $"remote transcript subscription failed: {ex.Message}");
-                Enqueue(attempt, FeedStatus.Failed, ex.Message.Contains(WireTokens.StreamNotAuthorized, StringComparison.Ordinal)
+                var refused = ex.Message.Contains(WireTokens.StreamNotAuthorized, StringComparison.Ordinal);
+                if (refused) lock (_lock) if (_attempt == attempt) _accessRefused = true;
+                Enqueue(attempt, FeedStatus.Failed, refused
                     ? "not authorized to read this session's stream"
                     : "Couldn’t read this session’s messages. Reopen the session to try again.");
                 return;
@@ -364,6 +400,7 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
     bool Admit(int attempt, StreamEventsFetch fetch, out StreamEventsPage page) {
         page = fetch.Page!;
         if (!IsCurrent(attempt)) return false;
+        if (fetch.NotFound || fetch.Unauthorized) lock (_lock) if (_attempt == attempt) _accessRefused = true;
         if (fetch.NotFound) { Enqueue(attempt, FeedStatus.Missing); return false; }
         if (fetch.Unauthorized) { Enqueue(attempt, FeedStatus.Failed, "not signed in"); return false; }
         if (fetch.Page is null) throw new InvalidOperationException(fetch.Failure ?? "session events unavailable");
@@ -423,14 +460,16 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
     static ScheduledPrompts NewScheduled() => new() { Declined = new HashSet<string>(StringComparer.Ordinal) };
 
     /// Starts reading the page before the oldest loaded event, unless one is already on its way or none
-    /// remains. Its lines arrive as the next read's Older.
-    internal bool RequestOlder() {
+    /// remains. Its lines arrive as the next read's Older. A <paramref name="far"/> reader, well above what
+    /// is loaded, takes the server's largest page.
+    internal bool RequestOlder(bool far = false) {
         lock (_lock) {
-            if (_disposed || _olderRun is not null || _olderRefused || _earliest is not (> 0 and var earliest)) return false;
+            if (_disposed || _olderRun is not null || _olderRefused || _accessRefused || _earliest is not (> 0 and var earliest)) return false;
             var token = _lifetime.Token;
             var oldest = _oldest;
             var attempt = _attempt;
-            var run = Task.Run(() => LoadOlderAsync(attempt, earliest, oldest, token));
+            var window = far ? MaxPage : _window ?? MaxPage;
+            var run = Task.Run(() => LoadOlderAsync(attempt, earliest, oldest, window, token));
             _olderRun = run;
             PendingOlderForTesting = run.ContinueWith(_ => { lock (_lock) if (ReferenceEquals(_olderRun, run)) _olderRun = null; }, TaskScheduler.Default);
         }
@@ -440,12 +479,12 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
     /// Events past the oldest loaded one in the reply mean the stream's oldest events aged out since it
     /// was counted: the count is worked out again from the reply and the page read once more.
     /// A failed read waits on the tail's ladder and tries again while the feed lives; a refusal stops it.
-    async Task LoadOlderAsync(int attempt, long earliest, long? oldest, CancellationToken ct) {
+    async Task LoadOlderAsync(int attempt, long earliest, long? oldest, int window, CancellationToken ct) {
         var failures = 0;
         while (!ct.IsCancellationRequested) {
             try {
                 // A page that projects nothing leaves the pane nothing to scroll for, so the next one follows.
-                while (await LoadOlderPageAsync(attempt, earliest, oldest, ct).ConfigureAwait(false) is { } next) (earliest, oldest) = next;
+                while (await LoadOlderPageAsync(attempt, earliest, oldest, window, ct).ConfigureAwait(false) is { } next) (earliest, oldest) = next;
                 return;
             } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                 return;
@@ -459,9 +498,8 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
     }
 
     /// The count and oldest event to continue from when the page committed no lines and older events remain.
-    async Task<(long Earliest, long? Oldest)?> LoadOlderPageAsync(int attempt, long earliest, long? oldest, CancellationToken ct) {
+    async Task<(long Earliest, long? Oldest)?> LoadOlderPageAsync(int attempt, long earliest, long? oldest, int window, CancellationToken ct) {
         var count = earliest;
-        var window = _window ?? MaxPage;
         for (var tries = 0; ; tries++) {
             var from = Math.Max(0, count - window);
             var fetch = await _readEvents(_sessionId, from, (int)(count - from), null, ct).ConfigureAwait(false);
@@ -501,6 +539,7 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
         var ends = lines.Count > 0 || from == 0;
         lock (_lock) {
             if (_disposed || _earliest != earliest) return false;
+            if (_older.Count == 0 && lines.Count > 0) _earlierBeforeOlder = earliest;
             _earliest = from;
             _oldest = oldest;
             _older.InsertRange(0, lines);
@@ -518,8 +557,11 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
         lock (_lock) {
             if (_attempt != attempt) return null;
             _olderRefused = true;
+            _accessRefused = true;
+            ForgetLocked();
         }
-        Forget();
+        _cache?.Drop(_sessionId);
+        Changed?.Invoke();
         _log($"remote transcript: older events: {(fetch.NotFound ? "not found" : "not signed in")}");
         return null;
     }
@@ -648,17 +690,17 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
             if (_attempt != attempt) return;
             _verdict = (status, failure);
             _verdictRead = false;
+            if (status is FeedStatus.Missing or FeedStatus.Failed) ForgetLocked();
         }
-        if (status is FeedStatus.Missing or FeedStatus.Failed) Forget();
+        if (status is FeedStatus.Missing or FeedStatus.Failed) _cache?.Drop(_sessionId);
         Changed?.Invoke();
     }
 
-    void Forget() {
-        lock (_lock) {
-            _lost = true;
-            _resume = null;
-        }
-        _cache?.Drop(_sessionId);
+    void ForgetLocked() {
+        _lost = true;
+        _copyDenied = true;
+        _copyRevision++;
+        _resume = null;
     }
 
     /// The newest lines up to the cache's limit; the stream events before the oldest kept one count as unloaded.

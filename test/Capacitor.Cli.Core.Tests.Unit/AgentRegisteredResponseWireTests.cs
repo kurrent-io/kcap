@@ -11,7 +11,7 @@ public class AgentRegisteredResponseWireTests {
 
         var json = JsonSerializer.Serialize(refused, CapacitorJsonContext.Default.AgentRegisteredResponse);
 
-        await Assert.That(json).IsEqualTo("""{"registered":false,"refused_reason":"ownership_fence"}""");
+        await Assert.That(json).IsEqualTo("""{"registered":false,"refused_reason":"ownership_fence","remote_approvals":null}""");
         await Assert.That(JsonSerializer.Deserialize(json, CapacitorJsonContext.Default.AgentRegisteredResponse)).IsEqualTo(refused);
     }
 
@@ -20,5 +20,13 @@ public class AgentRegisteredResponseWireTests {
         var accepted = JsonSerializer.Deserialize("""{"registered":true}""", CapacitorJsonContext.Default.AgentRegisteredResponse);
 
         await Assert.That(accepted).IsEqualTo(AgentRegisteredResponse.Accepted);
+        await Assert.That(accepted!.RemoteApprovals).IsNull();
+    }
+
+    [Test]
+    public async Task An_acceptance_can_let_the_owner_answer_the_daemons_prompts() {
+        var accepted = JsonSerializer.Deserialize("""{"registered":true,"remote_approvals":true}""", CapacitorJsonContext.Default.AgentRegisteredResponse);
+
+        await Assert.That(accepted).IsEqualTo(new AgentRegisteredResponse(true, RemoteApprovals: true));
     }
 }

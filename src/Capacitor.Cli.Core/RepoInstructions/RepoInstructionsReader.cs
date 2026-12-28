@@ -65,10 +65,11 @@ public static class RepoInstructionsReader {
         var named  = roots.SelectMany(r => RepoInstructionImports.Of(r.Content)).Distinct(StringComparer.Ordinal).ToList();
         var wanted = named.Take(MaxImportCandidates).ToList();
         var listed = new Dictionary<string, TreeEntry>(StringComparer.Ordinal);
-        foreach (var chunk in wanted.Chunk(ListChunk))
+        foreach (var chunk in wanted.Chunk(ListChunk)) {
             if (await MustAsync(["--literal-pathspecs", "ls-tree", "-z", "-l", commit, "--", ..chunk]) is { } found)
                 foreach (var entry in ParseTree(found)) listed[entry.Path] = entry;
             else return RepoInstructionsRead.Not(failure!);
+        }
 
         var reads = 0;
         var notRead = 0;

@@ -1,0 +1,15 @@
+{
+  "jsonrpc": "2.0",
+  "id": 14,
+  "method": "agents/start",
+  "params": {
+    "runner": "laptop",
+    "local": true,
+    "repository": "/src/app",
+    "vendor": "claude",
+    "prompt": "Do the item, then open a PR",
+    "next_work": {
+      "target_key": "wi:item-1"
+    }
+  }
+}

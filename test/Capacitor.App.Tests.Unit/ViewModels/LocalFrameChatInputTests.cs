@@ -49,7 +49,7 @@ public class LocalFrameChatInputTests {
         });
     }
 
-    /// The daemon's own row for a terminal session it steers is listed while the server's isn't, and the daemon holds no
+    /// The daemon's own row for a session it steers is listed while the server's isn't, and the daemon holds no
     /// agent for its SendText: the composer offers no send that could only come back refused.
     [Test]
     [NotInParallel("AvaloniaSession")]

@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Cursor;
@@ -43,6 +44,8 @@ sealed class WatchRecorderHost(
 
     public IReadOnlyList<(long Idx, string Line)> ReadAntigravityUsage(string dbPath, long afterIdx, string? createdAt) =>
         AntigravityGenMetadataDb.ReadUsageLines(dbPath, afterIdx, createdAt);
+
+    public AntigravityLineage? ReadAntigravityLineage(string dbPath) => AgyConversationDb.Lineage(dbPath);
 
     public Task<CommitObservation> ObserveCommitsAsync(string sessionId, string? agentId, string? cwd) =>
         GitHook.ObservationAsync(config, sessionId, agentId, cwd, time);

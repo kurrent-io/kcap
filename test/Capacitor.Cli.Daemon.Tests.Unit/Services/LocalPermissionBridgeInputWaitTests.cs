@@ -13,15 +13,13 @@ public class LocalPermissionBridgeInputWaitTests {
         LocalPermissionBridge Bridge { get; }
         HttpClient Client { get; } = new() { Timeout = TimeSpan.FromSeconds(30) };
         public List<(string AgentId, bool Waiting)> Seen { get; } = [];
-        public List<bool> FromSubagent { get; } = [];
+        public List<string> SubagentWork { get; } = [];
 
         public Harness(string? attributeTo = "agent-1") {
             Bridge = new LocalPermissionBridge(new FakeServerConnection(respond: null), NullLogger<LocalPermissionBridge>.Instance, EphemeralLoopbackPortSource.Instance, TimeProvider.System) {
                 AttributeHandler = attributeTo is null ? _ => null : _ => new AttributedAgent(attributeTo),
-                InputWaitHandler = (id, waiting, fromSubagent) => {
-                    Seen.Add((id, waiting));
-                    FromSubagent.Add(fromSubagent);
-                },
+                InputWaitHandler = (id, waiting) => Seen.Add((id, waiting)),
+                SubagentWorkHandler = SubagentWork.Add,
             };
         }
 
@@ -57,16 +55,20 @@ public class LocalPermissionBridgeInputWaitTests {
         await Assert.That(h.Seen.Single()).IsEqualTo(("agent-1", false));
     }
 
-    /// A child's hook names the child: the parent is busy, but no turn of its own began.
+    /// A child's hook names the child. Its tool call is the child working, not the agent starting a turn, and its stop is
+    /// not the agent's turn end, so neither reaches the agent's wait.
     [Test, NotInParallel(nameof(LocalPermissionBridgeInputWaitTests))]
-    public async Task A_childs_relay_is_marked_as_the_childs() {
+    public async Task A_childs_relay_reports_the_child_working_and_never_the_agents_wait() {
         await using var h = new Harness();
         await h.StartAsync();
 
-        await h.PostAsync(new { session_id = Session, agent_id = "agent-1", waiting = false }, vendor: "codex");
-        await h.PostAsync(new { session_id = Session, agent_id = "agent-1", waiting = false, subagent_id = "child-1" }, vendor: "codex");
+        var working = await h.PostAsync(new { session_id = Session, agent_id = "agent-1", waiting = false, subagent_id = "child-1" }, vendor: "codex");
+        var stopped = await h.PostAsync(new { session_id = Session, agent_id = "agent-1", waiting = true, subagent_id = "child-1" }, vendor: "codex");
 
-        await Assert.That(h.FromSubagent).IsEquivalentTo([false, true]);
+        await Assert.That(working.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(stopped.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(h.SubagentWork).IsEquivalentTo(["agent-1"]);
+        await Assert.That(h.Seen).IsEmpty();
     }
 
     /// A relay the ladder cannot place is not an error the hook can act on, so it is acknowledged

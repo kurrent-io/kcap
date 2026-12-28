@@ -76,6 +76,46 @@ public class PendingCardViewModelTests {
         });
     }
 
+    public enum Prompt { HeldHere, LivePermission, MarkedPermission, RecordedPermission, QuestionHeldHere, LiveQuestion }
+
+    static PendingPermissionRequest Entry(Prompt prompt) => prompt switch {
+        Prompt.HeldHere => PermissionEntries.Entry(),
+        Prompt.LivePermission => PermissionEntries.ServerEntry(),
+        Prompt.MarkedPermission => PermissionEntries.Recorded(answerable: true),
+        Prompt.RecordedPermission => PermissionEntries.Recorded(),
+        Prompt.QuestionHeldHere => PermissionEntries.Question(),
+        _ => PermissionEntries.ServerQuestion(),
+    };
+
+    /// A steered session's card offers answers where a hook waits on kcap's: anything this machine's daemon holds, and a
+    /// permission the server pushes live or marks. It says the session shows the prompt too. A question, and a permission
+    /// the session only recorded, wait in the session. Another agent's card says neither.
+    [Test]
+    [Arguments(Prompt.HeldHere, true)]
+    [Arguments(Prompt.LivePermission, true)]
+    [Arguments(Prompt.MarkedPermission, true)]
+    [Arguments(Prompt.RecordedPermission, false)]
+    [Arguments(Prompt.QuestionHeldHere, false)]
+    [Arguments(Prompt.LiveQuestion, false)]
+    public async Task A_steered_sessions_card_offers_answers_only_where_a_hook_waits_on_kcap(Prompt prompt, bool offered) {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var permissions = new FakePermissionService();
+            var entry = Entry(prompt);
+            var waiting = entry.IsQuestion ? "Waiting for an answer in the session" : "Waiting for approval in the session";
+            foreach (var attached in new[] { true, false }) {
+                var access = Observable.Return(AgentViewerAccess.Unrestricted with { AtTerminal = attached });
+                using PendingCardViewModel card = entry.IsQuestion
+                    ? new QuestionCardViewModel(entry, permissions, access)
+                    : new PermissionCardViewModel(entry, permissions, new BehaviorSubject<string?>(null), access);
+                var answers = !attached || offered;
+                await Assert.That(card.OffersAnswers).IsEqualTo(answers);
+                await Assert.That(card.CanAnswer).IsEqualTo(answers);
+                await Assert.That(card.WaitingOn).IsEqualTo(answers ? null : waiting);
+                await Assert.That(card.AlsoAtTerminal).IsEqualTo(attached && offered);
+            }
+        });
+    }
+
     /// The local lane is this machine's own daemon, so a remote agent's rights never bind its cards.
     [Test]
     public async Task Rights_bind_only_server_lane_cards() {

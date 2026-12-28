@@ -64,8 +64,11 @@ public record TranscriptBatch {
 }
 
 /// <summary>Who wrote a transcript line, when the recorder can place it: the dispatch that produced it, with the agent it
-/// was sent to, or a person at the terminal.</summary>
-public sealed record LineStamp(int LineNumber, Guid? DispatchId, string? AgentId, bool IsLocal);
+/// was sent to, or a person at the terminal. An unplaced line is a person's row the recorder could not place against any
+/// input it sent, which keeps the server from crediting it to the session's owner by default.</summary>
+public sealed record LineStamp(int LineNumber, Guid? DispatchId, string? AgentId, bool IsLocal, bool IsUnplaced = false) {
+    public static LineStamp Unplaced(int lineNumber) => new(lineNumber, null, null, IsLocal: false, IsUnplaced: true);
+}
 
 public record ErrorEntry(
         string         SessionId,
@@ -271,6 +274,10 @@ public class WatchState {
     // until its link POST succeeds, so a failed POST retries on the next scan (fail-open).
     public HashSet<string> PostedSubagentLinks { get; } = new(StringComparer.Ordinal);
 
+    // Whether an Antigravity watcher is done linking its own conversation under the one that started it: its database
+    // names no parent, or the link to the one it names was accepted.
+    public bool AntigravityParentSettled { get; set; }
+
     // Kiro turn anchors (the turn's final message_id) already streamed as a
     // synthetic KiroUsageBackfilled line, so a later drain never re-emits the same anchor. Mirrors
     // LastAntigravityGenIdx above, but keyed on the anchor string rather than a row index because
@@ -394,7 +401,6 @@ record RepoSessionDto(
         RepoSessionOwnerDto?      Owner,
         string?                   Vendor,
         string                    Status,
-        string                    AccessLevel,
         bool                      Stale,
         DateTimeOffset            StartedAt,
         DateTimeOffset?           EndedAt,
@@ -1169,6 +1175,10 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(LaunchKind))]
 [JsonSerializable(typeof(FindRepoForRemoteRequest))]
 [JsonSerializable(typeof(BorrowProbeResult))]
+[JsonSerializable(typeof(LocalIpc.CommandsQueryDto))]
+[JsonSerializable(typeof(LocalIpc.CommandsQueryReplyDto))]
+[JsonSerializable(typeof(LocalIpc.FilesQueryDto))]
+[JsonSerializable(typeof(Files.FileSearchResult))]
 [JsonSerializable(typeof(SendInputCommand))]
 [JsonSerializable(typeof(SendInputAcked))]
 [JsonSerializable(typeof(SendRawInputCommand))]
@@ -1238,6 +1248,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(ReportInputUnconfirmedRequest))]
 [JsonSerializable(typeof(bool))]
 [JsonSerializable(typeof(AgentStatusChanged))]
+[JsonSerializable(typeof(ReportAgentCommandsArgs))]
 [JsonSerializable(typeof(ReportAgentTerminalDialogArgs))]
 [JsonSerializable(typeof(AgentUnregistered))]
 [JsonSerializable(typeof(LaunchFailed))]
@@ -1248,6 +1259,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(PermissionDecision))]
 [JsonSerializable(typeof(RespondToPermissionRequest))]
 [JsonSerializable(typeof(HostedPermissionRequest))]
+[JsonSerializable(typeof(PermissionAnsweredAtTerminalRequest))]
 [JsonSerializable(typeof(PermissionResolution))]
 [JsonSerializable(typeof(EndAgentSessionResult))]
 [JsonSerializable(typeof(MachineIdFile))]
@@ -1311,6 +1323,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(IReadOnlyDictionary<string, string>))]
 [JsonSerializable(typeof(TelemetryStateFile))]
 [JsonSerializable(typeof(TelemetryDeviceIdFile))]
+[JsonSerializable(typeof(TelemetryRelayStateFile))]
 // UseStringEnumConverter=true matches the server's SignalR JSON protocol, which
 // serialises enums (e.g. LaunchKind) as camelCase strings. Without it the
 // source-gen LaunchKind JsonTypeInfo defaults to numeric and silently drops the
@@ -1403,12 +1416,15 @@ public readonly record struct RespondToPermissionRequest(
 /// binds hub-method arguments by count, so a record keeps the arity fixed at 1 and lets the wire
 /// contract gain fields without breaking mixed-version servers. Mirrors the server-side record of
 /// the same name in Capacitor.Server; property names must stay in sync (snake_case on the wire).
+/// <see cref="RequestId"/> is this daemon's own id for the request, which a server names it by so both
+/// lanes carry one id. An older server ignores it and returns an id of its own.
 /// </summary>
 public readonly record struct HostedPermissionRequest(
         string       SessionId,
         string?      ToolName,
         JsonElement? ToolInput,
-        JsonElement? Suggestions
+        JsonElement? Suggestions,
+        string?      RequestId = null
     );
 
 /// <summary>
@@ -1429,6 +1445,7 @@ public readonly record struct PermissionResolution(
 /// <see cref="RequestedSchema"/> is an OPTIONAL trailing field mirroring the server-side
 /// <c>AcpInteractionRequest.RequestedSchema</c> exactly (same name, position, and nullability); the
 /// server's <c>record</c> and this <c>readonly record struct</c> must keep the same JSON shape.
+/// <see cref="RequestId"/> is this daemon's own id for the interaction, as on <see cref="HostedPermissionRequest"/>.
 /// </summary>
 public readonly record struct AcpInteractionRequest(
         string                 AgentId,
@@ -1445,7 +1462,8 @@ public readonly record struct AcpInteractionRequest(
         // clamped daemon-side) — trailing additive nullables so every pre-existing construction
         // site and JSON payload stays valid; null means "no bound advertised".
         int?                   MinSelections = null,
-        int?                   MaxSelections = null
+        int?                   MaxSelections = null,
+        string?                RequestId = null
     );
 
 /// <summary>
@@ -1528,6 +1546,11 @@ public static class AcpEventKind {
     /// older server treats it as an unrecognised Kind (dropped, cursor still advances).</summary>
     public const string TokenUsage         = "token_usage";
 
+    /// <summary>What one finished turn was billed, from a vendor that bills in credits and reports no tokens
+    /// (Kiro), with its context fill. An older server treats it as an unrecognised Kind (dropped, cursor still
+    /// advances).</summary>
+    public const string CreditUsage        = "credit_usage";
+
     /// <summary>A subagent the hosted agent started: <see cref="AcpEventEnvelope.AgentId"/> names it,
     /// <see cref="AcpEventEnvelope.AgentType"/> its role. Its own events then carry that
     /// <see cref="AcpEventEnvelope.AgentId"/>. An older server treats it as an unrecognised Kind.</summary>
@@ -1586,7 +1609,7 @@ public readonly record struct AcpEventEnvelope(
         string? RawSessionId      = null,
         string? SessionMode       = null, // ACP session/new mode (agent|plan|ask)
 
-        // session_ended
+        // session_ended; subagent_completed, as one of SubagentEndReason's tokens
         string? EndReason         = null,
 
         // usage — context occupancy from the ACP Session Usage RFD. Additive and nullable, so
@@ -1636,6 +1659,12 @@ public readonly record struct AcpEventEnvelope(
         string? AgentId   = null,
         string? AgentType = null,
 
+        // credit_usage
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        double? Credits = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        double? ContextUsedPercent = null,
+
         // user_message — the vendor turn it opens. Sent only when set, so a server that predates it sees the
         // shape it always has.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -1653,7 +1682,18 @@ public readonly record struct AcpEventEnvelope(
 
         // user_message — the images it carried. Local to the desktop chat, never serialized.
         [property: JsonIgnore]
-        IReadOnlyList<PromptImage>? Images = null
+        IReadOnlyList<PromptImage>? Images = null,
+
+        // session_started — the machine, daemon, account and store the hosted agent ran in, which its owner's app
+        // needs to resume it there. Sent only when set, so a server that predates them sees the shape it always has.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? RecordingMachineId = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? RecordingDaemonName = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? RecordingAccountId = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? RecordingConfigDir = null
     );
 
 /// An image a prompt carried: its bytes when read from a local transcript, or the server stream that
@@ -1848,7 +1888,13 @@ public readonly record struct LaunchAgentCommand(
         Guid?             LaunchDispatchId = null,
         // Resume an ended session natively in its own directory. Sent only to a daemon advertising
         // DaemonConnect.SupportsResumeInPlace; a daemon that cannot carry it refuses the launch.
-        Resume.ResumeInPlaceLaunch? ResumeInPlace = null
+        Resume.ResumeInPlaceLaunch? ResumeInPlace = null,
+        // The kcap session id: minted for a launch that starts a session, the session's own for a resume. Null from an
+        // older server, where the daemon mints one for a fresh session itself.
+        string?           KcapSessionId = null,
+        // True only when the daemon's owner started this agent themselves. Null from an older server, and for an agent
+        // that another agent, a flow or another user started.
+        bool?             StartedByOwner = null
     );
 
 /// <summary>Caller-selected Codex launch posture. Valid ONLY for interactive, daemon-owned-worktree
@@ -1993,6 +2039,7 @@ public readonly record struct LiveAgentInfo(
         ulong?         IdleForMs    = null,
         bool?          TurnInFlight = null,
         string?        LaunchStage  = null,
+        bool?          TurnEndedQuietly = null,
         string?        AccountDirectory = null,
         string?        AccountId        = null,
         string?        AccountLabel     = null
@@ -2505,7 +2552,11 @@ public readonly record struct AgentRegistered(
         // agent that process carried on from after a session change. Null for any other agent.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SessionId       = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProcessKey      = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReplacesAgentId = null
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReplacesAgentId = null,
+        // The kcap session id of the session the agent launched in, when the daemon knows it.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? KcapSessionId   = null,
+        // What an attached agent's mod does besides taking text, from AttachedAgentControls.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Controls = null
     );
 
 public readonly record struct AgentStatusChanged(
@@ -2517,7 +2568,14 @@ public readonly record struct AgentStatusChanged(
 /// <summary>One slash command a hosted agent's harness offers, for the composer's `/` picker. JSON
 /// mirror of the server's <c>Capacitor.Api.Public.Abstractions.Agents.AgentSlashCommand</c> — the
 /// property names must keep matching that record.</summary>
-public record HostedAgentCommand(string Name, string? Description, string? ArgumentHint);
+/// <param name="BuiltIn">Whether it is the harness's own command, which runs only as the start of a message, rather than a
+/// skill or a custom one; null where the harness does not say.</param>
+public record HostedAgentCommand(
+        string  Name,
+        string? Description,
+        string? ArgumentHint,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? BuiltIn = null
+    );
 
 /// <summary>The daemon's post-launch report of a hosted agent's slash commands (an ACP
 /// available_commands_update, a Codex skills/list, a Claude probe). Single-record payload so the wire
@@ -2749,7 +2807,9 @@ public record AgentRunStarted(
 /// the claiming process, so its own ledger cannot say which process the server holds, and a wrong id hides the stop.</summary>
 public record AgentRunStopped(string? Reason, int? ExitCode, string? DaemonInstanceId = null);
 
-public record AgentRunHeartbeat(string? SessionId);
+public record AgentRunHeartbeat(
+        string? SessionId,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? KcapSessionId = null);
 
 /// <summary>
 /// Returned by the server's <c>EndAgentSession</c> SignalR hub method. Mirrors the

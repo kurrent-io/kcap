@@ -14,6 +14,10 @@ abstract record LocalEmbeddingAnswer {
     /// <summary>Embed with the built-in model, downloading it when it is not in place.</summary>
     public sealed record Builtin : LocalEmbeddingAnswer;
 
+    /// <summary>Embed with Cohere through the server's Cohere connection. Nothing is probed: while the connection cannot
+    /// embed, the server searches by keyword.</summary>
+    public sealed record Cohere : LocalEmbeddingAnswer;
+
     /// <summary>Nobody chose: a recorded choice stands, and with none recorded Ollama is used when it answers and the
     /// built-in model otherwise.</summary>
     public sealed record Default : LocalEmbeddingAnswer;

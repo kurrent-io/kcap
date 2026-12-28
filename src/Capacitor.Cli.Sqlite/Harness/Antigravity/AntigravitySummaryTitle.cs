@@ -15,7 +15,7 @@ public sealed class AntigravitySummaryTitle(string dbPath, string dashedConversa
     static AntigravitySummaryTitle() => SqliteNativeResolver.Register();
 
     public static AntigravitySummaryTitle? ForTranscript(string transcriptPath) =>
-        AntigravityPaths.SummaryDbFromTranscript(transcriptPath) is (var dbPath, var conversationId)
+        AntigravityPaths.SummaryDbFromTranscript(transcriptPath) is var (dbPath, conversationId)
             ? new AntigravitySummaryTitle(dbPath, conversationId)
             : null;
 

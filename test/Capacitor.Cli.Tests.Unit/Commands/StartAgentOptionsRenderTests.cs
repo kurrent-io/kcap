@@ -5,8 +5,10 @@ namespace Capacitor.Cli.Tests.Unit.Commands;
 public class StartAgentOptionsRenderTests {
     const string Here = "m-here";
 
-    static string Daemon(string name, string? machine, string vendors = """["claude","codex"]""", int active = 1, int max = 4, bool connected = true) =>
-        $$"""{"name":"{{name}}","connected":{{(connected ? "true" : "false")}},"machine_id":{{(machine is null ? "null" : $"\"{machine}\"")}},"active_agents":{{active}},"max_agents":{{max}},"supported_vendors":{{vendors}}}""";
+    static string Daemon(
+            string name, string? machine, string vendors = """["claude","codex"]""", int active = 1, int max = 4, bool connected = true,
+            string repos = """["/src/kcap"]""") =>
+        $$"""{"name":"{{name}}","platform":"darwin","connected":{{(connected ? "true" : "false")}},"machine_id":{{(machine is null ? "null" : $"\"{machine}\"")}},"active_agents":{{active}},"max_agents":{{max}},"supported_vendors":{{vendors}},"repo_paths":{{repos}}}""";
 
     static (string Text, bool IsError) Render(string body, string? machine = Here, string? driver = "claude") =>
         StartAgentOptionsTool.Render(200, body, machine, driver);
@@ -17,17 +19,42 @@ public class StartAgentOptionsRenderTests {
 
         await Assert.That(isError).IsFalse();
         await Assert.That(text).StartsWith("harness running this session: claude\n");
-        await Assert.That(text).Contains("- mac-studio: 1 of 4 agent slots in use; harnesses: claude, codex\n");
+        await Assert.That(text).Contains("- mac-studio (darwin): 1 of 4 agent slots in use; harnesses: claude, codex\n");
         await Assert.That(text).EndsWith(StartAgentOptionsTool.AskForHarness);
+        await Assert.That(text).DoesNotContain(StartAgentOptionsTool.ElsewhereHeading);
         await Assert.That(text).DoesNotContain("Several daemons");
     }
 
+    /// <summary>This machine's daemons come first and stay the choice; another machine's are listed
+    /// apart, with the repositories a start there may name.</summary>
     [Test]
-    public async Task Daemons_on_other_machines_are_left_out() {
-        var (text, _) = Render($"[{Daemon("mac-studio", Here)},{Daemon("laptop", "m-other")}]");
+    public async Task Daemons_on_other_machines_are_listed_apart_for_an_explicit_request() {
+        var (text, _) = Render($"[{Daemon("mac-studio", Here)},{Daemon("laptop", "m-other", repos: """["/src/kcap","/src/web"]""")}]");
 
-        await Assert.That(text).Contains("mac-studio");
-        await Assert.That(text).DoesNotContain("laptop");
+        var heading = text.IndexOf(StartAgentOptionsTool.ElsewhereHeading, StringComparison.Ordinal);
+
+        await Assert.That(heading).IsGreaterThan(text.IndexOf(StartAgentOptionsTool.AskForHarness, StringComparison.Ordinal));
+        await Assert.That(text[..heading]).DoesNotContain("laptop");
+        await Assert.That(text[heading..]).Contains("- laptop (darwin): 1 of 4 agent slots in use; harnesses: claude, codex\n  repositories:\n  - /src/kcap\n  - /src/web");
+        await Assert.That(text[heading..]).DoesNotContain("mac-studio");
+    }
+
+    [Test]
+    public async Task A_long_repository_list_is_cut_and_says_how_many_are_left_out() {
+        var repos = "[" + string.Join(",", Enumerable.Range(0, StartAgentOptionsTool.MaxListedRepositories + 2).Select(i => $"\"/src/r{i}\"")) + "]";
+
+        var (text, _) = Render($"[{Daemon("laptop", "m-other", repos: repos)}]");
+
+        await Assert.That(text).Contains($"/src/r{StartAgentOptionsTool.MaxListedRepositories - 1}\n");
+        await Assert.That(text).DoesNotContain($"/src/r{StartAgentOptionsTool.MaxListedRepositories}\n");
+        await Assert.That(text).Contains("(2 more; a start in an unlisted path is refused with the full list)");
+    }
+
+    [Test]
+    public async Task A_remote_daemon_with_no_repositories_says_a_start_there_is_refused() {
+        var (text, _) = Render($"[{Daemon("laptop", "m-other", repos: "[]")}]");
+
+        await Assert.That(text).Contains("repositories: none reported, so a start there is refused");
     }
 
     [Test]
@@ -37,8 +64,9 @@ public class StartAgentOptionsRenderTests {
         await Assert.That(isError).IsFalse();
         await Assert.That(text).Contains("No daemon of yours is connected on this machine");
         await Assert.That(text).Contains("`kcap daemon start -d`");
-        await Assert.That(text).Contains("1 of the user's daemons run on other machines");
-        await Assert.That(text).Contains("1 connected daemons do not report their machine");
+        await Assert.That(text).Contains(StartAgentOptionsTool.ElsewhereHeading);
+        await Assert.That(text).Contains("- laptop (darwin)");
+        await Assert.That(text).Contains("- old (darwin): 1 of 4 agent slots in use; harnesses: claude, codex (its machine is not reported: the daemon is too old)");
         await Assert.That(text).DoesNotContain(StartAgentOptionsTool.AskForHarness);
     }
 
@@ -54,14 +82,15 @@ public class StartAgentOptionsRenderTests {
         var (text, isError) = Render($"[{Daemon("laptop", "m-other")}]", machine: null);
 
         await Assert.That(isError).IsFalse();
-        await Assert.That(text).EndsWith(StartAgentOptionsTool.NoMachineId);
+        await Assert.That(text).Contains(StartAgentOptionsTool.NoMachineId);
+        await Assert.That(text).Contains("- laptop (darwin)");
     }
 
     [Test]
     public async Task A_full_daemon_is_called_at_capacity() {
         var (text, _) = Render($"[{Daemon("mac-studio", Here, active: 4, max: 4)}]");
 
-        await Assert.That(text).Contains("- mac-studio: at capacity (4 of 4 agent slots in use)");
+        await Assert.That(text).Contains("- mac-studio (darwin): at capacity (4 of 4 agent slots in use)");
     }
 
     /// <summary>A daemon configured with 0 has no limit, so it is never at capacity.</summary>
@@ -69,7 +98,7 @@ public class StartAgentOptionsRenderTests {
     public async Task A_daemon_with_no_limit_is_never_at_capacity() {
         var (text, _) = Render($"[{Daemon("mac-studio", Here, active: 7, max: 0)}]");
 
-        await Assert.That(text).Contains("- mac-studio: 7 agents running, no limit;");
+        await Assert.That(text).Contains("- mac-studio (darwin): 7 agents running, no limit;");
         await Assert.That(text).DoesNotContain("at capacity");
     }
 
@@ -93,7 +122,7 @@ public class StartAgentOptionsRenderTests {
         var (text, isError) = StartAgentOptionsTool.Render(200, $"[{Daemon("laptop", "m-other")}]", machine, "claude", "a1b2c3d4");
 
         await Assert.That(isError).IsFalse();
-        await Assert.That(text).EndsWith(StartAgentOptionsTool.HostingDaemonUnlisted);
+        await Assert.That(text).Contains(StartAgentOptionsTool.HostingDaemonUnlisted);
         await Assert.That(text).DoesNotContain("would be refused");
     }
 

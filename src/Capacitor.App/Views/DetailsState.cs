@@ -5,7 +5,7 @@ namespace Capacitor.App.Views;
 public sealed class DetailsState {
     readonly Dictionary<int, bool> _expanded = new();
 
-    public bool IsExpanded(int ordinal, bool isOpen) => _expanded.TryGetValue(ordinal, out var expanded) ? expanded : isOpen;
+    public bool IsExpanded(int ordinal, bool isOpen) => _expanded.GetValueOrDefault(ordinal, isOpen);
 
     public void Set(int ordinal, bool expanded) => _expanded[ordinal] = expanded;
 

@@ -1,4 +1,3 @@
-using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core;
 
 namespace Capacitor.App.Services;

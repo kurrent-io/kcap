@@ -92,7 +92,8 @@ internal sealed class ServerChatInput : ChatInput {
         try {
             var outcome = await _lane.DiscardQueuedInputAsync(_agentId, dispatchId, ct);
             if (outcome.Result == HubCallResult.Ok) return QueuedDiscard.Discarded;
-            if (IsAlreadyTaken(outcome)) return QueuedDiscard.Taken;
+            if (QueuedInputDiscard.IsAlreadyTaken(outcome)) return QueuedDiscard.Taken;
+            if (QueuedInputDiscard.IsHeldBySession(outcome)) return QueuedDiscard.Held;
             Console.Error.WriteLine($"kcap: discard {dispatchId} failed: {outcome.Result}: {outcome.Reason}");
             return QueuedDiscard.Kept;
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) { return QueuedDiscard.Kept; }
@@ -102,15 +103,9 @@ internal sealed class ServerChatInput : ChatInput {
         }
     }
 
-    /// A hosted agent's refusal only. An attached agent's is worded differently and keeps the row: its later delivery
-    /// state, a rejection among them, still has to reach the sender.
-    static bool IsAlreadyTaken(HubCallOutcome outcome) =>
-        outcome is { Result: HubCallResult.Failed, Reason: { } reason } && reason.Contains(AlreadyTaken, StringComparison.Ordinal);
-
-    internal const string AlreadyTaken = "The agent already has that message";
-
-    /// Escape is a PTY keystroke; a frame-driven harness has nothing it would reach.
-    public override bool CanInterrupt => _hasTerminal && CanAcceptText && _viewer.CanPressKeys;
+    /// Escape is a PTY keystroke; a frame-driven harness has nothing it would reach. An attached session's mod takes it
+    /// as an interrupt.
+    public override bool CanInterrupt => (_hasTerminal || _session?.ModInterrupts == true) && CanAcceptText && _viewer.CanPressKeys;
 
     public override string? ControlNote => _disposed || Availability == SendAvailability.Ended ? null
         : _viewer.InputHeld ? $"{_viewer.ApprovalMode}. {AgentViewerAccess.HeldReason}"
@@ -119,7 +114,7 @@ internal sealed class ServerChatInput : ChatInput {
     public override string Hint => _notice
         ?? (Availability == SendAvailability.Ready && !_viewer.CanSend ? AgentViewerAccess.ViewOnlyReason : null)
         ?? Availability switch {
-            SendAvailability.Ready   => "Enter sends · Shift+Enter for a new line",
+            SendAvailability.Ready   => ReadyHint,
             SendAvailability.Sending => "Sending…",
             SendAvailability.Ended   => EndedHint,
             _ when _session?.Status == AgentRow.DaemonDownStatus => DaemonDownHint,

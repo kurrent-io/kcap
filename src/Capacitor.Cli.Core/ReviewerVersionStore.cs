@@ -168,7 +168,7 @@ public static class ReviewerVersionAffirmations {
 
     /// <summary>Trimmed, or null when there is nothing there — whitespace-only is not a version.</summary>
     public static string? Normalize(string? version) =>
-        version is { Length: > 0 } v && v.Trim() is { Length: > 0 } t ? t : null;
+        version?.Trim() is { Length: > 0 } trimmed ? trimmed : null;
 
     /// <summary>Render for an operator-facing message.</summary>
     public static string Describe(string? version) => Normalize(version) ?? "<none>";

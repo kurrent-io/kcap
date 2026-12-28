@@ -1,4 +1,3 @@
-using Capacitor.App.Services;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;

@@ -15,8 +15,14 @@ internal sealed class IdeOutbox : IDisposable {
     }
 
     /// <param name="stillWanted">Asked again just before the message is written; false drops it.</param>
-    public void Send(string method, JsonNode parameters, Func<bool>? stillWanted = null) =>
-        _queue.Writer.TryWrite(() => _disposed || stillWanted?.Invoke() == false ? Task.CompletedTask : _notify(method, parameters));
+    /// <param name="written">Runs once the message is on the wire.</param>
+    public void Send(string method, JsonNode parameters, Func<bool>? stillWanted = null, Action? written = null) =>
+        _queue.Writer.TryWrite(async () => {
+            if (_disposed || stillWanted?.Invoke() == false) return;
+
+            await _notify(method, parameters);
+            written?.Invoke();
+        });
 
     /// <summary>Completes once everything queued before it has been written or dropped.</summary>
     public Task DrainAsync() {

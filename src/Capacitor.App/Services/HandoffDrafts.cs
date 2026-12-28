@@ -75,7 +75,7 @@ public sealed class HandoffDrafts : IDisposable {
             var now = _time.GetUtcNow();
             if (_recentFailures.Remove(id, out var failure) && now - failure.At <= PendingTtl) {
                 StoreFailed(sourceSessionId, Failed(draft, failure.Reason, resume));
-                if (resume) _resumeFailed.Add(sourceSessionId);
+                if (resume && !HandoffFailureText.RefusesOnlyForNow(failure.Reason)) _resumeFailed.Add(sourceSessionId);
                 return HandoffHold.AlreadyFailed;
             }
             var held = _pending[id] = new Held(sourceSessionId, draft, now, onFailed, resume);
@@ -93,15 +93,23 @@ public sealed class HandoffDrafts : IDisposable {
         return HandoffHold.AlreadyStarted;
     }
 
-    /// The source session of a draft a later failure handed back, on the UI thread, after the
-    /// hold's onFailed. Whichever composer calls TakeFailed first gets the draft.
+    /// The source session of a draft a later failure handed back, or of a Resume a refusal that holds only for now
+    /// cleared, on the UI thread, after the hold's onFailed. Whichever composer calls TakeFailed first gets the draft.
     public IObservable<string> FailedFor => _failedFor;
 
     /// A draft whose composer is gone before its launch settled, for the source's next composer. Called
     /// on the UI thread, so a composer the source already reopened hears of it through FailedFor.
     public void HoldFailed(string sourceSessionId, HandoffDraft draft) {
         lock (_lock) StoreFailed(sourceSessionId, draft);
-        _failedFor.OnNext(sourceSessionId);
+        Publish(sourceSessionId);
+    }
+
+    /// Under the lock disposal takes, so a notification queued past disposal does nothing. The lock is reentrant for a
+    /// subscriber that takes the draft back.
+    void Publish(string sourceSessionId) {
+        lock (_lock) {
+            if (!_disposed) _failedFor.OnNext(sourceSessionId);
+        }
     }
 
     /// Kept without telling FailedFor: a composer that cannot fit the draft yet takes it back itself.
@@ -157,14 +165,7 @@ public sealed class HandoffDrafts : IDisposable {
                     timer.Dispose();
                 }
             }
-            // Under the lock disposal takes, so a notification queued past disposal does nothing. The lock is reentrant
-            // for a subscriber that takes the draft back.
-            if (unsettled)
-                RxSchedulers.MainThreadScheduler.Schedule(() => {
-                    lock (_lock) {
-                        if (!_disposed) _failedFor.OnNext(held.SourceSessionId);
-                    }
-                });
+            if (unsettled) RxSchedulers.MainThreadScheduler.Schedule(() => Publish(held.SourceSessionId));
         }, null, PendingTtl, Timeout.InfiniteTimeSpan);
     }
 
@@ -214,20 +215,24 @@ public sealed class HandoffDrafts : IDisposable {
                 var failed = Failed(held.Draft, failure.Reason, held.Resume);
                 var worded = failed.Error!;
                 StoreFailed(held.SourceSessionId, failed);
-                if (held.Resume) _resumeFailed.Add(held.SourceSessionId);
+                if (held.Resume && !HandoffFailureText.RefusesOnlyForNow(failure.Reason)) _resumeFailed.Add(held.SourceSessionId);
                 return () => {
                     _directory?.RemovePlaceholder(id);
                     held.OnFailed?.Invoke(worded);
-                    _failedFor.OnNext(held.SourceSessionId);
+                    Publish(held.SourceSessionId);
                 };
             }
-            if (_resumesExpired.Remove(id, out var expiredResume)) _resumeFailed.Add(expiredResume.Source);
+            string? cleared = null;
+            if (_resumesExpired.Remove(id, out var expiredResume)) {
+                if (HandoffFailureText.RefusesOnlyForNow(failure.Reason)) cleared = expiredResume.Source;
+                else _resumeFailed.Add(expiredResume.Source);
+            }
             _recentFailures[id] = (failure.Reason, now);
             foreach (var stale in _recentFailures.Where(kv => now - kv.Value.At > PendingTtl).Select(kv => kv.Key).ToList())
                 _recentFailures.Remove(stale);
             foreach (var stale in _pending.Where(kv => now - kv.Value.At > PendingTtl).Select(kv => kv.Key).ToList())
                 _pending.Remove(stale);
-            return null;
+            return cleared is null ? null : () => Publish(cleared);
         }
     }
 

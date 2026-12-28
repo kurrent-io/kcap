@@ -23,7 +23,7 @@ public class AgentDirectoryStateTransitionTests {
     };
 
     static RepoSessionDto Listed(string id = "S", string status = "active", string cwd = "/r", string branch = "listed") => new() {
-        SessionId = id, Status = status, Cwd = cwd, Branch = branch, AccessLevel = "full", Vendor = "claude", Title = "Recorded title",
+        SessionId = id, Status = status, Cwd = cwd, Branch = branch, Vendor = "claude", Title = "Recorded title",
         Owner = new() { UserId = "me", DisplayName = "Original owner" },
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
         EndedAt = status == "active" ? null : DateTimeOffset.UnixEpoch,
@@ -103,7 +103,6 @@ public class AgentDirectoryStateTransitionTests {
         await Assert.That(row.OwnerName).IsEqualTo(update == AgentOrigin.Server ? "New owner" : "Original owner");
         await Assert.That(row.OwnerIsViewer).IsTrue();
         await Assert.That(row.LastActivityAt).IsEqualTo(update == AgentOrigin.Server ? DateTime.UnixEpoch.AddHours(1) : DateTime.UnixEpoch);
-        await Assert.That(row.AccessLevel).IsEqualTo(row.Origin == AgentOrigin.Server ? "full" : null);
         await Assert.That(row.Status).IsEqualTo(row.Origin == AgentOrigin.Server && (phase is "finished" or "restored") ? "Completed" : "Running");
         if (update == AgentOrigin.Local) {
             await Assert.That(row.RepoPath).IsEqualTo("/updated");
@@ -219,11 +218,15 @@ public class AgentDirectoryStateTransitionTests {
         await Assert.That(directory.Rows.Lookup("server:S").Value.IsEndedSession).IsEqualTo(ended);
     }
 
+    /// <summary>A server that encodes ACP ids lists a hosted Kiro KAS session under a token of its <c>sess_</c> id,
+    /// while the daemon reports the same session by that id, whose canonical form is its UUID.</summary>
     [Test]
     [Arguments("sess-1", false)]
     [Arguments("sess-1", true)]
     [Arguments("0D1E2F30-4455-6677-8899-AABBCCDDEEFF", false)]
     [Arguments("0D1E2F30-4455-6677-8899-AABBCCDDEEFF", true)]
+    [Arguments("sess_0d1e2f30-4455-6677-8899-aabbccddeeff", false)]
+    [Arguments("sess_0d1e2f30-4455-6677-8899-aabbccddeeff", true)]
     public async Task A_stop_before_the_first_listing_keeps_checkout_and_exact_reported_identity(string sent, bool token) {
         var (local, _, sessions, time, directory) = Build("recorded");
         using var ownedDirectory = directory;
@@ -231,7 +234,7 @@ public class AgentDirectoryStateTransitionTests {
         sessions.LiveCache.Clear();
         sessions.MineLiveCache.Clear();
         var own = SessionIds.Canonical(sent)!;
-        var listed = token ? SessionIds.ServerToken(own) : own;
+        var listed = token ? SessionIds.ServerToken(sent.StartsWith("sess_", StringComparison.Ordinal) ? sent : own) : own;
         local.Agents.AddOrUpdate(Local(session: sent));
         directory.NoteFinished(sent);
         local.Agents.RemoveKey("local");

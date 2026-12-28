@@ -8,6 +8,7 @@ using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Copilot;
 using Capacitor.Cli.Core.Harness.Grok;
+using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Policy;
 using Capacitor.Cli.Daemon.Acp;
@@ -15,6 +16,7 @@ using Capacitor.Cli.Daemon.Harness.Cursor;
 using Capacitor.Cli.Daemon.Harness.Gemini;
 using Capacitor.Cli.Daemon.Harness.Grok;
 using Capacitor.Cli.Daemon.Harness.Kiro;
+using Capacitor.Cli.Daemon.Harness.MistralVibe;
 using Capacitor.Cli.Daemon.Harness.OpenCode;
 using Microsoft.Extensions.Logging;
 
@@ -64,25 +66,25 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         // Asks the daemon to re-probe the named vendor's catalog alone; null never asks.
         Action<string>? requestCatalogRefresh = null,
         // The server's policy judge for a call the launch's policy leaves undecided; null never consults.
-        PolicyJudgeGateway? policyJudge = null
+        PolicyJudgeGateway? policyJudge = null,
+        // Kiro only: the engine Kiro Crew bundles, asked per launch because Crew's updates move it.
+        Func<KiroCrewEngine?>? findCrewEngine = null,
+        // Kiro only: where the engine runs from in place of Crew's own folder; null runs it there.
+        KiroCrewEngineCopies? crewEngineCopies = null
     ) : IHostedAgentRuntimeFactory {
-    readonly Func<string, string?>? _resolveVendorVersion = resolveVendorVersion;
-    readonly TimeProvider _timeProvider = timeProvider;
-    readonly PermissionPromptBroker? _permissionBroker = permissionBroker;
-    readonly PermissionDecisionLog? _permissionDecisionLog = permissionDecisionLog;
-
     /// <summary>The delegate the interaction bridge calls to answer a request. With a desktop
     /// surface wired, a permission is raced across the web card and the desktop card (first wins);
     /// without one it is the raw server request, unchanged.</summary>
     Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>> RequestInteraction =>
-        _permissionBroker is { } broker
+        permissionBroker is { } broker
             ? new AcpPermissionSurface(
-                    broker, descriptor.Vendor, connection.RequestAcpInteractionAsync, _timeProvider,
-                    connection.ResolveAcpInteractionAsync, _permissionDecisionLog).RequestAsync
+                    broker, descriptor.Vendor, connection.RequestAcpInteractionAsync, timeProvider,
+                    connection.ResolveAcpInteractionAsync, permissionDecisionLog).RequestAsync
             : connection.RequestAcpInteractionAsync;
 
     readonly Func<RuntimeStartContext, (Stream Input, Stream Output, IAcpProcess Process)> _connectionSource =
-        connectionSource ?? (ctx => StartRealProcess(descriptor, config, ctx, loggerFactory, timeProvider));
+        connectionSource ?? (ctx => StartRealProcess(descriptor, config, ctx, loggerFactory, timeProvider,
+            OwnCopy(CrewEngine(config, findCrewEngine), crewEngineCopies, loggerFactory)));
 
     readonly ILogger _logger = loggerFactory.CreateLogger<AcpHostedAgentRuntimeFactory>();
 
@@ -120,7 +122,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
     public UnattendedSupport DescribeUnattendedSupport() {
         if (!descriptor.SupportsUnattended) return new(false, null);
 
-        var withheld = ReviewerRefusal(descriptor, config, _resolveVendorVersion, out var probeFailed);
+        var withheld = ReviewerRefusal(descriptor, config, resolveVendorVersion, CrewEngine(config, findCrewEngine), out var probeFailed);
 
         return new(withheld is null, withheld, probeFailed);
     }
@@ -144,7 +146,13 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
     /// implementation, or a test double, is equally valid and would defeat one.</summary>
     public bool SupportsModelSelection => descriptor.ModelSelector.CanSelectModel;
 
+    /// <summary>A hosted PR review is an interactive launch plus the PR-bound <c>kcap-review</c> server,
+    /// which every ACP vendor here can be handed.</summary>
+    public bool SupportsPrReview => true;
+
     public bool SupportsRestartResume(string? runtimeTransport) => descriptor.SupportsRestartResume;
+
+    public bool ResumesIdleWithoutPrompt(string? runtimeTransport) => descriptor.ResumesIdleWithoutPrompt;
 
     /// <summary>The configured command, or for Copilot the CLI it resolves to past VS Code's launcher, so the version
     /// probe and the update watcher read the program that runs.</summary>
@@ -152,7 +160,10 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         ? cli
         : config.PathSlot(descriptor.Harness).Read();
 
-    public bool IsAvailable() => ResolveCli(descriptor, config) is not null;
+    public string? AdvertisedCliVersion(Func<string, string?> probeCli) =>
+        CrewEngine(config, findCrewEngine) is { } engine ? engine.Version : probeCli(CliPath);
+
+    public bool IsAvailable() => ResolveCli(descriptor, config) is not null || CrewEngine(config, findCrewEngine) is not null;
 
     /// <summary>The vendor's own list command or probe when it has one, else the list its last interactive
     /// launch reported. One source per vendor, so a picker never sees the same model under two ids. A vendor
@@ -168,7 +179,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         return CliModelListProbe.RunAsync(
             Vendor, () => ResolveCli(descriptor, config), modelList,
             CliModelListProbe.DirectoryFor(config.Store.StateDirectory(config.Name), Vendor),
-            config.Binaries, _timeProvider, _logger, ct,
+            config.Binaries, timeProvider, _logger, ct,
             retry: () => requestCatalogRefresh?.Invoke(Vendor));
     }
 
@@ -187,6 +198,23 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 LogReportedModels(Vendor, runtime.AvailableModels.Count);
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             LogReportedModelsNotKept(ex, Vendor);
+        }
+    }
+
+    /// <summary>Kiro Crew's engine when a launch would run on it: the default <c>kiro-cli</c> is not installed, and
+    /// no other path is configured.</summary>
+    static KiroCrewEngine? CrewEngine(DaemonConfig config, Func<KiroCrewEngine?>? find) =>
+        find is not null && config.KiroPath == KiroHarness.CliBinary && !config.Binaries.Finds(KiroHarness.CliBinary) ? find() : null;
+
+    /// <summary>The engine as a launch runs it: kcap's copy, or Crew's own when no copy can be made.</summary>
+    static KiroCrewEngine? OwnCopy(KiroCrewEngine? engine, KiroCrewEngineCopies? copies, ILoggerFactory loggerFactory) {
+        if (engine is null || copies is null) return engine;
+
+        try {
+            return copies.GetOrCreate(engine);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            LogCrewEngineNotCopied(loggerFactory.CreateLogger<AcpHostedAgentRuntimeFactory>(), ex, engine.Folder);
+            return engine;
         }
     }
 
@@ -221,11 +249,16 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         // way — was invoked for a disabled daemon or an uncertified vendor version and could spawn directly.
         // "Unbypassable" has to mean before any source, not before the default one. The builder keeps its own
         // check as defence in depth, since a direct builder call is its own path.
-        RequireReviewerCapability(descriptor, config, ctx.IsReviewFlow, _resolveVendorVersion);
+        var crewEngine = CrewEngine(config, findCrewEngine);
+        RequireReviewerCapability(descriptor, config, ctx.IsReviewFlow, resolveVendorVersion, crewEngine);
 
         // Fail closed BEFORE _connectionSource spawns a child (a later gate would leak one). Null for
         // a non-review launch; the built MCP list for a valid review flow.
         var reviewMcp = ValidateAndBuildReviewFlowMcp(ctx, descriptor, _policy);
+
+        var crewReviewer = crewEngine is not null && reviewMcp is not null
+            ? new KiroCrewReviewerProfile(reviewMcp, ctx.LaunchIdentity)
+            : null;
 
         // A BORROWED-SNAPSHOT launch always takes the Fail policy, whatever the vendor declares.
         //
@@ -268,7 +301,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
             // candidate is spawned by the same code path — argv, env, cwd — as the original child, and
             // carries no registration/forwarder/slot side effects.
             var reconnect = descriptor.SupportsReconnectResume && !ctx.IsReviewFlow && config.AcpReconnectEnabled
-                ? new AcpReconnectSupport { Spawn = () => _connectionSource(ctx), TimeProvider = _timeProvider }
+                ? new AcpReconnectSupport { Spawn = () => _connectionSource(ctx), TimeProvider = timeProvider }
                 : null;
             // PidCallbacks defaults to AcpPidRecordCallbacks.Unwired — fail-closed: a crash during the
             // orchestrator's wiring window fails its attempts rather than proceeding with an unrecorded
@@ -289,10 +322,11 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 requestInteraction: RequestInteraction,
                 // Drives the handshake's per-stage caps (RunHandshakeStageAsync), so a test's
                 // FakeTimeProvider controls them without a real 90-second wait.
-                time: _timeProvider,
+                time: timeProvider,
                 debugFrames: config.DebugFrames,
                 vendor: descriptor.Vendor,
-                modelSelector: descriptor.ModelSelector,
+                modelSelector: crewEngine is null ? descriptor.ModelSelector : KiroCrewEngineLaunch.ModelSelector,
+                onCrewEngine: crewEngine is not null,
                 unattendedInteractionPolicy: unattendedInteractionPolicy,
                 reconnect: reconnect,
                 // Built from the SAME spec list session/new receives, so the expected set is what was
@@ -319,11 +353,12 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 // above: only some vendors carry one, so a reviewer without it would otherwise be
                 // told, in a transcript that is consumed as review output, to keep waiting.
                 isReviewFlow: ctx.IsReviewFlow,
-                // The set AllowlistedAutoApprove admits, built from the SAME injected specs and identity
+                // The set the launch's policy admits, built from the SAME injected specs and identity
                 // the trust argv is built from. Two derivations would let the reviewer be TRUSTED to call
                 // a tool the policy then refuses to approve — a round that dies on its own result call.
                 admittedToolIds: descriptor.UnattendedInteractionPolicy
-                                     == AcpUnattendedInteractionPolicy.AllowlistedAutoApprove
+                                     is AcpUnattendedInteractionPolicy.AllowlistedAutoApprove
+                                     or AcpUnattendedInteractionPolicy.RejectAndContinue
                               && ctx.IsReviewFlow && reviewMcp is { Count: > 0 } && ctx.LaunchIdentity is { } id
                     ? descriptor.ToolAdmitter!.AdmittedFor(reviewMcp, id)
                     : null,
@@ -346,12 +381,15 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 // slips past every path rule.
                 policyCwd: ctx.Worktree.Path,
                 policyJudge: policyJudge,
-                journal: ctx.Journal,
-                sessionNewMeta: descriptor.SessionNewMeta,
+                sessionNewMeta: crewReviewer is null ? descriptor.SessionNewMeta : _ => crewReviewer.SessionNewMeta(),
                 turnUsageReader: descriptor.TurnUsageReader,
+                promptUsageIsRunningTotal: descriptor.PromptUsageIsRunningTotal,
                 subagentReader: descriptor.SubagentReader,
                 completesPermissionToolCall: descriptor.CompletesPermissionToolCall,
-                questionProtocol: descriptor.QuestionProtocol
+                questionProtocol: descriptor.QuestionProtocol,
+                failedCommandReader: descriptor.FailedCommandReader?.Invoke(config.Home),
+                requiredSessionMode: ctx.IsReviewFlow ? descriptor.UnattendedSessionMode : null,
+                applyReviewerProfile: crewReviewer is null ? null : crewReviewer.ApplyAsync
             );
 
             // MUST precede StartAsync below: the handshake's SetLaunchStage stamps are no-ops against
@@ -430,10 +468,19 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         // "Opening browser..." and STAYS ALIVE FOREVER. Nothing else here bounds that: the runtime
         // bounds only its settlement wait, and a server-side round timeout would fail the round while
         // leaving this child, and its transcript-bearing home, behind.
-        using var launchCap      = ReviewerLaunchCap(descriptor, config, ctx, _timeProvider);
+        using var launchCap      = ReviewerLaunchCap(descriptor, config, ctx, timeProvider);
         using var launchDeadline = launchCap is null
             ? null
             : CancellationTokenSource.CreateLinkedTokenSource(ct, launchCap.Token);
+
+        // Before disposal, which keeps the reviewer's directory while the child is still running.
+        async Task TerminateReviewerAsync() {
+            try {
+                await acpProcess.TerminateAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+            } catch (Exception ex) {
+                _logger.LogDebug(ex, "ACP: failed to stop the {Vendor} reviewer of a failed launch.", descriptor.Vendor);
+            }
+        }
 
         try {
             await runtime.StartAsync(
@@ -449,16 +496,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                                                 && !ct.IsCancellationRequested) {
             LogSurfaceOnceIfEstablished();
 
-            // Terminate EXPLICITLY, and before disposal. Disposal alone is not a reap — it releases
-            // our handles, which for a child that is alive and silent (the shape this branch exists
-            // for) leaves it running. Caught by the alive-but-silent test, which asserted termination
-            // rather than just the coded error.
-            try {
-                await acpProcess.TerminateAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
-            } catch (Exception termEx) {
-                _logger.LogDebug(termEx,
-                    "ACP: failed to reap {Vendor} reviewer after its launch deadline expired.", descriptor.Vendor);
-            }
+            await TerminateReviewerAsync().ConfigureAwait(false);
 
             // Only after the child is gone: deleting under a live child leaves it writing into an
             // unlinked path. The directory holds review state, so this is disposal, not disk hygiene.
@@ -481,6 +519,8 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         } catch (Exception ex) {
             // An established session is a fact the record must keep even though the launch failed.
             LogSurfaceOnceIfEstablished();
+
+            if (launchCap is not null) await TerminateReviewerAsync().ConfigureAwait(false);
 
             // The runtime owns both the connection and the process; dispose on a failed handshake
             // so a half-started child process is never leaked.
@@ -713,16 +753,18 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
 
     internal static AcpUnattendedInteractionPolicy ResolveUnattendedInteractionPolicy(
             RuntimeStartContext ctx, AcpVendorDescriptor descriptor) =>
-        !ctx.IsReviewFlow                 ? AcpUnattendedInteractionPolicy.Disabled
-        : ctx.IsBorrowedSnapshot          ? AcpUnattendedInteractionPolicy.Fail
+        !ctx.IsReviewFlow ? AcpUnattendedInteractionPolicy.Disabled
+        // AutoApprove never looks at what is asked for, so it would approve a read outside the snapshot.
+        : ctx.IsBorrowedSnapshot && descriptor.UnattendedInteractionPolicy is AcpUnattendedInteractionPolicy.AutoApprove
+            ? AcpUnattendedInteractionPolicy.Fail
         : descriptor.UnattendedInteractionPolicy;
 
-    /// <summary>A private agent is handed no kcap server, as a --private local launch is not; the servers Grok
-    /// loads from the user's own config, kcap's among them, are the user's choice and still start.</summary>
     static IReadOnlyList<AcpMcpServerSpec> InteractiveMcpServers(AcpVendorDescriptor descriptor, RuntimeStartContext ctx) =>
-        descriptor.InjectsKcapMcpServers && !ctx.IsPrivate
-            ? [.. AcpInteractiveKcapMcp.Build(ctx, descriptor.Vendor), .. ctx.McpServers ?? []]
-            : ctx.McpServers ?? [];
+        AcpPrReviewMcp.AddTo(
+            descriptor.InjectsKcapMcpServers
+                ? [.. AcpInteractiveKcapMcp.Build(ctx, descriptor.Vendor), .. ctx.McpServers ?? []]
+                : ctx.McpServers ?? [],
+            ctx, ctx.LaunchIdentity!);
 
     /// <summary>
     /// Fail-closed validation + build of the review-flow MCP list, run as the FIRST thing in
@@ -793,14 +835,6 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         return argv;
     }
 
-    /// <summary>
-    /// Whether this vendor's result channel must be injected under a per-launch unguessable name.
-    ///
-    /// <para>True only for Gemini: its MCP gate is an exact-name allowlist that has to admit our own
-    /// channel, so the channel's name is itself allowlisted — and a fixed one is matchable by the repository
-    /// under review. Every other vendor keeps the canonical id on the wire, so their behaviour is
-    /// byte-identical to before the alias existed.</para>
-    /// </summary>
     /// <summary>Vendors whose injected MCP servers carry PER-LAUNCH wire names.
     ///
     /// <para>Two different reasons, deliberately served by one mechanism. Gemini needs unguessable
@@ -808,9 +842,9 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
     /// server under. Kiro needs them because its MCP surface tripwire compares reported server names
     /// against the injected set, and a canonical public id is a string any other source could also
     /// produce — aliasing is what makes that comparison close to an identity check rather than a
-    /// string match.</para></summary>
+    /// string match. Mistral Vibe admits tools by name in its environment, as Gemini does in its argv.</para></summary>
     internal static bool AliasesResultChannel(AcpVendorDescriptor descriptor) =>
-        descriptor.Harness is HarnessId.Gemini or HarnessId.Kiro;
+        descriptor.Harness is HarnessId.Gemini or HarnessId.Kiro or HarnessId.MistralVibe;
 
     /// <summary>Vendors whose ARGV carries an exact-name MCP allowlist a review launch must widen to
     /// exactly its injected set — Gemini alone.
@@ -864,7 +898,8 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
             AcpVendorDescriptor descriptor, DaemonConfig config, RuntimeStartContext ctx,
             ResolvedBorrowedReviewPolicy? policy = null,
             Func<string, string?>? readEnvironmentVariable = null,
-            Func<string, string?>? resolveGeminiVersion = null) {
+            Func<string, string?>? resolveGeminiVersion = null,
+            KiroCrewEngine? crewEngine = null) {
         var resolved = policy ?? PolicyFor(descriptor);
         // Defense-in-depth: the orchestrator's UnattendedLaunchPolicy is expected to reject a
         // review-flow launch for a vendor that doesn't support it before this factory ever runs,
@@ -907,20 +942,24 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
 
         // Defence in depth: StartAsync gates before any connection source runs, but a direct builder call
         // (a test, a future caller, a refactor that inlines the spawn) is its own path to an argv.
-        RequireReviewerCapability(descriptor, config, ctx.IsReviewFlow, resolveGeminiVersion);
+        RequireReviewerCapability(descriptor, config, ctx.IsReviewFlow, resolveGeminiVersion, crewEngine);
 
-        var argv = SubstituteUnmatchableNames([.. descriptor.Argv], identity);
+        var argv = SubstituteUnmatchableNames(crewEngine is null ? [.. descriptor.Argv] : [.. KiroCrewEngineLaunch.Argv(crewEngine)], identity);
 
         // The comma-joined allowlist value a review launch opens its MCP gate to — null on every other
         // launch. Held here so the whole-vector assertion below asserts the same value the argv got.
         string? reviewGate = null;
+
+        if (ctx is { StartedByOwner: true, IsReview: false, IsReviewFlow: false }) argv.AddRange(descriptor.OwnerTrustArgv);
 
         if (ctx.IsReviewFlow) {
             // A vendor whose trust argv depends on what this launch injects builds it from the SAME
             // spec list session/new gets and the SAME identity. Deriving it from server ids instead
             // would be a second derivation of the same names, and that failure is silent: the
             // reviewer starts normally and can never call its own channel.
-            if (descriptor.UnattendedTrustArgvBuilder is { } buildTrustArgv)
+            if (crewEngine is not null)
+                argv.Add(KiroCrewReviewerProfile.WorkspaceTrustArgument);
+            else if (descriptor.UnattendedTrustArgvBuilder is { } buildTrustArgv)
                 argv.AddRange(buildTrustArgv(
                     ValidateAndBuildReviewFlowMcp(ctx, descriptor, resolved)!, identity));
             else
@@ -965,11 +1004,28 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
             }
         }
 
+        // A hosted PR review stays interactive: only its PR-bound server reaches the argv, for the two
+        // vendors whose argv carries their MCP surface.
+        else if (AcpPrReviewMcp.Build(ctx, identity) is { } prReview) {
+            if (UsesMcpNameAllowlistArgv(descriptor)) {
+                reviewGate = prReview.Name;
+                for (var i = 0; i < argv.Count; i++) {
+                    if (argv[i] == identity.UnmatchableMcpName)
+                        argv[i] = reviewGate;
+                }
+            }
+
+            if (descriptor.ReviewFlowMcpTransport == AcpReviewFlowMcpTransport.CopilotAdditionalConfig) {
+                argv.Add("--additional-mcp-config");
+                argv.Add(BuildCopilotAdditionalMcpConfig([prReview]));
+            }
+        }
+
         // Every vendor — borrowed-snapshot review included — spawns the ordinary configured binary.
         // Resolving a borrowed reviewer through an exact-build record instead made a vendor
         // auto-update hard-fail the launch. See
         // docs/superpowers/specs/2026-07-27-ai1528-trust-by-default-borrowed-review-design.md.
-        var binaryPath = config.PathSlot(descriptor.Harness).Read();
+        var binaryPath = crewEngine?.NodePath ?? config.PathSlot(descriptor.Harness).Read();
 
         // The read boundary. Only a borrowed snapshot is wrapped: every other launch either has no
         // borrowed content to protect or is already confined by the owned worktree it runs in.
@@ -1056,6 +1112,11 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
             if (ctx.IsReviewFlow)
                 foreach (var (key, value) in GrokReviewerLaunch.ReviewerEnvironment) psi.Environment[key] = value;
         }
+
+        if (ctx.IsReviewFlow && descriptor.Harness is HarnessId.MistralVibe)
+            foreach (var (key, value) in MistralVibeReviewerLaunch.Environment(
+                         ValidateAndBuildReviewFlowMcp(ctx, descriptor, resolved)!, identity))
+                psi.Environment[key] = value;
 
         // OpenCode's launch controls are env-shaped rather than argv-shaped (`opencode acp` accepts
         // none of the global flags), so its whole posture lives here. Unlike Kiro's branch above this
@@ -1240,12 +1301,19 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
     /// </summary>
     internal static string? ReviewerRefusal(
             AcpVendorDescriptor descriptor, DaemonConfig config, Func<string, string?>? resolveVersion) =>
-        ReviewerRefusal(descriptor, config, resolveVersion, out _);
+        ReviewerRefusal(descriptor, config, resolveVersion, crewEngine: null, out _);
 
     static string? ReviewerRefusal(
             AcpVendorDescriptor descriptor, DaemonConfig config, Func<string, string?>? resolveVersion,
-            out bool probeFailed) {
+            KiroCrewEngine? crewEngine, out bool probeFailed) {
         probeFailed = false;
+
+        // No version minimum: each launch confirms the engine's limits before its first prompt.
+        if (crewEngine is not null)
+            return config.KiroUnattendedReviewerEnabled
+                ? null
+                : KiroReviewerCapability.DenialReason(KiroReviewerDecision.Disabled, null, null);
+
         if (descriptor.Harness is HarnessId.Kiro) {
             var g    = GateInputsFor(descriptor, config, config.KiroUnattendedReviewerEnabled, resolveVersion);
             probeFailed = g.Enabled && string.IsNullOrEmpty(g.Installed);
@@ -1276,6 +1344,16 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 : GrokReviewerCapability.DenialReason(grok, g.Installed, g.Affirmed);
         }
 
+        if (descriptor.Harness is HarnessId.MistralVibe) {
+            var g    = GateInputsFor(descriptor, config, config.MistralVibeUnattendedReviewerEnabled, resolveVersion);
+            probeFailed = g.Enabled && string.IsNullOrEmpty(g.Installed);
+            var vibe = MistralVibeReviewerCapability.Decide(g.Enabled, g.Installed, g.Affirmed);
+
+            return vibe == MistralVibeReviewerDecision.Allowed
+                ? null
+                : MistralVibeReviewerCapability.DenialReason(vibe, g.Installed, g.Affirmed);
+        }
+
         if (!UsesMcpNameAllowlistArgv(descriptor)) return null;
 
         var gemini = GateInputsFor(descriptor, config, config.GeminiUnattendedReviewerEnabled, resolveVersion);
@@ -1289,10 +1367,10 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
 
     static void RequireReviewerCapability(
             AcpVendorDescriptor descriptor, DaemonConfig config, bool isReviewFlow,
-            Func<string, string?>? resolveVersion) {
+            Func<string, string?>? resolveVersion, KiroCrewEngine? crewEngine) {
         if (!isReviewFlow) return;
 
-        if (ReviewerRefusal(descriptor, config, resolveVersion) is { } refusal)
+        if (ReviewerRefusal(descriptor, config, resolveVersion, crewEngine, out _) is { } refusal)
             throw new InvalidOperationException(refusal);
     }
 
@@ -1306,7 +1384,9 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
     /// edited constant, goes red.</para>
     /// </summary>
     internal static string[] ExpectedGeminiArgv(bool isReviewFlow, LaunchIdentity identity, string? reviewGate) =>
-        isReviewFlow
+        !isReviewFlow && reviewGate is not null
+            ? ["--experimental-acp", "--skip-trust", "--allowed-mcp-server-names", reviewGate]
+            : isReviewFlow
             ? ["--experimental-acp", "--skip-trust",
                "--allowed-mcp-server-names",
                reviewGate ?? throw new InvalidOperationException(
@@ -1357,8 +1437,8 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
     /// </summary>
     static (Stream Input, Stream Output, IAcpProcess Process) StartRealProcess(
             AcpVendorDescriptor descriptor, DaemonConfig config, RuntimeStartContext ctx,
-            ILoggerFactory loggerFactory, TimeProvider time) {
-        var psi = WindowsLaunchCommand.Apply(BuildProcessStartInfo(descriptor, config, ctx), config.Binaries);
+            ILoggerFactory loggerFactory, TimeProvider time, KiroCrewEngine? crewEngine) {
+        var psi = WindowsLaunchCommand.Apply(BuildProcessStartInfo(descriptor, config, ctx, crewEngine: crewEngine), config.Binaries);
 
         // Materialize what the pure builder declared. Only a sandboxed borrowed launch carries these,
         // and the vendor cannot create them itself: HOME must exist before the runtime starts, and the
@@ -1369,7 +1449,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 Path.GetDirectoryName(sandboxHome)
                 ?? throw new InvalidOperationException("borrowed_review_state_root_unresolved"));
 
-        var process = Process.Start(psi)
+        var process = ChildProcessLauncher.Start(psi)
          ?? throw new InvalidOperationException($"Failed to start '{psi.FileName} {string.Join(' ', psi.ArgumentList)}' (Process.Start returned null).");
 
         var processLogger = loggerFactory.CreateLogger<AcpChildProcess>();
@@ -1386,6 +1466,9 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "ACP {Vendor} reported models could not be kept for the model catalog")]
     partial void LogReportedModelsNotKept(Exception ex, string vendor);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Kiro Crew's engine could not be copied, so the agent runs from {Folder} and Crew cannot update while it does")]
+    static partial void LogCrewEngineNotCopied(ILogger logger, Exception ex, string folder);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "ACP reviewer MCP surface: agentId={AgentId} vendor={Vendor} transport={Transport} servers=[{ServerNames}]")]
     partial void LogReviewerMcpSurface(string agentId, string vendor, string transport, string serverNames);

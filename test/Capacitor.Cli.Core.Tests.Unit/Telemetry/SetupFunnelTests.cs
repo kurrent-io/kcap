@@ -1,4 +1,8 @@
 using Capacitor.Cli.Core.Auth;
+using Capacitor.Cli.Core.LocalEdition;
+using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Telemetry.Catalog;
+using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TUnit.Assertions.Enums;
 
@@ -7,62 +11,225 @@ namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
 public class SetupFunnelTests {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
-    TelemetryProbe StartCapturing() => TelemetryProbe.Live("setup", Config.Root);
+    TelemetryProbe StartCapturing(TimeProvider? time = null) => TelemetryProbe.Live("setup", Config.Root, time: time);
 
+    /// <summary>An ordered funnel converts on step order, so the sequence is compared in order.</summary>
     [Test]
     public async Task Happy_path_emits_the_full_sequence() {
-        var probe = StartCapturing();
+        var probe  = StartCapturing();
+        var funnel = probe.Funnel;
 
-        probe.Telemetry.Funnel.Started(hasExistingProfile: false, serverUrlProvided: false, noPrompt: false);
-        probe.Telemetry.Funnel.SigninOpened("browser", "workos");
-        probe.Telemetry.Funnel.SigninCompleted("workos");
-        probe.Telemetry.Funnel.TenantNone("workos");
-        probe.Telemetry.Funnel.WorkspaceOffered();
-        probe.Telemetry.Funnel.WorkspaceRequested();
-        probe.Telemetry.Funnel.WorkspaceProvisioned();
-        probe.Telemetry.Funnel.Succeeded(agentsConfigured: 3);
+        funnel.Started(hasExistingProfile: false, serverUrlProvided: false, noPrompt: false);
+        funnel.SigninStarted(SigninMode.Browser, SigninProvider.WorkOS);
+        funnel.SigninFinished(EventResult.Success, SigninProvider.WorkOS, null, hasWorkspace: false);
+        funnel.WorkspaceOffered();
+        funnel.WorkspaceAnswered(WorkspaceChoice.Create);
+        funnel.WorkspaceFinished(EventResult.Success, null);
+        funnel.Finished(EventResult.Success, TelemetryEdition.Cloud, null, agentsConfigured: 3);
 
-        // CollectionOrdering.Matching: IsEquivalentTo defaults to set comparison (any order) and
-        // would pass even on a transposed sequence — this is exactly the funnel's ordering that
-        // matters (a PostHog ordered funnel converts on step order, not just step presence).
         await Assert.That(probe.Names).IsEquivalentTo(new[] {
-            "cli_setup_started", "cli_setup_signin_opened", "cli_setup_signin_completed",
-            "cli_setup_tenant_none", "cli_setup_workspace_offered", "cli_setup_workspace_requested",
-            "cli_setup_workspace_provisioned", "cli_setup_succeeded",
+            "setup_started", "setup_signin_started", "setup_signin_finished", "setup_workspace_offered",
+            "setup_workspace_answered", "setup_workspace_finished", "setup_finished",
         }, CollectionOrdering.Matching);
+        await Assert.That(probe.Only("setup_signin_finished").Properties["has_workspace"]!.GetValue<bool>()).IsFalse();
+        var finished = probe.Only("setup_finished").Properties;
+        await Assert.That(finished["result"]!.GetValue<string>()).IsEqualTo("success");
+        await Assert.That(finished["edition"]!.GetValue<string>()).IsEqualTo("cloud");
+        await Assert.That(finished["agents_configured"]!.GetValue<int>()).IsEqualTo(3);
     }
 
     [Test]
-    public async Task Abandoned_at_signup_stops_after_the_offer() {
-        var probe = StartCapturing();
+    [Arguments("GitHubApp", "github")]
+    [Arguments("github", "github")]
+    [Arguments("GITHUB", "github")]
+    [Arguments("WorkOS", "workos")]
+    [Arguments("workos", "workos")]
+    [Arguments("None", "other")]
+    [Arguments("/Users/x", "other")]
+    public async Task Mappings_sign_in_provider(string provider, string wire) =>
+        await Assert.That(SigninProviders.From(provider).Wire()).IsEqualTo(wire);
 
-        probe.Telemetry.Funnel.Started(false, false, false);
-        probe.Telemetry.Funnel.SigninCompleted("workos");
-        probe.Telemetry.Funnel.TenantNone("workos");
-        probe.Telemetry.Funnel.WorkspaceOffered();
-        probe.Telemetry.Funnel.WorkspaceDeclined();
+    [Test]
+    [Arguments("invalid", "invalid_name")]
+    [Arguments("blocked", "invalid_name")]
+    [Arguments("taken", "name_taken")]
+    [Arguments("unavailable", "name_taken")]
+    [Arguments("conflict", "name_taken")]
+    [Arguments("reserved", "name_reserved")]
+    [Arguments("invite_required", "invite_required")]
+    [Arguments("invalid_code", "invalid_code")]
+    [Arguments("code_exhausted", "code_exhausted")]
+    [Arguments("free_unavailable", "free_unavailable")]
+    [Arguments("forbidden", "forbidden")]
+    [Arguments("unreachable", "unreachable")]
+    [Arguments("availability_unreachable", "unreachable")]
+    [Arguments("poll_timeout", "timeout")]
+    [Arguments("http_5xx", "server_error")]
+    [Arguments("active_no_org", "server_error")]
+    [Arguments("provisioning_failed", "server_error")]
+    [Arguments("http_4xx", "other")]
+    [Arguments("not_found", "other")]
+    [Arguments("invalid_request", "other")]
+    [Arguments("slug_too_short_for_acme", "other")]
+    [Arguments("/Users/x", "other")]
+    public async Task Mappings_workspace_error(string reason, string wire) =>
+        await Assert.That(WorkspaceErrors.From(reason).Wire()).IsEqualTo(wire);
 
-        await Assert.That(probe.Events[^1].Name).IsEqualTo("cli_setup_workspace_declined");
-        await Assert.That(probe.Names.Any(n => n == "cli_setup_succeeded")).IsFalse();
+    [Test]
+    [Arguments("cli_missing", "cli_missing")]
+    [Arguments("spawn_failed", "spawn_failed")]
+    [Arguments("no_failure_line", "no_failure_line")]
+    [Arguments("other", "other")]
+    [Arguments("/Users/x", "other")]
+    public async Task Mappings_local_install_error(string code, string wire) =>
+        await Assert.That(LocalInstallErrors.From(code).Wire()).IsEqualTo(wire);
+
+    /// <summary>Every failure code the installer can send keeps its own value.</summary>
+    [Test]
+    public async Task Mappings_local_install_error_keep_every_installer_code() {
+        var codes = Enum.GetValues<LocalInstallFailureCode>().Select(c => c.Wire()).ToList();
+
+        await Assert.That(codes.Count).IsEqualTo(23);
+        await Assert.That(codes.Where(c => LocalInstallErrors.From(c).Wire() != c)).IsEmpty();
     }
 
     [Test]
-    public async Task Provisioning_failure_carries_a_reason() {
+    public async Task Durations_are_buckets() {
+        var time  = new FakeTimeProvider();
+        var probe = StartCapturing(time);
+
+        probe.Funnel.Started(false, false, false);
+        time.Advance(TimeSpan.FromSeconds(3));
+        probe.Funnel.Finished(EventResult.Success, TelemetryEdition.Local, null, 0);
+
+        var props = probe.Only("setup_finished").Properties;
+        await Assert.That(props["duration_bucket"]!.GetValue<string>()).IsEqualTo("1_5s");
+        await Assert.That(props.ContainsKey("duration_ms")).IsFalse();
+    }
+
+    /// <summary>A run reports its end once, and only a run that started reports one.</summary>
+    [Test]
+    public async Task Finished_is_sent_once_per_started_run() {
         var probe = StartCapturing();
 
-        probe.Telemetry.Funnel.WorkspaceFailed("slug_taken");
+        probe.Funnel.Finished(EventResult.Success, TelemetryEdition.None, null, 0);
+        probe.Funnel.Started(false, false, false);
+        probe.Funnel.Finished(EventResult.Error, TelemetryEdition.None, null, 0);
+        probe.Funnel.Finished(EventResult.Success, TelemetryEdition.None, null, 0);
+        probe.Funnel.Interrupted(130);
 
-        await Assert.That(probe.Events[^1].Name).IsEqualTo("cli_setup_workspace_failed");
-        await Assert.That(probe.Events[^1].Properties["reason"]!.GetValue<string>()).IsEqualTo("slug_taken");
+        await Assert.That(probe.Only("setup_finished").Properties["result"]!.GetValue<string>()).IsEqualTo("error");
+    }
+
+    /// <summary>An interrupt exits without running <c>finally</c>; the exit handler still ends an open run.</summary>
+    [Test]
+    [Arguments(130, "cancelled")]
+    [Arguments(1, "error")]
+    public async Task An_open_run_ends_with_the_process(int exitCode, string result) {
+        var probe = StartCapturing();
+
+        probe.Funnel.Started(false, false, false);
+        probe.Funnel.Interrupted(exitCode);
+
+        await Assert.That(probe.Only("setup_finished").Properties["result"]!.GetValue<string>()).IsEqualTo(result);
+    }
+
+    /// <summary>A process ending during a discovery sign-in ends it ahead of the run's own end, with its provider and
+    /// nothing else: an interrupt or a clean exit as cancelled, a crash as failed. A login, which opens no run, still ends its sign-in.</summary>
+    [Test]
+    [Arguments(true, 130, "cancelled", null)]
+    [Arguments(false, 130, "cancelled", null)]
+    [Arguments(true, 0, "cancelled", null)]
+    [Arguments(true, 1, "error", "failed")]
+    [Arguments(false, 1, "error", "failed")]
+    public async Task An_exit_ends_an_open_sign_in_before_the_run(bool setup, int exitCode, string result, string? errorKind) {
+        var probe = StartCapturing();
+        if (setup) probe.Funnel.Started(false, false, false);
+        probe.Funnel.SigninStarted(SigninMode.Browser, SigninProvider.GitHub);
+
+        probe.Funnel.Interrupted(exitCode);
+        probe.Funnel.Interrupted(exitCode);
+
+        await Assert.That(probe.Names.Where(n => n is "setup_signin_finished" or "setup_finished").ToList())
+            .IsEquivalentTo(setup ? new List<string> { "setup_signin_finished", "setup_finished" } : ["setup_signin_finished"], CollectionOrdering.Matching);
+        var finished = probe.Only("setup_signin_finished").Properties;
+        await Assert.That(finished["result"]!.GetValue<string>()).IsEqualTo(result);
+        await Assert.That(finished["provider"]!.GetValue<string>()).IsEqualTo("github");
+        await Assert.That(finished["error_kind"]?.GetValue<string>()).IsEqualTo(errorKind);
+        await Assert.That(finished.ContainsKey("has_workspace")).IsFalse();
+        await Assert.That(finished.ContainsKey("duration_bucket")).IsTrue();
+    }
+
+    /// <summary>A sign-in ends once: one the run already ended is not ended again by the interrupt, and one the
+    /// interrupt ended is not ended again by the run.</summary>
+    [Test]
+    public async Task A_sign_in_ends_once_between_the_run_and_an_interrupt() {
+        var probe = StartCapturing();
+
+        probe.Funnel.SigninStarted(SigninMode.Browser, SigninProvider.WorkOS);
+        probe.Funnel.SigninFinished(EventResult.Success, SigninProvider.WorkOS, null, hasWorkspace: true);
+        probe.Funnel.Interrupted(130);
+        probe.Funnel.SigninStarted(SigninMode.Device, SigninProvider.WorkOS);
+        probe.Funnel.Interrupted(130);
+        probe.Funnel.SigninFinished(EventResult.Success, SigninProvider.WorkOS, null, hasWorkspace: true);
+
+        await Assert.That(probe.Captured("setup_signin_finished").Select(e => e.Properties["result"]!.GetValue<string>()).ToList())
+            .IsEquivalentTo(["success", "cancelled"], CollectionOrdering.Matching);
+    }
+
+    /// <summary>Every discovery result ends a started sign-in exactly once, whichever provider and however it stopped.</summary>
+    [Test]
+    [Arguments("github", "committed", "success//true")]
+    [Arguments("github", "cancelled", "cancelled//")]
+    [Arguments("github", "denied", "error/denied/")]
+    [Arguments("github", "no_tenants", "success//false")]
+    [Arguments("github", "other", "success//")]
+    [Arguments("github", "unreachable", "error/failed/")]
+    [Arguments("github", "config_unreadable", "error/failed/")]
+    [Arguments("github", "profile_changed", "error/failed/")]
+    [Arguments("workos", "cancelled", "cancelled//")]
+    [Arguments("workos", "other", "error/failed/")]
+    [Arguments("workos", "unreachable", "error/failed/")]
+    public async Task Every_discovery_result_finishes_the_sign_in_once(string provider, string outcome, string expected) {
+        var probe = StartCapturing();
+        AuthResult result = outcome switch {
+            "committed"         => new AuthResult.Committed("acme", "https://acme.kcap.ai", AuthProvider.GitHubApp, "ana", []),
+            "cancelled"         => new AuthResult.Cancelled(),
+            "denied"            => new AuthResult.Failed("denied", AuthFailureReason.SigninDenied),
+            "no_tenants"        => new AuthResult.Failed("none", AuthFailureReason.NoTenantsFound),
+            "unreachable"       => new AuthResult.Failed("down", AuthFailureReason.Unreachable),
+            "config_unreadable" => new AuthResult.Failed("config", AuthFailureReason.ConfigUnreadable),
+            "profile_changed"   => new AuthResult.Failed("moved", AuthFailureReason.ProfileChanged),
+            _                   => new AuthResult.Failed("other"),
+        };
+        var signin = SigninProviders.From(provider);
+
+        probe.Funnel.SigninStarted(SigninMode.Browser, signin);
+        DiscoverySigninOutcome.Settle(probe.Funnel, signin, result);
+        DiscoverySigninOutcome.Settle(probe.Funnel, signin, result);
+
+        var props = probe.Only("setup_signin_finished").Properties;
+        await Assert.That($"{props["result"]}/{props["error_kind"]}/{props["has_workspace"]}").IsEqualTo(expected);
+    }
+
+    /// <summary>A sign-in WorkOS discovery already ended is not ended again by its caller.</summary>
+    [Test]
+    public async Task A_sign_in_already_finished_is_not_settled_again() {
+        var probe = StartCapturing();
+
+        probe.Funnel.SigninStarted(SigninMode.Browser, SigninProvider.WorkOS);
+        probe.Funnel.SigninFinished(EventResult.Success, SigninProvider.WorkOS, null, hasWorkspace: false);
+        DiscoverySigninOutcome.Settle(probe.Funnel, SigninProvider.WorkOS, new AuthResult.Failed("declined"));
+
+        await Assert.That(probe.Captured("setup_signin_finished").Count).IsEqualTo(1);
     }
 
     [Test]
     public async Task Started_carries_its_entry_conditions() {
         var probe = StartCapturing();
 
-        // Mixed, not all-true: all-true would pass under a transposed mapping (e.g.
-        // ["no_prompt"] = serverUrlProvided) just as easily as the correct one.
-        probe.Telemetry.Funnel.Started(hasExistingProfile: true, serverUrlProvided: false, noPrompt: true);
+        // Mixed, so a transposed mapping fails.
+        probe.Funnel.Started(hasExistingProfile: true, serverUrlProvided: false, noPrompt: true);
 
         var props = probe.Events[0].Properties;
         await Assert.That(props["has_existing_profile"]!.GetValue<bool>()).IsTrue();
@@ -70,18 +237,24 @@ public class SetupFunnelTests {
         await Assert.That(props["no_prompt"]!.GetValue<bool>()).IsTrue();
     }
 
+    /// <summary>Workspace creation's duration runs from the answer to create, and a failure before it has none.</summary>
     [Test]
-    public async Task Succeeded_reports_a_count_not_vendor_names() {
-        var probe = StartCapturing();
+    public async Task Workspace_duration_runs_from_the_answer_to_create() {
+        var time  = new FakeTimeProvider();
+        var probe = StartCapturing(time);
 
-        probe.Telemetry.Funnel.Succeeded(agentsConfigured: 4);
+        probe.Funnel.WorkspaceFinished(EventResult.Error, WorkspaceErrorKind.InvalidName);
+        probe.Funnel.WorkspaceAnswered(WorkspaceChoice.Create);
+        time.Advance(TimeSpan.FromSeconds(40));
+        probe.Funnel.WorkspaceFinished(EventResult.Success, null);
 
-        await Assert.That(probe.Events[^1].Properties["agents_configured"]!.GetValue<int>()).IsEqualTo(4);
+        var finished = probe.Captured("setup_workspace_finished");
+        await Assert.That(finished[0].Properties.ContainsKey("duration_bucket")).IsFalse();
+        await Assert.That(finished[0].Properties["error_kind"]!.GetValue<string>()).IsEqualTo("invalid_name");
+        await Assert.That(finished[1].Properties["duration_bucket"]!.GetValue<string>()).IsEqualTo("30s_2m");
     }
 
-    // Guards collisions with events OTHER producers own: the server's own cli_setup_completed,
-    // and cli_auth_return, which kcap-web's Worker emits and the CLI never does. Two producers
-    // sharing a name would double-count across two different persons.
+    // The server's own events and kcap-web's cli_auth_return have other producers; sharing a name double-counts.
     [Test]
     public async Task No_funnel_event_collides_with_a_server_event_name() {
         string[] serverEvents = [
@@ -91,37 +264,18 @@ public class SetupFunnelTests {
             "cli_auth_return",
         ];
 
-        var probe = StartCapturing();
-        probe.Telemetry.Funnel.Started(false, false, false);
-        probe.Telemetry.Funnel.SigninOpened("browser", "workos");
-        probe.Telemetry.Funnel.SigninCompleted("workos");
-        probe.Telemetry.Funnel.SigninFailed("timeout");
-        probe.Telemetry.Funnel.TenantNone("workos");
-        probe.Telemetry.Funnel.WorkspaceOffered();
-        probe.Telemetry.Funnel.WorkspaceDeclined();
-        probe.Telemetry.Funnel.WorkspaceRedirected();
-        probe.Telemetry.Funnel.WorkspaceRequested();
-        probe.Telemetry.Funnel.WorkspaceProvisioned();
-        probe.Telemetry.Funnel.WorkspaceFailed("poll_timeout");
-        probe.Telemetry.Funnel.Succeeded(1);
+        var setup = TelemetryCatalog.Current.Events.Select(e => e.Name).Where(n => n.StartsWith("setup_", StringComparison.Ordinal)).ToList();
 
-        // Without this, an Emit that silently no-ops would leave the sink empty and the loop below
-        // would assert nothing — a test that cannot fail. 12 = the 12 calls above.
-        await Assert.That(probe.Events.Count).IsEqualTo(12);
-
-        foreach (var e in probe.Events)
-            await Assert.That(serverEvents.Contains(e.Name)).IsFalse();
+        await Assert.That(setup.Count).IsEqualTo(12);
+        await Assert.That(setup.Intersect(serverEvents)).IsEmpty();
     }
 
-    // Call-site coverage, not just SetupFunnel's statics: every test above calls SetupFunnel
-    // directly, so a wiring defect inside WorkOSDiscovery.DiscoverAsync itself — e.g. the original
-    // bug of anchoring signin_completed/signin_failed on the overall outcome instead of the
-    // live-auth result — was invisible to this suite. A zero-tenant, no-provisioner run reaches
-    // the legacy "ask your admin" dead-end (NoTenants) despite sign-in having fully succeeded,
-    // which is exactly the case that anchoring on the overall outcome gets wrong.
+    /// <summary>A zero-tenant run with no provisioner dead-ends, yet sign-in itself worked: it finishes as a success
+    /// with no workspace.</summary>
     [Test]
-    public async Task WorkOSDiscovery_emits_signin_completed_before_tenant_none_for_a_zero_tenant_run() {
+    public async Task WorkOSDiscovery_reports_a_zero_tenant_sign_in_as_a_success_without_a_workspace() {
         var probe = StartCapturing();
+        probe.Funnel.SigninStarted(SigninMode.Browser, SigninProvider.WorkOS);
 
         var proxy = Substitute.For<IAuthProxyClient>();
         proxy.DiscoverWorkOSTenantsAsync(Arg.Any<string>(), Arg.Any<string>())
@@ -133,30 +287,27 @@ public class SetupFunnelTests {
             ()     => Task.FromResult<WorkOSAuthResponse?>(new WorkOSAuthResponse { AccessToken = "acc", RefreshToken = "rt" }),
             (_, _) => Task.FromResult<WorkOSAuthResponse?>(null), TimeProvider.System);
 
-        // No provisioner passed -> the legacy "ask your admin" dead-end -> NoTenants, even though
-        // sign-in itself worked fine.
         await Assert.That(flow).IsTypeOf<WorkOSDiscoveryFlow.NoTenants>();
-
-        await Assert.That(probe.Names).IsEquivalentTo(
-            new[] { "cli_setup_signin_completed", "cli_setup_tenant_none" }, CollectionOrdering.Matching);
+        var finished = probe.Only("setup_signin_finished").Properties;
+        await Assert.That(finished["result"]!.GetValue<string>()).IsEqualTo("success");
+        await Assert.That(finished["provider"]!.GetValue<string>()).IsEqualTo("workos");
+        await Assert.That(finished["has_workspace"]!.GetValue<bool>()).IsFalse();
     }
 
     [Test]
-    public async Task Local_install_events_carry_their_plan_code_and_lock() {
+    public async Task WorkOSDiscovery_reports_a_failed_sign_in() {
         var probe = StartCapturing();
+        probe.Funnel.SigninStarted(SigninMode.Browser, SigninProvider.WorkOS);
 
-        probe.Telemetry.Funnel.LocalInstallStarted();
-        probe.Telemetry.Funnel.LocalInstallFailed("lifecycle_busy", locked: true);
-        probe.Telemetry.Funnel.LocalInstallRetried();
-        probe.Telemetry.Funnel.LocalInstallCommitted("recovered");
+        await WorkOSDiscovery.DiscoverAsync(
+            "https://auth.kcap.ai", new ProxyConfigResponse { WorkOSClientId = "client_d" },
+            Substitute.For<IAuthProxyClient>(), Substitute.For<ITenantPicker>(), probe.Telemetry.Funnel,
+            ()     => Task.FromResult<WorkOSAuthResponse?>(null),
+            (_, _) => Task.FromResult<WorkOSAuthResponse?>(null), TimeProvider.System);
 
-        await Assert.That(probe.Names).IsEquivalentTo(new[] {
-            "cli_setup_local_install_started", "cli_setup_local_install_failed",
-            "cli_setup_local_install_retried", "cli_setup_local_install_committed",
-        }, CollectionOrdering.Matching);
-        var failed = probe.Only("cli_setup_local_install_failed").Properties;
-        await Assert.That(failed["code"]!.GetValue<string>()).IsEqualTo("lifecycle_busy");
-        await Assert.That(failed["locked"]!.GetValue<bool>()).IsTrue();
-        await Assert.That(probe.Only("cli_setup_local_install_committed").Properties["plan"]!.GetValue<string>()).IsEqualTo("recovered");
+        var finished = probe.Only("setup_signin_finished").Properties;
+        await Assert.That(finished["result"]!.GetValue<string>()).IsEqualTo("error");
+        await Assert.That(finished["error_kind"]!.GetValue<string>()).IsEqualTo("failed");
+        await Assert.That(finished.ContainsKey("has_workspace")).IsFalse();
     }
 }

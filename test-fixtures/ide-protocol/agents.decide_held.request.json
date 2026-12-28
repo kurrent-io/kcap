@@ -1,0 +1,10 @@
+{
+  "jsonrpc": "2.0",
+  "id": 35,
+  "method": "agents/decide_held",
+  "params": {
+    "agent_id": "0f8b7c6d5e4a4b3c9d2e1f0a9b8c7d6e",
+    "dispatch_id": "3c1d6a2e-8b4f-4e0a-9a7b-5d2c1e0f9a8b",
+    "decision": "approve"
+  }
+}

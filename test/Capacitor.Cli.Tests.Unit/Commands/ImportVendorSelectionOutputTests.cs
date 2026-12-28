@@ -66,6 +66,23 @@ public class ImportVendorSelectionOutputTests : IDisposable {
                     .Contains("--cursor, --antigravity specified but no matching installation detected on this machine.");
     }
 
+    /// <summary>A harness can keep its history in several places, and is here when any one of them is.</summary>
+    [Test]
+    public async Task a_harness_found_in_one_of_its_places_is_not_reported_missing() {
+        await Run(new Source(HarnessId.Cursor, IsAvailable: false), new Source(HarnessId.Cursor, IsAvailable: true));
+
+        await Assert.That(_terminal.Error.ToString()).DoesNotContain("not detected on this machine");
+    }
+
+    [Test]
+    public async Task a_harness_missing_from_all_its_places_is_named_once() {
+        await Run(new Source(HarnessId.Cursor, IsAvailable: false), new Source(HarnessId.Cursor, IsAvailable: false));
+
+        await Assert.That(_terminal.Error.ToString())
+                    .Contains("--cursor specified but no matching installation detected on this machine.")
+                    .And.DoesNotContain("--cursor, --cursor");
+    }
+
     /// A harness that has never run has no history folder. Discovery answers that with an empty report
     /// and exit 0, which a caller reads as no history; a non-zero exit would read as a failed scan.
     [Test]

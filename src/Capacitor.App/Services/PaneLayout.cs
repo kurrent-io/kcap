@@ -1,8 +1,7 @@
 namespace Capacitor.App.Services;
 
 /// The window's side panes, the session rail on the left and the work-context pane every session
-/// view shows on the right, and the width of the chat column between them. One instance per window,
-/// so each retained session view follows it.
+/// view shows on the right. One instance per window, so each retained session view follows it.
 public sealed class PaneLayout {
     public const double RailMinWidth = 330;
     public const double ContextMinWidth = 320;
@@ -20,13 +19,6 @@ public sealed class PaneLayout {
     // How a pane dragged below its minimum looks until it is released and hides.
     public const double HidingOpacity = 0.4;
 
-    // The chat column's share of the chat's width; the agent's lane is a fixed width inside it.
-    public const double ChatColumnDefaultFraction = 0.75;
-    // Neither gets narrower than an agent's message was before the column: this, or the chat less
-    // its 22px gutters when that is narrower. It is also the lane's default.
-    public const double ChatMessageMinWidth = 660;
-    public const double ChatMessageGutters = 44;
-
     // Layout rounding can lay a pane at its minimum out a fraction below it; a click on its splitter
     // must not hide it.
     const double HideTolerance = 1;
@@ -37,8 +29,6 @@ public sealed class PaneLayout {
     public bool RailCollapsed { get; set => Set(ref field, value); }
     public double ContextWidth { get; set => Set(ref field, value); } = ContextMinWidth;
     public bool ContextCollapsed { get; set => Set(ref field, value); }
-    public double ChatColumnFraction { get; set => Set(ref field, value); } = ChatColumnDefaultFraction;
-    public double ChatLaneWidth { get; set => Set(ref field, value); } = ChatMessageMinWidth;
 
     /// What the rail leaves beside it: the launcher's minimum, or a session's beside the open work-context pane.
     public double RailRestMinWidth =>

@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -24,7 +25,7 @@ internal sealed partial class AgyTurnProcess : IAgyTurnProcess, IAgyTurnDiagnost
     readonly ManagedChildProcess _child;
 
     internal AgyTurnProcess(ProcessStartInfo psi, string prompt, ILogger logger, TimeProvider time)
-        : this(Process.Start(psi) ?? throw new InvalidOperationException(
+        : this(ChildProcessLauncher.Start(psi) ?? throw new InvalidOperationException(
                    $"antigravity_turn_spawn_failed: '{psi.FileName}' did not start (Process.Start returned null)."),
                prompt, logger, time) { }
 

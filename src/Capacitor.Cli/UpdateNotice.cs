@@ -12,7 +12,7 @@ namespace Capacitor.Cli;
 /// with <c>kcap status</c>'s own version line so the two surfaces don't double-print.
 /// </summary>
 internal static class UpdateNotice {
-    static readonly object _gate = new();
+    static readonly Lock _gate = new();
 
     static Task<UpdateCommand.UpdateCheckResult?>? _sharedCheck;
 
@@ -44,7 +44,7 @@ internal static class UpdateNotice {
     internal static bool IsHumanFacing(string command, string[] args, bool appBundled) {
         if (appBundled) return false;
         if (CrashReporter.FailOpenCommands.Contains(command)) return false;
-        if (command is "mcp" or "watch" or "daemon" or "muse-assistant" or "grok-bot" or "ide") return false;
+        if (command is "mcp" or "watch" or "daemon" or "muse-assistant" or "grok-bot" or "ide" or "vibe-subagents") return false;
         if (command is "update" or "uninstall") return false;
         if (args.Contains("--no-update-check")) return false;
 

@@ -7,7 +7,7 @@ namespace Capacitor.Cli.Recording.Tests.Unit.Harness.Kiro;
 
 /// <summary>
 /// Covers the live-watch Kiro usage-backfill synthetic line:
-/// <see cref="KiroLiveUsage.BuildKiroUsageBackfillLine"/> builds the JSONL the server
+/// <see cref="KiroUsage.BackfillLine"/> builds the JSONL the server
 /// recognizes, and <see cref="KiroLiveUsage.AppendKiroUsageBackfillLines"/> reads the
 /// sidecar <c>{id}.json</c> via <see cref="KiroUsage.AnchorMap"/>
 /// and emits one line per NOT-yet-emitted anchor, tracked on
@@ -16,7 +16,7 @@ namespace Capacitor.Cli.Recording.Tests.Unit.Harness.Kiro;
 public class KiroLiveUsageBackfillTests {
     [Test]
     public async Task build_line_carries_anchor_credits_and_context() {
-        var line = KiroLiveUsage.BuildKiroUsageBackfillLine("msg-42", credits: 1.5, contextPct: 37.0);
+        var line = KiroUsage.BackfillLine("msg-42", credits: 1.5, contextPct: 37.0);
         var node = JsonNode.Parse(line)!;
         await Assert.That(node["kind"]!.GetValue<string>()).IsEqualTo("KiroUsageBackfilled");
         await Assert.That(node["data"]!["message_id"]!.GetValue<string>()).IsEqualTo("msg-42");
@@ -26,7 +26,7 @@ public class KiroLiveUsageBackfillTests {
 
     [Test]
     public async Task build_line_omits_context_when_absent() {
-        var line = KiroLiveUsage.BuildKiroUsageBackfillLine("msg-1", credits: 0.5, contextPct: null);
+        var line = KiroUsage.BackfillLine("msg-1", credits: 0.5, contextPct: null);
         var node = JsonNode.Parse(line)!;
         await Assert.That(node["data"]!["context_usage_percentage"]).IsNull();
     }

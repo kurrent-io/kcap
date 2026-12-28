@@ -543,7 +543,7 @@ public class PullRequestContextViewModelTests {
         h.Source.Capability = PullRequestCapabilityKind.Supported;
         h.Source.CapabilityRetryAt = null;
         var discoveries = h.Source.Discoveries;
-        h.Vm.Reconnected();
+        h.Vm.ServerReconnected();
 
         await WaitUntilAsync(() => h.Vm is { CanReveal: true, IsReading: false }, what: "rediscovered on reconnect");
         await Assert.That(h.Source.Discoveries).IsGreaterThan(discoveries);
@@ -1486,6 +1486,1200 @@ public class PullRequestContextViewModelTests {
         await Assert.That(h.Vm.Selected!.Subject.Number).IsEqualTo(2);
         await h.Dispose();
     });
+
+    [Test]
+    public Task Unified_pagers_keep_independent_cursors_and_order_checks_for_the_current_head() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        try {
+            h.Source.TotalPages = 3;
+            h.Source.PageItems = (section, cursor, _) => section == "checks" ? [.. CheckPage(cursor)] : null;
+            static PullRequestCheckDto[] CheckPage(string? cursor) => [new() {
+                Id = cursor ?? "first", Name = cursor is null ? "Compile" : cursor.EndsWith('1') ? "Integration" : "Formatting",
+                Outcome = cursor is null ? "success" : cursor.EndsWith('1') ? "pending" : "failure",
+                Status = cursor?.EndsWith('1') == true ? "in_progress" : "completed", Availability = "available",
+            }];
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            await Assert.That(h.Source.Pages).IsEqualTo(0);
+            page.Checks.FirstCommand.Execute(null);
+            page.Reviews.FirstCommand.Execute(null);
+            await h.Show();
+            page.Checks.MoreCommand.Execute(null);
+            await h.Show();
+            page.Checks.MoreCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Checks.Rows.Select(row => row.Row.Title).ToArray()).IsEquivalentTo(
+                new[] { "Formatting", "Integration" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            await Assert.That(page.Checks.PassingRows).IsEmpty();
+            page.Checks.PassingExpanded = true;
+            await Assert.That(page.Checks.PassingRows.Single().Row.Title).IsEqualTo("Compile");
+            await Assert.That(page.Reviews.Rows.Count).IsEqualTo(1);
+            await Assert.That(page.Reviews.HasMore).IsTrue();
+            page.Reviews.MoreCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Reviews.Rows.Count).IsEqualTo(2);
+            await Assert.That(h.Source.PageReads.Count(call => call.Section == "checks")).IsEqualTo(3);
+            await Assert.That(h.Source.PageReads.Count(call => call.Section == "reviews")).IsEqualTo(2);
+        } finally { await h.Dispose(); }
+    });
+
+    [Test]
+    public Task Unified_discussion_polls_refresh_single_pages_and_keep_paginated_rows() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        try {
+            var body = "Initial discussion";
+            var review = new PullRequestReviewDto { Id = "review", State = "commented", Availability = "available" };
+            var comment = new PullRequestCommentDto { Id = "comment", Availability = "available" };
+            var resolved = false;
+            var decision = "commented";
+            var outcome = "failure";
+            var root = new PullRequestCommentDto { Id = "root", Body = "Root", Availability = "available" };
+            var thread = new PullRequestThreadDto { Id = "thread", Path = "src/retry.cs", Availability = "available", RootComment = root };
+            var reviewer = new PullRequestReviewerDto { Id = "reviewer", Availability = "available" };
+            var check = new PullRequestCheckDto { Id = "check", Name = "Integration", Status = "completed", Availability = "available" };
+            h.Source.PageItems = (section, cursor, _) => section switch {
+                "reviews" => [review with { Body = body }],
+                "conversation" => [comment with { Id = cursor ?? comment.Id, Body = body }],
+                "threads" => [thread with { IsResolved = resolved }],
+                "thread_comments" => [root, comment with { Id = "reply", Body = body }],
+                "reviewers" => [reviewer with { ReviewState = decision }],
+                // The overview's rollup stays the same while one check's outcome changes.
+                "checks" => [check with { Outcome = outcome }],
+                _ => null,
+            };
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            page.Reviews.FirstCommand.Execute(null);
+            page.Conversation.FirstCommand.Execute(null);
+            page.Threads.FirstCommand.Execute(null);
+            page.Reviewers.FirstCommand.Execute(null);
+            page.Checks.FirstCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Reviews.Rows.Single().Row.Body).IsEqualTo(body);
+            await Assert.That(page.Conversation.Rows.Single().Row.Body).IsEqualTo(body);
+            page.IncludeResolved = true;
+            await h.Show();
+            await Assert.That(page.Threads.Rows.Single().Row.Detail).StartsWith("Unresolved");
+            await Assert.That(page.Reviewers.Rows.Single().Row.Status!.Text).IsEqualTo("Commented");
+            await Assert.That(page.Checks.Rows.Single().Row.Title).IsEqualTo("Integration");
+            page.Threads.Rows.Single().RepliesExpanded = true;
+            await h.Show();
+            await Assert.That(page.Threads.Rows.Single().Replies!.Rows.Single().Row.Body).IsEqualTo(body);
+
+            body = "Discussion updated on the same commit";
+            resolved = true;
+            decision = "approved";
+            outcome = "success";
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            await WaitUntilAsync(() => h.Source.Overviews == 2 && !h.Vm.IsReading);
+            await Assert.That(page.Reviews.Rows.Single().Row.Body).IsEqualTo(body);
+            await Assert.That(page.Conversation.Rows.Single().Row.Body).IsEqualTo(body);
+            await Assert.That(page.Threads.Rows.Single().Row.Detail).StartsWith("Resolved");
+            await Assert.That(page.Threads.Rows.Single().Replies!.Rows.Single().Row.Body).IsEqualTo(body);
+            await Assert.That(page.Reviewers.Rows.Single().Row.Status!.Text).IsEqualTo("Approved");
+            await Assert.That(page.Checks.Rows).IsEmpty();
+            await Assert.That(page.Checks.PassingRows.Count).IsEqualTo(0);
+            page.Checks.PassingExpanded = true;
+            await Assert.That(page.Checks.PassingRows.Single().Row.Title).IsEqualTo("Integration");
+
+            page.Conversation.MoreCommand.Execute(null);
+            await h.Show();
+            body = "Another update on the same commit";
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            await WaitUntilAsync(() => h.Source.Overviews == 3 && !h.Vm.IsReading);
+            await Assert.That(page.Reviews.Rows.Single().Row.Body).IsEqualTo(body);
+            await Assert.That(page.Conversation.Rows.Count).IsEqualTo(2);
+            await Assert.That(page.Conversation.HasMore).IsTrue();
+            await Assert.That(h.Source.PageReads.Count(call => call.Section == "conversation")).IsEqualTo(3);
+        } finally { await h.Dispose(); }
+    });
+
+    [Test]
+    public Task A_unified_checks_read_for_an_old_commit_cannot_fill_the_tabbed_reader_after_switching_back() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var gate = new TaskCompletionSource();
+        try {
+            var check = new PullRequestCheckDto { Id = "check", Outcome = "failure", Availability = "available" };
+            h.Source.PageItems = (section, _, _) => section == "checks" ? [check with { Name = "Built " + h.Source.HeadSha[..1] }] : null;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            h.Source.PageGate = gate;
+            page.Checks.FirstCommand.Execute(null);
+            await WaitUntilAsync(() => h.Source.Pages == 1, what: "checks read for the first commit started");
+            h.Source.PageGate = null;
+
+            h.Source.HeadSha = new string('b', 40);
+            h.Source.OverviewTitle = "Second commit";
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            // The first commit's checks read is still in flight, so the reader never settles here.
+            await WaitUntilAsync(() => h.Vm.Title == "Second commit", what: "overview moved to the second commit");
+            h.Vm.SetUnifiedReader(false);
+            await h.Vm.ShowSectionCommand.Execute("checks");
+            gate.SetResult();
+
+            await WaitUntilAsync(() => h.Vm.CheckRows.Count == 1 && !h.Vm.IsReading, what: "checks for the current commit");
+            await Assert.That(h.Vm.CheckRows.Single().Title).IsEqualTo("Built b");
+        } finally {
+            gate.TrySetResult();
+            await h.Dispose();
+        }
+    });
+
+    [Test]
+    public Task Restored_unified_pages_are_dropped_when_the_reader_switches_to_tabs_before_the_overview_checks_them() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var overview = new TaskCompletionSource<PullRequestRead<PullRequestOverviewDto>>();
+        try {
+            var check = new PullRequestCheckDto { Id = "first", Outcome = "failure", Status = "completed", Availability = "available" };
+            h.Source.TotalPages = 2;
+            h.Source.PageItems = (section, cursor, _) => section == "checks"
+                ? [check with { Id = cursor ?? "first", Name = "Built " + h.Source.HeadSha[..1] }] : null;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            page.Checks.FirstCommand.Execute(null);
+            await h.Show();
+            page.Checks.MoreCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Checks.Rows.Count).IsEqualTo(2);
+
+            var first = h.Vm.Selected!;
+            h.Vm.Selected = h.Vm.Choices.First(choice => choice.Subject != first.Subject);
+            await WaitUntilAsync(() => h.Vm is { CanReveal: true, IsReading: false }, what: "another pull request");
+            // Coming back restores the first pull request's checks while its overview is still on the way.
+            h.Source.HeadSha = new string('b', 40);
+            h.Source.OverviewResponses.Enqueue((_, _) => overview.Task);
+            h.Vm.Selected = first;
+            h.Vm.SetUnifiedReader(false);
+            overview.SetResult(h.Source.Overview(first.Subject));
+            await WaitUntilAsync(() => h.Vm is { CanReveal: true, IsReading: false }, what: "overview for the new commit");
+
+            await h.Vm.ShowSectionCommand.Execute("checks");
+            await WaitUntilAsync(() => h.Vm is { CheckRows.Count: > 0, IsReading: false }, what: "checks in the tabbed reader");
+            await Assert.That(h.Vm.CheckRows.Select(row => row.Title).Distinct().ToArray()).IsEquivalentTo(new[] { "Built b" });
+        } finally {
+            overview.TrySetResult(h.Source.Overview(h.Vm.Selected!.Subject));
+            await h.Dispose();
+        }
+    });
+
+    [Test]
+    public Task An_expired_unified_read_landing_after_switching_to_tabs_keeps_the_renewed_access() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var gate = new TaskCompletionSource();
+        try {
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            h.Source.AccessSeconds = 10;
+            h.Source.PageGate = gate;
+            page.Conversation.FirstCommand.Execute(null);
+            await WaitUntilAsync(() => h.Source.Pages == 1, what: "conversation read started");
+
+            h.Source.AccessSeconds = 30;
+            h.Source.PageGate = null;
+            h.Source.OverviewTitle = "Renewed access";
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            await WaitUntilAsync(() => h.Vm is { Title: "Renewed access", CanReveal: true }, what: "access renewed");
+            h.Vm.SetUnifiedReader(false);
+            await h.Vm.ShowSectionCommand.Execute("conversation");
+            gate.SetResult();
+
+            await WaitUntilAsync(() => h.Vm.Rows.Count == 1 && !h.Vm.IsReading, what: "conversation read under the renewed access");
+            await Assert.That(h.Vm.CanReveal).IsTrue();
+            await Assert.That(h.Vm.HasStaleOverview).IsFalse();
+        } finally {
+            gate.TrySetResult();
+            await h.Dispose();
+        }
+    });
+
+    [Test]
+    public Task A_valid_unified_read_landing_after_switching_to_tabs_keeps_the_newer_grant() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var gate = new TaskCompletionSource();
+        var slowRenewal = new TaskCompletionSource<PullRequestRead<PullRequestOverviewDto>>();
+        try {
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            // The page's lease runs to 40s, the renewal's to 86s.
+            h.Source.AccessSeconds = 40;
+            h.Source.PageGate = gate;
+            page.Conversation.FirstCommand.Execute(null);
+            await WaitUntilAsync(() => h.Source.Pages == 1, what: "conversation read started");
+            h.Source.PageGate = null;
+
+            h.Source.AccessSeconds = 60;
+            h.Source.OverviewTitle = "Renewed access";
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            await WaitUntilAsync(() => h.Vm is { Title: "Renewed access", CanReveal: true }, what: "access renewed");
+            h.Source.OverviewResponses.Enqueue((_, _) => slowRenewal.Task);
+            // Back on the tabbed reader's overview, nothing else reads while the earlier page lands.
+            h.Vm.SetUnifiedReader(false);
+            gate.SetResult();
+            await WaitUntilAsync(() => !h.Vm.IsReading, what: "the earlier read landed");
+            await Assert.That(h.Source.Pages).IsEqualTo(1);
+
+            // Past the page's lease, inside the renewed grant.
+            h.Time.Advance(TimeSpan.FromSeconds(15));
+            await Assert.That(h.Vm.CanReveal).IsTrue();
+        } finally {
+            gate.TrySetResult();
+            slowRenewal.TrySetResult(h.Source.Overview(h.Vm.Selected!.Subject));
+            await h.Dispose();
+        }
+    });
+
+    [Test]
+    public Task Unified_late_expired_page_leaves_the_current_pager_usable() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var gate = new TaskCompletionSource();
+        try {
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            page.Conversation.FirstCommand.Execute(null);
+            await h.Show();
+            var first = page.Conversation.Rows.Single().Row;
+            h.Source.AccessSeconds = 10;
+            h.Source.PageGate = gate;
+            page.Conversation.MoreCommand.Execute(null);
+            await Assert.That(page.Conversation.IsLoading).IsTrue();
+
+            h.Source.AccessSeconds = 30;
+            h.Source.PageGate = null;
+            h.Source.OverviewTitle = "Renewed access";
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            await WaitUntilAsync(() => h.Vm is { Title: "Renewed access", CanReveal: true });
+            gate.SetResult();
+            await h.Show();
+            await Assert.That(page.Conversation.Rows.Single().Row).IsEqualTo(first);
+            await Assert.That(page.Conversation.Note).IsEmpty();
+            await Assert.That(page.Conversation.HasMore).IsTrue();
+
+            page.Conversation.MoreCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Conversation.Rows.Count).IsEqualTo(2);
+            await Assert.That(h.Source.PageReads[2].Cursor).IsEqualTo(h.Source.PageReads[1].Cursor);
+        } finally {
+            gate.TrySetResult();
+            await h.Dispose();
+        }
+    });
+
+    [Test]
+    public Task Unified_restores_expanded_replies_when_evicted_threads_reload() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        try {
+            h.Source.TotalPages = 1;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            page.Threads.FirstCommand.Execute(null);
+            await h.Show();
+            var original = h.Vm.Selected!;
+            var thread = page.Threads.Rows.Single();
+            thread.RepliesExpanded = true;
+            await h.Show();
+            var reply = thread.Replies!.Rows.Single().Row;
+
+            h.Vm.Selected = h.Vm.Choices.Single(choice => choice != original);
+            await h.Show();
+            h.Vm.TrimUnifiedPageCache(PullRequestContextViewModel.PageCacheBudget);
+            h.Vm.Selected = original;
+            await h.Show();
+            var restored = page.Threads.Rows.Single();
+            await Assert.That(restored.HasReplies).IsTrue();
+            await Assert.That(restored.Replies!.Rows.Single().Row).IsEqualTo(reply);
+            await Assert.That(h.Source.PageReads.Count(call => call.Section == "threads" && call.Number == original.Subject.Number)).IsEqualTo(2);
+            await Assert.That(h.Source.PageReads.Count(call => call.Section == "thread_comments" && call.Thread == thread.Row.Id)).IsEqualTo(2);
+        } finally { await h.Dispose(); }
+    });
+
+    [Test]
+    public Task Unified_rejects_a_late_old_head_and_masks_all_groups_on_access_denial() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var gate = new TaskCompletionSource();
+        var replacement = new TaskCompletionSource();
+        try {
+            h.Source.TotalPages = 1;
+            h.Source.RollupFor = _ => "success";
+            h.Source.PageItem = section => section == "checks" ? new PullRequestCheckDto {
+                Id = h.Source.HeadSha, Name = h.Source.OverviewTitle, Outcome = "failure", Availability = "available",
+            } : null;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            page.Threads.FirstCommand.Execute(null);
+            await h.Show();
+            h.Time.Advance(TimeSpan.FromSeconds(20));
+            h.Source.PageGate = gate;
+            page.Checks.FirstCommand.Execute(null);
+            await Assert.That(page.Checks.IsLoading).IsTrue();
+            h.Source.HeadSha = new string('b', 40);
+            h.Source.OverviewTitle = "Replacement head";
+            h.Source.PageGate = replacement;
+            h.Time.Advance(TimeSpan.FromSeconds(6));
+            await WaitUntilAsync(() => h.Vm.Title == "Replacement head");
+            gate.SetResult();
+            await WaitUntilAsync(() => h.Source.PageReads.Count(call => call.Section == "checks") == 2);
+            await Assert.That(page.Checks.Rows).IsEmpty();
+            replacement.SetResult();
+            await h.Show();
+            await Assert.That(page.Checks.Rows.Single().Row.Title).IsEqualTo("Replacement head");
+            await Assert.That(h.Vm.UnifiedSection("checks")!.Head).IsEqualTo(h.Source.HeadSha);
+            await Assert.That(h.Source.PageReads.Count(call => call.Section == "checks")).IsEqualTo(2);
+
+            h.Source.Failure = "denied";
+            h.Time.Advance(TimeSpan.FromSeconds(30));
+            await WaitUntilAsync(() => !h.Vm.IsReading && h.Vm.Notice.Contains("cannot read", StringComparison.Ordinal));
+            await Assert.That(page.ShowContent).IsFalse();
+            await Assert.That(page.Description).IsNull();
+            await Assert.That(page.Checks.Rows).IsEmpty();
+            await Assert.That(page.Threads.Rows).IsEmpty();
+            await Assert.That(h.Vm.ShowsFix).IsFalse();
+        } finally {
+            gate.TrySetResult();
+            replacement.TrySetResult();
+            await h.Dispose();
+        }
+    });
+
+    /// Polls and manual refreshes that run while the PR tab is hidden keep their signals so returning
+    /// to the page renews stale one-page groups and checks without pulling paged snapshots out from under the reader.
+    [Test]
+    public Task Unified_hidden_polls_and_manual_refreshes_renew_stale_single_pages_and_checks_on_return() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        try {
+            var body = "Initial review";
+            var rollup = "failure";
+            var outcome = "failure";
+            var review = new PullRequestReviewDto { Id = "review", State = "commented", Availability = "available" };
+            var comment = new PullRequestCommentDto { Id = "first", Availability = "available" };
+            var check = new PullRequestCheckDto { Id = "check", Name = "Build", Status = "completed", Availability = "available" };
+            h.Source.RollupFor = _ => rollup;
+            h.Source.PageItems = (section, cursor, _) => section switch {
+                "reviews" => cursor is null ? [review with { Body = body }] : [],
+                "conversation" => [comment with { Id = cursor ?? "first", Body = body }],
+                "checks" => [check with { Id = cursor ?? "check", Outcome = outcome }],
+                _ => null,
+            };
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            // Make reviews a single-page group while conversation and checks have multiple pages.
+            h.Source.TotalPages = 1;
+            page.Reviews.FirstCommand.Execute(null);
+            await h.Show();
+            h.Source.TotalPages = 2;
+            page.Conversation.FirstCommand.Execute(null);
+            page.Checks.FirstCommand.Execute(null);
+            await h.Show();
+            page.Conversation.MoreCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Conversation.Rows.Count).IsEqualTo(2);
+
+            h.Vm.SetReaderVisible(false);
+            body = "Updated while hidden";
+            rollup = "success";
+            outcome = "success";
+            h.Time.Advance(TimeSpan.FromSeconds(35));
+            await WaitUntilAsync(() => h.Source.Overviews == 2 && !h.Vm.IsReading, what: "hidden poll");
+            var pagesWhileHidden = h.Source.Pages;
+
+            h.Vm.SetReaderVisible(true);
+            await WaitUntilAsync(() => h.Source.Pages > pagesWhileHidden && !h.Vm.IsReading, what: "deferred reload on return");
+            await Assert.That(page.Reviews.Rows.Single().Row.Body).IsEqualTo("Updated while hidden");
+            await Assert.That(page.Checks.Rows).IsEmpty();
+            page.Checks.PassingExpanded = true;
+            await Assert.That(page.Checks.PassingRows.Single().Row.Title).IsEqualTo("Build");
+            // Multi-page discussion keeps its snapshot until an explicit refresh.
+            await Assert.That(page.Conversation.Rows.Count).IsEqualTo(2);
+            await Assert.That(page.Conversation.Rows[0].Row.Body).IsEqualTo("Initial review");
+
+            h.Vm.SetReaderVisible(false);
+            h.Time.Advance(TimeSpan.FromSeconds(16));
+            await h.Vm.RefreshCommand.Execute();
+            await WaitUntilAsync(() => !h.Vm.IsReading, what: "manual refresh while hidden");
+            h.Vm.SetReaderVisible(true);
+            await WaitUntilAsync(() => page.Conversation.Rows.Count == 1 && !h.Vm.IsReading, what: "deferred manual refresh");
+            await Assert.That(page.Conversation.Rows.Single().Row.Body).IsEqualTo("Updated while hidden");
+        } finally { await h.Dispose(); }
+    });
+
+    /// A transient or tool failure on one unified group leaves the overview and sibling groups live,
+    /// and a pre-grant failure landing after rolling back to tabs keeps the newer grant intact.
+    [Test]
+    public Task Unified_section_failure_stays_local_and_a_late_pre_grant_failure_keeps_the_tabbed_grant() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var lateGate = new TaskCompletionSource();
+        try {
+            h.Source.TotalPages = 2;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            page.Reviews.FirstCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Reviews.Rows.Count).IsEqualTo(1);
+
+            h.Source.PageFailure = section => section == "threads"
+                ? (PullRequestReadKind.TransportFailure, "transient", "timeout", null)
+                : null;
+            page.Threads.FirstCommand.Execute(null);
+            await WaitUntilAsync(() => !h.Vm.IsReading, what: "threads failed locally");
+            await Assert.That(h.Vm.CanReveal).IsTrue();
+            await Assert.That(h.Vm.HasStaleOverview).IsFalse();
+            await Assert.That(page.Reviews.Rows.Count).IsEqualTo(1);
+            await Assert.That(page.Threads.Note).IsNotEmpty();
+            await Assert.That(page.Threads.CanLoad).IsTrue();
+
+            h.Source.PageFailure = null;
+            page.Threads.FirstCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Threads.Rows.Count).IsEqualTo(1);
+            await Assert.That(page.Threads.Note).IsEmpty();
+
+            // Now start a unified page read that fails after a newer grant is acquired and the user switches to tabs.
+            h.Source.PageFailure = section => section == "conversation"
+                ? (PullRequestReadKind.TransportFailure, "transient", "timeout", null)
+                : null;
+            h.Source.PageGate = lateGate;
+            page.Conversation.FirstCommand.Execute(null);
+            await WaitUntilAsync(() => h.Source.PageReads.Any(call => call.Section == "conversation"), what: "late page started");
+            h.Source.PageGate = null;
+            h.Source.PageFailure = null;
+
+            h.Source.OverviewTitle = "Renewed grant";
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            await WaitUntilAsync(() => h.Vm is { Title: "Renewed grant", CanReveal: true }, what: "newer grant");
+            h.Vm.SetUnifiedReader(false);
+            await h.Vm.ShowSectionCommand.Execute("conversation");
+            lateGate.SetResult();
+            await WaitUntilAsync(() => h.Vm.Rows.Count == 1 && !h.Vm.IsReading, what: "tabbed conversation reloaded");
+            await Assert.That(h.Vm.CanReveal).IsTrue();
+            await Assert.That(h.Vm.HasStaleOverview).IsFalse();
+        } finally {
+            lateGate.TrySetResult();
+            await h.Dispose();
+        }
+    });
+
+    /// A RetryAt deadline wakes the clock on expiry, clears CoolingDown, and runs deferred group reloads
+    /// even when a background poll starts in the same tick.
+    [Test]
+    public Task Unified_cooldown_expiry_wakes_the_timer_and_reloads_deferred_groups() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var slowList = new TaskCompletionSource();
+        try {
+            h.Source.AccessSeconds = 60;
+            h.Source.TotalPages = 1;
+            var body = "Before cooldown";
+            var review = new PullRequestReviewDto { Id = "review", State = "commented", Availability = "available" };
+            h.Source.PageItems = (section, _, _) => section == "reviews"
+                ? [review with { Body = body }]
+                : null;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            page.Reviews.FirstCommand.Execute(null);
+            await h.Show();
+
+            var retryAt = h.Time.GetUtcNow().UtcDateTime.AddSeconds(35);
+            h.Source.PageFailure = section => section == "checks"
+                ? (PullRequestReadKind.Unavailable, "transient", "rate_limited", retryAt)
+                : null;
+            page.Checks.FirstCommand.Execute(null);
+            await WaitUntilAsync(() => page.CoolingDown && !h.Vm.IsReading, what: "cooldown entered");
+            await Assert.That(page.ShowsCooldownNote).IsTrue();
+
+            h.Source.PageFailure = null;
+            h.Source.ListGate = slowList;
+            body = "After cooldown";
+            await h.Vm.RefreshCommand.Execute();
+            await Assert.That(page.CoolingDown).IsTrue();
+
+            // At 36s the 30s poll starts (calling Notify while ListGate holds the list), yet cooldown recovery must still reload visited groups immediately.
+            h.Time.Advance(TimeSpan.FromSeconds(36));
+            Dispatcher.UIThread.RunJobs();
+            await WaitUntilAsync(() => !page.CoolingDown && page.Checks.Rows.Count + page.Checks.PassingRows.Count > 0
+                && page.Reviews.Rows.Single().Row.Body == "After cooldown", what: "cooldown cleared and deferred refresh applied");
+            slowList.SetResult();
+            await WaitUntilAsync(() => !h.Vm.IsReading, what: "poll list settled");
+        } finally {
+            slowList.TrySetResult();
+            await h.Dispose();
+        }
+    });
+
+    /// Leaving a PR while its restored cached pages are still waiting on overview verification puts those pages back.
+    [Test]
+    public Task Unified_switching_away_before_restored_pages_are_verified_preserves_the_cached_pages() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        var slowOverview = new TaskCompletionSource<PullRequestRead<PullRequestOverviewDto>>();
+        try {
+            h.Source.TotalPages = 2;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            var first = h.Vm.Selected!;
+            var second = h.Vm.Choices.Single(choice => choice != first);
+            page.Reviews.FirstCommand.Execute(null);
+            await h.Show();
+            page.Reviews.MoreCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Reviews.Rows.Count).IsEqualTo(2);
+            var readsOnFirst = h.Source.PageReads.Count(call => call.Number == first.Subject.Number && call.Section == "reviews");
+
+            h.Vm.Selected = second;
+            await h.Show();
+
+            // Select first while its overview is slow, then immediately switch back to second before overview finishes.
+            h.Source.OverviewResponses.Enqueue((_, _) => slowOverview.Task);
+            h.Vm.Selected = first;
+            h.Vm.Selected = second;
+            slowOverview.TrySetResult(h.Source.Overview(first.Subject));
+            await h.Show();
+
+            // Returning to first again must still find its two cached review pages intact.
+            h.Vm.Selected = first;
+            await h.Show();
+            await Assert.That(page.Reviews.Rows.Count).IsEqualTo(2);
+            await Assert.That(h.Source.PageReads.Count(call => call.Number == first.Subject.Number && call.Section == "reviews"))
+                .IsEqualTo(readsOnFirst);
+        } finally {
+            slowOverview.TrySetResult(h.Source.Overview(h.Vm.Choices[0].Subject));
+            await h.Dispose();
+        }
+    });
+
+    [Test]
+    public Task Unified_thread_reply_counts_and_passing_check_labels_reflect_exact_and_partial_totals() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        try {
+            h.Source.TotalPages = 2;
+            var root = new PullRequestCommentDto { Id = "root", Body = "Root", Availability = "available" };
+            PullRequestThreadDto[] threadItems = [
+                new() { Id = "zero", Path = "a.cs", Availability = "available", RootComment = root, Comments = new() { Kind = "exact", Value = 1 } },
+                new() { Id = "two", Path = "b.cs", Availability = "available", RootComment = root, Comments = new() { Kind = "exact", Value = 3 } },
+                new() { Id = "many", Path = "c.cs", Availability = "available", RootComment = root, Comments = new() { Kind = "lower_bound", Value = 6 } },
+            ];
+            var passingCheck = new PullRequestCheckDto { Id = "pass-1", Name = "Unit", Outcome = "success", Status = "completed", Availability = "available" };
+            h.Source.PageItems = (section, cursor, _) => section switch {
+                "threads" => [.. threadItems],
+                "checks" => [passingCheck with { Id = cursor ?? "pass-1" }],
+                _ => null,
+            };
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            page.Threads.FirstCommand.Execute(null);
+            page.Checks.FirstCommand.Execute(null);
+            await h.Show();
+
+            var rows = page.Threads.Rows;
+            await Assert.That(rows[0].ShowsRepliesToggle).IsFalse();
+            await Assert.That(rows[1].ShowsRepliesToggle).IsTrue();
+            await Assert.That(rows[1].RepliesLabel).IsEqualTo("Show 2 replies");
+            await Assert.That(rows[2].ShowsRepliesToggle).IsTrue();
+            await Assert.That(rows[2].RepliesLabel).IsEqualTo("Show 5+ replies");
+
+            await Assert.That(page.Checks.PassingLabel).IsEqualTo("Passing checks (1 loaded)");
+            page.Checks.MoreCommand.Execute(null);
+            await h.Show();
+            await Assert.That(page.Checks.PassingLabel).IsEqualTo("Passing checks (2)");
+        } finally { await h.Dispose(); }
+    });
+
+    /// The selected PR's status follows its overview, not the list row the server may have read hours earlier.
+    [Test]
+    public Task The_selected_choice_shows_the_lifecycle_its_overview_read() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[2] = "open";
+        h.Push(); await h.Show();
+        await Assert.That(h.Vm.Selected!.Subject.Number).IsEqualTo(2);
+        await Assert.That(h.Vm.Selected.Status?.Text).IsEqualTo("Open");
+        await h.Dispose();
+    });
+
+    /// Opening the list reads every other choice's lifecycle, so hovering one shows a merge the list row missed;
+    /// the selection stays where it was.
+    [Test]
+    public Task Probing_the_choices_shows_each_ones_read_lifecycle() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft")];
+        h.Source.Lifecycles[1] = "merged";
+        h.Source.Lifecycles[2] = "open";
+        h.Source.Lifecycles[3] = "draft";
+        h.Push(); await h.Show();
+        await Assert.That(h.Vm.Selected!.Subject.Number).IsEqualTo(3);
+        var before = h.Source.Overviews;
+
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text == "Merged", what: "probed merge shown");
+
+        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 2).Status?.Text).IsEqualTo("Open");
+        await Assert.That(h.Source.Overviews - before).IsEqualTo(2);
+        await Assert.That(h.Vm.Selected!.Subject.Number).IsEqualTo(3);
+        await h.Dispose();
+    });
+
+    /// A choice probed within the last minute is not read again, and a merged one never is.
+    [Test]
+    public Task Probing_again_reads_only_choices_due_and_never_a_merged_one() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft")];
+        h.Source.Lifecycles[1] = "merged";
+        h.Source.Lifecycles[3] = "draft";
+        h.Push(); await h.Show();
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => h.Vm is { IsProbing: false } && h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text == "Merged",
+            what: "first probe settled");
+        var afterFirst = h.Source.OverviewNumbers.Count;
+
+        h.Vm.ProbeChoices();
+        await Assert.That(h.Vm.IsProbing).IsFalse();
+
+        h.Time.Advance(TimeSpan.FromMinutes(1));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing, what: "second probe settled");
+        var probed = h.Source.OverviewNumbers.Skip(afterFirst).ToList();
+        await Assert.That(probed).Contains(2);
+        await Assert.That(probed).DoesNotContain(1);
+        await h.Dispose();
+    });
+
+    /// A PR reopened since the list row was read shows the read's open state, not the row's closed one.
+    [Test]
+    public Task A_read_open_state_outranks_a_listed_closed_one() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "closed"), Link(2, "open")];
+        h.Source.Lifecycles[2] = "open";
+        h.Vm.SetForeground(true); h.Push();
+        await WaitUntilAsync(() => h.Vm is { CanReveal: true, IsReading: false }, what: "PR overview admitted and settled");
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Source.OverviewNumbers.Contains(1), what: "closed choice probed");
+        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text).IsEqualTo("Open");
+        await h.Dispose();
+    });
+
+    /// A probe rate-limited by the host holds every later probe, and the selected PR's own reads on that host,
+    /// until its retry time passes.
+    [Test]
+    public Task A_rate_limited_probe_holds_probes_and_the_hosts_reads_until_its_retry_time() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft")];
+        h.Source.Lifecycles[3] = "draft";
+        h.Push(); await h.Show();
+        var retryAt = h.Time.GetUtcNow().UtcDateTime.AddMinutes(5);
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(new PullRequestRead<PullRequestOverviewDto>(
+            PullRequestReadKind.Unavailable, Subject: subject, Reason: "rate_limited", RetryAt: retryAt)));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing, what: "refused probe settled");
+        var afterRefusal = h.Source.OverviewNumbers.Count;
+
+        h.Time.Advance(TimeSpan.FromMinutes(2)); Dispatcher.UIThread.RunJobs();
+        h.Vm.ProbeChoices();
+        await Assert.That(h.Vm.IsProbing).IsFalse();
+        await Assert.That(h.Source.OverviewNumbers.Count).IsEqualTo(afterRefusal);
+
+        h.Time.Advance(TimeSpan.FromMinutes(4));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Source.OverviewNumbers.Skip(afterRefusal).Any(n => n != 3), what: "probe after the hold");
+        await h.Dispose();
+    });
+
+    /// A read that carries data and a retry time shows its lifecycle and still holds the rest of the batch.
+    [Test]
+    public Task A_stale_probe_with_a_retry_time_shows_its_lifecycle_and_stops_the_batch() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft")];
+        h.Source.Lifecycles[2] = "merged";
+        h.Source.Lifecycles[3] = "draft";
+        h.Push(); await h.Show();
+        var before = h.Source.OverviewNumbers.Count;
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(h.Source.Overview(subject) with {
+            Kind = PullRequestReadKind.Stale, RetryAt = h.Time.GetUtcNow().UtcDateTime.AddMinutes(5) }));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing, what: "stale probe settled");
+
+        var probed = h.Source.OverviewNumbers.Skip(before).Where(n => n != 3).ToList();
+        await Assert.That(probed).Count().IsEqualTo(1);
+        var shown = h.Vm.Choices.Single(c => c.Subject.Number == probed[0]).Status?.Text;
+        await Assert.That(shown).IsEqualTo(probed[0] == 2 ? "Merged" : "Open");
+        await h.Dispose();
+    });
+
+    /// A probe that fails without a retry time still counts as an attempt, so reopening the list within a minute does
+    /// not read that PR again.
+    [Test]
+    public Task A_failed_probe_is_not_retried_within_a_minute() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        var before = h.Source.OverviewNumbers.Count;
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(new PullRequestRead<PullRequestOverviewDto>(
+            PullRequestReadKind.Unavailable, Subject: subject, Reason: "timeout")));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Source.OverviewNumbers.Skip(before).Contains(1), what: "failed probe settled");
+        var afterFailure = h.Source.OverviewNumbers.Count;
+
+        h.Vm.ProbeChoices();
+        await Assert.That(h.Vm.IsProbing).IsFalse();
+        await Assert.That(h.Source.OverviewNumbers.Skip(afterFailure).Contains(1)).IsFalse();
+        await h.Dispose();
+    });
+
+    /// A host's rate limit outlives the session that hit it: in the next session a choice on that host is not probed
+    /// until the retry time, while choices on other hosts are.
+    [Test]
+    public Task A_choice_on_a_host_cooling_down_is_not_probed() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft") with { Host = "ghe.example" }, Link(3, "draft")];
+        h.Source.Lifecycles[3] = "draft";
+        h.Push(); await h.Show();
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(h.Source.Overview(subject)));
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(new PullRequestRead<PullRequestOverviewDto>(
+            PullRequestReadKind.Unavailable, Subject: subject, Reason: "rate_limited", RetryAt: h.Time.GetUtcNow().UtcDateTime.AddMinutes(5))));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing, what: "refused probe settled");
+
+        h.Presence.OnNext(Agent("agent", "claude", hasTerminal: false, sessionId: "another-session", branch: "feature"));
+        await WaitUntilAsync(() => h.Vm is { CanReveal: true, IsReading: false, Selected.Subject.Number: 3 }, what: "new session reader");
+        var before = h.Source.OverviewNumbers.Count;
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Source.OverviewNumbers.Skip(before).Contains(1), what: "probe in the new session");
+
+        await Assert.That(h.Source.OverviewNumbers.Skip(before)).DoesNotContain(2);
+        await h.Dispose();
+    });
+
+    /// A read a probe finished before its batch was cancelled keeps its lifecycle and its place in the minute.
+    [Test]
+    public Task A_probe_read_finished_before_a_cancel_is_kept() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft")];
+        h.Source.Lifecycles[1] = "open";
+        h.Source.Lifecycles[3] = "draft";
+        h.Push(); await h.Show();
+        var before = h.Source.OverviewNumbers.Count;
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(h.Source.Overview(subject)));
+        h.Source.OverviewResponses.Enqueue(async (subject, ct) => { await Task.Delay(Timeout.Infinite, ct); return h.Source.Overview(subject); });
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Count >= before + 2, what: "second probe read started");
+
+        h.Vm.SelectSubject(PullRequestWire.Subject(FakePullRequestSource.Link(2)));
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Vm is { IsReading: false }, what: "batch cancelled and selection read");
+
+        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text).IsEqualTo("Open");
+        var afterCancel = h.Source.OverviewNumbers.Count;
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing, what: "reopened probe");
+        await Assert.That(h.Source.OverviewNumbers.Skip(afterCancel).Contains(1)).IsFalse();
+        await h.Dispose();
+    });
+
+    /// A probe read that lands after sign-in has reset the lifecycles belongs to the previous account and is dropped.
+    [Test]
+    public Task A_probe_read_landing_after_sign_in_is_dropped() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft"), Link(4, "draft")];
+        h.Source.Lifecycles[2] = "merged";
+        h.Source.Lifecycles[4] = "draft";
+        h.Push(); await h.Show();
+        var before = h.Source.OverviewNumbers.Count;
+        var release = new TaskCompletionSource();
+        for (var i = 0; i < 3; i++) {
+            h.Source.OverviewResponses.Enqueue(async (subject, _) => {
+                if (subject.Number == 2) await release.Task;
+                return h.Source.Overview(subject);
+            });
+        }
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Skip(before).Contains(2), what: "probe of 2 started");
+
+        h.SignIn.OnNext(System.Reactive.Unit.Default);
+        Dispatcher.UIThread.RunJobs();
+        await WaitUntilAsync(() => h.Vm is { IsReading: false }, what: "sign-in reread settled");
+        release.SetResult();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "probe batch finished");
+
+        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 2).Status?.Text).IsEqualTo("Draft");
+        await h.Dispose();
+    });
+
+    /// A rate limit the selected PR's read hits while a probe batch is running holds the rest of that batch.
+    [Test]
+    public Task A_rate_limit_hit_mid_batch_holds_the_rest_of_it() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft") with { Host = "ghe.example" }, Link(3, "draft"), Link(4, "draft") with { Host = "ghe.example" }];
+        h.Source.Lifecycles[4] = "draft";
+        h.Push(); await h.Show();
+        await Assert.That(h.Vm.Selected?.Subject.Number).IsEqualTo(4);
+        var before = h.Source.OverviewNumbers.Count;
+        var release = new TaskCompletionSource();
+        h.Source.OverviewResponses.Enqueue(async (subject, _) => { await release.Task; return h.Source.Overview(subject); });
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(new PullRequestRead<PullRequestOverviewDto>(
+            PullRequestReadKind.Unavailable, Subject: subject, Reason: "rate_limited", RetryAt: h.Time.GetUtcNow().UtcDateTime.AddMinutes(5))));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Skip(before).Contains(1), what: "probe of 1 started");
+
+        h.Time.Advance(TimeSpan.FromSeconds(30));
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Skip(before).Contains(4) && h.Vm is { IsReading: false }, what: "selected poll rate-limited");
+        release.SetResult();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "batch settled");
+
+        await Assert.That(h.Source.OverviewNumbers.Skip(before).Where(n => n is 2 or 3)).IsEmpty();
+        await h.Dispose();
+    });
+
+    /// A merge a probe learned goes into the session's snapshot, so a card rebuilt for the session straight after shows it.
+    [Test]
+    public Task A_merge_a_probe_learned_survives_a_rebuilt_card() => RunOnUiAsync(async () => {
+        var snapshots = new LastReads<PullRequestSnapshot>();
+        var first = new Harness(snapshots: snapshots);
+        try {
+            first.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+            first.Source.Lifecycles[1] = "merged";
+            first.Source.Lifecycles[2] = "draft";
+            first.Push(); await first.Show();
+            first.Vm.ProbeChoices();
+            await WaitUntilAsync(() => !first.Vm.IsProbing && first.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text == "Merged", what: "probed merge shown");
+        } finally {
+            await first.Dispose();
+        }
+
+        var second = new Harness(snapshots: snapshots);
+        try {
+            second.Source.ListGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            second.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+            second.Push();
+            second.Vm.SetForeground(true);
+            await Assert.That(second.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text).IsEqualTo("Merged");
+            second.Source.ListGate.SetResult();
+        } finally {
+            await second.Dispose();
+        }
+    });
+
+    /// Losing the list forgets the states read while it was readable: when the list comes back, a choice shows its
+    /// listed state until it is read again.
+    [Test]
+    public Task A_list_refusal_forgets_the_states_probes_read() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[1] = "open";
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text == "Open", what: "probed state shown");
+
+        h.Source.ListResponses.Enqueue(new(PullRequestReadKind.Unavailable, Reason: "github_access_denied", AccessFailure: "denied"));
+        h.Time.Advance(TimeSpan.FromSeconds(4));
+        h.Vm.Refresh();
+        await WaitUntilAsync(() => !h.Vm.HasPullRequest && h.Vm is { IsReading: false }, what: "list refused");
+        h.Time.Advance(TimeSpan.FromSeconds(4));
+        h.Vm.Refresh();
+        await WaitUntilAsync(() => h.Vm.HasPullRequest && h.Vm is { IsReading: false }, what: "list back");
+
+        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text).IsEqualTo("Draft");
+        await h.Dispose();
+    });
+
+    /// A list refused and back again within a probe's retry time leaves the probe hold in place.
+    [Test]
+    public Task A_list_refusal_keeps_the_probe_hold() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft") with { Host = "ghe.example" }, Link(3, "draft") with { Host = "other.example" }, Link(4, "draft")];
+        h.Source.Lifecycles[4] = "draft";
+        h.Push(); await h.Show();
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(h.Source.Overview(subject)));
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(new PullRequestRead<PullRequestOverviewDto>(
+            PullRequestReadKind.Unavailable, Subject: subject, Reason: "budget_exhausted", RetryAt: h.Time.GetUtcNow().UtcDateTime.AddMinutes(5))));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Source.OverviewNumbers.Contains(2), what: "refused probe settled");
+
+        h.Source.ListResponses.Enqueue(new(PullRequestReadKind.Unavailable, Reason: "github_access_denied", AccessFailure: "denied"));
+        h.Time.Advance(TimeSpan.FromSeconds(4));
+        h.Vm.Refresh();
+        await WaitUntilAsync(() => !h.Vm.HasPullRequest && h.Vm is { IsReading: false }, what: "list refused");
+        h.Time.Advance(TimeSpan.FromSeconds(4));
+        h.Vm.Refresh();
+        await WaitUntilAsync(() => h.Vm.HasPullRequest && h.Vm is { IsReading: false }, what: "list back");
+        var before = h.Source.OverviewNumbers.Count;
+
+        h.Vm.ProbeChoices();
+        await Assert.That(h.Vm.IsProbing).IsFalse();
+        await Assert.That(h.Source.OverviewNumbers.Count).IsEqualTo(before);
+
+        // 3 sits on a host nothing limited and was never read, so only the batch-wide hold kept it out.
+        h.Time.Advance(TimeSpan.FromMinutes(5));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads && h.Source.OverviewNumbers.Skip(before).Contains(3), what: "probe after the hold");
+        await h.Dispose();
+    });
+
+    /// A batch cancelled by a selection change reads nothing more, even once its in-flight read returns.
+    [Test]
+    public Task A_cancelled_probe_batch_starts_no_further_read() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft"), Link(4, "draft")];
+        h.Source.Lifecycles[4] = "draft";
+        h.Push(); await h.Show();
+        var release = new TaskCompletionSource();
+        h.Source.OverviewResponses.Enqueue(async (subject, _) => { await release.Task; return h.Source.Overview(subject); });
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Contains(1), what: "probe of 1 started");
+
+        h.Vm.SelectSubject(PullRequestWire.Subject(FakePullRequestSource.Link(2)));
+        release.SetResult();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "reads settled");
+
+        await Assert.That(h.Source.OverviewNumbers).DoesNotContain(3);
+        await h.Dispose();
+    });
+
+    /// After sign-in, the choices left from the previous account are not probed until this account's list is read.
+    [Test]
+    public Task No_probe_runs_after_sign_in_until_the_list_is_read_again() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        h.Source.ListGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.SignIn.OnNext(System.Reactive.Unit.Default);
+        Dispatcher.UIThread.RunJobs();
+        var before = h.Source.OverviewNumbers.Count;
+
+        h.Vm.ProbeChoices();
+        await Assert.That(h.Vm.IsProbing).IsFalse();
+        await Assert.That(h.Source.OverviewNumbers.Count).IsEqualTo(before);
+        h.Source.ListGate.SetResult();
+        await h.Dispose();
+    });
+
+    /// A list refused and back again keeps the account's record of what it probed, so a PR read a moment ago is not
+    /// read again within the minute.
+    [Test]
+    public Task A_list_refusal_keeps_the_probe_attempts() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Source.OverviewNumbers.Contains(1), what: "probe settled");
+
+        await RefuseThenRelist(h);
+        var before = h.Source.OverviewNumbers.Count;
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "reads settled");
+        await Assert.That(h.Source.OverviewNumbers.Skip(before)).DoesNotContain(1);
+        await h.Dispose();
+    });
+
+    /// A rate limit a probe read returns while the list is being refused still holds later probes.
+    [Test]
+    public Task A_rate_limit_landing_during_a_list_refusal_still_holds_probes() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft") with { Host = "ghe.example" }, Link(2, "draft") with { Host = "other.example" }, Link(3, "draft")];
+        h.Source.Lifecycles[3] = "draft";
+        h.Push(); await h.Show();
+        var release = new TaskCompletionSource();
+        h.Source.OverviewResponses.Enqueue(async (subject, _) => {
+            await release.Task;
+            return new PullRequestRead<PullRequestOverviewDto>(PullRequestReadKind.Unavailable, Subject: subject, Reason: "budget_exhausted",
+                RetryAt: h.Time.GetUtcNow().UtcDateTime.AddMinutes(5));
+        });
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Contains(1), what: "probe of 1 started");
+
+        h.Source.ListResponses.Enqueue(new(PullRequestReadKind.Unavailable, Reason: "github_access_denied", AccessFailure: "denied"));
+        h.Time.Advance(TimeSpan.FromSeconds(4));
+        h.Vm.Refresh();
+        await WaitUntilAsync(() => !h.Vm.HasPullRequest && h.Vm is { IsReading: false }, what: "list refused");
+        release.SetResult();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "probe read landed");
+        h.Time.Advance(TimeSpan.FromMinutes(2));
+        h.Vm.Refresh();
+        await WaitUntilAsync(() => h.Vm.HasPullRequest && h.Vm is { IsReading: false }, what: "list back");
+        var before = h.Source.OverviewNumbers.Count;
+
+        h.Vm.ProbeChoices();
+        await Assert.That(h.Vm.IsProbing).IsFalse();
+        await Assert.That(h.Source.OverviewNumbers.Count).IsEqualTo(before);
+
+        // 2 sits on a host nothing limited and was never read, so only the batch-wide hold kept it out.
+        h.Time.Advance(TimeSpan.FromMinutes(4));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads && h.Source.OverviewNumbers.Skip(before).Contains(2), what: "probe after the hold");
+        await h.Dispose();
+    });
+
+    /// A list read the server asked to retry later holds probes until then, though the pane keeps its choices.
+    [Test]
+    public Task A_list_retry_time_holds_probes() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        h.Source.ListResponses.Enqueue(new(PullRequestReadKind.Unavailable, Reason: "server_unavailable", AccessFailure: "transient",
+            RetryAt: h.Time.GetUtcNow().UtcDateTime.AddMinutes(5)));
+        h.Time.Advance(TimeSpan.FromSeconds(4));
+        h.Vm.Refresh();
+        await WaitUntilAsync(() => h.Source.Lists >= 2 && h.Vm is { IsReading: false }, what: "list deferred");
+        await Assert.That(h.Vm.HasPullRequest).IsTrue();
+        var before = h.Source.OverviewNumbers.Count;
+
+        h.Vm.ProbeChoices();
+        await Assert.That(h.Vm.IsProbing).IsFalse();
+        await Assert.That(h.Source.OverviewNumbers.Count).IsEqualTo(before);
+        await h.Dispose();
+    });
+
+    /// A probe read that began before a merge was learned and lands after it does not undo the merge.
+    [Test]
+    public Task A_late_probe_read_does_not_undo_a_merge() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        var release = new TaskCompletionSource();
+        h.Source.OverviewResponses.Enqueue(async (subject, _) => { await release.Task; return h.Source.Overview(subject); });
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Contains(1), what: "probe of 1 started");
+
+        h.Source.Lifecycles[1] = "merged";
+        h.Vm.SelectSubject(PullRequestWire.Subject(FakePullRequestSource.Link(1)));
+        await WaitUntilAsync(() => h.Vm.Selected?.Subject.Number == 1 && h.Vm.Selected.Status?.Text == "Merged" && h.Vm is { IsReading: false }, what: "merge read for 1");
+        h.Vm.SelectSubject(PullRequestWire.Subject(FakePullRequestSource.Link(2)));
+        h.Source.Lifecycles[1] = "open";
+        release.SetResult();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "late probe landed");
+
+        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text).IsEqualTo("Merged");
+        await h.Dispose();
+    });
+
+    /// A background probe read that throws leaves the selected PR's content in place.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public Task A_failing_probe_read_keeps_the_selected_content(bool throwsSynchronously) => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        h.Source.OverviewResponses.Enqueue((_, _) => throwsSynchronously ? throw new InvalidOperationException("probe")
+            : Task.FromException<PullRequestRead<PullRequestOverviewDto>>(new InvalidOperationException("probe")));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "probe settled");
+
+        await Assert.That(h.Vm.CanReveal).IsTrue();
+        await Assert.That(h.Vm.Notice).IsEqualTo("");
+        await h.Dispose();
+    });
+
+    /// A probe read whose access window has already closed shows nothing it read.
+    [Test]
+    public Task A_probe_read_without_access_is_not_shown() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[1] = "merged";
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        h.Source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(h.Source.Overview(subject) with { AccessValidForSeconds = 0 }));
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "probe settled");
+
+        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text).IsEqualTo("Draft");
+        await h.Dispose();
+    });
+
+    /// Sign-in stops the choices showing what the previous account's probes read, before the new list lands.
+    [Test]
+    public Task Sign_in_clears_the_states_probes_read() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[1] = "open";
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.IsProbing && h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text == "Open", what: "probed state shown");
+
+        h.Source.ListGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        h.SignIn.OnNext(System.Reactive.Unit.Default);
+        Dispatcher.UIThread.RunJobs();
+
+        await Assert.That(h.Vm.Choices.Single(c => c.Subject.Number == 1).Status?.Text).IsEqualTo("Draft");
+        h.Source.ListGate.SetResult();
+        await h.Dispose();
+    });
+
+    /// A PR a routine refresh unlinks while a probe batch is running is not read by the rest of the batch.
+    [Test]
+    public Task A_pr_unlinked_mid_batch_is_not_probed() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(2, "draft"), Link(3, "draft")];
+        h.Source.Lifecycles[3] = "draft";
+        h.Push(); await h.Show();
+        var release = new TaskCompletionSource();
+        h.Source.OverviewResponses.Enqueue(async (subject, _) => { await release.Task; return h.Source.Overview(subject); });
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => h.Source.OverviewNumbers.Contains(1), what: "probe of 1 started");
+
+        var lists = h.Source.Lists;
+        h.Source.Links = [Link(1, "draft"), Link(3, "draft")];
+        h.Time.Advance(TimeSpan.FromSeconds(30));
+        await WaitUntilAsync(() => h.Source.Lists > lists && h.Vm.Choices.All(c => c.Subject.Number != 2), what: "routine refresh unlinked 2");
+        release.SetResult();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads, what: "batch settled");
+
+        await Assert.That(h.Source.OverviewNumbers).DoesNotContain(2);
+        await h.Dispose();
+    });
+
+    /// A PR listed twice is probed once.
+    [Test]
+    public Task A_pr_listed_twice_is_probed_once() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Links = [Link(1, "draft"), Link(1, "draft"), Link(2, "draft")];
+        h.Source.Lifecycles[2] = "draft";
+        h.Push(); await h.Show();
+        h.Vm.ProbeChoices();
+        await WaitUntilAsync(() => !h.Vm.HasPendingReads && h.Source.OverviewNumbers.Contains(1), what: "probe settled");
+
+        await Assert.That(h.Source.OverviewNumbers.Count(n => n == 1)).IsEqualTo(1);
+        await h.Dispose();
+    });
+
+    static async Task RefuseThenRelist(Harness h) {
+        h.Source.ListResponses.Enqueue(new(PullRequestReadKind.Unavailable, Reason: "github_access_denied", AccessFailure: "denied"));
+        h.Time.Advance(TimeSpan.FromSeconds(4));
+        h.Vm.Refresh();
+        await WaitUntilAsync(() => !h.Vm.HasPullRequest && h.Vm is { IsReading: false }, what: "list refused");
+        h.Time.Advance(TimeSpan.FromSeconds(4));
+        h.Vm.Refresh();
+        await WaitUntilAsync(() => h.Vm.HasPullRequest && h.Vm is { IsReading: false }, what: "list back");
+    }
 
     static PullRequestLinkDto Link(int number, string? lifecycle = null) => FakePullRequestSource.Link(number) with { Lifecycle = lifecycle };
 

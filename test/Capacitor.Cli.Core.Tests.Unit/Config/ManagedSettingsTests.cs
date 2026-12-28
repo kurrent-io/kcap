@@ -34,6 +34,8 @@ public class ManagedSettingsTests {
         await Assert.That(profile.Hosts!.NpmRegistry).IsEqualTo("https://npm.corp.example/");
         await Assert.That(profile.Hosts!.Docs).IsEqualTo("https://docs.mine.example/");
         await Assert.That(effective.Managed).IsSameReferenceAs(managed);
+        await Assert.That(profile.ManagedKeys).IsEqualTo(ManagedProfileKeys.Of(["server_url", "excluded_repos", "hosts.npm_registry"]));
+        await Assert.That(profile.ManagedKeys.Contains("hosts.docs")).IsFalse();
     }
 
     [Test]

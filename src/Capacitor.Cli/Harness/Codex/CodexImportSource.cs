@@ -9,7 +9,7 @@ namespace Capacitor.Cli.Harness.Codex;
 
 /// <summary>
 /// Discover + classify Codex rollouts under <c>~/.codex/sessions/</c>. Discovery
-/// wraps <see cref="CodexPaths.Discover(string, DateOnly?)"/> (honouring the
+/// wraps <see cref="CodexPaths.Discover(string, DateOnly?, Action{string, Exception}?)"/> (honouring the
 /// <c>--since</c> filter at directory-prune time) and applies <c>--cwd</c> /
 /// <c>--session</c> via the same helpers as <see cref="ClaudeImportSource"/>.
 /// Classification delegates to <see cref="TranscriptFileClassification.ClassifyAsync"/>
@@ -18,11 +18,9 @@ namespace Capacitor.Cli.Harness.Codex;
 /// </summary>
 internal sealed class CodexImportSource(
         ConfigRoot config, string sessionsDir, GitProviderRouter router, TimeProvider time) : IImportSource {
-    readonly string _sessionsDir = sessionsDir;
-
     public HarnessId Vendor => HarnessId.Codex;
 
-    public bool IsAvailable => Directory.Exists(_sessionsDir);
+    public bool IsAvailable => Directory.Exists(sessionsDir);
 
     public bool SupportsTitleGeneration => true;
 
@@ -38,7 +36,7 @@ internal sealed class CodexImportSource(
     public bool AttachesChildContentOnReplay => false; // chain-based: never routed
 
     public Task<IReadOnlyList<DiscoveredSession>> DiscoverAsync(DiscoveryFilters filters, CancellationToken ct) {
-        var transcripts = CodexPaths.Discover(_sessionsDir, filters.Since);
+        var transcripts = CodexPaths.Discover(sessionsDir, filters.Since);
 
         // Collab subagent rollouts (Codex 0.146+, session_meta thread_source == "subagent")
         // are NOT top-level sessions: they are imported nested under their parent by

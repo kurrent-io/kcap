@@ -1,5 +1,6 @@
 using Capacitor.App.Services.LocalSetup;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Files;
 using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.LocalIpc;
 
@@ -52,6 +53,10 @@ public sealed class LateBoundLocalControlOps(Func<ILocalControlOps> bind) : ILoc
 
     public Task<IReadOnlyList<HostedAgentCommand>> ListCommandsAsync(string agentId, CancellationToken ct) =>
         bind().ListCommandsAsync(agentId, ct);
+
+    public Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) => bind().QueryCommandsAsync(query, ct);
+
+    public Task<FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) => bind().QueryFilesAsync(query, ct);
 }
 
 /// <summary>
@@ -92,8 +97,9 @@ public sealed class LateBoundKcapCli(Func<IKcapCli> bind, string? cliPath) : IKc
         bind().ImportDiscoverAsync(vendorFlags, ct);
 
     public Task<Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome> LocalIntelligenceAsync(
-            Cli.Core.Setup.Intelligence.IntelligenceAnswer answer, string? model, string? apiKey, bool? importOutcomes, CancellationToken ct) =>
-        bind().LocalIntelligenceAsync(answer, model, apiKey, importOutcomes, ct);
+            Cli.Core.Setup.Intelligence.IntelligenceAnswer answer, string? model, string? apiKey, string? baseUrl, bool? importOutcomes,
+            CancellationToken ct) =>
+        bind().LocalIntelligenceAsync(answer, model, apiKey, baseUrl, importOutcomes, ct);
 
     public Task<Cli.Core.Setup.Intelligence.IntelligenceSettingsOutcome> LocalIntelligenceStatusAsync(CancellationToken ct) =>
         bind().LocalIntelligenceStatusAsync(ct);

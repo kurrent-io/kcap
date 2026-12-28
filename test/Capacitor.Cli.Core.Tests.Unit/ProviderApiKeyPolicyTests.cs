@@ -72,4 +72,12 @@ public class ProviderApiKeyPolicyTests {
     public async Task TryParseBool_returns_null_on_unrecognised(string? value) {
         await Assert.That(ProviderApiKeyPolicy.TryParseBool(value)).IsNull();
     }
+
+    [Test]
+    [Arguments("1", false)]
+    [Arguments("0", true)]
+    public async Task A_managed_value_wins_over_the_env_var(string envValue, bool managedValue) {
+        var profile = new Profile { UseProviderApiKey = managedValue, ManagedKeys = ManagedProfileKeys.Of(["use_provider_api_key"]) };
+        await Assert.That(ProviderApiKeyPolicy.ShouldKeepProviderKey(envValue, profile)).IsEqualTo(managedValue);
+    }
 }

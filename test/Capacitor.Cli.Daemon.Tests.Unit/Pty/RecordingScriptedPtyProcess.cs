@@ -21,6 +21,12 @@ sealed class RecordingScriptedPtyProcess : IPtyProcess {
 
     public bool IsInputCooked { get; set; }
 
+    /// <summary>Runs on each write once it is recorded, so a test can answer what the agent would draw.</summary>
+    public Action<string>? Written { get; set; }
+
+    /// <summary>Awaited by each write once it is recorded, so a test can keep a write in progress.</summary>
+    public Func<string, Task>? Hold { get; set; }
+
     public void Emit(string text) => _output.Writer.TryWrite(Encoding.UTF8.GetBytes(text));
 
     public void Exit() {
@@ -32,15 +38,12 @@ sealed class RecordingScriptedPtyProcess : IPtyProcess {
 
     public Task WriteAsync(string input) {
         lock (_gate) { _writes.Add(input); }
+        Written?.Invoke(input);
 
-        return Task.CompletedTask;
+        return Hold?.Invoke(input) ?? Task.CompletedTask;
     }
 
-    public Task WriteAsync(byte[] data) {
-        lock (_gate) { _writes.Add(Encoding.UTF8.GetString(data)); }
-
-        return Task.CompletedTask;
-    }
+    public Task WriteAsync(byte[] data) => WriteAsync(Encoding.UTF8.GetString(data));
 
     public ValueTask DisposeAsync() { Exit(); return default; }
     public Task WaitForExitAsync(TimeSpan? _) => _exited.Task;

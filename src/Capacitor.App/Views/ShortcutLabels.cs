@@ -14,6 +14,8 @@ public static class ShortcutLabels {
 
     public static string ToggleSidebar { get; } = For("B", UsesCommandKey);
 
+    public static string TurnOutline { get; } = UsesCommandKey ? "⌘⇧O" : "Ctrl+Shift+O";
+
     public static string BackTip { get; } = UsesCommandKey ? "Back (⌘[)" : "Back (Alt+Left)";
 
     public static string ForwardTip { get; } = UsesCommandKey ? "Forward (⌘])" : "Forward (Alt+Right)";

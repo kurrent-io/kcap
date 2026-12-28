@@ -50,8 +50,8 @@ public sealed class AcpQuestionCardViewModel : PendingCardViewModel {
         IsMultiSelect = question.IsMultiSelect;
         var idle = Ready;
         Options = question.Options.Select(o => new AcpOptionViewModel(o.OptionId, o.Label, o.Description, PickAsync, idle, Refresh)).ToList();
-        MinSelections = Math.Max(1, question.MinSelections ?? 1);
-        MaxSelections = IsMultiSelect ? Math.Max(MinSelections, question.MaxSelections ?? Math.Max(1, Options.Count)) : 1;
+        MinSelections = question.MinPicks;
+        MaxSelections = question.MaxPicks;
 
         SubmitCommand = ReactiveCommand.CreateFromTask(SubmitAsync, _answered.CombineLatest(idle, (a, i) => a && i));
         Disposables.Add(SubmitCommand);

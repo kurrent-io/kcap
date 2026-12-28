@@ -96,7 +96,7 @@ public class AcpHostedAgentRuntimeReconnectTests {
         public Action<FakeAcpAgent, int>? ConfigureCandidate { get; set; }
 
         readonly List<Task> _fakeLoops = [];
-        readonly object     _envelopeLock = new();
+        readonly Lock       _envelopeLock = new();
         Task _envelopeDrain = Task.CompletedTask;
 
         public Harness(bool withSupport = true, bool refuseOriginalTermination = false, int maxResumes = 5) {

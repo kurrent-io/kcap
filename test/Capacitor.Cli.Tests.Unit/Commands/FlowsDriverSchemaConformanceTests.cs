@@ -341,7 +341,7 @@ public class FlowsDriverSchemaConformanceTests {
 
         new("Muse Code", "--muse",
             env => MuseHooksInstaller.Install(env.Harnesses.Of<MuseHarness>().Paths.SettingsJson),
-            env => env.Harnesses.Of<MuseHarness>().Paths.SettingsJson, Json("Muse Code", "mcp_servers")),
+            env => env.Harnesses.Of<MuseHarness>().Paths.SettingsJson, Json("Muse Code", "mcpServers")),
 
         // Codex installs unconditionally rather than through the `--if-installed` refresh branch, so
         // it takes the bare-install path and needs a planted plugin root. Flagged here rather than

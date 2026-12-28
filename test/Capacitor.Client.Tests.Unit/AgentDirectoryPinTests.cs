@@ -18,8 +18,8 @@ public class AgentDirectoryPinTests {
         return (local, remote, sessions, dir);
     }
 
-    static RepoSessionDto Listed(string id, string status = "ended", string owner = "me", string ownerName = "Alexey", string access = "full") => new() {
-        SessionId = id, Status = status, AccessLevel = access, Vendor = "claude", Title = id,
+    static RepoSessionDto Listed(string id, string status = "ended", string owner = "me", string ownerName = "Alexey") => new() {
+        SessionId = id, Status = status, Vendor = "claude", Title = id,
         Owner = new() { UserId = owner, DisplayName = ownerName, AvatarUrl = $"https://avatars.example/{owner}" },
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
         EndedAt = status == "ended" ? DateTimeOffset.UnixEpoch : null,
@@ -57,7 +57,7 @@ public class AgentDirectoryPinTests {
         using var _d = dir;
         using var _s = sessions;
         sessions.ViewerIdsSubject.OnNext(new HashSet<string>(StringComparer.Ordinal) { "me" });
-        Pin(sessions, Listed("S", owner: "other", ownerName: "Tony Young", access: ""), "S");
+        Pin(sessions, Listed("S", owner: "other", ownerName: "Tony Young"), "S");
 
         var row = dir.Rows.Lookup("server:S");
         await Assert.That(row.HasValue).IsTrue();
@@ -74,11 +74,46 @@ public class AgentDirectoryPinTests {
         remote.Cache.AddOrUpdate(Remote("b1", daemon: "home-pc", owner: "other", sessionId: "S"));
         await Assert.That(dir.Rows.Lookup("remote:b1").HasValue).IsFalse();
 
-        Pin(sessions, Listed("S", "active", owner: "other", ownerName: "Tony Young", access: ""), "S");
+        Pin(sessions, Listed("S", "active", owner: "other", ownerName: "Tony Young"), "S");
 
         await Assert.That(dir.Rows.Lookup("remote:b1").HasValue).IsTrue();
         await Assert.That(dir.Rows.Lookup("server:S").HasValue).IsFalse();
         await Assert.That(dir.RowForSession("S")).IsEqualTo(("b1", AgentOrigin.Remote));
+    }
+
+    /// A launch's id reaches the listing only once a run event carries it, so until then the listing names the derived
+    /// id: the daemon's own wins. A daemon that names none, as after a local resume, takes the listing's.
+    [Test]
+    public async Task A_daemon_rows_kcap_id_wins_over_the_listing_and_the_listing_fills_a_gap() {
+        var (local, _, sessions, dir) = Build();
+        using var _d = dir;
+        using var _s = sessions;
+        LocalConnected(local);
+        local.Agents.AddOrUpdate([
+            LocalAgent("a1", sessionId: "S1") with { KcapSessionId = "minted" },
+            LocalAgent("a2", sessionId: "S2"),
+        ]);
+        RepoSessionDto[] listed = [
+            Listed("S1", "active") with { KcapSessionId = "derived" },
+            Listed("S2", "active") with { KcapSessionId = "bound", ContinuesKcapSessionId = "earlier" },
+        ];
+        sessions.LiveCache.AddOrUpdate(listed);
+        sessions.MineLiveCache.AddOrUpdate(listed);
+
+        await Assert.That(dir.Rows.Lookup("local:a1").Value.KcapSessionId).IsEqualTo("minted");
+        await Assert.That(dir.Rows.Lookup("local:a2").Value.KcapSessionId).IsEqualTo("bound");
+        await Assert.That(dir.Rows.Lookup("local:a2").Value.ContinuesKcapSessionId).IsEqualTo("earlier");
+    }
+
+    /// An older server lists no kcap id; the row derives the one the server would have.
+    [Test]
+    public async Task A_listing_without_a_kcap_id_derives_it() {
+        var (_, _, sessions, dir) = Build();
+        using var _d = dir;
+        using var _s = sessions;
+        sessions.EndedCache.AddOrUpdate(Listed("sess-1"));
+
+        await Assert.That(dir.Rows.Lookup("server:sess-1").Value.KcapSessionId).IsEqualTo("86000527-687b-5a3e-9323-dae0236b30ea");
     }
 
     /// Both twins survive the merge while the pairing is unproven; the tie goes to the local row.
@@ -189,7 +224,7 @@ public class AgentDirectoryPinTests {
                 break;
             case "hosted-remote":
                 remote.Cache.AddOrUpdate(Remote("b1", daemon: "home-pc", owner: "other", sessionId: "S"));
-                dto = Listed("S", "active", owner: "other", ownerName: "Tony Young", access: "");
+                dto = Listed("S", "active", owner: "other", ownerName: "Tony Young");
                 viewerOwns = false;
                 break;
             case "failed-local":
@@ -206,11 +241,11 @@ public class AgentDirectoryPinTests {
                 dto = Listed("S", "active");
                 break;
             case "session-only":
-                dto = Listed("S", owner: "other", ownerName: "Tony Young", access: "");
+                dto = Listed("S", owner: "other", ownerName: "Tony Young");
                 viewerOwns = false;
                 break;
             case "teammate-live-only":
-                dto = Listed("S", "active", owner: "other", ownerName: "Tony Young", access: "");
+                dto = Listed("S", "active", owner: "other", ownerName: "Tony Young");
                 viewerOwns = false;
                 break;
             default:

@@ -1,0 +1,22 @@
+{
+  "jsonrpc": "2.0",
+  "id": 9,
+  "method": "agents/start",
+  "params": {
+    "runner": "laptop",
+    "local": true,
+    "repository": "/home/dev/src/app",
+    "vendor": "codex",
+    "base_ref": "origin/main",
+    "model": "gpt-5",
+    "effort": "high",
+    "codex_sandbox": "workspace-write",
+    "codex_approval": "on-request",
+    "account_id": "acct-1",
+    "prompt": "Fix the flaky test",
+    "attachments": [
+      "/home/dev/notes.md"
+    ],
+    "visibility": "org"
+  }
+}

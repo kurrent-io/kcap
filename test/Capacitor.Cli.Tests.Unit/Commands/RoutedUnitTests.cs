@@ -1,12 +1,15 @@
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness;
 
 namespace Capacitor.Cli.Tests.Unit.Commands;
 
 public class RoutedUnitTests {
     internal static ImportCommand.SessionClassification Row(
-            string id, ImportCommand.ClassificationStatus status, string? parent = null, string? ts = null) => new() {
+            string id, ImportCommand.ClassificationStatus status, string? parent = null, string? ts = null,
+            HarnessId vendor = HarnessId.Cursor) => new() {
         SessionId  = id,
+        Vendor     = vendor,
         FilePath   = "",
         EncodedCwd = "",
         Meta       = new SessionMetadata { FirstTimestamp = ts is null ? null : DateTimeOffset.Parse(ts, System.Globalization.CultureInfo.InvariantCulture) },
@@ -36,6 +39,17 @@ public class RoutedUnitTests {
 
         await Assert.That(units.Count).IsEqualTo(1);
         await Assert.That(units[0].Parent.SessionId).IsEqualTo("c");
+    }
+
+    [Test]
+    public async Task A_child_whose_parent_id_only_another_vendor_holds_is_its_own_unit() {
+        var units = RoutedUnits.Build([
+            Row("p", ImportCommand.ClassificationStatus.New, vendor: HarnessId.Copilot),
+            Row("c", ImportCommand.ClassificationStatus.New, parent: "p"),
+        ]);
+
+        await Assert.That(units.Select(u => u.Parent.SessionId).ToList()).IsEquivalentTo(["p", "c"]);
+        await Assert.That(units.All(u => u.Children.Count == 0)).IsTrue();
     }
 
     [Test]

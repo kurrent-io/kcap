@@ -1,0 +1,9 @@
+using Capacitor.Remote.Models;
+
+namespace Capacitor.Client;
+
+/// Detail is null on every failure; NotFound and Unauthorized name the two the caller treats
+/// differently from lane loss.
+public sealed record SessionDetailFetch(SessionDetailDto? Detail, bool NotFound = false, bool Unauthorized = false);
+
+public delegate Task<ServerRespondOutcome> PermissionResponder(string sessionId, string requestId, PermissionResponsePayload payload, CancellationToken ct);

@@ -107,7 +107,7 @@ public class LocalInstallControllerTests {
         await Assert.That(runner.Kills).IsEqualTo(0);
         await Assert.That(((LocalInstallOutcome.Failed)controller.Outcome!).Code).IsEqualTo("cancelled");
         // A quit is not an install failure.
-        await Assert.That(probe.Names).IsEquivalentTo(["cli_setup_local_install_started"]);
+        await Assert.That(probe.Captured("setup_local_install_finished")).IsEmpty();
     }
 
     [Test]
@@ -142,7 +142,7 @@ public class LocalInstallControllerTests {
         await Assert.That(failed.Affordance).IsEqualTo(LocalInstallAffordance.Retry);
         await Assert.That(failed.Message).IsEqualTo("kcap CLI not found");
         await Assert.That(failed.LockedToLocal).IsFalse();
-        await Assert.That(probe.Only("cli_setup_local_install_failed").Properties["code"]!.GetValue<string>()).IsEqualTo("cli_missing");
+        await Assert.That(probe.Only("setup_local_install_finished").Properties["error_kind"]!.GetValue<string>()).IsEqualTo("cli_missing");
     }
 
     [Test]
@@ -157,7 +157,7 @@ public class LocalInstallControllerTests {
         var failed = (LocalInstallOutcome.Failed)controller.Outcome!;
         await Assert.That(failed.Affordance).IsEqualTo(LocalInstallAffordance.Retry);
         await Assert.That(failed.Message).Contains("spawn refused");
-        await Assert.That(probe.Only("cli_setup_local_install_failed").Properties["code"]!.GetValue<string>()).IsEqualTo("spawn_failed");
+        await Assert.That(probe.Only("setup_local_install_finished").Properties["error_kind"]!.GetValue<string>()).IsEqualTo("spawn_failed");
     }
 
     [Test]
@@ -169,7 +169,7 @@ public class LocalInstallControllerTests {
         await controller.StartAsync(LocalEmbeddingChoice.Default, CancellationToken.None);
         await controller.SettleAsync();
 
-        await Assert.That(probe.Only("cli_setup_local_install_failed").Properties["code"]!.GetValue<string>()).IsEqualTo("no_failure_line");
+        await Assert.That(probe.Only("setup_local_install_finished").Properties["error_kind"]!.GetValue<string>()).IsEqualTo("no_failure_line");
     }
 
     /// A child that dies after a line of progress is not ranWithoutOutput, so the stderr tail is the
@@ -241,7 +241,7 @@ public class LocalInstallControllerTests {
     }
 
     [Test]
-    public async Task Started_per_attempt_and_committed_once_with_its_plan() {
+    public async Task A_committed_install_finishes_once_with_its_plan() {
         var probe = Probe();
         var cli = new FakeKcapCli { SetupLocalBehavior = LocalSetupScript.Prints(0, LocalSetupScript.Committed) };
         var controller = Controller(cli, LocalSetupScript.NoSetup(Config), probe);
@@ -253,9 +253,44 @@ public class LocalInstallControllerTests {
 
         await Assert.That(settled).IsEqualTo(controller.Outcome);
         await Assert.That(((LocalInstallOutcome.Installed)controller.Outcome!).ServerUrl).IsEqualTo(LocalSetupScript.ServerUrl);
-        await Assert.That(probe.Names).IsEquivalentTo(
-            ["cli_setup_local_install_started", "cli_setup_local_install_committed"], CollectionOrdering.Matching);
-        await Assert.That(probe.Only("cli_setup_local_install_committed").Properties["plan"]!.GetValue<string>()).IsEqualTo("fresh");
+        var finished = probe.Only("setup_local_install_finished").Properties;
+        await Assert.That(finished["result"]!.GetValue<string>()).IsEqualTo("success");
+        await Assert.That(finished["plan"]!.GetValue<string>()).IsEqualTo("fresh");
+        await Assert.That(finished["attempt"]!.GetValue<string>()).IsEqualTo("1");
+        await Assert.That(finished.ContainsKey("error_kind")).IsFalse();
+    }
+
+    [Test]
+    public async Task A_failure_then_a_retry_that_commits_finishes_twice_with_their_attempts() {
+        var probe = Probe();
+        var runs  = 0;
+        var cli = new FakeKcapCli {
+            SetupLocalBehavior = (onLine, interrupt, ct) => ++runs == 1
+                ? LocalSetupScript.Prints(1, LocalSetupScript.Failed("download_failed"))(onLine, interrupt, ct)
+                : LocalSetupScript.Prints(0, LocalSetupScript.Committed)(onLine, interrupt, ct),
+        };
+        var controller = Controller(cli, LocalSetupScript.NoSetup(Config), probe);
+
+        await controller.StartAsync(LocalEmbeddingChoice.Default, CancellationToken.None);
+        await controller.SettleAsync();
+        await controller.RetryAsync(CancellationToken.None);
+        await controller.SettleAsync();
+
+        var finished = probe.Captured("setup_local_install_finished").Select(e => e.Properties).ToList();
+        await Assert.That(finished.Select(p => $"{p["result"]}/{p["attempt"]}/{p["error_kind"]}")).IsEquivalentTo(
+            ["error/1/download_failed", "success/2/"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task An_unknown_failure_code_is_sent_as_other() {
+        var probe = Probe();
+        var cli = new FakeKcapCli { SetupLocalBehavior = LocalSetupScript.Prints(1, LocalSetupScript.Failed("disk_on_fire_at_/Users/x")) };
+        var controller = Controller(cli, LocalSetupScript.NoSetup(Config), probe);
+
+        await controller.StartAsync(LocalEmbeddingChoice.Default, CancellationToken.None);
+        await controller.SettleAsync();
+
+        await Assert.That(probe.Only("setup_local_install_finished").Properties["error_kind"]!.GetValue<string>()).IsEqualTo("other");
     }
 
     [Test]
@@ -270,8 +305,8 @@ public class LocalInstallControllerTests {
         var failed = (LocalInstallOutcome.Failed)controller.Outcome!;
         await Assert.That(failed.Affordance).IsEqualTo(LocalInstallAffordance.Busy);
         await Assert.That(failed.LockedToLocal).IsTrue();
-        var e = probe.Only("cli_setup_local_install_failed");
-        await Assert.That(e.Properties["code"]!.GetValue<string>()).IsEqualTo("lifecycle_busy");
+        var e = probe.Only("setup_local_install_finished");
+        await Assert.That(e.Properties["error_kind"]!.GetValue<string>()).IsEqualTo("lifecycle_busy");
         await Assert.That(e.Properties["locked"]!.GetValue<bool>()).IsTrue();
     }
 

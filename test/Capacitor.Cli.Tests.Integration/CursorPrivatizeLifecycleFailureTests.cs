@@ -266,13 +266,15 @@ public class CursorPrivatizeLifecycleFailureTests : IDisposable {
 
         await Assert.That(exitCode).IsEqualTo(0);
 
-        // The child's own subsession watermark probe was actually invoked twice (the fixed
-        // 2-attempt cap engaging), not zero and not more — distinct from the classify-time
-        // top-level probes (no agentId param), which succeed on the first attempt.
-        var childProbeCalls = _server.LogEntries.Count(e =>
-            e.RequestMessage.Method == "GET"
-         && e.RequestMessage.Path.EndsWith("/last-line", StringComparison.Ordinal)
-         && e.RequestMessage.Url.Contains($"agentId={ChildSessionId}", StringComparison.Ordinal));
+        // The child's resume probe ran twice (the 2-attempt cap), not zero and not more. Only the probes the child's
+        // delivery makes count: the import ledger confirms the child's new mark with the same call afterwards.
+        var log = _server.LogEntries.Select(e => e.RequestMessage).ToList();
+        var childProbeCalls = log
+            .SkipWhile(r => r.Path != "/hooks/subagent-start")
+            .TakeWhile(r => r.Path != "/hooks/subagent-stop")
+            .Count(r => r.Method == "GET"
+                     && r.Path.EndsWith("/last-line", StringComparison.Ordinal)
+                     && r.Url.Contains($"agentId={ChildSessionId}", StringComparison.Ordinal));
         await Assert.That(childProbeCalls).IsEqualTo(2);
 
         var (putPaths, putBodies) = VisibilityPuts();

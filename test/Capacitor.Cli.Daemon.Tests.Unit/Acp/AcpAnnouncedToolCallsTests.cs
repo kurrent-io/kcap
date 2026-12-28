@@ -90,4 +90,25 @@ public class AcpAnnouncedToolCallsTests {
 
         await Assert.That(calls.Complete(request)).IsSameReferenceAs(request);
     }
+
+    [Test]
+    public async Task The_announced_tool_name_outlives_an_update_without_one() {
+        var calls = new AcpAnnouncedToolCalls();
+        calls.Observe(Json($$$"""{"sessionUpdate":"tool_call","toolCallId":"{{{CallId}}}","title":"t","_meta":{"tool_name":"bash"}}"""));
+        calls.Observe(Json($$"""{"sessionUpdate":"tool_call_update","toolCallId":"{{CallId}}","status":"in_progress"}"""));
+
+        await Assert.That(calls.ToolNameOf(CallId)).IsEqualTo("bash");
+        await Assert.That(calls.ToolNameOf("effect-unknown")).IsNull();
+    }
+
+    /// <summary>An approval card shows the request, and the name is not part of what the vendor asked.</summary>
+    [Test]
+    public async Task The_tool_name_is_not_added_to_the_request() {
+        var calls = new AcpAnnouncedToolCalls();
+        calls.Observe(Json($$$"""{"sessionUpdate":"tool_call","toolCallId":"{{{CallId}}}","title":"t","_meta":{"tool_name":"bash"}}"""));
+
+        var completed = calls.Complete(Permission($$"""{"toolCallId":"{{CallId}}"}"""));
+
+        await Assert.That(completed.Params!.Value.GetProperty("toolCall").TryGetProperty("_meta", out _)).IsFalse();
+    }
 }

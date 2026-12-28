@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit;
@@ -124,5 +125,24 @@ public class VendorOverrideBindingTests {
             await Assert.That(readPath(config)).IsEqualTo(bare)
                 .Because($"{vendor} keeps the command its harness ships");
         }
+    }
+
+    /// <summary>A managed <c>claude_path</c> or <c>codex_path</c> beats the vendor's path variable; an unmanaged
+    /// one still loses to it, so the variable keeps working for everyone device management leaves alone.</summary>
+    [Test]
+    [Arguments(true, "/managed/claude", "/managed/codex", 2)]
+    [Arguments(false, "/env/claude", "/env/codex", 0)]
+    public async Task A_managed_vendor_path_wins_over_its_variable(bool managed, string claude, string codex, int warnings) {
+        var config = new DaemonConfig();
+        var env    = Reads(("KCAP_CLAUDE_PATH", "/env/claude"), ("KCAP_CODEX_PATH", "/env/codex"));
+        var keys   = managed ? ManagedProfileKeys.Of(["daemon.claude_path", "daemon.codex_path"]) : ManagedProfileKeys.None;
+
+        DaemonRunner.BindVendorOverrides(config, EveryVendor, env);
+        var said = DaemonRunner.ApplyManagedPaths(
+            config, new DaemonSettings { ClaudePath = "/managed/claude", CodexPath = "/managed/codex" }, keys, env);
+
+        await Assert.That(config.ClaudePath).IsEqualTo(claude);
+        await Assert.That(config.CodexPath).IsEqualTo(codex);
+        await Assert.That(said.Count).IsEqualTo(warnings);
     }
 }

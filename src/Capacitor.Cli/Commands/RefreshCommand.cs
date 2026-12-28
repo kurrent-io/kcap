@@ -35,6 +35,11 @@ public sealed class RefreshCommand(IProcessRunner runner) {
 
     static readonly TimeSpan StepTimeout = TimeSpan.FromSeconds(60);
 
+    /// <summary>The exit this command reports when the only step left undone is a daemon unit waiting for its
+    /// daemon to go idle, which is what the daemon's own refresh reports for a deferral. Not a failed run: the
+    /// caller that retries it is the next one.</summary>
+    public const int DeferredExit = 3;
+
     /// <summary>Longer than the daemon step's own 85s deadline, so its last reload can finish.</summary>
     static readonly TimeSpan DaemonStepTimeout = TimeSpan.FromSeconds(90);
 
@@ -61,11 +66,12 @@ public sealed class RefreshCommand(IProcessRunner runner) {
         }
 
         var failed = new List<string>();
+        string? deferred = null;
 
-        foreach (var step in Steps.Where(step => !appMigration || step[0] != "daemon")) {
+        foreach (var step in Steps.Where(step => !appMigration || RunsInAppMigration(step))) {
             ProcessResult result;
             try {
-                var stepArgs = appMigration ? [.. step, "--strict-refresh"] : step;
+                var stepArgs = appMigration && step[0] != "daemon" ? [.. step, "--strict-refresh"] : step;
                 result = await runner.RunAsync(binaryPath, stepArgs,
                     new RunOptions(Timeout: TimeoutFor(step)), CancellationToken.None);
             } catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException) {
@@ -75,20 +81,35 @@ public sealed class RefreshCommand(IProcessRunner runner) {
 
             if (result.TimedOut)
                 failed.Add($"kcap {string.Join(' ', step)}: timed out after {TimeoutFor(step).TotalSeconds:0}s");
+            else if (result.ExitCode == DeferredExit && step[0] == "daemon")
+                deferred = result.Stderr.Trim() is { Length: > 0 } waiting
+                    ? waiting
+                    : $"kcap {string.Join(' ', step)}: a service unit is waiting for its busy daemon, and is retried the next time this runs.";
             else if (result.ExitCode != 0)
                 failed.Add($"kcap {string.Join(' ', step)}: exit {result.ExitCode}{LastLine(result.Stderr)}");
         }
 
-        if (failed.Count == 0) {
+        if (failed.Count > 0) {
+            await stderr.WriteLineAsync("Some agent integrations were not refreshed:");
+            foreach (var f in failed) await stderr.WriteLineAsync($"  {f}");
+        } else if (deferred is null && !appMigration) {
+            // The app's own run reads stdout as the notices it shows, so its success is the exit code alone.
             await stdout.WriteLineAsync("Refreshed agent integrations.");
-            return 0;
         }
 
-        await stderr.WriteLineAsync("Some agent integrations were not refreshed:");
-        foreach (var f in failed) await stderr.WriteLineAsync($"  {f}");
+        // Where the app reads the notices it shows: a unit still running a binary the update removed is worth
+        // saying, even though nothing about it failed.
+        if (deferred is not null) await stdout.WriteLineAsync(deferred);
 
-        return 1;
+        return failed.Count > 0 ? 1 : deferred is not null ? DeferredExit : 0;
     }
+
+    /// <summary>
+    /// The app's own migration pass leaves daemon units to its lifecycle lane, which reloads a daemon with
+    /// the app's timing. A Windows refresh reloads nothing: it repoints a task whose daemon an update moved
+    /// and is the only place that repair happens, so it runs there too.
+    /// </summary>
+    static bool RunsInAppMigration(string[] step) => step[0] != "daemon" || OperatingSystem.IsWindows();
 
     static string LastLine(string text) {
         var last = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault();

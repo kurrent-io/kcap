@@ -23,13 +23,14 @@ public sealed class LoginCommand(
             baseUrl = managed;
         }
 
-        return HandleAsync(args, baseUrl, profiles.Name, NewFacade(), ConsoleAuthProgress.Instance);
+        return HandleAsync(args, baseUrl, profiles.Name, NewFacade(), ConsoleAuthProgress.Instance, telemetry.Funnel);
     }
 
     /// <summary>The dispatch with its facade handed in — independent of the root, which only the
     /// entry point above needs to build one.</summary>
     internal static async Task<int> HandleAsync(
-            string[] args, string? baseUrl, string profile, OnboardingFacade facade, IAuthProgress progress) {
+            string[] args, string? baseUrl, string profile, OnboardingFacade facade, IAuthProgress progress,
+            SetupFunnel funnel) {
         // Also when there is no keyboard: a redirected stdin cannot press the escape-hatch key, so a
         // loopback wait there can only end in the listener timeout. Not a headless guess - an
         // interactive SSH session has a keyboard and keeps the browser.
@@ -38,21 +39,24 @@ public sealed class LoginCommand(
         // No configured server (or explicit --discover) → run tenant discovery (pick provider,
         // then your tenants). Otherwise log into the configured server.
         if (OAuthLoginFlow.ShouldDiscoverLogin(baseUrl, args)) {
-            return await HandleDiscoverAsync(facade, args, forceDevice, progress);
+            return await HandleDiscoverAsync(facade, args, forceDevice, progress, funnel);
         }
 
         // `kcap login` never adopts a foreign profile onto the server it just signed into — see
         // OnboardingFacade.LoginAsync's adoptServer doc.
-        var result = await facade.LoginAsync(baseUrl!, forceDevice, profile, CancellationToken.None, adoptServer: false);
+        var result = await facade.LoginAsync(
+            baseUrl!, forceDevice, profile, CancellationToken.None, adoptServer: false, signin: SigninReport.Detected);
 
         return result is AuthResult.Committed { CredentialSaved: true } ? 0 : 1;
     }
 
     static async Task<int> HandleDiscoverAsync(
-            OnboardingFacade facade, string[] args, bool forceDevice, IAuthProgress progress) {
+            OnboardingFacade facade, string[] args, bool forceDevice, IAuthProgress progress, SetupFunnel funnel) {
         var provider = OAuthLoginFlow.ChooseDiscoveryProvider(args);
 
+        DiscoverySignin.Started(funnel, provider, forceDevice);
         var result = await facade.DiscoverAsync(provider, forceDevice, CancellationToken.None);
+        DiscoverySignin.Finished(funnel, provider, result);
 
         return MapDiscoverResult(result, progress);
     }

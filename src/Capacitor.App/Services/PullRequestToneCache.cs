@@ -53,7 +53,7 @@ public sealed class PullRequestToneCache : IDisposable {
     readonly TimeProvider _time;
     readonly TimeSpan _refreshEvery;
     readonly TimeSpan _endedRefreshEvery;
-    readonly object _lock = new();
+    readonly Lock _lock = new();
     readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
     /// Outlives a removed entry: a session listed again waits for the read it still has in flight.
     readonly HashSet<string> _inFlight = new(StringComparer.Ordinal);
@@ -129,6 +129,12 @@ public sealed class PullRequestToneCache : IDisposable {
         AgentOrigin.Server => row.OwnerIsViewer == true,
         _ => row.OwnerIsViewer != false,
     };
+
+    /// The rail's filter while the main window is shown, and no row while it is not: only the main window shows
+    /// these tones, so a window hidden to the tray reads nothing, and a row that came due while it was hidden is
+    /// read as soon as it shows again.
+    public static IObservable<Func<AgentRow, bool>> RowsShownWhile(IObservable<bool> windowShown, IObservable<Func<AgentRow, bool>> rail) =>
+        rail.CombineLatest(windowShown.DistinctUntilChanged(), (shown, visible) => visible ? shown : _ => false);
 
     public IObservable<IReadOnlyDictionary<string, PullRequestTone>> Tones => _published.DistinctUntilChanged(new MapEquality());
 

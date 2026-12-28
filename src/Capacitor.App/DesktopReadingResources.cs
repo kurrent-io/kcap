@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Capacitor.App.Services;
 
 namespace Capacitor.App;
 
@@ -24,13 +25,16 @@ internal sealed class DesktopReadingResources(Application application) {
         if (layout == _layout) return;
         _layout = layout;
         var resources = application.Resources;
+        DesktopScrollbarPreference.Apply(resources);
         Set(resources, "KcapChatCardPadding", compact ? new Thickness(11, 8) : null);
         Set(resources, "KcapSystemCardPadding", compact ? new Thickness(10, 5) : null);
         Set(resources, "KcapActionPadding", compact ? new Thickness(13, 6) : null);
         Set(resources, "KcapChoicePadding", compact ? new Thickness(11, 6) : null);
         Set(resources, "KcapTranscriptGap", compact ? new Thickness(0, 6, 0, 9) : null);
         Set(resources, "KcapUserTurnPadding", compact ? new Thickness(11, 8) : null);
-        Set(resources, "KcapComposerPadding", compact ? new Thickness(10, 6, 10, 9) : null);
+        Set(resources, "KcapComposerPadding", compact ? new Thickness(6) : null);
+        Set(resources, "KcapComposerRadius", compact ? new CornerRadius(12) : null);
+        Set(resources, "KcapModernComposerRadius", compact ? new CornerRadius(14) : null);
         Set(resources, "KcapSessionRowPadding", compact ? new Thickness(6, 4) : null);
         Set(resources, "KcapProseLineHeight", compact ? 22d : null);
         Set(resources, "KcapReadingFamily", mono ? new FontFamily(MonospaceReadingFamily) : null);

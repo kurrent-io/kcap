@@ -1,5 +1,6 @@
 using System.Reactive;
 using Capacitor.App.Services;
+using Capacitor.Telemetry.Catalog;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
@@ -14,6 +15,7 @@ public sealed class DesktopColorSchemeSettings : ReactiveObject, IDisposable {
     readonly Func<DesktopTheme, bool> _apply;
     readonly Func<bool> _systemIsDark;
     readonly IObservable<Unit> _systemChanges;
+    readonly DesktopUsage _usage;
     IDisposable? _watch;
     bool _disposed;
     DesktopColorScheme _selected;
@@ -23,8 +25,9 @@ public sealed class DesktopColorSchemeSettings : ReactiveObject, IDisposable {
     Task _pendingSave = Task.CompletedTask;
 
     internal DesktopColorSchemeSettings(IAppStateStore store, string? preference,
-            Func<DesktopTheme, bool> apply, Func<bool> systemIsDark, IObservable<Unit> systemChanges) {
+            Func<DesktopTheme, bool> apply, Func<bool> systemIsDark, IObservable<Unit> systemChanges, DesktopUsage? usage = null) {
         _store = store;
+        _usage = usage ?? DesktopUsage.Off;
         _apply = apply;
         _systemIsDark = systemIsDark;
         _systemChanges = systemChanges;
@@ -96,6 +99,11 @@ public sealed class DesktopColorSchemeSettings : ReactiveObject, IDisposable {
             var revision = _revision;
             var saved = await _store.UpdateAsync(state => state with {
                 DesktopColorScheme = choice.ToString().ToLowerInvariant(),
+            });
+            if (saved && choice != _saved) _usage.SettingChanged(SettingId.ColorScheme, choice switch {
+                DesktopColorScheme.Light => SettingValue.Light,
+                DesktopColorScheme.Dark  => SettingValue.Dark,
+                _                        => SettingValue.Auto,
             });
             if (saved) _saved = choice;
             if (revision != _revision) continue;

@@ -119,6 +119,13 @@ public sealed class DaemonEnabler : ReactiveObject {
         private set => this.RaiseAndSetIfChanged(ref field, value);
     }
 
+    /// The supervisor the CLI last reported, or null until a status read answered. Taken from the
+    /// snapshot, never from a mutation's outcome; an unreadable status keeps the word already known.
+    public string? Supervisor {
+        get;
+        private set => this.RaiseAndSetIfChanged(ref field, value);
+    }
+
     /// What the current row found.
     public string? Message {
         get;
@@ -135,6 +142,21 @@ public sealed class DaemonEnabler : ReactiveObject {
     public async Task QuiescedAsync() {
         await _single.WaitAsync().ConfigureAwait(false);
         _single.Release();
+    }
+
+    /// Re-reads the supervisor word, so a page naming it follows an install that registered a different one.
+    /// Single-flight with <see cref="EnsureAsync"/>; an unreadable status keeps the word already known.
+    public async Task RefreshSupervisorAsync(CancellationToken ct) {
+        await _single.WaitAsync(ct).ConfigureAwait(true);
+        try {
+            if (await _cli.ServiceStatusAsync(ct).ConfigureAwait(true) is { } snapshot) Supervisor = snapshot.Supervisor;
+        } catch (OperationCanceledException) {
+            throw;
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap: wizard daemon supervisor read failed unexpectedly: {ex.Message}");
+        } finally {
+            _single.Release();
+        }
     }
 
     /// What stopped the enabler short of a running service, or null while it runs or once it has.
@@ -262,6 +284,7 @@ public sealed class DaemonEnabler : ReactiveObject {
 
             _request = request!;
             var snapshot = await ReadStatusAsync(ct).ConfigureAwait(true);
+            if (snapshot is not null) Supervisor = snapshot.Supervisor;
             await ClassifySnapshotAsync(snapshot, ct).ConfigureAwait(true);
             WithdrawUnitWritingOfferWithoutBinary(snapshot);
         } catch (Win32Exception ex) when (ex.NativeErrorCode == 2) {

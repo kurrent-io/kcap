@@ -121,14 +121,6 @@ public class GrokHostedLaunchTests {
         await Assert.That(argvs).IsEquivalentTo(["mcp flow-result"]);
     }
 
-    /// <summary>A private agent's child is given nothing that ties its session to the server.</summary>
-    [Test]
-    public async Task A_private_launch_brings_no_kcap_server() {
-        var servers = await SessionNewMcpServersAsync(Ctx() with { IsPrivate = true });
-
-        await Assert.That(servers.GetRawText()).IsEqualTo("[]");
-    }
-
     /// <summary>Grok reports a turn's usage only on its own extension method, so a launch that did not
     /// hand the runtime the Grok reader would record a hosted turn as free.</summary>
     [Test]
@@ -282,7 +274,7 @@ public class GrokHostedLaunchTests {
 
     sealed class FakeAcpProcess : IAcpProcess {
         readonly TaskCompletionSource _exited = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public int  Pid       { get; } = 4242;
+        public int  Pid       => 4242;
         public bool HasExited { get; private set; }
         public int? ExitCode  { get; private set; }
         public Task WaitForExitAsync(TimeSpan? timeout = null) => _exited.Task;

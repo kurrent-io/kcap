@@ -222,6 +222,23 @@ public class AgentOrchestratorContinueTests : IDisposable {
             .IsEquivalentTo(new (string?, bool)[] { (null, false), (null, false) });
     }
 
+    /// <summary>A successor is a session of its own: it registers a kcap id of its own, never its predecessor's, and
+    /// its ledger entry keeps that id.</summary>
+    [Test]
+    public async Task The_successor_registers_a_kcap_id_of_its_own() {
+        var f = Build();
+        await using var _ = f.Orch;
+        var entry = Entry(f) with { KcapSessionId = "0193a8c4-5e1d-7c2a-9b3f-4d6e8a1c2b3d" };
+
+        await f.Orch.ContinueEntryAsync(entry, "native_resume_unsupported", CancellationToken.None);
+        var successor = f.Factory.Starts.Single().Ctx.AgentId;
+
+        var registered = f.Server.AgentRegisteredKcapSessionIds.First(r => r.AgentId == successor).KcapSessionId;
+        await Assert.That(Guid.Parse(registered!).Version).IsEqualTo(7);
+        await Assert.That(registered).IsNotEqualTo(entry.KcapSessionId);
+        await Assert.That(f.Orch.ResumeLedger!.TryRead(successor)!.KcapSessionId).IsEqualTo(registered);
+    }
+
     /// <summary>The summary is server-held text, so the prompt fences it off as data.</summary>
     [Test]
     public async Task The_previous_sessions_summary_sits_inside_a_data_block() {

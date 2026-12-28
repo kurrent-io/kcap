@@ -68,7 +68,7 @@ public class HandoffComposerViewModelTests {
             Lane.OnNext(new ServerLaneStatus(ServerLaneState.SignedOut, Epoch: epoch + 1));
         }
         public RepoSessionDto Session = new() {
-            SessionId = SessionId, Status = "ended", AccessLevel = "full", Vendor = "codex", Cwd = Checkout, Title = "Fix the widgets",
+            SessionId = SessionId, Status = "ended", Vendor = "codex", Cwd = Checkout, Title = "Fix the widgets",
             Branch = "feature/x", StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
         };
         readonly List<HandoffComposerViewModel> _built = [];
@@ -177,51 +177,26 @@ public class HandoffComposerViewModelTests {
         await body(rig);
     });
 
+    /// For a test that sets Rig.Memory: the memory loads on a pool thread, and Run's scheduler would apply it there,
+    /// racing the test over state only the UI thread may touch.
+    static Task RunOnUi(Func<Rig, Task> body) => AvaloniaSession.RunOnUiAsync(async () => {
+        using var rig = new Rig();
+        await body(rig);
+    });
+
     // ---- eligibility ----
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Below_full_access_is_disabled_with_the_reason() => Run(async rig => {
-        rig.Session = rig.Session with { AccessLevel = "activity" };
+    [Arguments(ServerReadOutcome.Failed)]
+    [Arguments(ServerReadOutcome.Unavailable)]
+    public Task An_unreadable_context_disables_hand_off_as_unavailable(ServerReadOutcome outcome) => Run(async rig => {
+        rig.Sessions.HandoffContextOutcome = outcome;
         var vm = await rig.ReadyAsync();
 
-        await Assert.That(vm.DisabledReason).IsEqualTo("You need full access to this session to hand it off");
+        await Assert.That(vm.DisabledReason).IsEqualTo(HandoffComposerViewModel.ContextUnavailable);
         await Assert.That(rig.Ops.Probes).IsEmpty();
         await Assert.That(await vm.StartCommand.CanExecute.FirstAsync()).IsFalse();
-    });
-
-    /// A pinned row carries no access level until a listing holds it; the context read decides.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task An_unknown_access_level_reaches_a_probed_start() => Run(async rig => {
-        rig.Session = rig.Session with { AccessLevel = "" };
-        var vm = await rig.ReadyAsync();
-
-        await Assert.That(vm.DisabledReason).IsNull();
-        await Assert.That(vm.ProbedStart).IsEqualTo(AttachedStart);
-        await Assert.That(await vm.StartCommand.CanExecute.FirstAsync()).IsTrue();
-    });
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task An_unknown_access_level_the_server_hides_needs_full_access() => Run(async rig => {
-        rig.Session = rig.Session with { AccessLevel = "" };
-        rig.Sessions.HandoffContextOutcome = ServerReadOutcome.Unavailable;
-        var vm = await rig.ReadyAsync();
-
-        await Assert.That(vm.DisabledReason).IsEqualTo("You need full access to this session to hand it off");
-        await Assert.That(rig.Ops.Probes).IsEmpty();
-    });
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task A_failed_context_read_is_unavailable_whatever_the_access_level() => Run(async rig => {
-        rig.Sessions.HandoffContextOutcome = ServerReadOutcome.Failed;
-        rig.Session = rig.Session with { AccessLevel = "" };
-        await Assert.That((await rig.ReadyAsync()).DisabledReason).IsEqualTo("Couldn't load this session's details from your kcap server");
-        rig.Session = rig.Session with { AccessLevel = "full" };
-        rig.Sessions.HandoffContextOutcome = ServerReadOutcome.Unavailable;
-        await Assert.That((await rig.ReadyAsync()).DisabledReason).IsEqualTo("Couldn't load this session's details from your kcap server");
     });
 
     [Test]
@@ -267,14 +242,11 @@ public class HandoffComposerViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task The_reasons_are_checked_access_then_server_then_daemon_then_checkout() => Run(async rig => {
-        rig.Session = rig.Session with { AccessLevel = "overview" };
+    public Task The_reasons_are_checked_server_then_daemon_then_checkout() => Run(async rig => {
         rig.Launch.Features = FrozenSet<string>.Empty;
         rig.Daemon.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, ["input/2"]));
         rig.Origins.Clear();
 
-        await Assert.That((await rig.ReadyAsync()).DisabledReason).IsEqualTo("You need full access to this session to hand it off");
-        rig.Session = rig.Session with { AccessLevel = "full" };
         await Assert.That((await rig.ReadyAsync()).DisabledReason).IsEqualTo("Your kcap server doesn't support hand-off yet");
         rig.Launch.Features = FrozenSet.Create("handoff/1");
         await Assert.That((await rig.ReadyAsync()).DisabledReason).IsEqualTo("Your local kcap daemon doesn't support hand-off yet. Update kcap to use it.");
@@ -1381,11 +1353,11 @@ public class HandoffComposerViewModelTests {
     });
 
     public static IEnumerable<Func<(string Case, string Vendor, string? Effort, string? Mode, string? ExpectedEffort, string ExpectedMode)>> SourceSettings() {
-        yield return () => ("a server that keeps neither", "claude", null, null, null, HomeViewModel.DefaultPermissionMode);
-        yield return () => ("values the pickers do not offer", "claude", "turbo", "plan", null, HomeViewModel.DefaultPermissionMode);
+        yield return () => ("a server that keeps neither", "claude", null, null, null, HostedHarnessCatalog.DefaultPermissionMode);
+        yield return () => ("values the pickers do not offer", "claude", "turbo", "plan", null, HostedHarnessCatalog.DefaultPermissionMode);
         yield return () => ("Claude's own name for manual", "claude", "low", "default", "low", ClaudePermissionModes.Manual);
-        yield return () => ("an agent without permission modes", "codex", "high", "bypassPermissions", "high", HomeViewModel.DefaultPermissionMode);
-        yield return () => ("an agent this daemon does not host", "gemini", "high", "acceptEdits", null, HomeViewModel.DefaultPermissionMode);
+        yield return () => ("an agent without permission modes", "codex", "high", "bypassPermissions", "high", HostedHarnessCatalog.DefaultPermissionMode);
+        yield return () => ("an agent this daemon does not host", "gemini", "high", "acceptEdits", null, HostedHarnessCatalog.DefaultPermissionMode);
     }
 
     [Test]
@@ -1476,7 +1448,7 @@ public class HandoffComposerViewModelTests {
     public Task A_returned_draft_outranks_the_source_choices() => Run(async rig => {
         rig.Sessions.Summary = Summary("gpt-5.6", "max");
         rig.Drafts.KeepFailed(SessionId, new HandoffDraft("carry on", [], "codex", "", "low",
-            HomeViewModel.DefaultPermissionMode, null, null, null));
+            HostedHarnessCatalog.DefaultPermissionMode, null, null, null));
         var vm = await rig.ReadyAsync();
 
         await Assert.That(vm.Choices.SelectedModel).IsEqualTo("");
@@ -1529,7 +1501,7 @@ public class HandoffComposerViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task An_account_picked_for_a_checkout_is_offered_again_by_the_next_composer() => Run(async rig => {
+    public Task An_account_picked_for_a_checkout_is_offered_again_by_the_next_composer() => RunOnUi(async rig => {
         using var tmp = new TempDir();
         rig.Memory = new AppStateStore(tmp.PathTo("app-state.json"));
         rig.UseAccounts();
@@ -1593,7 +1565,7 @@ public class HandoffComposerViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task A_returned_draft_sent_on_the_default_account_keeps_it_over_a_remembered_one() => Run(async rig => {
+    public Task A_returned_draft_sent_on_the_default_account_keeps_it_over_a_remembered_one() => RunOnUi(async rig => {
         using var tmp = new TempDir();
         rig.Memory = await RememberedAsync(tmp, "a2");
         rig.UseAccounts();
@@ -1609,7 +1581,7 @@ public class HandoffComposerViewModelTests {
     /// The draft comes back before the checkout is found, and finding it must not swap the account for the one remembered there.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task A_returned_draft_keeps_its_account_once_the_checkout_is_found() => Run(async rig => {
+    public Task A_returned_draft_keeps_its_account_once_the_checkout_is_found() => RunOnUi(async rig => {
         using var tmp = new TempDir();
         rig.Memory = await RememberedAsync(tmp, "a1");
         rig.UseAccounts();
@@ -1645,7 +1617,7 @@ public class HandoffComposerViewModelTests {
     /// A pick made while the session's own folder stands in for the checkout holds once the checkout is found.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task An_account_picked_before_the_checkout_is_found_is_kept_for_it() => Run(async rig => {
+    public Task An_account_picked_before_the_checkout_is_found_is_kept_for_it() => RunOnUi(async rig => {
         using var tmp = new TempDir();
         rig.Memory = await RememberedAsync(tmp, "a1");
         rig.UseAccounts();
@@ -1667,7 +1639,7 @@ public class HandoffComposerViewModelTests {
     /// Origin can pass over the strip's checkout for a sibling with another remembered account; nothing launches on it unseen.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task An_account_the_origin_answer_changes_is_shown_rather_than_launched() => Run(async rig => {
+    public Task An_account_the_origin_answer_changes_is_shown_rather_than_launched() => RunOnUi(async rig => {
         const string sibling = "/w/widgets-2";
         using var tmp = new TempDir();
         rig.Memory = await RememberedAsync(tmp, "a2", sibling);
@@ -1681,7 +1653,7 @@ public class HandoffComposerViewModelTests {
             : new HandoffProbeReplyDto(HandoffRefusals.RepoNotAllowed, null, null, null, null);
         rig.Accounts.OnNext(AccountsSnapshot(Home, Work));
         var vm = await rig.ReadyAsync();
-        // The memory loads on a pool thread here, so wait on the flag Start gates on: the text clears first.
+        // The memory can still be loading, so wait on the flag Start gates on: the text clears first.
         await vm.ChoicesForTesting.WhenAnyValue(x => x.AccountPending).Where(p => !p).FirstAsync().Timeout(TimeSpan.FromSeconds(5));
         await Assert.That(vm.Choices.SelectedAccountLabel).IsNull();
 
@@ -1853,7 +1825,7 @@ public class HandoffComposerViewModelTests {
     [NotInParallel("AvaloniaSession")]
     public Task An_immediate_refusal_falls_back_too() => Run(async rig => {
         OfferResume(rig);
-        rig.Launch.Next = new(false, null, "resume_source_active: The session is active again.");
+        rig.Launch.Next = new(false, null, "resume_directory_missing: The session's directory is gone.");
         var vm = await rig.ReadyAsync();
         vm.Text = "carry on";
 
@@ -1862,8 +1834,66 @@ public class HandoffComposerViewModelTests {
 
         await Assert.That(vm.Text).IsEqualTo("carry on");
         await Assert.That(vm.Error).IsEqualTo(
-            "Couldn't resume this session here (it's active again). Hand off starts a new session with its context.");
+            "Couldn't resume this session here (its directory is gone). Hand off starts a new session with its context.");
         await Assert.That((vm.ResumeOffered, vm.IsStripOpen)).IsEqualTo((false, true));
+    });
+
+    /// <summary>A session still running, or one another resume or hand-off holds, can be resumed once that is over,
+    /// as when Resume is sent while a stop is still ending the session's agent.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments("resume_source_active: The session is active again.", "it's still active")]
+    [Arguments("An unexpected error occurred invoking 'RequestLaunchAgentV2' on the server. HubException: resume_source_active: The session is active again.", "it's still active")]
+    [Arguments("resume_source_reserved: The session is being resumed.", "it's being resumed or handed off elsewhere")]
+    public Task A_refusal_that_holds_only_for_now_keeps_resume_offered(string refusal, string why) => Run(async rig => {
+        OfferResume(rig);
+        rig.Launch.Next = new(false, null, refusal);
+        var vm = await rig.ReadyAsync();
+        vm.Text = "carry on";
+
+        await vm.ResumeCommand.Execute().ToTask();
+        await vm.PendingEvaluationForTesting;
+
+        await Assert.That(vm.Text).IsEqualTo("carry on");
+        await Assert.That(vm.Error).IsEqualTo($"Couldn't resume this session yet ({why}). Try again in a moment.");
+        await Assert.That((vm.ResumeOffered, vm.IsStripOpen)).IsEqualTo((true, false));
+        await Assert.That(rig.Drafts.ResumeFailed(SessionId)).IsFalse();
+    });
+
+    /// <summary>The daemon refuses a launch it was sent through the server as a failure of the launched agent.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_still_active_failure_after_the_launch_keeps_resume_offered() => Run(async rig => {
+        OfferResume(rig);
+        var vm = await rig.ReadyAsync();
+        vm.Text = "carry on";
+        await vm.ResumeCommand.Execute().ToTask();
+
+        rig.Failures.OnNext(new LaunchFailure(LaunchedId, "resume_source_active"));
+        await vm.PendingEvaluationForTesting;
+
+        await Assert.That(vm.Text).IsEqualTo("carry on");
+        await Assert.That(vm.Error).IsEqualTo("Couldn't resume this session yet (it's still active). Try again in a moment.");
+        await Assert.That((vm.ResumeOffered, vm.IsResuming)).IsEqualTo((true, false));
+        await Assert.That(rig.Drafts.ResumeFailed(SessionId)).IsFalse();
+    });
+
+    /// <summary>A resume whose hold expired before its agent showed up hides Resume; a refusal that holds only for now,
+    /// arriving after that, settles that nothing started and brings Resume back to the open composer.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_late_still_active_refusal_brings_resume_back_to_the_open_composer() => Run(async rig => {
+        OfferResume(rig);
+        var vm = await rig.ReadyAsync();
+        vm.Text = "carry on";
+        await vm.ResumeCommand.Execute().ToTask();
+
+        rig.Time.Advance(TimeSpan.FromMinutes(10));
+        await WaitUntilAsync(() => vm is { ResumeOffered: false, Text: "carry on" }, what: "the expired resume returning its draft");
+
+        rig.Failures.OnNext(new LaunchFailure(LaunchedId, "resume_source_active"));
+
+        await WaitUntilAsync(() => vm.ResumeOffered, what: "the late refusal bringing Resume back");
     });
 
     /// <summary>A hub refusal reaches the app behind SignalR's own lead, and is worded and remembered all the same.</summary>
@@ -1872,7 +1902,7 @@ public class HandoffComposerViewModelTests {
     public Task A_refusal_behind_the_hub_lead_is_worded_and_remembered() => Run(async rig => {
         OfferResume(rig);
         rig.Launch.Next = new(false, null,
-            "An unexpected error occurred invoking 'RequestLaunchAgentV2' on the server. HubException: resume_source_active: The session is active again.");
+            "An unexpected error occurred invoking 'RequestLaunchAgentV2' on the server. HubException: resume_not_resumable: The session cannot be resumed.");
         var vm = await rig.ReadyAsync();
         vm.Text = "carry on";
 
@@ -1880,7 +1910,7 @@ public class HandoffComposerViewModelTests {
         await vm.PendingEvaluationForTesting;
 
         await Assert.That(vm.Error).IsEqualTo(
-            "Couldn't resume this session here (it's active again). Hand off starts a new session with its context.");
+            "Couldn't resume this session here (what it ran under isn't available here). Hand off starts a new session with its context.");
         await Assert.That(rig.Drafts.ResumeFailed(SessionId)).IsTrue();
     });
 
@@ -1940,6 +1970,24 @@ public class HandoffComposerViewModelTests {
     public Task A_resume_probe_with_no_answer_is_retried() => Run(async rig => {
         OfferResume(rig);
         rig.Ops.ResumeNext = null;
+        var vm = await rig.ReadyAsync();
+        await Assert.That(vm.ResumeOffered).IsFalse();
+
+        rig.Ops.ResumeNext = new(null);
+        rig.Time.Advance(HandoffComposerViewModel.TransientRetry);
+
+        await WaitUntilAsync(() => vm.ResumeOffered, what: "the retried resume probe");
+    });
+
+    /// <summary>A refusal that holds only while the session still runs, such as while a stop ends its agent, is asked
+    /// again later: nothing else re-checks once the stop settles.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(ResumeInPlaceRefusals.SourceActive)]
+    [Arguments("resume_source_reserved")]
+    public Task A_resume_probe_refused_only_for_now_is_retried(string refusal) => Run(async rig => {
+        OfferResume(rig);
+        rig.Ops.ResumeNext = new(refusal);
         var vm = await rig.ReadyAsync();
         await Assert.That(vm.ResumeOffered).IsFalse();
 

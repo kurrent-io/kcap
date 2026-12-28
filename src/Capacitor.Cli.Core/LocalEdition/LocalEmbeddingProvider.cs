@@ -4,5 +4,6 @@ public enum LocalEmbeddingProvider {
     None,
     Ollama,
     Builtin,
+    Cohere,
     Unknown,
 }

@@ -273,6 +273,7 @@ public class AntigravityReviewerLiveCertTests {
                 DaemonEpoch                           = "cert-" + Guid.NewGuid().ToString("N")[..8],
                 Binaries                               = BinaryProbe.FromEnvironment(),
                 Store                                 = daemons.Store,
+                ConfigRoot                            = ConfigRoot.UnderHome(tmp.PathTo("operator")),
                 Home                                  = UserHome.FromEnvironment(),
                 AntigravityAdcAuth                    = Environment.GetEnvironmentVariable(AntigravityAdcFlag.Variable),
             };

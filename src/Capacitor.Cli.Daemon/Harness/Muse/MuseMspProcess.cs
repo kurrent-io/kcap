@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core;
 using System.Diagnostics;
 using System.Text;
 using Capacitor.Cli.Daemon.Services;
@@ -19,7 +20,7 @@ internal sealed partial class MuseMspProcess : IMuseMspProcess {
     readonly ManagedChildProcess _child;
 
     internal MuseMspProcess(ProcessStartInfo psi, ILogger logger, TimeProvider time)
-        : this(Process.Start(psi) ?? throw new InvalidOperationException(
+        : this(ChildProcessLauncher.Start(psi) ?? throw new InvalidOperationException(
                    $"muse_msp_spawn_failed: '{psi.FileName}' did not start (Process.Start returned null)."),
                logger, time) { }
 

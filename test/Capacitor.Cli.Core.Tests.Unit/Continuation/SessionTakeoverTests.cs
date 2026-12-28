@@ -558,6 +558,7 @@ public class SessionTakeoverTests {
         var adoption = routes.Posts.Single(p => p.Path == "/api/loose-ends/adopt");
         await Assert.That(adoption.Body!["previous_session_id"]!.GetValue<string>()).IsEqualTo(Previous);
         await Assert.That(adoption.Body["session_id"]!.GetValue<string>()).IsEqualTo(Current);
+        await Assert.That(adoption.Body["record_continuation"]!.GetValue<bool>()).IsTrue();
         await Assert.That(result.Outcome["loose_end_claims"]!["results"]![0]!["outcome"]!.GetValue<string>()).IsEqualTo("transferred");
         await Assert.That(result.Unsuccessful).IsFalse();
         await Assert.That(routes.Posts.Any(p => p.Path == "/api/work-items/declare")).IsFalse();

@@ -82,6 +82,18 @@ public class HarnessTitleStoresTests {
         await Assert.That(store!.Read()!.Title).IsEqualTo("Kiro name");
     }
 
+    [Test]
+    public async Task Kiro_on_kas_reads_the_session_json_beside_its_messages() {
+        var dir        = Harnesses.Of<KiroHarness>().Paths.SessionsRoot;
+        var session    = Path.Combine(dir, "3cf6183eec465fec", $"sess_{Id}");
+        Write(Path.Combine(session, "session.json"), """{"id":"sess_x","title":"KAS name"}""");
+        var transcript = Write(Path.Combine(session, "messages.jsonl"), "");
+
+        var store = HarnessTitleStores.For("kiro", null, Id, transcript, Harnesses, Host);
+
+        await Assert.That(store!.Read()!.Title).IsEqualTo("KAS name");
+    }
+
     string CursorTranscript() =>
         Home.CreateFile([".cursor", "projects", "Users-me-work", "agent-transcripts", Id, $"{Id}.jsonl"]);
 

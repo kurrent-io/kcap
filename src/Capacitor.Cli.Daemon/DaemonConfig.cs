@@ -77,8 +77,25 @@ public class DaemonConfig {
     /// <summary>Where this daemon's kcap configuration lives — a different anchor from
     /// <see cref="Store"/>, which ignores <c>KCAP_CONFIG_DIR</c> by design.</summary>
     public ConfigRoot ConfigRoot {
-        get => field ?? throw new InvalidOperationException($"DaemonConfig.ConfigRoot was never set; pass a {nameof(Core.ConfigRoot)} in from the entry point.");
-        set;
+        get => _configRoot ?? throw new InvalidOperationException($"DaemonConfig.ConfigRoot was never set; pass a {nameof(Core.ConfigRoot)} in from the entry point.");
+        set => _configRoot = value;
+    }
+
+    ConfigRoot? _configRoot;
+
+    /// <summary>Whether device management sets this daemon's <c>max_agents</c>.</summary>
+    public bool ManagesMaxAgents() => ManagedMaxAgents() is not null;
+
+    /// <summary>The <c>max_agents</c> device management sets for this daemon, or null when it sets none. Read from the
+    /// managed file each time, so a value set while the daemon runs is seen.</summary>
+    public int? ManagedMaxAgents() {
+        if (_profiles is not { } profiles || _configRoot is not { } root) return null;
+
+        var managed = root.Managed.Load();
+
+        return managed.ManagesProfileKey(profiles.Name, "daemon.max_agents")
+            ? managed.Apply(ProfileConfig.Fresh()).Profiles.GetValueOrDefault(profiles.Name)?.Daemon?.MaxAgents
+            : null;
     }
 
     /// <summary>The local installation's root, so every transport to the server is checked against its registry.</summary>
@@ -295,7 +312,7 @@ public class DaemonConfig {
     public string CopilotPath { get; set; } = Core.Harness.Copilot.CopilotHarness.CliBinary;
 
     /// <summary>The Kiro CLI, spawned as <c>{KiroPath} acp</c>. Env <c>KCAP_KIRO_PATH</c>; only this one
-    /// name is probed.</summary>
+    /// name is probed, and without it an interactive Kiro runs on the engine Kiro Crew bundles.</summary>
     public string KiroPath { get; set; } = Core.Harness.Kiro.KiroHarness.CliBinary;
 
     /// <summary>Default Kiro model, resolved against <c>availableModels</c> and applied with
@@ -394,6 +411,10 @@ public class DaemonConfig {
     /// <c>AcpHostedAgentRuntimeFactory</c>. It is <c>vibe-acp</c>, not the <c>vibe</c> TUI. Overridable
     /// via <c>KCAP_MISTRAL_VIBE_PATH</c>.</summary>
     public string MistralVibePath { get; set; } = Core.Harness.MistralVibe.MistralVibeHarness.AcpBinary;
+
+    /// <summary>Whether this daemon may run Mistral Vibe as an unattended reviewer; default true,
+    /// <c>KCAP_VIBE_UNATTENDED_REVIEWER=0</c> disables. See <c>MistralVibeReviewerCapability</c>.</summary>
+    public bool MistralVibeUnattendedReviewerEnabled { get; set; } = true;
 
     /// <summary>Path or bare command for Grok Build. Overridable via <c>KCAP_GROK_PATH</c>.</summary>
     public string GrokPath { get; set; } = Core.Harness.Grok.GrokHarness.CliBinary;

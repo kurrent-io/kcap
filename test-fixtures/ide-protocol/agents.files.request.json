@@ -1,0 +1,9 @@
+{
+  "jsonrpc": "2.0",
+  "id": 46,
+  "method": "agents/files",
+  "params": {
+    "agent_id": "a1",
+    "query": "picker"
+  }
+}

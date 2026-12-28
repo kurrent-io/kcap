@@ -301,4 +301,34 @@ public class AgentActivityClockSubagentTests {
         await Assert.That(clock.AwaitingInput).IsTrue();
         await Assert.That(clock.LiveSubagents).IsEqualTo(1);
     }
+
+    /// A Codex child's work holds a stop off the agent without moving its wait or attesting a turn, and the agent's own
+    /// turn end releases it; a change to the hold the wait does not announce is announced as a settle.
+    [Test]
+    public async Task Uncounted_subagent_work_holds_a_stop_off_a_waiting_agent_until_its_own_turn_ends() {
+        var clock   = new AgentActivityClock(new FakeTimeProvider());
+        var settles = 0;
+        clock.SetAwaitingInput(true);
+        clock.OnSubagentsSettledChanged = () => settles++;
+
+        clock.NoteUncountedSubagentWork();
+        await Assert.That(clock.AwaitingInput).IsTrue();
+        await Assert.That(clock.TurnAttestations).IsEqualTo(0UL);
+        await Assert.That(clock.NothingInFlight).IsFalse();
+
+        clock.SetAwaitingInput(true);
+        await Assert.That(clock.NothingInFlight).IsTrue();
+        await Assert.That(settles).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task A_runtime_attested_turn_end_releases_the_hold_of_uncounted_subagent_work() {
+        var clock = new AgentActivityClock(new FakeTimeProvider());
+        clock.SetTurnInFlight(true);
+        clock.NoteUncountedSubagentWork();
+
+        clock.SetTurnInFlight(false);
+
+        await Assert.That(clock.NothingInFlight).IsTrue();
+    }
 }

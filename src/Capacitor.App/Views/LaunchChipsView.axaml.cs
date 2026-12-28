@@ -317,7 +317,7 @@ public partial class LaunchChipsView : UserControl {
             if (account.IsDefault)
                 title.Children.Add(new StatusBadge { Text = "Default", Margin = new Thickness(8, 0, 0, 0) });
             var usage = choice.Removed || account.Id is not { } usageId ? null
-                : drawnUsage.TryGetValue(usageId, out var view) ? view : null;
+                : drawnUsage.GetValueOrDefault(usageId);
             if (usage?.BlockedText is { } blockedText)
                 title.Children.Add(new StatusBadge {
                     Classes = { "danger" }, Text = blockedText, Icon = LucideIconKind.CircleAlert, Margin = new Thickness(8, 0, 0, 0),

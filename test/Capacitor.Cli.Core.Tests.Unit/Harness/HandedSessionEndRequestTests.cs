@@ -53,7 +53,7 @@ public class HandedSessionEndRequestTests {
 
         HandedSessionEndRequest.Write(paths, SessionId, """{"reason":"other"}""", vendor: "codex");
 
-        await Assert.That(Directory.GetFiles(paths.Directory).Select(f => Path.GetFileName(f)!).ToList()).IsEquivalentTo([$"{SessionId}.codex-end-requested"]);
+        await Assert.That(Directory.GetFiles(paths.Directory).Select(f => Path.GetFileName(f)).ToList()).IsEquivalentTo([$"{SessionId}.codex-end-requested"]);
         await Assert.That(HandedSessionEndRequest.SessionsWithPending(paths)).IsEquivalentTo([SessionId]);
         await Assert.That(HandedSessionEndRequest.Exists(paths, SessionId)).IsTrue();
 

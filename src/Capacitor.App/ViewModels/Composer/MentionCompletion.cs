@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Capacitor.Cli.Core.Files;
 
 namespace Capacitor.App.ViewModels.Composer;
 
@@ -6,8 +7,6 @@ namespace Capacitor.App.ViewModels.Composer;
 public sealed partial class MentionCompletion(
         Func<string, Task<IReadOnlyList<string>>> repoFiles,
         Func<string, string, Task<IReadOnlyList<string>>> folderEntries) {
-    const int MaxRows = 50;
-
     readonly Dictionary<string, Task<IReadOnlyList<string>>> _folders = new(StringComparer.Ordinal);
     Task<IReadOnlyList<string>>? _repo;
 
@@ -22,15 +21,13 @@ public sealed partial class MentionCompletion(
         }
 
         var query = match.Groups["q"].Value;
-        if (query is ['/', ..] or ['.', '/', ..] or ['.', '.', '/', ..] or ['~', '/', ..]) {
-            var cut = query.LastIndexOf('/') + 1;
-            var folder = query[..cut];
+        if (FileSearch.FolderOf(query) is { } folder) {
             if (!_folders.TryGetValue(folder, out var names)) _folders[folder] = names = folderEntries(context.Directory, folder);
 
-            return [.. RankFolder(await names, folder, query[cut..])];
+            return [.. FileSearch.RankFolder(await names, folder, query[folder.Length..]).Select(path => new FileMention(path))];
         }
 
-        return [.. RankRepo(await (_repo ??= repoFiles(context.Directory)), query)];
+        return [.. FileSearch.RankRepo(await (_repo ??= repoFiles(context.Directory)), query).Select(path => new FileMention(path))];
     }
 
     public void Reset() {
@@ -46,28 +43,5 @@ public sealed partial class MentionCompletion(
         var inserted = path.EndsWith('/') ? $"@{quote}{path}" : $"@{quote}{path}{quote} ";
 
         return (text[..start] + inserted + text[caret..], start + inserted.Length);
-    }
-
-    internal static IEnumerable<FileMention> RankFolder(IReadOnlyList<string> names, string folder, string part) =>
-        names.Where(name => name.Contains(part, StringComparison.OrdinalIgnoreCase) && (part.StartsWith('.') || !name.StartsWith('.')))
-            .OrderBy(name => !name.StartsWith(part, StringComparison.OrdinalIgnoreCase))
-            .Take(MaxRows)
-            .Select(name => new FileMention(folder + name));
-
-    internal static IEnumerable<FileMention> RankRepo(IReadOnlyList<string> paths, string query) {
-        return paths.Select(path => (Path: path, Score: Score(path)))
-            .Where(m => m.Score >= 0)
-            .OrderBy(m => m.Score)
-            .ThenBy(m => m.Path.Length)
-            .Take(MaxRows)
-            .Select(m => new FileMention(m.Path));
-
-        int Score(string path) {
-            var name = path[(path.LastIndexOf('/') + 1)..];
-            if (name.StartsWith(query, StringComparison.OrdinalIgnoreCase)) return 0;
-            if (name.Contains(query, StringComparison.OrdinalIgnoreCase)) return 1;
-
-            return path.Contains(query, StringComparison.OrdinalIgnoreCase) ? 2 : -1;
-        }
     }
 }

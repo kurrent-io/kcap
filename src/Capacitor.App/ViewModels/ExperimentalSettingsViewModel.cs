@@ -3,17 +3,19 @@ using System.Reactive.Disposables;
 using System.Reactive.Disposables.Fluent;
 using System.Reactive.Linq;
 using Capacitor.Cli.Core.Config;
+using Capacitor.App.Services;
 using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Telemetry.Catalog;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
 
-/// A Settings Experimental page: one switch per experimental feature, saved in the store the CLI shares
-/// (per profile, or once for the app for a desktop-only feature), with the daemon's own report of whether
-/// each took effect.
+/// One switch per experimental feature, saved in the store the CLI shares, with the daemon's own report of
+/// whether each took effect.
 public sealed class ExperimentalSettingsViewModel : ReactiveObject, IDisposable {
     readonly ExperimentalSettingsStore _store;
     readonly Action? _saved;
+    readonly DesktopUsage _usage;
     readonly string _profile;
     readonly CancellationTokenSource _lifetime = new();
     readonly CompositeDisposable _subscriptions = new();
@@ -29,8 +31,9 @@ public sealed class ExperimentalSettingsViewModel : ReactiveObject, IDisposable 
     long _appliedSequence;
 
     public ExperimentalSettingsViewModel(ExperimentalSettingsStore store, string profile, IDaemonClientService service,
-            IReadOnlyList<ExperimentalFeature>? features = null, Action? saved = null) {
+            IReadOnlyList<ExperimentalFeature>? features = null, Action? saved = null, DesktopUsage? usage = null) {
         _store = store;
+        _usage = usage ?? DesktopUsage.Off;
         _saved = saved;
         _profile = profile;
 
@@ -140,6 +143,7 @@ public sealed class ExperimentalSettingsViewModel : ReactiveObject, IDisposable 
             // A refusal means the file is unreadable, which the reload reports and keeps reporting until fixed.
             _saveProblem = null;
             if (!await _store.SetAsync(_profile, row.Id, enabled, _lifetime.Token)) row.Revert(!enabled);
+            else if (SettingIds.Experimental(row.Id) is { } setting) _usage.SettingChanged(setting, enabled);
         } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) {
             return;
         } catch (Exception ex) {

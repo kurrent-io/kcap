@@ -38,10 +38,10 @@ public class AgentActionServiceTests {
         var service = NewService(ops, notifier, new RecordingOpener(), lane: lane);
 
         ops.QueueStop(new StopAgentResult(false, "failed", null));
-        service.RequestStop("mod-1", "Terminal session", "attached");
+        service.RequestStop("mod-1", "Steered session", "attached");
         await WaitUntilAsync(() => notifier.Notified.Count >= 1, what: "the local failure");
 
-        service.RequestStop("mod-2", "Terminal session", "attached", AgentOrigin.Remote);
+        service.RequestStop("mod-2", "Steered session", "attached", AgentOrigin.Remote);
         await WaitUntilAsync(() => notifier.Notified.Count >= 2, what: "the remote failure");
 
         await Assert.That(ops.StopPayloads).IsEquivalentTo([("mod-1", false)], CollectionOrdering.Matching);

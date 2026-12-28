@@ -349,7 +349,13 @@ public class MarkdownViewTests {
                 var run = Actions(host, "markdown-code-run").Single();
                 await Assert.That(run.Focusable).IsTrue();
 
-                run.Focus();
+                run.Focus(NavigationMethod.Pointer);
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                await Assert.That(Strip(host).Opacity).IsEqualTo(0).Because("focus a click leaves behind does not keep the strip up");
+
+                Actions(host, "markdown-code-copy").Single().Focus(NavigationMethod.Pointer);
+                run.Focus(NavigationMethod.Tab);
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
                 await Assert.That(Strip(host).Opacity).IsEqualTo(1);
@@ -659,13 +665,12 @@ public class MarkdownViewTests {
             var deep = string.Concat(Enumerable.Repeat("> ", 128)) + "x";
             var (window, root, _) = Show(deep, flavor);
             try {
-                var view = root;
                 await Assert.That(All<MarkdownViewer>(root)).IsEmpty();
                 await Assert.That(All<TextBlock>(root).Select(Reads)).IsEquivalentTo([deep]);
-                var clipboard = TopLevel.GetTopLevel(view)!.Clipboard!;
+                var clipboard = TopLevel.GetTopLevel(root)!.Clipboard!;
                 All<SelectableTextBlock>(root).Single().Focus();
-                view.SelectAll();
-                await Assert.That(view.HasSelection).IsTrue();
+                root.SelectAll();
+                await Assert.That(root.HasSelection).IsTrue();
                 await clipboard.SetTextAsync("stale");
                 var copy = Application.Current!.PlatformSettings!.HotkeyConfiguration.Copy[0];
                 window.KeyPressQwerty(PhysicalKey.C, (RawInputModifiers)copy.KeyModifiers);
@@ -673,11 +678,11 @@ public class MarkdownViewTests {
                 await Assert.That(await clipboard.TryGetTextAsync()).IsEqualTo(deep);
 
                 await clipboard.SetTextAsync("stale");
-                await view.CopySelectionAsync();
+                await root.CopySelectionAsync();
                 await Assert.That(await clipboard.TryGetTextAsync()).IsEqualTo(deep);
 
-                view.Flavor = flavor == MarkdownFlavor.Chat ? MarkdownFlavor.GitHub : MarkdownFlavor.Chat;
-                view.Text = "**bold**";
+                root.Flavor = flavor == MarkdownFlavor.Chat ? MarkdownFlavor.GitHub : MarkdownFlavor.Chat;
+                root.Text = "**bold**";
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
                 await Assert.That(Spans<Bold>(Paragraphs(root).Single().Inlines!).Count()).IsEqualTo(1);

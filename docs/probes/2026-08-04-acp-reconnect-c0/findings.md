@@ -104,15 +104,41 @@ Run on Windows, where the kill is `taskkill /T /F` on the spawned `vibe-acp`; ar
 
 `SupportsReconnectResume` is true for Mistral Vibe
 
+## Re-probe: kiro 2.37.1 and 3.12.0 (2026-12-17)
+
+The 2.16.0 refusal was a live owner, not a stale lock. `kiro-cli acp` runs the agent in a child process that
+holds the session lock, and the original probe killed only the wrapper. Upstream: kirodotdev/Kiro#10666, fixed
+in 3.12.0
+
+3.12.0 runs `acp` on its v3 engine by default, and on v2 with `--agent-engine v2` or a v2-only flag such as
+`--trust-tools`, so both were probed
+
+| Build | Engine | Kill | Load | Conversation updates after the response | Post-load prompt | Interrupted turn in replay |
+|---|---|---|---|---|---|---|
+| 3.12.0 | v3 | process group | works | 0 | works | present |
+| 3.12.0 | v3 | wrapper only | works | 0 | works | present |
+| 3.12.0 | v2 | process group | works | 0 | works | absent |
+| 3.12.0 | v2 | wrapper only | works | 0 | works | absent |
+| 2.37.1 | default | process group | works | 0 | works | absent |
+
+- v3 replays each turn's credits (`turn_completion`) before the load response, so suppression drops them.
+  Only `context_usage`, `focus_update`, commands and config options follow it
+- The wrapper-only kill was not run on 2.37.1. On 2.24.0 the orphaned child kept the lock for as long as its
+  stdin stayed open
+
+`SupportsReconnectResume` is true for Kiro with no version floor: the daemon kills the whole tree and confirms
+it gone before `session/load`, which is enough on 2.37.1 too. The committed summaries omit `load_response` and
+the capabilities' `_meta`, which list the user's own agents and paths
+
 ## Conclusions
 
 1. No vendor implements the `messageId` MAY → the streaming-preserving per-envelope dedup (AI-689
    C3(a)) remains impossible; Cursor's synthetic replay tool ids close it doubly.
 2. The `session/load` response is a reliable closed-world replay barrier for every capable vendor
    (spec MUST, measured to hold; only non-conversation trailers follow)
-3. Cursor + Copilot are resume-capable across a hard child death; Kiro is not, despite advertising
-   `loadSession` — capability gating must be probe-verified per vendor, never inferred from the
-   advertisement. Gemini became capable in 0.68.0 (see its 0.70.0 re-probe above)
+3. Cursor + Copilot are resume-capable across a hard child death. Capability gating must be probe-verified
+   per vendor, never inferred from the `loadSession` advertisement. Gemini became capable in 0.68.0, and Kiro
+   is capable once its whole tree is killed (see their re-probes above)
 4. An interrupted turn's replay shape differs by vendor (Cursor drops it; Copilot persists it) —
    consistent with the spec's rule that the interrupted-turn disposition keys on local send facts
    only, never on replay content.

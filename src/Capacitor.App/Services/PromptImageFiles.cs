@@ -2,9 +2,6 @@ using Capacitor.Cli.Core;
 
 namespace Capacitor.App.Services;
 
-/// Fetches a remote prompt image's bytes from the server stream that holds them; null when they cannot be read.
-public delegate Task<byte[]?> PromptImageDownload(string blobStream, CancellationToken ct);
-
 /// Keeps the images prompts carried as files, so the chat previews and opens them like any other image.
 /// A file is named by the image's id, so each image is written once however often its turn is read.
 /// Without a directory, files go to a temp directory created fresh for this instance: one that already exists

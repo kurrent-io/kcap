@@ -66,8 +66,8 @@ public partial class LauncherPaneView : UserControl {
                     .Subscribe(_ => Dispatcher.UIThread.Post(HandOffCancelFocus));
             return;
         }
-        if (HistoryImportSetupButton.IsEffectivelyVisible) HistoryImportSetupButton.Focus(NavigationMethod.Tab);
-        else HistoryImportDismissButton.Focus(NavigationMethod.Tab);
+        if (HistoryImportSetupButton.IsEffectivelyVisible) HistoryImportSetupButton.Focus(InputModality.Method());
+        else HistoryImportDismissButton.Focus(InputModality.Method());
     }
 
     /// New session pressed while this pane is already showing: focus the goal and ring the card
@@ -141,6 +141,8 @@ public partial class LauncherPaneView : UserControl {
         if (e.Key != Key.Enter) return;
         if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) return;
         e.Handled = true;
+        // Enter confirms the input method's candidate here, not the start.
+        if (_composer.IsComposing) return;
         if (DataContext is not HomeViewModel vm) return;
         if (string.IsNullOrEmpty(vm.SelectedRepoPath)) return;
         if (!((ICommand)vm.StartCommand).CanExecute(null)) return;

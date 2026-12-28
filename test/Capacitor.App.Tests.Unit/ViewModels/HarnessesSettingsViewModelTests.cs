@@ -546,6 +546,52 @@ public class HarnessesSettingsViewModelTests {
         await Assert.That(row.Details!).Contains("preserved");
     });
 
+    /// <summary>A managed Grok Bot setting shows as managed and a click writes nothing, also when management
+    /// arrived after the page last looked.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public Task A_managed_grok_bot_switch_writes_nothing(bool managedAfterScan) => AvaloniaSession.RunOnUiAsync(async () => {
+        var store = Seed();
+        const string managed = """{"profiles":{"work":{"grok_bot":{"record":true}}}}""";
+        if (!managedAfterScan) Config.Manage(managed);
+        using var vm = new HarnessesSettingsViewModel(store, Substitute.For<IKcapCli>(),
+            _ => Task.FromResult<IReadOnlyDictionary<HarnessId, DetectedAgent>>(new Dictionary<HarnessId, DetectedAgent>()),
+            grokBotFound: () => true);
+
+        await vm.RescanAsync();
+        if (managedAfterScan) {
+            await Assert.That(vm.GrokBotManaged).IsFalse();
+            Config.Manage(managed);
+            await vm.ToggleGrokBotAsync();
+        }
+        await Assert.That(vm.GrokBotManaged).IsTrue();
+        await Assert.That(vm.GrokBotRecording).IsTrue();
+        await Assert.That(vm.GrokBotMessage).IsEqualTo(PrivacySettingsViewModel.ManagedByOrganization);
+
+        await vm.ToggleGrokBotAsync();
+        await Assert.That(vm.GrokBotRecording).IsTrue();
+        await Assert.That(ConfigMutator.LoadPure(AppConfig.GetConfigPath(Config.Root)).Profiles["work"].GrokBot).IsNull();
+    });
+
+    /// <summary>Only a managed false stops the offer; a user's own false is setup's question, not this page's.</summary>
+    [Test]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public Task A_managed_import_ban_withholds_the_offer(bool managed, bool offered) => AvaloniaSession.RunOnUiAsync(async () => {
+        using var rig = await ImportRigAsync(Found(inRepos: 2, unmatched: 0));
+        if (managed) Config.Manage("""{"profiles":{"work":{"import_past_sessions":false}}}""");
+        else ConfigMutator.Mutate(Config.Root, c => c with { Profiles = new(c.Profiles) {
+            ["work"] = c.Profiles["work"] with { ImportPastSessions = false }
+        } });
+
+        await rig.Vm.ToggleConnectionAsync(rig.Row);
+        await rig.Vm.ImportOfferLookup;
+
+        await Assert.That(rig.Row.OffersImport).IsEqualTo(offered);
+        await Assert.That(rig.Cli.DiscoverCalls.Count).IsEqualTo(offered ? 1 : 0);
+    });
+
     static ImportDiscoveryReport Found(int inRepos, int unmatched) =>
         new([new ImportDiscoveryRepo("acme", "app", inRepos, null, null)], unmatched, []);
 
@@ -617,9 +663,17 @@ public class HarnessesSettingsViewModelTests {
         using var rig = await ImportRigAsync(null);
         var first = new TaskCompletionSource<ImportDiscoveryReport?>();
         var answers = new Queue<Task<ImportDiscoveryReport?>>([first.Task, Task.FromResult<ImportDiscoveryReport?>(Found(0, 0))]);
-        rig.Cli.DiscoverBehavior = _ => answers.Dequeue();
+        var asked = new TaskCompletionSource();
+        rig.Cli.DiscoverBehavior = _ => {
+            var answer = answers.Dequeue();
+            asked.TrySetResult();
+            return answer;
+        };
         await rig.Vm.ToggleConnectionAsync(rig.Row);
         var stale = rig.Vm.ImportOfferLookup;
+        // A look reads the profile off the UI thread before it asks, so the second look could ask first and take
+        // the answer that is only given at the end.
+        await asked.Task;
         await rig.Vm.ToggleConnectionAsync(rig.Row);
         await rig.Vm.ToggleConnectionAsync(rig.Row);
         await rig.Vm.ImportOfferLookup;
@@ -661,4 +715,20 @@ public class HarnessesSettingsViewModelTests {
 
         await Assert.That(HarnessesSettingsViewModel.Completed(row, record, tools)).IsEqualTo(string.Format(System.Globalization.CultureInfo.InvariantCulture, expected, identity.Label));
     }
+
+    [Test]
+    public Task Switching_grok_bot_recording_reports_its_new_state() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var probe = new UsageProbe();
+        using var vm = new HarnessesSettingsViewModel(Seed(), Substitute.For<IKcapCli>(),
+            _ => Task.FromResult<IReadOnlyDictionary<HarnessId, DetectedAgent>>(new Dictionary<HarnessId, DetectedAgent>()),
+            grokBotFound: () => true, usage: probe.Usage);
+        await vm.RescanAsync();
+
+        await vm.ToggleGrokBotAsync();
+        await vm.ToggleGrokBotAsync();
+
+        await Assert.That(probe.Values("settings_changed", "setting")).IsEquivalentTo(["grok_bot", "grok_bot"]);
+        await Assert.That(probe.Values("settings_changed", "value")).IsEquivalentTo(["on", "off"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    });
 }
+

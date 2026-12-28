@@ -205,7 +205,7 @@ public class ProcessHelpersTests {
     [Test]
     [Arguments(new[] { "node", "/usr/local/bin/gemini", "--yolo" }, "gemini")]
     [Arguments(new[] { "/usr/bin/node", "--no-warnings", "/usr/lib/node_modules/@google/gemini-cli/dist/index.js" }, "gemini-cli")]
-    [Arguments(new[] { "C:\\Program Files\\nodejs\\node.exe", "C:\\npm\\node_modules\\@google\\gemini-cli\\dist\\index.js" }, "gemini-cli")]
+    [Arguments(new[] { @"C:\Program Files\nodejs\node.exe", @"C:\npm\node_modules\@google\gemini-cli\dist\index.js" }, "gemini-cli")]
     [Arguments(new[] { "/usr/bin/python3", "/usr/local/bin/gemini" }, null)]
     [Arguments(new[] { "node" }, null)]
     [Arguments(new[] { "node", "--require", "/tmp/gemini.js", "/tmp/commit.js" }, null)]
@@ -229,13 +229,13 @@ public class ProcessHelpersTests {
                 """
                 "C:\Program Files\nodejs\node.exe" "C:\Users\a b\gemini.js" --yolo
                 """))
-            .IsEquivalentTo(["C:\\Program Files\\nodejs\\node.exe", "C:\\Users\\a b\\gemini.js", "--yolo"]);
+            .IsEquivalentTo([@"C:\Program Files\nodejs\node.exe", @"C:\Users\a b\gemini.js", "--yolo"]);
         await Assert.That(ProcessHelpers.SplitWindowsCommandLine("""node a\\\"b c\\\\"d e" "ge""mini.js" """))
-            .IsEquivalentTo(["node", "a\\\"b", "c\\\\d e", "ge\"mini.js"], CollectionOrdering.Matching);
+            .IsEquivalentTo(["node", "a\\\"b", @"c\\d e", "ge\"mini.js"], CollectionOrdering.Matching);
         await Assert.That(ProcessHelpers.SplitWindowsCommandLine("\"C:\\node\\\" x.js"))
-            .IsEquivalentTo(["C:\\node\\", "x.js"], CollectionOrdering.Matching);
+            .IsEquivalentTo([@"C:\node\", "x.js"], CollectionOrdering.Matching);
         await Assert.That(ProcessHelpers.SplitWindowsCommandLine("C:\\\"Program Files\"\\node.exe a\u00a0b"))
-            .IsEquivalentTo(["C:\\Program Files\\node.exe", "a\u00a0b"], CollectionOrdering.Matching);
+            .IsEquivalentTo([@"C:\Program Files\node.exe", "a\u00a0b"], CollectionOrdering.Matching);
         await Assert.That(ProcessHelpers.SplitWindowsCommandLine(null)).IsEmpty();
     }
 

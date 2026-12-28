@@ -16,6 +16,10 @@ public sealed class HookClock(TimeProvider time) {
     /// can fake one and still be timed by the other.</summary>
     public TimeProvider Time => time;
 
+    /// <summary>When this invocation started, by the wall clock: a notice stamped with it claims nothing asked after the
+    /// hook ran, however long the hook then took to send it.</summary>
+    public DateTimeOffset StartedAt { get; } = time.GetUtcNow();
+
     /// <summary>
     /// What this invocation may spend end to end. The ceiling belongs to the hook that named it:
     /// event names are the vendor's to choose, so a table here keyed on them would hand one

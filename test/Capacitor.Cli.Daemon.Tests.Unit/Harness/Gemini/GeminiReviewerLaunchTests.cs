@@ -49,20 +49,20 @@ public class GeminiReviewerLaunchTests {
     /// provided the daemon has affirmed it, so this is just a fixed value the config below affirms.</summary>
     const string CertifiedVersion = "0.54.0";
 
-    static RuntimeStartContext Ctx(bool isReviewFlow, string[]? mcpAllowlist = null) => new RuntimeStartContext(
+    static RuntimeStartContext Ctx(bool isReviewFlow, string[]? mcpAllowlist = null, bool isReview = false) => new RuntimeStartContext(
         AgentId: "agent-1", Vendor: "gemini", SourceRepoPath: "/repo",
         Worktree: new WorktreeInfo(Path: "/abs/wt", Branch: "b", SourceRepo: "/repo"), Prompt: "",
         Model: null, Effort: null, Tools: null,
-        IsReview: false, IsReviewFlow: isReviewFlow, Review: null,
+        IsReview: isReview, IsReviewFlow: isReviewFlow, Review: isReview ? new ReviewLaunchInfo("acme", "widgets", 42) : null,
         Cols: 80, Rows: 24,
-        ServerUrl: isReviewFlow ? "http://kcap.test" : null,
+        ServerUrl: isReviewFlow || isReview ? "http://kcap.test" : null,
         DaemonBridgeUrl: null, CapacitorPath: "/usr/local/bin/kcap")
         with { LaunchIdentity = Identity, McpAllowlist = mcpAllowlist };
 
     string[] Build(bool isReviewFlow, DaemonConfig? config = null, string? version = null,
-                          string[]? mcpAllowlist = null) =>
+                          string[]? mcpAllowlist = null, bool isReview = false) =>
         [.. AcpHostedAgentRuntimeFactory.BuildProcessStartInfo(
-                AcpVendorDescriptors.Gemini, config ?? EnabledConfig, Ctx(isReviewFlow, mcpAllowlist),
+                AcpVendorDescriptors.Gemini, config ?? EnabledConfig, Ctx(isReviewFlow, mcpAllowlist, isReview),
                 resolveGeminiVersion: _ => version ?? CertifiedVersion)
             .ArgumentList];
 
@@ -94,6 +94,15 @@ public class GeminiReviewerLaunchTests {
         await Assert.That(string.Join(" ", Build(isReviewFlow: false))).IsEqualTo(
             "--experimental-acp --skip-trust "
           + $"--allowed-mcp-server-names {Identity.UnmatchableMcpName}");
+    }
+
+    /// <summary>A PR review stays interactive, with no approval mode, and opens the allowlist to its
+    /// <c>kcap-review</c> alone, under the launch's unguessable name.</summary>
+    [Test]
+    public async Task PrReviewLaunch_ArgvAdmitsOnlyItsReviewServer() {
+        await Assert.That(string.Join(" ", Build(isReviewFlow: false, config: new DaemonConfig(), isReview: true))).IsEqualTo(
+            "--experimental-acp --skip-trust "
+          + $"--allowed-mcp-server-names {Identity.AllowlistWireName("kcap-review")}");
     }
 
     // ── the coupling the descriptor test could not assert ──

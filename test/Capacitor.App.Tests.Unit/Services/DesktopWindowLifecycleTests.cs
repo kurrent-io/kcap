@@ -12,6 +12,7 @@ using Capacitor.App.Services.Notifications;
 using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Http;
 using TUnit.Assertions.Enums;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.App.Tests.Unit.Services;
 
@@ -24,7 +25,7 @@ public class DesktopWindowLifecycleTests {
             var native = new FakeMacNotificationCenter();
             using var sink = new MacOsDesktopNotificationSink(native, action => action(), new FakeTimeProvider());
             using var count = sink.BadgeCounts.Subscribe(fixture.Lifecycle.SetPendingNotificationCount);
-            fixture.Coordinator.ShowMainWindow();
+            fixture.Coordinator.ShowMainWindow(AppOpenEntry.Other);
             sink.Show(new DesktopNotification("notice", "Agent needs you", "Respond in app", []), _ => { });
             fixture.Coordinator.Window!.Close();
             await Assert.That(fixture.DockVisibility.Last()).IsTrue();
@@ -43,7 +44,7 @@ public class DesktopWindowLifecycleTests {
             await Assert.That(fixture.DockVisibility.Last()).IsTrue();
             sink.OnActivated();
             await Assert.That(fixture.DockVisibility.Last()).IsFalse();
-            fixture.Coordinator.ShowMainWindow();
+            fixture.Coordinator.ShowMainWindow(AppOpenEntry.Other);
             fixture.Lifecycle.SetPendingNotificationCount(0);
             await Assert.That(fixture.DockVisibility.Last()).IsTrue();
         });
@@ -67,7 +68,7 @@ public class DesktopWindowLifecycleTests {
     public Task Dock_reopen_after_close_restores_the_same_window_and_releases_its_workspace_once() =>
         AvaloniaSession.RunOnUiAsync(async () => {
             using var fixture = new Fixture();
-            fixture.Coordinator.ShowMainWindow();
+            fixture.Coordinator.ShowMainWindow(AppOpenEntry.Other);
             var window = fixture.Coordinator.Window!;
             window.Close();
             await Assert.That(window.IsVisible).IsFalse();
@@ -87,7 +88,7 @@ public class DesktopWindowLifecycleTests {
     public Task Settings_keeps_the_Dock_visible_until_the_last_window_closes() =>
         AvaloniaSession.RunOnUiAsync(async () => {
             using var fixture = new Fixture();
-            fixture.Coordinator.ShowMainWindow();
+            fixture.Coordinator.ShowMainWindow(AppOpenEntry.Other);
             var settings = new SettingsWindow();
             try {
                 settings.Show();
@@ -97,7 +98,7 @@ public class DesktopWindowLifecycleTests {
                 settings.Close();
                 await Assert.That(fixture.DockVisibility).IsEquivalentTo([true, false], CollectionOrdering.Matching);
 
-                fixture.Coordinator.ShowMainWindow();
+                fixture.Coordinator.ShowMainWindow(AppOpenEntry.Other);
                 await Assert.That(fixture.DockVisibility).IsEquivalentTo([true, false, true], CollectionOrdering.Matching);
             } finally {
                 settings.Close();
@@ -108,7 +109,7 @@ public class DesktopWindowLifecycleTests {
     public Task Minimize_keeps_the_Dock_visible_and_reopen_restores_the_window() =>
         AvaloniaSession.RunOnUiAsync(async () => {
             using var fixture = new Fixture();
-            fixture.Coordinator.ShowMainWindow();
+            fixture.Coordinator.ShowMainWindow(AppOpenEntry.Other);
             var window = fixture.Coordinator.Window!;
             window.WindowState = WindowState.Minimized;
             await Assert.That(fixture.DockVisibility).IsEquivalentTo([true], CollectionOrdering.Matching);
@@ -125,7 +126,7 @@ public class DesktopWindowLifecycleTests {
     public Task Reopen_preserves_an_expanded_window(WindowState state) =>
         AvaloniaSession.RunOnUiAsync(async () => {
             using var fixture = new Fixture();
-            fixture.Coordinator.ShowMainWindow();
+            fixture.Coordinator.ShowMainWindow(AppOpenEntry.Other);
             fixture.Coordinator.Window!.WindowState = state;
 
             fixture.Activation.Raise(ActivationKind.Reopen);
@@ -140,7 +141,7 @@ public class DesktopWindowLifecycleTests {
     public Task Other_activation_kinds_do_not_reopen_a_hidden_window(ActivationKind kind) =>
         AvaloniaSession.RunOnUiAsync(async () => {
             using var fixture = new Fixture();
-            fixture.Coordinator.ShowMainWindow();
+            fixture.Coordinator.ShowMainWindow(AppOpenEntry.Other);
             fixture.Coordinator.Window!.Close();
 
             fixture.Activation.Raise(kind);
@@ -166,18 +167,18 @@ public class DesktopWindowLifecycleTests {
     public Task Reopen_and_tray_open_during_quit_do_not_show_or_rebuild_the_window() =>
         AvaloniaSession.RunOnUiAsync(async () => {
             using var fixture = new Fixture();
-            fixture.Coordinator.ShowMainWindow();
+            fixture.Coordinator.ShowMainWindow(AppOpenEntry.Other);
             var window = fixture.Coordinator.Window!;
             window.Close();
             fixture.Coordinator.QuitInProgress = true;
 
             fixture.Activation.Raise(ActivationKind.Reopen);
-            fixture.Coordinator.ShowMainWindow();
+            fixture.Coordinator.ShowMainWindow(AppOpenEntry.Other);
             await Assert.That(window.IsVisible).IsFalse();
 
             window.Close();
             fixture.Activation.Raise(ActivationKind.Reopen);
-            fixture.Coordinator.ShowMainWindow();
+            fixture.Coordinator.ShowMainWindow(AppOpenEntry.Other);
             await Assert.That(fixture.Coordinator.Window).IsNull();
             await Assert.That(fixture.Builds).IsEqualTo(1);
         });
@@ -186,7 +187,7 @@ public class DesktopWindowLifecycleTests {
     public Task Disposal_detaches_activation_and_window_tracking() =>
         AvaloniaSession.RunOnUiAsync(async () => {
             using var fixture = new Fixture();
-            fixture.Coordinator.ShowMainWindow();
+            fixture.Coordinator.ShowMainWindow(AppOpenEntry.Other);
             fixture.Lifecycle.Dispose();
             fixture.Lifecycle.Dispose();
             fixture.Coordinator.Window!.Close();
@@ -361,7 +362,7 @@ public class DesktopWindowLifecycleTests {
                 return window;
             }, _ => Releases++);
             Lifecycle = new DesktopWindowLifecycle(Activation.Lifetime,
-                () => App.MainWindowAction(Ready ? Coordinator : null), DockVisibility.Add);
+                () => App.MainWindowAction(Ready ? Coordinator : null, AppOpenEntry.Other), DockVisibility.Add);
         }
 
         public void Dispose() {

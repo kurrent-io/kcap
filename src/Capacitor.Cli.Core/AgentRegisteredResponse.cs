@@ -4,8 +4,9 @@ namespace Capacitor.Cli.Core;
 
 /// <summary>The server's answer to <c>AgentRegisteredAcked</c>. Not registered means the server holds no live
 /// entry under the agent id. <see cref="RefusedReason"/> is an open set; a value this daemon does not know
-/// is still a refusal.</summary>
-public sealed record AgentRegisteredResponse(bool Registered, string? RefusedReason = null) {
+/// is still a refusal. <see cref="RemoteApprovals"/> is true when the owner of a registered attached agent may answer
+/// the prompts this daemon holds for it; a server that says nothing of it leaves those prompts with the terminal.</summary>
+public sealed record AgentRegisteredResponse(bool Registered, string? RefusedReason = null, bool? RemoteApprovals = null) {
     public static readonly AgentRegisteredResponse Accepted = new(true);
 
     /// <summary>What a server without <c>AgentRegisteredAcked</c> is read as: accepted, though it answered nothing.</summary>

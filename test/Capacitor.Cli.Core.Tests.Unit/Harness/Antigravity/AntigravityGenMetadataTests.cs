@@ -62,6 +62,16 @@ public class AntigravityGenMetadataTests {
         await Assert.That(row.Value.Model).IsEqualTo("Gemini 3.5 Flash (Medium)");
     }
 
+    /// <summary>agy names the model a generation ran on by its id, which the server prices, and labels it for display;
+    /// a label is never an id.</summary>
+    [Test]
+    public async Task ModelId_reads_the_id_and_never_the_label() {
+        await Assert.That(AntigravityGenMetadata.ModelId(Blob(26423, 4, null, "claude-sonnet-5-5-low", "Claude Sonnet 5.5 (Low)")))
+            .IsEqualTo("claude-sonnet-5-5-low");
+        await Assert.That(AntigravityGenMetadata.ModelId(Blob(26423, 4, null, null, "Claude Sonnet 5.5 (Low)"))).IsNull();
+        await Assert.That(AntigravityGenMetadata.ModelId(new byte[] { 0xff, 0xff, 0xff })).IsNull();
+    }
+
     [Test]
     public async Task Malformed_or_empty_blob_returns_null() {
         await Assert.That(AntigravityGenMetadata.TryDecode(ReadOnlySpan<byte>.Empty)).IsNull();

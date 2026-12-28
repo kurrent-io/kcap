@@ -16,14 +16,14 @@ static class SetupSteering {
     static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(1);
 
     internal const string Explanation =
-        "Terminal steering lets you send messages from the kcap web and mobile apps to Claude Code sessions running in "
-      + "your own terminal. Turning it on installs a small Claude Code plugin, once.";
+        "Steering lets you send messages from the kcap web and mobile apps to Claude Code sessions running in your own "
+      + "terminal or in the Claude desktop app. Turning it on installs a small Claude Code plugin, once.";
 
-    internal const string Question = "Turn on terminal steering?";
+    internal const string Question = "Turn on steering?";
 
-    internal const string LeftOff = "Terminal steering: off (`kcap daemon steering on` turns it on).";
+    internal const string LeftOff = "Steering: off (`kcap daemon steering on` turns it on).";
 
-    internal const string LeftOn = "Terminal steering: on (`kcap daemon steering off` turns it off).";
+    internal const string LeftOn = "Steering: on (`kcap daemon steering off` turns it off).";
 
     /// <summary>Refuses a <c>--steering</c> value before anything changes.</summary>
     internal static string? ArgumentError(string[] args, bool offered) {

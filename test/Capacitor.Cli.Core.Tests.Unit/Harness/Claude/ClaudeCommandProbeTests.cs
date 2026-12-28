@@ -13,9 +13,9 @@ public class ClaudeCommandProbeTests {
         "{\"type\":\"system\",\"subtype\":\"hook_started\"}\n" +
         "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"kcap-command-probe\"," +
         "\"response\":{\"commands\":[" +
-        "{\"name\":\"compact\",\"description\":\"Compact the conversation\",\"argumentHint\":\"\"}," +
-        "{\"name\":\"model\",\"description\":\"\",\"argumentHint\":\"[model]\"}," +
-        "{\"name\":\"plugin:kcap:recap\",\"description\":\"Recap a session (user)\",\"argumentHint\":\"[id]\"}" +
+        "{\"name\":\"compact\",\"description\":\"Compact the conversation\",\"argumentHint\":\"\",\"builtin\":true}," +
+        "{\"name\":\"model\",\"description\":\"\",\"argumentHint\":\"[model]\",\"builtin\":true,\"aliases\":[\"m\",\"\",7]}," +
+        "{\"name\":\"plugin:kcap:recap\",\"description\":\"Recap a session (user)\",\"argumentHint\":\"[id]\",\"aliases\":[]}" +
         "]}}}\n";
 
     [Test]
@@ -23,22 +23,55 @@ public class ClaudeCommandProbeTests {
         var commands = ClaudeCommandProbe.ParseCommands(Stdout);
 
         await Assert.That(commands.Count).IsEqualTo(3);
-        await Assert.That(commands[0]).IsEqualTo(new HostedAgentCommand("compact", "Compact the conversation", null));
+        await Assert.That(commands[0].Listed).IsEqualTo(new HostedAgentCommand("compact", "Compact the conversation", null, BuiltIn: true));
         // Blank description and blank argumentHint both collapse to null.
-        await Assert.That(commands[1]).IsEqualTo(new HostedAgentCommand("model", null, "[model]"));
-        await Assert.That(commands[2].Name).IsEqualTo("plugin:kcap:recap");
+        await Assert.That(commands[1].Listed).IsEqualTo(new HostedAgentCommand("model", null, "[model]", BuiltIn: true));
+        await Assert.That(commands[2].Listed.Name).IsEqualTo("plugin:kcap:recap");
     }
 
     [Test]
-    public async Task ParseCommands_returns_empty_when_no_control_response_is_present() {
-        var commands = ClaudeCommandProbe.ParseCommands("{\"type\":\"system\",\"subtype\":\"init\"}\n");
+    public async Task ParseCommands_reads_whether_a_command_is_built_in_and_its_aliases() {
+        var commands = ClaudeCommandProbe.ParseCommands(Stdout);
 
-        await Assert.That(commands).IsEmpty();
+        await Assert.That(commands[0].BuiltIn).IsTrue();
+        await Assert.That(commands[1].BuiltIn).IsTrue();
+        await Assert.That(commands[2].BuiltIn).IsFalse();
+        await Assert.That(commands[2].Listed.BuiltIn).IsFalse();
+        await Assert.That(commands[1].Aliases).IsEquivalentTo(["m"]);
+        await Assert.That(commands[1].Answers("m")).IsTrue();
+        await Assert.That(commands[2].Aliases).IsEmpty();
+    }
+
+    /// <summary>A Claude that marks nothing as built in has not said that its commands are not.</summary>
+    [Test]
+    public async Task ParseCommands_leaves_built_in_unsaid_for_a_Claude_without_the_mark() {
+        var commands = ClaudeCommandProbe.ParseCommands(Stdout.Replace(",\"builtin\":true", ""))!;
+
+        await Assert.That(commands.Select(command => command.Listed.BuiltIn)).IsEquivalentTo(new bool?[] { null, null, null });
+    }
+
+    /// <summary>A hosted agent refuses a built-in that only its terminal takes, so it is not offered.</summary>
+    [Test]
+    public async Task A_picker_is_offered_only_what_a_message_can_run() {
+        var offered = ClaudeCommand.TakenFromComposer(ClaudeCommandProbe.ParseCommands(Stdout)!);
+
+        await Assert.That(offered.Select(command => command.Name)).IsEquivalentTo(["compact", "plugin:kcap:recap"]);
+    }
+
+    /// <summary>A Claude that exits without answering has not said it has no commands.</summary>
+    [Test]
+    [Arguments("{\"type\":\"system\",\"subtype\":\"init\"}\n")]
+    [Arguments("not json\n\n")]
+    [Arguments("")]
+    public async Task ParseCommands_is_null_without_a_control_response(string stdout) {
+        await Assert.That(ClaudeCommandProbe.ParseCommands(stdout)).IsNull();
     }
 
     [Test]
-    public async Task ParseCommands_returns_empty_on_garbage() {
-        await Assert.That(ClaudeCommandProbe.ParseCommands("not json\n\n")).IsEmpty();
+    public async Task ParseCommands_is_empty_for_a_Claude_that_answers_with_no_commands() {
+        const string none = """{"type":"control_response","response":{"subtype":"success","request_id":"kcap-command-probe","response":{"commands":[]}}}""";
+
+        await Assert.That(ClaudeCommandProbe.ParseCommands(none + "\n")).IsEmpty();
     }
 
     /// <summary>An account launch's picker lists the commands its own directory provides, not the

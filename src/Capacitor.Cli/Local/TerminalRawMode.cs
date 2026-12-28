@@ -22,23 +22,23 @@ internal static partial class TerminalRawMode {
 
     [LibraryImport("libc", SetLastError = true)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    private static partial int tcgetattr(int fd, byte[] termios);
+    private static partial int tcgetattr(int fd, [Out] byte[] termios);
 
     [LibraryImport("libc", SetLastError = true)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    private static partial int tcsetattr(int fd, int optionalActions, byte[] termios);
+    private static partial int tcsetattr(int fd, int optionalActions, [In] byte[] termios);
 
     [LibraryImport("libc")]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    private static partial void cfmakeraw(byte[] termios);
+    private static partial void cfmakeraw([In, Out] byte[] termios);
 
     [LibraryImport("libc", SetLastError = true)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    private static partial nint read(int fd, byte[] buf, nint count);
+    private static partial nint read(int fd, [Out] byte[] buf, nint count);
 
     [LibraryImport("libc", SetLastError = true)]
     [UnmanagedCallConv(CallConvs = [typeof(CallConvCdecl)])]
-    private static partial nint write(int fd, byte[] buf, nint count);
+    private static partial nint write(int fd, [In] byte[] buf, nint count);
 
     /// <summary>
     /// Blocking raw read of stdin (fd 0). We deliberately bypass <see cref="Console"/>: on

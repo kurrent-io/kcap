@@ -1,0 +1,49 @@
+{
+  "vendor": "kiro",
+  "stop": "idle",
+  "kill": "sigterm",
+  "version": "kiro-cli 2.37.1",
+  "argv": [
+    "kiro-cli",
+    "acp"
+  ],
+  "started": "2026-12-17T21:14:22.532154+00:00",
+  "codeword": "PELICAN-25D349",
+  "load_session_advertised": true,
+  "session_id": "e4c39b72-9365-45f4-9514-a93814593efa",
+  "turn_a_stop": "end_turn",
+  "turn_c_stop": "end_turn",
+  "stop1": {
+    "cancel_sent": false,
+    "ended_by": "eof",
+    "exit_code": 0,
+    "elapsed_s": 0.28,
+    "group_outlived_leader": false
+  },
+  "load_session_advertised_after": true,
+  "load": {
+    "ok": true,
+    "error": null,
+    "replayed_updates": 8,
+    "replayed_kinds": [
+      "agent_message_chunk",
+      "agent_thought_chunk",
+      "tool_call",
+      "tool_call_update",
+      "user_message_chunk"
+    ],
+    "conversation_updates_after_response": 0,
+    "trailer_kinds": []
+  },
+  "recall_stop": "end_turn",
+  "recall_answer": "PELICAN-25D349",
+  "codeword_recalled": true,
+  "stop2": {
+    "cancel_sent": false,
+    "ended_by": "eof",
+    "exit_code": 0,
+    "elapsed_s": 0.18,
+    "group_outlived_leader": false
+  },
+  "ended": "2026-12-17T21:14:38.563179+00:00"
+}

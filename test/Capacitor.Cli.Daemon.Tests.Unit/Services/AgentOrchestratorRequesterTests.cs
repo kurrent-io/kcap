@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
@@ -74,6 +75,27 @@ public class AgentOrchestratorRequesterTests {
         await Assert.That(agent.RequesterUserId).IsNull();
         await Assert.That(agent.RequesterDisplay).IsNull();
 
+    }
+
+    /// <summary>An agent another agent started also names the owner as its requester, so only the server's own mark
+    /// counts. An older server sends none.</summary>
+    [Test]
+    [Arguments(""" "started_by_owner":true, """, true)]
+    [Arguments(""" "started_by_owner":false, """, false)]
+    [Arguments("", false)]
+    public async Task Only_the_servers_mark_makes_a_launch_the_owners_own(string mark, bool expected) {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var factory = new SpyHostedAgentRuntimeFactory("kiro");
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            new CaptureServerConnection(), new SpyPtyProcessFactory(), AgentOrchestratorHarness.Launcher("claude"),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+
+        var cmd = JsonSerializer.Deserialize(
+            $$"""{"agent_id":"own-1",{{mark}}"prompt":"p","model":"","vendor":"kiro","requester_user_id":"github:1","requester_is_owner":true}""",
+            CapacitorJsonContext.Default.LaunchAgentCommand);
+        await orch.HandleLaunchAgentForTest(cmd with { RepoPath = repoPath });
+
+        await Assert.That(factory.LastContext!.StartedByOwner).IsEqualTo(expected);
     }
 
     [Test]

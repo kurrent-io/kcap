@@ -30,13 +30,18 @@ public sealed record HostedAgent(string? AgentId, bool IsRendered, DaemonBridge 
     /// the daemon for a policy decision before Codex's reviewer takes the request.</summary>
     public const string CodexAutoReviewVar = "KCAP_CODEX_AUTO_REVIEW";
 
-    /// <summary>Set to "1" on a headless agent kcap itself runs, so its hooks answer the vendor but record nothing.</summary>
+    /// <summary>Set to "1" on a headless agent kcap itself runs, so its hooks answer the vendor but record nothing
+    /// and the kcap it runs prints no setup notice.</summary>
     public const string SkipVar = "KCAP_SKIP";
 
     /// <summary>The agent kcap's MCP servers ask the hosting daemon about, for the session they act for.
     /// Distinct from <see cref="AgentIdVar"/> because hooks read that one and link the session they
     /// post to the agent, and inside an ACP child the daemon already records the session itself.</summary>
     public const string DaemonAgentIdVar = "KCAP_DAEMON_AGENT_ID";
+
+    /// <summary>Set to "1" on a private agent the daemon spawns for a terminal, which carries no other marker. Only
+    /// the desktop app reads it, as proof that a daemon stamped the server override beside it.</summary>
+    public const string PrivateSpawnVar = "KCAP_PRIVATE_AGENT";
 
     /// <summary>The value <see cref="RenderedVar"/> carries when the web app renders the session.</summary>
     public const string Rendered = "1";

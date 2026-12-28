@@ -6,6 +6,7 @@ using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Automation.Provider;
 using Avalonia.Controls;
+using Avalonia.Controls.Presenters;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
@@ -255,7 +256,7 @@ public class SettingsWindowSmokeTests {
             var rows = tabs.GetVisualDescendants().OfType<Border>().Where(b => b.Name == "AccountRow").ToList();
             string Label(Control row) => row.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "AccountLabel").Text!;
             Border RowOf(string label) => rows.Single(r => Label(r) == label);
-            bool HasPill(Control row) => row.GetVisualDescendants().OfType<Border>().Any(b => b.Name == "AccountDefault" && b.IsEffectivelyVisible);
+            bool HasPill(Control row) => row.GetVisualDescendants().OfType<Border>().Any(b => b is { Name: "AccountDefault", IsEffectivelyVisible: true });
             TextBlock State(Control row) => row.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "AccountState");
             Button? Visible(Control row, string kind) =>
                 row.GetVisualDescendants().OfType<Button>().SingleOrDefault(b => b.Name == kind && b.IsEffectivelyVisible);
@@ -357,6 +358,57 @@ public class SettingsWindowSmokeTests {
         }
     });
 
+    /// An account no session has reported limits for says so and what brings the first reading; a row
+    /// whose banner already says sessions are not recorded keeps only the heading.
+    [Test]
+    public Task An_account_without_a_reading_explains_when_its_limits_appear() => AvaloniaSession.RunOnUiAsync(async () => {
+        ConfigMutator.Mutate(Config.Root, c => c with { Profiles = new() {
+            ["work"] = new Profile { ServerUrl = "https://work.example", Daemon = new DaemonSettings { Name = "daemon-a", MaxAgents = 5 } }
+        } });
+        var service = new FakeDaemonClientService();
+        service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, ["settings/1", "accounts/1"]));
+        service.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap());
+        var accounts = new FakeAccountsService();
+        accounts.Publish(new AccountsSnapshotDto("host-1", 3, [
+            new("a1", "claude", "/u/.claude", "/u/.claude", "home", "recording"),
+            new("a2", "claude", "/u/.claude-work", "/u/.claude-work", "work", RecordingStates.Token(RecordingState.NotWired)),
+        ], []));
+        var accountsVm = new AccountsSettingsViewModel(accounts,
+            (_, _) => Task.FromResult<MutationOutcome>(new MutationOutcome.Succeeded()),
+            "daemon-a", "work", () => [], _ => Task.FromResult<string?>(null), service.Status,
+            usageClock: new BehaviorSubject<DateTimeOffset>(DateTimeOffset.UtcNow));
+        using var vm = new SettingsViewModel(new SettingsProfileStore(Config.Root, "work", "https://work.example"),
+            service, new ScriptedLocalControlOps(), (_, _) => Task.FromResult(false),
+            (_, _) => Task.FromResult<MutationOutcome>(new MutationOutcome.Succeeded()),
+            (_, _) => Task.FromResult(false), _ => Task.FromResult(false), true, Task.CompletedTask, (_, _) => Task.FromResult(true)) {
+            Accounts = accountsVm,
+        };
+        var window = new SettingsWindow { DataContext = vm };
+        try {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var tabs = window.FindControl<TabControl>("SettingsTabs")!;
+            tabs.SelectedItem = window.FindControl<TabItem>("AccountsTab")!;
+            Settle(window);
+
+            string[] Texts(string label) {
+                var row = tabs.GetVisualDescendants().OfType<ContentPresenter>()
+                    .First(p => p.DataContext is AccountSettingsRow r && r.Label == label);
+                return row.GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible && !string.IsNullOrEmpty(t.Text))
+                    .Select(t => t.Text!).ToArray();
+            }
+            var recording = Texts("home");
+            await Assert.That(recording).Contains(AccountUsage.NoReadingTitle);
+            await Assert.That(recording).Contains(AccountUsage.NoReadingDetail);
+            await Assert.That(recording).DoesNotContain(AccountUsage.NoReading);
+            var unwired = Texts("work");
+            await Assert.That(unwired).Contains(AccountUsage.NoReadingTitle);
+            await Assert.That(unwired).DoesNotContain(AccountUsage.NoReadingDetail);
+        } finally {
+            window.Close();
+        }
+    });
+
     [Test]
     public Task Refresh_in_the_row_menu_runs_the_refresh_command() => AvaloniaSession.RunOnUiAsync(async () => {
         ConfigMutator.Mutate(Config.Root, c => c with { Profiles = new() {
@@ -387,7 +439,7 @@ public class SettingsWindowSmokeTests {
             tabs.SelectedItem = window.FindControl<TabItem>("AccountsTab")!;
             Settle(window);
 
-            var menuButton = tabs.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "AccountMenu" && b.IsEffectivelyVisible);
+            var menuButton = tabs.GetVisualDescendants().OfType<Button>().Single(b => b is { Name: "AccountMenu", IsEffectivelyVisible: true });
             menuButton.BringIntoView();
             Click(window, menuButton);
             var menu = (Flyout)menuButton.Flyout!;
@@ -637,7 +689,7 @@ public class SettingsWindowSmokeTests {
             else
                 ConfigMutator.Mutate(Config.Root, c => c with { Profiles = new() });
             Click(window, checkbox);
-            await WaitUntilAsync(() => !harnesses.Busy && harnesses.GrokBotMessage is not null);
+            await WaitUntilAsync(() => harnesses is { Busy: false, GrokBotMessage: not null });
             Settle(window);
             await Assert.That(harnesses.GrokBotMessage!).Contains(nextStep);
             await Assert.That(checkbox.IsChecked).IsFalse();
@@ -782,7 +834,7 @@ public class SettingsWindowSmokeTests {
                 .ToList();
 
             await Assert.That(order).IsEquivalentTo([
-                "Privacy", "Daemon", "Experimental", "Search", "Background intelligence",
+                "Privacy", "Daemon", "Search", "Background intelligence",
                 "[All profiles]", "Harnesses", "Accounts", "Usage data",
                 "[App]", "Appearance", "Notifications", "Experimental app features", "About kcap"
             ], CollectionOrdering.Matching);
@@ -843,15 +895,15 @@ public class SettingsWindowSmokeTests {
             var classicItem = (ListBoxItem)lookAndFeel.ContainerFromIndex(0)!;
             await Assert.That(classicItem.IsSelected).IsTrue();
             await Assert.That(ControlAutomationPeer.CreatePeerForElement(classicItem).GetName()).IsEqualTo("Classic");
-            await Assert.That(classicItem.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Beta" && t.IsEffectivelyVisible)).IsFalse();
+            await Assert.That(classicItem.GetVisualDescendants().OfType<TextBlock>().Any(t => t is { Text: "Beta", IsEffectivelyVisible: true })).IsFalse();
             await Assert.That(classicItem.Focus(NavigationMethod.Tab)).IsTrue();
             window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
             window.KeyReleaseQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
             Settle(window);
             var modernItem = (ListBoxItem)lookAndFeel.ContainerFromIndex(1)!;
-            await Assert.That(modernItem.IsFocused && modernItem.IsSelected).IsTrue();
+            await Assert.That(modernItem is { IsFocused: true, IsSelected: true }).IsTrue();
             await Assert.That(ControlAutomationPeer.CreatePeerForElement(modernItem).GetName()).IsEqualTo("Modern (Beta)");
-            await Assert.That(modernItem.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Beta" && t.IsEffectivelyVisible)).IsTrue();
+            await Assert.That(modernItem.GetVisualDescendants().OfType<TextBlock>().Any(t => t is { Text: "Beta", IsEffectivelyVisible: true })).IsTrue();
             foreach (var picker in new[] { density, font }) {
                 await Assert.That(picker.Focus(NavigationMethod.Tab)).IsTrue();
                 window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
@@ -907,7 +959,7 @@ public class SettingsWindowSmokeTests {
             window.KeyReleaseQwerty(next, RawInputModifiers.None);
             Settle(window);
             var dark = (ListBoxItem)picker.ContainerFromIndex(2)!;
-            await Assert.That(dark.IsFocused && dark.IsSelected).IsTrue();
+            await Assert.That(dark is { IsFocused: true, IsSelected: true }).IsTrue();
             await Assert.That(scheme.Selected).IsEqualTo(DesktopColorScheme.Dark);
             await Assert.That(ControlAutomationPeer.CreatePeerForElement(dark).GetName()).IsEqualTo("Dark");
             Click(window, picker.ContainerFromIndex(1)!);

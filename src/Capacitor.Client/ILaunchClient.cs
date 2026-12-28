@@ -7,6 +7,7 @@ namespace Capacitor.Client;
 /// Model "", Effort null, PermissionMode null, CodexPosture null and AccountId null all mean
 /// "vendor default" — the wire's own conventions (the server rejects a null model; the daemon
 /// treats whitespace as no request). BaseRef null starts the worktree from the checkout's HEAD.
+/// Visibility is the server's word (none or org); null leaves the agent to its owner.
 public sealed record LaunchRequest(
     string DaemonName, string RepoPath, string Vendor, string? Prompt,
     string Model = "", string? Effort = null, string? PermissionMode = null,
@@ -15,11 +16,13 @@ public sealed record LaunchRequest(
     ResumeLaunchPayload? Resume = null,
     string? BaseRef = null,
     string? AccountId = null,
-    string? NextWorkTargetKey = null);
+    string? NextWorkTargetKey = null,
+    string? Visibility = null);
 
 /// Unauthorized marks a server 401 — the caller routes it to sign-in instead of rendering the
-/// raw transport message.
-public sealed record LaunchOutcome(bool Started, string? AgentId, string? Error, bool Unauthorized = false);
+/// raw transport message. Unconfirmed marks a call lost after it reached the hub: the server may
+/// have accepted the launch, and only its agent appearing says so.
+public sealed record LaunchOutcome(bool Started, string? AgentId, string? Error, bool Unauthorized = false, bool Unconfirmed = false);
 
 /// Starting a session goes through the SERVER, not the local socket: the local Spawn frame
 /// resolves against the daemon's PTY launchers (claude and codex only), while the server's
@@ -31,6 +34,10 @@ public interface ILaunchClient {
     /// answered without them, including a server that lacks the method; null when there was no answer
     /// (no live connection, or the call failed). Never throws.
     Task<IReadOnlySet<string>?> GetLaunchFeaturesAsync(CancellationToken ct);
+
+    /// The launch feature a server lists once it forwards a base ref to the daemon. A server without it drops the field
+    /// and starts from the checkout's HEAD.
+    const string BaseRefFeature = "base-ref/1";
 }
 
 /// The RequestLaunchAgentV2 hub argument, serialized by SignalR through reflection. Member names
@@ -89,5 +96,6 @@ public static class LaunchPayload {
         BaseRef        = string.IsNullOrWhiteSpace(r.BaseRef) ? null : r.BaseRef,
         AccountId      = string.IsNullOrWhiteSpace(r.AccountId) ? null : r.AccountId,
         NextWork       = string.IsNullOrWhiteSpace(r.NextWorkTargetKey) ? null : new NextWorkLaunchTargetPayload(r.NextWorkTargetKey),
+        Visibility     = string.IsNullOrWhiteSpace(r.Visibility) ? null : r.Visibility,
     };
 }

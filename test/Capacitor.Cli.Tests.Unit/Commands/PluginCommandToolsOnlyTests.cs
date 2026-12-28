@@ -204,7 +204,7 @@ public class PluginCommandToolsOnlyTests {
         await Assert.That(await Run(env, "plugin", "install", "--kiro", "--tools-only")).IsEqualTo(0);
 
         await Assert.That(AgentsSkillsInstaller.IsInstalled(crew.SkillsDir)).IsTrue();
-        await Assert.That(File.Exists(crew.SpawnHookScript)).IsFalse();
+        await Assert.That(File.Exists(crew.SpawnHook)).IsFalse();
     }
 
     /// <summary>~/.kiro/skills alone is an opt-in a refresh keeps current, still without the agent.</summary>

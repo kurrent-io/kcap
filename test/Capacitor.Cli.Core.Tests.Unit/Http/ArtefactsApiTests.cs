@@ -152,6 +152,22 @@ public class ArtefactsApiTests : IDisposable {
         await Assert.That(await Api().PublishVersionAsync("a b", "<p>x</p>", null)).IsTypeOf<ArtefactWriteResult.Written>();
     }
 
+    /// <summary>An absent description must not reach the server as an empty one, which would clear the page's.</summary>
+    [Test]
+    [Arguments("Final", "Final")]
+    [Arguments(null, null)]
+    public async Task A_version_sends_the_description_it_was_given(string? description, string? sent) {
+        _server.Given(Request.Create().WithPath("/api/artefacts/a1/versions").UsingPost())
+               .RespondWith(Response.Create().WithStatusCode(HttpStatusCode.OK)
+                                    .WithHeader("Content-Type", "application/json").WithBody(DetailJson));
+
+        await Api().PublishVersionAsync("a1", "<p>x</p>", null, description: description);
+
+        var body = System.Text.Json.Nodes.JsonNode.Parse(_server.LogEntries.Single().RequestMessage.Body!)!;
+
+        await Assert.That(body["description"]?.GetValue<string>()).IsEqualTo(sent);
+    }
+
     [Test]
     public async Task A_listing_binds_its_snake_case_envelope() {
         _server.Given(Request.Create().WithPath("/api/artefacts").UsingGet())

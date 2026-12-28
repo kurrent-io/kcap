@@ -40,7 +40,7 @@ public sealed partial class PullRequestContextViewModel {
             if (!CanDisplay) return IsSelectionLoading ? "" : "Refresh access to open PR content.";
             if (CurrentSection is not { } state) {
                 if (IsSectionLoading) return "";
-                if ((!CanReveal || ReadRetryAt > _time.GetUtcNow().UtcDateTime) && _staleReason is { Length: > 0 } reason) return reason;
+                if ((!CanReveal || ReadRetryAt > _time.GetUtcNow().UtcDateTime) && StaleReason is { Length: > 0 } reason) return reason;
                 if (CanReveal) return "This section has not loaded yet.";
                 return "";
             }
@@ -69,7 +69,7 @@ public sealed partial class PullRequestContextViewModel {
     public string SnapshotLabel => CanDisplayReader && CurrentSection?.Completed is { } at
         ? "Updated " + at.ToLocalTime().ToString("HH:mm:ss", CultureInfo.CurrentCulture) : "";
     /// The footer names one thing, the time; which commit the checks ran on rides its hover.
-    public string FreshnessDetail => HasStaleOverview && _staleReason is { Length: > 0 } reason ? reason
+    public string FreshnessDetail => HasStaleOverview && StaleReason is { Length: > 0 } reason ? reason
         : IsChecks && CanDisplayReader && CurrentSection?.Head is { Length: >= 7 } head
         ? "Checks ran on commit " + head[..7] : "When GitHub last sent what this tab shows";
 
@@ -140,6 +140,8 @@ public sealed partial class PullRequestContextViewModel {
         NotifyValue(ShowsInstallTool);
         NotifyValue(InstallToolLabel);
         NotifyPresentation();
+        if (_usesUnifiedReader && UnifiedCoolingDown) _unifiedCoolingDown = true;
+        if (_usesUnifiedReader) _unifiedPage?.Update();
         ScheduleTick();
     }
 
@@ -151,6 +153,7 @@ public sealed partial class PullRequestContextViewModel {
         while (target.Count > rows.Length) target.RemoveAt(target.Count - 1);
         for (var i = target.Count; i < rows.Length; i++) target.Add(rows[i]);
     }
+    internal const string CooldownNote = "GitHub reads are paused temporarily. Retry after the cooldown.";
     static string Reason<T>(PullRequestRead<T> read) where T : class => read.Kind switch {
         PullRequestReadKind.SignedOut => "Sign in to see pull requests.",
         PullRequestReadKind.SubjectUnavailable => "This pull request is no longer linked or visible.",
@@ -160,7 +163,7 @@ public sealed partial class PullRequestContextViewModel {
             var tool => $"{tool} returned a response the app could not read. Update {tool} and refresh.",
         },
         PullRequestReadKind.Ready or PullRequestReadKind.Stale => read.Reason switch {
-            "rate_limited" or "budget_exhausted" => "GitHub reads are paused temporarily. Retry after the cooldown.",
+            "rate_limited" or "budget_exhausted" => CooldownNote,
             _ => "Showing an earlier snapshot while GitHub is unavailable."
         },
         _ => read.Reason switch {
@@ -169,7 +172,7 @@ public sealed partial class PullRequestContextViewModel {
             "disabled" => "PR reading is disabled for this workspace.",
             "not_configured" => "PR reading is not configured for this workspace.",
             "integration_capability_unavailable" => "The GitHub integration cannot read this PR. An operator can check its permissions.",
-            "rate_limited" or "budget_exhausted" => "GitHub reads are paused temporarily. Retry after the cooldown.",
+            "rate_limited" or "budget_exhausted" => CooldownNote,
             "identity_changed" or "integration_changed" => "Access changed. Refresh to reload this pull request.",
             "no_reader" => "No reader is available for this pull request's host.",
             "not_found" => "This pull request could not be found.",
@@ -215,7 +218,7 @@ public sealed partial class PullRequestContextViewModel {
             null, null, PullRequestWire.CheckLink(item.Url), "available", IsCheck: true, Outcome: item.Outcome ?? "unknown",
             Status: new(Outcome(item.Outcome), item.Outcome switch {
                 "success" => "success", "failure" or "timed_out" or "action_required" => "failure", "pending" => "pending", _ => "neutral"
-            }))
+            }), IsRunning: item is { Outcome: "pending", Status: "in_progress" })
         : Unavailable(item.Id, "Check", PullRequestWire.CheckLink(item.Url), item.Availability) with { IsCheck = true, Outcome = "unknown" };
     static PullRequestStatus ReviewRowStatus(string? state, bool requested) => state switch {
         "approved" => new("Approved", "success"), "changes_requested" => new("Changes requested", "failure"),
@@ -223,8 +226,10 @@ public sealed partial class PullRequestContextViewModel {
         null when requested => new("Awaiting review", Detail: "Review requested; this reviewer has not submitted one yet."),
         _ => new("Unknown", Detail: "GitHub did not report this reviewer's state."),
     };
-    PullRequestRow ToRow(PullRequestThreadDto item, PullRequestSubjectDto subject) => item.Availability == "available"
-        ? new(item.Id, (item.Path ?? "Unknown file") + (item.Line is { } line ? ":" + line.ToString(CultureInfo.InvariantCulture) : ""),
+    PullRequestRow ToRow(PullRequestThreadDto item, PullRequestSubjectDto subject) {
+        if (item.Availability != "available") return Unavailable(item.Id, "Thread", PrLink(item.Url, subject), item.Availability);
+        int? replyCount = item.Comments?.Value is { } total ? Math.Max(0, total - (item.RootComment is not null ? 1 : 0)) : null;
+        return new(item.Id, (item.Path ?? "Unknown file") + (item.Line is { } line ? ":" + line.ToString(CultureInfo.InvariantCulture) : ""),
             Joined(item.IsResolved switch { true => "Resolved", false => "Unresolved", _ => null }, item.IsOutdated == true ? "Outdated" : null,
                 item.RootComment is { Availability: "available", Author: { } author } ? Author(author) : null),
             item.RootComment?.Availability == "available"
@@ -233,6 +238,7 @@ public sealed partial class PullRequestContextViewModel {
                     item.OriginalLine ?? item.Line, item.OriginalLine is null ? item.StartLine : item.OriginalStartLine)
                 : null,
             item.DiffHunk, PrLink(item.Url, subject),
-            "available", item.HunkTruncated || item.RootComment?.BodyTruncated == true, IsThread: true)
-        : Unavailable(item.Id, "Thread", PrLink(item.Url, subject), item.Availability);
+            "available", item.HunkTruncated || item.RootComment?.BodyTruncated == true, IsThread: true, RootCommentId: item.RootComment?.Id,
+            ReplyCount: replyCount, ReplyCountExact: item.Comments?.Kind == "exact");
+    }
 }

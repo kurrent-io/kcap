@@ -1676,8 +1676,11 @@ sealed class FakeServerConnection(Func<string, string?, JsonElement?, JsonElemen
         return respond is null ? Task.FromResult(new PermissionDecision("allow", null, null)) : respond(sessionId, toolName, toolInput, suggestions, ct);
     }
 
-    public override Task<string> BeginPermissionRequestAsync(string sessionId, string? toolName, JsonElement? toolInput, JsonElement? suggestions, CancellationToken ct, Func<bool> abandoned) {
+    public List<string?> BegunWithIds { get; } = [];
+
+    public override Task<string> BeginPermissionRequestAsync(string sessionId, string? toolName, JsonElement? toolInput, JsonElement? suggestions, CancellationToken ct, Func<bool> abandoned, string? requestId = null) {
         Calls.Add(new Call(sessionId, toolName, toolInput, suggestions));
+        BegunWithIds.Add(requestId);
         if (BeginScript is not null) return BeginScript(ct, abandoned);
         if (abandoned()) throw new PermissionRequestAbandonedException();
         return Task.FromResult("srv-1");
@@ -1696,6 +1699,14 @@ sealed class FakeServerConnection(Func<string, string?, JsonElement?, JsonElemen
     public override Task<RespondOutcome> SettleAsync(string sessionId, string serverRequestId, PermissionDecision decision, string settledBy) {
         Responds.Add((sessionId, serverRequestId, decision, settledBy));
         return Task.FromResult(RespondScript());
+    }
+
+    public List<(string SessionId, string RequestId, string Behavior)> TerminalAnswers { get; } = [];
+    public Func<TerminalAnswerOutcome> TerminalAnswerScript = () => TerminalAnswerOutcome.Settled;
+
+    public override Task<TerminalAnswerOutcome> PermissionAnsweredAtTerminalAsync(string sessionId, string serverRequestId, string behavior) {
+        lock (TerminalAnswers) TerminalAnswers.Add((sessionId, serverRequestId, behavior));
+        return Task.FromResult(TerminalAnswerScript());
     }
 
     readonly List<object> _runEvents = [];

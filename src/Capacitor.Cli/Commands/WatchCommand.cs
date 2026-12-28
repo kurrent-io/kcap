@@ -13,11 +13,14 @@ using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.Harness.Muse;
+using Capacitor.Cli.Core.History;
 using Capacitor.Cli.Harness.Codex;
 using Capacitor.Cli.Harness.Gemini;
 using Capacitor.Cli.Harness.Grok;
 using Capacitor.Cli.Harness.OpenCode;
+using Capacitor.Cli.History;
 using Capacitor.Cli.Recording.Harness.Claude;
+using Capacitor.Cli.Recording.History;
 using Capacitor.Cli.Recording.PrDetection;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,7 +34,7 @@ namespace Capacitor.Cli.Commands;
 class WatchCommand(
         ConfigRoot config, ProfileContext profiles, HarnessRegistry harnesses,
         ICapacitorHttpClient http, ICredentialSource credentials, WatcherManager watchers,
-        GitProviderRouter router, TimeProvider time, AccountStore accounts, UserHome home, CapacitorServer server) {
+        GitProviderRouter router, TimeProvider time, AccountStore accounts, UserHome home, CapacitorServer server, TokenStore tokens) {
     readonly WatcherPaths _paths = WatcherPaths.FromEnvironment(config);
 
     string Url => profiles.Resolution.ServerUrl!;
@@ -279,7 +282,9 @@ class WatchCommand(
         var transport     = new HubRecorderTransport(hubConnection, source.Key, TouchHeartbeat, message => Log(time, message), time);
 
         using var recorder = new TranscriptRecorder(source, transport, new NoStamps(), time, new RecorderContext(
-            server, housekeeping, time, message => Log(time, message), TouchHeartbeat));
+            server, housekeeping, time, message => Log(time, message), TouchHeartbeat) {
+            History = LocalHistory.IsOn ? new(config, () => HistoryIdentity.CurrentAsync(server, tokens), path => KcapHistory.Open(path, time)) : null,
+        });
 
         var state = recorder.State;
 
@@ -443,7 +448,9 @@ class WatchCommand(
 
                             // No fallback: this watcher has been reparented, so the heuristic here
                             // resolves systemd/init rather than the agent.
-                            var reResolved        = ProcessHelpers.GetCodingAgentPid(vendor, allowFallback: false);
+                            var reResolved        = vendor == "kiro"
+                                ? ProcessHelpers.GetKiroHostPid(allowFallback: false)
+                                : ProcessHelpers.GetCodingAgentPid(vendor, allowFallback: false);
                             var noProgressElapsed = time.GetUtcNow() - state.LastActivityAt;
 
                             switch (DecideParentDeadRecovery(reResolved, ProcessHelpers.IsProcessAlive, noProgressElapsed, ceiling)) {
@@ -643,7 +650,7 @@ class WatchCommand(
                     break;
                 default:
                     if (copilotSession) await PostCopilotEndAsync(sessionId, transcriptPath, cwd, state.Repository, endReason, run);
-                    else await PostSessionEndOnParentExitAsync(sessionId, transcriptPath, cwd, vendor, state.Repository, endReason);
+                    else await PostSessionEndOnParentExitAsync(sessionId, transcriptPath, cwd, vendor, state.Repository, endReason, run);
                     break;
             }
         }
@@ -751,9 +758,9 @@ class WatchCommand(
                     () => new GrokSubagentTeardown(profiles, http, watchers, time).DrainAsync(sessionId, transcriptPath),
                     GrokSubagentTeardown.DrainCap, time);
 
-                if (!finalized) Log(time, "Parent-exit Grok subagent teardown cap elapsed; unfinalized subagents recover via: kcap import --grok");
+                if (!finalized) Log(time, "Parent-exit Grok Build subagent teardown cap elapsed; unfinalized subagents recover via: kcap import --grok");
             } catch (Exception ex) {
-                Log(time, $"Parent-exit Grok subagent teardown failed: {ex.Message}");
+                Log(time, $"Parent-exit Grok Build subagent teardown failed: {ex.Message}");
             }
         }
 

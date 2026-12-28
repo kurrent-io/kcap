@@ -5,6 +5,7 @@ using Capacitor.App.Services;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Setup;
+using Capacitor.Telemetry.Catalog;
 using Capacitor.App.ViewModels.Onboarding;
 using ReactiveUI.Reactive;
 
@@ -21,6 +22,7 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
     readonly Action<HistoryImportRun>? _showImport;
     readonly Action<Action> _post;
     readonly Func<bool>? _grokBotFound;
+    readonly DesktopUsage _usage;
     readonly CancellationTokenSource _lifetime;
 
     public HarnessesSettingsViewModel(SettingsProfileStore store, IKcapCli cli,
@@ -29,8 +31,9 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
             Func<CancellationToken, Task<string?>>? ensureTerminalCommand = null, IAppStateStore? toolsMemory = null,
             Func<HarnessId, bool, bool>? isUntrusted = null, Action<HistoryImportRun>? showImport = null,
             Func<bool>? grokBotFound = null,
-            Action<Action>? post = null) {
+            Action<Action>? post = null, DesktopUsage? usage = null) {
         _store = store;
+        _usage = usage ?? DesktopUsage.Off;
         _cli = cli;
         _isWired = isWired;
         _isUntrusted = isUntrusted;
@@ -55,6 +58,7 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
     /// has a switch of its own: the attached profile's setting, which the daemon acts on.
     public bool GrokBotShown { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     public bool GrokBotRecording { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
+    public bool GrokBotManaged { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     public string? GrokBotMessage { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     public ReactiveCommand<Unit, Unit> ToggleGrokBotCommand { get; }
 
@@ -107,13 +111,15 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
                             untrusted: members.Any(m => Untrusted(m.Id, m.Wired)));
                     }).ToArray();
             }, _lifetime.Token);
-            var (grokBotFound, grokBotRecording) = await Task.Run(ReadGrokBot, _lifetime.Token);
+            var (grokBotFound, grokBotRecording, grokBotManaged) = await Task.Run(ReadGrokBot, _lifetime.Token);
             // An unreadable setting leaves the switch as it was, shown or not and on or off: off would
             // read as a confirmed opt-out while the daemon, which keeps its last answer too, may still
             // be recording.
             GrokBotShown = grokBotFound || (grokBotRecording ?? GrokBotShown);
             if (grokBotRecording is { } recording) GrokBotRecording = recording;
-            GrokBotMessage = GrokBotShown && grokBotRecording is null ? GrokBotUnread : null;
+            if (grokBotRecording is not null) GrokBotManaged = grokBotManaged;
+            GrokBotMessage = GrokBotShown && grokBotRecording is null ? GrokBotUnread
+                : GrokBotManaged ? PrivacySettingsViewModel.ManagedByOrganization : null;
             Message = null;
         } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) {
         } catch (Exception ex) {
@@ -125,14 +131,15 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
     /// <summary>Whether the app is on this computer, and what the profile says: null when it cannot be read.
     /// A gateway records with no app on the computer, and the switch is where that is turned off, so a
     /// profile that is recording shows it either way.</summary>
-    (bool Found, bool? Recording) ReadGrokBot() {
-        if (_grokBotFound is null) return (false, false);
+    (bool Found, bool? Recording, bool Managed) ReadGrokBot() {
+        if (_grokBotFound is null) return (false, false, false);
 
         var found = _grokBotFound();
         try {
-            return (found, _store.LoadProfile().GrokBot?.Record == true);
+            var profile = _store.LoadProfile();
+            return (found, profile.GrokBot?.Record == true, profile.ManagedKeys.Contains("grok_bot.record"));
         } catch (InvalidOperationException) {
-            return (found, null);
+            return (found, null, false);
         }
     }
 
@@ -147,8 +154,17 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
         var record = !GrokBotRecording;
         Busy = true;
         try {
+            // Asked again at the click, so a setting managed since the last scan is not written over.
+            if (GrokBotManaged || await Task.Run(() => _store.Manages("grok_bot.record"), _lifetime.Token)) {
+                if (!GrokBotManaged && (await Task.Run(ReadGrokBot, _lifetime.Token)).Recording is { } recording)
+                    GrokBotRecording = recording;
+                GrokBotManaged = true;
+                GrokBotMessage = PrivacySettingsViewModel.ManagedByOrganization;
+                return;
+            }
             await _store.SaveGrokBotRecordAsync(record, _lifetime.Token);
             GrokBotRecording = record;
+            _usage.SettingChanged(SettingId.GrokBot, record);
             GrokBotMessage = record ? GrokBotOn : GrokBotOff;
         } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) {
         } catch (Exception ex) {
@@ -311,6 +327,7 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
     async Task OfferImportAsync(HarnessSettingsRow row, int lookup) {
         ImportDiscoveryReport? report;
         try {
+            if (await Task.Run(ImportForbidden, _lifetime.Token)) return;
             report = await _cli.ImportDiscoverAsync([.. row.Members.Select(id => id.Flag)], _lifetime.Token);
         } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) {
             return;
@@ -320,6 +337,12 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
         }
         if (report is null || !Rows.Contains(row) || !row.IsConfigured || !row.IsCurrentImportLookup(lookup)) return;
         row.OfferImport(report.Repos.Sum(r => r.Sessions) + report.UnmatchedSessions);
+    }
+
+    /// Device management can turn importing past sessions off; a user's own false only stops setup asking.
+    bool ImportForbidden() {
+        var profile = _store.LoadProfile();
+        return profile.ImportPastSessions == false && profile.ManagedKeys.Contains("import_past_sessions");
     }
 
     /// Everything the tool wrote, private to its owner and without generated titles: nothing in Settings asked who

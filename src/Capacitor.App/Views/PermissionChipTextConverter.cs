@@ -1,6 +1,5 @@
 using System.Globalization;
 using Avalonia.Data.Converters;
-using Capacitor.App.Services;
 
 namespace Capacitor.App.Views;
 

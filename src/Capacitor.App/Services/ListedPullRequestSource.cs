@@ -15,7 +15,7 @@ public sealed class ListedPullRequestSource : IPullRequestSource {
 
     public ListedPullRequestSource(IPullRequestSource server, IAgentDirectory directory) {
         _server = server;
-        // A withheld list (below full access) is not a listing of none: the server decides that session.
+        // A withheld list is not a listing of none: the server decides that session.
         // The subscription ends when the directory disposes its rows.
         directory.Rows.Connect().ToCollection().Subscribe(rows => _listed = rows
             .Where(r => r is { SessionId.Length: > 0, ListedPullRequests.Items: not null })
@@ -34,6 +34,7 @@ public sealed class ListedPullRequestSource : IPullRequestSource {
 
     public Task<PullRequestCapability> DiscoverAsync(bool refresh, CancellationToken ct) => _server.DiscoverAsync(refresh, ct);
     public void ResetSession(string sessionId) => _server.ResetSession(sessionId);
+    public void ForgetDiscoveryFailure() => _server.ForgetDiscoveryFailure();
     public Task<PullRequestRead<PullRequestLinkListDto>> LegacyLinksAsync(string sessionId, CancellationToken ct) => _server.LegacyLinksAsync(sessionId, ct);
     public Task<PullRequestRead<PullRequestOverviewDto>> OverviewAsync(string sessionId, PullRequestSubjectDto subject, CancellationToken ct)
         => _server.OverviewAsync(sessionId, subject, ct);

@@ -425,15 +425,32 @@ public class CanonicalBatchAssemblerTests {
         await Assert.That(batch.Events.Where(e => e.Stamp is not null)).IsEmpty();
     }
 
-    /// <summary>The server drops a stamp naming both senders or neither, the empty dispatch, or a dispatch without its
-    /// agent, so none is sent</summary>
+    /// <summary>The server drops a stamp naming two senders or none, the empty dispatch, or a dispatch without its agent,
+    /// so none is sent</summary>
     [Test]
     public async Task A_stamp_the_server_would_drop_is_not_sent() {
-        var batch = Claude().Assemble(Raw(0, User(1, "a"), User(2, "b", 1), User(3, "c", 2), User(4, "d", 3), User(5, "e", 4)),
+        var batch = Claude().Assemble(Raw(0, User(1, "a"), User(2, "b", 1), User(3, "c", 2), User(4, "d", 3), User(5, "e", 4), User(6, "f", 5), User(7, "g", 6)),
             Stamps(new(0, Dispatch, Agent, true), new(1, null, null, false), new(2, Guid.Empty, Agent, false), new(3, Dispatch, null, false),
-                new(4, Dispatch, "", false)), Received);
+                new(4, Dispatch, "", false), new(5, null, null, IsLocal: true, IsUnplaced: true), new(6, Dispatch, Agent, IsLocal: false, IsUnplaced: true)), Received);
 
         await Assert.That(batch.Events.Where(e => e.Stamp is not null)).IsEmpty();
+    }
+
+    /// <summary>A person's row the recorder could not place says so, which is all that keeps the server from crediting it
+    /// to the session's owner</summary>
+    [Test]
+    public async Task An_unplaced_row_is_sent_marked_unplaced() {
+        var batch = Claude().Assemble(Raw(0, User(1, "hi"), Assistant(2, "hello", 1, 10)), Stamps(LineStamp.Unplaced(0)), Received);
+
+        var json = JsonSerializer.Serialize(batch, CapacitorJsonContext.Default.CanonicalTranscriptBatch);
+
+        using var document = JsonDocument.Parse(json);
+        var events = document.RootElement.GetProperty("events");
+        await Assert.That(events[0].GetProperty("stamp").GetRawText()).IsEqualTo("""{"unplaced":true}""");
+        await Assert.That(events[1].TryGetProperty("stamp", out _)).IsFalse();
+
+        var back = JsonSerializer.Deserialize(json, CapacitorJsonContext.Default.CanonicalTranscriptBatch)!;
+        await Assert.That(JsonSerializer.Serialize(back, CapacitorJsonContext.Default.CanonicalTranscriptBatch)).IsEqualTo(json);
     }
 
     [Test]

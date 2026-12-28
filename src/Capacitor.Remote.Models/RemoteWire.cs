@@ -7,6 +7,8 @@ public static class HubMethods {
     public const string RequestLaunchAgentV2   = "RequestLaunchAgentV2";
     public const string RequestStopAgent       = "RequestStopAgent";
     public const string SendUserInput          = "SendUserInput";
+    /// Sends as SendUserInput does and answers a SendUserInputReceiptDto; kcap-server 1.4.3 and later.
+    public const string SendUserInputWithReceipt = "SendUserInputWithReceipt";
     public const string DiscardQueuedInput     = "DiscardQueuedInput";
     public const string SendSpecialKey         = "SendSpecialKey";
     public const string SendTerminalInput      = "SendTerminalInput";
@@ -19,12 +21,18 @@ public static class HubMethods {
     public const string RegisterSessionAccessWatch = "RegisterSessionAccessWatch";
     public const string GetDaemonAccounts      = "GetDaemonAccounts";
     public const string GetLaunchFeatures      = "GetLaunchFeatures";
+    public const string QueryAgentCommands = "QueryAgentCommands";
+    public const string QueryAgentFiles = "QueryAgentFiles";
+    /// Asks for AgentActivityChanged on this connection until it closes.
+    public const string WatchAgentActivity     = "WatchAgentActivity";
 }
 
 /// Server → UI-client pushes. Org-wide ones arrive with no join call; the rest follow the join or
 /// subscribe they belong to. The app registers a handler for every one, whether it uses it or not.
 public static class HubBroadcasts {
     public const string AgentInstancesChanged  = "AgentInstancesChanged";
+    /// Some live agent's tool call, turn, plan or review moved. Names no agent: the agent list says what.
+    public const string AgentActivityChanged   = "AgentActivityChanged";
     public const string DaemonsChanged         = "DaemonsChanged";
     public const string LaunchFailed           = "LaunchFailed";
     public const string PermissionPending      = "PermissionPending";
@@ -61,6 +69,10 @@ public static class ApiRoutes {
     public static string SessionListing(string state, string? owner, int limit, int offset) =>
         $"api/sessions/listing?state={state}&limit={limit}&offset={offset}"
         + (owner is null ? "" : $"&owner={Uri.EscapeDataString(owner)}");
+    /// One session by id, shaped as the listing shapes it. A server that predates the filter ignores it and answers
+    /// its newest session instead.
+    public static string SessionById(string sessionId) =>
+        $"api/sessions/listing?state=all&session_id={Uri.EscapeDataString(sessionId)}&limit=1";
     public static string LaunchFailure(string agentId) =>
         $"api/agents/{Uri.EscapeDataString(agentId)}/launch-failure";
     public static string SessionHandoffContext(string sessionId) =>

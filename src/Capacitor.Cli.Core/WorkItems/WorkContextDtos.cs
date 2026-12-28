@@ -72,7 +72,6 @@ public sealed record SessionSummaryDto {
     /// The stored audience override; null means the session follows <see cref="DefaultVisibility"/>.
     [JsonPropertyName("visibility")]         public string?                    Visibility        { get; init; }
     [JsonPropertyName("default_visibility")] public string?                    DefaultVisibility { get; init; }
-    [JsonPropertyName("detail_level")]       public string?                    DetailLevel       { get; init; }
     /// The live hosted agent's sharing level, sent only to that agent's owner.
     [JsonPropertyName("agent_visibility")]   public string?                    AgentVisibility   { get; init; }
     [JsonPropertyName("repositories")]  public List<SessionRepositoryDto>      Repositories { get; init => field = value ?? []; } = [];

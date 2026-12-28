@@ -3,10 +3,10 @@ using System.Reactive.Linq;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Remote.Models;
-using Catalog = System.Collections.Generic.IReadOnlyDictionary<string, System.Collections.Generic.IReadOnlyList<Capacitor.App.Services.ModelChoice>>;
+using Catalog = System.Collections.Generic.IReadOnlyDictionary<string, System.Collections.Generic.IReadOnlyList<Capacitor.Client.ModelChoice>>;
 using MachineCatalog = (
-    System.Collections.Generic.IReadOnlyDictionary<string, System.Collections.Generic.IReadOnlyList<Capacitor.App.Services.ModelChoice>> Merged,
-    System.Collections.Generic.IReadOnlyDictionary<string, System.Collections.Generic.IReadOnlyList<Capacitor.App.Services.ModelChoice>>? ByAccount);
+    System.Collections.Generic.IReadOnlyDictionary<string, System.Collections.Generic.IReadOnlyList<Capacitor.Client.ModelChoice>> Merged,
+    System.Collections.Generic.IReadOnlyDictionary<string, System.Collections.Generic.IReadOnlyList<Capacitor.Client.ModelChoice>>? ByAccount);
 
 namespace Capacitor.App.Services;
 
@@ -54,7 +54,7 @@ public sealed class SessionModelCatalog {
         var machine = host.IsLocal ? _local
             : host is { DaemonName: { } name, OwnerUserId: { } owner } && _remote.TryGetValue((owner, name), out var found) ? found
             : (_server, null);
-        var listed = accountId is { } id && machine.ByAccount?.TryGetValue(id, out var account) == true ? account
+        var listed = accountId is not null && machine.ByAccount?.TryGetValue(accountId, out var account) == true ? account
             : machine.Merged.GetValueOrDefault(vendor);
         return HostedHarnessCatalog.ModelLabelFor(vendor, model ?? "", listed);
     }

@@ -21,8 +21,8 @@ public static class JsonMcpConfigWriter {
         var adopted = false;
 
         var change = Update(configPath, root => {
-            var block   = GetOrAddObject(root, shape.BlockKey); // throws on wrong-type → Failed
-            var changed = false;
+            var changed = UseOneBlock(root, shape, out var blockKey);
+            var block   = GetOrAddObject(root, blockKey); // throws on wrong-type → Failed
             written.Clear(); // Update may retry the mutate in principle — never double-record
             adopted = false;
 
@@ -83,15 +83,15 @@ public static class JsonMcpConfigWriter {
 
     public static Change Unregister(string configPath, McpConfigShape shape, IMcpMarker marker) {
         var change = Update(configPath, root => {
-            if (root[shape.BlockKey] is not JsonObject block) return false;
-            var changed = false;
+            var changed = UseOneBlock(root, shape, out var blockKey);
+            if (root[blockKey] is not JsonObject block) return changed;
 
             foreach (var name in marker.Owned(configPath).ToArray()) {
                 if (block[name] is { } entry && marker.Owns(configPath, name, entry) && block.Remove(name))
                     changed = true;
             }
 
-            if (block.Count == 0 && root.Remove(shape.BlockKey)) changed = true;
+            if (block.Count == 0 && root.Remove(blockKey)) changed = true;
             return changed;
         });
 
@@ -211,6 +211,32 @@ public static class JsonMcpConfigWriter {
                 return Change.Updated;
             } catch { return Change.Failed; }
         }
+    }
+
+    /// <summary>Picks the block kcap's servers go in: the alternate spelling when the file has only that,
+    /// otherwise the shape's own. A file with both has the alternate's entries folded into the shape's
+    /// own block, and is refused untouched when the two define one name differently; returns whether the
+    /// fold changed the file.</summary>
+    static bool UseOneBlock(JsonObject root, McpConfigShape shape, out string blockKey) {
+        blockKey = shape.BlockKey;
+        if (shape.AlternateBlockKey is not { } alternate || !root.ContainsKey(alternate)) return false;
+        if (!root.ContainsKey(shape.BlockKey)) {
+            blockKey = alternate;
+            return false;
+        }
+
+        if (root[alternate] is not JsonObject from || root[shape.BlockKey] is not JsonObject into)
+            throw new InvalidOperationException($"`{shape.BlockKey}` and `{alternate}` are both present and one is not an object.");
+
+        if (from.FirstOrDefault(kv => into.TryGetPropertyValue(kv.Key, out var kept) && !JsonNode.DeepEquals(kept, kv.Value)).Key is { } clash)
+            throw new InvalidOperationException($"`{shape.BlockKey}` and `{alternate}` both define `{clash}`, differently.");
+
+        foreach (var (name, entry) in from.ToArray()) {
+            from.Remove(name);
+            into.TryAdd(name, entry);
+        }
+        root.Remove(alternate);
+        return true;
     }
 
     static JsonObject GetOrAddObject(JsonObject parent, string key) {

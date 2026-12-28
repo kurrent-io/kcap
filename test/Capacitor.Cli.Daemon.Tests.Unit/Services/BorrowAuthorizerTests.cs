@@ -54,6 +54,7 @@ public class BorrowAuthorizerTests {
 
     [Test]
     public async Task Symlinked_cwd_resolving_into_allowed_git_root_is_allowed() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         using var repo = MakeTempRepo();
         using var linkParent = new TempDir();
         var link       = linkParent.PathTo("link-to-repo");
@@ -67,6 +68,7 @@ public class BorrowAuthorizerTests {
 
     [Test]
     public async Task Symlinked_cwd_escaping_nonempty_allowlist_is_not_allowed() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         using var tmp = new TempDir();
         var allowedRoot = tmp.CreateDir("allowed");
         var outsideRoot = tmp.CreateDir("outside");
@@ -86,6 +88,7 @@ public class BorrowAuthorizerTests {
 
     [Test]
     public async Task Ancestor_symlink_escaping_nonempty_allowlist_is_not_allowed() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         // Allowlisted tree: allowedRoot/*. Inside it, an ANCESTOR dir is a symlink pointing OUT of
         // the tree; the leaf (cwd) is a real, non-symlink dir under that ancestor. A leaf-only
         // canonicalization would leave the path textually under allowedRoot and wrongly allow it.
@@ -113,6 +116,7 @@ public class BorrowAuthorizerTests {
 
     [Test]
     public async Task Ancestor_symlink_resolving_into_allowed_root_is_allowed() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         // The reverse: an ancestor symlink that resolves INTO the allowlisted tree is allowed, and
         // CanonicalCwd is the resolved real path (not the link path).
         using var tmp = new TempDir();
@@ -141,6 +145,7 @@ public class BorrowAuthorizerTests {
     /// allowlisted tree.</summary>
     [Test]
     public async Task Deep_ancestor_symlink_escaping_nonempty_allowlist_is_not_allowed() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         using var tmp = new TempDir("deepborrow");
         var allowedRoot = tmp.CreateDir("allowed");
         var outsideRoot = tmp.CreateDir("outside", "x");

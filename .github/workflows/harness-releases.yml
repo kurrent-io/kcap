@@ -1,0 +1,69 @@
+name: Harness releases
+
+on:
+  schedule:
+    - cron: '0 13 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+# Two runs at once would each post the same change.
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  notify:
+    name: Post new harness releases to Slack
+    # Only main's runs read and write the versions last posted.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WORK: ${{ github.workspace }}/harness-releases
+    steps:
+      - uses: actions/checkout@v7
+
+      # An artifact, because the cache evicts under the repository's size limit within a day.
+      # A fork's pull request can upload an artifact of the same name, so only this repository's main counts.
+      - name: Restore the versions last posted
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$WORK"
+          run_id="$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=harness-releases-seen&per_page=100" | jq -rs '
+            [.[].artifacts[] | select(.expired | not)
+              | select(.workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id)]
+            | max_by(.created_at) | .workflow_run.id // empty')"
+          if [ -n "$run_id" ]; then
+            gh run download "$run_id" --name harness-releases-seen --dir "$WORK"
+          else
+            echo 'No versions posted yet.'
+          fi
+
+      - name: Check the version feeds
+        run: |
+          set -euo pipefail
+          cp .github/harness-releases/nvchecker.toml "$WORK/"
+          pipx run --spec 'nvchecker[pypi]==2.22' nvchecker -c "$WORK/nvchecker.toml" --tries 3
+
+      - name: Read the release notes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/harness-release-notes.py "$WORK"
+
+      - name: Post to Slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.HARNESS_RELEASES_SLACK_WEBHOOK }}
+        run: bash scripts/notify-harness-releases.sh "$WORK"
+
+      - name: Save the versions posted
+        uses: actions/upload-artifact@v7
+        with:
+          name: harness-releases-seen
+          path: harness-releases/seen.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90

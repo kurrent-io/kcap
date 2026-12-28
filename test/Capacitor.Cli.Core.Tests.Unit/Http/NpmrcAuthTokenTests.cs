@@ -36,7 +36,7 @@ public class NpmrcAuthTokenTests {
     [Arguments("https://npm.example.com/repo/", "//npm.example.com/:_authToken=host\n//npm.example.com/repo/:_authToken=old\n//npm.example.com/repo/:_authToken=", "host")]
     [Arguments("https://npm.example.com/", "//npm.example.com/:_authToken=secret ; rotated", "secret")]
     [Arguments("https://npm.example.com/", "//npm.example.com/:_authToken=secret#note", "secret")]
-    [Arguments("https://npm.example.com/", "//npm.example.com/:_authToken=a\\;b\\#c", "a;b#c")]
+    [Arguments("https://npm.example.com/", @"//npm.example.com/:_authToken=a\;b\#c", "a;b#c")]
     [Arguments("https://npm.example.com/", "//npm.example.com/:_authToken=\"a;b#c\"", "a;b#c")]
     [Arguments("https://npm.example.com/repo/", "//npm.example.com/repo/:_authToken=slashed\n//npm.example.com/repo:_authToken=bare", "slashed")]
     [Arguments("https://npm.example.com/repo/x/", "//npm.example.com/repo:_authToken=bare", "bare")]

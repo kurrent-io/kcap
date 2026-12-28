@@ -218,4 +218,19 @@ public class DesktopColorSchemeSettingsTests {
         await Assert.That(scheme.Selected).IsEqualTo(DesktopColorScheme.Auto);
         await Assert.That(scheme.Problem).IsNotNullOrEmpty();
     });
+
+    [Test]
+    public Task Choosing_a_new_scheme_reports_it_and_choosing_the_same_one_sends_nothing() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var probe = new UsageProbe();
+        using var scheme = new DesktopColorSchemeSettings(new AppStateStore(Tmp.PathTo("state.json")), "light", _ => true, () => true,
+            Observable.Never<RxUnit>(), probe.Usage);
+
+        await scheme.SelectAsync(DesktopColorScheme.Light);
+        await scheme.SelectAsync(DesktopColorScheme.Dark);
+        await scheme.SelectAsync(DesktopColorScheme.Dark);
+
+        await Assert.That(probe.Values("settings_changed", "setting")).IsEquivalentTo(["color_scheme"]);
+        await Assert.That(probe.Values("settings_changed", "value")).IsEquivalentTo(["dark"]);
+    });
 }
+

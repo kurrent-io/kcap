@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Google.Protobuf;
 using Google.Protobuf.WellKnownTypes;
 using Kurrent.Agent.Schema.Events;
@@ -26,7 +27,7 @@ public sealed class MistralVibeContext : TranscriptContext;
 /// <c>status</c> with <c>outputText</c>, or an <c>error</c> on failure. Reads are defensive — an
 /// unreadable entry degrades to <see cref="ProjectionResult.Empty"/>, never a crash.</para>
 /// </summary>
-public sealed class MistralVibeTranscriptEvents : ITranscriptProjection {
+public sealed partial class MistralVibeTranscriptEvents : ITranscriptProjection {
     public static readonly MistralVibeTranscriptEvents Instance = new();
 
     MistralVibeTranscriptEvents() { }
@@ -78,14 +79,26 @@ public sealed class MistralVibeTranscriptEvents : ITranscriptProjection {
                         Add(events, toolCall, TranscriptIds.VibeToolCall(recordId, callId), at, recordTs);
                 break;
             }
-            case "tool" when (msg.Str("tool_call_id") ?? msg.Str("call_id")) is { } callId:
-                Add(events, new ToolResultReceived { CallId = callId, Result = ContentText(msg), Timestamp = ts }, recordId, at, recordTs);
+            case "tool" when (msg.Str("tool_call_id") ?? msg.Str("call_id")) is { } callId: {
+                var result = new ToolResultReceived { CallId = callId, Result = ContentText(msg), Timestamp = ts };
+                if (LegacyFailed(ToolName(msg.Str("name") ?? ""), result.Result)) result.Extensions[AcpExtension.Slug] = AcpExtension.ToolResultError();
+                Add(events, result, recordId, at, recordTs);
                 break;
+            }
             // "system" and anything else is not conversation we record.
         }
 
         return events.Count == 0 ? ProjectionResult.Empty : ProjectionResult.Of(events);
     }
+
+    /// Whether a legacy result, which is only text, reports a failure: Vibe's own tag, or a shell's exit code.
+    static bool LegacyFailed(string toolName, string result) =>
+        result.StartsWith("<tool_error>", StringComparison.Ordinal)
+     || (toolName == "bash" && ExitCode().Match(result) is { Success: true } exit && exit.Groups[1].Value != "0");
+
+    // Right to left, because the command's own output comes first and can hold such a line too.
+    [GeneratedRegex(@"^returncode: (-?\d+)\r?$", RegexOptions.Multiline | RegexOptions.RightToLeft)]
+    private static partial Regex ExitCode();
 
     // ── unified "effect": one tool call, carrying its own settled result ────────────────────────
 
@@ -115,11 +128,43 @@ public sealed class MistralVibeTranscriptEvents : ITranscriptProjection {
 
         if (effect.Obj("state") is { } state && EffectResultText(state) is { } resultText) {
             var result = new ToolResultReceived { CallId = callId, Result = resultText, Timestamp = ts };
+            if (Failed(toolName, state)) result.Extensions[AcpExtension.Slug] = AcpExtension.ToolResultError();
             events.Add(new CanonicalEvent(CanonicalEventTypes.Of(result), result, TranscriptIds.Sibling(recordId, "result"), at, recordTs));
         }
 
         return ProjectionResult.Of(events);
     }
+
+    /// <summary>Whether one history entry is a tool call that ended in failure.</summary>
+    public static bool EffectFailed(string entryJson) {
+        try {
+            using var entry = JsonDocument.Parse(entryJson);
+
+            return entry.RootElement.IsObject && entry.RootElement.Obj("detail") is { } detail && entry.RootElement.Obj("state") is { } state
+                && Failed(ToolName(detail.Str("toolName") ?? ""), state);
+        } catch (JsonException) {
+            return false;
+        }
+    }
+
+    /// Whether a settled effect failed, a denied one included. A cancelled or skipped call was called off, not failed.
+    static bool Failed(string toolName, JsonElement state) =>
+        state.Str("status") switch {
+            "failed"    => true,
+            "completed" => ShellFailed(toolName, state.Obj("output")),
+            _           => false,
+        };
+
+    /// Vibe completes a shell command that ran whatever it exited with, so its exit code is what tells a failure.
+    static bool ShellFailed(string toolName, JsonElement? output) =>
+        output?.Obj("structured_content") is { } shell
+            ? shell.Num("returncode") is not (null or 0) || shell.Bool("timed_out") == true
+            : toolName == "bash" && output?.Arr("content") is { } blocks && LongShellFailure().IsMatch(JoinTextBlocks(blocks, "text"));
+
+    // A long result keeps its shell record only as indented JSON text, cut in the middle of its long fields. The command's
+    // own output cannot hold such a line, because JSON escapes its newlines.
+    [GeneratedRegex(@"^  ""(?:returncode"": (?!0,?\r?$)-?\d+|timed_out"": true),?\r?$", RegexOptions.Multiline)]
+    private static partial Regex LongShellFailure();
 
     /// The settled text of an effect's <c>state</c>, or null while it is still pending or running.
     static string? EffectResultText(JsonElement state) {

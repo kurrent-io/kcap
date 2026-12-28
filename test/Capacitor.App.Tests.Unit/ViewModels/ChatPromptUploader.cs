@@ -1,6 +1,3 @@
-using Capacitor.App.Services;
-using Capacitor.App.ViewModels;
-
 namespace Capacitor.App.Tests.Unit.ViewModels;
 
 sealed class ChatPromptUploader : IAttachmentUploader {

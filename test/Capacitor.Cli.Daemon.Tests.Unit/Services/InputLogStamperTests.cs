@@ -58,20 +58,64 @@ public class InputLogStamperTests {
         await Assert.That(log.IsSuspended).IsFalse();
     }
 
+    /// <summary>Every person's row after the suspension is marked too, though the log no longer compares it, and the rows
+    /// that are nobody's message carry nothing</summary>
     [Test]
     [Arguments(true)]
     [Arguments(false)]
-    public async Task A_row_with_no_matching_entry_goes_unstamped_and_suspends(bool anEntryWaits) {
+    public async Task A_row_with_no_matching_entry_is_unplaced_and_suspends(bool anEntryWaits) {
         var log = Log();
         if (anEntryWaits) Write(log, InputAuthor.Dispatch(First, Agent), "run the tests");
         var stamper = Stamper(log);
 
-        await Assert.That(stamper.StampFor(2, Person(2, "typed at the terminal"))).IsNull();
+        await Assert.That(stamper.StampFor(2, Person(2, "typed at the terminal"))).IsEqualTo(LineStamp.Unplaced(2));
         await Assert.That(log.IsSuspended).IsTrue();
 
         Write(log, InputAuthor.Dispatch(Second, Agent), "typed at the terminal");
-        await Assert.That(stamper.StampFor(4, Person(4, "run the tests"))).IsNull();
-        await Assert.That(stamper.StampFor(5, Person(5, "typed at the terminal"))).IsNull();
+        await Assert.That(stamper.StampFor(3, Reply(3))).IsNull();
+        await Assert.That(stamper.StampFor(4, Person(4, "run the tests"))).IsEqualTo(LineStamp.Unplaced(4));
+        await Assert.That(stamper.StampFor(5, Person(5, "typed at the terminal"))).IsEqualTo(LineStamp.Unplaced(5));
+        await Assert.That(stamper.StampFor(6, ToolResult(6))).IsNull();
+    }
+
+    static string Plugin(int n, string text) => new JsonObject {
+        ["type"] = "user", ["uuid"] = Uuid(n), ["parentUuid"] = Uuid(n - 1), ["origin"] = new JsonObject { ["kind"] = "plugin" },
+        ["message"] = new JsonObject { ["role"] = "user", ["content"] = text },
+    }.ToJsonString();
+
+    /// <summary>The daemon's paste lands as typed, so a plugin's prompt answers none of its messages. The server credits
+    /// it to no one when nothing claims it, so it needs no mark, and it must not suspend stamping either</summary>
+    [Test]
+    public async Task A_plugins_prompt_is_neither_compared_nor_marked() {
+        var log = Log();
+        Write(log, InputAuthor.Dispatch(First, Agent), "run the tests");
+        var stamper = Stamper(log);
+
+        await Assert.That(stamper.StampFor(2, Plugin(2, "review the diff"))).IsNull();
+        await Assert.That(log.IsSuspended).IsFalse();
+        await Assert.That(stamper.StampFor(3, Person(3, "run the tests"))).IsEqualTo(new LineStamp(3, First, Agent, IsLocal: false));
+
+        log.Suspend("a raw Enter reached the terminal");
+
+        await Assert.That(stamper.StampFor(4, Plugin(4, "review the diff"))).IsNull();
+    }
+
+    /// <summary>A line before the process the log follows was written by another, and a line at or below the last
+    /// acknowledged one is the server's already: the log speaks for neither, suspended or not</summary>
+    [Test]
+    public async Task A_line_outside_the_process_or_already_held_is_not_marked() {
+        var log = Log();
+        log.ResetForNewProcess(firstLine: 5);
+        log.Suspend("a raw Enter reached the terminal");
+        var stamper = Stamper(log);
+
+        await Assert.That(stamper.StampFor(3, Person(3, "typed before"))).IsNull();
+        await Assert.That(stamper.StampFor(6, Person(6, "typed after"))).IsEqualTo(LineStamp.Unplaced(6));
+
+        stamper.Acknowledged(6);
+
+        await Assert.That(stamper.StampFor(6, Person(6, "typed after"))).IsNull();
+        await Assert.That(stamper.StampFor(7, Person(7, "typed later"))).IsEqualTo(LineStamp.Unplaced(7));
     }
 
     /// <summary>The daemon died after placing a row and before the server took its line, and its successor's recorder
@@ -130,7 +174,7 @@ public class InputLogStamperTests {
         var fromRedacted = Log();
         Write(fromRedacted, InputAuthor.Dispatch(First, Agent), text);
 
-        await Assert.That(Stamper(fromRedacted).StampFor(2, redacted)).IsNull();
+        await Assert.That(Stamper(fromRedacted).StampFor(2, redacted)).IsEqualTo(LineStamp.Unplaced(2));
         await Assert.That(fromRedacted.IsSuspended).IsTrue();
     }
 

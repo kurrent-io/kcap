@@ -57,7 +57,6 @@ public class CanonicalEventJsonTests {
     [Test]
     public async Task UnknownTypesAndMalformedPayloadsReadAsNull() {
         await Assert.That(CanonicalEventJson.TryParse("NotAType", """{"request_id":"r1"}""")).IsNull();
-        await Assert.That(CanonicalEventJson.TryParse(CanonicalEventTypes.UsageApplied, "{}")).IsNull();
         await Assert.That(CanonicalEventJson.TryParse(CanonicalEventTypes.UserMessageReceived, "not json")).IsNull();
         await Assert.That(CanonicalEventJson.TryParse(CanonicalEventTypes.UserMessageReceived, """{"content":42}""")).IsNull();
     }
@@ -83,12 +82,13 @@ public class CanonicalEventJsonTests {
 
     static readonly Timestamp At = Timestamp.FromDateTimeOffset(new DateTimeOffset(2026, 11, 4, 17, 29, 8, TimeSpan.Zero));
 
-    /// One representative payload per stored event type; `UsageApplied` is never stored as itself.
+    /// One representative payload per stored event type.
     static Dictionary<string, object> Samples() {
-        var args = new Struct();
-        args.Fields["command"] = Value.ForString("ls");
-        var session = new SessionStarted { Timestamp = At };
-        session.Extensions["claude_code"] = new Struct { Fields = { ["source"] = Value.ForString("Resume") } };
+        var args = new Struct { Fields = { ["command"] = Value.ForString("ls") } };
+        var session = new SessionStarted {
+            Timestamp = At,
+            Extensions = { ["claude_code"] = new Struct { Fields = { ["source"] = Value.ForString("Resume") } } },
+        };
         return new() {
             [CanonicalEventTypes.UserMessageReceived]         = new UserMessageReceived { Content = "hello", Timestamp = At },
             [CanonicalEventTypes.AssistantTextGenerated]      = new AssistantTextGenerated { Content = "Hi", Timestamp = At },
@@ -107,6 +107,12 @@ public class CanonicalEventJsonTests {
             [CanonicalEventTypes.KiroUsageBackfilled]         = new KiroUsageBackfill { Credits = 1.5, ContextUsagePercentage = 12.5 },
             [CanonicalEventTypes.MuseUsageBackfilled]         = new MuseUsageBackfill(),
             [CanonicalEventTypes.InterruptIssued]             = new InterruptIssued { RequestId = "r1", Kind = "input", ToolName = "AskUserQuestion", Prompt = "which?", Timestamp = At },
+            [CanonicalEventTypes.InterruptResolved]           = new InterruptResolved { RequestId = "r1", Outcome = "answered", Answers = { new InterruptAnswer { QuestionId = "q", Text = "Yes" } }, Timestamp = At },
+            [CanonicalEventTypes.ToolProgressReported]        = new ToolProgressReported { CallId = "t1", Content = "half", Timestamp = At },
+            [CanonicalEventTypes.ToolResultAmended]           = new ToolResultAmended { TargetEventId = "e1", Outcome = "failed", Details = new() { ExitCode = 0 }, Timestamp = At },
+            [CanonicalEventTypes.UsageApplied]                = new Kurrent.Agent.Schema.Events.UsageApplied {
+                AnchorEventId = "e1", Usage = new TokenUsage { TotalTokens = 5 }, Targets = { new UsageAttributionTarget { EventId = "e1", IsEcho = false } }, Timestamp = At,
+            },
             [CanonicalEventTypes.AntigravityUsageBackfilled]  = new AntigravityUsageBackfill { Model = "m", InputTokens = 1, OutputTokens = 2, CacheReadTokens = 3, CacheWriteTokens = 4 },
             [CanonicalEventTypes.CopilotUsageBackfilled]      = new CopilotUsageBackfill { Model = "m", InputTokens = 1, OutputTokens = 2, NanoAiu = 9 },
             [CanonicalEventTypes.CopilotSessionMetrics]       = new CopilotSessionMetrics { TotalNanoAiu = 5, LinesAdded = 3, FilesModified = ["a.cs"] },
@@ -116,8 +122,7 @@ public class CanonicalEventJsonTests {
     static IEnumerable<string> StoredTypeNames() =>
         typeof(CanonicalEventTypes).GetFields(BindingFlags.Public | BindingFlags.Static)
             .Where(f => f.IsLiteral && f.FieldType == typeof(string))
-            .Select(f => (string)f.GetRawConstantValue()!)
-            .Where(name => name != CanonicalEventTypes.UsageApplied);
+            .Select(f => (string)f.GetRawConstantValue()!);
 
     [Test]
     public async Task Every_stored_event_type_has_a_sample() {
@@ -134,6 +139,29 @@ public class CanonicalEventJsonTests {
             await Assert.That(back).IsNotNull().Because(type);
             await Assert.That(back!.GetType()).IsEqualTo(payload.GetType());
             await Assert.That(CanonicalEventJson.Write(back)).IsEqualTo(json).Because(type);
+        }
+    }
+
+    /// <summary>Tool-use fields a newer writer adds survive this client's read and write, so the
+    /// client neither drops them nor refuses the event.</summary>
+    [Test]
+    public async Task Tool_use_fields_from_a_newer_writer_read_back_without_loss() {
+        var calls = (AssistantToolCallsGenerated)CanonicalEventJson.TryParse(CanonicalEventTypes.AssistantToolCallsGenerated, """
+            {"tool_calls":[{"call_id":"t1","tool_name":"Bash","tool_kind":"read",
+              "invocation":{"via":"shell","language":"bash"},
+              "operations":[{"tool_kind":"read","file_read":{"path":"a.cs","limit":40}}]}]}
+            """)!;
+        var result = (ToolResultReceived)CanonicalEventJson.TryParse(CanonicalEventTypes.ToolResultReceived,
+            """{"call_id":"t1","result":"ok","outcome":"failed","origin":"reported","details":{"exit_code":1,"lines":40}}""")!;
+
+        var call = calls.ToolCalls[0];
+        await Assert.That(call.Invocation.Via).IsEqualTo("shell");
+        await Assert.That(call.Operations[0].FileRead.Path).IsEqualTo("a.cs");
+        await Assert.That(result.Outcome).IsEqualTo("failed");
+        await Assert.That(result.Details.ExitCode).IsEqualTo(1);
+        foreach (var payload in new object[] { calls, result }) {
+            var back = CanonicalEventJson.TryParse(CanonicalEventTypes.Of(payload), CanonicalEventJson.Write(payload));
+            await Assert.That(back).IsEqualTo(payload);
         }
     }
 

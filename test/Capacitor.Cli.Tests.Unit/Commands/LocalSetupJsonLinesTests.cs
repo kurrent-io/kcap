@@ -74,6 +74,10 @@ internal sealed class LocalSetupJsonLinesTests {
             """{"v":1,"event":"embeddings_configured","provider":"builtin"}""");
         yield return () => (new LocalInstallEvent.EmbeddingBuiltinConfigured("mxbai-embed-large"),
             """{"v":1,"event":"embeddings_configured","provider":"builtin","replaced_model":"mxbai-embed-large"}""");
+        yield return () => (new LocalInstallEvent.EmbeddingCohereConfigured(),
+            """{"v":1,"event":"embeddings_configured","provider":"cohere"}""");
+        yield return () => (new LocalInstallEvent.EmbeddingCohereConfigured("mxbai-embed-large"),
+            """{"v":1,"event":"embeddings_configured","provider":"cohere","replaced_model":"mxbai-embed-large"}""");
         yield return () => (new LocalInstallEvent.EmbeddingBuiltinRemoved("/r/models", 2_097_152, 0),
             """{"v":1,"event":"embeddings_builtin_removed","bytes":2097152,"bytes_left":0,"path":"/r/models","message":"Removed the built-in search model from /r/models, freeing 2 MB."}""");
         yield return () => (new LocalInstallEvent.EmbeddingBuiltinRemoved("/r/models", 1_048_576, 2_097_152),

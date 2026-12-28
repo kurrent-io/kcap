@@ -23,7 +23,7 @@ namespace Capacitor.Cli.Harness.OpenCode;
 internal sealed class OpenCodeImportSource : IImportSource {
     readonly string               _dbPath;
     readonly OpenCodeImportLedger _ledger;
-    readonly object               _ledgerLock = new(); // routed imports may run concurrently
+    readonly Lock                 _ledgerLock = new(); // routed imports may run concurrently
 
     readonly TimeProvider _time;
 

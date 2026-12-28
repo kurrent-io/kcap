@@ -48,7 +48,7 @@ Install and sign in to at least one supported coding agent before setting up kca
 
 ### Desktop App (Recommended)
 
-The desktop app bundles the `kcap` CLI and background daemon and walks you through setup on first launch.
+The desktop app bundles the `kcap` CLI and background daemon and walks you through setup on first launch. On Windows the installer also puts the bundled CLI on your user PATH, so `kcap` works in a new terminal without the setup step that offers it.
 
 - **macOS (Apple Silicon, macOS 15+):** Download the `.dmg` from [kurrent.io/download/mac](https://www.kurrent.io/download/mac)
 - **Windows (x64) & Linux (`.AppImage` / `.deb`):** Download from [GitHub Releases](https://github.com/kurrent-io/kcap/releases)
@@ -104,7 +104,7 @@ Once setup finishes, **start a new session** in any configured coding agent (hoo
 | `kcap daemon` | Manage the background daemon and OS auto-start service |
 | `kcap local` | Manage a local server (`status`, `start`, `stop`, `upgrade`, `logs`) |
 | `kcap import` | Backfill historical sessions from detected agents |
-| `kcap export <session>` | Export a recorded session as an ATIF trajectory for Harbor tooling |
+| `kcap export <session>` | Export a recorded session as ATIF or OpenAI messages JSONL |
 | `kcap update` | Upgrade the CLI (and local server) and refresh agent integrations |
 | `kcap uninstall` | Remove kcap hooks, services, and local configuration |
 
@@ -149,7 +149,7 @@ dotnet test --solution Capacitor.slnx
 
 ### Telemetry
 
-In the cloud edition, `kcap` reports pseudonymous usage data by default (command and flag names, exit codes, durations, MCP tool names, and setup steps — never transcripts, file paths, repo names, or argument values); the local edition reports nothing until you opt in. During sign-in, `kcap setup` and `kcap login` mint a single-use `join_id` to pair the install with your website analytics (`web_device_id_capacitor` / `web_device_id_www`) and created workspace, which is why usage data is pseudonymous rather than anonymous.
+In the cloud edition, `kcap` reports pseudonymous usage data by default (command names, exit codes, durations and setup steps; the desktop app's screen and feature use; and a daily count of MCP tool calls per tool — never flag names, transcripts, file paths, repo names, or argument values); the local edition reports nothing until you opt in. During sign-in, `kcap setup` and `kcap login` mint a single-use `join_id` to pair the install with your website analytics (`web_device_id_capacitor` / `web_device_id_www`) and created workspace, which is why usage data is pseudonymous rather than anonymous.
 
 Opting out suppresses all of it — no key, no navigation, and no events:
 

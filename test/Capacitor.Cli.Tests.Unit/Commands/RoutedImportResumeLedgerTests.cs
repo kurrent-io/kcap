@@ -50,7 +50,7 @@ public class RoutedImportResumeLedgerTests : IDisposable {
                     Tmp.CreateFile($"projects/tmp-proj/agent-transcripts/{SessionId}/{SessionId}.jsonl", lines));
             case "mistral-vibe":
                 Tmp.CreateFile("vibe/logs/session/session_20261102/meta.json", $$"""{"session_id":"{{SessionId}}","cwd":"/tmp/proj"}""");
-                return (new MistralVibeImportSource(new MistralVibePaths(Home, Tmp.PathTo("vibe")), TimeProvider.System),
+                return (new MistralVibeImportSource(new MistralVibePaths(Home, Tmp.PathTo("vibe")), _ => Task.FromResult<RepositoryPayload?>(null), TimeProvider.System),
                     Tmp.CreateFile("vibe/logs/session/session_20261102/messages.jsonl", lines));
             default:
                 return (new MuseImportSource(new MusePaths(Home, null, Tmp.PathTo("data")), new WatcherPaths(Tmp.PathTo("watchers")), TimeProvider.System),
@@ -275,7 +275,7 @@ public class RoutedImportResumeLedgerTests : IDisposable {
         var journal = Tmp.CreateFile($"{session}/journal/0001.jsonl", new[] {
             UnifiedDelta(AppendEntry(first), AppendEntry(second), AppendEntry(ignored)),
         });
-        var source = new MistralVibeImportSource(new MistralVibePaths(Home, Tmp.PathTo("vibe")), TimeProvider.System);
+        var source = new MistralVibeImportSource(new MistralVibePaths(Home, Tmp.PathTo("vibe")), _ => Task.FromResult<RepositoryPayload?>(null), TimeProvider.System);
         await Import(source);
         await Assert.That(_server.Posted).IsEquivalentTo([0, 1, 2]);
         await Assert.That(_server.StoredEvents(SessionId)).IsEqualTo(2);

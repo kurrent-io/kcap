@@ -797,6 +797,33 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         }
     };
 
+    /// <summary>One session by id, with its recording where the viewer owns it. Ok with no row is a session the
+    /// viewer cannot see; a row for another session is a server that predates the filter, so Unavailable.</summary>
+    public static Func<string, CancellationToken, Task<SessionRowFetch>> HttpSession(
+            ICapacitorHttpClient? http, ProfileContext? profiles) => async (sessionId, ct) => {
+        var serverUrl = profiles?.Resolution.ServerUrl;
+        if (http is null || profiles is null || string.IsNullOrEmpty(serverUrl)) return new(ServerReadOutcome.Failed, null);
+        try {
+            var (client, status, _, _) = await http.ForWaitAsync(ct).ConfigureAwait(false);
+            using (client) {
+                if (status is not (AuthStatus.Ok or AuthStatus.NoAuthRequired)) return new(ServerReadOutcome.Unauthorized, null);
+                using var response = await client.GetAsync($"{serverUrl.TrimEnd('/')}/{ApiRoutes.SessionById(sessionId)}", ct).ConfigureAwait(false);
+                if (response.StatusCode == HttpStatusCode.Unauthorized) return new(ServerReadOutcome.Unauthorized, null);
+                if (!response.IsSuccessStatusCode) return new(ServerReadOutcome.Failed, null);
+                var page = await response.Content.ReadFromJsonAsync(RemoteModelsJsonContext.Default.RepoSessionsResponseDto, ct).ConfigureAwait(false);
+                return page?.Items switch {
+                    null or []                                => new(ServerReadOutcome.Ok, null),
+                    [var row] when row.SessionId == sessionId => new(ServerReadOutcome.Ok, row),
+                    _                                         => new(ServerReadOutcome.Unavailable, null),
+                };
+            }
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+            throw;
+        } catch (Exception) {
+            return new(ServerReadOutcome.Failed, null);
+        }
+    };
+
     public static Func<CancellationToken, Task<SessionOwnerOptionDto[]?>> HttpOwners(
             ICapacitorHttpClient? http, ProfileContext? profiles) => async ct => {
         var serverUrl = profiles?.Resolution.ServerUrl;

@@ -93,8 +93,8 @@ sealed class WhatsDoneCommand(
         var prompt = EmbeddedResources.Load("prompt-whats-done.txt") + recapText;
 
         var result = vendor == "codex"
-            ? await CodexCliRunner.RunAsync(prompt, TimeSpan.FromSeconds(90), time, log, profiles.Resolution.Profile, harnesses)
-            : await ClaudeCliRunner.RunAsync(prompt, TimeSpan.FromSeconds(90), time, log, profiles.Resolution.Profile, harnesses,
+            ? await CodexCliRunner.RunAsync(prompt, TimeSpan.FromSeconds(90), time, log, profiles.Effective, harnesses)
+            : await ClaudeCliRunner.RunAsync(prompt, TimeSpan.FromSeconds(90), time, log, profiles.Effective, harnesses,
                 systemPrompt: TitleGeneration.HeadlessSummarizerSystemPrompt);
 
         if (result is null) {

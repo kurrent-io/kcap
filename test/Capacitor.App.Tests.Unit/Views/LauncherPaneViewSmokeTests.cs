@@ -2,6 +2,7 @@ using Capacitor.App.Tests.Unit.Services;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
+using Capacitor.Cli.Core.Harness;
 using ReactiveUI.Reactive;
 using Avalonia;
 using Avalonia.Automation;
@@ -244,16 +245,16 @@ public class LauncherPaneViewSmokeTests {
             var busy = Find<AppIcon>(window, "BannerBusyIcon")!;
             // The banner Border owns visibility; the text/button stay in the tree.
             var banner = notice.FindAncestorOfType<Border>()!;
-            var before = (banner.IsVisible, signIn.IsVisible);
+            var before = (Banner: banner.IsVisible, SignIn: signIn.IsVisible);
 
             service.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap(connection: "disconnected"));
             Dispatcher.UIThread.RunJobs();
-            var after = (banner.IsVisible, notice.Text, signIn.IsVisible, busy.IsVisible);
+            var after = (Banner: banner.IsVisible, notice.Text, SignIn: signIn.IsVisible, Busy: busy.IsVisible);
 
             window.Close();
             Dispatcher.UIThread.RunJobs();
             vm.Dispose();
-            return (before.Item1, before.Item2, after.Item1, after.Item2, after.Item3, after.Item4);
+            return (before.Banner, before.SignIn, after.Banner, after.Text, after.SignIn, after.Busy);
         });
 
         await Assert.That(noticeBefore).IsFalse();
@@ -602,6 +603,48 @@ public class LauncherPaneViewSmokeTests {
 
         await Assert.That(startCount).IsEqualTo(1);
         await Assert.That(goalAfter).IsEqualTo("");
+    }
+
+    /// Enter while an input method is composing confirms its candidate; only the Enter after it starts.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Enter_during_preedit_does_not_start() {
+        await AvaloniaSession.DispatchAsync(async () => {
+            var (vm, _, launch, tmp) = Build();
+            using var _tmp = tmp;
+            var window = new Window { Content = new LauncherPaneView { DataContext = vm }, Width = 900, Height = 600 };
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            try {
+                await vm.SelectRepositoryAsync("/repos/kcap-cli");
+                var goal = Find<TextBox>(window, "GoalInput")!;
+                goal.Focus();
+                window.KeyTextInput("ship it");
+                Dispatcher.UIThread.RunJobs();
+                var presenter = goal.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.TextPresenter>().Single();
+                presenter.SetValue(Avalonia.Controls.Presenters.TextPresenter.PreeditTextProperty, "候補");
+
+                window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                Dispatcher.UIThread.RunJobs();
+                await Task.Delay(50);
+                Dispatcher.UIThread.RunJobs();
+                await Assert.That(launch.StartCount).IsEqualTo(0);
+                await Assert.That(vm.Goal).IsEqualTo("ship it");
+
+                presenter.ClearValue(Avalonia.Controls.Presenters.TextPresenter.PreeditTextProperty);
+                window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                for (var i = 0; i < 50 && launch.StartCount == 0; i++) {
+                    await Task.Delay(10);
+                    Dispatcher.UIThread.RunJobs();
+                }
+                await Assert.That(launch.StartCount).IsEqualTo(1);
+            } finally {
+                window.Close();
+                Dispatcher.UIThread.RunJobs();
+                vm.Dispose();
+            }
+            return true;
+        });
     }
 
     /// Without a repository, Enter is consumed and starts nothing — same gate as the Start button.
@@ -1261,7 +1304,7 @@ public class LauncherPaneViewSmokeTests {
             var (vm, service, _, tmp) = Build();
             using var _tmp = tmp;
             string[] vendors = [
-                .. Capacitor.Cli.Core.Harness.HarnessRegistry.Identities.Select(h => h.VendorId),
+                .. HarnessRegistry.Identities.Select(h => h.VendorId),
                 "extra-one", "extra-two", "extra-three", "extra-four",
             ];
             service.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap(supportedVendors: vendors));

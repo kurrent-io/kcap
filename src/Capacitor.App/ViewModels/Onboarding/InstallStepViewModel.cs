@@ -428,6 +428,7 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
     static LocalEmbeddingChoice? Known(LocalEmbeddingSetting? recorded) => recorded switch {
         null                                         => null,
         { Provider: LocalEmbeddingProvider.Builtin } => LocalEmbeddingChoice.Builtin,
+        { Provider: LocalEmbeddingProvider.Cohere }  => LocalEmbeddingChoice.Cohere,
         { Model: null }                              => LocalEmbeddingChoice.KeywordOnly,
         { Model: { } m }                             => new LocalEmbeddingChoice(m),
     };

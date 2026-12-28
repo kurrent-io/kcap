@@ -6,9 +6,11 @@ namespace Capacitor.Cli.Core.Setup.Intelligence;
 /// <param name="Model">A provider's effective model.</param>
 /// <param name="ImportOutcomesPinned">A source above the server's settings store supplies it, so no write changes it.</param>
 /// <param name="BacklogSessionTouchesPerDay">How many older sessions the background work takes on a day.</param>
+/// <param name="BaseUrl">Cohere's on-premises endpoint; null for the hosted API, any other vendor, or a server that
+/// cannot run one.</param>
 public sealed record IntelligenceSettings(
     string Mode, string? Harness, string? Vendor, string? Model, bool ImportOutcomes, bool ImportOutcomesPinned,
-    int BacklogSessionTouchesPerDay, bool BacklogLimitPinned, IReadOnlyList<string> Resolving) {
+    int BacklogSessionTouchesPerDay, bool BacklogLimitPinned, IReadOnlyList<string> Resolving, string? BaseUrl = null) {
     public const int MinDailyLimit = 1;
     public const int MaxDailyLimit = 100_000;
     public const string DailyLimitRange = "1 to 100,000";

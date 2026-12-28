@@ -20,9 +20,7 @@ public static class CodexExtension {
     public static Struct Pack<T>(T record, JsonTypeInfo<T> info) => Struct.Parser.ParseJson(JsonSerializer.Serialize(record, info));
 
     public static Struct Nest<T>(string field, T record, JsonTypeInfo<T> info) {
-        var block = new Struct();
-        block.Fields[field] = Value.ForStruct(Pack(record, info));
-        return block;
+        return new Struct { Fields = { [field] = Value.ForStruct(Pack(record, info)) } };
     }
 
     /// Shallow-merges the block's fields over the slug's, creating the slug when absent.

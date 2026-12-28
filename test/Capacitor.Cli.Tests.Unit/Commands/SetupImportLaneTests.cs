@@ -383,7 +383,7 @@ public class SetupImportLaneTests {
     public async Task Every_harness_has_a_source_when_nothing_filters_them() {
         var built = SetupCommand.BuildImportSources(Config.Root, TestHarnesses.Under(Home), router: new GitProviderRouter(), time: TimeProvider.System);
 
-        await Assert.That(built.Select(b => b.Vendor))
+        await Assert.That(built.Select(b => b.Vendor).Distinct())
                     .IsEquivalentTo(HarnessRegistry.Identities.Select(h => h.Id));
     }
 

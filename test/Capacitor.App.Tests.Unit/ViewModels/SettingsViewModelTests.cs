@@ -7,6 +7,7 @@ using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.LocalIpc;
+using TUnit.Assertions.Enums;
 
 namespace Capacitor.App.Tests.Unit.ViewModels;
 
@@ -33,12 +34,13 @@ public class SettingsViewModelTests {
             Task? startup = null, bool nameOverride = false, bool needsRestart = false,
             Func<MutationRequest, CancellationToken, Task<bool>>? canRetire = null,
             NotificationSettingsService? notificationSettings = null,
-            IDesktopNotificationAccess? notificationAccess = null, BackgroundIntelligenceSettingsViewModel? intelligence = null) =>
+            IDesktopNotificationAccess? notificationAccess = null, BackgroundIntelligenceSettingsViewModel? intelligence = null,
+            DesktopUsage? usage = null) =>
         new(store, service, ops ?? new ScriptedLocalControlOps(), target ?? ((_, _) => Task.FromResult(false)),
             run ?? ((_, _) => Task.FromResult<MutationOutcome>(new MutationOutcome.Succeeded())),
             confirm ?? ((_, _) => Task.FromResult(true)), relaunch ?? (_ => Task.FromResult(false)), mac,
             startup ?? Task.CompletedTask, canRetire ?? ((_, _) => Task.FromResult(true)), nameOverride, needsRestart,
-            notificationSettings: notificationSettings, notificationAccess: notificationAccess) { Intelligence = intelligence };
+            notificationSettings: notificationSettings, notificationAccess: notificationAccess, usage: usage) { Intelligence = intelligence };
 
     static FakeDaemonClientService Connected(int active = 0, bool supportsSettings = true) {
         var service = new FakeDaemonClientService();
@@ -155,6 +157,34 @@ public class SettingsViewModelTests {
 
         await Assert.That(store.Load().AutoResume).IsTrue();
         await Assert.That(vm.AutoResumeMessage).IsEqualTo("Saved. The daemon reads this when it starts.");
+    });
+
+    [Test]
+    public Task A_managed_capacity_is_not_saved_or_sent_and_shows_the_managed_value() => AvaloniaSession.RunOnUiAsync(async () => {
+        var store = Seed();
+        Config.Manage("""{"profiles":{"work":{"daemon":{"max_agents":3}}}}""");
+        var ops = new ScriptedLocalControlOps();
+        using var vm = Make(store, Connected(), ops);
+
+        vm.Capacity = 9;
+        await vm.SaveCommand.Execute().ToTask();
+
+        await Assert.That(vm.Message).IsEqualTo("Your organization manages this setting.");
+        await Assert.That(vm.Capacity).IsEqualTo(3m);
+        await Assert.That(ops.PutSettingsCalls).IsEqualTo(0);
+    });
+
+    [Test]
+    public Task A_managed_auto_resume_is_not_saved_and_the_toggle_returns() => AvaloniaSession.RunOnUiAsync(async () => {
+        var store = Seed();
+        Config.Manage("""{"profiles":{"work":{"daemon":{"auto_resume":true}}}}""");
+        using var vm = Make(store, Connected());
+
+        vm.AutoResume = false;
+        await WaitUntilAsync(() => vm.AutoResumeMessage is not null);
+
+        await Assert.That(vm.AutoResumeMessage).IsEqualTo("Your organization manages this setting.");
+        await Assert.That(vm.AutoResume).IsTrue();
     });
 
     [Test]
@@ -661,4 +691,41 @@ public class SettingsViewModelTests {
         await Assert.That(vm.Message!).Contains("uninstall --name daemon-a");
         await Assert.That(vm.CanEdit).IsFalse();
     });
+
+    /// A notification switch whose save fails still applies for the run, but is not reported as a saved setting.
+    [Test]
+    public Task Notification_change_that_cannot_be_saved_reports_no_setting() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var probe = new UsageProbe();
+        Config.CreateFile("blocked");
+        using var notifications = new NotificationSettingsService(Config.PathTo("blocked", "notifications.json"));
+        using var vm = Make(Seed(), Connected(), notificationSettings: notifications, usage: probe.Usage);
+
+        vm.NotifyOnIdle = false;
+        await WaitUntilAsync(() => vm.NotificationMessage is not null);
+
+        await Assert.That(probe.Values("settings_changed", "setting")).IsEmpty();
+    });
+
+    /// A capacity and a name send the setting alone; the switches send their new state.
+    [Test]
+    public Task Each_saved_daemon_and_notification_change_reports_its_setting() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var probe = new UsageProbe();
+        using var notifications = new NotificationSettingsService(Config.PathTo("notifications.json"));
+        using var vm = Make(Seed(), Connected(supportsSettings: false), notificationSettings: notifications, usage: probe.Usage);
+
+        vm.Capacity = 7;
+        await vm.SaveCommand.Execute().ToTask();
+        vm.AutoResume = false;
+        await WaitUntilAsync(() => vm.AutoResumeMessage is not null);
+        vm.NotifyOnIdle = false;
+        await WaitUntilAsync(() => probe.Values("settings_changed", "setting").Contains("notify_idle"));
+        vm.Name = "renamed";
+        await vm.RenameCommand.Execute().ToTask();
+
+        await Assert.That(probe.Values("settings_changed", "setting")).IsEquivalentTo(
+            ["capacity", "auto_resume", "notify_idle", "daemon_name"], CollectionOrdering.Matching);
+        await Assert.That(probe.Values("settings_changed", "value")).IsEquivalentTo(
+            [UsageProbe.Absent, "off", "off", UsageProbe.Absent], CollectionOrdering.Matching);
+    });
 }
+

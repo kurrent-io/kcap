@@ -33,7 +33,7 @@ public class RepoSessionDtoJsonTests {
     [Test]
     public async Task Recording_identity_deserializes_and_reads_null_when_absent() {
         static RepoSessionDto Row(string field) => JsonSerializer.Deserialize($$"""
-            {"items":[{"session_id":"s1","status":"ended","access_level":"full","started_at":"2026-10-22T13:04:24Z",
+            {"items":[{"session_id":"s1","status":"ended","started_at":"2026-10-22T13:04:24Z",
               "last_activity_at":"2026-10-22T16:56:41Z"{{field}}}],"total":1}
             """, RemoteModelsJsonContext.Default.RepoSessionsResponseDto)!.Items.Single();
 
@@ -50,7 +50,7 @@ public class RepoSessionDtoJsonTests {
     [Test]
     public async Task Pull_requests_tell_absent_from_withheld_from_empty() {
         static RepoSessionDto Row(string field) => JsonSerializer.Deserialize($$"""
-            {"items":[{"session_id":"s1","status":"ended","access_level":"full","started_at":"2026-10-22T13:04:24Z",
+            {"items":[{"session_id":"s1","status":"ended","started_at":"2026-10-22T13:04:24Z",
               "last_activity_at":"2026-10-22T16:56:41Z"{{field}}}],"total":1}
             """, RemoteModelsJsonContext.Default.RepoSessionsResponseDto)!.Items.Single();
 

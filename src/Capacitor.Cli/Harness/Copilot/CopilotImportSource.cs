@@ -197,9 +197,7 @@ internal sealed class CopilotImportSource : IImportSource {
         try {
             using var doc = JsonDocument.Parse(File.ReadAllTextShared(workspaceJson));
 
-            return doc.RootElement.Str("folder") is { } folder && Uri.TryCreate(folder, UriKind.Absolute, out var uri) && uri.IsFile
-                ? uri.LocalPath
-                : null;
+            return VsCodeFileUri.LocalPath(doc.RootElement.Str("folder"));
         } catch (Exception ex) when (IsUnreadable(ex) || ex is JsonException) {
             return null;
         }

@@ -137,6 +137,15 @@
             </ControlTemplate>
         </Setter>
     </Style>
+    <!-- The work-details rule stays on the boundary while its grab area keeps to the inspector, clear of the
+         transcript's scrollbar at the pane's edge. -->
+    <Style Selector="GridSplitter.contextSplitter">
+        <Setter Property="Width" Value="8" />
+        <Setter Property="Margin" Value="-1,0,0,0" />
+    </Style>
+    <Style Selector="GridSplitter.contextSplitter /template/ Border#SplitterLine">
+        <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
     <Style Selector="GridSplitter.sidebarSplitter:pointerover /template/ Border#SplitterLine">
         <Setter Property="Background" Value="{StaticResource KcapInfoBrush}" />
         <Setter Property="Opacity" Value="0.75" />

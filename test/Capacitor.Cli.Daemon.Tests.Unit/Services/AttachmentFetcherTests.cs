@@ -182,6 +182,7 @@ public class AttachmentFetcherTests : IDisposable {
     /// succeeds silently, so a check that ran only after it would prove nothing.</summary>
     [Test]
     public async Task A_root_that_is_a_link_or_a_file_is_refused_and_its_target_is_untouched() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         Serve(Id(0), [1]);
         var target = Tmp.CreateDir("elsewhere");
         var stale  = Directory.CreateDirectory(Path.Combine(target, ".pending-" + new string('0', 32))).FullName;
@@ -205,6 +206,7 @@ public class AttachmentFetcherTests : IDisposable {
 
     [Test]
     public async Task A_dangling_gitignore_link_is_left_alone_and_its_target_is_never_created() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         Serve(Id(0), [1]);
         var root    = Tmp.CreateDir(".attached");
         var outside = Tmp.PathTo("outside", "missing");

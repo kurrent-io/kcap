@@ -24,7 +24,7 @@ public static class MarkdownClipboard {
     public static DataFormat HtmlFormat { get; } =
         OperatingSystem.IsMacOS() ? DataFormat.CreateStringPlatformFormat("public.html")
         : OperatingSystem.IsWindows() ? DataFormat.CreateBytesPlatformFormat("HTML Format")
-        : DataFormat.CreateStringPlatformFormat("text/html");
+        : DataFormat.CreateBytesPlatformFormat("text/html");
 
     public static (string Text, string Html) Content(string markdown, MarkdownFlavor flavor) {
         try {
@@ -40,7 +40,7 @@ public static class MarkdownClipboard {
         var (text, html) = Content(markdown, flavor);
         var item = new DataTransferItem();
         item.SetText(text);
-        if (HtmlFormat is DataFormat<byte[]> bytes) item.Set(bytes, WindowsEnvelope(html));
+        if (HtmlFormat is DataFormat<byte[]> bytes) item.Set(bytes, OperatingSystem.IsWindows() ? WindowsEnvelope(html) : Encoding.UTF8.GetBytes(html));
         else item.Set((DataFormat<string>)HtmlFormat, html);
         var transfer = new DataTransfer();
         transfer.Add(item);
@@ -90,9 +90,10 @@ public static class MarkdownClipboard {
     static string WithoutMarks(string markdown) {
         if (!ProgressiveDisclosureMarks.HasMarks(markdown)) return markdown;
         var drop = new HashSet<int>();
-        foreach (var literal in Markdown.Parse(markdown, ChatHtml).Descendants<LiteralInline>())
+        foreach (var literal in Markdown.Parse(markdown, ChatHtml).Descendants<LiteralInline>()) {
             for (var i = literal.Span.Start; i <= literal.Span.End && i < markdown.Length; i++)
                 if (markdown[i] is ProgressiveDisclosureMarks.Open or ProgressiveDisclosureMarks.Close) drop.Add(i);
+        }
         if (drop.Count == 0) return markdown;
         var text = new StringBuilder(markdown.Length - drop.Count);
         for (var i = 0; i < markdown.Length; i++)

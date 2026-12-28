@@ -24,6 +24,13 @@ artifact" — which you honor as asked.
 - One complete HTML document, passed as `html` or as a local file in `path`.
 - The page runs sandboxed with no network: inline every style, script and
   image as a data URI. An external URL renders as nothing, silently.
+- Colour the page with the viewer's theme, never fixed colours: the server
+  defines the app's colours for the viewer's light or dark theme as `--kcap-*`
+  custom properties — `var(--kcap-bg)`, `var(--kcap-fg)`,
+  `var(--kcap-surface)`, `var(--kcap-line)`, `var(--kcap-muted)`,
+  `var(--kcap-link)`, `var(--kcap-accent)` and more; `get_page_guide` lists
+  them all. Bare elements already follow the theme. A hard-coded palette
+  overrides it and looks wrong in the other theme.
 - `title` is required; `description` is one line saying what the page is for.
 - Give the page a `kind` (`prd`, `adr`, `design`, `report` or `other`). When
   the user has not named one, ask them, and suggest the kind that fits
@@ -35,7 +42,8 @@ artifact" — which you honor as asked.
   asked for something to share but named nobody, ask who should open it. A
   request that mentions no one else stays private.
 - A revision of a page you already published is `publish_page` with
-  `update_id` — the URL does not change.
+  `update_id` — the URL does not change. Pass `description` only to change it;
+  the title stays as it was
 - To ask the readers something, declare a `response_schema`; then
   `await_page_responses` and `get_page_results` read what they answered.
 

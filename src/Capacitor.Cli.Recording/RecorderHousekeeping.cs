@@ -43,6 +43,7 @@ public sealed class RecorderHousekeeping(
     readonly SubagentScanContext _scans = new(host, config, profiles, http, time, RecorderHost.Guarded(unguardedLog));
 
     IHarnessTitleStore? _titleStore;
+    SubagentParentLink? _parentLink;
 
     // The session's one upload, beside the watch loop: its git reads and retries must never hold up a drain.
     Task? _repoInstructionsRun;
@@ -52,7 +53,8 @@ public sealed class RecorderHousekeeping(
 
     internal Task? RepoInstructionsRun => _repoInstructionsRun;
 
-    readonly List<MistralVibeSubagent> _vibeSubagents = [];
+    readonly MistralVibeSubagentFinder _vibeSubagents = new(time, RecorderHost.Guarded(unguardedLog));
+    readonly MistralVibeTurnEnds       _vibeTurnEnds  = new();
     readonly GrokSubagentTracker       _grokSubagents = new();
     readonly MuseChildWatchers         _museChildren  = new();
 
@@ -77,6 +79,8 @@ public sealed class RecorderHousekeeping(
     readonly HashSet<string> _spawnedChildWatcherKeys = new(StringComparer.Ordinal);
 
     DateTimeOffset _nextWorkspaceDrain = DateTimeOffset.MinValue;
+
+    DateTimeOffset _nextAntigravityLineageRead = DateTimeOffset.MinValue;
 
     // The end a Muse or Codex SessionEnd hook handed over, posted after the final drain in place of the
     // parent-exit synthesis.
@@ -106,6 +110,7 @@ public sealed class RecorderHousekeeping(
         var (sessionId, agentId, transcriptPath, vendor, cwd) = source;
 
         _titleStore = HarnessTitleStores.For(vendor, agentId, sessionId, transcriptPath, harnesses, host, accounts.TryLoad(), home);
+        _parentLink = SubagentParentLink.For(source, harnesses, time);
         if (vendor == "codex" && CodexRolloutReadings.For(accounts, transcriptPath, home) is { } codexReadings) state.ObserveCodexReadings = lines => codexReadings.Observe(lines);
         if (_titleStore is not null) state.TitleTracker = new HarnessTitleTracker(_titleStore.RecordsChangeTime);
 
@@ -164,7 +169,12 @@ public sealed class RecorderHousekeeping(
     public void RefreshTranscript(string transcriptPath) {
         if (source.Vendor != "mistral-vibe") return;
 
-        try { _vibeSubagents.AddRange(MistralVibeLiveTranscript.Refresh(transcriptPath, _vibeLastSynced)); }
+        try {
+            if (MistralVibeLiveTranscript.Refresh(transcriptPath, _vibeLastSynced) is not { } session) return;
+
+            _vibeSubagents.Name(session.Subagents);
+            _vibeTurnEnds.Saw(session.FinishedTurn);
+        }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 
@@ -237,7 +247,8 @@ public sealed class RecorderHousekeeping(
         // Gemini scans its native nested chat files; OpenCode scans the nested dir the kcap plugin writes
         // child {info,parts} into; Codex scans the shared sessions tree for collab rollouts whose
         // session_meta names this session as parent_thread_id; Antigravity links subagents from the
-        // INVOKE_SUBAGENT steps drained this tick, nesting only, since subagents are captured standalone.
+        // INVOKE_SUBAGENT steps drained this tick, nesting only, since subagents are captured standalone; each
+        // Antigravity conversation also links itself under the parent its own database names.
         if (agentId is null && vendor == "gemini") {
             await GeminiSubagentScan.ScanGeminiSubagents(_scans, sessionId, transcriptPath, _seenSubagents, _spawnedChildWatcherKeys, ct);
         } else if (agentId is null && vendor == "opencode") {
@@ -247,14 +258,21 @@ public sealed class RecorderHousekeeping(
                 _codexRolloutMtimes, _spawnedChildWatcherKeys, ct);
         } else if (agentId is null && vendor == "antigravity") {
             await AntigravitySubagentLinks.ScanAntigravitySubagentLinks(_scans, sessionId, drained, state.PostedSubagentLinks, ct);
+            if (!state.AntigravityParentSettled && time.GetUtcNow() >= _nextAntigravityLineageRead) {
+                _nextAntigravityLineageRead = time.GetUtcNow() + AntigravityLineageRetryGap;
+                await AntigravitySubagentLinks.LinkToStartingConversation(_scans, state, sessionId, transcriptPath, host.ReadAntigravityLineage, ct);
+            }
         } else if (agentId is null && vendor == "mistral-vibe") {
             await MistralVibeSubagentScan.ScanMistralVibeSubagents(_scans, sessionId, transcriptPath, _vibeSubagents, _seenSubagents, _spawnedChildWatcherKeys, ct);
+            if (_vibeTurnEnds.TakeUnposted(() => state.LinesProcessed >= File.ReadLinesShared(transcriptPath).Count())) await PostVibeStopAsync(sessionId, transcriptPath, ct);
         } else if (agentId is null && vendor == "grok") {
             await GrokSubagentScan.ScanGrokSubagents(_scans, sessionId, transcriptPath, drained, _grokSubagents, _spawnedChildWatcherKeys, ct);
         } else if (agentId is null && vendor == "muse") {
             await MuseSubagentScan.ScanMuseSubagents(_scans, sessionId, transcriptPath, _seenSubagents, _museChildren, _spawnedChildWatcherKeys, ct);
             await MuseSubagentScan.StopFinishedMuseChildren(_scans, sessionId, transcriptPath, drained, _museChildren);
         }
+
+        if (_parentLink is not null) await _parentLink.TryAsync(_scans, sessionId, lastChance: null, ct);
 
         if (agentId is null && HandedSessionEndRequest.HandedOverBy(vendor)
          && HandedSessionEndRequest.ClaimHandedEnd(_paths, sessionId, Url, time) is { } handed) {
@@ -295,11 +313,14 @@ public sealed class RecorderHousekeeping(
     public async Task AfterFinalDrainAsync(WatchState state, IReadOnlyList<string> drained, long shutdownStarted, CancellationToken ct) {
         var (sessionId, agentId, _, vendor, _) = source;
 
-        // The parent may have emitted an INVOKE_SUBAGENT step after the loop's last tick, and this is the
-        // last chance to link it.
+        // The parent may have emitted an INVOKE_SUBAGENT step after the loop's last tick, and a child's link to its
+        // parent may still be owed; this is the last chance for both.
         if (agentId is null && vendor == "antigravity") {
             await AntigravitySubagentLinks.ScanAntigravitySubagentLinks(_scans, sessionId, drained, state.PostedSubagentLinks, ct);
+            await AntigravitySubagentLinks.LinkToStartingConversation(_scans, state, sessionId, source.TranscriptPath, host.ReadAntigravityLineage, ct);
         }
+
+        if (_parentLink is not null) await _parentLink.TryAsync(_scans, sessionId, FinalSecondaryProbeDeadline - time.GetElapsedTime(shutdownStarted), ct);
 
         // A store the transcript does not carry can change after the loop's last read; this is its last chance.
         if (_titleStore is not null) {
@@ -321,7 +342,7 @@ public sealed class RecorderHousekeeping(
         host.ReadAntigravityUsage(dbPath, afterIdx, createdAt);
 
     public Task<ClaudeCliResult?> GenerateTitleAsync(string userText, string? assistantText, CancellationToken ct) =>
-        TitleGeneration.GenerateAsync(userText, assistantText, time, _log, profiles.Resolution.Profile, harnesses, config, source.Vendor, ct);
+        TitleGeneration.GenerateAsync(userText, assistantText, time, _log, profiles.Effective, harnesses, config, source.Vendor, ct);
 
     public void HandOffTitle(string transcriptPath) => host.HandOffTitle(source.SessionId, source.Vendor, transcriptPath);
 
@@ -545,6 +566,10 @@ public sealed class RecorderHousekeeping(
     // A value the server has not settled is re-sent no sooner than this, however often the transcript drains.
     internal static readonly TimeSpan HarnessTitleRetryGap = TimeSpan.FromSeconds(30);
 
+    // An Antigravity conversation's database, or its link to its parent, is read again no sooner than this while
+    // the link is unsettled, so a database that never names one costs a read per gap, not per poll.
+    internal static readonly TimeSpan AntigravityLineageRetryGap = TimeSpan.FromSeconds(10);
+
     /// <summary>
     /// Reads the store and sends what the tracker says is owed. Only a post the server took through
     /// <c>/hooks/harness-title</c> latches <see cref="WatchState.HarnessTitleSeen"/>. A post the server answered —
@@ -705,6 +730,28 @@ public sealed class RecorderHousekeeping(
         } catch (Exception ex) {
             _log($"Harness title probe failed: {ex.Message}");
             return null;
+        }
+    }
+
+    static readonly TimeSpan VibeStopPostBudget = TimeSpan.FromSeconds(2);
+
+    /// <summary>Tells the server the agent finished its turn, so the session shows as waiting. Sent from here because
+    /// the server takes a message arriving just after a stop as the agent still working, and Vibe writes the turn's last
+    /// message after its last hook. One attempt: a late stop could land in the next turn.</summary>
+    async Task PostVibeStopAsync(string sessionId, string transcriptPath, CancellationToken ct) {
+        try {
+            using var cap    = new CancellationTokenSource(VibeStopPostBudget, time);
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct, cap.Token);
+            using var client = await http.ForBackgroundAsync(budget.Token);
+            var payload = new JsonObject {
+                ["hook_event_name"] = "Stop", ["session_id"] = sessionId, ["transcript_path"] = transcriptPath, ["cwd"] = source.Cwd,
+            };
+            using var content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
+            using var resp    = await CarriedAsync(() => client.PostAsync($"{Url}/hooks/stop", content, budget.Token));
+
+            if (!resp.IsSuccessStatusCode) _log($"Mistral Vibe stop POST returned {(int)resp.StatusCode}");
+        } catch (Exception ex) when (!ct.IsCancellationRequested) {
+            _log($"Mistral Vibe stop POST failed: {ex.Message}");
         }
     }
 

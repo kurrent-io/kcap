@@ -208,6 +208,30 @@ public class PullRequestToneCacheTests {
         await Assert.That(source.Lists).IsEqualTo(3);
     }
 
+    /// Only the rail and its workspace show these tones, so a main window hidden to the tray reads nothing
+    /// while it keeps what it showed; a row that came due meanwhile is read as soon as the window shows again.
+    [Test]
+    public async Task A_hidden_main_window_reads_nothing_until_it_shows_again() {
+        var directory = new FakeAgentDirectory();
+        var time = new FakeTimeProvider();
+        var source = new FakePullRequestSource(time) { AccessSeconds = 300 };
+        var window = new System.Reactive.Subjects.BehaviorSubject<bool>(true);
+        var rail = new System.Reactive.Subjects.BehaviorSubject<Func<AgentRow, bool>>(_ => true);
+        using var cache = new PullRequestToneCache(directory, source, time, PullRequestToneCache.RowsShownWhile(window, rail));
+        using var _d = directory;
+        directory.Rows.AddOrUpdate(Row("a1", "live"));
+        await WaitUntilAsync(() => cache.CurrentSummaries.ContainsKey("live"), "first read");
+
+        window.OnNext(false);
+        time.Advance(TimeSpan.FromMinutes(5));
+        await Task.Delay(50);
+        await Assert.That(source.Lists).IsEqualTo(1);
+        await Assert.That(cache.CurrentSummaries.ContainsKey("live")).IsTrue();
+
+        window.OnNext(true);
+        await WaitUntilAsync(() => source.Lists == 2, "due row read once the window shows");
+    }
+
     /// A settled session whose forced read fails is not left unread for good: the next read goes on its cadence.
     [Test]
     public async Task A_failed_read_of_a_settled_session_returns_it_to_the_slow_cadence() {
@@ -257,7 +281,7 @@ public class PullRequestToneCacheTests {
 
     /// The viewer's own listed session, as the directory marks it once the owners read has landed.
     static AgentRow ServerRow(string sessionId, string status) => AgentRow.FromServer(new RepoSessionDto {
-        SessionId = sessionId, Status = status, AccessLevel = "full", Vendor = "claude", Title = "Session",
+        SessionId = sessionId, Status = status, Vendor = "claude", Title = "Session",
         Owner = new() { UserId = "u1", DisplayName = "Alexey" },
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch.AddHours(1),
         EndedAt = status == "ended" ? DateTimeOffset.UnixEpoch.AddHours(1) : null,
@@ -324,7 +348,7 @@ public class PullRequestToneCacheTests {
         await Assert.That(source.Overviews).IsEqualTo(0);
     }
 
-    /// Withheld below full access, or listed with none: no mark, and no fall back to the PR routes.
+    /// Withheld, or listed with none: no mark, and no fall back to the PR routes.
     [Test]
     public async Task A_listed_row_without_visible_links_shows_no_mark_and_is_not_read() {
         var (directory, source, time, cache) = Build();

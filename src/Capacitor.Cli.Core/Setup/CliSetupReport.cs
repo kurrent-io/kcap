@@ -8,10 +8,13 @@ namespace Capacitor.Cli.Core.Setup;
 public static class CliSetupReport {
     public static string Url(string serverUrl) => $"{serverUrl.TrimEnd('/')}/api/users/me/cli-setup";
 
+    /// <summary>The version the server records: the display version, never the four-part assembly version.</summary>
+    public static string ReportedVersion() => CapacitorVersion.CurrentDisplay();
+
     /// <summary>
     /// Hand-built on purpose: a typed DTO would inherit <c>CapacitorJsonContext</c>'s SnakeCaseLower
     /// policy and send <c>cli_version</c>, which the endpoint does not read. <c>joinId</c> is omitted
-    /// rather than sent as null. Both inputs are ours — an assembly version and 32 hex chars — so
+    /// rather than sent as null. Both inputs are ours — a display version and 32 hex chars — so
     /// neither can carry a quote that would break the literal.
     /// </summary>
     public static string Body(string? version, string? joinId) {

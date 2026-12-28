@@ -8,6 +8,7 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Capacitor.App.ViewModels;
 using Capacitor.App.Views;
 using Capacitor.Cli.Core.PullRequests;
 using static Capacitor.App.Tests.Unit.AvaloniaSession;
@@ -16,6 +17,81 @@ namespace Capacitor.App.Tests.Unit.Views;
 
 [NotInParallel("AvaloniaSession")]
 public class PullRequestPresentationTests {
+    [Test]
+    public Task Unified_file_replies_stay_inline_and_preserve_filter_and_place_per_pull_request() => RunOnUiAsync(async () => {
+        using var preview = new AppearanceScope();
+        preview.Apply(DesktopTheme.Dark);
+        await using var h = new PullRequestViewTestHost(unified: true);
+        h.Window.Height = 580;
+        PullRequestCommentDto parentComment = new() { Id = "root", Body = "Parent discussion", Availability = "available" };
+        PullRequestThreadDto[] fileThreads = [new() { Id = "thread", Path = "src/retry.cs", IsResolved = false, Availability = "available",
+            RootComment = parentComment, DiffHunk = "+await Retry();" }];
+        PullRequestCommentDto[] replies = [parentComment,
+            new() { Id = "reply", Body = "This reply stays under its file discussion.", Availability = "available" }];
+        h.Source.PageItems = (section, _, _) => section switch {
+            "threads" => [.. fileThreads],
+            "thread_comments" => [.. replies],
+            _ => null,
+        };
+        await h.ShowAsync();
+        var reader = (UnifiedPullRequestReader)h.ReaderHost!.Content!;
+        var scroll = reader.FindControl<ScrollViewer>("PageScroll")!;
+        var threads = reader.FindControl<UnifiedPullRequestGroupView>("FileThreads")!;
+        var threadLink = reader.GetVisualDescendants().OfType<Button>().Single(button => Equals(button.Tag, "threads"));
+        await Assert.That(threadLink.Focus(NavigationMethod.Tab)).IsTrue();
+        AppearanceScope.Press(h.Window, PhysicalKey.Enter);
+        await h.SettleAsync();
+        var filterToggle = threads.GetVisualDescendants().OfType<ToggleButton>()
+            .Single(toggle => Equals(toggle.Content, "Show resolved"));
+        Click(h.Window, filterToggle);
+        await h.SettleAsync();
+        await Assert.That(filterToggle.IsChecked).IsTrue();
+        var expand = threads.GetVisualDescendants().OfType<ToggleButton>()
+            .Single(toggle => Equals(toggle.Content, "Show replies"));
+        expand.Focus(NavigationMethod.Tab);
+        AppearanceScope.Pump(h.Window);
+        var collapsedOffset = scroll.Offset.Y;
+        AppearanceScope.Press(h.Window, PhysicalKey.Space);
+        await h.SettleAsync();
+
+        var page = (UnifiedPullRequestPage)reader.DataContext!;
+        var parent = page.Threads.Rows.Single();
+        var threadRow = threads.FindRow(parent.Row.Id)!;
+        await Assert.That(threadRow.IsVisualAncestorOf(expand)).IsTrue();
+        await Assert.That(parent.Row.Body).IsEqualTo("Parent discussion");
+        await Assert.That(parent.Replies!.Rows.Single().Row.Body).IsEqualTo("This reply stays under its file discussion.");
+        var reply = threadRow.GetVisualDescendants().OfType<MarkdownView>()
+            .Single(markdown => markdown.IsEffectivelyVisible && markdown.Text == parent.Replies.Rows.Single().Row.Body);
+        await Assert.That(reply.TranslatePoint(default, expand)!.Value.Y).IsGreaterThanOrEqualTo(expand.Bounds.Height);
+        await Assert.That(expand.IsChecked).IsTrue();
+        await Assert.That(expand.IsFocused).IsTrue();
+
+        AppearanceScope.Press(h.Window, PhysicalKey.Space);
+        await h.SettleAsync();
+        await Assert.That(parent.HasReplies).IsFalse();
+        await Assert.That(reply.IsEffectivelyVisible && threadRow.IsVisualAncestorOf(reply)).IsFalse();
+        await Assert.That(expand.IsFocused).IsTrue();
+        await Assert.That(Math.Abs(scroll.Offset.Y - collapsedOffset)).IsLessThanOrEqualTo(8);
+        AppearanceScope.Press(h.Window, PhysicalKey.Space);
+        await h.SettleAsync();
+        await Assert.That(h.Source.PageReads.Count(call => call.Section == "thread_comments")).IsEqualTo(1);
+
+        var original = h.Model.Selected!;
+        var anchor = page.Anchor;
+        var offset = scroll.Offset.Y;
+        var picker = h.Card.FindControl<ComboBox>("PullRequestSelector")!;
+        picker.SelectedItem = h.Model.Choices.Single(choice => choice != original);
+        await h.SettleAsync();
+        await Assert.That(page.IncludeResolved).IsFalse();
+        await Assert.That(page.Threads.Rows.Any(row => row.HasReplies)).IsFalse();
+        picker.SelectedItem = h.Model.Choices.Single(choice => choice.Subject == original.Subject);
+        await h.SettleAsync();
+        await Assert.That(page.IncludeResolved).IsTrue();
+        await Assert.That(page.Threads.Rows.Single().HasReplies).IsTrue();
+        await Assert.That(page.Anchor).IsEqualTo(anchor);
+        await Assert.That(Math.Abs(scroll.Offset.Y - offset)).IsLessThanOrEqualTo(8);
+    });
+
     [Test]
     public Task Returning_to_a_PR_restores_its_tab_and_scroll_after_the_page_arrives() => RunOnUiAsync(async () => {
         await using var h = new PullRequestViewTestHost();
@@ -512,6 +588,27 @@ public class PullRequestPresentationTests {
     });
 
     [Test]
+    [Arguments("success,skipped,success,cancelled,success", "Checks finished with no failures.\n3 passed · 1 cancelled · 1 skipped")]
+    [Arguments("success,unknown,success", "No checks failed, but some have not reported an outcome.\n2 passed · 1 unknown")]
+    public Task A_complete_check_page_names_each_outcome_it_counts_and_leaves_out_the_zeros(string outcomeList, string expected) => RunOnUiAsync(async () => {
+        await using var h = new PullRequestViewTestHost();
+        var outcomes = outcomeList.Split(',');
+        var served = 0;
+        h.Source.TotalPages = outcomes.Length;
+        h.Source.PageItem = section => section == "checks"
+            ? new PullRequestCheckDto { Id = $"item-{served}", Availability = "available", Name = "test", Outcome = outcomes[served++ % outcomes.Length], HeadSha = new string('a', 40) } : null;
+        await h.ShowAsync();
+        h.Model.SelectedTabIndex = 1;
+        await h.SettleAsync();
+        for (var page = 1; page < outcomes.Length; page++) {
+            await h.Model.LoadMoreCommand.Execute();
+            await h.SettleAsync();
+        }
+        await Assert.That(h.Model.ChecksStatus.Text).IsEqualTo("Checks completed");
+        await Assert.That(h.Model.ChecksStatus.Tip).IsEqualTo(expected);
+    });
+
+    [Test]
     public Task An_incomplete_check_page_keeps_the_advisory_summary_and_its_provenance() => RunOnUiAsync(async () => {
         await using var h = new PullRequestViewTestHost();
         h.Source.TotalPages = 2;
@@ -623,6 +720,6 @@ public class PullRequestPresentationTests {
         h.Model.SelectedTabIndex = 1;
         await h.SettleAsync();
         await Assert.That(h.Model.ChecksStatus.Text).IsEqualTo("Checks pending · 0/1");
-        await Assert.That(h.Model.ChecksStatus.Detail).IsEqualTo("Checks are still running (0 failed · 1 pending · 0 passed).");
+        await Assert.That(h.Model.ChecksStatus.Detail).IsEqualTo("Checks are still running.\n1 pending");
     });
 }

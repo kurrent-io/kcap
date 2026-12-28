@@ -4,6 +4,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
+using Capacitor.App.Services;
 using Markdig.Syntax;
 using MarkView.Avalonia.Rendering;
 using MarkView.Avalonia.SyntaxHighlighting;
@@ -56,24 +57,32 @@ public sealed class CodeBlockActionRenderer(MarkdownView view, CodeBlockActions 
             VerticalAlignment = VerticalAlignment.Top,
         };
         strip.Classes.Add("markdown-code-actions");
-        strip.Children.Add(CopyButton(text));
+        strip.Children.Add(CopyButton(text, guard: view.CopyGuard));
         // A view with no RunCode — the pull request reader — has nowhere to run one.
         if (view.RunCode is { } command && IsRunnable(text)) strip.Children.Add(RunButton(command, text));
         actions.Track(strip, text);
 
         var host = new Panel { Children = { block, strip } };
         host.Classes.Add("markdown-code-host");
+        FocusVisibleWithin.SetIsEnabled(host, true);
         return host;
     }
 
-    internal static Button CopyButton(string text, string label = "Copy") {
+    internal static Button CopyButton(string text, string label = "Copy", Func<Func<bool>>? guard = null) {
         var button = ActionButton(label, "markdown-code-copy");
         var copies = 0;
         button.Click += async (_, _) => {
             if (TopLevel.GetTopLevel(button)?.Clipboard is not { } clipboard) return;
+            var allowed = guard?.Invoke();
             var mine = ++copies;
             try {
-                await clipboard.SetTextAsync(text);
+                var wrote = false;
+                await MarkdownClipboard.InOrder(async () => {
+                    if (allowed?.Invoke() == false) return;
+                    await clipboard.SetTextAsync(text);
+                    wrote = true;
+                });
+                if (!wrote) return;
                 button.Content = "Copied";
             } catch (Exception) {
                 button.Content = "Copy failed";

@@ -41,14 +41,22 @@ Subcommands:
                             installation's root, so the next `kcap setup --local` installs it without
                             downloading. Installs nothing; the cache is emptied once an install uses it.
       --json                One JSON object per line on stdout, for the desktop app.
-  intelligence <answer> [--model <model>] [--import-outcomes | --no-import-outcomes] [--json]
+  intelligence <answer> [--model <model>] [--base-url <url>] [--import-outcomes | --no-import-outcomes] [--json]
                             Choose who runs the server's background model calls: titles, outcomes, evals.
                             <answer> is claude, codex, pi or opencode (your own agent, run by this machine's daemon),
                             anthropic, openai, openrouter or cohere (a provider, with your API key), or none.
                             A provider's key is read from its variable (ANTHROPIC_API_KEY, OPENAI_API_KEY,
                             OPENROUTER_API_KEY, COHERE_API_KEY) or asked for, never taken from the command
                             line; the server tries it once before storing anything.
+                            When search by meaning embeds with Cohere (setup's --cohere-embeddings), any answer
+                            other than cohere puts search back to the built-in model, or to keyword search when
+                            this version offers none, and restarts the server; --json reports it as "search", or why
+                            it could not as "search_error" and "search_error_kind" (not_moved, lookup_failed, or
+                            unfinished: the setting changed but setup did not finish).
       --model <model>       A provider's model. Without it the server's default runs (gpt-6-luna for OpenAI).
+      --base-url <url>      With cohere: your own Cohere endpoint, such as https://cohere.internal, instead of
+                            the hosted API. The key is then optional: COHERE_API_KEY is sent when set, and
+                            nothing is asked for. The server tries the endpoint once before storing anything.
       --import-outcomes     Imported sessions also get a summary of what each achieved, at the server's daily
                             pace for background work on imports. --no-import-outcomes turns that off.
       --json                One JSON object on stdout, for the desktop app.
@@ -59,14 +67,16 @@ Subcommands:
   intelligence status [--json]
                             Show who runs background intelligence, what it runs, whether imported sessions get
                             outcomes and the daily limit, and which of them the server's service environment sets.
+                            A Cohere on your own endpoint is shown with it.
   uninstall [--purge] [--force] [--yes] [--quick]
                             Stop every kcap daemon and watcher and the local server, then remove the
                             server's service and binaries. Its data and identity are kept, so
                             `kcap setup --local` brings it back on the same URL.
       --purge               Also delete its data, logs, downloaded models, pending recordings and
-                            caches, and clear every profile pointing at it. Its URL is retired: nothing is sent to it again,
-                            and a new installation in any root gets a new port (recorded in
-                            ~/.config/kcap/local-retired.json).
+                            caches, and clear every profile pointing at it. Its URL is retired: nothing
+                            is sent to it again, and a new installation in any root gets a new port
+                            (recorded in ~/.config/kcap/local-retired.json, or
+                            %USERPROFILE%\.config\kcap\local-retired.json on Windows).
       --force               Uninstall even while a daemon is running agents; they end with it.
       --yes, -y             Do not ask for confirmation.
       --quick               Windows only. Give the server about 8 seconds to stop, then remove its
@@ -83,7 +93,9 @@ before the switch, 2 when it failed after the switch, 3 when nothing is installe
 published for this version yet. fetch exits 0 when the
 bundle is in the cache, 1 when it failed, 3 when the installation already runs this version, and 4 when no
 bundle is published for it yet. intelligence exits 0 when the server took the answer or answered the read, 1 when
-it could not be asked, and 2 when the arguments or the server refused it, storing nothing.
+it could not be asked, 2 when the arguments or the server refused it, storing nothing, and 3 when the server took
+the answer but search was not moved off Cohere: either search by meaning still uses Cohere and works by keyword
+only, or the search setting changed but setup did not finish, so run kcap setup --local again.
 
 The installation lives in ~/.config/kcap/local (%USERPROFILE%\.config\kcap\local on Windows), or in
 KCAP_LOCAL_ROOT when it is set; its logs are in the logs directory under it. The root must leave room

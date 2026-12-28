@@ -49,7 +49,7 @@ public class WizardCompositionUsageDataTests {
         await Assert.That(notice.Visible).IsTrue();
         await probe.Telemetry.FlushAndClose();
         await Assert.That(probe.Sink.Flushes).IsGreaterThan(0);
-        await Assert.That(probe.Names).Contains("cli_setup_edition_offered");
+        await Assert.That(probe.Names).Contains("setup_edition_offered");
     }
 
     /// Nothing reaches the sink while the edition screen is up: the edition decides whether anything may.
@@ -68,7 +68,9 @@ public class WizardCompositionUsageDataTests {
 
         await probe.Telemetry.FlushAndClose();
         await Assert.That(probe.Sink.Flushes).IsEqualTo(0);
-        await Assert.That(probe.Names).Contains("cli_setup_edition_offered");
+        // The run's start precedes the first page's own events, which the shell raises as it is built.
+        await Assert.That(probe.Names.Take(3)).IsEquivalentTo(
+            ["setup_started", "setup_edition_offered", "setup_step_viewed"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(probe.Telemetry.AwaitingChoice).IsTrue();
         await Assert.That(notice.Visible).IsFalse();
     }

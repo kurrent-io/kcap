@@ -17,7 +17,8 @@ internal static class DaemonBridgeRelay {
     /// <summary>
     /// The agent's turn ended (the user's move) or a new one began, so the daemon's own status
     /// surfaces show a PTY vendor's wait the way an ACP runtime's turn end already does.
-    /// <paramref name="subagentId"/> names the child whose hook it was: the agent is busy, but no turn of its own began.
+    /// <paramref name="subagentId"/> names the child whose hook it was: the child is working, and no turn of the agent's
+    /// own began or ended.
     /// </summary>
     public static Task NotifyInputWaitAsync(
             HostedAgent hosted, string vendor, string? sessionId, string? cwd, bool waiting, HookBudget budget, string? subagentId = null) {
@@ -62,7 +63,12 @@ internal static class DaemonBridgeRelay {
     /// </summary>
     public static Task NotifyToolSettledAsync(
             HostedAgent hosted, string vendor, string? sessionId, string? cwd, string? toolUseId, string? subagentId, HookBudget budget,
-            string? toolName = null, JsonNode? toolInput = null, long? sentAtMs = null) {
+            string? toolName = null, JsonNode? toolInput = null, long? sentAtMs = null) =>
+        PostAsync(hosted, vendor, "tool-settled", ToolSettledBody(sessionId, cwd, toolUseId, subagentId, toolName, toolInput, sentAtMs), budget);
+
+    /// <summary>The tool-settled notice, which the steering socket's <c>/settled</c> takes as well.</summary>
+    internal static JsonObject ToolSettledBody(
+            string? sessionId, string? cwd, string? toolUseId, string? subagentId, string? toolName, JsonNode? toolInput, long? sentAtMs) {
         var payload = new JsonObject { ["session_id"] = sessionId, ["cwd"] = cwd };
         if (toolUseId is not null) payload["tool_use_id"] = toolUseId;
         if (subagentId is not null) payload["subagent_id"] = subagentId;
@@ -76,7 +82,7 @@ internal static class DaemonBridgeRelay {
         }
         if (sentAtMs is { } sent) payload["sent_at"] = sent;
 
-        return PostAsync(hosted, vendor, "tool-settled", payload, budget);
+        return payload;
     }
 
     static async Task PostAsync(HostedAgent hosted, string vendor, string route, JsonObject payload, HookBudget budget) {

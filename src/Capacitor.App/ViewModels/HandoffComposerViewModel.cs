@@ -23,7 +23,6 @@ namespace Capacitor.App.ViewModels;
 /// refs; origin is contacted only once the user starts the hand-off, since showing the composer is no
 /// request to reach off the machine.
 public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, IComposer {
-    public const string NeedsFullAccess = "You need full access to this session to hand it off";
     public const string ServerTooOld = "Your kcap server doesn't support hand-off yet";
     public const string DaemonTooOld = "Your local kcap daemon doesn't support hand-off yet. Update kcap to use it.";
     public const string ServerUnreachable = "Couldn't reach your kcap server";
@@ -50,42 +49,18 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     public const string ResumeSendsTextOnly = "Resume sends only your message. Hand off to send files too.";
     const string StripPrefix = "New session in a fresh worktree";
     public const string OriginDecidesLabel = StripPrefix + "; where it starts is checked with origin when you start the hand-off";
-    const string FullAccess = "full";
 
     public static string NoCheckout(string owner, string name) => $"There's no checkout of {owner}/{name} on this machine";
     static string NotAllowed(string path) => $"Your local kcap daemon isn't allowed to work in {path}";
 
     /// git's stderr for a failed read of origin, as one line. The detail itself only goes to the log: it
     /// spans lines and speaks of prompts the user never saw.
-    public static string OriginUnreachable(string? detail) {
-        var text = detail ?? "";
-        if (OriginSignInMarkers.Any(m => text.Contains(m, StringComparison.OrdinalIgnoreCase))) return OriginSignInNeeded;
-        if (text.Contains("timed out", StringComparison.OrdinalIgnoreCase)) return OriginTimedOut;
-        if (OriginNetworkMarkers.Any(m => text.Contains(m, StringComparison.OrdinalIgnoreCase))) return OriginOffline;
-        return OriginUnreadable;
-    }
-
-    static readonly string[] OriginSignInMarkers = [
-        "authentication failed", "could not read username", "could not read password", "terminal prompts disabled",
-        "cannot prompt", "permission denied", "repository not found", "invalid username or password",
-        "returned error: 401", "returned error: 403",
-    ];
-
-    static readonly string[] OriginNetworkMarkers = [
-        "could not resolve host", "failed to connect", "connection refused", "network is unreachable", "no route to host",
-        "unable to access", "connection reset",
-    ];
-
-    /// What the server's context names as the hand-off target, mapped for the probe.
-    internal sealed record Target(string? Branch, int? PullRequestNumber, bool HeadIsFork, string? HeadOwner, string? HeadRepo);
-
-    /// What a probe of the target sends, and the checkouts it may ask about.
-    sealed record ProbePlan(IReadOnlyList<string> Checkouts, string Owner, string Name, Target Target, IReadOnlyList<string>? Commits);
+    public static string OriginUnreachable(string? detail) => ReasonFor(HandoffProbe.OriginFailure(detail), null, null);
 
     /// FromOrigin is a start origin itself named; OriginFailed is a read of origin that did not answer.
     sealed record Evaluation(
         string? Reason, HandoffLaunchStart? Start = null, string? Checkout = null, string? Label = null,
-        string? CompletenessNote = null, bool Waiting = false, ProbePlan? Plan = null, bool FromOrigin = false,
+        string? CompletenessNote = null, bool Waiting = false, HandoffProbe.Plan? Plan = null, bool FromOrigin = false,
         bool OriginFailed = false);
 
     RepoSessionDto _session;
@@ -126,7 +101,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     bool _choicesSeeded;
     Task<ActivitySessionDto?>? _source;
     string? _checkout;
-    ProbePlan? _plan;
+    HandoffProbe.Plan? _plan;
     bool _originChecked;
     bool _checkingOrigin;
     CancellationTokenSource? _evaluation;
@@ -362,8 +337,14 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     public bool StartVisible => IsStripOpen && DisabledReason is null;
 
     public string Placeholder => ResumeVisible
-        ? "What should this session do next? Resume carries on here; Hand off starts a new session."
+        ? "What should this session do next?"
         : "What should the new session do next?";
+
+    public static KcapTip ResumeTip { get; } =
+        new("Resume", Details: [new("Carry on in this session. Your message becomes its next prompt.")]);
+
+    public static KcapTip HandOffTip { get; } = new("Hand off", Details: [new(
+        "Start a new session in a fresh worktree that picks up this one's context. You pick its agent, model and permissions before it starts.")]);
 
     /// A resume was accepted and is being judged; the view turns live on success, the draft comes back on failure.
     public bool IsResuming {
@@ -540,11 +521,6 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     }
 
     async Task<Evaluation> EvaluateAsync(CancellationToken ct) {
-        // A pinned row carries no level until a listing holds it, so the context read decides.
-        var accessUnknown = string.IsNullOrEmpty(_session.AccessLevel);
-        if (!accessUnknown && !string.Equals(_session.AccessLevel, FullAccess, StringComparison.OrdinalIgnoreCase))
-            return new(NeedsFullAccess);
-
         if (!_serverConnected) return new(_signedOut ? SignInToHandOff : ServerUnreachable);
         // Null is no answer at all, which says nothing about the server's version.
         if (await FeaturesAsync(ct) is not { } features) return new(ServerUnreachable);
@@ -564,7 +540,6 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
             if (read is not { Outcome: ServerReadOutcome.Ok, Context: { } fetched })
                 return new(read.Outcome switch {
                     ServerReadOutcome.Unauthorized => SignInToHandOff,
-                    ServerReadOutcome.Unavailable when accessUnknown => NeedsFullAccess,
                     _ => ContextUnavailable,
                 });
             _context = fetched;
@@ -584,53 +559,39 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         var checkouts = await _finder.FindAllAsync(owner, name, _session.Cwd, candidates, ct);
         if (checkouts.Count == 0) return new(NoCheckout(owner, name));
 
-        var plan = new ProbePlan(checkouts, owner, name, TargetFor(context, context.Branch ?? _session.Branch), context.SessionCommits);
+        var plan = new HandoffProbe.Plan(checkouts, owner, name, HandoffProbe.TargetFor(context, context.Branch ?? _session.Branch), context.SessionCommits);
         // A daemon without the offline probe would fetch, so it is asked nothing until Start.
         if (_attach is not { } attach || !HasLocalProbe(attach)) return new(null, Checkout: checkouts[0], Label: OriginDecidesLabel, Plan: plan);
         return await ProbeAsync(plan, localOnly: true, ct);
     }
 
-    /// A checkout the daemon refuses as the wrong repository or out of bounds may have a sibling it takes.
-    async Task<Evaluation> ProbeAsync(ProbePlan plan, bool localOnly, CancellationToken ct) {
-        var target = plan.Target;
-        Evaluation? refused = null;
-        foreach (var checkout in plan.Checkouts) {
-            var request = new HandoffProbeRequestDto(
-                checkout, plan.Owner, plan.Name, target.Branch, target.PullRequestNumber, target.HeadIsFork, target.HeadOwner,
-                target.HeadRepo, plan.Commits, localOnly);
-            HandoffProbeReplyDto? reply;
-            try {
-                reply = await Task.Run(() => _ops.ProbeHandoffAsync(request, ct), ct);
-            } catch (Exception ex) when (ex is not OperationCanceledException) {
-                reply = null;
-            }
-
-            var probed = plan with { Checkouts = [checkout] };
-            switch (reply) {
-                case { Refusal: HandoffRefusals.RepoMismatch }:
-                    refused ??= new(NoCheckout(plan.Owner, plan.Name));
-                    continue;
-                case { Refusal: HandoffRefusals.RepoNotAllowed }:
-                    refused ??= new(NotAllowed(checkout));
-                    continue;
-                case { Refusal: not null }: return new(InvalidTarget);
-                case { FetchError: { } detail }:
-                    Console.Error.WriteLine($"kcap: hand-off {(localOnly ? "check" : "origin read")}: {detail}");
-                    return localOnly ? new(CheckoutUnreadable) : new(OriginUnreachable(detail), OriginFailed: true);
-                case { Start: { } start, Completeness: var completeness, MissingCommits: var missing }:
-                    return new(null, start, checkout, StripLabelFor(start, target.Branch), CompletenessNoteFor(completeness, missing),
-                        Plan: probed, FromOrigin: !localOnly);
-                case { NeedsOrigin: true } when localOnly:
-                    return new(null, Checkout: checkout, Label: OriginDecidesLabel, Plan: probed);
-                default: return new(ProbeFailed);
-            }
-        }
-        return refused!;
+    async Task<Evaluation> ProbeAsync(HandoffProbe.Plan plan, bool localOnly, CancellationToken ct) {
+        var verdict = await HandoffProbe.ProbeAsync(plan, localOnly, (request, token) => Task.Run(() => _ops.ProbeHandoffAsync(request, token), token), ct);
+        if (verdict.FetchError is { } detail) Console.Error.WriteLine($"kcap: hand-off {(localOnly ? "check" : "origin read")}: {detail}");
+        var probed = verdict.Checkout is { } checkout ? plan with { Checkouts = [checkout] } : plan;
+        return verdict switch {
+            { Start: { } start } => new(null, start, verdict.Checkout, StripLabelFor(start, plan.Target.Branch),
+                CompletenessNoteFor(verdict.Completeness, verdict.MissingCommits), Plan: probed, FromOrigin: !localOnly),
+            { NeedsOrigin: true } => new(null, Checkout: verdict.Checkout, Label: OriginDecidesLabel, Plan: probed),
+            _ => new(ReasonFor(verdict.Refusal, plan, verdict.Checkout), OriginFailed: verdict.OriginFailed),
+        };
     }
+
+    static string ReasonFor(string? refusal, HandoffProbe.Plan? plan, string? checkout) => refusal switch {
+        HandoffProbe.NoCheckout         => NoCheckout(plan!.Owner, plan.Name),
+        HandoffProbe.NotAllowed         => NotAllowed(checkout!),
+        HandoffProbe.InvalidTarget      => InvalidTarget,
+        HandoffProbe.CheckoutUnreadable => CheckoutUnreadable,
+        HandoffProbe.OriginSignIn       => OriginSignInNeeded,
+        HandoffProbe.OriginTimedOut     => OriginTimedOut,
+        HandoffProbe.OriginOffline      => OriginOffline,
+        HandoffProbe.OriginUnreadable   => OriginUnreadable,
+        _                               => ProbeFailed,
+    };
 
     /// The hand-off's one read of origin, made when the user starts it. Origin's answer is what launches, even
     /// when it has moved on from the start the strip showed: the strip is updated to it first.
-    async Task<bool> CheckOriginAsync(ProbePlan plan) {
+    async Task<bool> CheckOriginAsync(HandoffProbe.Plan plan) {
         _checkingOrigin = true;
         Progress = CheckingOrigin;
         Evaluation result;
@@ -660,35 +621,26 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         return _features = read;
     }
 
-    /// The table's Resume row: the viewer's own session (the listing gives a recording to the owner only),
-    /// recorded on this machine under a known store, with both hops able to carry it and the daemon's probe
-    /// finding the vendor, the directory and that store still usable here. Null when the server or the daemon did not
-    /// answer, which nothing else re-checks while both stay connected.
+    /// The table's Resume row, by <see cref="ResumeInPlace"/>. Null when the server or the daemon did not answer, or
+    /// refused only while the session still runs, which nothing else re-checks while both stay connected.
     async Task<bool?> ResumeOfferedAsync(CancellationToken ct) {
         if (_drafts.ResumeFailed(_session.SessionId)) return false;
-        if (_session is not {
-                Status: "ended", Cwd: { Length: > 0 } cwd, Vendor: { Length: > 0 } vendor,
-                Recording: { MachineId: { Length: > 0 } machine, ConfigDir: { Length: > 0 } store } recording,
-            }) return false;
-        if (_localMachineId?.Invoke() != machine) return false;
-        if (!_serverConnected) return null;
-        if (await FeaturesAsync(ct) is not { } features) return null;
-        if (!features.Contains(ResumeInPlaceWire.Capability)) return false;
-        if (_attach is not { } attach || !HasResume(attach)) return false;
-        if (_snapshot is not { } snapshot || !ServerIdentity.SameServer(snapshot.Daemon.ServerUrl, _appServerUrl)) return false;
-
-        var request = new ResumeProbeRequestDto(_session.SessionId, vendor, cwd, recording.AccountId, store);
-        try {
-            return await Task.Run(() => _ops.ProbeResumeAsync(request, ct), ct) is { } reply ? reply.Refusal is null : null;
-        } catch (Exception ex) when (ex is not OperationCanceledException) {
-            return null;
-        }
+        var refusal = await ResumeInPlace.RefusalAsync(
+            _session, _localMachineId?.Invoke(), token => _serverConnected ? FeaturesAsync(token) : Task.FromResult<IReadOnlySet<string>?>(null),
+            _attach, _snapshot?.Daemon.ServerUrl, _appServerUrl,
+            (request, token) => Task.Run(() => _ops.ProbeResumeAsync(request, token), token), ct);
+        return refusal switch {
+            null                  => true,
+            ResumeInPlace.Unknown => null,
+            _ when HandoffFailureText.RefusesOnlyForNow(refusal) => null,
+            _                     => false,
+        };
     }
 
     /// Relaunches the session's own vendor in its own directory with the launcher's defaults. No placeholder:
     /// the view stays on the session, which turns live when the daemon's row for it replaces the server's.
     async Task ResumeAsync() {
-        if (!ResumeOffered || IsLaunching || IsResuming || _session is not { Cwd: { Length: > 0 } directory, Vendor: { Length: > 0 } vendor })
+        if (!ResumeOffered || IsLaunching || IsResuming || _session is not { Cwd.Length: > 0, Vendor.Length: > 0 })
             return;
         if (Tray.Count > 0) {
             Error = ResumeSendsTextOnly;
@@ -700,18 +652,14 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         Progress = Resuming;
         try {
             var draft = _choices.Capture(Text, []);
-            var request = new LaunchRequest(
-                _daemon.DaemonName, directory, vendor, draft.Text,
-                PermissionMode: HomeViewModel.PermissionModeFor(vendor, HomeViewModel.DefaultPermissionMode),
-                CodexPosture: HomeViewModel.CodexPostureFor(vendor, HostedHarnessCatalog.DefaultCodexSandbox, HostedHarnessCatalog.DefaultCodexApproval),
-                Resume: new ResumeLaunchPayload(sourceId, directory));
+            var request = ResumeInPlace.Launch(_daemon.DaemonName, _session, draft.Text);
             var launchEpoch = _laneEpoch;
             var outcome = await _launch.StartAsync(request, _shutdown);
             if (!outcome.Started) {
                 if (outcome.Unauthorized) _onUnauthorized?.Invoke(launchEpoch);
                 var notice = outcome.Unauthorized ? SignInToHandOff : HandoffFailureText.ResumeFallback(outcome.Error);
-                // Only a refusal rules Resume out: after a sign-in or a dropped connection, nothing was tried.
-                if (!outcome.Unauthorized && HandoffFailureText.IsResumeRefusal(outcome.Error)) _drafts.MarkResumeFailed(sourceId);
+                // Only a lasting refusal rules Resume out: after a sign-in or a dropped connection, nothing was tried.
+                if (!outcome.Unauthorized && HandoffFailureText.RulesOutResume(outcome.Error)) _drafts.MarkResumeFailed(sourceId);
                 if (_disposed) _drafts.HoldFailed(sourceId, draft with { Error = notice });
                 else Error = notice;
                 _recheckAfterLaunch = true;
@@ -816,8 +764,8 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
 
             var request = new LaunchRequest(
                 _daemon.DaemonName, checkout, draft.Vendor, draft.Text, draft.Model, draft.Effort,
-                HomeViewModel.PermissionModeFor(draft.Vendor, draft.PermissionMode!), attachmentIds,
-                HomeViewModel.CodexPostureFor(draft.Vendor, draft.CodexPosture!.Sandbox, draft.CodexPosture.Approval),
+                HostedHarnessCatalog.PermissionModeFor(draft.Vendor, draft.PermissionMode!), attachmentIds,
+                HostedHarnessCatalog.CodexPostureFor(draft.Vendor, draft.CodexPosture!.Sandbox, draft.CodexPosture.Approval),
                 Handoff: start with { SourceSessionId = _session.SessionId }, AccountId: draft.Account?.Id);
             // Captured before the call: a navigation while it is in flight must keep the launch from opening.
             var generation = _navigationGeneration();
@@ -923,7 +871,12 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     }
 
     void TakeBackFailedDraft() {
-        if (_disposed || IsLaunching || _drafts.TakeFailed(_session.SessionId) is not { } failed) return;
+        if (_disposed) return;
+        if (IsLaunching || _drafts.TakeFailed(_session.SessionId) is not { } failed) {
+            // A refusal that holds only for now can bring Resume back with no draft to return.
+            Recheck();
+            return;
+        }
         IsResuming = false;
         Apply(failed);
         _ = ReevaluateAsync(CancellationToken.None);
@@ -949,7 +902,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     /// The listing row a session-only workspace was built from, as the composer reads it.
     public static RepoSessionDto SourceOf(AgentRow row) => new() {
         SessionId = row.SessionId ?? row.Id, Status = row.IsEndedSession ? "ended" : "active",
-        AccessLevel = row.AccessLevel ?? "", Vendor = row.Vendor, Title = row.Title, Cwd = row.WorktreePath ?? row.RepoPath, Branch = row.Branch,
+        Vendor = row.Vendor, Title = row.Title, Cwd = row.WorktreePath ?? row.RepoPath, Branch = row.Branch,
         Owner = row.OwnerUserId is { } owner ? new() { UserId = owner, DisplayName = row.OwnerName, AvatarUrl = row.OwnerAvatarUrl } : null,
         StartedAt = row.CreatedAt, LastActivityAt = row.LastActivityAt ?? row.CreatedAt, EndedAt = row.EndedAt,
         Recording = row.Recording,
@@ -963,29 +916,12 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     static bool HasLocalProbe(AttachStatus status) =>
         status.State == AttachState.Connected && status.Capabilities?.Contains(HandoffWire.LocalProbeCapability) == true;
 
-    static bool HasResume(AttachStatus status) =>
-        status.State == AttachState.Connected && status.Capabilities?.Contains(ResumeInPlaceWire.Capability) == true;
+    static bool HasResume(AttachStatus status) => ResumeInPlace.CanResume(status);
 
     async Task<ActivitySessionDto?> ReadSourceAsync() {
         var summary = await _sessions.ReadSummaryAsync(_session.SessionId, _shutdown);
         return summary is { Outcome: ServerReadOutcome.Ok, Session: { } source } ? source : null;
     }
-
-    /// A verified fork's head, or a head in the session's own repository; anything else, including a
-    /// head the server could not classify, falls back to the recorded branch.
-    internal static Target TargetFor(HandoffContextDto context, string? recordedBranch) {
-        if (context.PullRequest is { HeadRef: { Length: > 0 } headRef } pr) {
-            if (pr is { HeadIsFork: true, HeadOwner: { Length: > 0 } forkOwner, HeadRepo: { Length: > 0 } forkRepo })
-                return new(headRef, pr.Number, true, forkOwner, forkRepo);
-            if (pr.HeadIsFork == false && SameRepository(pr, context))
-                return new(headRef, pr.Number, false, null, null);
-        }
-        return new(recordedBranch, null, false, null, null);
-    }
-
-    static bool SameRepository(HandoffPullRequestDto pr, HandoffContextDto context) =>
-        (pr.HeadOwner is null || string.Equals(pr.HeadOwner, context.RepoOwner, StringComparison.OrdinalIgnoreCase))
-     && (pr.HeadRepo is null || string.Equals(pr.HeadRepo, context.RepoName, StringComparison.OrdinalIgnoreCase));
 
     /// requestedBranch is the target the probe asked for; a start on origin's default branch names it
     /// as the one origin lacks.

@@ -1,6 +1,6 @@
 # kcap CLI
 
-**File paths:** CLI source at `src/Capacitor.Cli/`, shared core at `src/Capacitor.Cli.Core/`, transcript normalization at `src/Capacitor.Models.Transcripts/`, transcript recorder at `src/Capacitor.Cli.Recording/`, daemon at `src/Capacitor.Cli.Daemon/`, desktop app at `src/Capacitor.App/`, npm packages at `npm/`, Claude Code plugin at `kcap/`.
+**File paths:** CLI source at `src/Capacitor.Cli/`, shared core at `src/Capacitor.Cli.Core/`, transcript normalization at `src/Capacitor.Models.Transcripts/`, the tool-call presenter over it at `src/Capacitor.Models.ToolViews/`, transcript recorder at `src/Capacitor.Cli.Recording/`, the usage-data catalog at `src/Capacitor.Telemetry.Catalog/` (dependency-free, so kcap-server references it through its submodule), daemon at `src/Capacitor.Cli.Daemon/`, desktop app at `src/Capacitor.App/`, npm packages at `npm/`, Claude Code plugin at `kcap/`.
 
 **Harness layout:** vendor-specific code lives under `Harness/`. Vendors: Antigravity, Claude, Codex, Copilot, Cursor, Gemini, Grok, Kiro, MistralVibe, Muse, OpenCode, Pi.
 
@@ -18,6 +18,8 @@ Namespaces follow the directory (`Capacitor.Cli.Core.Harness.Codex`, `Capacitor.
 The `kcap` CLI records coding-agent sessions by forwarding hook payloads and transcript data to a
 kcap server. It also hosts an agent daemon for remote agent management and provides PR
 review context via MCP tools.
+
+`docs/telemetry/events.md` — every usage-data event and property; regenerate with `KCAP_UPDATE_EVENTS_FILE=1` and the test.
 
 ## Invariants
 
@@ -90,6 +92,13 @@ running notes file that every PR edits.
   fixes the bytes each id hashes; the server dedups by them, and a session it has already ingested
   is never re-projected. A different derivation would append duplicates on the next re-import, so
   the leaf's fixed vectors pin every row and a change needs a migration, not a bump.
+- **The recorder sends what the recording projections return; the fact projections are a second reader.**
+  `FactProjection` in `Capacitor.Models.Transcripts` describes operations, effects, late results and one
+  charge per use, in event types a server refuses until it is told to take them. Nothing that posts to a
+  server may call it, and the recording projections stay byte for byte what they are, because a session
+  already stored is never projected again. A fact carries the id the recording projection gives the same
+  event, so the two can describe one session. `ToolReplay` only reads: it never runs, approves or answers
+  anything it finds in a history.
 - **The daemon never stops a process in its own process group.** Every `Process.Start` child (Pi,
   Antigravity, ACP agents, git) shares the daemon's group, and a launch agent shares launchd's
   session: a stopped member at the moment a reparented grandchild exits makes the kernel SIGHUP
@@ -128,8 +137,9 @@ running notes file that every PR edits.
   Antigravity, which runs one process per turn, reads every turn's prompt from stdin.
 - **A Claude launch prompt waits for SessionStart with no time limit.** A first-run screen fires no
   hook and reads as a settled composer, so a paste or a retry Enter on a timer answers it and the
-  prompt is lost. With hooks wired only SessionStart, a relayed turn or a fresh agent's transcript
-  releases the hold; a timeout that falls back to pasting undoes this. An enabled plugin with no
+  prompt is lost. With hooks wired only SessionStart, a relayed turn, a fresh agent's transcript or a
+  resumed agent's prompt box standing through the quiet window releases the hold, the box because a
+  starved CPU can lose the notice of an agent that is up; a timeout that falls back to pasting undoes this. An enabled plugin with no
   install record counts as wired, because Claude installs it on the first start, the one this exists
   for, and the project's settings outrank the account's. Do not add more guesses about whether Claude
   will load a plugin: what kcap cannot see counts as wired, because a wrong hold shows its warning and
@@ -181,6 +191,20 @@ running notes file that every PR edits.
   `Equals`, because the host only sends a section when it differs from the last one it sent. A user
   id on the wire carries whether it is the viewer: the host matches the viewer's aliases, so a
   client never has to.
+- **A session row's `id` is the session's kcap id, the same on every lane and across restarts.** A
+  launch mints it (the server for a launch it accepts, the daemon for one it starts with no id);
+  every other session's is a UUIDv5 of the id the server files it under, derived the same way by
+  `KcapSessionIds` here and `KcapSessionId` on the server, which pin the same literals. A resume
+  carries the session's id and never mints. A row that leaves one lane and reaches another comes
+  back under the same id, even when the two lanes report it apart, and two lanes listing one
+  session are one row.
+- **What a `kcap ide` client chooses or sets belongs to its connection.** Subscription ids and the
+  scope are per connection: a host that ever serves several keeps them per connection, and the wire
+  carries no connection handle.
+- **What happened to a thing the `kcap ide` wire names is state on that thing, not a notification.**
+  A launch that fails stays on the agents stream under its id, marked failed with kcap's reason,
+  until something removes it. A client that subscribes later reads it in the snapshot; a
+  notification it was not there to hear would be lost.
 
 ## Tech stack
 
@@ -196,7 +220,7 @@ dotnet build src/Capacitor.Cli/Capacitor.Cli.csproj
 
 ## Test conventions
 
-**Layout:** one test project per prod project, each mirroring that project's directories — `test/Capacitor.Cli.Core.Tests.Unit/`, `test/Capacitor.Cli.Tests.Unit/`, `test/Capacitor.Cli.Daemon.Tests.Unit/`, `test/Capacitor.Models.Transcripts.Tests.Unit/`, plus `test/Capacitor.Cli.Tests.Integration/` and `test/Capacitor.SourceGuards.Tests.Unit/`. A test project references its own prod project and `test/Capacitor.Tests.Helpers/`, never another test project: anything shared across suites goes in Helpers, with a `public` surface (no `InternalsVisibleTo`). Helpers' `Guards/` holds the process-global pins every assembly needs, and Helpers is a global `using` everywhere, so its types need no import.
+**Layout:** one test project per prod project, each mirroring that project's directories — `test/Capacitor.Cli.Core.Tests.Unit/`, `test/Capacitor.Cli.Tests.Unit/`, `test/Capacitor.Cli.Daemon.Tests.Unit/`, `test/Capacitor.Models.Transcripts.Tests.Unit/`, `test/Capacitor.Models.ToolViews.Tests.Unit/`, plus `test/Capacitor.Cli.Tests.Integration/` and `test/Capacitor.SourceGuards.Tests.Unit/`. A test project references its own prod project and `test/Capacitor.Tests.Helpers/`, never another test project: anything shared across suites goes in Helpers, with a `public` surface (no `InternalsVisibleTo`). Helpers' `Guards/` holds the process-global pins every assembly needs, and Helpers is a global `using` everywhere, so its types need no import.
 
 - Throwaway directories come from Helpers' `TempDir` — `using var tmp = new TempDir();` — never a per-class copy. Build paths under it with its own members — `tmp.PathTo(…)` for a path that must not exist yet, `tmp.CreateDir(…)`, `tmp.CreateFile(…)` — not `Path.Combine(tmp.Path, …)` + `Directory.CreateDirectory`/`File.WriteAllText`. When the code under test refuses a symlinked path component, hand it `tmp.GetResolvedPath(…)` instead: a Mac's temp root is under `/var`, a symlink into `/private`, so the plain path is rejected there and nowhere else — CI has no macOS leg to catch it. It is not the default because resolving costs 8 characters of the `sockaddr_un` budget.
 - A file the test will *run* — a stub script, a copied binary — comes from `tmp.CreateExecutable(…)` / `CopyExecutable(…)`, never `CreateFile` + `SetUnixFileMode`. A write handle opened in the test host is copied into whatever child a concurrent test forks, and until that child execs Linux fails the spawn with ETXTBSY; code that swallows a failed spawn turns that into a wrong-value assertion a few milliseconds in. macOS never shows it. A file that only needs the execute bit (a PATH lookup, `access(X_OK)`) is not exposed.
@@ -347,6 +371,11 @@ Description: **before writing it, open [.github/PULL_REQUEST_TEMPLATE.md](.githu
   open something, such as a URL, a file or a linked image. Actions of equal rank that sit together in
   one row, such as a message's Copy and marks, share one variant, so their size, padding and hover
   match; actions of different ranks keep the variant their rank gives them.
+- Focus rings: the keyboard focus ring follows a key press, never a click. Code that moves focus
+  takes its method from `InputModality.Method()` and never names `NavigationMethod.Tab` or
+  `Directional`; a style draws a focus rim on `:focus-visible`, or on the `focusVisibleWithin`
+  class (`FocusVisibleWithin.IsEnabled`) for a container. Plain `:focus` is for text fields only.
+  `KeyboardFocusRingGuardTests` enforces both.
 - Contrast and accessibility: when designing, adding or changing UI, use APCA as the main check
   for text contrast, accounting for font size, weight and polarity (light on dark or dark on
   light). Do not hold all text to one APCA threshold: the Lc a piece of text needs depends on its

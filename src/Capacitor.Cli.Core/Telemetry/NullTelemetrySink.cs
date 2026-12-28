@@ -4,7 +4,7 @@ namespace Capacitor.Cli.Core.Telemetry;
 sealed class NullTelemetrySink : ITelemetrySink {
     public void Enqueue(TelemetryEvent e) { }
 
-    public Task<bool> FlushAsync(string distinctId, string? orgGroup, TimeSpan budget) =>
+    public Task<bool> FlushAsync(string distinctId, TimeSpan budget) =>
         Task.FromResult(true);
 
     public void Discard() { }

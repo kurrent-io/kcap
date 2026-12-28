@@ -1,0 +1,11 @@
+{
+  "jsonrpc": "2.0",
+  "id": 5,
+  "method": "agents/subscribe",
+  "params": {
+    "subscription_id": "agents-1",
+    "git_roots": [
+      "/home/dev/src/app"
+    ]
+  }
+}

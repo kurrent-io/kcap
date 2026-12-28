@@ -13,6 +13,7 @@ public sealed class LocalEmbeddingProgress(LocalEmbeddingChoice? asked = null) :
     string? _removed;
 
     const string BuiltinName = "the built-in model";
+    const string CohereName = "Cohere";
     const string KeywordAsChosen = "Search by keyword, as chosen.";
 
     public InstallRow Row { get; } = new();
@@ -50,6 +51,12 @@ public sealed class LocalEmbeddingProgress(LocalEmbeddingChoice? asked = null) :
     }
 
     public string? SkipMessage {
+        get;
+        private set => this.RaiseAndSetIfChanged(ref field, value);
+    }
+
+    /// The step ended with Cohere, through the server's Cohere connection.
+    public bool Cohere {
         get;
         private set => this.RaiseAndSetIfChanged(ref field, value);
     }
@@ -144,6 +151,16 @@ public sealed class LocalEmbeddingProgress(LocalEmbeddingChoice? asked = null) :
                 Model           = BuiltinName;
                 ReplacedModel   = root.Str("replaced_model");
                 ConfiguredModel = BuiltinName;
+                SkipCode        = null;
+                SkipMessage     = null;
+                End(RowState.Done);
+                break;
+            case "embeddings_configured" when root.Str("provider") == "cohere":
+                Builtin         = false;
+                Cohere          = true;
+                Model           = CohereName;
+                ReplacedModel   = root.Str("replaced_model");
+                ConfiguredModel = CohereName;
                 SkipCode        = null;
                 SkipMessage     = null;
                 End(RowState.Done);

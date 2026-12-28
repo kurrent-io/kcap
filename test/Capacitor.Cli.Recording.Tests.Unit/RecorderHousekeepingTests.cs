@@ -3,11 +3,13 @@ using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
+using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Harness.Titles;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.RepoInstructions;
 using Capacitor.Cli.Core.Workspace;
+using Capacitor.Cli.Recording.Harness.MistralVibe;
 using Capacitor.Cli.Recording.PrDetection;
 using Microsoft.Extensions.Time.Testing;
 using WireMock.RequestBuilders;
@@ -41,10 +43,10 @@ public class RecorderHousekeepingTests {
 
     RecorderHousekeeping MuseHousekeeping(
         string transcript, string serverUrl = "http://127.0.0.1:1", string vendor = "muse", Action<string>? log = null, Action? beat = null,
-        Func<Func<Task>, Task>? carry = null) => new(
-        new RecordingSource(Session, null, transcript, vendor, null), skipTitle: false, parentPid: null, _host,
+        Func<Func<Task>, Task>? carry = null, string? agentId = null, TimeProvider? time = null) => new(
+        new RecordingSource(Session, agentId, transcript, vendor, null), skipTitle: false, parentPid: null, _host,
         Config.Root, Resolutions.At(serverUrl, Config.Root), TestHarnesses.Under(Home), new FixedCapacitorHttpClient(),
-        new GitProviderRouter(), TimeProvider.System, new AccountStore(Config.PathTo("accounts")), Home, log ?? (_ => { }), beat ?? (() => { })) {
+        new GitProviderRouter(), time ?? TimeProvider.System, new AccountStore(Config.PathTo("accounts")), Home, log ?? (_ => { }), beat ?? (() => { })) {
         Carry = carry,
     };
 
@@ -85,6 +87,90 @@ public class RecorderHousekeepingTests {
 
         await Assert.That(await housekeeping.PostLinkedPullRequestAsync(Session, Pr, createdInSession: true, CancellationToken.None)).IsTrue();
         await Assert.That(sentInside).IsEqualTo(1);
+    }
+
+    /// <summary>One journal record, as Vibe writes it: the turn's newest message beside the state the turn is in.</summary>
+    static string TurnDelta(string turn, string status) =>
+        """{"type":"projection_delta","payload":{"delta":[{"op":"append_entry","entry":{"id":"TURN-STATUS","type":"message","role":"assistant","content":"x"}},{"op":"set_envelope","state":{"latestTurn":{"id":"TURN","status":"STATUS"}}}]}}"""
+            .Replace("TURN", turn).Replace("STATUS", status);
+
+    static async Task TickAsync(RecorderHousekeeping housekeeping, string transcript) {
+        housekeeping.RefreshTranscript(transcript);
+        await housekeeping.AfterDrainAsync(Delivered(transcript), transcript, [], CancellationToken.None);
+    }
+
+    static WatchState Delivered(string transcript) => new() { LinesProcessed = File.ReadAllLines(transcript).Length };
+
+    /// <summary>The store names a turn finished in the same write as its last message, so the stop goes out once
+    /// that message is drained, and once for each turn.</summary>
+    [Test]
+    public async Task Each_finished_vibe_turn_posts_one_stop() {
+        using var server     = Answering("/hooks/stop", 200);
+        var       transcript = Tmp.PathTo("live/s.jsonl");
+        var       journal    = Tmp.CreateFile("store/journal/1.jsonl", new[] { TurnDelta("turn-1", "in_progress") });
+        MistralVibeLiveTranscript.Follow(Tmp.PathTo("store"), transcript, model: null);
+        // The stop has one attempt with a real deadline, which a slow runner can outlast.
+        var housekeeping = MuseHousekeeping(transcript, server.Url!, vendor: "mistral-vibe", time: new FakeTimeProvider());
+
+        await TickAsync(housekeeping, transcript);
+        await Assert.That(server.LogEntries).IsEmpty();
+
+        File.AppendAllLines(journal, [TurnDelta("turn-1", "completed")]);
+        var beforeTheLastMessage = Delivered(transcript);
+        housekeeping.RefreshTranscript(transcript);
+        await housekeeping.AfterDrainAsync(beforeTheLastMessage, transcript, [], CancellationToken.None);
+        await Assert.That(server.LogEntries).IsEmpty().Because("the server has not taken the turn's last message yet");
+
+        await TickAsync(housekeeping, transcript);
+        await TickAsync(housekeeping, transcript);
+
+        var stop = JsonNode.Parse(server.LogEntries.Single().RequestMessage.Body!)!;
+        await Assert.That((string?)stop["session_id"]).IsEqualTo(Session);
+        await Assert.That((string?)stop["hook_event_name"]).IsEqualTo("Stop");
+
+        File.AppendAllLines(journal, [TurnDelta("turn-2", "in_progress")]);
+        await TickAsync(housekeeping, transcript);
+        await Assert.That(server.LogEntries.Count).IsEqualTo(1);
+
+        File.AppendAllLines(journal, [TurnDelta("turn-2", "completed")]);
+        await TickAsync(housekeeping, transcript);
+        await Assert.That(server.LogEntries.Count).IsEqualTo(2);
+    }
+
+    /// <summary>A subagent's turn ending says nothing about whether its parent is waiting.</summary>
+    [Test]
+    public async Task A_vibe_subagents_finished_turn_posts_no_stop() {
+        using var server     = Answering("/hooks/stop", 200);
+        var       transcript = Tmp.PathTo("live/child.jsonl");
+        Tmp.CreateFile("child-1/journal/1.jsonl", new[] { TurnDelta("turn-1", "completed") });
+        MistralVibeLiveTranscript.Follow(Tmp.PathTo("child-1"), transcript, model: null);
+
+        await TickAsync(MuseHousekeeping(transcript, server.Url!, vendor: "mistral-vibe", agentId: "child-1"), transcript);
+
+        await Assert.That(server.LogEntries).IsEmpty();
+    }
+
+    /// <summary>A child store names its own parent, so a subagent is recorded even when the parent's history stops naming it.</summary>
+    [Test]
+    public async Task A_vibe_subagent_its_parent_never_names_is_recorded_once() {
+        using var server     = SubagentStartAnswers(200);
+        var       transcript = Tmp.PathTo("live/s.jsonl");
+        var       time       = new FakeTimeProvider();
+        Tmp.CreateFile("store/parent-1/journal/1.jsonl", new[] { TurnDelta("turn-1", "in_progress") });
+        Tmp.CreateFile("store/child-abc1/journal/1.jsonl", new[] { TurnDelta("turn-1", "in_progress") });
+        Tmp.CreateFile("store/child-abc1/listing-summary.json",
+            """{"entry":{"identity":{"kind":"subagent","root_session_id":"parent-1","parent_session_id":"parent-1"}}}""");
+        MistralVibeLiveTranscript.Follow(Tmp.PathTo("store/parent-1"), transcript, model: null);
+        var housekeeping = MuseHousekeeping(transcript, server.Url!, vendor: "mistral-vibe", time: time);
+
+        for (var i = 0; i < 4; i++) {
+            await TickAsync(housekeeping, transcript);
+            time.Advance(TimeSpan.FromSeconds(4));
+        }
+
+        var start = JsonNode.Parse(server.LogEntries.Single().RequestMessage.Body!)!;
+        await Assert.That((string?)start["agent_id"]).IsEqualTo("abc1");
+        await Assert.That(_host.Started.Single().AgentId).IsEqualTo("abc1");
     }
 
     static readonly string[] LinkFields = ["owner", "repo_name", "pr_number", "pr_title", "pr_url", "pr_head_ref", "branch"];
@@ -208,7 +294,7 @@ public class RecorderHousekeepingTests {
 
         await housekeeping.BeforeDrainAsync(state, CancellationToken.None);
 
-        await Assert.That(state.LastHarnessTitleProbe).IsNotEqualTo(default(DateTimeOffset));
+        await Assert.That(state.LastHarnessTitleProbe).IsNotEqualTo(default);
     }
 
     /// <summary>The instruction files are read and uploaded beside the watch loop, so a slow read holds up no drain.</summary>
@@ -301,5 +387,61 @@ public class RecorderHousekeepingTests {
 
         await Assert.That(_host.WorkspaceDrains).IsEqualTo(2);
         await Assert.That(childHost.WorkspaceDrains).IsEqualTo(0);
+    }
+
+    string AntigravityTranscript(string conversationId) =>
+        Tmp.PathTo(Path.Combine("antigravity", "brain", conversationId, ".system_generated", "logs", "transcript_full.jsonl"));
+
+    RecorderHousekeeping AntigravityHousekeeping(string conversationId, string serverUrl, TimeProvider? time = null) => new(
+        new RecordingSource(Guid.Parse(conversationId).ToString("N"), null, AntigravityTranscript(conversationId), "antigravity", null),
+        skipTitle: true, parentPid: null, _host, Config.Root, Resolutions.At(serverUrl, Config.Root), TestHarnesses.Under(Home),
+        new FixedCapacitorHttpClient(), new GitProviderRouter(), time ?? TimeProvider.System, new AccountStore(Config.PathTo("accounts")),
+        Home, _ => { }, () => { });
+
+    /// <summary>A <c>run_workflow</c> worker, or a subagent spawned by a <c>GENERIC</c> step, is named by no parent
+    /// transcript line the parent's recorder links from; the child's own database names the parent instead.</summary>
+    [Test]
+    public async Task An_antigravity_conversation_links_itself_once_under_the_parent_its_database_names() {
+        using var server = Answering("/hooks/antigravity/subagent-link", 200);
+        _host.AntigravityLineage = db => new AntigravityLineage(Path.GetFileNameWithoutExtension(db) == Child ? Session : null);
+        var (child, childState) = (AntigravityHousekeeping(Child, server.Url!), new WatchState());
+        var (top, topState)     = (AntigravityHousekeeping(Session, server.Url!), new WatchState());
+
+        for (var i = 0; i < 2; i++) {
+            await child.AfterDrainAsync(childState, AntigravityTranscript(Child), ["{}"], CancellationToken.None);
+            await top.AfterDrainAsync(topState, AntigravityTranscript(Session), ["{}"], CancellationToken.None);
+        }
+
+        var links = server.LogEntries.Select(e => JsonNode.Parse(e.RequestMessage.Body!)!).ToList();
+        await Assert.That(links.Count).IsEqualTo(1);
+        await Assert.That(links[0]["session_id"]!.GetValue<string>()).IsEqualTo(Session);
+        await Assert.That(links[0]["agent_id"]!.GetValue<string>()).IsEqualTo(ChildAgent);
+    }
+
+    /// <summary>A child's database can name its parent only after the child's last transcript line drained, so the
+    /// link is retried on ticks that read nothing, once a gap, and on the final drain.</summary>
+    [Test]
+    public async Task A_link_the_database_could_not_give_yet_is_retried_without_new_lines() {
+        using var server = Answering("/hooks/antigravity/subagent-link", 200);
+        var time     = new FakeTimeProvider();
+        AntigravityLineage? lineage = null;
+        _host.AntigravityLineage = _ => lineage;
+        var retried  = AntigravityHousekeeping(Child, server.Url!, time);
+        var atTheEnd = AntigravityHousekeeping(Child, server.Url!, time);
+        var (retriedState, endState) = (new WatchState(), new WatchState());
+
+        await retried.AfterDrainAsync(retriedState, AntigravityTranscript(Child), ["{}"], CancellationToken.None);
+        await atTheEnd.AfterDrainAsync(endState, AntigravityTranscript(Child), ["{}"], CancellationToken.None);
+        lineage = new AntigravityLineage(Session);
+
+        await retried.AfterDrainAsync(retriedState, AntigravityTranscript(Child), [], CancellationToken.None);
+        await Assert.That(server.LogEntries.Count).IsEqualTo(0);
+
+        time.Advance(RecorderHousekeeping.AntigravityLineageRetryGap);
+        await retried.AfterDrainAsync(retriedState, AntigravityTranscript(Child), [], CancellationToken.None);
+        await atTheEnd.AfterFinalDrainAsync(endState, [], time.GetTimestamp(), CancellationToken.None);
+
+        await Assert.That(server.LogEntries.Count).IsEqualTo(2);
+        await Assert.That(retriedState.AntigravityParentSettled && endState.AntigravityParentSettled).IsTrue();
     }
 }

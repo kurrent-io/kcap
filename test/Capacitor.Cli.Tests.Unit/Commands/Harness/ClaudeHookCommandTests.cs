@@ -20,6 +20,7 @@ using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Harness.Claude;
 using Capacitor.Cli.Plans;
 using Capacitor.Cli.Recording.PrDetection;
+using Capacitor.Cli.SessionStartMemory;
 
 namespace Capacitor.Cli.Tests.Unit.Commands.Harness;
 
@@ -68,7 +69,7 @@ public class ClaudeHookCommandTests {
     // Repo detection spawns git when the cwd is on disk, and those probes are capped at the
     // remaining hook budget. A slow one leaves nothing for the POST, the event is spooled, and
     // an assertion on the live request never sees it.
-    static string AbsentCwd(TempDir tmp) => tmp.PathTo("missing").Replace("\\", "\\\\");
+    static string AbsentCwd(TempDir tmp) => tmp.PathTo("missing").Replace("\\", @"\\");
 
     [Before(Test)]
     public void ThrottleNudgeForThisRoot() => ThrottleHarnessNudge(Config.Root);
@@ -921,6 +922,32 @@ public class ClaudeHookCommandTests {
         await Assert.That(fx.MemoryIndexRequestCount).IsEqualTo(1); // NOT re-fetched
     }
 
+    /// <summary>A compaction drops what SessionStart gave the agent, so each one is a delivery of its own: the
+    /// startup start has already spent the session's lease, which is what a second compaction would also meet.</summary>
+    [Test, NotInParallel]
+    public async Task every_compaction_gives_a_hosted_agent_its_memory_flows_and_wake_up_steering_again() {
+        using var fx = new Fixture(Config.Root) {
+            RespondJson         = "{}",
+            MemoryIndexBody     = """[{"memory_id":"m1","slug":"s","audience":"org","description":"d","kind":"preference"}]""",
+            FlowDefinitionsBody = ProactiveCatalog,
+            Hosted              = HostedNonParticipant,
+            TakesWakeUps        = true
+        };
+        fx.RegisterClaudeMcpServer("kcap-flows");
+        var sid = Guid.NewGuid().ToString("N");
+
+        foreach (var source in new[] { "startup", "compact", "compact" }) {
+            var (exit, stdout) = await RunCapturingStdoutAsync(() =>
+                fx.HandleAsync($$"""{"hook_event_name":"SessionStart","session_id":"{{sid}}","cwd":"{{AbsentCwd(Tmp)}}","source":"{{source}}"}"""));
+
+            await Assert.That(exit).IsEqualTo(0);
+            var ctx = JsonNode.Parse(stdout)!["hookSpecificOutput"]!["additionalContext"]!.GetValue<string>();
+            await Assert.That(ctx).Contains("Team memory");
+            await Assert.That(ctx).Contains("- code-review: After a change is complete.");
+            await Assert.That(ctx).Contains(SessionStartFlowsLane.WakeUpNudge);
+        }
+    }
+
     /// <summary>A failed SessionStart POST answers without waiting for the memory lane, and the lane failing
     /// afterwards writes nothing: a late line would land in whatever else shares the process's stderr.
     /// Redirects the process-global Console.Error, so it runs alone.</summary>
@@ -1308,7 +1335,9 @@ public class ClaudeHookCommandTests {
             ["tool_input"]      = input ?? new JsonObject(),
         }.ToJsonString();
 
-    static JsonObject CompletedUpdate => new() { ["taskId"] = "1", ["status"] = "completed" };
+    static string LedgerPayload(string sid, string command) => TaskListPayload(sid, "Bash", new JsonObject { ["command"] = command });
+    static string LedgerStart(string sid) => LedgerPayload(sid, "printf '# SDD ledger\\n' > progress.md");
+    static string LedgerDone(string sid) => LedgerPayload(sid, "echo \"Task 1: complete\" >> progress.md");
 
     static async Task<string> TaskListOnce(Fixture fx, string payload) {
         var stdout = new StringWriter();
@@ -1322,16 +1351,16 @@ public class ClaudeHookCommandTests {
         fx.RegisterClaudeMcpServer("kcap-plans");
         var sid = Guid.NewGuid().ToString();
 
-        var created       = await TaskListOnce(fx, TaskListPayload(sid, "TaskCreate"));
-        var createdAgain  = await TaskListOnce(fx, TaskListPayload(sid, "TaskCreate"));
-        var completed     = await TaskListOnce(fx, TaskListPayload(sid, "TaskUpdate", CompletedUpdate));
-        var completedNext = await TaskListOnce(fx, TaskListPayload(sid, "TaskUpdate", CompletedUpdate));
+        var created       = await TaskListOnce(fx, LedgerStart(sid));
+        var createdAgain  = await TaskListOnce(fx, LedgerStart(sid));
+        var completed     = await TaskListOnce(fx, LedgerDone(sid));
+        var completedNext = await TaskListOnce(fx, LedgerDone(sid));
 
         var output = JsonNode.Parse(created)!["hookSpecificOutput"]!;
         await Assert.That(output["hookEventName"]!.GetValue<string>()).IsEqualTo("PostToolUse");
         await Assert.That(output["additionalContext"]!.GetValue<string>()).Contains("`set_plan_tasks`");
         await Assert.That(createdAgain).IsEqualTo("");
-        await Assert.That(JsonNode.Parse(completed)!["hookSpecificOutput"]!["additionalContext"]!.GetValue<string>()).Contains("complete");
+        await Assert.That(JsonNode.Parse(completed)!["hookSpecificOutput"]!["additionalContext"]!.GetValue<string>()).Contains("finished task");
         await Assert.That(completedNext).IsEqualTo("");
         await Assert.That(fx.Sent).IsEmpty();
     }
@@ -1344,8 +1373,8 @@ public class ClaudeHookCommandTests {
 
         await TaskListOnce(fx, TaskListPayload(sid, "mcp__plugin_kcap_kcap-plans__set_plan_tasks"));
 
-        await Assert.That(await TaskListOnce(fx, TaskListPayload(sid, "TaskCreate"))).IsEqualTo("");
-        await Assert.That(await TaskListOnce(fx, TaskListPayload(sid, "TaskUpdate", CompletedUpdate))).IsEqualTo("");
+        await Assert.That(await TaskListOnce(fx, LedgerStart(sid))).IsEqualTo("");
+        await Assert.That(await TaskListOnce(fx, LedgerDone(sid))).IsEqualTo("");
     }
 
     [Test]
@@ -1405,7 +1434,7 @@ public class ClaudeHookCommandTests {
     public async Task task_list_stays_silent_when_kcap_plans_is_not_registered() {
         using var fx = new Fixture(Config.Root);
 
-        await Assert.That(await TaskListOnce(fx, TaskListPayload(Guid.NewGuid().ToString(), "TaskCreate"))).IsEqualTo("");
+        await Assert.That(await TaskListOnce(fx, LedgerStart(Guid.NewGuid().ToString()))).IsEqualTo("");
     }
 
     [Test]
@@ -1413,7 +1442,7 @@ public class ClaudeHookCommandTests {
         using var fx = new Fixture(Config.Root, profile: new Profile { DisablePlansNudge = true });
         fx.RegisterClaudeMcpServer("kcap-plans");
 
-        await Assert.That(await TaskListOnce(fx, TaskListPayload(Guid.NewGuid().ToString(), "TaskCreate"))).IsEqualTo("");
+        await Assert.That(await TaskListOnce(fx, LedgerStart(Guid.NewGuid().ToString()))).IsEqualTo("");
     }
 
     const string NextWorkAck =
@@ -1925,7 +1954,7 @@ public class ClaudeHookCommandTests {
         var nested = tmp.CreateDir("nested", "dir");
 
         using var fx = new Fixture(Config.Root);
-        await fx.HandleAsync($$"""{"hook_event_name":"SessionStart","session_id":"{{Sid}}","cwd":"{{nested.Path.Replace("\\", "\\\\")}}"}""");
+        await fx.HandleAsync($$"""{"hook_event_name":"SessionStart","session_id":"{{Sid}}","cwd":"{{nested.Path.Replace("\\", @"\\")}}"}""");
 
         var posted = fx.Sent.Single(s => s.StartsWith("/hooks/session-start|", StringComparison.Ordinal));
         var body   = JsonNode.Parse(posted[(posted.IndexOf('|') + 1)..]);
@@ -2772,6 +2801,9 @@ public class ClaudeHookCommandTests {
 
         public string FlowDefinitionsBody { get; init; } = """{"definitions":[]}""";
 
+        /// <summary>Whether the server answers the wake-up probe as one with the feature on; otherwise the route is unknown.</summary>
+        public bool TakesWakeUps { get; init; }
+
         /// <summary>What the daemon exported into the session, as the hook reads it.</summary>
         public HostedAgent Hosted { get; init; } = HostedAgent.Terminal;
 
@@ -2907,6 +2939,9 @@ public class ClaudeHookCommandTests {
             _memoryServer.Given(Request.Create().WithPath("/api/flows/definitions").UsingGet())
                 .RespondWith(Response.Create().WithStatusCode(200)
                     .WithHeader("Content-Type", "application/json").WithBody(FlowDefinitionsBody));
+
+            if (TakesWakeUps)
+                _memoryServer.Given(Request.Create().WithPath("/api/wakeups").UsingGet()).RespondWith(Response.Create().WithStatusCode(400));
         }
 
         /// <summary>Installs the kcap plugin under the fixture's home with a bundled .mcp.json naming

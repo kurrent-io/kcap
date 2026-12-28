@@ -5,6 +5,7 @@ using System.Reactive.Subjects;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Pages;
 using Capacitor.Cli.Core.Plans;
 using Capacitor.Cli.Core.WorkItems;
 using Capacitor.Remote.Models;
@@ -49,7 +50,7 @@ public class RemoteSessionViewModelTests {
         /// A row the server lists with no daemon behind it: ended, or live in a terminal.
         public static AgentRow ServerRow(string sessionId = "s1", string status = "ended", bool parked = false, bool hosted = false) =>
             AgentRow.FromServer(new Capacitor.Remote.Models.RepoSessionDto {
-                SessionId = sessionId, Status = status, AccessLevel = "full", Vendor = "claude", Title = "Desktop app RAM growth",
+                SessionId = sessionId, Status = status, Vendor = "claude", Title = "Desktop app RAM growth",
                 Owner = new() { UserId = "u1", DisplayName = "Alexey" },
                 StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch.AddHours(1),
                 EndedAt = status == "ended" ? DateTimeOffset.UnixEpoch.AddHours(1) : null,
@@ -67,13 +68,13 @@ public class RemoteSessionViewModelTests {
                 Func<AgentRow, HandoffComposerViewModel>? handoff = null, HandoffOutcomeReader? handoffOutcomes = null,
                 IPageContentSource? pageContent = null, IUrlOpener? opener = null, bool? webView = null, bool inAppPages = true,
                 IObservable<SessionModelCatalog>? models = null,
-                IHeldMessagesApi? heldMessages = null) {
+                IHeldMessagesApi? heldMessages = null, DesktopUsage? usage = null) {
             Directory.Rows.AddOrUpdate(row);
             return new RemoteSessionViewModel(row, Directory, Access, Permissions, Actions, Lane, FakeSessionEvents.Paged(_ => Task.FromResult(Detail)), opener ?? new RecordingOpener(), Time, WorkSource, () => new FakeTerminalSurface(), planArtifacts, commands, pullRequests: pullRequests, plans: plans, readSubagent: readSubagent, readings: readings,
                 remoteAgents: Remote, notifier: Notifier, serverSessions: Sessions, handoff: handoff, handoffOutcomes: handoffOutcomes,
                 pageContent: pageContent, pageLinks: webView is null ? null : new PageLinkRouter(() => "https://a.kcap.ai"),
                 webView: webView is { } available ? new FixedWebViewAvailability(available) : null, inAppPages: () => inAppPages, heldMessages: heldMessages,
-                models: models);
+                models: models, usage: usage);
         }
 
         /// One chat poll: the pane reads its feed on the timer this harness owns.
@@ -280,11 +281,11 @@ public class RemoteSessionViewModelTests {
     }
 
     [Test]
-    public async Task A_server_only_session_below_full_access_keeps_its_branch_unknown() {
+    public async Task A_server_only_session_without_a_branch_shows_it_unknown() {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
             h.WorkSource.Default = WorkContextRead.Of(WorkContextReadKind.Ready) with { Summary = new SessionSummaryDto { SessionId = "s1" } };
-            var vm = h.Build(Harness.ServerRow() with { AccessLevel = "overview", Branch = null });
+            var vm = h.Build(Harness.ServerRow() with { Branch = null });
             try {
                 await WaitUntilAsync(() => vm.WorkContext.Phase == WorkContextPhase.NoWorkItem, what: "summary read");
                 await Assert.That(vm.WorkContext.Branch).IsEqualTo("—");
@@ -749,33 +750,15 @@ public class RemoteSessionViewModelTests {
         });
     }
 
-    /// The listing shares a teammate's session at the level the server grants; below full there is no
-    /// chat to subscribe to, and the note says so instead of reporting a lost access.
     [Test]
-    public async Task A_shared_server_row_below_full_access_opens_without_a_chat_lease() {
+    public async Task A_refused_lease_on_a_server_row_shows_the_denied_note() {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
-            var vm = h.Build(Harness.ServerRow("s1") with { AccessLevel = "overview" });
+            h.Lane.AccessWatchHandler = _ => Task.FromResult(HubCallOutcome.Denied("Session not visible to caller"));
+            var vm = h.Build(Harness.ServerRow("s1"));
 
-            await Task.Delay(100);
-            await Assert.That(vm.Access).IsEqualTo(RemoteSessionAccess.Denied);
-            await Assert.That(vm.AccessNote).Contains("overview");
-            await Assert.That(h.Lane.ChatSubscribes).DoesNotContain("s1");
-            await vm.TeardownAsync();
-        });
-    }
-
-    /// Below full access the chat pane, and the composer in it, is hidden, so the note carries the reason.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task An_ended_row_below_full_access_says_why_it_cannot_be_handed_off() {
-        await RunOnUiAsync(async () => {
-            using var h = new Harness();
-            using var handoff = new HandoffComposerFixture();
-            var vm = h.Build(Harness.ServerRow("s1") with { AccessLevel = "overview" }, handoff: handoff.Build);
-
-            await Assert.That(vm.AccessNote).IsEqualTo(
-                "Shared with you at overview access only · open it in web · You need full access to this session to hand it off");
+            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Denied, what: "the refusal");
+            await Assert.That(vm.AccessNote).IsEqualTo("You no longer have access to this session");
             await vm.TeardownAsync();
         });
     }
@@ -1252,6 +1235,26 @@ public class RemoteSessionViewModelTests {
             // than replacing them, so a dropped lane does not blank the transcript.
             await Assert.That(vm.ShowsChatPane).IsTrue();
             await Assert.That(vm.AccessNote).IsEqualTo("Not connected to the server");
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// The app's own move to a tab, as when a session follows its row to this lane, sends nothing.
+    [Test]
+    public async Task Switching_tabs_reports_another_machines_session_and_a_programmatic_switch_sends_nothing() {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            using var probe = new UsageProbe();
+            var vm = h.Build(Harness.Row(vendor: "claude"), usage: probe.Usage);
+            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
+
+            vm.ShowTerminal();
+            await vm.ShowChatCommand.Execute();
+            await vm.ShowChatCommand.Execute();
+            await vm.ShowTerminalCommand.Execute();
+
+            await Assert.That(probe.Values("tab_viewed", "tab")).IsEquivalentTo(["chat", "terminal"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            await Assert.That(probe.Values("tab_viewed", "origin")).IsEquivalentTo(["other_machine", "other_machine"]);
             await vm.TeardownAsync();
         });
     }
@@ -1734,14 +1737,15 @@ public class RemoteSessionViewModelTests {
     public async Task A_remote_session_with_a_document_shows_the_artefacts_tab_without_a_pane() {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
-            var source = new FakePlanArtifactSource();
-            source.Default = new PlanArtifactsRead(SessionPlansReadKind.Ready, new PlanArtifactsResponseDto {
-                Artifacts = [new PlanArtifactDto {
-                    ArtifactId = "a", Kind = "plan", Title = "p", Source = "declared", SessionId = "0123456789abcdef0123456789abcdef", Path = "docs/p.md",
-                    Content = "# p", ContentState = "ok", IsComplete = true, IsConfirmed = true, ContentHash = "h", Version = 1,
-                    DiscoveredAt = DateTimeOffset.UnixEpoch, Confidence = "high", Reason = "declared", IsPrimary = true,
-                }],
-            });
+            var source = new FakePlanArtifactSource {
+                Default = new PlanArtifactsRead(SessionPlansReadKind.Ready, new PlanArtifactsResponseDto {
+                    Artifacts = [new PlanArtifactDto {
+                        ArtifactId = "a", Kind = "plan", Title = "p", Source = "declared", SessionId = "0123456789abcdef0123456789abcdef", Path = "docs/p.md",
+                        Content = "# p", ContentState = "ok", IsComplete = true, IsConfirmed = true, ContentHash = "h", Version = 1,
+                        DiscoveredAt = DateTimeOffset.UnixEpoch, Confidence = "high", Reason = "declared", IsPrimary = true,
+                    }],
+                }),
+            };
             var vm = h.Build(Harness.Row(sessionId: "0123456789abcdef0123456789abcdef"), source);
             await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
             await (vm.Artefacts.PendingReadForTesting ?? Task.CompletedTask);
@@ -1847,7 +1851,7 @@ public class RemoteSessionViewModelTests {
             await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
             await Task.Delay(50);
             documents.SetResult(PlanArtifactsRead.Of(SessionPlansReadKind.Unavailable));
-            pages.SetResult(Capacitor.Cli.Core.Pages.SessionPagesRead.Of(SessionPlansReadKind.Unavailable));
+            pages.SetResult(SessionPagesRead.Of(SessionPlansReadKind.Unavailable));
 
             await WaitUntilAsync(() => source.Requested.Count == 2 && source.RequestedPages.Count == 2, what: "re-read after the unavailable answer");
             await (vm.Artefacts.PendingReadForTesting ?? Task.CompletedTask);
@@ -2026,32 +2030,48 @@ public class RemoteSessionViewModelTests {
         });
     }
 
-    /// A later level reaches the same composer, so what the user typed survives the re-check.
+    /// A later revision of the source reaches the same composer, so what the user typed survives the re-check.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task An_ended_row_revision_refreshes_the_composer_without_rebuilding_it() {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
             using var handoff = new HandoffComposerFixture();
-            var vm = h.Build(Harness.ServerRow() with { AccessLevel = "overview" }, handoff: handoff.Build);
+            var vm = h.Build(Harness.ServerRow(), handoff: handoff.Build);
             var composer = vm.Chat.Handoff!;
-            await WaitUntilAsync(() => composer.DisabledReason is not null, what: "the first check");
-            await Assert.That(composer.DisabledReason).IsEqualTo(HandoffComposerViewModel.NeedsFullAccess);
-            await Assert.That(handoff.Ops.Probes).IsEmpty();
+            await WaitUntilAsync(() => composer.ProbedStart is not null, what: "the first probe");
+            await Assert.That(handoff.Ops.Probes).Count().IsEqualTo(1);
             composer.Text = "keep going";
 
-            h.Directory.Rows.AddOrUpdate(Harness.ServerRow());
+            h.Directory.Rows.AddOrUpdate(Harness.ServerRow() with { Title = "Renamed" });
 
-            await WaitUntilAsync(() => composer.ProbedStart is not null, what: "the probe after the listing's level");
-            await Assert.That(composer.DisabledReason).IsNull();
-            await Assert.That(handoff.Ops.Probes).Count().IsEqualTo(1);
+            await WaitUntilAsync(() => handoff.Ops.Probes.Count == 2, what: "the probe after the revision");
             await Assert.That(composer.Text).IsEqualTo("keep going");
             await Assert.That(vm.Chat.Handoff).IsSameReferenceAs(composer);
 
-            h.Directory.Rows.AddOrUpdate(Harness.ServerRow() with { LastActivityAt = DateTime.UnixEpoch.AddHours(2) });
+            h.Directory.Rows.AddOrUpdate(Harness.ServerRow() with { Title = "Renamed", LastActivityAt = DateTime.UnixEpoch.AddHours(2) });
             await Task.Delay(50);
-            await Assert.That(handoff.Ops.Probes).Count().IsEqualTo(1);
+            await Assert.That(handoff.Ops.Probes).Count().IsEqualTo(2);
             await Assert.That(handoff.Built).Count().IsEqualTo(1);
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// <summary>A pinned row carries no recording; once the listing brings it, the composer re-reads its source, which is
+    /// what offers Resume on the recording machine.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_row_gaining_its_recording_refreshes_the_composer() {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            using var handoff = new HandoffComposerFixture();
+            var vm = h.Build(Harness.ServerRow(), handoff: handoff.Build);
+            var composer = vm.Chat.Handoff!;
+            await WaitUntilAsync(() => composer.ProbedStart is not null, what: "the first probe");
+
+            h.Directory.Rows.AddOrUpdate(Harness.ServerRow() with { Recording = new() { MachineId = "m-1", ConfigDir = "/Users/me/.claude" } });
+
+            await WaitUntilAsync(() => handoff.Ops.Probes.Count == 2, what: "the probe after the recording arrived");
             await vm.TeardownAsync();
         });
     }
@@ -2334,10 +2354,14 @@ public class RemoteSessionViewModelTests {
         });
     }
 
-    static AgentRow AttachedRow() => AgentRow.FromRemote(new AgentInstanceDto {
+    static AgentRow AttachedRow(bool modInterrupts = false) => AgentRow.FromRemote(new AgentInstanceDto {
         AgentId = "mod-1", SessionId = "s1", Status = "Running", DaemonName = "work-mac", Vendor = "claude",
-        OwnerUserId = "u1", RegisteredAt = DateTime.UtcNow, Attached = true,
+        OwnerUserId = "u1", RegisteredAt = DateTime.UtcNow, Attached = true, ModInterrupts = modInterrupts,
     });
+
+    static readonly AgentViewerRightsDto Owner = new() {
+        IsOwner = true, Reaches = true, AnswerQuestions = true, ApproveToolUse = true, SendWithoutApproval = true,
+    };
 
     /// Stopping an attached agent removes the steering and leaves its session running in the terminal: the header says
     /// so, and the stop still goes to the server as any remote agent's does. A hosted agent's header is unchanged.
@@ -2350,7 +2374,7 @@ public class RemoteSessionViewModelTests {
             var attached = h.Build(AttachedRow());
 
             await Assert.That(attached.StopLabel).IsEqualTo("Disconnect steering");
-            await Assert.That(attached.RepoLabelText).IsEqualTo("Terminal session");
+            await Assert.That(attached.RepoLabelText).IsEqualTo("Steered session");
             await Assert.That(attached.ShowsTerminalTab).IsFalse();
             await attached.StopCommand.Execute();
             await WaitUntilAsync(async () => (await h.Actions.StopsInFlight.FirstAsync()).Count == 0, what: "the stop settled");
@@ -2365,8 +2389,8 @@ public class RemoteSessionViewModelTests {
         });
     }
 
-    /// The server refuses an answer to an attached session's prompt, which only its terminal can take, so the card says
-    /// where it waits and offers no answer at all. The owner's rights do not change that.
+    /// A permission an attached session only recorded has no hook waiting on kcap, and the server refuses an answer to it:
+    /// the card says where it waits and offers no answer at all. The owner's rights do not change that.
     [Test]
     public async Task A_session_waiting_for_approval_shows_that_it_is_waiting_at_the_terminal() {
         await RunOnUiAsync(async () => {
@@ -2377,11 +2401,12 @@ public class RemoteSessionViewModelTests {
             var vm = h.Build(AttachedRow() with { ViewerRights = owner });
             await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
 
-            h.Permissions.Add(PermissionEntries.ServerEntry(sessionId: "s1"));
+            h.Permissions.Add(PermissionEntries.Recorded(sessionId: "s1"));
             await WaitUntilAsync(() => vm.Chat.Cards.HasPendingCards, what: "the card");
 
             var card = (PermissionCardViewModel)vm.Chat.PendingCards.Single();
-            await Assert.That(card.WaitingOn).IsEqualTo("Waiting for approval at the terminal");
+            await Assert.That(card.WaitingOn).IsEqualTo("Waiting for approval in the session");
+            await Assert.That(card.AlsoAtTerminal).IsFalse();
             await Assert.That(card.CanAnswer).IsFalse();
             await Assert.That(card.OffersAnswers).IsFalse();
             await Assert.That(await card.AllowCommand.CanExecute.FirstAsync()).IsFalse();
@@ -2392,8 +2417,8 @@ public class RemoteSessionViewModelTests {
         });
     }
 
-    /// A permission record nothing resolved can outlive its prompt at the terminal, and a message is held until the turn
-    /// ends anyway, so a wait at the terminal shows beside a composer that still sends.
+    /// A permission record nothing resolved can outlive its prompt in the session, and a message is held until the turn
+    /// ends anyway, so a wait in the session shows beside a composer that still sends.
     [Test]
     public async Task A_wait_at_the_terminal_leaves_the_composer_open() {
         await RunOnUiAsync(async () => {
@@ -2405,20 +2430,113 @@ public class RemoteSessionViewModelTests {
             await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
             await WaitUntilAsync(() => vm.Chat.HasSeed, what: "the seed");
 
-            h.Permissions.Add(PermissionEntries.ServerEntry(sessionId: "s1"));
+            h.Permissions.Add(PermissionEntries.Recorded(sessionId: "s1"));
             h.Permissions.Add(PermissionEntries.ServerQuestion());
             await WaitUntilAsync(() => vm.Chat.PendingCards.Count == 2, what: "both cards");
             vm.Chat.ComposerText = "carry on";
 
             await Assert.That(vm.Chat.PendingCards.Select(c => c.WaitingOn ?? ""))
-                .IsEquivalentTo(["Waiting for approval at the terminal", "Waiting for an answer at the terminal"]);
+                .IsEquivalentTo(["Waiting for approval in the session", "Waiting for an answer in the session"]);
             await Assert.That(vm.Chat.ShowsComposer).IsTrue();
             await Assert.That(await vm.Chat.SendCommand.CanExecute.FirstAsync()).IsTrue();
             await vm.TeardownAsync();
         });
     }
 
-    /// A question in an attached session, Claude's own or an ACP one, can only be answered at its terminal: the card
+    /// A permission whose hook waits on kcap is the owner's to answer here, whether this machine's daemon holds it or the
+    /// server does, and the card says the terminal shows it too.
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task An_attached_sessions_held_permission_is_answered_here_and_says_its_terminal_shows_it_too(bool heldHere) {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            var vm = h.Build(AttachedRow() with { ViewerRights = Owner });
+            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
+
+            var entry = heldHere ? PermissionEntries.Entry("r1", "mod-1", serverRequestId: "srv-1") : PermissionEntries.ServerEntry(sessionId: "s1");
+            h.Permissions.Add(entry);
+            await WaitUntilAsync(() => vm.Chat.Cards.HasPendingCards, what: "the card");
+
+            var card = (PermissionCardViewModel)vm.Chat.PendingCards.Single();
+            await Assert.That(card.OffersAnswers).IsTrue();
+            await Assert.That(card.CanAnswer).IsTrue();
+            await Assert.That(card.WaitingOn).IsNull();
+            await Assert.That(card.AlsoAtTerminal).IsTrue();
+            h.Permissions.Queue(PermissionResolveKind.Applied);
+            await card.AllowCommand.Execute();
+            await Assert.That(h.Permissions.Resolved).IsEquivalentTo([(entry.RequestId, PermissionAnswer.Allow)]);
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// A held prompt that leaves because the terminal answered it says so where the card was, until the owner types or
+    /// another prompt arrives. An answer from here, or a hosted agent's prompt, leaves no such line.
+    [Test]
+    [Arguments(true, true, true)]
+    [Arguments(true, false, false)]
+    [Arguments(false, true, false)]
+    public async Task A_prompt_its_terminal_answered_says_so_in_the_composer(bool attached, bool atTerminal, bool says) {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            var row = attached ? AttachedRow() with { ViewerRights = Owner } : Harness.Row(id: "mod-1", vendor: "claude");
+            var vm = h.Build(row);
+            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
+            await WaitUntilAsync(() => vm.Chat.ShowsComposer, what: "the composer");
+
+            var entry = PermissionEntries.Entry("r1", "mod-1");
+            h.Permissions.Add(entry);
+            await WaitUntilAsync(() => vm.Chat.Cards.HasPendingCards, what: "the card");
+            entry.AnsweredAtTerminal = atTerminal;
+            h.Permissions.Remove("r1");
+            await WaitUntilAsync(() => !vm.Chat.Cards.HasPendingCards, what: "the card gone");
+
+            await Assert.That(vm.Chat.ComposerHint == "Answered in the session").IsEqualTo(says);
+            h.Permissions.Add(PermissionEntries.Entry("r2", "mod-1"));
+            await WaitUntilAsync(() => vm.Chat.Cards.HasPendingCards, what: "the next card");
+            await Assert.That(vm.Chat.ComposerHint).IsNotEqualTo("Answered in the session");
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// Interrupt reaches an attached session as Escape when its mod stops the turn on it; without the mod's control the
+    /// server refuses the key, so the button stays disabled and points at the session.
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task An_attached_session_offers_an_interrupt_only_when_its_mod_can_stop_the_turn(bool modInterrupts) {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            var vm = h.Build(AttachedRow(modInterrupts) with { ViewerRights = Owner });
+            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
+            await WaitUntilAsync(() => vm.Chat.ShowsInterrupt, what: "the interrupt");
+
+            await Assert.That(vm.Chat.InterruptTip)
+                .IsEqualTo(modInterrupts ? "Interrupt the current turn without ending the session" : AttachedAgentCopy.InterruptWhereItRuns);
+            await Assert.That(await vm.Chat.InterruptCommand.CanExecute.FirstAsync()).IsEqualTo(modInterrupts);
+            if (modInterrupts) await vm.Chat.InterruptCommand.Execute();
+            await Assert.That(h.Lane.SpecialKeys.ToList()).IsEquivalentTo(modInterrupts ? new[] { ("mod-1", SpecialKeys.Escape) } : []);
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// A viewer whose messages wait for the owner may not press keys, so the interrupt an attached session's mod would take
+    /// stays disabled for them rather than doing nothing.
+    [Test]
+    public async Task An_attached_sessions_interrupt_is_disabled_for_a_viewer_who_may_not_press_keys() {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            var held = new AgentViewerRightsDto { Reaches = true, HoldMessages = true, AnswerQuestions = true, ApproveToolUse = true };
+            var vm = h.Build(AttachedRow(modInterrupts: true) with { ViewerRights = held });
+            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
+            await WaitUntilAsync(() => vm.Chat.ShowsInterrupt, what: "the interrupt");
+
+            await Assert.That(await vm.Chat.InterruptCommand.CanExecute.FirstAsync()).IsFalse();
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// A question in an attached session, Claude's own or an ACP one, can only be answered in the session: the card
     /// says so and offers no answer, whoever the viewer is.
     [Test]
     public async Task A_question_in_an_attached_session_waits_for_an_answer_at_the_terminal() {
@@ -2438,7 +2556,7 @@ public class RemoteSessionViewModelTests {
             var question = vm.Chat.PendingCards.OfType<QuestionCardViewModel>().Single();
             var acp = vm.Chat.PendingCards.OfType<AcpQuestionCardViewModel>().Single();
             foreach (var card in new PendingCardViewModel[] { question, acp }) {
-                await Assert.That(card.WaitingOn).IsEqualTo("Waiting for an answer at the terminal");
+                await Assert.That(card.WaitingOn).IsEqualTo("Waiting for an answer in the session");
                 await Assert.That(card.CanAnswer).IsFalse();
                 await Assert.That(card.OffersAnswers).IsFalse();
             }

@@ -19,6 +19,8 @@ public abstract class PendingCardViewModel : ReactiveObject, IDisposable {
     protected readonly BehaviorSubject<bool> Busy = new(false);
 #pragma warning restore CA1051
     readonly BehaviorSubject<bool> _answerable = new(true);
+    readonly PendingPermissionRequest _entry;
+    AgentViewerAccess? _viewer;
 
     /// The cache key: lane-scoped, so two lanes' ids can never collide in a card list.
     public string Key { get; }
@@ -70,6 +72,15 @@ public abstract class PendingCardViewModel : ReactiveObject, IDisposable {
         }
     } = true;
 
+    /// A steered session shows the same prompt itself, and whichever answers first decides it.
+    public bool AlsoAtTerminal {
+        get;
+        private set {
+            if (IsDisposed) return;
+            this.RaiseAndSetIfChanged(ref field, value);
+        }
+    }
+
     /// Every answering command's canExecute: not in flight, and the viewer may answer.
     protected IObservable<bool> Ready { get; }
 
@@ -79,15 +90,23 @@ public abstract class PendingCardViewModel : ReactiveObject, IDisposable {
         RequestedAt = entry.RequestedAt;
         Disposables.Add(Busy);
         Ready = Busy.CombineLatest(_answerable, (busy, answerable) => !busy && answerable);
+        _entry = entry;
         if (access is not null)
             Disposables.Add(access.Subscribe(viewer => {
-                if (IsDisposed) return;
-                CanAnswer = viewer.CanAnswer(entry);
-                WaitingOn = viewer.WaitingOn(entry);
-                OffersAnswers = !viewer.AtTerminal;
-                _answerable.OnNext(CanAnswer);
+                _viewer = viewer;
+                Reevaluate();
             }));
         Disposables.Add(_answerable);
+    }
+
+    /// Reads the entry again under the viewer's rights; the cache changes its answerable mark in place.
+    internal void Reevaluate() {
+        if (IsDisposed || _viewer is not { } viewer) return;
+        CanAnswer = viewer.CanAnswer(_entry);
+        WaitingOn = viewer.WaitingOn(_entry);
+        OffersAnswers = !viewer.WaitsAtTerminal(_entry);
+        AlsoAtTerminal = viewer.AtTerminal && OffersAnswers;
+        _answerable.OnNext(CanAnswer);
     }
 
     public void Dispose() {

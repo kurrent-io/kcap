@@ -149,6 +149,30 @@ public class ClaudeLauncherWriteMcpConfigTests {
         await Assert.That(enabled).IsEquivalentTo(["one", "two", "three"]);
     }
 
+    /// <summary>Claude reads every <c>.mcp.json</c> from its cwd up to the filesystem root, past the
+    /// repository root, so each server above the worktree is rejected by name: neither prompted for nor
+    /// run. A server the worktree's own <c>.mcp.json</c> declares stays approved.</summary>
+    [Test]
+    public async Task Trust_rejects_every_mcp_json_server_above_the_worktree() {
+        var (paths, _, _, _) = Seed();
+        string sourceRepo = Tmp.CreateDir("repo");
+        string worktree   = Tmp.CreateDir("repo", ".capacitor", "worktrees", "agent");
+
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(sourceRepo)!, ".mcp.json"), """{ "mcpServers": { "parent": {} } }""");
+        File.WriteAllText(Path.Combine(sourceRepo, ".mcp.json"), """{ "mcpServers": { "avalonia-docs": {}, "mine": {} } }""");
+        File.WriteAllText(Path.Combine(sourceRepo, ".capacitor", ".mcp.json"), """{ "mcpServers": { "nested": {} } }""");
+        File.WriteAllText(Path.Combine(worktree, ".mcp.json"), """{ "mcpServers": { "mine": {} } }""");
+
+        ClaudeLauncher.TrustWorktreeInClaudeConfig(worktree, paths);
+
+        var settings = JsonNode.Parse(File.ReadAllText(Path.Combine(worktree, ".claude", "settings.local.json")))!;
+        var disabled = settings["disabledMcpjsonServers"]!.AsArray().Select(n => n!.GetValue<string>());
+        var enabled  = settings["enabledMcpjsonServers"]!.AsArray().Select(n => n!.GetValue<string>());
+        // Folders above the temp root may hold servers of their own, so only the fixture's names are compared.
+        await Assert.That(disabled.Where(n => n is "parent" or "avalonia-docs" or "nested" or "mine")).IsEquivalentTo(["parent", "avalonia-docs", "nested"]);
+        await Assert.That(enabled).IsEquivalentTo(["mine"]);
+    }
+
     /// <summary>The auto-mode offer Claude opens after a first reply would take a remote message as
     /// its answer, so a hosted launch marks it seen, leaving every other key as it was.</summary>
     [Test]

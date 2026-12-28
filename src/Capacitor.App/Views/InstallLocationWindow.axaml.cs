@@ -118,7 +118,7 @@ public partial class InstallLocationWindow : Window {
 
     /// Runs the window's action as its button would; ignored while one runs or none is possible.
     internal void StartMove() {
-        if (!_moving && _canMove && _startMove is { } start) _ = start();
+        if (!_moving && _canMove && _startMove is not null) _ = _startMove();
     }
 
     // Off the UI thread: Process.Start can block while another spawn in the app is stalled.

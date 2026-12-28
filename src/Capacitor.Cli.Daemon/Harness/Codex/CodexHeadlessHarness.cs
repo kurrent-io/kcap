@@ -19,7 +19,7 @@ sealed partial class CodexHeadlessHarness(HarnessRegistry harnesses, DaemonConfi
     string? Executable() => config.Binaries.Resolve(harnesses.LaunchCommand(HarnessId.Codex, config.CodexPath));
 
     public Task<ClaudeCliOutcome> RunAsync(RunHeadlessPromptArgs args, TimeSpan timeout, CancellationToken ct) =>
-        CodexCliRunner.RunDetailedAsync(args.Prompt, timeout, time, Log, config.Profiles.Resolution.Profile, harnesses,
+        CodexCliRunner.RunDetailedAsync(args.Prompt, timeout, time, Log, config.Profiles.Effective, harnesses,
             model: args.Model, reasoning: string.IsNullOrWhiteSpace(args.ReasoningEffort) ? "low" : args.ReasoningEffort,
             jsonSchema: args.JsonSchema, systemPrompt: args.SystemPrompt,
             executable: Executable() ?? "", ct: ct);

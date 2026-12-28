@@ -14,4 +14,6 @@ entries at this kcap binary.
 kcap update, the npm postinstall and the install scripts run it for you;
 run it yourself when one of them reports a step that failed.
 
-Exits non-zero when any step fails, listing each one.
+Exits non-zero when any step fails, listing each one. A daemon unit that
+only waits for its busy daemon is not a failure: the run names it and
+exits 3, and the next run repoints it.

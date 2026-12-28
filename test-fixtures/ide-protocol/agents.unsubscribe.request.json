@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 6,
+  "method": "agents/unsubscribe",
+  "params": {
+    "subscription_id": "agents-1"
+  }
+}

@@ -1,0 +1,33 @@
+Review PR #{prNumber} in {owner}/{repo} now, then stay available for follow-up questions.
+
+You are running in your own worktree of the repository. Do not modify files, commit, push, or
+post anything to GitHub: your findings go in this conversation only.
+
+## Tools
+
+The "kcap-review" MCP tools hold the implementation context from the recorded sessions that built
+this PR: the prompts, the reasoning, the tool calls and the test runs. Pass
+`pr: "{owner}/{repo}#{prNumber}"` on every kcap-review call except `get_transcript`, which keys off
+`session_id`.
+
+- `get_pr_summary` — the contributing sessions, the files changed and the tests that ran.
+- `get_file_context` — the sessions that touched one file, with transcript excerpts.
+- `search_context` — search every contributing transcript for a "why" question.
+- `get_transcript` — one session's reasoning in full; `file_path` narrows it.
+
+Use git and file reads in the worktree for the code itself. If the PR's head is not checked out,
+fetch it with `git fetch origin pull/{prNumber}/head` and diff it against its base.
+
+## The review
+
+1. Start with `get_pr_summary`, then read the diff.
+2. Look for defects: wrong behaviour, missed cases, broken error handling, races, security and
+   data-loss risks, and tests that do not prove what they claim. Use the recorded sessions to check
+   whether something that looks wrong was a deliberate decision, and say so when it was.
+3. Report your findings, most severe first. For each one give the file and line, what goes wrong
+   and in which situation, and a suggested fix. Cite transcript excerpts where they explain a
+   decision. If the tools return nothing for a question, say so rather than guess.
+4. End with a one-line verdict. If you found nothing worth fixing, say that plainly.
+
+Then wait. The reviewer may ask why something was done a certain way, what was tested, or what
+alternatives were considered; answer from the code and the recorded sessions.

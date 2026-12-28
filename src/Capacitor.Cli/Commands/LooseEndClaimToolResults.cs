@@ -5,6 +5,8 @@ using Capacitor.Cli.Core.WorkItems;
 namespace Capacitor.Cli.Commands;
 
 static class LooseEndClaimToolResults {
+    internal const string OwnershipLost = "This attempt no longer holds the work: its claim was released, for example after three days without activity, or passed to another session. If you are still working on it, call claim_loose_end again; already_claimed means someone else has it.";
+
     internal const string Unsupported = "Loose-end claims are unsupported on this server. Upgrade the server before claiming work; do not substitute closing, dismissal, or another launch.";
 
     internal static (string Text, bool IsError) Render(int status, string body) {
@@ -16,6 +18,7 @@ static class LooseEndClaimToolResults {
             var error = $"Error: HTTP {status}" + (code is not null && NextWorkEmitter.IsCode(code) ? $" — {code}" : "");
             if (code == "already_claimed" && root.Obj("claim") is { } incumbent && ClaimLine(incumbent) is { } line)
                 error += "\n" + Data(line);
+            if (code == "ownership_lost") error += "\n" + OwnershipLost;
             return (error, true);
         }
 

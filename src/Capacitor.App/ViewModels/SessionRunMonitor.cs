@@ -2,7 +2,6 @@ using System.Reactive.Disposables;
 using System.Reactive.Disposables.Fluent;
 using System.Reactive.Linq;
 using Avalonia.Threading;
-using Capacitor.App.Services;
 using Capacitor.Cli.Core;
 using DynamicData;
 using ReactiveUI.Reactive;

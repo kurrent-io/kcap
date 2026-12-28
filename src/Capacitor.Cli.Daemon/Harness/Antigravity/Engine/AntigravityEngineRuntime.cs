@@ -77,7 +77,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     readonly EngineStepTranslator   _translator;
     readonly JsonElement            _subscribeBody;
 
-    readonly Channel<AcpEventEnvelope> _transcript;
+    readonly TranscriptChannel _transcript;
     readonly Channel<PendingTurn>      _pendingTurns;
     readonly TranscriptWriter          _writer;
     readonly Lock                      _stateLock   = new();
@@ -113,7 +113,6 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
             ILogger                logger,
             TimeProvider           time,
             Action?                onDisposed,
-            TranscriptJournal?     journal,
             JsonElement?           history = null
         ) {
         _proc          = proc;
@@ -133,10 +132,8 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
             _firstTurnRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
-        _transcript = Channel.CreateBounded<AcpEventEnvelope>(
-            new BoundedChannelOptions(TranscriptCapacity)
-                { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
-        _writer = new TranscriptWriter(_transcript.Writer, journal, logger, "Antigravity engine");
+        _transcript = new TranscriptChannel(TranscriptCapacity);
+        _writer = new TranscriptWriter(_transcript.Writer, logger, "Antigravity engine");
 
         // Wait mode paired with TryWrite makes a full queue a refusal instead of a silent drop.
         _pendingTurns = Channel.CreateBounded<PendingTurn>(
@@ -146,7 +143,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         // A reopened session's note is the event whose acceptance proves the server records it again.
         EmitEnvelope(_firstTurnRelease is null
             ? new AcpEventEnvelope(Kind: AcpEventKind.SessionStarted, Cwd: cwd, Model: model, RawSessionId: cascadeId)
-            : new AcpEventEnvelope(Kind: AcpEventKind.SystemNote, Text: "Session reopened after a kcap daemon restart.", TimestampIso: NowIso()));
+            : new AcpEventEnvelope(Kind: AcpEventKind.SystemNote, Text: "Session reopened.", TimestampIso: NowIso()));
 
         _streamTask     = Task.Run(RunStreamAsync);
         _turnWorkerTask = Task.Run(RunTurnWorkerAsync);
@@ -186,6 +183,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     public string  Cwd           => _cwd;
     public string? ResolvedModel => _model;
     public ChannelReader<AcpEventEnvelope> Envelopes => _transcript.Reader;
+    public int DroppedCanonicalEnvelopes => _transcript.DroppedCanonical;
 
     bool IsTerminal {
         get {
@@ -248,7 +246,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         var ct = _ownerCts.Token;
 
         try {
-            if (_firstTurnRelease is { } release) await release.Task.WaitAsync(ct).ConfigureAwait(false);
+            if (_firstTurnRelease is not null) await _firstTurnRelease.Task.WaitAsync(ct).ConfigureAwait(false);
 
             while (await _pendingTurns.Reader.WaitToReadAsync(ct).ConfigureAwait(false)) {
                 while (_pendingTurns.Reader.TryRead(out var turn)) {
@@ -389,7 +387,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
                 lock (_stateLock) {
                     // A run the stream reported while a message that never landed held the turn is the engine's own:
                     // it stays the turn until its IDLE, and an Escape held for the message applies to it.
-                    if (ReferenceEquals(_turn, turn) && turn.SawRunning && !turn.Accepted && !_terminal) {
+                    if (ReferenceEquals(_turn, turn) && turn is { SawRunning: true, Accepted: false } && !_terminal) {
                         turn.SelfStarted = true;
                         turn.Accepted    = true;
                         adoptedCancel    = turn.InterruptWanted ? BeginCancelLocked(turn) : null;

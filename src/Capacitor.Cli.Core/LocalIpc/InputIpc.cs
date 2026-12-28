@@ -27,6 +27,11 @@ public static class SendTextReasons {
     /// Client-side only: the request or the reply never crossed the socket.
     public const string Transport          = "transport";
     public const string AttachmentsRefused = "attachments_refused";
+    /// <summary>A compaction met a question, permission prompt or terminal dialog it could reach.</summary>
+    public const string PromptOpen            = "prompt_open";
+    /// <summary>An earlier compaction of the agent is still queued or running.</summary>
+    public const string CompactionRunning     = "compaction_running";
+    public const string CompactionUnsupported = "compaction_unsupported";
 }
 
 public static class SendTextOutcomes {
@@ -35,12 +40,24 @@ public static class SendTextOutcomes {
 }
 
 public static class InputWire {
+    /// <summary>The daemon compacts a local agent's context on <see cref="FrameType.CompactAgent"/>, through the path the
+    /// server's compaction request takes.</summary>
+    public const string CompactCapability = "compact/1";
+
+    /// <summary>The text a harness reads as its own quit command, which a daemon turns into a stop.</summary>
+    public static bool IsQuitCommand(string text) {
+        var trimmed = text.AsSpan().Trim();
+
+        return trimmed.Equals("/quit", StringComparison.OrdinalIgnoreCase)
+            || trimmed.Equals("/exit", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// One frame is one buffer, where PTY input streams under the PTY's own flow control.
     public const int MaxTextBytes = 256 * 1024;
 
     /// STJ source-gen leaves a missing member null and `{}` decodes fine; emptiness is the handler's call.
     public static bool IsStructurallyValid(SendTextDto? dto) =>
-        dto is not null && dto.AgentId is not null && dto.Text is not null;
+        dto?.AgentId is not null && dto.Text is not null;
 
     public const int  MaxAttachmentsPerPrompt = 10;
     /// The server's own per-file cap.
@@ -50,7 +67,7 @@ public static class InputWire {
     public static bool IsValidAttachmentId(string? id) => id is { Length: 32 } && Guid.TryParseExact(id, "N", out _);
 
     public static bool IsStructurallyValid(SendTextWithAttachmentsDto? dto) =>
-        dto is not null && dto.AgentId is not null && dto.Text is not null && dto.AttachmentIds is not null;
+        dto?.AgentId is not null && dto.Text is not null && dto.AttachmentIds is not null;
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower)]

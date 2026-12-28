@@ -22,30 +22,43 @@ public class EngineStepTranslatorTests {
         var envelopes = Play(new("gemini-test"), "stream-hosted.jsonl");
 
         await Assert.That(string.Join(",", envelopes.Select(e => e.Kind))).IsEqualTo(string.Join(",",
-            AcpEventKind.ToolCall, AcpEventKind.Usage, AcpEventKind.ToolResult,
-            AcpEventKind.ToolCall, AcpEventKind.Usage, AcpEventKind.ToolResult,
-            AcpEventKind.AssistantText, AcpEventKind.Usage));
+            AcpEventKind.ToolCall, AcpEventKind.Usage, AcpEventKind.TokenUsage, AcpEventKind.ToolResult,
+            AcpEventKind.ToolCall, AcpEventKind.Usage, AcpEventKind.TokenUsage, AcpEventKind.ToolResult,
+            AcpEventKind.AssistantText, AcpEventKind.Usage, AcpEventKind.TokenUsage));
 
         var read = envelopes[0];
         await Assert.That(read.ToolName).IsEqualTo("Read");
         await Assert.That(read.ToolCallId).IsEqualTo("call_17682041537532689440");
         await Assert.That(read.ToolInputJson).Contains("\"file_path\":\"/work/notes.txt\"");
 
-        await Assert.That(envelopes[2].ToolCallId).IsEqualTo(read.ToolCallId);
-        await Assert.That(envelopes[2].ToolResult).Contains("secret-in-workspace");
-        await Assert.That(envelopes[2].ToolIsError).IsFalse();
+        await Assert.That(envelopes[3].ToolCallId).IsEqualTo(read.ToolCallId);
+        await Assert.That(envelopes[3].ToolResult).Contains("secret-in-workspace");
+        await Assert.That(envelopes[3].ToolIsError).IsFalse();
 
-        await Assert.That(envelopes[3].ToolName).IsEqualTo("Bash");
-        await Assert.That(envelopes[5].ToolCallId).IsEqualTo(envelopes[3].ToolCallId);
-        await Assert.That(envelopes[5].ToolResult).StartsWith("Command exited with code 0.");
+        await Assert.That(envelopes[4].ToolName).IsEqualTo("Bash");
+        await Assert.That(envelopes[7].ToolCallId).IsEqualTo(envelopes[4].ToolCallId);
+        await Assert.That(envelopes[7].ToolResult).StartsWith("Command exited with code 0.");
 
-        await Assert.That(envelopes[6].Text).Contains("Succeeded");
+        await Assert.That(envelopes[8].Text).Contains("Succeeded");
 
         await Assert.That(envelopes[1].Model).IsEqualTo("gemini-test");
-        await Assert.That(envelopes[1].ContextUsedTokens).IsEqualTo(13256);
         await Assert.That(envelopes[1].ContextWindowTokens).IsNull();
-        await Assert.That(envelopes[4].ContextUsedTokens).IsEqualTo(2617);
-        await Assert.That(envelopes[7].ContextUsedTokens).IsEqualTo(2324);
+        await Assert.That(envelopes.Where(e => e.Kind == AcpEventKind.Usage).Select(e => e.ContextUsedTokens ?? -1))
+            .IsEquivalentTo([13256L, 13819L, 14094L], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    /// <summary>The engine's input leaves out the cached reads, which the captured second generation shows: 2,617 fresh
+    /// tokens on 11,202 cached. The input the server prices adds them back; thinking is part of output.</summary>
+    [Test]
+    public async Task Each_generation_reports_its_tokens_with_cached_reads_in_the_input() {
+        var tokens = Play(new("gemini-test"), "stream-hosted.jsonl").Where(e => e.Kind == AcpEventKind.TokenUsage).ToList();
+
+        await Assert.That(tokens.Select(t => (t.Model ?? "", t.UsageInputTokens ?? -1, t.UsageCachedInputTokens ?? -1, t.UsageOutputTokens ?? -1, t.UsageReasoningTokens ?? -1)))
+            .IsEquivalentTo([
+                ("gemini-test", 13256L, 0L, 469L, 369L),
+                ("gemini-test", 13819L, 11202L, 184L, 130L),
+                ("gemini-test", 14094L, 11770L, 330L, 110L)
+            ], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     /// <summary>The trajectory a resume reopened, as <c>GetCascadeTrajectory</c> returns it: two steps and one
@@ -91,7 +104,7 @@ public class EngineStepTranslatorTests {
         var newUsage = snapshot.GetProperty("mainTrajectoryUpdate").GetProperty("generatorMetadatasUpdate").GetProperty("generatorMetadatas")
             .EnumerateArray().Count(g => !oldUsage.Contains(g.GetProperty("chatModel").GetProperty("usage").GetProperty("responseId").GetString()));
 
-        var translator = new EngineStepTranslator(null);
+        var translator = new EngineStepTranslator("gemini-test");
         translator.MarkHistory(reopened);
         var envelopes = translator.Apply(snapshot);
 
@@ -100,6 +113,7 @@ public class EngineStepTranslatorTests {
         await Assert.That(envelopes.Where(e => e.Kind == AcpEventKind.AssistantText).Select(e => e.Text ?? ""))
             .IsEquivalentTo([Response(steps[13]), Response(steps[15])], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(envelopes.Count(e => e.Kind == AcpEventKind.Usage)).IsEqualTo(newUsage);
+        await Assert.That(envelopes.Count(e => e.Kind == AcpEventKind.TokenUsage)).IsEqualTo(newUsage);
         await Assert.That(newUsage).IsGreaterThan(0);
     }
 
@@ -199,7 +213,7 @@ public class EngineStepTranslatorTests {
 
         var running = translator.Apply(StepFrame("CORTEX_STEP_STATUS_RUNNING", "CORTEX_STEP_TYPE_GENERIC", Call));
         var done = translator.Apply(StepFrame("CORTEX_STEP_STATUS_ERROR", "CORTEX_STEP_TYPE_RUN_COMMAND",
-            Call + ",'runCommand':{'exitCode':1,'combinedOutput':{'full':'Created At: x\\nCompleted At: y\\nCommand exited with code 1.\\n\\nboom'}}"));
+            Call + @",'runCommand':{'exitCode':1,'combinedOutput':{'full':'Created At: x\nCompleted At: y\nCommand exited with code 1.\n\nboom'}}"));
 
         await Assert.That(running.Count).IsEqualTo(0);
         await Assert.That(done.Count).IsEqualTo(1);
@@ -338,7 +352,7 @@ public class EngineStepTranslatorTests {
 
         var envelopes = translator.Apply(StepFrame("CORTEX_STEP_STATUS_ERROR", "CORTEX_STEP_TYPE_RUN_COMMAND",
             "'metadata':{'toolCall':{'id':'c4','name':'run_command','argumentsJson':'{}'}},"
-          + "'error':{'shortError':'permission check failed for unsandboxed \\'touch m.txt\\': user denied permission to run command',"
+          + @"'error':{'shortError':'permission check failed for unsandboxed \'touch m.txt\': user denied permission to run command',"
           + "'fullError':'full reason'},"
           + "'runCommand':{'commandLine':'touch m.txt','proposedCommandLine':'touch m.txt','blocking':true,'combinedOutput':{}}"));
 

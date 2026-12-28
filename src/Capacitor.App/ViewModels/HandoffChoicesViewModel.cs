@@ -193,7 +193,7 @@ public sealed class HandoffChoicesViewModel : ReactiveObject, ILaunchChoices, ID
 
     void SetEffort(string? effort) => this.RaiseAndSetIfChanged(ref _selectedEffort, effort, nameof(SelectedEffort));
 
-    string _selectedPermissionMode = HomeViewModel.DefaultPermissionMode;
+    string _selectedPermissionMode = HostedHarnessCatalog.DefaultPermissionMode;
     public string SelectedPermissionMode {
         get => _selectedPermissionMode;
         set {
@@ -272,9 +272,9 @@ public sealed class HandoffChoicesViewModel : ReactiveObject, ILaunchChoices, ID
     /// The checkout the hand-off would start in, which the remembered account is read under. A pick
     /// made before it was found is the person's choice for it too.
     public void SetRepository(string? repoPath) {
-        if (repoPath is not { Length: > 0 } path || PlatformPaths.Comparer.Equals(path, RepoPath)) return;
-        RepoPath = path;
-        _accounts.EnterTarget(path, SelectedVendor, remote: false);
+        if (repoPath is not { Length: > 0 } || PlatformPaths.Comparer.Equals(repoPath, RepoPath)) return;
+        RepoPath = repoPath;
+        _accounts.EnterTarget(repoPath, SelectedVendor, remote: false);
         if (_picked is { } picked) _accounts.Pick(picked.Id);
         else ReapplyRestored();
     }

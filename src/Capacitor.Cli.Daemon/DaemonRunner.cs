@@ -11,10 +11,12 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.Harness.Headless;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.Policy;
+using Capacitor.Cli.Daemon.Harness.MistralVibe;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Harness.Claude;
 using Capacitor.Cli.Daemon.Harness.Codex;
@@ -82,6 +84,9 @@ public static partial class DaemonRunner {
          && Path.GetDirectoryName(Core.Mcp.KcapBinaryCommand.ResolveCliSibling()) is { } cliDirectory
          && CliDirectoryOnPath.Appended(Environment.GetEnvironmentVariable("PATH"), cliDirectory) is { } withCli)
             Environment.SetEnvironmentVariable("PATH", withCli);
+        if (OperatingSystem.IsLinux()
+         && CliDirectoryOnPath.Appended(Environment.GetEnvironmentVariable("PATH"), Path.Combine(userHome.Path, ".local", "bin"), ':') is { } withVendors)
+            Environment.SetEnvironmentVariable("PATH", withVendors);
 
         // A service unit carries the PATH captured when it was installed. Refreshing it live shares
         // the user's current one with child processes; Linux keeps its startup snapshot.
@@ -141,6 +146,7 @@ public static partial class DaemonRunner {
         // --name is consumed below by DaemonNameResolver (shared with the CLI
         // supervisor), so we don't parse it here.
         var maxAgentsFromArgs = false;
+        string? invalidMaxAgents = null;
         for (var i = 0; i < args.Length - 1; i++) {
             switch (args[i]) {
                 case "--log-file": logFile = args[++i]; break;
@@ -153,9 +159,9 @@ public static partial class DaemonRunner {
 
                     break;
                 case "--max-agents":
-                    await Console.Error.WriteLineAsync($"Invalid --max-agents value: {args[i + 1]} (must be 0 for unlimited, or a positive integer)");
+                    invalidMaxAgents = args[++i];
 
-                    return 1;
+                    break;
             }
         }
 
@@ -199,8 +205,20 @@ public static partial class DaemonRunner {
         // Daemon settings from the active profile, with env overrides
         var profileDaemon = profiles.Resolution.Profile?.Daemon;
 
-        ApplyProfileCapacity(config, profileDaemon, maxAgentsFromArgs);
-        config.AutoResume = profileDaemon?.AutoResume ?? true;
+        // Managed values come off the effective profile: the resolution's is null under --server-url or KCAP_URL.
+        var managedDaemon = profiles.Effective?.Daemon;
+        var managedKeys   = profiles.Effective?.ManagedKeys ?? ManagedProfileKeys.None;
+
+        if (InvalidMaxAgentsRefusal(invalidMaxAgents, managedKeys) is { } refusal) {
+            await Console.Error.WriteLineAsync(refusal);
+
+            return 1;
+        }
+
+        if ((maxAgentsFromArgs || invalidMaxAgents is not null) && managedKeys.Contains(MaxAgentsKey))
+            await Console.Error.WriteLineAsync(IgnoredForManaged("--max-agents", MaxAgentsKey));
+        ApplyProfileCapacity(config, profileDaemon, maxAgentsFromArgs, managedDaemon, managedKeys);
+        config.AutoResume = (managedKeys.Contains("daemon.auto_resume") ? managedDaemon : profileDaemon)?.AutoResume ?? true;
 
         if (!string.IsNullOrEmpty(profileDaemon?.ClaudePath))
             config.ClaudePath = profileDaemon.ClaudePath;
@@ -208,7 +226,9 @@ public static partial class DaemonRunner {
         if (!string.IsNullOrEmpty(profileDaemon?.CodexPath))
             config.CodexPath = profileDaemon.CodexPath;
 
-        if (Environment.GetEnvironmentVariable("KCAP_MAX_AGENTS") is { } maxAgents) {
+        if (Environment.GetEnvironmentVariable("KCAP_MAX_AGENTS") is not null && managedKeys.Contains(MaxAgentsKey)) {
+            await Console.Error.WriteLineAsync(IgnoredForManaged("KCAP_MAX_AGENTS", MaxAgentsKey));
+        } else if (Environment.GetEnvironmentVariable("KCAP_MAX_AGENTS") is { } maxAgents) {
             if (int.TryParse(maxAgents, out var n) && n >= 0)
                 config.MaxConcurrentAgents = n;
             else
@@ -217,6 +237,8 @@ public static partial class DaemonRunner {
 
         // Before the Codex resolution below, which probes whatever CodexPath ends up naming.
         BindVendorOverrides(config, harnesses.Select(h => h.Id), Environment.GetEnvironmentVariable);
+        foreach (var warning in ApplyManagedPaths(config, managedDaemon, managedKeys, Environment.GetEnvironmentVariable))
+            await Console.Error.WriteLineAsync(warning);
 
         if (Environment.GetEnvironmentVariable("KCAP_CODEX_APPSERVER_APPROVAL_TIMEOUT_SECONDS") is { Length: > 0 } envApprovalTimeout
          && int.TryParse(envApprovalTimeout, out var approvalTimeoutSeconds) && approvalTimeoutSeconds > 0)
@@ -548,7 +570,13 @@ public static partial class DaemonRunner {
                         () => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(descriptor.Vendor, "a Mistral Vibe model probe")),
                     // Resolved per call: the orchestrator is built from the runtime factories.
                     requestCatalogRefresh: vendor => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(vendor, $"a skipped {vendor} model list probe"),
-                    policyJudge: sp.GetRequiredService<PolicyJudgeGateway>()
+                    policyJudge: sp.GetRequiredService<PolicyJudgeGateway>(),
+                    findCrewEngine: descriptor.Harness is HarnessId.Kiro
+                        ? () => KiroCrewEngine.Find(harnesses.Of<KiroHarness>().Crew, DesktopAppProbe.FromEnvironment(daemonConfig.Home))
+                        : null,
+                    crewEngineCopies: descriptor.Harness is HarnessId.Kiro && OperatingSystem.IsWindows()
+                        ? new KiroCrewEngineCopies(daemonConfig.ConfigRoot.Path("cache", "kiro-crew-engine"))
+                        : null
                 );
             });
         }
@@ -602,7 +630,8 @@ public static partial class DaemonRunner {
 
         builder.Services.AddSingleton(sp => DaemonRecorder.Compose(
             config, sp.GetRequiredService<CapacitorServer>(), sp.GetRequiredService<ServerConnection>(), sp.GetRequiredService<ICapacitorHttpClient>(),
-            harnesses, sp.GetRequiredService<ILoggerFactory>(), time));
+            harnesses, sp.GetRequiredService<ILoggerFactory>(), time, sp.GetRequiredService<TokenStore>()));
+        builder.Services.AddSingleton<IHostedSubagents, HostedVibeSubagents>();
         builder.Services.AddSingleton<AgentOrchestrator>();
         builder.Services.AddSingleton<EvalContextCache>();
         builder.Services.AddSingleton<EvalRunner>();
@@ -675,17 +704,21 @@ public static partial class DaemonRunner {
         builder.Services.AddSingleton(sp => {
             var log = sp.GetRequiredService<ILogger<ModAttachments>>();
             var consent = sp.GetRequiredService<LaunchConsentStore>();
+            var broker  = sp.GetRequiredService<PermissionPromptBroker>();
 
             return new ModAttachments(
                 sp.GetRequiredService<ServerConnection>(),
                 new ModAttachmentStore(config.Store.SteeringAttachmentsPath(config.Name), log),
-                () => consent.SteeringOn, time, log, sp.GetRequiredService<DaemonStatusNotifier>());
+                () => consent.SteeringOn, time, log, sp.GetRequiredService<DaemonStatusNotifier>()) {
+                Ended         = agentId => broker.WithdrawAttachment(agentId),
+                InterruptHeld = agentId => broker.Interrupt(agentId) > 0,
+            };
         });
 
         // Ahead of the control server, so it stops after the last SteeringSet can reach it.
         builder.Services.AddSingleton(sp => new SteeringEndpoint(
             config.Store.SteeringSocketPath(config.Name),
-            new SteeringRoutes(sp.GetRequiredService<ModAttachments>()).Table(),
+            new SteeringRoutes(sp.GetRequiredService<ModAttachments>(), sp.GetRequiredService<LocalPermissionBridge>()).Table(),
             time, sp.GetRequiredService<ILogger<SteeringEndpoint>>()));
         builder.Services.AddSingleton(sp => new SteeringSwitch(
             sp.GetRequiredService<LaunchConsentStore>(), sp.GetRequiredService<SteeringEndpoint>(),
@@ -1235,10 +1268,45 @@ public static partial class DaemonRunner {
     internal static bool ExpectationSatisfied(string? expected, string resolved) =>
         expected is null || (!string.IsNullOrEmpty(expected) && ServerIdentity.Matches(expected, resolved));
 
-    /// The profile's max_agents applies whenever --max-agents was not passed; the flag wins when it was.
-    internal static void ApplyProfileCapacity(DaemonConfig config, DaemonSettings? profileDaemon, bool maxAgentsFromArgs) {
-        if (maxAgentsFromArgs || profileDaemon?.MaxAgents is not { } max) return;
-        config.MaxConcurrentAgents = max;
+    const string MaxAgentsKey = "daemon.max_agents";
+
+    static string IgnoredForManaged(string source, string key) =>
+        $"Warning: ignoring {source}: your organization manages {key}";
+
+    /// Why a <c>--max-agents</c> value that is no count stops the boot, or null when it does not: none was passed,
+    /// or device management sets max_agents and the flag would be ignored either way.
+    internal static string? InvalidMaxAgentsRefusal(string? invalid, ManagedProfileKeys managedKeys) =>
+        invalid is null || managedKeys.Contains(MaxAgentsKey)
+            ? null
+            : $"Invalid --max-agents value: {invalid} (must be 0 for unlimited, or a positive integer)";
+
+    /// The profile's max_agents applies whenever --max-agents was not passed; the flag wins when it was,
+    /// unless device management sets max_agents.
+    internal static void ApplyProfileCapacity(
+            DaemonConfig config, DaemonSettings? profileDaemon, bool maxAgentsFromArgs,
+            DaemonSettings? managedDaemon, ManagedProfileKeys managedKeys) {
+        var max = managedKeys.Contains(MaxAgentsKey) ? managedDaemon?.MaxAgents
+                : maxAgentsFromArgs                  ? null
+                                                     : profileDaemon?.MaxAgents;
+        if (max is { } n) config.MaxConcurrentAgents = n;
+    }
+
+    /// Puts a managed claude_path or codex_path back over the vendor's path variable, and says which
+    /// variables it overruled.
+    internal static List<string> ApplyManagedPaths(
+            DaemonConfig config, DaemonSettings? profileDaemon, ManagedProfileKeys managedKeys, Func<string, string?> read) {
+        var warnings = new List<string>();
+        foreach (var (vendor, key, path) in new[] {
+                     (HarnessId.Claude, "daemon.claude_path", profileDaemon?.ClaudePath),
+                     (HarnessId.Codex, "daemon.codex_path", profileDaemon?.CodexPath),
+                 }) {
+            if (!managedKeys.Contains(key) || string.IsNullOrEmpty(path)) continue;
+
+            if (read(vendor.PathEnvVar) is { Length: > 0 }) warnings.Add(IgnoredForManaged(vendor.PathEnvVar, key));
+            config.PathSlot(vendor).Write(path);
+        }
+
+        return warnings;
     }
 
     /// <summary>Parse a seconds-valued env var into a <see cref="TimeSpan"/>
@@ -1391,6 +1459,7 @@ public static partial class DaemonRunner {
         "pi"          => v => config.PiUnattendedReviewerEnabled          = v,
         "grok"        => v => config.GrokUnattendedReviewerEnabled        = v,
         MuseVendor    => v => config.MuseUnattendedReviewerEnabled        = v,
+        "mistral-vibe" => v => config.MistralVibeUnattendedReviewerEnabled = v,
         _ => throw new NotSupportedException(
             $"Gated reviewer '{vendor}' is in GatedReviewers.All but no DaemonConfig flag is wired to "
           + $"its opt-out switch, so setting {GatedReviewers.Resolve(vendor)?.EnableEnvVar ?? "it"} "
@@ -1466,6 +1535,10 @@ public static partial class DaemonRunner {
 
         SeedReviewerAffirmation(
             stateDir, MuseVendor, config.MuseUnattendedReviewerEnabled, config.MusePath, binaries);
+
+        SeedReviewerAffirmation(
+            stateDir, AcpVendorDescriptors.MistralVibe.Vendor,
+            config.MistralVibeUnattendedReviewerEnabled, config.MistralVibePath, binaries);
 
         SeedVersionFloor(stateDir, AntigravityVendor, config.AntigravityPath, binaries);
     }
@@ -1609,13 +1682,14 @@ public static partial class DaemonRunner {
     internal const string MuseLauncherPolicyVersion = "muse-unattended-v1";
     internal const string GeminiLauncherPolicyVersion = "gemini-unattended-v1";
     internal const string KiroLauncherPolicyVersion = "kiro-unattended-v1";
+    internal const string MistralVibeLauncherPolicyVersion = "mistral-vibe-unattended-v1";
 
     /// <summary>The launcher policy a vendor's unattended launches follow, or null for a vendor with
     /// none: that vendor is withheld from unattended work rather than advertised under a token nobody
     /// wrote. A switch over every harness, so a new one does not compile until its policy is decided.
     /// </summary>
     internal static string? LauncherPolicyVersion(string vendor, bool codexAppServer) =>
-        HarnessNames.From(vendor) switch {
+        HarnessId.From(vendor) switch {
             HarnessId.Claude      => ClaudeLauncherPolicyVersion,
             HarnessId.Cursor      => CursorLauncherPolicyVersion,
             HarnessId.Codex       => codexAppServer ? CodexAppServerLauncherPolicyVersion : CodexLauncherPolicyVersion,
@@ -1627,7 +1701,7 @@ public static partial class DaemonRunner {
             HarnessId.Antigravity => AntigravityLauncherPolicyVersion,
             HarnessId.Grok        => GrokLauncherPolicyVersion,
             HarnessId.Muse        => MuseLauncherPolicyVersion,
-            HarnessId.MistralVibe => null,
+            HarnessId.MistralVibe => MistralVibeLauncherPolicyVersion,
             null                  => null,
         };
 
@@ -1693,7 +1767,7 @@ public static partial class DaemonRunner {
         return capabilities;
     }
 
-    static bool IsCodex(string vendor) => HarnessNames.From(vendor) == HarnessId.Codex;
+    static bool IsCodex(string vendor) => HarnessId.From(vendor) == HarnessId.Codex;
 
     /// <summary>The model-list command of an ACP vendor whose CLI has one.</summary>
     internal static ICliModelList? CliModelListFor(HarnessId harness, HarnessRegistry harnesses) => harness switch {
@@ -1712,12 +1786,12 @@ public static partial class DaemonRunner {
             ILoggerFactory loggerFactory, Action requestRefresh) {
         if (harness is not HarnessId.MistralVibe) return null;
 
-        var logger = loggerFactory.CreateLogger<Harness.MistralVibe.MistralVibeModelProbe>();
-        return new Harness.MistralVibe.MistralVibeModelProbe(
+        var logger = loggerFactory.CreateLogger<MistralVibeModelProbe>();
+        return new MistralVibeModelProbe(
             harnesses.Of<Core.Harness.MistralVibe.MistralVibeHarness>().Paths,
             CliModelListProbe.DirectoryFor(config.Store.StateDirectory(config.Name), harness.VendorId),
             time, logger,
-            Harness.MistralVibe.MistralVibeModelProbe.RealProcess(config.Binaries, logger, time),
+            MistralVibeModelProbe.RealProcess(config.Binaries, logger, time),
             requestRefresh);
     }
 

@@ -1,6 +1,11 @@
 namespace Capacitor.Cli.Ide;
 
-/// <param name="Origin"><c>local</c>, <c>remote</c>, <c>pending</c> or <c>server</c>.</param>
+/// <param name="Id">The session's kcap id: the same on every lane, every connection and every restart, and what
+/// <c>removes</c> name. Only a launch from a daemon too old to name one goes out under its lane key until its session is known.</param>
+/// <param name="Origin"><c>local</c>, <c>remote</c>, <c>pending</c> or <c>server</c>; it may change under the same id.</param>
+/// <param name="AgentId">The agent running the session, on a pending, local or remote row.</param>
+/// <param name="SessionId">The vendor's session, spelled as the server lists it once it does.</param>
+/// <param name="Continues">The id of the session this one continues.</param>
 /// <param name="Kind"><c>agent</c>, <c>review</c>, <c>review_flow</c>, <c>attached</c> or <c>session</c>, or a kind the
 /// services added since.</param>
 /// <param name="Status"><c>starting</c>, <c>running</c>, <c>idle</c>, <c>completed</c>, <c>failed</c>, <c>interrupted</c>,
@@ -13,10 +18,11 @@ namespace Capacitor.Cli.Ide;
 /// <param name="PullRequests">Absent when the server withholds them or has not listed the session.</param>
 /// <param name="CreatedAt">Times serialize as ISO 8601 UTC.</param>
 internal sealed record SessionRow(
-    string Key,
-    string Origin,
     string Id,
+    string Origin,
+    string? AgentId,
     string? SessionId,
+    string? Continues,
     string Kind,
     string Vendor,
     string Status,
@@ -45,7 +51,8 @@ internal sealed record SessionRow(
     // A record compares arrays by reference, and the host sends a row only when it differs from the one last sent.
     public bool Equals(SessionRow? other) =>
         other is not null
-        && Key == other.Key && Origin == other.Origin && Id == other.Id && SessionId == other.SessionId && Kind == other.Kind
+        && Id == other.Id && Origin == other.Origin && AgentId == other.AgentId && SessionId == other.SessionId
+        && Continues == other.Continues && Kind == other.Kind
         && Vendor == other.Vendor && Status == other.Status && Title == other.Title && Model == other.Model && Branch == other.Branch
         && RepoKey == other.RepoKey && RepoLabel == other.RepoLabel && WorktreePath == other.WorktreePath
         && CreatedAt == other.CreatedAt && LastActivityAt == other.LastActivityAt && EndedAt == other.EndedAt
@@ -55,5 +62,5 @@ internal sealed record SessionRow(
         && MachineId == other.MachineId && AccountId == other.AccountId && AccountLabel == other.AccountLabel
         && (PullRequests is null ? other.PullRequests is null : other.PullRequests is not null && PullRequests.SequenceEqual(other.PullRequests));
 
-    public override int GetHashCode() => HashCode.Combine(Key, Status, Title, LastActivityAt);
+    public override int GetHashCode() => HashCode.Combine(Id, Status, Title, LastActivityAt);
 }

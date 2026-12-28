@@ -115,19 +115,31 @@ sealed class PollingServiceVerify(
         if (retireServiceId is not null && validatedDaemonPid(id) is not null)
             return Fail(VerifyExit.Contended, VerifyExit.ContendedToken);
 
-        // An activation must not leave the previous profile's daemon running once the selection has moved, so
-        // its unit goes before anything is written for the new one.
-        if (activation is not null && retireServiceId is not null && retiredPresent) {
-            // A target the supervisor cannot read is refused while the old unit still stands.
-            if (manager.Query(id).Probe == LabelProbe.Unknown) return Unanswered(id);
-            if (await RetireAsync(retireServiceId, fence) is { } retireExit) return retireExit;
-            if (validatedDaemonPid(id) is not null) return Fail(VerifyExit.Contended, VerifyExit.ContendedToken);
-        }
-
         var pre = manager.Query(id);
         if (pre.Probe == LabelProbe.Unknown) return Unanswered(id);
         if (!replace && (pre.Probe == LabelProbe.Loaded || pre.UnitPresent))
             return Fail(VerifyExit.Contended, VerifyExit.ContendedToken);
+
+        // Read before anything replaces it: a `--replace` over the same id is a take-over of the unit the
+        // user already had, and a rollback that deletes what it wrote would leave them with no unit at all.
+        // Only a registered unit counts: a wrapper left with no registration behind it is nothing a rollback
+        // could lose, since installing over it and uninstalling it again both leave no unit.
+        var displaced = replace && pre.Probe == LabelProbe.Loaded ? CaptureUnit(id) : null;
+
+        // A registered unit that was not captured cannot be put back, and the rollback would delete the one the
+        // user had: refuse before anything is written, and while a unit a rename retires still stands.
+        if (displaced is null && replace && manager.RestoresUnits && pre.Probe == LabelProbe.Loaded) {
+            Say($"capture: '{id}' is installed and could not be read, so a rollback could not put it back; "
+              + $"run `kcap daemon service uninstall --name {id}` and install again");
+            return Fail(VerifyExit.UnitUnreadable, VerifyExit.UnitUnreadableToken);
+        }
+
+        // An activation must not leave the previous profile's daemon running once the selection has moved, so
+        // its unit goes before anything is written for the new one.
+        if (activation is not null && retireServiceId is not null && retiredPresent) {
+            if (await RetireAsync(retireServiceId, fence) is { } retireExit) return retireExit;
+            if (validatedDaemonPid(id) is not null) return Fail(VerifyExit.Contended, VerifyExit.ContendedToken);
+        }
 
         if (replace && pre.Probe == LabelProbe.Loaded && !await StopConfirmedAsync(id))
             return Fail(VerifyExit.StopUnconfirmed, VerifyExit.StopUnconfirmedToken);
@@ -152,11 +164,11 @@ sealed class PollingServiceVerify(
 
         if (installError is not null) {
             Say($"install: {installError}");
-            return RollBackInstall(id, VerifyExit.ReadinessTimeout, VerifyExit.ReadinessTimeoutToken);
+            return RollBackInstall(id, displaced, VerifyExit.ReadinessTimeout, VerifyExit.ReadinessTimeoutToken);
         }
 
         if (!await WaitReadyAsync(id, expectedVersion)) {
-            var exit = RollBackInstall(id, VerifyExit.ReadinessTimeout, VerifyExit.ReadinessTimeoutToken);
+            var exit = RollBackInstall(id, displaced, VerifyExit.ReadinessTimeout, VerifyExit.ReadinessTimeoutToken);
             if (exit == VerifyExit.ReadinessTimeout) NoteEnded(id, "install");
             return exit;
         }
@@ -311,12 +323,14 @@ sealed class PollingServiceVerify(
         }
     }
 
-    // Nothing has answered while the unit still runs: the daemon is booting, or its supervisor is
-    // relaunching it. A daemon that answers wrongly is up, so it gets no extra time.
+    // Nothing has answered while the daemon is still there: it is booting, or its supervisor is relaunching
+    // it. The supervisor's own state is the weaker of the two readings — a task whose action runs a wrapper
+    // reports Stopped while the wrapper is between relaunches — so a live validated pid counts too. A daemon
+    // that answers wrongly is up, so it gets no extra time.
     bool StillStarting(string id) {
         if (_notReadyLeg != ReadinessLeg.NoAnswer) return false;
         try {
-            return manager.Query(id).State == ServiceState.Running;
+            return manager.Query(id).State == ServiceState.Running || validatedDaemonPid(id) is not null;
         } catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException) {
             return false;
         }
@@ -384,12 +398,49 @@ sealed class PollingServiceVerify(
         return true;
     }
 
-    int RollBackInstall(string id, int reasonExit, string reasonToken) {
+    /// <summary>
+    /// Undoes the install: the unit it displaced goes back, stopped, and otherwise what it wrote is removed.
+    /// The sentence naming which arrives before the coded token, so the line reads as an outcome and not only
+    /// as a reason code; a restore that fails is the one outcome that means the machine is not as it was.
+    /// </summary>
+    int RollBackInstall(string id, IUnitCapture? displaced, int reasonExit, string reasonToken) {
+        if (displaced is not null) {
+            // A put-back that throws is a restore that reported nothing: the coded token and the state the
+            // machine is left in still have to reach the caller.
+            string? restoreError;
+            bool restored;
+            try {
+                restored = manager.PutBackUnit(id, displaced, out restoreError);
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) {
+                (restored, restoreError) = (false, ex.Message);
+            }
+
+            if (!restored) {
+                Say($"The service unit this install replaced could not be put back: {restoreError}");
+                return Fail(VerifyExit.RestoreVerification, VerifyExit.RestoreVerificationToken);
+            }
+
+            Say($"{manager.Describe()} '{id}' is back as it was before this run, its daemon stopped; the daemon this install started never answered.");
+            return Fail(reasonExit, reasonToken);
+        }
+
         if (!manager.Uninstall(id, out var error)) {
             Say($"uninstall: {error}");
             return Fail(VerifyExit.RestoreVerification, VerifyExit.RestoreVerificationToken);
         }
+        Say($"{manager.Describe()} '{id}' is removed again; the daemon this install started never answered.");
         return Fail(reasonExit, reasonToken);
+    }
+
+    /// <summary>A unit a rollback can put back. A manager that cannot read one, or a query that fails, means
+    /// the rollback removes what it wrote, as before.</summary>
+    IUnitCapture? CaptureUnit(string id) {
+        try {
+            return manager.CaptureUnit(id);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException) {
+            Say($"capture: {ex.Message}");
+            return null;
+        }
     }
 
     static bool PinnedTo(IReadOnlyDictionary<string, string> retired, string? profile) =>

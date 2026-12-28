@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
@@ -57,7 +58,7 @@ public sealed record AppUpdateTransition(
             var transition = node?["to"]?.GetValue<string>() is { Length: > 0 } to
                 && node["id"]?.GetValue<string>() is { Length: > 0 } id
                 && node["entry"]?.GetValue<string>() is { Length: > 0 } entry
-                && DateTimeOffset.TryParse(node["started_at"]?.GetValue<string>(), out var started)
+                && DateTimeOffset.TryParse(node["started_at"]?.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var started)
                 ? new AppUpdateTransition(id, entry, node["from"]?.GetValue<string>(), to, started,
                     node["daemon_stopped"] is JsonValue stopped && stopped.TryGetValue<bool>(out var wasStopped) && wasStopped)
                 : null;

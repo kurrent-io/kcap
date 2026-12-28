@@ -4,6 +4,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Capacitor.App.Services;
 using Capacitor.App.Views;
 
@@ -38,8 +39,6 @@ public class PaneLayoutMemoryTests {
         panes.RailWidth = 412;
         panes.ContextWidth = 500;
         panes.ContextCollapsed = true;
-        panes.ChatColumnFraction = 0.6;
-        panes.ChatLaneWidth = 800;
         panes.RailCollapsed = true;
 
         var state = await WaitForAsync(store, s => s.RailCollapsed);
@@ -49,17 +48,6 @@ public class PaneLayoutMemoryTests {
         await Assert.That(restored.RailCollapsed).IsTrue();
         await Assert.That(restored.ContextWidth).IsEqualTo(500);
         await Assert.That(restored.ContextCollapsed).IsTrue();
-        await Assert.That(restored.ChatColumnFraction).IsEqualTo(0.6);
-        await Assert.That(restored.ChatLaneWidth).IsEqualTo(800);
-    }
-
-    [Test]
-    public async Task A_missing_or_out_of_range_chat_column_share_restores_the_default() {
-        var panes = new PaneLayout { ChatColumnFraction = 0.5 };
-        PaneLayoutMemory.Apply(panes, new AppState());
-        await Assert.That(panes.ChatColumnFraction).IsEqualTo(PaneLayout.ChatColumnDefaultFraction);
-        PaneLayoutMemory.Apply(panes, new AppState(ChatColumnFraction: 3));
-        await Assert.That(panes.ChatColumnFraction).IsEqualTo(PaneLayout.ChatColumnDefaultFraction);
     }
 
     /// A width saved on a larger screen, or a long drag, must leave the content beside it usable,
@@ -255,6 +243,100 @@ public class PaneLayoutMemoryTests {
             window.UpdateLayout();
             await Assert.That(pane.Bounds.Width).IsEqualTo(450);
             window.Close();
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Clicking_hide_and_show_hands_focus_across_without_the_keyboard_ring() {
+        await AvaloniaSession.RunOnUiAsync(async () => {
+            var window = new MainWindow { Width = 1400, Height = 800 };
+            window.Panes.ContextWidth = 450;
+            var view = new WorkspaceView();
+            window.ContentPane.Children.Add(view);
+            void Settle() {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+            }
+            void Click(Control target) {
+                var centre = target.TranslatePoint(new Point(target.Bounds.Width / 2, target.Bounds.Height / 2), window)!.Value;
+                window.MouseDown(centre, MouseButton.Left);
+                window.MouseUp(centre, MouseButton.Left);
+                Settle();
+            }
+            window.Show();
+            try {
+                Settle();
+                var pane = view.FindControl<WorkContextView>("WorkContextHost")!;
+                var show = view.FindControl<Button>("ContextShowButton")!;
+
+                Click(pane.HideButton);
+                await Assert.That(window.Panes.ContextCollapsed).IsTrue();
+                await Assert.That(show.IsFocused).IsTrue();
+                await Assert.That(show.Classes.Contains(":focus-visible")).IsFalse();
+
+                Click(show);
+                await Assert.That(pane.IsEffectivelyVisible).IsTrue();
+                await Assert.That(pane.HideButton.IsFocused).IsTrue();
+                await Assert.That(pane.HideButton.Classes.Contains(":focus-visible")).IsFalse();
+            } finally { window.Close(); }
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Narrow_local_and_remote_workspaces_keep_details_reachable_by_keyboard(bool remote) {
+        await AvaloniaSession.RunOnUiAsync(async () => {
+            var window = new MainWindow { Width = WindowSizeMemory.MinWidth, Height = WindowSizeMemory.MinHeight };
+            window.Panes.ContextWidth = 380;
+            UserControl view = remote ? new RemoteSessionView() : new WorkspaceView();
+            window.ContentPane.Children.Add(view);
+            void Settle() {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+            }
+            void Resize(double width) {
+                window.Width = width;
+                Settle();
+            }
+            window.Show();
+            try {
+                Settle();
+                var pane = view.FindControl<WorkContextView>("WorkContextHost")!;
+                var show = view.FindControl<Button>("ContextShowButton")!;
+                await Assert.That(pane.IsEffectivelyVisible).IsFalse();
+                await Assert.That(window.Panes.ContextCollapsed).IsFalse();
+
+                await Assert.That(show.Focus(NavigationMethod.Tab)).IsTrue();
+                window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                Settle();
+                await Assert.That(pane.IsEffectivelyVisible).IsTrue();
+                await Assert.That(pane.HideButton.IsFocused).IsTrue();
+                await Assert.That(pane.HideButton.Classes.Contains(":focus-visible")).IsTrue();
+
+                Resize(WindowSizeMemory.DefaultWidth);
+                await Assert.That(view.Bounds.Width).IsGreaterThanOrEqualTo(ContextPaneFit.RoomNeeded);
+                Resize(WindowSizeMemory.MinWidth);
+                await Assert.That(pane.IsEffectivelyVisible).IsFalse();
+                await Assert.That(show.IsFocused).IsTrue();
+                await Assert.That(window.Panes.ContextWidth).IsEqualTo(380);
+
+                Resize(WindowSizeMemory.DefaultWidth);
+                await Assert.That(pane.HideButton.IsFocused).IsTrue();
+                window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+                Settle();
+                await Assert.That(show.IsFocused).IsTrue();
+                await Assert.That(show.Classes.Contains(":focus-visible")).IsTrue();
+                await Assert.That(window.Panes.ContextCollapsed).IsTrue();
+
+                Resize(WindowSizeMemory.MinWidth);
+                Resize(WindowSizeMemory.DefaultWidth);
+                await Assert.That(pane.IsEffectivelyVisible).IsFalse();
+            } finally { window.Close(); }
         });
     }
 

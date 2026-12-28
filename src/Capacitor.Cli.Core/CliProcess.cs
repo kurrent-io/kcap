@@ -29,7 +29,7 @@ static class CliProcess {
     /// </summary>
     internal static Process? TryStart(ProcessStartInfo psi, Action<string> log) {
         try {
-            return Process.Start(psi);
+            return ChildProcessLauncher.Start(psi);
         } catch (Exception ex) {
             log($"Failed to start {psi.FileName}: {ex.GetType().Name}: {ex.Message}");
 

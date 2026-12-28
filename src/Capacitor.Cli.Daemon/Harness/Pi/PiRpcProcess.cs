@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core;
 using System.Diagnostics;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging;
@@ -19,7 +20,7 @@ internal sealed partial class PiRpcProcess : IPiRpcProcess {
     readonly ManagedChildProcess _child;
 
     internal PiRpcProcess(ProcessStartInfo psi, ILogger logger, TimeProvider time)
-        : this(Process.Start(psi) ?? throw new InvalidOperationException(
+        : this(ChildProcessLauncher.Start(psi) ?? throw new InvalidOperationException(
                    $"pi_rpc_spawn_failed: '{psi.FileName}' did not start (Process.Start returned null)."),
                logger, time) { }
 

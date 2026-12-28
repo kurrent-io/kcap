@@ -4,7 +4,6 @@ using System.Reactive.Linq;
 using System.Windows.Input;
 using Avalonia;
 using Avalonia.Controls;
-using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -17,7 +16,7 @@ namespace Capacitor.App.Views;
 
 /// Follow-tail follows layout changes until the reader scrolls away, and resumes when they
 /// return to the bottom. Gestures distinguish deliberate scrolling from layout adjustments.
-public partial class ChatTabView : UserControl {
+public partial class ChatTabView : UserControl, IHeaderOverlapHost {
     const double BottomTolerance = 2;
     const double WheelStep = 50;
     const double SmoothHalfLifeSeconds = 0.032;
@@ -32,9 +31,19 @@ public partial class ChatTabView : UserControl {
     ScrollBar? _verticalScrollBar;
     double _effectiveTopInset;
     double _effectiveBottomInset;
-    TextPresenter? _composerPresenter;
     readonly Composer _composer;
-    bool _followTail = true;
+    bool FollowTail {
+        get;
+        set {
+            if (field == value) return;
+            field = value;
+            // ScrollToEnd leaves an infinite requested offset, which follows a growing extent on its own.
+            if (!value && _range is not null && _scroll is { } scroll)
+                scroll.SetCurrentValue(ScrollViewer.OffsetProperty, scroll.Offset);
+            RefreshJumpToLatest();
+            if (_readingKey is not null) QueueReadingCapture();
+        }
+    } = true;
     /// Armed by a gesture inside the list and released once the dispatcher queue drains past
     /// layout, so it covers exactly the scroll changes that gesture produced — an expansion click
     /// or a wheel notch — and not the appends that land later.
@@ -64,6 +73,7 @@ public partial class ChatTabView : UserControl {
 
     public ChatTabView() {
         InitializeComponent();
+        Bind(TurnNavigatorEnabledProperty, this.GetResourceObservable(TurnNavigatorResource));
         _composer = Composer.Attach(ComposerCard, ComposerInput, AttachButton);
         // Tunnel, not bubble: TextBox's own class handler runs first on the bubbling route, where
         // it inserts the newline and marks Enter handled before any instance handler sees it.
@@ -87,26 +97,20 @@ public partial class ChatTabView : UserControl {
         ChatItems.AddHandler(Thumb.DragDeltaEvent, OnChatThumbDrag, RoutingStrategies.Bubble, handledEventsToo: true);
         ChatItems.AddHandler(Thumb.DragCompletedEvent, OnChatThumbDrag, RoutingStrategies.Bubble, handledEventsToo: true);
         ChatTranscriptKeyboard.Attach(ChatItems);
-        ColumnSizing = ChatColumnSizing.Attach(this, ChatItems, ComposerColumn, ChatColumnLeftHandle, ChatColumnRightHandle, ChatLaneHandle);
-        // The handles overlay the list rather than sit inside it, so a wheel over one needs its own route.
-        foreach (var handle in new Control[] { ChatColumnLeftHandle, ChatColumnRightHandle, ChatLaneHandle }) {
-            handle.AddHandler(PointerWheelChangedEvent, OnReaderGesture, RoutingStrategies.Tunnel, handledEventsToo: true);
-            handle.AddHandler(PointerWheelChangedEvent, OnChatWheelChanged, RoutingStrategies.Tunnel);
-        }
+        ReadingColumn = ChatReadingColumn.Attach(this, ChatItems, ComposerColumn);
         ComposerBand.AddHandler(PointerWheelChangedEvent, OnReaderGesture, RoutingStrategies.Tunnel, handledEventsToo: true);
         ComposerBand.AddHandler(PointerWheelChangedEvent, OnChatWheelChanged, RoutingStrategies.Tunnel);
         ComposerBand.SizeChanged += (_, _) => UpdateModernScrollInsets();
         ComposerBand.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) UpdateModernScrollInsets(); };
         HandoffOutcomeCard.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) UpdateModernScrollInsets(); };
         ChatConnectionBanner.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) UpdateModernScrollInsets(); };
-        ComposerInput.TemplateApplied += (_, e) =>
-            _composerPresenter = e.NameScope.Find<TextPresenter>("PART_TextPresenter");
         // The ScrollViewer is the list template's; it exists only once the list is first measured,
         // which for a surface built before its first layout is later than the first rows.
         ChatItems.TemplateApplied += (_, e) => {
             _tailPanel = e.NameScope.Find<ChatTailPanel>("ChatTail");
             var next = ChatItems.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
             if (!ReferenceEquals(next, _scroll)) {
+                RemoveTurnNavigator(restoreFocus: true);
                 DropToggleAnchor();
                 CancelSmoothScroll();
                 _thumbDragging = false;
@@ -115,6 +119,7 @@ public partial class ChatTabView : UserControl {
                 _scroll = next;
                 _verticalScrollBar = null;
                 if (_scroll is not null) _scroll.ScrollChanged += OnScrollChanged;
+                ObserveTurnNavigator();
             }
             UpdateModernScrollInsets();
         };
@@ -134,6 +139,7 @@ public partial class ChatTabView : UserControl {
     void UpdateModernScrollInsets() {
         var glass = _pointerRoot?.Classes.Contains(DesktopModernChrome.GlassClass) == true;
         Grid.SetRowSpan(ChatItems, glass ? 2 : 1);
+        Grid.SetRowSpan(JumpToLatest, glass ? 2 : 1);
         var topOverlap = glass ? Math.Max(0, HeaderOverlap) : 0;
         var hasTopBanner = HandoffOutcomeCard.IsVisible || ChatConnectionBanner.IsVisible;
         Padding = hasTopBanner && topOverlap > 0 ? new Thickness(0, topOverlap, 0, 0) : default;
@@ -145,7 +151,7 @@ public partial class ChatTabView : UserControl {
             _tailPanel.TopInset = topInset;
             _tailPanel.BottomInset = bottomInset;
         }
-        FindBar.Margin = new Thickness(0, 10 + topInset, 22, 0);
+        PlaceFloatingControls();
         ChatEmptyState.Margin = new Thickness(0, topInset, 0, bottomInset);
         _verticalScrollBar ??= _scroll?.GetVisualDescendants().OfType<ScrollBar>()
             .FirstOrDefault(sb => sb.Orientation == Avalonia.Layout.Orientation.Vertical && ReferenceEquals(sb.TemplatedParent, _scroll));
@@ -161,7 +167,7 @@ public partial class ChatTabView : UserControl {
         }
     }
 
-    internal ChatColumnSizing ColumnSizing { get; }
+    internal ChatReadingColumn ReadingColumn { get; }
 
     public static readonly StyledProperty<double> HeaderOverlapProperty =
         AvaloniaProperty.Register<ChatTabView, double>(nameof(HeaderOverlap));
@@ -170,15 +176,6 @@ public partial class ChatTabView : UserControl {
     public double HeaderOverlap {
         get => GetValue(HeaderOverlapProperty);
         set => SetValue(HeaderOverlapProperty, value);
-    }
-
-    public static readonly StyledProperty<double> LaneWidthProperty =
-        AvaloniaProperty.Register<ChatTabView, double>(nameof(LaneWidth), double.PositiveInfinity);
-
-    /// How wide the agent's rows may be, within the chat column.
-    public double LaneWidth {
-        get => GetValue(LaneWidthProperty);
-        set => SetValue(LaneWidthProperty, value);
     }
 
     /// Where a message's text bookmarks to, when it can.
@@ -191,10 +188,13 @@ public partial class ChatTabView : UserControl {
     /// the same view, and a behaviour disposed on the way out has to come back with it.
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
         base.OnAttachedToVisualTree(e);
+        ObserveTranscriptSelection();
+        ObserveReadingPosition();
         ObserveSending();
         ObserveFind();
         ObserveTopics();
         RestoreFind();
+        ObserveTurnNavigator();
         _pointerRoot = TopLevel.GetTopLevel(this);
         _pointerRoot?.AddHandler(PointerReleasedEvent, OnPrimaryReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
         _pointerRoot?.AddHandler(PointerCaptureLostEvent, OnPrimaryCaptureLost, handledEventsToo: true);
@@ -206,9 +206,10 @@ public partial class ChatTabView : UserControl {
         UpdateModernScrollInsets();
     }
 
-    /// The window reuses this view for every session it opens, so the reading position belongs to
-    /// the session it was showing: the next one starts at the tail.
     protected override void OnDataContextChanged(EventArgs e) {
+        StopReadingPosition();
+        // A navigator jump holds its reader off the tail without a position store too; that hold is per session.
+        _holdRestoredPosition = false;
         DropToggleAnchor();
         CancelSmoothScroll();
         _thumbDragging = false;
@@ -219,15 +220,21 @@ public partial class ChatTabView : UserControl {
         _selectedMarkdown.Clear();
         _primaryPointer = null;
         _tailDeferred = false;
-        _followTail = true;
+        FollowTail = true;
         base.OnDataContextChanged(e);
+        ObserveTranscriptSelection();
+        ObserveReadingPosition();
         ObserveSending();
         ObserveFind();
         ObserveTopics();
         RestoreFind();
+        ObserveTurnNavigator();
     }
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e) {
+        RemoveTurnNavigator(restoreFocus: false);
+        StopReadingPosition();
+        DetachTranscriptSelection();
         DropToggleAnchor();
         CancelSmoothScroll();
         _thumbDragging = false;
@@ -272,6 +279,8 @@ public partial class ChatTabView : UserControl {
     }, DispatcherPriority.Input);
 
     void ResumeFollowing() {
+        if (ObservesReading) ReadingNavigation();
+        ClearTranscriptSelection();
         DropToggleAnchor();
         CancelSmoothScroll();
         _thumbDragging = false;
@@ -282,14 +291,15 @@ public partial class ChatTabView : UserControl {
         _primaryPointer = null;
         _tailDeferred = false;
         foreach (var markdown in _selectedMarkdown.ToArray()) markdown.ClearSelection();
-        _followTail = true;
+        FollowTail = true;
         EnsureChatScroll();
         _scroll?.ScrollToEnd();
+        RefreshJumpToLatest();
     }
 
     internal int ListInputVersion { get; private set; }
     internal bool IsSmoothScrolling => _smoothFrameQueued || Math.Abs(_smoothRemaining) > 0.5;
-    internal bool CanPreserveReadingPosition => !_followTail && _anchorItem is null && _thumbFraction is null;
+    internal bool CanPreserveReadingPosition => !FollowTail && _anchorItem is null && _thumbFraction is null;
     internal bool ShouldAnchorReadingLayout => CanPreserveReadingPosition || ListTextBoxOwnsFocus();
 
     void OnReaderGesture(object? sender, RoutedEventArgs e) {
@@ -313,6 +323,7 @@ public partial class ChatTabView : UserControl {
         // scrolling up, that would stop following exactly when the next question lands below the
         // fold. Any other key stays the reader's: Page Up from a focused option pages the list.
         if (IsActivation(e) && OriginatesFromPendingCard(e)) return;
+        if (ObservesReading) OnReadingNavigation(e);
         if (e.RoutedEvent == PointerPressedEvent) CaptureToggleAnchor(e.Source);
         if (_readerGesture) return;
         _readerGesture = true;
@@ -331,7 +342,10 @@ public partial class ChatTabView : UserControl {
         if (ReferenceEquals(e.Pointer, _primaryPointer)) CompletePrimaryPress();
     }
 
-    void OnWindowDeactivated(object? sender, EventArgs e) => CompletePrimaryPress();
+    void OnWindowDeactivated(object? sender, EventArgs e) {
+        EndTranscriptDrag();
+        CompletePrimaryPress();
+    }
 
     void CompletePrimaryPress() {
         _primaryPointer = null;
@@ -340,7 +354,7 @@ public partial class ChatTabView : UserControl {
         _tailDeferred = false;
         var context = DataContext;
         Dispatcher.UIThread.Post(() => {
-            if (PrimaryDown || !_followTail || _dragSelecting || _anchorItem is not null
+            if (PrimaryDown || !FollowTail || _dragSelecting || _anchorItem is not null
                 || _thumbFraction is not null || ListTextBoxOwnsFocus()
                 || SelectionHeld() || !ReferenceEquals(context, DataContext) || _pointerRoot is null) return;
             _scroll?.ScrollToEnd();
@@ -360,7 +374,11 @@ public partial class ChatTabView : UserControl {
         var delta = -e.Delta.Y * WheelStep;
         if (Math.Abs(delta) < 0.01) return;
         e.Handled = true;
-        StartSmoothScroll(delta);
+        if (_turnNavigator is not null && Services.ReducedMotion.IsOn) {
+            CancelSmoothScroll();
+            _smoothRemaining = delta;
+            StepSmoothScroll(1);
+        } else StartSmoothScroll(delta);
     }
 
     void StartSmoothScroll(double delta) {
@@ -512,7 +530,7 @@ public partial class ChatTabView : UserControl {
 
     // The warning grows the row the way a toggle does, so the reading position is held the same way.
     void HoldRowForWarning(Control source) {
-        _followTail = false;
+        FollowTail = false;
         CancelSmoothScroll();
         if (_anchorItem is null) CaptureToggleAnchor(source);
         ArmToggleRestore();
@@ -534,13 +552,13 @@ public partial class ChatTabView : UserControl {
         // A topic unfolding at the bottom of the chat keeps the chat at the bottom, as new rows would.
         if (sender is Control { DataContext: ChatTopicItem } && _scroll is { } scroll
             && scroll.Offset.Y + scroll.Viewport.Height >= scroll.Extent.Height - BottomTolerance) {
-            _followTail = true;
+            FollowTail = true;
             CancelSmoothScroll();
             DropToggleAnchor();
             Dispatcher.UIThread.Post(() => _scroll?.ScrollToEnd(), DispatcherPriority.Background);
             return;
         }
-        _followTail = false;
+        FollowTail = false;
         CancelSmoothScroll();
         if (_anchorItem is null) CaptureToggleAnchor(sender);
         ArmToggleRestore();
@@ -588,7 +606,7 @@ public partial class ChatTabView : UserControl {
         if (point.Y >= clearTop && point.Y + button.Bounds.Height <= clearBottom) return;
         // Chat disables automatic focus scrolling, and BringIntoView counts the band under a Modern
         // header or composer as visible, so a keyboard-focused toggle is placed in the clear band here.
-        _followTail = false;
+        FollowTail = false;
         CancelSmoothScroll();
         DropToggleAnchor();
         var delta = point.Y < clearTop
@@ -706,26 +724,36 @@ public partial class ChatTabView : UserControl {
     // fold button so a second click undoes the first.
     static bool KeepsPlace(Button button) => button.Classes.Contains("toolSummary") || button.Classes.Contains("topicHere");
 
+    /// The viewport is in or near the space held for history not loaded yet; a restore still landing is not the reader there.
+    internal void RequestEarlierRows(bool far) {
+        if (_readingPending || _readingApplying) return;
+        (DataContext as ChatTabViewModel)?.RequestOlder(far);
+    }
+
     void OnScrollChanged(object? sender, ScrollChangedEventArgs e) {
+        if (_readingPending || _readingApplying) return;
+        if (_readingKey is not null) QueueReadingCapture();
         if (ChatItems.ItemsPanelRoot is ChatVirtualizingPanel { ReadingLayoutAnchorPending: true }) return;
-        // Only the reader's own scrolling asks for older rows: the offset an insertion moves is still
-        // near the top until the panel shifts it. A transcript shorter than the view pages until it fills.
-        if (sender is ScrollViewer reading && reading.Offset.Y <= reading.Viewport.Height
+        // Only the reader's own scrolling asks for older rows as it nears them: the offset an insertion moves
+        // is still near the top until the panel shifts it. A transcript shorter than the view pages until it fills.
+        var held = ChatItems.ItemsPanelRoot as ChatVirtualizingPanel;
+        if (sender is ScrollViewer reading
+            && (held is { Reserve: > 0 } ? held.NearsUnloaded : reading.Offset.Y <= reading.Viewport.Height)
             && (_readerGesture || reading.Extent.Height <= reading.Viewport.Height)
-            && DataContext is ChatTabViewModel { Items.Count: > 0 } chat) chat.RequestOlder();
+            && DataContext is ChatTabViewModel { Items.Count: > 0 } chat) chat.RequestOlder(held?.FarAboveRows == true);
         if (_restoringAnchor || _anchorItem is not null) return;
         if (sender is not ScrollViewer scroll) return;
         // A dragged thumb owns its position even when discovering row heights changes the range.
         if (_thumbFraction is { } fraction) {
             var range = Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height);
             var target = fraction * range;
-            _followTail = range - target <= BottomTolerance;
+            FollowTail = range - target <= BottomTolerance && !HasTranscriptSelection;
             if (Math.Abs(scroll.Offset.Y - target) > 0.5) scroll.Offset = new Vector(scroll.Offset.X, target);
             return;
         }
         if (ListTextBoxOwnsFocus()) return;
         if (IsSmoothScrolling && _smoothRemaining < -0.5) {
-            _followTail = false;
+            FollowTail = false;
             return;
         }
         var atBottom = scroll.Offset.Y + scroll.Viewport.Height >= scroll.Extent.Height - BottomTolerance;
@@ -733,24 +761,26 @@ public partial class ChatTabView : UserControl {
         // same layout pass. That still counts as the reader returning to the bottom.
         var reachedEstimatedEnd = e.OffsetDelta.Y > 0 && e.ExtentDelta.Y > 0
             && ChatItems.ItemsPanelRoot is ChatVirtualizingPanel { MeasuredAtEstimatedEnd: true };
-        var extentOnlyWhilePressed = PrimaryDown && _followTail
+        var extentOnlyWhilePressed = PrimaryDown && FollowTail
             && e.ExtentDelta.Y > 0 && Math.Abs(e.OffsetDelta.Y) <= 0.5;
-        _followTail = extentOnlyWhilePressed || (_readerGesture ? atBottom || reachedEstimatedEnd : _followTail || atBottom || reachedEstimatedEnd);
-        if (SelectionHeld()) _followTail = false;
-        else if (_followTail && !atBottom) {
+        FollowTail = !_holdRestoredPosition && !SelectionHeld() && (extentOnlyWhilePressed
+            || (_readerGesture ? atBottom || reachedEstimatedEnd : FollowTail || atBottom || reachedEstimatedEnd));
+        if (FollowTail && !atBottom) {
             if (PrimaryDown) _tailDeferred = true;
             else scroll.ScrollToEnd();
         }
     }
 
     void OnSelectionMarginPressed(object? sender, PointerPressedEventArgs e) {
-        if (e.Handled || OriginatesFromMarkdown(e)) return;
+        // A press the transcript range armed already snaps to the row's nearest text.
+        if (e.Handled || _rangePress is not null || OriginatesFromMarkdown(e)) return;
         // Row padding is outside MarkdownView's event route, but shares its text line's Y.
         foreach (var view in ChatItems.GetVisualDescendants().OfType<MarkdownView>())
             if (view.IsEffectivelyVisible && view.TryStartSelectionFromLeft(e)) return;
     }
 
     void OnSelectionDrag(object? sender, PointerEventArgs e) {
+        if (_rangePointer is not null) return;
         EnsureChatScroll();
         if (_scroll is null) return;
         if (!e.GetCurrentPoint(ChatItems).Properties.IsLeftButtonPressed || OriginatesFromTextBox(e)) {
@@ -766,7 +796,7 @@ public partial class ChatTabView : UserControl {
         } else if (view is { IsSelecting: true }) {
             _dragView = view;
         }
-        if (_dragView is { HasSelection: true }) _followTail = false;
+        if (_dragView is { HasSelection: true }) FollowTail = false;
         _dragInScroll = e.GetPosition(_scroll);
         QueueEdgeScroll();
     }
@@ -799,9 +829,10 @@ public partial class ChatTabView : UserControl {
             _scroll.Offset = new Vector(_scroll.Offset.X, next);
             if (!wasGesture) Dispatcher.UIThread.Post(() => _readerGesture = false, DispatcherPriority.Background);
         }
-        if (_dragView?.TranslatePoint(default, _scroll) is { } origin) {
+        if (_rangePointer is not null) ExtendTranscriptDrag(_dragInScroll);
+        else if (_dragView?.TranslatePoint(default, _scroll) is { } origin) {
             _dragView.ExtendSelection(new Point(_dragInScroll.X - origin.X, _dragInScroll.Y - origin.Y));
-            if (_dragView.HasSelection) _followTail = false;
+            if (_dragView.HasSelection) FollowTail = false;
         }
         QueueEdgeScroll();
     }
@@ -813,19 +844,19 @@ public partial class ChatTabView : UserControl {
 
     void RefreshSelectionFollowTail() {
         if (SelectionHeld()) {
-            _followTail = false;
+            FollowTail = false;
             return;
         }
-        if (_scroll is null || _anchorItem is not null || _thumbFraction is not null
+        if (_readingPending || _readingApplying || _holdRestoredPosition || _scroll is null || _anchorItem is not null || _thumbFraction is not null
             || IsSmoothScrolling || ListTextBoxOwnsFocus()) return;
         if (_scroll.Offset.Y + _scroll.Viewport.Height >= _scroll.Extent.Height - BottomTolerance)
-            _followTail = true;
+            FollowTail = true;
     }
 
     internal void UpdateSelection(MarkdownView view) {
-        if (view.HasSelection) {
+        if (view.HasLocalSelection) {
             _selectedMarkdown.Add(view);
-            if (view.IsEffectivelyVisible) _followTail = false;
+            if (view.IsEffectivelyVisible) FollowTail = false;
         } else RemoveSelection(view);
     }
 
@@ -843,7 +874,8 @@ public partial class ChatTabView : UserControl {
         if (_currentFindView == view) _currentFindView = null;
     }
 
-    bool SelectionHeld() => _selectedMarkdown.Any(static view => view.IsEffectivelyVisible);
+    bool SelectionHeld() => HasTranscriptSelection || _rangePointer is not null
+        || _selectedMarkdown.Any(static view => view.IsEffectivelyVisible);
 
     static bool OriginatesFromMarkdown(RoutedEventArgs e) =>
         e.Source is Visual visual && visual.GetSelfAndVisualAncestors().OfType<MarkdownView>().Any();
@@ -868,7 +900,7 @@ public partial class ChatTabView : UserControl {
     (int Line, int Lines) ComposerCaretLine() {
         var text = ComposerInput.Text ?? "";
         var caret = Math.Clamp(ComposerInput.CaretIndex, 0, text.Length);
-        var layout = _composerPresenter?.TextLayout;
+        var layout = _composer.Presenter?.TextLayout;
         if (layout is { TextLines.Count: > 0 })
             return (layout.GetLineIndexFromCharacterIndex(caret, false), layout.TextLines.Count);
         return (text.AsSpan(0, caret).Count('\n'), text.AsSpan().Count('\n') + 1);
@@ -880,6 +912,11 @@ public partial class ChatTabView : UserControl {
     /// leaves the caret at the start and a newer one at the end, so a repeated key walks history
     /// one entry per press.
     void OnComposerKeyDown(object? sender, KeyEventArgs e) {
+        if (_composer.IsComposing) {
+            // The input method owns keys during preedit: Enter commits its candidate, never the draft.
+            if (e.Key == Key.Enter) e.Handled = true;
+            return;
+        }
         if (e.Key is Key.PageUp or Key.PageDown && e.KeyModifiers == KeyModifiers.None) {
             if (PageTranscript(e.Key == Key.PageUp)) e.Handled = true;
             return;
@@ -889,8 +926,7 @@ public partial class ChatTabView : UserControl {
             var (line, lines) = ComposerCaretLine();
             var length = ComposerInput.Text?.Length ?? 0;
             var caret = Math.Clamp(ComposerInput.CaretIndex, 0, length);
-            var composing = !string.IsNullOrEmpty(_composerPresenter?.PreeditText);
-            switch (ComposerArrowKey.Decide(e.Key == Key.Up, caret, length, line, lines, composing)) {
+            switch (ComposerArrowKey.Decide(e.Key == Key.Up, caret, length, line, lines, _composer.IsComposing)) {
                 case ComposerArrowAction.MoveToStart:
                     ComposerInput.CaretIndex = 0;
                     break;
@@ -918,6 +954,7 @@ public partial class ChatTabView : UserControl {
     /// Page Up/Down typed in the composer page the transcript as the reader's own move, so
     /// following stops where they paged and resumes once they page back to the bottom.
     bool PageTranscript(bool up) {
+        if (ObservesReading) ReadingNavigation();
         EnsureChatScroll();
         if (_scroll is null) return false;
         DropToggleAnchor();
@@ -925,6 +962,9 @@ public partial class ChatTabView : UserControl {
         CancelSmoothScroll();
         var wasGesture = _readerGesture;
         _readerGesture = true;
+        // At the top, Page Up asks for earlier history, as scrolling there does.
+        if (up && _scroll.Offset.Y <= BottomTolerance && DataContext is ChatTabViewModel { Items.Count: > 0 } chat)
+            chat.RequestOlder();
         if (_effectiveTopInset <= 0 && _effectiveBottomInset <= 0) {
             if (up) _scroll.PageUp();
             else _scroll.PageDown();
@@ -934,7 +974,10 @@ public partial class ChatTabView : UserControl {
             var max = Math.Max(0, _scroll.Extent.Height - _scroll.Viewport.Height);
             _scroll.Offset = new Vector(_scroll.Offset.X, Math.Clamp(_scroll.Offset.Y + (up ? -page : page), 0, max));
         }
-        if (!wasGesture) Dispatcher.UIThread.Post(() => _readerGesture = false, DispatcherPriority.Background);
+        if (!wasGesture) Dispatcher.UIThread.Post(() => {
+            _readerGesture = false;
+            RefreshSelectionFollowTail();
+        }, DispatcherPriority.Background);
         return true;
     }
 
@@ -943,8 +986,9 @@ public partial class ChatTabView : UserControl {
         if (e.Handled || e.Key != Key.Escape || e.KeyModifiers != KeyModifiers.None || OriginatesFromPendingCard(e)) return;
         // A composer Escape stops here even with nothing to interrupt, so an ancestor's Escape
         // binding never fires while the user is typing.
-        if (TryInterrupt() || e.Source is Visual source && (source == ComposerInput || ComposerInput.IsVisualAncestorOf(source)))
-            e.Handled = true;
+        // Escape during preedit cancels the candidate, never the turn.
+        var fromComposer = e.Source is Visual source && (source == ComposerInput || ComposerInput.IsVisualAncestorOf(source));
+        if (fromComposer && _composer.IsComposing || TryInterrupt() || fromComposer) e.Handled = true;
     }
 
     bool TryInterrupt() {
@@ -954,7 +998,52 @@ public partial class ChatTabView : UserControl {
         return true;
     }
 
-    public void FocusComposer() => ComposerInput.Focus();
+    void OnComposerOverflowChanged(object? sender, ScrollChangedEventArgs e) => ComposerOverflow.Update(sender, e);
+
+    void OnComposerMoreOpened(object? sender, EventArgs e) => ComposerMoreInterrupt.Focus(InputModality.Method());
+
+    void OnComposerMoreInterrupt(object? sender, RoutedEventArgs e) {
+        // Closing detaches the row and clears its command binding before Button invokes it.
+        Dispatcher.UIThread.Post(() => ComposerMoreButton.Flyout?.Hide());
+    }
+
+    /// Send and the feedback row's recovery leave the caret in the draft, so typing carries on.
+    void OnComposerActionClick(object? sender, RoutedEventArgs e) => ComposerInput.Focus();
+
+    void OnComposerColumnSizeChanged(object? sender, SizeChangedEventArgs e) {
+        if (e.WidthChanged) UpdateComposerSize();
+    }
+
+    protected override void OnSizeChanged(SizeChangedEventArgs e) {
+        base.OnSizeChanged(e);
+        UpdateComposerSize();
+    }
+
+    /// A short window caps the draft and the regions above it lower; a narrow pane folds Interrupt
+    /// into More, so Send and the draft keep their room.
+    void UpdateComposerSize() {
+        var narrow = ComposerColumn.Bounds.Width is > 0 and < NarrowComposerWidth;
+        if (!narrow && Classes.Contains("narrowComposer")) ComposerMoreButton.Flyout?.Hide();
+        Classes.Set("shortComposer", Bounds.Height is > 0 and < ShortComposerHeight);
+        Classes.Set("narrowComposer", narrow);
+    }
+
+    const double NarrowComposerWidth = 360;
+    const double ShortComposerHeight = 430;
+
+    /// The hand-off composer stands in for this one once the session has ended.
+    public void FocusComposer() {
+        if (HandoffComposer.IsEffectivelyVisible) HandoffComposer.FocusComposer();
+        else ComposerInput.Focus();
+    }
+
+    /// Focuses the composer, or the transcript when the session takes no input; false if neither took focus.
+    internal bool FocusChat() {
+        if (ComposerInput is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true }) return ComposerInput.Focus();
+        // A reading action can take the transcript out of the tab order once a row holds focus.
+        ChatItems.Focusable = true;
+        return ChatItems.Focus();
+    }
 
     void ObserveTopics() {
         if (_topics is not null) _topics.Revealing -= OnTopicRevealing;
@@ -975,23 +1064,24 @@ public partial class ChatTabView : UserControl {
 
     /// Scrolls a row, such as a topic's header, to the top of the transcript, and selects
     /// <paramref name="quote"/> in it, scrolling on to the quote if it falls below the view.
-    void ShowRow(ChatItemViewModel target, string? quote = null) {
+    void ShowRow(ChatItemViewModel target, string? quote = null, bool preserveSelection = false) {
         if (ChatItems.Items is not { } items) return;
         var index = items.IndexOf(target);
         if (index < 0) return;
+        if (!preserveSelection && ObservesReading) ReadingNavigation();
         DropToggleAnchor();
         CancelSmoothScroll();
         _thumbFraction = null;
-        _followTail = false;
+        FollowTail = false;
         EnsureChatScroll();
         if (_scroll is null) return;
-        ChatItems.ScrollIntoView(index);
-        ChatItems.UpdateLayout();
+        RevealTranscriptRow(index);
         if (ChatItems.ContainerFromIndex(index) is not { } row || row.TranslatePoint(default, _scroll) is not { } top) return;
         var max = Math.Max(0, _scroll.Extent.Height - _scroll.Viewport.Height);
         var clearHeight = Math.Max(1, _scroll.Viewport.Height - _effectiveTopInset - _effectiveBottomInset);
         _scroll.Offset = new Vector(_scroll.Offset.X, Math.Clamp(_scroll.Offset.Y + top.Y - _effectiveTopInset - RevealGap, 0, max));
-        foreach (var held in _selectedMarkdown.ToArray()) held.ClearSelection();
+        if (!preserveSelection)
+            foreach (var held in _selectedMarkdown.ToArray()) held.ClearSelection();
         if (quote is null) return;
         foreach (var text in row.GetVisualDescendants().OfType<MarkdownView>()) {
             if (text.Highlight(quote) is not { } found) continue;
@@ -1000,6 +1090,11 @@ public partial class ChatTabView : UserControl {
                 _scroll.Offset = new Vector(_scroll.Offset.X, Math.Clamp(_scroll.Offset.Y + at.Y - (_effectiveTopInset + clearHeight / 3), 0, max));
             return;
         }
+    }
+
+    void RevealTranscriptRow(int index) {
+        ChatItems.ScrollIntoView(index);
+        ChatItems.UpdateLayout();
     }
 
     const double RevealGap = 8;
@@ -1099,18 +1194,18 @@ public partial class ChatTabView : UserControl {
             ? match.ItemIndex
             : ChatItems.Items.IndexOf(match.Item);
         if (index < 0) return;
+        if (ObservesReading) ReadingNavigation();
         DropToggleAnchor();
         CancelSmoothScroll();
         _thumbFraction = null;
-        _followTail = false;
+        FollowTail = false;
         EnsureChatScroll();
         if (_scroll is null) return;
         if (Locate(index, match.Ordinal) is { } shown && Within(shown.View, shown.Bounds)) {
             Mark(shown.View, shown.Ordinal);
             return;
         }
-        ChatItems.ScrollIntoView(index);
-        ChatItems.UpdateLayout();
+        RevealTranscriptRow(index);
         if (Locate(index, match.Ordinal) is not { } target) return;
         Mark(target.View, target.Ordinal);
         if (target.View.TranslatePoint(target.Bounds.Center, _scroll) is not { } center) return;

@@ -76,7 +76,7 @@ internal sealed class LanguageServerProcess : ILanguageServerProcess {
         Process process;
 
         try {
-            process = Process.Start(psi)
+            process = ChildProcessLauncher.Start(psi)
              ?? throw new InvalidOperationException($"antigravity_app_engine_spawn_failed: '{engine.BinaryPath}' did not start.");
         } catch {
             log.Dispose();

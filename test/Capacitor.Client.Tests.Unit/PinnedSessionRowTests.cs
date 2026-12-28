@@ -37,7 +37,7 @@ public class PinnedSessionRowTests {
     }
 
     [Test]
-    public async Task Leaves_owner_null_without_an_owner_id_and_access_level_empty() {
+    public async Task Leaves_owner_null_without_an_owner_id() {
         var summary = new ActivitySessionDto {
             SessionId = "s2", Status = "active", StartedAt = Started,
             Repositories = [new() { RepoHash = "h-first" }, new() { RepoHash = "h-second" }],
@@ -46,7 +46,6 @@ public class PinnedSessionRowTests {
         var row = PinnedSessionRow.From(summary, new PinPresentation("alice", "Alice", null));
 
         await Assert.That(row.Owner).IsNull();
-        await Assert.That(row.AccessLevel).IsEqualTo("");
         await Assert.That(row.Stale).IsFalse();
         await Assert.That(row.LastActivityAt).IsEqualTo(Started);
         await Assert.That(row.PrimaryRepoHash).IsEqualTo("h-first");

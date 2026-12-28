@@ -5,6 +5,7 @@ using Avalonia.Threading;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Pages;
 using Capacitor.Cli.Core.Plans;
@@ -34,12 +35,13 @@ public class WorkspaceViewModelTests {
             FakeTimeProvider time, string agentId = "a1", IPermissionService? permissions = null,
             SessionAccessService? access = null, IPlanArtifactSource? planArtifacts = null, IUrlOpener? opener = null, IPlanSource? plans = null,
             SessionRunActivity? commands = null, IPageContentSource? pageContent = null, bool? webView = null,
-            bool inAppPages = true) =>
+            bool inAppPages = true, DesktopUsage? usage = null) =>
         new(agentId, daemon, actions, factory.Factory, () => new FakeTerminalSurface(), time, opener ?? new RecordingOpener(),
             permissions ?? new FakePermissionService(), new FakeWorkContextSource(), new ScriptedLocalControlOps(),
             new NoAttachmentUploader(), access: access, plans: plans, planArtifacts: planArtifacts, commands: commands,
             pageContent: pageContent, pageLinks: webView is null ? null : new PageLinkRouter(() => "https://a.kcap.ai"),
-            webView: webView is { } available ? new FixedWebViewAvailability(available) : null, inAppPages: () => inAppPages);
+            webView: webView is { } available ? new FixedWebViewAvailability(available) : null, inAppPages: () => inAppPages,
+            usage: usage);
 
     const string Session = "0123456789abcdef0123456789abcdef";
 
@@ -512,7 +514,7 @@ public class WorkspaceViewModelTests {
             await (vm.Terminal.PendingResolveWorkForTesting ?? Task.CompletedTask);
 
             await Assert.That(vm.StopLabel).IsEqualTo("Disconnect steering");
-            await Assert.That(vm.RepoLabelText).IsEqualTo("Terminal session");
+            await Assert.That(vm.RepoLabelText).IsEqualTo("Steered session");
             await Assert.That(vm.ShowsTerminalTab).IsFalse();
 
             ops.QueueStop(new StopAgentResult(true, "stopped", null));
@@ -692,6 +694,42 @@ public class WorkspaceViewModelTests {
         });
     }
 
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Switching_tabs_reports_the_tab_and_choosing_the_active_one_sends_nothing() {
+        await RunOnUiAsync(async () => {
+            using var probe = new UsageProbe();
+            var vm = Build(new FakeDaemonClientService(), NewActions(new ScriptedLocalControlOps(), new RecordingNotifier(), new RecordingOpener()),
+                new FakeTerminalAttachClientFactory(), new FakeTimeProvider(), usage: probe.Usage);
+
+            await vm.ShowChatCommand.Execute();
+            await vm.ShowTerminalCommand.Execute();
+            await vm.ShowTerminalCommand.Execute();
+            await vm.ShowChatCommand.Execute();
+
+            await Assert.That(probe.Values("tab_viewed", "tab")).IsEquivalentTo(["terminal", "chat"], CollectionOrdering.Matching);
+            await Assert.That(probe.Values("tab_viewed", "origin")).IsEquivalentTo(["this_machine", "this_machine"]);
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// The app moves the tab itself when it restores a hidden window or follows a session to another lane.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_programmatic_tab_change_sends_nothing() {
+        await RunOnUiAsync(async () => {
+            using var probe = new UsageProbe();
+            var vm = Build(new FakeDaemonClientService(), NewActions(new ScriptedLocalControlOps(), new RecordingNotifier(), new RecordingOpener()),
+                new FakeTerminalAttachClientFactory(), new FakeTimeProvider(), usage: probe.Usage);
+
+            vm.ShowTerminal();
+
+            await Assert.That(vm.IsTerminalActive).IsTrue();
+            await Assert.That(probe.Sent("tab_viewed")).IsEmpty();
+            await vm.TeardownAsync();
+        });
+    }
+
     /// One banner at a time: none over the chat, which shows its own; the daemon's notice over the
     /// terminal's, since a down daemon is the cause of any terminal state; the terminal's once it is back.
     [Test]
@@ -811,6 +849,63 @@ public class WorkspaceViewModelTests {
 
             await vm.TeardownAsync();
             await Assert.That(chat.PendingReadForTesting!).IsNull();
+        });
+    }
+
+    /// The daemon's journal holds a session's agents together, so a subagent's chat is read out of its parent's file.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_subagent_in_the_daemons_journal_has_a_row_and_opens_on_what_it_did() {
+        await RunOnUiAsync(async () => {
+            var path = Tmp.CreateFile("j.jsonl", [
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.UserMessage, Text: "count the files")),
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.SubagentStarted, AgentId: "s1", AgentType: "counter", TimestampIso: "2026-10-21T09:00:00Z")),
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "three files", AgentId: "s1")),
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "it found three")),
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.SubagentCompleted, AgentId: "s1", TimestampIso: "2026-10-21T09:00:05Z")),
+            ]);
+            var daemon = new FakeDaemonClientService();
+            var time = new FakeTimeProvider();
+            var vm = Build(daemon, NewActions(new ScriptedLocalControlOps(), new RecordingNotifier(), new RecordingOpener()), new FakeTerminalAttachClientFactory(), time);
+            daemon.Agents.AddOrUpdate(Agent("a1", "codex", hasTerminal: false, sessionId: Session) with { TranscriptPath = path, TranscriptFormat = TranscriptFormats.Envelopes });
+            await (vm.Terminal.PendingResolveWorkForTesting ?? Task.CompletedTask);
+            await (vm.Chat!.PendingReadForTesting ?? Task.CompletedTask);
+
+            await Assert.That(vm.Chat.Items.OfType<AssistantTextItem>().Select(i => i.Text)).IsEquivalentTo(["it found three"]);
+            var row = vm.WorkContext.Subagents.Single();
+            await Assert.That(row.Name).IsEqualTo("counter");
+            await Assert.That(row.State).IsEqualTo(RunState.Done);
+
+            vm.WorkContext.OpenRunCommand.Execute(row).Subscribe();
+            await Assert.That(vm.Subagent).IsNotNull();
+            time.Advance(ChatTabViewModel.PollInterval);
+            await (vm.Subagent!.Chat.PendingReadForTesting ?? Task.CompletedTask);
+
+            await Assert.That(vm.Subagent.Chat.Items.OfType<AssistantTextItem>().Select(i => i.Text)).IsEquivalentTo(["three files"]);
+            await Assert.That(vm.Subagent.Chat.Items.OfType<UserTurnItem>()).IsEmpty();
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// The daemon heads the journal again for each vendor process, and a subagent goes with the process it ran in.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_subagent_left_running_by_a_process_that_was_replaced_reads_as_stopped() {
+        await RunOnUiAsync(async () => {
+            var path = Tmp.CreateFile("j.jsonl", [
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.SessionStarted, TimestampIso: "2026-10-21T08:59:00Z")),
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.SubagentStarted, AgentId: "s1", AgentType: "first", TimestampIso: "2026-10-21T09:00:00Z")),
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.SessionStarted, TimestampIso: "2026-10-21T10:00:00Z")),
+                EnvelopeJournalFormat.Write(new AcpEventEnvelope(Kind: AcpEventKind.SubagentStarted, AgentId: "s2", AgentType: "second", TimestampIso: "2026-10-21T10:01:00Z")),
+            ]);
+            var daemon = new FakeDaemonClientService();
+            var vm = Build(daemon, NewActions(new ScriptedLocalControlOps(), new RecordingNotifier(), new RecordingOpener()), new FakeTerminalAttachClientFactory(), new FakeTimeProvider());
+            daemon.Agents.AddOrUpdate(Agent("a1", "codex", hasTerminal: false, sessionId: Session) with { TranscriptPath = path, TranscriptFormat = TranscriptFormats.Envelopes });
+            await (vm.Terminal.PendingResolveWorkForTesting ?? Task.CompletedTask);
+            await (vm.Chat!.PendingReadForTesting ?? Task.CompletedTask);
+
+            await Assert.That(vm.WorkContext.Subagents.Select(r => $"{r.Name} {r.State}")).IsEquivalentTo(["first Stopped", "second Running"]);
+            await vm.TeardownAsync();
         });
     }
 
@@ -1106,14 +1201,14 @@ public class WorkspaceViewModelTests {
 
     /// The rail reads a session's running commands from here; the subagent beside it is left
     /// out, since the daemon already counts that one. A closed workspace hands its feed and runs on, so the
-    /// count carries on without the transcript being read again. The header reads them too, so a finished
-    /// turn with a command still running is Working there as well.
+    /// count carries on without the transcript being read again. A finished turn with a command still
+    /// running is Idle in the header and on the rail, and both name the command.
     [Test]
     [Arguments("command")]
     [Arguments("session")]
     [Arguments("removed")]
     [NotInParallel("AvaloniaSession")]
-    public async Task Running_background_commands_remain_working_after_navigation_and_settle_when_finished(string finish) {
+    public async Task Running_background_commands_stay_counted_after_navigation_and_clear_when_finished(string finish) {
         await RunOnUiAsync(async () => {
             var daemon = new FakeDaemonClientService();
             using var directory = new FakeAgentDirectory();
@@ -1138,7 +1233,7 @@ public class WorkspaceViewModelTests {
             await (vm.Chat!.PendingReadForTesting ?? Task.CompletedTask);
 
             await Assert.That(latest.GetValueOrDefault("local:a1").Commands).IsEqualTo(1);
-            await Assert.That(vm.Chat.AgentStatus.Kind).IsEqualTo(AgentStatusKind.Working);
+            await Assert.That(vm.Chat.AgentStatus.Kind).IsEqualTo(AgentStatusKind.Idle);
             await Assert.That(vm.Chat.AgentStatus.Tip).Contains("1 command running");
             selected.OnNext("another-agent");
             // Blanked in place, same length: a monitor that carries on from the chat's feed reads none of it,
@@ -1147,8 +1242,8 @@ public class WorkspaceViewModelTests {
             await vm.TeardownAsync();
             await (monitor!.PendingReadForTesting ?? Task.CompletedTask);
             await Assert.That(latest.GetValueOrDefault("local:a1").Commands).IsEqualTo(1);
-            await Assert.That(railRow.Status.Kind).IsEqualTo(AgentStatusKind.Working);
-            await Assert.That(railRow.Status.Pulses).IsTrue();
+            await Assert.That(railRow.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
+            await Assert.That(railRow.RunningCommandsTip).IsEqualTo("1 command running");
 
             if (finish == "session") daemon.Agents.AddOrUpdate(daemon.Agents.Lookup("a1").Value with { Status = "Completed" });
             else if (finish == "removed") daemon.Agents.RemoveKey("a1");
@@ -1156,7 +1251,7 @@ public class WorkspaceViewModelTests {
             time.Advance(ChatTabViewModel.PollInterval);
             await WaitUntilAsync(() => !latest.ContainsKey("local:a1"), what: "background command completion");
             await Assert.That(latest.ContainsKey("local:a1")).IsFalse();
-            await Assert.That(railRow.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
+            await Assert.That(railRow.HasRunningCommands).IsFalse();
         });
     }
 
@@ -1200,26 +1295,24 @@ public class WorkspaceViewModelTests {
     /// workspace closes, until the subagent ends.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_paused_subagent_keeps_the_chat_and_the_rail_working_after_navigation() {
+    public async Task A_paused_subagent_stays_counted_in_the_chat_and_the_rail_after_navigation() {
         string[] transcript = [AgentCallLine, AgentLaunchLine,
             Notification("s1", "toolu_A", "Agent is waiting on its own background work").TrimEnd()];
         await OnTrackedRail(transcript, async rail => {
             await Assert.That(rail.Latest().GetValueOrDefault("local:a1")).IsEqualTo(new RunningWork(0, 1));
-            await Assert.That(rail.Vm.Chat!.AgentStatus.Kind).IsEqualTo(AgentStatusKind.Working);
+            await Assert.That(rail.Vm.Chat!.AgentStatus.Kind).IsEqualTo(AgentStatusKind.Idle);
             await Assert.That(rail.Vm.Chat.AgentStatus.Tip).Contains("1 subagent running");
-            await Assert.That(rail.Row.Status.Kind).IsEqualTo(AgentStatusKind.Working);
-            await Assert.That(rail.Row.Meta).EndsWith(" · 1 subagent");
+            await Assert.That(rail.Row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
+            await Assert.That(rail.Row.RunningSubagentsTip).IsEqualTo("1 subagent running");
 
             await rail.Vm.TeardownAsync();
             await (rail.Monitor().PendingReadForTesting ?? Task.CompletedTask);
-            await Assert.That(rail.Row.Status.Kind).IsEqualTo(AgentStatusKind.Working);
-            await Assert.That(rail.Row.Meta).EndsWith(" · 1 subagent");
+            await Assert.That(rail.Row.RunningSubagentsTip).IsEqualTo("1 subagent running");
 
             File.AppendAllText(rail.Path, Notification("s1", "toolu_A", "done"));
             rail.Time.Advance(ChatTabViewModel.PollInterval);
             await WaitUntilAsync(() => !rail.Latest().ContainsKey("local:a1"), what: "subagent completion");
-            await Assert.That(rail.Row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
-            await Assert.That(rail.Row.Meta).DoesNotContain("subagent");
+            await Assert.That(rail.Row.HasRunningSubagents).IsFalse();
         });
     }
 

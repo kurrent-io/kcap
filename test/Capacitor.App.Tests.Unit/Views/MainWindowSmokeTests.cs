@@ -4,9 +4,9 @@ using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
-using Avalonia.Controls.Shapes;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
@@ -635,7 +635,7 @@ public class MainWindowSmokeTests {
             window.UpdateLayout();
             var mark = window.FindControl<Panel>("RailAttentionMark")!;
             var toggle = window.RailToggleButton;
-            var peer = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(toggle);
+            var peer = ControlAutomationPeer.CreatePeerForElement(toggle);
             await Assert.That(rail.Groups).IsEmpty();
             await Assert.That(mark.IsEffectivelyVisible).IsTrue();
             await Assert.That(mark.GetVisualDescendants().OfType<TextBlock>().Single(t => t.IsEffectivelyVisible).Text).IsEqualTo("2");
@@ -687,7 +687,7 @@ public class MainWindowSmokeTests {
             window.UpdateLayout();
             var mark = window.FindControl<Panel>("RailAttentionMark")!;
             var toggle = window.RailToggleButton;
-            var peer = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(toggle);
+            var peer = ControlAutomationPeer.CreatePeerForElement(toggle);
             await Assert.That(mark.IsEffectivelyVisible).IsTrue();
             await Assert.That(mark.GetVisualDescendants().OfType<TextBlock>().Any(t => t.IsEffectivelyVisible)).IsFalse();
             await Assert.That(peer.GetName()).Contains(MainWindowViewModel.BackgroundPriorityMessage);
@@ -711,6 +711,308 @@ public class MainWindowSmokeTests {
         }
     });
 
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Focus_mode_keeps_attention_and_the_draft_and_refits_the_panes_when_exited() => AvaloniaSession.RunOnUiAsync(async () => {
+        const string id = "a1";
+        var service = new FakeDaemonClientService();
+        service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, null));
+        var agent = WorkspaceFixtures.Agent(id, "claude", hasTerminal: false, sessionId: "s1");
+        service.Agents.AddOrUpdate(agent);
+        using var directory = new FakeAgentDirectory();
+        using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System);
+        directory.Rows.AddOrUpdate(AgentRow.FromLocal(agent with { AwaitingInput = true }, new RepoIdentity("repo", "repo")));
+        var permissions = new FakePermissionService();
+        var (actions, _) = NewActions(service);
+        var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System,
+            rail: rail, appMenuInWindow: true, workspaceFactory: key => new WorkspaceViewModel(key, service, actions, new FakeTerminalAttachClientFactory().Factory,
+                () => new FakeTerminalSurface(), TimeProvider.System, new RecordingOpener(), permissions,
+                new FakeWorkContextSource(), new ScriptedLocalControlOps(), new NoAttachmentUploader()));
+        var window = new MainWindow { DataContext = vm, Width = 1600, Height = 720 };
+        new AppMenuBar(new RecordingOpener(), () => [window], () => null).Attach(window);
+        void Settle() {
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        try {
+            window.Show();
+            vm.OpenSession(id);
+            Settle();
+            var workspace = (WorkspaceViewModel)vm.CurrentWorkspace!;
+            var view = window.FindDescendantOfType<WorkspaceView>()!;
+            var inspector = view.FindControl<WorkContextView>("WorkContextHost")!;
+            var chat = view.FindControl<ChatTabView>("ChatHost")!;
+            var composer = chat.FindControl<TextBox>("ComposerInput")!;
+            var menu = AppMenuFlyout.MenusFor(window).SelectMany(m => m.Items).OfType<NativeMenuItem>()
+                .Single(item => item.Header == "Toggle Focus Mode");
+
+            await Assert.That(menu.IsVisible).IsTrue();
+            await Assert.That(menu.IsEnabled).IsTrue();
+            await Assert.That(inspector.IsEffectivelyVisible).IsTrue();
+            workspace.Chat!.ComposerText = "Keep this draft";
+            await Assert.That(composer.Focus()).IsTrue();
+            composer.SelectionStart = 5;
+            composer.SelectionEnd = 9;
+
+            var appMenu = window.FindControl<Button>("AppMenuButton")!;
+            // Pressed with the pointer, as a reader does: the button takes focus before its menu opens.
+            void ToggleFromMenu() {
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                var middle = appMenu.TranslatePoint(new Point(appMenu.Bounds.Width / 2, appMenu.Bounds.Height / 2), window)!.Value;
+                window.MouseDown(middle, MouseButton.Left);
+                window.MouseUp(middle, MouseButton.Left);
+                Settle();
+                ClickFlyoutButton(window.FindControl<StackPanel>("AppMenuRows")!.Children.OfType<Button>()
+                    .Single(row => AutomationProperties.GetName(row) == "Toggle Focus Mode"));
+                Settle();
+            }
+            ToggleFromMenu();
+            var exit = window.GetVisualDescendants().OfType<Button>()
+                .Single(b => AutomationProperties.GetName(b)?.StartsWith("Exit Focus mode", StringComparison.Ordinal) == true);
+            await Assert.That(exit.IsEffectivelyVisible).IsTrue();
+            await Assert.That(AutomationProperties.GetName(exit)).Contains("1 session needs you");
+            await Assert.That(window.SessionRail.IsEffectivelyVisible).IsFalse();
+            await Assert.That(inspector.IsEffectivelyVisible).IsFalse();
+            await Assert.That(composer.IsFocused).IsTrue();
+            await Assert.That(composer.SelectionEnd).IsEqualTo(9);
+            await Assert.That(window.Panes.RailCollapsed || window.Panes.ContextCollapsed).IsFalse();
+
+            permissions.Add(PermissionEntries.Entry(agentId: id));
+            Settle();
+            await Assert.That(chat.GetVisualDescendants().OfType<Button>()
+                .Any(b => b is { IsEffectivelyVisible: true, Content: "Allow" })).IsTrue();
+
+            window.Width = 1200;
+            window.Height = 560;
+            Settle();
+            await Assert.That(composer.SelectionEnd).IsEqualTo(9);
+            window.KeyPressQwerty(PhysicalKey.F6, RawInputModifiers.None);
+            await Assert.That(exit.IsFocused).IsTrue();
+            await Assert.That(composer.SelectionEnd).IsEqualTo(9);
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Settle();
+            await Assert.That(window.IsInFocusMode).IsFalse();
+            await Assert.That(window.SessionRail.IsEffectivelyVisible).IsTrue();
+            await Assert.That(inspector.IsEffectivelyVisible).IsFalse();
+            await Assert.That(view.FindControl<Button>("ContextShowButton")!.IsEffectivelyVisible).IsTrue();
+            await Assert.That(composer.IsFocused).IsTrue();
+            await Assert.That(workspace.Chat.ComposerText).IsEqualTo("Keep this draft");
+            await Assert.That(composer.SelectionStart).IsEqualTo(5);
+            await Assert.That(composer.SelectionEnd).IsEqualTo(9);
+            await Assert.That(workspace.ActiveTab).IsEqualTo(WorkspaceTab.Chat);
+
+            window.Width = 1600;
+            Settle();
+            await Assert.That(inspector.IsEffectivelyVisible).IsTrue();
+            window.Panes.RailCollapsed = true;
+            window.Panes.ContextCollapsed = true;
+            ToggleFromMenu();
+            await Assert.That(window.IsInFocusMode).IsTrue();
+            ToggleFromMenu();
+            await Assert.That(window.IsInFocusMode).IsFalse();
+            await Assert.That(window.Panes is { RailCollapsed: true, ContextCollapsed: true }).IsTrue();
+            await Assert.That(composer.IsFocused).IsTrue();
+        } finally {
+            window.Close();
+            vm.CloseWorkspace();
+            Dispatcher.UIThread.RunJobs();
+        }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task The_command_palette_toggles_focus_mode_into_the_chat_and_hiding_both_panes_widens_it() => AvaloniaSession.RunOnUiAsync(async () => {
+        const string id = "a1";
+        var service = new FakeDaemonClientService();
+        service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, null));
+        var agent = WorkspaceFixtures.Agent(id, "claude", hasTerminal: false, sessionId: "s1");
+        service.Agents.AddOrUpdate(agent);
+        var (actions, _) = NewActions(service);
+        var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System,
+            workspaceFactory: key => new WorkspaceViewModel(key, service, actions, new FakeTerminalAttachClientFactory().Factory,
+                () => new FakeTerminalSurface(), TimeProvider.System, new RecordingOpener(), new FakePermissionService(),
+                new FakeWorkContextSource(), new ScriptedLocalControlOps(), new NoAttachmentUploader()));
+        var window = new MainWindow { DataContext = vm, Width = 1600, Height = 720 };
+        void Settle() {
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+        }
+        var paletteModifier = ShortcutLabels.UsesCommandKey ? RawInputModifiers.Meta : RawInputModifiers.Control;
+        string RunFromPalette(string query) {
+            window.KeyPressQwerty(PhysicalKey.P, paletteModifier | RawInputModifiers.Shift);
+            Settle();
+            window.KeyTextInput(query);
+            Settle();
+            var row = window.FindDescendantOfType<CommandPalette>()!.GetVisualDescendants().OfType<Button>()
+                .Select(button => AutomationProperties.GetName(button) ?? "").Single(name => name != "Close command palette");
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            Settle();
+            return row;
+        }
+
+        try {
+            window.Show();
+            vm.OpenSession(id);
+            Settle();
+            var view = window.FindDescendantOfType<WorkspaceView>()!;
+            var chat = view.FindControl<ChatTabView>("ChatHost")!;
+            var composer = chat.FindControl<TextBox>("ComposerInput")!;
+            var normalMeasure = chat.ReadingColumn.Measure;
+            await Assert.That(window.FindControl<Button>("RailToggleButton")!.Focus()).IsTrue();
+
+            await Assert.That(RunFromPalette("focus mode")).IsEqualTo("Enter focus mode");
+            await Assert.That(window.FindDescendantOfType<CommandPalette>()).IsNull();
+            await Assert.That(window.IsInFocusMode).IsTrue();
+            await Assert.That(composer.IsFocused).IsTrue();
+            await Assert.That(chat.ReadingColumn.Measure).IsGreaterThan(normalMeasure);
+
+            await Assert.That(RunFromPalette("focus mode")).IsEqualTo("Exit focus mode");
+            await Assert.That(window.IsInFocusMode).IsFalse();
+            await Assert.That(chat.ReadingColumn.Measure).IsEqualTo(normalMeasure);
+            await Assert.That(composer.IsFocused).IsTrue();
+
+            // The palette takes focus from the composer, which keeps its selection for when focus returns.
+            ((WorkspaceViewModel)vm.CurrentWorkspace!).Chat!.ComposerText = "Keep this draft";
+            composer.SelectionStart = 5;
+            composer.SelectionEnd = 9;
+            await Assert.That(RunFromPalette("focus mode")).IsEqualTo("Enter focus mode");
+            await Assert.That(composer.IsFocused).IsTrue();
+            await Assert.That(composer.SelectionStart).IsEqualTo(5);
+            await Assert.That(composer.SelectionEnd).IsEqualTo(9);
+            await Assert.That(RunFromPalette("focus mode")).IsEqualTo("Exit focus mode");
+
+            // Hiding both panes with their own toggles widens the chat too, without entering Focus mode.
+            window.Panes.RailCollapsed = true;
+            Settle();
+            await Assert.That(chat.ReadingColumn.Measure).IsEqualTo(normalMeasure);
+            window.Panes.ContextCollapsed = true;
+            Settle();
+            await Assert.That(window.IsInFocusMode).IsFalse();
+            await Assert.That(chat.ReadingColumn.Measure).IsGreaterThan(normalMeasure);
+            window.Panes.RailCollapsed = false;
+            Settle();
+            await Assert.That(chat.ReadingColumn.Measure).IsEqualTo(normalMeasure);
+        } finally {
+            window.Close();
+            vm.CloseWorkspace();
+            Dispatcher.UIThread.RunJobs();
+        }
+    });
+
+    /// A subagent's chat, opened while Focus mode is on, reads at the wide measure too, and entering Focus mode
+    /// puts focus in its transcript, the subagent taking no input.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_subagent_opened_in_focus_mode_reads_wide_and_takes_focus() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var tmp = new TempDir();
+        var path = tmp.CreateFile("t.jsonl", [SubagentCallLine]);
+        tmp.CreateFile(["t", "subagents", "agent-s1.meta.json"], """{"toolUseId":"toolu_A","requestShape":"foreground"}""");
+        tmp.CreateFile(["t", "subagents", "agent-s1.jsonl"],
+            """{"type":"assistant","isSidechain":true,"message":{"content":[{"type":"text","text":"Found the chat surfaces"}]}}""" + "\n");
+        var service = new FakeDaemonClientService();
+        service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, null));
+        var time = new FakeTimeProvider();
+        var (actions, _) = NewActions(service);
+        var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System,
+            workspaceFactory: key => new WorkspaceViewModel(key, service, actions, new FakeTerminalAttachClientFactory().Factory,
+                () => new FakeTerminalSurface(), time, new RecordingOpener(), new FakePermissionService(),
+                new FakeWorkContextSource(), new ScriptedLocalControlOps(), new NoAttachmentUploader()));
+        var window = new MainWindow { DataContext = vm, Width = 1600, Height = 720 };
+        void Settle() {
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        try {
+            window.Show();
+            vm.OpenSession("a1");
+            var workspace = (WorkspaceViewModel)vm.CurrentWorkspace!;
+            service.Agents.AddOrUpdate(WorkspaceFixtures.Agent("a1", "claude", hasTerminal: true) with { TranscriptPath = path });
+            await (workspace.Terminal.PendingResolveWorkForTesting ?? Task.CompletedTask);
+            await (workspace.Chat!.PendingReadForTesting ?? Task.CompletedTask);
+            Settle();
+            var normalMeasure = window.FindDescendantOfType<WorkspaceView>()!.FindControl<ChatTabView>("ChatHost")!.ReadingColumn.Measure;
+
+            window.ToggleFocusMode();
+            Settle();
+            workspace.WorkContext.OpenRunCommand.Execute(workspace.WorkContext.Subagents.Single()).Subscribe();
+            time.Advance(ChatTabViewModel.PollInterval);
+            await (workspace.Subagent!.Chat.PendingReadForTesting ?? Task.CompletedTask);
+            Settle();
+            var subagent = window.FindDescendantOfType<SubagentPaneView>()!.FindControl<ChatTabView>("SubagentChat")!;
+            await Assert.That(subagent.IsEffectivelyVisible).IsTrue();
+            await Assert.That(subagent.ReadingColumn.Measure).IsGreaterThan(normalMeasure);
+
+            window.ToggleFocusMode();
+            Settle();
+            await Assert.That(subagent.ReadingColumn.Measure).IsEqualTo(normalMeasure);
+            window.FindControl<Button>("RailToggleButton")!.Focus();
+            window.ToggleFocusMode();
+            Settle();
+            await Assert.That(subagent.IsKeyboardFocusWithin).IsTrue();
+        } finally {
+            window.Close();
+            vm.CloseWorkspace();
+            Dispatcher.UIThread.RunJobs();
+        }
+    });
+
+    const string SubagentCallLine = """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"toolu_A","name":"Agent","input":{"description":"Map desktop chat UI surfaces","prompt":"go","subagent_type":"Explore"}}]}}""";
+
+    /// A session view kept aside while another session shows fits its work context to the width it comes back
+    /// at, though Focus mode ended while it was away and its width did not change.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_session_shown_again_after_focus_mode_ended_elsewhere_fits_its_work_context() {
+        using var host = new RemoteHost();
+        await AvaloniaSession.RunOnUiAsync(async () => {
+            var service = new FakeDaemonClientService();
+            var (actions, _) = NewActions(service);
+            var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System,
+                workspaceFactory: agentId => NewWorkspace(service, actions, agentId), remoteWorkspaceFactory: host.New);
+            var window = new MainWindow { DataContext = vm, Width = 1200, Height = 720 };
+            void Settle() {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                Dispatcher.UIThread.RunJobs();
+            }
+
+            try {
+                window.Show();
+                vm.OpenSession("local-1", AgentOrigin.Local);
+                Settle();
+                var local = window.FindDescendantOfType<WorkspaceView>()!;
+                var inspector = local.FindControl<WorkContextView>("WorkContextHost")!;
+                // Beside the rail, 1200 leaves the session too narrow for its work context.
+                await Assert.That(inspector.IsEffectivelyVisible).IsFalse();
+
+                window.ToggleFocusMode();
+                Settle();
+                vm.OpenSession("remote-1", AgentOrigin.Remote);
+                Settle();
+                window.Width = 1200 + PaneLayout.RailMinWidth;
+                Settle();
+                window.ToggleFocusMode();
+                Settle();
+                await Assert.That(window.IsInFocusMode).IsFalse();
+
+                vm.OpenSession("local-1", AgentOrigin.Local);
+                Settle();
+                await Assert.That(local.IsEffectivelyVisible).IsTrue();
+                await Assert.That(inspector.IsEffectivelyVisible).IsTrue();
+            } finally {
+                window.Close();
+                vm.CloseWorkspace();
+                Dispatcher.UIThread.RunJobs();
+            }
+        });
+    }
+
     /// The window's name is what Windows lists in the taskbar and Alt+Tab and what a screen reader announces,
     /// so it stays set even though the title bar prints no title text.
     [Test]
@@ -725,7 +1027,7 @@ public class MainWindowSmokeTests {
             try {
                 window.Show();
                 Dispatcher.UIThread.RunJobs();
-                var peer = Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(window);
+                var peer = ControlAutomationPeer.CreatePeerForElement(window);
                 await Assert.That(window.Title).IsEqualTo(expected);
                 await Assert.That(peer.GetName()).IsEqualTo(expected);
             } finally {
@@ -1143,7 +1445,7 @@ public class MainWindowSmokeTests {
                 await Assert.That(workspace.IsPullRequestActive).IsTrue();
                 await Assert.That(card.Classes.Contains("selected")).IsTrue();
                 await Assert.That((card.Background as ISolidColorBrush)!.Color.A).IsGreaterThan((byte)0);
-                await Assert.That(window.GetVisualDescendants().OfType<PullRequestReader>().Any()).IsTrue();
+                await Assert.That(window.GetVisualDescendants().OfType<UnifiedPullRequestReader>().Any()).IsTrue();
                 await Assert.That(workspace.PullRequests!.Selected!.Subject.Number).IsEqualTo(142);
                 foreach (var lifecycle in new[] { "Draft", "Merged", "Closed", "Open" }) {
                     summaries.OnNext(new Dictionary<string, RailPullRequestSummary> {
@@ -1255,23 +1557,36 @@ public class MainWindowSmokeTests {
         });
     }
 
-    /// A parent that stopped to wait for the user while its subagents run keeps the pulsing dot
-    /// visible beside the attention badge — the one state the pulse exists to show.
+    /// A parent that stopped to wait for the user while its subagents run is Idle: nothing pulses,
+    /// and a mark beside the status names the subagents still running, to a screen reader and to the
+    /// pointer over it rather than the row under it.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Rail_dot_stays_visible_beside_the_wait_badge_while_subagents_run() {
+    public async Task Rail_row_of_a_waiting_parent_names_its_running_subagents_without_a_pulse() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var (visible, pulses) = await AvaloniaSession.DispatchAsync(() => {
+            var (pulses, name, tip) = await AvaloniaSession.DispatchAsync(() => {
                 var (_, window) = RailWindow(awaitingInput: true, liveSubagents: 2);
-                var row = RailRow(window, "Fix the flaky test");
-                var dot = row.GetVisualDescendants().OfType<Ellipse>().First();
-                var result = (dot.IsVisible, row.GetVisualDescendants().OfType<Visual>().Any(v => PulseClock.GetIsActive(v) && v.IsEffectivelyVisible));
+                var row  = RailRow(window, "Fix the flaky test");
+                var mark = row.GetVisualDescendants().OfType<Control>()
+                    .Single(c => c.Name is "SessionSubagentsMark" or "SimplifiedSubagentsMark" && c.IsEffectivelyVisible);
+                // Hit testing reads the last rendered frame, which a headless window has only once a render tick ran.
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                var centre = mark.TranslatePoint(new Point(mark.Bounds.Width / 2, mark.Bounds.Height / 2), window)!.Value;
+                var hit    = window.InputHitTest(centre) as Visual;
+                var peer   = ControlAutomationPeer.CreatePeerForElement(mark);
+                var result = (
+                    row.GetVisualDescendants().OfType<Visual>().Any(v => PulseClock.GetIsActive(v) && v.IsEffectivelyVisible),
+                    peer.IsControlElement() && peer.IsContentElement() ? peer.GetName() : null,
+                    hit?.GetSelfAndVisualAncestors().OfType<Control>().Select(ToolTip.GetTip).FirstOrDefault(t => t is not null) as string);
                 window.Close();
                 Dispatcher.UIThread.RunJobs();
                 return result;
             });
-            await Assert.That(visible).IsTrue();
-            await Assert.That(pulses).IsTrue();
+            await Assert.That(pulses).IsFalse();
+            await Assert.That(name).IsEqualTo("2 subagents running");
+            await Assert.That(tip).IsEqualTo("2 subagents running");
         });
     }
 
@@ -1330,7 +1645,7 @@ public class MainWindowSmokeTests {
                     Glyph: Center(glyph),
                     Meta: Center(meta),
                     VendorName: AutomationProperties.GetName(vendor),
-                    VendorPeer: Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(vendor) is var peer && peer.IsControlElement()
+                    VendorPeer: ControlAutomationPeer.CreatePeerForElement(vendor) is var peer && peer.IsControlElement()
                         ? peer.GetName() : null,
                     VendorLeft: Left(vendor),
                     MarkLeft: Left(mark),
@@ -1602,6 +1917,10 @@ public class MainWindowSmokeTests {
                 Dispatcher.UIThread.RunJobs();
                 var terminal = window.GetVisualDescendants().OfType<TerminalControl>().Single();
                 await Assert.That(terminal.Focus()).IsTrue();
+                var paletteModifier = ShortcutLabels.UsesCommandKey ? RawInputModifiers.Meta : RawInputModifiers.Control;
+                window.KeyPressQwerty(PhysicalKey.P, paletteModifier | RawInputModifiers.Shift);
+                await Assert.That(window.FindDescendantOfType<CommandPalette>()).IsNull();
+                await Assert.That(terminal.IsFocused).IsTrue();
                 await Assert.That(yield.CanExecute(null)).IsFalse();
                 await Assert.That(Can()).IsTrue();
                 await Assert.That(refreshItem.IsEnabled).IsTrue();
@@ -2589,6 +2908,68 @@ public class MainWindowSmokeTests {
         await Assert.That(host.Window.InputHitTest(gap)).IsSameReferenceAs(strip);
         await Assert.That((host.Window.InputHitTest(backCentre) as Visual)?.FindAncestorOfType<Button>(includeSelf: true)).IsSameReferenceAs(back);
         await Assert.That(header.TranslatePoint(default, host.Window)!.Value.Y).IsGreaterThanOrEqualTo(strip.Bounds.Height - 0.5);
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Modern_glass_keeps_the_turn_navigator_between_the_header_and_the_composer() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var tmp = new TempDir();
+        var transcript = tmp.CreateFile("session.jsonl", Enumerable.Range(0, 30).SelectMany(i => new[] {
+            $$$"""{"type":"user","message":{"role":"user","content":"question {{{i}}}"}}""",
+            $$$"""{"type":"assistant","message":{"content":[{"type":"text","text":"answer {{{i}}}"}]}}""",
+        }).ToArray());
+        using var appearance = new AppearanceScope();
+        FakeDaemonClientService? service = null;
+        using var host = new SearchWindowHost(workspaceFactory: id => NewWorkspace(service!, NewActions(service!).Actions, id));
+        service = host.Service;
+        var resources = Application.Current!.Resources;
+        try {
+            const string id = "0123456789abcdef0123456789abcdef";
+            host.Vm.OpenSession(id);
+            service.Agents.AddOrUpdate(WorkspaceFixtures.Agent(id, "claude", true, "/repo/myproj", sessionId: id) with {
+                TranscriptPath = transcript,
+            });
+            var workspace = (WorkspaceViewModel)host.Vm.CurrentWorkspace!;
+            await (workspace.Chat.PendingReadForTesting ?? Task.CompletedTask);
+            appearance.Apply(DesktopTheme.Light, DesktopLookAndFeel.Modern);
+            AppearanceScope.Pump(host.Window);
+            resources[ChatTabView.TurnNavigatorResource] = true;
+            host.Settle();
+
+            var view = host.Window.GetVisualDescendants().OfType<WorkspaceView>().Single();
+            var header = view.FindControl<Border>("SessionHeader")!;
+            var chat = view.FindControl<ChatTabView>("ChatHost")!;
+            var composerBand = chat.FindControl<Border>("ComposerBand")!;
+            // The transcript's rows arrive from a background read, and the navigator shows once they do.
+            await WorkspaceFixtures.WaitUntilAsync(() => {
+                host.Settle();
+                return chat.GetVisualDescendants().OfType<ChatTurnNavigator>().Any(n => n.IsVisible);
+            }, what: "the turn navigator over the loaded transcript");
+            var navigator = chat.GetVisualDescendants().OfType<ChatTurnNavigator>().Single();
+            await Assert.That(host.Window.Classes.Contains(DesktopModernChrome.GlassClass)).IsTrue();
+
+            var gutter = navigator.FindControl<Border>("GutterChrome")!;
+            var headerBottom = header.TranslatePoint(new Point(0, header.Bounds.Height), host.Window)!.Value.Y;
+            var composerTop = composerBand.TranslatePoint(default, host.Window)!.Value.Y;
+            await Assert.That(gutter.TranslatePoint(default, host.Window)!.Value.Y).IsGreaterThanOrEqualTo(headerBottom - 0.5);
+            await Assert.That(gutter.TranslatePoint(new Point(0, gutter.Bounds.Height), host.Window)!.Value.Y)
+                .IsLessThanOrEqualTo(composerTop + 0.5);
+
+            // The window shortcut opens the outline from the composer, and Escape returns there.
+            var composer = chat.FindControl<TextBox>("ComposerInput")!;
+            composer.Focus();
+            var outline = navigator.FindControl<ListBox>("TurnList")!;
+            host.Window.KeyPressQwerty(PhysicalKey.O, (ShortcutLabels.UsesCommandKey ? RawInputModifiers.Meta : RawInputModifiers.Control)
+                | RawInputModifiers.Shift);
+            host.Settle();
+            await Assert.That(outline.IsKeyboardFocusWithin).IsTrue();
+            host.Window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            host.Settle();
+            await Assert.That(outline.IsEffectivelyVisible).IsFalse();
+            await Assert.That(composer.IsFocused).IsTrue();
+        } finally {
+            resources.Remove(ChatTabView.TurnNavigatorResource);
+        }
     });
 
     [Test]

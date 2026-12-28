@@ -1,3 +1,4 @@
+using Capacitor.Telemetry.Catalog;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels.Onboarding;
@@ -83,7 +84,7 @@ public sealed class UsageDataStepViewModel : ReactiveObject, IWizardStep {
         if (Asking) {
             if (_choice is not { } share) return Task.FromResult(false);
 
-            return Task.FromResult((share ? _notice.TurnOn() : _notice.TurnOff()) || Unsaved(LocalNotSaved));
+            return Task.FromResult((share ? _notice.TurnOn(UsageDataVia.Wizard) : _notice.TurnOff(UsageDataVia.Wizard)) || Unsaved(LocalNotSaved));
         }
 
         if (!_notice.Visible) return Task.FromResult(true);
@@ -93,7 +94,7 @@ public sealed class UsageDataStepViewModel : ReactiveObject, IWizardStep {
             return Task.FromResult(true);
         }
 
-        return Task.FromResult(_notice.TurnOff() || Unsaved(UsageDataNotice.NotSaved));
+        return Task.FromResult(_notice.TurnOff(UsageDataVia.Wizard) || Unsaved(UsageDataNotice.NotSaved));
     }
 
     void Choose(bool? choice) {

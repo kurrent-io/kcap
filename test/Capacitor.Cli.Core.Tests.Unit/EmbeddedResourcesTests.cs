@@ -23,6 +23,28 @@ public partial class EmbeddedResourcesTests {
         await Assert.That(windows + unix).DoesNotContain("#if");
     }
 
+    /// <summary>The <c>--purge</c> bullet names the retired-URL record in both of its forms, since the POSIX path
+    /// alone tells a Windows reader nothing, and stays inside the column its neighbours already use so a later
+    /// edit cannot push a sentence past the line.</summary>
+    [Test]
+    public async Task The_local_purge_bullet_names_the_retired_url_record_on_every_platform() {
+        var lines  = EmbeddedResources.ForPlatform(EmbeddedResources.Load("help-local.txt"), windows: true).Split('\n');
+        var first  = Array.FindIndex(lines, line => line.TrimStart().StartsWith("--purge", StringComparison.Ordinal));
+
+        await Assert.That(first).IsGreaterThan(-1);
+
+        var bullet = lines.Skip(first)
+            .TakeWhile((line, index) => index == 0
+                                     || (line.TrimStart().Length > 0 && !line.TrimStart().StartsWith("--", StringComparison.Ordinal)))
+            .ToArray();
+
+        await Assert.That(bullet.Length).IsGreaterThan(1);
+        await Assert.That(string.Join('\n', bullet)).Contains("~/.config/kcap/local-retired.json");
+        await Assert.That(string.Join('\n', bullet)).Contains(@"%USERPROFILE%\.config\kcap\local-retired.json");
+
+        foreach (var line in bullet) await Assert.That(line.Length).IsLessThanOrEqualTo(108).Because(line);
+    }
+
     /// <summary>A count of kcap MCP servers goes stale with every server added, so no help text states one.</summary>
     [Test]
     public async Task No_help_text_counts_the_kcap_MCP_servers() {

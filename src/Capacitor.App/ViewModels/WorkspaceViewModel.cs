@@ -11,6 +11,7 @@ using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.PullRequests;
 using Capacitor.Cli.Core.Resume;
+using Capacitor.Telemetry.Catalog;
 using DynamicData;
 using ReactiveUI.Reactive;
 
@@ -33,7 +34,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             this.RaisePropertyChanged(nameof(HasConnectionNotice));
             this.RaisePropertyChanged(nameof(ShowsStartingNotice));
             RaiseConnectionPresentation();
-            if (Chat is not null) Chat.WorkspaceNotice = ConnectionNotice;
+            Chat?.WorkspaceNotice = ConnectionNotice;
             if (WorkContext is not null) WorkContext.HasWorkspaceNotice = HasConnectionNotice || IsStarting;
         }
     }
@@ -204,7 +205,24 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
         if (!PullRequests.IsReading) PullRequests.Refresh();
     }
 
-    void ShowArtefacts() { if (ShowsArtefactsTab) ActiveTab = WorkspaceTab.Artefacts; }
+    /// The app's own move to the tab, which reports nothing; the tab commands are the user's.
+    public void ShowArtefacts() { if (ShowsArtefactsTab) ActiveTab = WorkspaceTab.Artefacts; }
+
+    /// <inheritdoc cref="ShowArtefacts"/>
+    public void ShowTerminal() => ActiveTab = WorkspaceTab.Terminal;
+
+    readonly DesktopUsage _usage;
+
+    void Choose(WorkspaceTab tab) {
+        if (ActiveTab == tab) return;
+        ActiveTab = tab;
+        _usage.TabViewed(tab switch {
+            WorkspaceTab.Chat        => SessionTab.Chat,
+            WorkspaceTab.Terminal    => SessionTab.Terminal,
+            WorkspaceTab.PullRequest => SessionTab.PullRequest,
+            _                        => SessionTab.Artefacts,
+        }, AgentOpenOrigin.ThisMachine);
+    }
 
     void PrefillComposer(string prompt) {
         if (Chat is not { } chat) return;
@@ -227,7 +245,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
     public ReactiveCommand<Unit, Unit> StopCommand { get; }
 
     readonly ObservableAsPropertyHelper<string> _stopLabel;
-    /// Stopping an attached agent removes the steering and leaves its session running in the terminal.
+    /// Stopping an attached agent removes the steering and leaves its session running.
     public string StopLabel => _stopLabel.Value;
 
     readonly CompositeDisposable _disposables = new();
@@ -261,8 +279,10 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             IPageContentSource? pageContent = null, PageLinkRouter? pageLinks = null, IWebViewAvailability? webView = null,
             ComposerPickers? pickers = null,
             Func<bool>? inAppPages = null, IObservable<SessionModelCatalog>? models = null,
-            PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null) {
+            PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null, ChatReadingPositions? readingPositions = null,
+            DesktopUsage? usage = null) {
         AgentId = agentId;
+        _usage = usage ?? DesktopUsage.Off;
         _drafts = drafts;
         _opener = opener;
         _time = time;
@@ -377,12 +397,11 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
         // The pull requests read the app's server, so its coming back is what clears a failed discovery.
         serverLane?.Select(s => s.State).DistinctUntilChanged().Skip(1)
             .Where(state => state == ServerLaneState.Connected).ObserveOn(RxSchedulers.MainThreadScheduler)
-            .Subscribe(_ => PullRequests?.Reconnected()).DisposeWith(_disposables);
+            .Subscribe(_ => PullRequests?.ServerReconnected()).DisposeWith(_disposables);
 
         presence.Select(p => p.Dto).Subscribe(dto => {
             _latestDto = dto;
-            // Only Claude Code files a subagent's transcript beside its parent's, so only its rows open here.
-            runs.OpensSubagents = dto is not null && FilesSubagentsBesideItself(dto);
+            runs.OpensSubagents = dto is not null && (JournalsSubagents(dto) || FilesSubagentsBesideItself(dto));
         }).DisposeWith(_disposables);
 
         // Replays through presence, which the cards pipeline relies on: its filter admits nothing
@@ -497,7 +516,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                     senders, readings?.Local, readings?.Clock, signInCompleted,
                     handoffOutcome: handoffOutcomes is null ? null : Observable.Switch(sessionIds
                         .Select(sid => HandoffOutcomeReader.CardFor(handoffOutcomes, sid))),
-                    openLink: Artefacts.OpenLink, findMemory: finds, models: models, wakeUps: wakeUps, chatMarks: chatMarks,
+                    openLink: Artefacts.OpenLink, findMemory: finds, models: models, wakeUps: wakeUps, chatMarks: chatMarks, readingPositions: readingPositions, usage: _usage,
                     viewerAccess: presence.Select(p => AgentViewerAccess.Unrestricted with { AtTerminal = p.Dto?.Kind == AgentActionService.AttachedKind })
                         .DistinctUntilChanged()) {
                     ShowTerminal = hasTerminal ? () => ActiveTab = WorkspaceTab.Terminal : null,
@@ -523,13 +542,13 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             })
             .DisposeWith(_disposables);
 
-        ShowChatCommand = ReactiveCommand.Create(() => { ActiveTab = WorkspaceTab.Chat; });
-        ShowTerminalCommand = ReactiveCommand.Create(() => { ActiveTab = WorkspaceTab.Terminal; });
-        ShowPullRequestCommand = ReactiveCommand.Create(() => { if (ShowsPullRequestTab) ActiveTab = WorkspaceTab.PullRequest; });
+        ShowChatCommand = ReactiveCommand.Create(() => Choose(WorkspaceTab.Chat));
+        ShowTerminalCommand = ReactiveCommand.Create(() => Choose(WorkspaceTab.Terminal));
+        ShowPullRequestCommand = ReactiveCommand.Create(() => { if (ShowsPullRequestTab) Choose(WorkspaceTab.PullRequest); });
         _disposables.Add(ShowChatCommand);
         _disposables.Add(ShowTerminalCommand);
         _disposables.Add(ShowPullRequestCommand);
-        ShowArtefactsCommand = ReactiveCommand.Create(ShowArtefacts);
+        ShowArtefactsCommand = ReactiveCommand.Create(() => { if (ShowsArtefactsTab) Choose(WorkspaceTab.Artefacts); });
         _disposables.Add(ShowArtefactsCommand);
 
         OpenInWebCommand = ReactiveCommand.Create(() => actions.OpenInWeb(agentId));
@@ -545,7 +564,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             // ever arrives must never default to a kind that skips the confirm-then-force seam.
             var row   = _startingRow;
             var kind  = dto?.Kind ?? row?.Kind ?? UnresolvedKind;
-            var label = dto?.Kind == AgentActionService.AttachedKind ? AttachedAgentCopy.TerminalSession
+            var label = dto?.Kind == AgentActionService.AttachedKind ? AttachedAgentCopy.SteeredSession
                       : dto is not null ? $"{dto.Kind} · {dto.Vendor} · {RepoLabel.Leaf(dto.RepoPath)}"
                       : row is not null ? $"{row.Kind} · {row.Vendor} · {RepoLabel.Leaf(row.RepoPath)}"
                       : agentId;
@@ -575,7 +594,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
     /// `repo / checkout`, with the marker for a borrowed reviewer; the repository alone from an
     /// older daemon.
     internal static string CheckoutLabelFor(AgentStatusDto? dto) {
-        if (dto?.Kind == AgentActionService.AttachedKind) return AttachedAgentCopy.TerminalSession;
+        if (dto?.Kind == AgentActionService.AttachedKind) return AttachedAgentCopy.SteeredSession;
         var repo = RepoLabel.Leaf(dto?.RepoPath);
         if (dto is null || CheckoutLabel.CheckoutPathFor(dto) is not { } checkout) return repo;
 
@@ -599,20 +618,26 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
         _drafts.Return(origin, AgentId, sends, inComposer);
     }
 
-    /// A subagent's transcript sits beside its parent's on this machine, written as it runs.
     void OpenSubagent(RunRow row) {
-        // Only Claude Code files a subagent's transcript beside its parent's.
-        if (row.AgentId is not { } subagentId || _latestDto is not { TranscriptPath: { } parentPath } dto || !FilesSubagentsBesideItself(dto)
-            || TranscriptChat.ForSubagent(dto.Vendor) is not { } projection) return;
-        var path   = ClaudeSubagentFiles.TranscriptPath(parentPath, subagentId);
+        if (row.AgentId is not { } subagentId || _latestDto is not { } dto || SubagentTranscript(dto, subagentId) is not var (path, projection)) return;
         var logged = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
         ReplaceSubagent(new SubagentPaneViewModel(
             _runs, row, Title, AgentOrigin.Local, AgentId, dto.Vendor, path,
             key => new LocalTranscriptFeed(key, projection, subagentId, _time,
-                reason => { if (logged.TryAdd(reason, 0)) Console.Error.WriteLine($"kcap: subagent transcript: {reason}"); }),
-            _opener, _time, _permissions, CloseSubagent));
+                reason => { if (logged.TryAdd(reason, 0)) Console.Error.WriteLine($"kcap: subagent transcript: {reason}"); }, Chat?.ReadingPositions),
+            _opener, _time, _permissions, CloseSubagent, _usage, Chat?.ReadingPositions));
         ActiveTab = WorkspaceTab.Chat;
     }
+
+    /// The daemon's journal holds a session's subagents in the session's own file; Claude Code files each beside its
+    /// parent's. Null where neither holds, so the row does not open.
+    static (string Path, IChatTranscriptProjection Projection)? SubagentTranscript(AgentStatusDto dto, string subagentId) =>
+        JournalsSubagents(dto) ? (dto.TranscriptPath!, TranscriptChat.SubagentJournal(subagentId))
+        : FilesSubagentsBesideItself(dto) && TranscriptChat.ForSubagent(dto.Vendor) is { } projection
+            ? (ClaudeSubagentFiles.TranscriptPath(dto.TranscriptPath!, subagentId), projection)
+            : null;
+
+    static bool JournalsSubagents(AgentStatusDto dto) => dto is { TranscriptFormat: TranscriptFormats.Envelopes, TranscriptPath: not null };
 
     /// Claude Code's own transcript, known and not a journal the daemon writes for it.
     static bool FilesSubagentsBesideItself(AgentStatusDto dto) =>

@@ -9,9 +9,8 @@ namespace Capacitor.Cli.Core.Auth;
 /// True only for the GENUINE "authenticated, zero tenants" case — never for a discovery-service
 /// failure (proxy unreachable, token rejected, upstream error), which also returns an empty
 /// <paramref name="Tenants"/> array and a non-null <paramref name="ErrorMessage"/>. Both shapes
-/// look identical from <see cref="Tenants"/>.Length alone, so a caller emitting
-/// telemetry off that length was inflating the funnel's key "reached signup" denominator with
-/// discovery outages that have nothing to do with signup.
+/// look identical from <see cref="Tenants"/>.Length alone; a sign-in reported off that length would
+/// count a discovery outage as an account with no workspace.
 /// </param>
 public sealed record DiscoveryOutcome(
     DiscoveredTenant[] Tenants,

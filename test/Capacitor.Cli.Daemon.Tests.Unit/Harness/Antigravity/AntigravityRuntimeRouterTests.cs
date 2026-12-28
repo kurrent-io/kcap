@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
@@ -44,6 +45,7 @@ public class AntigravityRuntimeRouterTests {
         var config = new DaemonConfig {
             Name            = "test-daemon",
             Store           = Daemons.Store,
+            ConfigRoot      = ConfigRoot.UnderHome(Tmp.PathTo("operator")),
             Binaries        = TestBinaries.None,
             AntigravityPath = "agy"
         };
@@ -78,8 +80,9 @@ public class AntigravityRuntimeRouterTests {
         await Launch(router, Ctx());
 
         await Assert.That(rig.Launched).IsEqualTo("agy");
+        await Assert.That(router.RequiresOwnedWorktree).IsTrue();
         await Assert.That(router.CliPath).IsEqualTo(config.AntigravityPath);
-        await Assert.That(((IHostedAgentRuntimeFactory)router).SupportsRestartResume(null)).IsTrue();
+        await Assert.That(router.SupportsRestartResume(null)).IsTrue();
     }
 
     [Test]
@@ -91,6 +94,7 @@ public class AntigravityRuntimeRouterTests {
 
         await Assert.That(router.IsAvailable()).IsTrue();
         await Assert.That(rig.Launched).IsEqualTo("engine");
+        await Assert.That(router.RequiresOwnedWorktree).IsTrue();
         await Assert.That(router.CliPath).IsEqualTo(Installed.BinaryPath);
     }
 
@@ -104,12 +108,12 @@ public class AntigravityRuntimeRouterTests {
         await Launch(router, Ctx() with { RequestedTransport = AntigravityEngineRuntime.Transport });
 
         await Assert.That(rig.Launched).IsEqualTo("engine");
-        await Assert.That(((IHostedAgentRuntimeFactory)router).SupportsRestartResume(AntigravityEngineRuntime.Transport)).IsTrue();
-        await Assert.That(((IHostedAgentRuntimeFactory)router).SupportsReviewerRestartResume(AntigravityEngineRuntime.Transport, WorkLocation.OwnedWorktree)).IsFalse();
+        await Assert.That(router.SupportsRestartResume(AntigravityEngineRuntime.Transport)).IsTrue();
+        await Assert.That(router.SupportsReviewerRestartResume(AntigravityEngineRuntime.Transport, WorkLocation.OwnedWorktree)).IsFalse();
 
         // The engine judges a resume by loading the cascade, so a waiting agent comes back waiting; agy, like Pi, is nudged.
-        await Assert.That(((IHostedAgentRuntimeFactory)router).ResumesIdleWithoutPrompt(AntigravityEngineRuntime.Transport)).IsTrue();
-        await Assert.That(((IHostedAgentRuntimeFactory)router).ResumesIdleWithoutPrompt("pty")).IsFalse();
+        await Assert.That(router.ResumesIdleWithoutPrompt(AntigravityEngineRuntime.Transport)).IsTrue();
+        await Assert.That(router.ResumesIdleWithoutPrompt("pty")).IsFalse();
     }
 
     [Test]

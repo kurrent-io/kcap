@@ -5,7 +5,6 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.VisualTree;
-using Capacitor.App.Services;
 using Capacitor.App.Views;
 using Capacitor.Remote.Models;
 using DynamicData;
@@ -248,7 +247,7 @@ public class SessionSearchViewSmokeTests {
     public Task Owner_avatars_speak_the_owners_name_not_their_initials() => AvaloniaSession.RunOnUiAsync(async () => {
         using var host = new SearchWindowHost();
         host.Directory.Rows.AddOrUpdate(AgentRow.FromServer(new RepoSessionDto {
-            SessionId = "S2", Status = "active", AccessLevel = "full", Vendor = "claude", Title = "Tidy the rail",
+            SessionId = "S2", Status = "active", Vendor = "claude", Title = "Tidy the rail",
             Owner = new() { UserId = "u2", DisplayName = "Yuki Tanaka" },
             StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
             Repo = new() { Hash = "h", Owner = "kurrent-io", Name = "kcap-cli" },
@@ -329,5 +328,45 @@ public class SessionSearchViewSmokeTests {
         await Assert.That(host.Named<StackPanel>("SearchSignInPrompt").IsVisible).IsFalse();
         await Assert.That(host.Named<DockPanel>("SearchResults").IsVisible).IsTrue();
         await Assert.That(host.Vm.Search!.Hits.Count).IsEqualTo(1);
+    });
+
+    /// Showing and hiding the loading bar keeps the search card at a fixed height so the tabs and results never shift.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Loading_progress_bar_does_not_shift_search_card_height() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var host = new SearchWindowHost();
+        var pending = new TaskCompletionSource<SearchFetch>();
+        host.Fetch = (_, _) => pending.Task;
+        OpenWithShortcut(host);
+
+        var cover = host.Named<SessionSearchView>("SearchCover");
+        var card = cover.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("searchModalCard"));
+        var progress = host.Named<ProgressBar>("SearchProgress");
+        var resultsHost = host.Named<Panel>("SearchResultsHost");
+
+        var idleHeight = card.Bounds.Height;
+        var idleResultsTop = resultsHost.TranslatePoint(default, cover)!.Value.Y;
+        var idleVisible = progress.IsVisible;
+
+        host.Window.KeyTextInput("auth");
+        host.SettleSearch();
+
+        var loadingVisible = progress.IsVisible;
+        var loadingIndeterminate = progress.IsIndeterminate;
+        var loadingHeight = card.Bounds.Height;
+        var loadingResultsTop = resultsHost.TranslatePoint(default, cover)!.Value.Y;
+
+        await Task.Run(() => pending.SetResult(new SearchFetch(ServerReadOutcome.Ok, new SearchResponseDto())));
+        host.Scheduler.AdvanceBy(TimeSpan.FromMilliseconds(1));
+        host.Settle();
+
+        await Assert.That(idleVisible).IsFalse();
+        await Assert.That(loadingVisible).IsTrue();
+        await Assert.That(loadingIndeterminate).IsTrue();
+        await Assert.That(loadingHeight).IsEqualTo(idleHeight);
+        await Assert.That(loadingResultsTop).IsEqualTo(idleResultsTop);
+        await Assert.That(progress.IsVisible).IsFalse();
+        await Assert.That(progress.IsIndeterminate).IsFalse();
+        await Assert.That(card.Bounds.Height).IsEqualTo(idleHeight);
     });
 }

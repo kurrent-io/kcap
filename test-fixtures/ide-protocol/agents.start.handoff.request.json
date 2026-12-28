@@ -1,0 +1,14 @@
+{
+  "jsonrpc": "2.0",
+  "id": 18,
+  "method": "agents/start",
+  "params": {
+    "handoff": {
+      "session_id": "sess-ended"
+    },
+    "repository": "/src/app",
+    "vendor": "claude",
+    "model": "claude-opus-5",
+    "prompt": "Pick this up"
+  }
+}

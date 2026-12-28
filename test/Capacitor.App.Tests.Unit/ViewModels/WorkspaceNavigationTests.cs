@@ -10,6 +10,7 @@ using DynamicData;
 using Microsoft.Extensions.Time.Testing;
 using static Capacitor.App.Tests.Unit.AvaloniaSession;
 using static Capacitor.App.Tests.Unit.WorkspaceFixtures;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.App.Tests.Unit.ViewModels;
 
@@ -350,7 +351,7 @@ public class WorkspaceNavigationTests {
                 },
                 releaseWorkspace: window => (window.DataContext as MainWindowViewModel)?.CloseWorkspace());
 
-            coordinator.ShowMainWindow();
+            coordinator.ShowMainWindow(AppOpenEntry.Other);
             Dispatcher.UIThread.RunJobs();
 
             var client = await OpenAttachedAsync(nav, Id1);
@@ -389,7 +390,7 @@ public class WorkspaceNavigationTests {
                 },
                 releaseWorkspace: window => (window.DataContext as MainWindowViewModel)?.CloseWorkspace());
 
-            coordinator.ShowMainWindow();
+            coordinator.ShowMainWindow(AppOpenEntry.Other);
             Dispatcher.UIThread.RunJobs();
 
             var client = await OpenAttachedAsync(nav, Id1);

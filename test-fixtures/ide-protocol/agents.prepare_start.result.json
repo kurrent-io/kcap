@@ -1,0 +1,170 @@
+{
+  "jsonrpc": "2.0",
+  "id": 8,
+  "result": {
+    "runners": [
+      {
+        "name": "laptop",
+        "local": true,
+        "connected": true,
+        "repositories": [
+          "/home/dev/src/app"
+        ],
+        "vendors": [
+          {
+            "id": "claude",
+            "label": "Claude Code",
+            "family": "pty",
+            "models": [
+              {
+                "id": "",
+                "label": "Default",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              },
+              {
+                "id": "opus",
+                "label": "Opus",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high",
+                  "xhigh",
+                  "max"
+                ]
+              }
+            ],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "permission_modes": [
+              {
+                "id": "manual",
+                "label": "Manual"
+              },
+              {
+                "id": "acceptEdits",
+                "label": "Accept edits"
+              },
+              {
+                "id": "auto",
+                "label": "Auto"
+              },
+              {
+                "id": "bypassPermissions",
+                "label": "Bypass permissions"
+              }
+            ]
+          },
+          {
+            "id": "codex",
+            "label": "Codex",
+            "family": "pty",
+            "models": [
+              {
+                "id": "",
+                "label": "Default",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              }
+            ],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ],
+            "codex_sandboxes": [
+              {
+                "id": "read-only",
+                "label": "Read only"
+              },
+              {
+                "id": "workspace-write",
+                "label": "Workspace write"
+              },
+              {
+                "id": "danger-full-access",
+                "label": "Full access"
+              }
+            ],
+            "codex_approvals": [
+              {
+                "id": "untrusted",
+                "label": "Untrusted"
+              },
+              {
+                "id": "on-request",
+                "label": "On request"
+              },
+              {
+                "id": "auto",
+                "label": "Auto"
+              },
+              {
+                "id": "never",
+                "label": "Never"
+              }
+            ]
+          }
+        ],
+        "accounts": [
+          {
+            "id": "acct-1",
+            "vendor": "claude",
+            "label": "Work",
+            "email": "dev@example.com"
+          }
+        ],
+        "attachments": true
+      },
+      {
+        "name": "build-box",
+        "local": false,
+        "connected": true,
+        "platform": "linux",
+        "repositories": [
+          "/w/app"
+        ],
+        "vendors": [
+          {
+            "id": "claude",
+            "label": "Claude Code",
+            "family": "pty",
+            "models": [
+              {
+                "id": "",
+                "label": "Default",
+                "efforts": [
+                  "low",
+                  "medium",
+                  "high"
+                ]
+              }
+            ],
+            "efforts": [
+              "low",
+              "medium",
+              "high",
+              "xhigh",
+              "max"
+            ]
+          }
+        ],
+        "attachments": false
+      }
+    ],
+    "base_ref": true
+  }
+}

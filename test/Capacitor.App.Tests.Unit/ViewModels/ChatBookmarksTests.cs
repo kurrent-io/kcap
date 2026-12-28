@@ -120,4 +120,43 @@ public class ChatBookmarksTests {
         await Assert.That(all).Contains("one call per bookmark").And.EndsWith(
             "1. The bookmarked text:\n> Lock order\n\n2. The bookmark marks a whole message, which begins:\n> Three points");
     }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Adding_a_bookmark_reports_whether_the_button_or_a_menu_added_it() {
+        await RunOnUiAsync(async () => {
+            using var probe = new UsageProbe();
+            var reply = new AssistantTextItem("Three points");
+            var other = new AssistantTextItem("Four points");
+            var bookmarks = new ChatBookmarks(new ChatTopics([reply, other]), usage: probe.Usage);
+
+            bookmarks.ToggleMessageCommand.Execute(reply).Subscribe();
+            bookmarks.Add(["Three"], reply);
+            bookmarks.Add([" "], reply);
+            bookmarks.BookmarkMessage(other);
+
+            await Assert.That(probe.Values("transcript_tool_used", "via")).IsEquivalentTo(["button", "menu", "menu"], CollectionOrdering.Matching);
+            await Assert.That(probe.Values("transcript_tool_used", "tool")).IsEquivalentTo(["bookmark", "bookmark", "bookmark"]);
+            await Assert.That(probe.Values("transcript_tool_used", "result")).IsEquivalentTo([UsageProbe.Absent, UsageProbe.Absent, UsageProbe.Absent]);
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Removing_a_bookmark_sends_nothing() {
+        await RunOnUiAsync(async () => {
+            using var probe = new UsageProbe();
+            var reply = new AssistantTextItem("Three points");
+            var bookmarks = new ChatBookmarks(new ChatTopics([reply]), usage: probe.Usage);
+            bookmarks.ToggleMessageCommand.Execute(reply).Subscribe();
+            bookmarks.Add(["Three"], reply);
+
+            bookmarks.ToggleMessageCommand.Execute(reply).Subscribe();
+            bookmarks.RemoveCommand.Execute(bookmarks.All[0]).Subscribe();
+
+            await Assert.That(bookmarks.All).IsEmpty();
+            await Assert.That(probe.Sent("transcript_tool_used")).Count().IsEqualTo(2);
+        });
+    }
 }
+

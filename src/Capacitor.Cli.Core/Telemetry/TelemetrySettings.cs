@@ -19,6 +19,7 @@ public static class TelemetrySettings {
     public const string NotChosenReason = "not chosen";
     public const string DevBuildReason  = "dev build";
     public const string CiReason        = "ci";
+    public const string ConfigReason    = "config";
     public const string ManagedReason   = "managed";
 
     public static TelemetryDecision Resolve(
@@ -34,7 +35,7 @@ public static class TelemetrySettings {
 
         if (IsDoNotTrackSet(env)) return new TelemetryDecision(false, "DO_NOT_TRACK");
 
-        if (persisted is { } stored) return new TelemetryDecision(stored, "config");
+        if (persisted is { } stored) return new TelemetryDecision(stored, ConfigReason);
 
         return unsaved switch {
             UnsavedConsent.Share    => new TelemetryDecision(true, DefaultReason),

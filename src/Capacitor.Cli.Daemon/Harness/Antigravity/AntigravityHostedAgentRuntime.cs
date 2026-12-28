@@ -165,6 +165,16 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     readonly string  _agentId;
     readonly string? _model;
 
+    readonly IAgyConversationStore? _store;
+
+    /// <summary>The model agy's own store names for the conversation's newest generation, for a launch that names none:
+    /// agy's stream-json never does. Read once a turn's process has exited, because a generation's record can land
+    /// after the stream reports it; until the first read, a generation's tokens wait for it. Written and read only on
+    /// the turn worker.</summary>
+    string? _storeModel;
+
+    bool _reportedUnpricedTokens;
+
     /// <summary>
     /// Best-effort teardown callback, invoked at most once at the very END of <see cref="DisposeAsync"/>
     /// — and only when every bound on that path actually SETTLED rather than merely expired (see
@@ -248,7 +258,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     int _disposed;
 
-    readonly Channel<AcpEventEnvelope> _transcript;
+    readonly TranscriptChannel _transcript;
     readonly Channel<PendingTurn>      _pendingTurns;
     readonly int                       _pendingTurnsCapacity;
     int                                _rejectedPendingTurns;
@@ -272,7 +282,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             int?                                                           transcriptCapacity = null,
             int?                                                           pendingTurnsCapacity = null,
             Action?                                                        onDisposed = null,
-            TranscriptJournal?                                             journal = null,
+            IAgyConversationStore?                                         conversationStore = null,
             string?                                                        resumeConversationId = null
         ) {
         _conversationId       = resumeConversationId;
@@ -280,6 +290,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         _logger               = logger;
         _agentId              = agentId;
         _model                = model;
+        _store                = conversationStore;
         _cwd                  = cwd;
         _launchDeadline       = launchDeadline;
         _turnDeadline         = turnDeadline;
@@ -291,10 +302,8 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         // SingleWriter=false — EnterTerminal's TryComplete() can run concurrently with an in-flight
         // TryWrite from the worker thread (a Terminate racing the tail end of a turn), which is outside
         // the SingleWriter contract even though only one thread ever calls TryWrite itself.
-        _transcript = Channel.CreateBounded<AcpEventEnvelope>(
-            new BoundedChannelOptions(transcriptCapacity ?? DefaultTranscriptCapacity)
-                { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
-        _writer = new TranscriptWriter(_transcript.Writer, journal, _logger, "Antigravity");
+        _transcript = new TranscriptChannel(transcriptCapacity ?? DefaultTranscriptCapacity);
+        _writer = new TranscriptWriter(_transcript.Writer, _logger, "Antigravity");
 
         // NOT SingleReader: EnterTerminal's drain (rule below) and the worker's own dequeue loop can
         // both call TryRead around a Terminate race, so this channel must tolerate two readers even
@@ -317,7 +326,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             // records the session again.
             _sessionStartedEmitted = true;
             EmitEnvelope(new AcpEventEnvelope(
-                Kind: AcpEventKind.SystemNote, Text: "Session reopened after a kcap daemon restart.",
+                Kind: AcpEventKind.SystemNote, Text: "Session reopened.",
                 TimestampIso: _time.GetUtcNow().ToString("o")));
         }
 
@@ -361,6 +370,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     public string  Cwd           => _cwd ?? "";
     public string? ResolvedModel => _model;
     public ChannelReader<AcpEventEnvelope> Envelopes => _transcript.Reader;
+    public int DroppedCanonicalEnvelopes => _transcript.DroppedCanonical;
 
     string NowIso() => _time.GetUtcNow().ToString("o");
 
@@ -508,7 +518,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         var firstTurn = true;
 
         try {
-            if (_firstTurnRelease is { } release) await release.Task.WaitAsync(ownerCt).ConfigureAwait(false);
+            if (_firstTurnRelease is not null) await _firstTurnRelease.Task.WaitAsync(ownerCt).ConfigureAwait(false);
 
             while (await _pendingTurns.Reader.WaitToReadAsync(ownerCt).ConfigureAwait(false)) {
                 while (_pendingTurns.Reader.TryRead(out var turn)) {
@@ -669,7 +679,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
             turn.Written?.TrySetResult();
 
-            var accumulator         = new AntigravityStepAccumulator();
+            var accumulator         = new AntigravityStepAccumulator(StoredToolResult);
             var sawTerminalResult   = false;
             var conversationChanged = false;
             string? resultStatus    = null;
@@ -693,7 +703,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
                         case AntigravityEventKind.StepUpdate:
                             accumulator.Add(evt);
-                            foreach (var env in accumulator.Flush(_model)) EmitEnvelope(env);
+                            foreach (var env in accumulator.Flush(_model ?? _storeModel)) EmitEnvelope(env);
                             break;
 
                         case AntigravityEventKind.Result:
@@ -740,6 +750,8 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
                 foreach (var env in accumulator.SettleOpenCalls()) EmitEnvelope(env);
 
+                PriceHeldUsage(accumulator);
+
                 FaultConversationIdBarrierIfUnresolved(
                     "Antigravity: the first turn was interrupted before the runtime resolved a conversation id.");
                 return;
@@ -752,6 +764,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 } catch (Exception ex) {
                     _logger.LogDebug(ex, "Antigravity: failed to terminate a turn that exceeded its deadline.");
                 }
+                PriceHeldUsage(accumulator);
                 _logger.LogWarning("Antigravity: turn exceeded its per-turn deadline; entering Terminal.");
                 EnterTerminal(exitCode: 1);
                 return;
@@ -760,6 +773,8 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             // Normal EOF — give the OS a short, bounded grace period to confirm the exit, then trust EOF
             // regardless: a process whose stdout closed is done producing transcript either way.
             await process.WaitForExitAsync(ExitConfirmationGrace).ConfigureAwait(false);
+
+            PriceHeldUsage(accumulator);
 
             if (!sawTerminalResult) {
                 // Rule (a)'s load-bearing case: EOF without a terminal `result` means the reviewer died
@@ -904,6 +919,26 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         }
 
         return true;
+    }
+
+    string? StoredToolResult(long stepIndex) =>
+        _conversationId is { Length: > 0 } id ? _store?.ToolResultText(id, stepIndex) : null;
+
+    /// <summary>For a launch that names no model, learns it from agy's store once the turn's process has exited, and
+    /// emits the tokens of the generations that waited for it.</summary>
+    void PriceHeldUsage(AntigravityStepAccumulator accumulator) {
+        if (!string.IsNullOrEmpty(_model) || _store is null || _conversationId is not { Length: > 0 } id) return;
+
+        if (_store.LatestModel(id) is { Length: > 0 } model) _storeModel = model;
+
+        if (accumulator.HoldsTokens && _storeModel is null && !_reportedUnpricedTokens) {
+            _reportedUnpricedTokens = true;
+            _logger.LogWarning(
+                "Antigravity: agy's conversation store named no model for agent {AgentId}, so its turns on agy's default "
+              + "model go uncounted while the store names none.", _agentId);
+        }
+
+        foreach (var env in accumulator.PriceHeld(_storeModel)) EmitEnvelope(env);
     }
 
     /// <summary>An envelope the AGENT produced. Advances the activity clock — that is what makes this

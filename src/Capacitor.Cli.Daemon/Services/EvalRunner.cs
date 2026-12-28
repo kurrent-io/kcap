@@ -101,7 +101,7 @@ internal sealed class EvalRunner {
             if (catalog is null) return new(false, "catalog load failed", null, 0, 0, 0, 0, 0);
 
             if (catalog.EvidenceRetrieval is not null && !cmd.Chain) {
-                var setup = await EvalService.PrepareEvidenceAsync(_baseUrl, httpClient, _profiles.Resolution.Profile, _harnesses, cmd.SessionId, cmd.Questions,
+                var setup = await EvalService.PrepareEvidenceAsync(_baseUrl, httpClient, _profiles.Effective, _harnesses, cmd.SessionId, cmd.Questions,
                     catalog, cmd.Model, observer, _time, phase.Token, cmd.EvalRunId, TempRoot, _repoContext);
                 if (setup is null) return new(false, "evidence scope preparation failed", null, 0, 0, 0, 0, 0);
                 if (budget.IsCancellationRequested) {
@@ -122,7 +122,7 @@ internal sealed class EvalRunner {
             var ctx = await EvalService.PrepareAsync(
                 _baseUrl,
                 httpClient,
-                _profiles.Resolution.Profile,
+                _profiles.Effective,
                 _harnesses,
                 cmd.SessionId,
                 cmd.Questions,

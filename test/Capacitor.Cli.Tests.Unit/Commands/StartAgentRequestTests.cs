@@ -205,6 +205,35 @@ public class StartAgentRequestTests {
     }
 
     [Test]
+    public async Task A_daemon_on_this_machine_is_sent_as_daemon_never_as_remote_daemon() {
+        var arguments = Args(Cwd());
+        arguments["daemon"] = "mac-studio";
+
+        var request = Build(arguments);
+
+        await Assert.That(request.Daemon).IsEqualTo("mac-studio");
+        await Assert.That(request.RemoteDaemon).IsNull();
+    }
+
+    /// <summary>Another machine's path cannot be resolved here, and a server that ignores
+    /// <c>remote_daemon</c> must not read the start as one on this machine.</summary>
+    [Test]
+    public async Task A_remote_start_sends_the_path_as_given_and_no_machine_id() {
+        var arguments = Args(" /home/me/src/kcap ");
+        arguments["remote_daemon"] = " laptop ";
+        arguments["daemon"]        = "mac-studio";
+
+        var request = Build(arguments, agent: "a1b2c3d4", machine: "m-1");
+
+        await Assert.That(request.RemoteDaemon).IsEqualTo("laptop");
+        await Assert.That(request.Cwd).IsEqualTo("/home/me/src/kcap");
+        await Assert.That(request.RepoPath).IsEqualTo("/home/me/src/kcap");
+        await Assert.That(request.MachineId).IsNull();
+        await Assert.That(request.Daemon).IsNull();
+        await Assert.That(request.CallerAgentId).IsEqualTo("a1b2c3d4");
+    }
+
+    [Test]
     public async Task A_wrongly_typed_argument_is_a_clean_refusal() {
         var arguments = new JsonObject { ["cwd"] = 42, ["prompt"] = "Fix the retry.", ["title"] = "Fix the retry", ["work_item"] = "none" };
 

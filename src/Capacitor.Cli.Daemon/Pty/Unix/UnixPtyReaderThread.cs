@@ -14,6 +14,8 @@ sealed class UnixPtyReaderThread {
     // A write the child made just before exiting can reach the master a moment after the exit is seen.
     const int DrainPollMs   = 50;
     const int ChunkSize     = 4096;
+    // What a discarding thread keeps for a consumer that has fallen behind or gone.
+    const int DiscardBacklog = 16;
 
     readonly int                  _masterFd;
     readonly PtyExitWatch         _exit;
@@ -27,6 +29,7 @@ sealed class UnixPtyReaderThread {
     /// the thread directly, without a pool worker in between.</summary>
     readonly object _creditGate = new();
     bool            _credit     = true;
+    bool            _discarding;
 
     /// <param name="childExited">Whether the child has exited: a descendant that inherited the terminal
     /// keeps it open after the child dies, so no hangup comes.</param>
@@ -59,6 +62,16 @@ sealed class UnixPtyReaderThread {
         return null;
     }
 
+    /// <summary>From here on the thread reads whether or not the consumer keeps up, and drops what it reads past a
+    /// short backlog. A child being terminated must get its last output out: on macOS even its exit waits for the
+    /// terminal to drain, SIGKILL included.</summary>
+    public void Discard() {
+        lock (_creditGate) {
+            _discarding = true;
+            Monitor.Pulse(_creditGate);
+        }
+    }
+
     void Run() {
         try {
             var buf = new byte[ChunkSize];
@@ -69,7 +82,8 @@ sealed class UnixPtyReaderThread {
                 _exit.Handing();
                 if (bytesRead <= 0) break;
 
-                _chunks.Writer.TryWrite(buf.AsSpan(0, bytesRead).ToArray());
+                if (!Volatile.Read(ref _discarding) || _chunks.Reader.Count < DiscardBacklog)
+                    _chunks.Writer.TryWrite(buf.AsSpan(0, bytesRead).ToArray());
             }
 
             _chunks.Writer.TryComplete();
@@ -82,7 +96,7 @@ sealed class UnixPtyReaderThread {
 
     bool TakeCredit() {
         lock (_creditGate) {
-            while (!_credit) {
+            while (!_credit && !_discarding) {
                 if (_stop.IsCancellationRequested) return false;
 
                 Monitor.Wait(_creditGate, PollTimeoutMs);

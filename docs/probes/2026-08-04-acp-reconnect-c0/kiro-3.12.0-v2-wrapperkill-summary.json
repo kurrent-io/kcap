@@ -1,0 +1,133 @@
+{
+  "vendor": "kiro",
+  "argv": [
+    "kiro-cli",
+    "acp",
+    "--agent-engine",
+    "v2"
+  ],
+  "started": "2026-12-17T21:09:02.914125+00:00",
+  "notes": [
+    "initialize ok; loadSession=True",
+    "session/new ok; sessionId=71293b19-9cb7-4441-a942-6c159e9aeca5",
+    "turns A/B/C stopReasons: end_turn/end_turn/end_turn",
+    "SIGKILL fired after 4 live chunks of turn D",
+    "session/load ok=True err=None",
+    "post-load prompt ok=True"
+  ],
+  "load_session_advertised": true,
+  "agent_capabilities": {
+    "loadSession": true,
+    "promptCapabilities": {
+      "image": true,
+      "audio": false,
+      "embeddedContext": false
+    },
+    "mcpCapabilities": {
+      "http": true,
+      "sse": false
+    },
+    "sessionCapabilities": {},
+    "auth": {}
+  },
+  "session_id": "71293b19-9cb7-4441-a942-6c159e9aeca5",
+  "turn_a_stop": "end_turn",
+  "turn_b_stop": "end_turn",
+  "turn_c_stop": "end_turn",
+  "kill_fired_after_chunks": 4,
+  "turn_d_response_after_kill": false,
+  "post_load_prompt_ok": true,
+  "replay_load_ok": true,
+  "replay_load_error": null,
+  "ended": "2026-12-17T21:09:27.637770+00:00",
+  "interrupted_turn_replay_shape": "absent",
+  "live_analysis": {
+    "kinds": {
+      "agent_message_chunk": 7,
+      "tool_call": 1,
+      "tool_call_update": 2
+    },
+    "keys_by_kind": {
+      "agent_message_chunk": [
+        "content",
+        "sessionUpdate"
+      ],
+      "tool_call": [
+        "_meta",
+        "kind",
+        "rawInput",
+        "sessionUpdate",
+        "title",
+        "toolCallId"
+      ],
+      "tool_call_update": [
+        "content",
+        "kind",
+        "rawInput",
+        "rawOutput",
+        "sessionUpdate",
+        "status",
+        "title",
+        "toolCallId"
+      ]
+    },
+    "msgid_values": {},
+    "tool_call_ids": [
+      "call_89937ecd-89df-47f7-8c68-ce37f7ef6d6a"
+    ]
+  },
+  "replay_analysis": {
+    "kinds": {
+      "user_message_chunk": 3,
+      "agent_message_chunk": 4,
+      "agent_thought_chunk": 1,
+      "tool_call": 1,
+      "tool_call_update": 1
+    },
+    "keys_by_kind": {
+      "user_message_chunk": [
+        "_meta",
+        "content",
+        "sessionUpdate"
+      ],
+      "agent_message_chunk": [
+        "_meta",
+        "content",
+        "sessionUpdate"
+      ],
+      "agent_thought_chunk": [
+        "_meta",
+        "content",
+        "sessionUpdate"
+      ],
+      "tool_call": [
+        "_meta",
+        "kind",
+        "rawInput",
+        "sessionUpdate",
+        "title",
+        "toolCallId"
+      ],
+      "tool_call_update": [
+        "_meta",
+        "rawOutput",
+        "sessionUpdate",
+        "status",
+        "toolCallId"
+      ]
+    },
+    "msgid_values": {},
+    "tool_call_ids": [
+      "call_89937ecd-89df-47f7-8c68-ce37f7ef6d6a"
+    ],
+    "user_chunks": [
+      "Reply with exactly: alpha",
+      "Reply with exactly: alpha",
+      "Run the shell command `echo kcap-probe-c0` and then reply with exactly: tool-don"
+    ],
+    "after_response_conversation": 0,
+    "trailer_kinds_after_response": []
+  },
+  "live_vs_replay_msgid_overlap": {},
+  "tool_call_id_overlap": 1
+}

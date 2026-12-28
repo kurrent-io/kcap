@@ -46,8 +46,14 @@ public class AcpEventEnvelopeWireCompatTests {
             RepoName:          "widgets",
             RepoRemoteUrl:     "https://github.com/kurrent-io/widgets.git",
             RepoBranch:        "main",
+            RecordingMachineId:  "mach-1",
+            RecordingDaemonName: "laptop",
+            RecordingAccountId:  "work",
+            RecordingConfigDir:  "/home/a/.kiro",
             AgentId:           "agent-7",
-            AgentType:         "general-purpose"
+            AgentType:         "general-purpose",
+            Credits:            0.25,
+            ContextUsedPercent: 1.5
         );
 
         var json = JsonSerializer.Serialize(env, CapacitorJsonContext.Default.AcpEventEnvelope);
@@ -69,6 +75,10 @@ public class AcpEventEnvelopeWireCompatTests {
             ["repo_name"]             = "widgets",
             ["repo_remote_url"]       = "https://github.com/kurrent-io/widgets.git",
             ["repo_branch"]           = "main",
+            ["recording_machine_id"]  = "mach-1",
+            ["recording_daemon_name"] = "laptop",
+            ["recording_account_id"]  = "work",
+            ["recording_config_dir"]  = "/home/a/.kiro",
             ["agent_id"]              = "agent-7",
             ["agent_type"]            = "general-purpose",
             ["model"]                 = "claude-opus-4-8",
@@ -80,7 +90,9 @@ public class AcpEventEnvelopeWireCompatTests {
             ["context_window_tokens"] = 200_000,
             ["timestamp_iso"]         = "2026-07-08T00:00:00Z",
             ["ephemeral"]             = true,
-            ["item_id"]               = "item-42"
+            ["item_id"]               = "item-42",
+            ["credits"]               = 0.25,
+            ["context_used_percent"]  = 1.5
         };
         await Assert.That(WireJson.Pick(json, expected)).IsEqualTo(expected.ToJsonString());
 
@@ -136,6 +148,7 @@ public class AcpEventEnvelopeWireCompatTests {
         await Assert.That(AcpEventKind.SystemNote).IsEqualTo("system_note");
         await Assert.That(AcpEventKind.Plan).IsEqualTo("plan");
         await Assert.That(AcpEventKind.TokenUsage).IsEqualTo("token_usage");
+        await Assert.That(AcpEventKind.CreditUsage).IsEqualTo("credit_usage");
     }
 
     [Test]

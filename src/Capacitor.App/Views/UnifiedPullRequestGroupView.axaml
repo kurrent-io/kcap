@@ -1,0 +1,99 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
+             xmlns:views="clr-namespace:Capacitor.App.Views"
+             x:Class="Capacitor.App.Views.UnifiedPullRequestGroupView" x:DataType="vm:UnifiedPullRequestGroup">
+    <UserControl.Resources>
+        <DataTemplate x:Key="ReaderItem" x:DataType="vm:UnifiedPullRequestItem">
+            <Border Classes="prRow" Classes.prDiscussion="{Binding Row.IsThread}" Classes.thread="{Binding Row.IsThread}">
+                <StackPanel Spacing="7">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" SharedSizeGroup="RowStatus" />
+                            <ColumnDefinition Width="Auto" SharedSizeGroup="RowAction" />
+                        </Grid.ColumnDefinitions>
+                        <Border Width="30" Height="30" Margin="0,0,10,0" CornerRadius="7"
+                                Background="{StaticResource KcapSurfaceRaisedBrush}" VerticalAlignment="Center"
+                                ClipToBounds="True" IsVisible="{Binding Row.IsReviewer}">
+                            <Panel>
+                                <TextBlock Text="{Binding Row.Initial}" IsVisible="{Binding !Row.IsBot}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{StaticResource KcapMutedBrush}" FontSize="{StaticResource KcapFontSizeSmall}" />
+                                <views:AppIcon Kind="Bot" Size="16" IsVisible="{Binding Row.IsBot}"
+                                               Foreground="{StaticResource KcapMutedBrush}" />
+                                <views:RemoteAvatar Url="{Binding Row.AvatarUrl}" />
+                            </Panel>
+                        </Border>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="3">
+                            <TextBlock Text="{Binding Row.Title}" Foreground="{StaticResource KcapTextBrush}"
+                                       FontSize="{StaticResource KcapFontSizeBody}" Classes.readerItemHeading="{Binding EmphasizeTitle}"
+                                       TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Row.Detail}" Classes="prNote" IsVisible="{Binding ShowDetail}" />
+                            <TextBlock Text="Review re-requested" Classes="prNote" IsVisible="{Binding Row.ReRequested}" />
+                        </StackPanel>
+                        <views:PullRequestStatusLabel Grid.Column="2" Margin="12,0,0,0"
+                                                      HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                      DataContext="{Binding Row.Status}"
+                                                      IsVisible="{Binding $parent[Grid].((vm:UnifiedPullRequestItem)DataContext).HasStatus}" />
+                        <Button Grid.Column="3" Classes="kcapGhost kcapIcon opens prRowOpen"
+                                Classes.rowCenter="{Binding HasStatus}" IsVisible="{Binding Row.HasLink}"
+                                Command="{Binding Group.Page.Context.OpenRowCommand}" CommandParameter="{Binding Row}"
+                                AutomationProperties.Name="{Binding Row.Title, StringFormat='Open {0} in browser'}" ToolTip.Tip="Open in browser">
+                            <views:AppIcon Kind="ExternalLink" Size="14" Classes="prExternal" />
+                        </Button>
+                    </Grid>
+                    <Border IsVisible="{Binding Row.HasHunk}" Background="{StaticResource KcapSurfaceRaisedBrush}" Padding="10" CornerRadius="5">
+                        <SelectableTextBlock Text="{Binding Row.Hunk}" FontFamily="{StaticResource KcapFontFamilyMono}"
+                                             FontSize="{StaticResource KcapFontSizeSmall}" TextWrapping="Wrap" Foreground="{StaticResource KcapTextBrush}" />
+                    </Border>
+                    <views:MarkdownView Text="{Binding Row.Body}" IsVisible="{Binding Row.HasBody}" Flavor="GitHub"
+                                        OpenSourceCommand="{Binding Group.Page.Context.OpenRowCommand}" OpenSourceCommandParameter="{Binding Row}"
+                                        CanOpenSource="{Binding Row.HasLink}" ReferenceBase="{Binding Group.Page.Context.ReferenceBase}"
+                                        OpenLink="{Binding Group.Page.Context.OpenBodyLinkCommand}" />
+                    <TextBlock Text="{Binding Row.ItemNote}" IsVisible="{Binding Row.HasItemNote}" Classes="prNote" />
+                    <ToggleButton Classes="readerExpand" Content="{Binding RepliesLabel}" IsVisible="{Binding ShowsRepliesToggle}"
+                                  IsEnabled="{Binding CanToggleReplies}" IsChecked="{Binding RepliesExpanded, Mode=TwoWay}"
+                                  AutomationProperties.Name="{Binding RepliesAccessibleName}" />
+                    <ContentControl Content="{Binding Replies}" IsVisible="{Binding HasReplies}">
+                        <ContentControl.ContentTemplate>
+                            <DataTemplate x:DataType="vm:UnifiedPullRequestGroup">
+                                <Border Margin="5,0,0,0" Padding="12,0,0,0" BorderBrush="{StaticResource KcapBorderStrongBrush}" BorderThickness="1,0,0,0">
+                                    <views:UnifiedPullRequestGroupView />
+                                </Border>
+                            </DataTemplate>
+                        </ContentControl.ContentTemplate>
+                    </ContentControl>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </UserControl.Resources>
+    <!-- A top-level group is a card; a thread's replies stay inline under their parent. -->
+    <Border Classes.prSection="{Binding !IsReplies}" Grid.IsSharedSizeScope="True">
+    <StackPanel Spacing="6">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding !IsReplies}">
+            <TextBlock x:Name="GroupHeading" Text="{Binding Title}" Classes="readerHeading" AutomationProperties.HeadingLevel="{Binding HeadingLevel}" />
+            <ToggleButton Grid.Column="1" Content="Show resolved" Classes="readerDisclosure" IsVisible="{Binding IsThreads}"
+                      IsEnabled="{Binding CanFilter}" IsChecked="{Binding Page.IncludeResolved, Mode=TwoWay}"
+                      AutomationProperties.Name="Show resolved threads" />
+        </Grid>
+        <TextBlock Classes="prNote" Text="{Binding Updated}" IsVisible="{Binding Updated, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+        <TextBlock Text="Loading…" Classes="prNote" IsVisible="{Binding IsLoading}" AutomationProperties.LiveSetting="Polite" />
+        <TextBlock Classes="prNote" Text="{Binding Note}" IsVisible="{Binding Note, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                   AutomationProperties.LiveSetting="Polite" />
+        <Button Content="{Binding LoadLabel}" Command="{Binding FirstCommand}" IsVisible="{Binding CanLoad}" HorizontalAlignment="Left"
+                Classes="kcapGhost kcapQuiet prFlushLeft" />
+        <Button Content="Reload earlier" Command="{Binding EarlierCommand}" IsVisible="{Binding HasEarlier}" IsEnabled="{Binding CanPage}"
+                AutomationProperties.Name="{Binding EarlierAccessibleName}" HorizontalAlignment="Left" Classes="kcapGhost kcapQuiet prFlushLeft" />
+        <ItemsControl x:Name="GroupRows" ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource ReaderItem}"
+                      IsVisible="{Binding HasRows}" Classes.endsList="{Binding GroupRowsEndsList}" />
+        <ToggleButton Content="{Binding PassingLabel}" IsChecked="{Binding PassingExpanded, Mode=TwoWay}" IsVisible="{Binding HasPassing}"
+                      Classes="readerExpand" />
+        <ItemsControl x:Name="PassedRows" ItemsSource="{Binding PassingRows}" ItemTemplate="{StaticResource ReaderItem}"
+                      IsVisible="{Binding PassingExpanded}" Classes.endsList="{Binding PassedRowsEndsList}" />
+        <Button Content="Load more" Command="{Binding MoreCommand}" IsVisible="{Binding HasMore}" IsEnabled="{Binding CanPage}"
+                AutomationProperties.Name="{Binding MoreAccessibleName}" HorizontalAlignment="Left" Classes="kcapGhost kcapQuiet prFlushLeft" />
+    </StackPanel>
+    </Border>
+</UserControl>

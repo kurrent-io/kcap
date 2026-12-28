@@ -92,7 +92,7 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
         foreach (var row in rows) {
             NoteUsageLimit(row);
             if (!previous.TryGetValue(row.Key, out var before) || before.CreatedAt != row.CreatedAt ||
-                !SessionStatusDots.IsWorking(before.Status, before.AwaitingInput, before.LiveSubagents) || !Idle(row) ||
+                !AgentAttention.IsWorking(before.Status, before.AwaitingInput) || !Idle(row) ||
                 HasPending(row) || !_preferences.Idle || _isForeground()) continue;
             Show(new Notice(Guid.NewGuid().ToString("N"), null, row));
         }
@@ -154,7 +154,8 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
 
     bool HasPending(AgentRow row) => _pending.Any(p => RowFor(p, allowStale: true)?.Key == row.Key);
 
-    static bool Idle(AgentRow row) => row.Status == "Running" && SessionStatusDots.WaitsOnUser(row) && row.LiveSubagents is not > 0;
+    /// The server's registry turns a remote agent's waiting Running into Idle after a quiet spell.
+    static bool Idle(AgentRow row) => row.Status is "Running" or "Idle" && AgentAttention.WaitsOnUser(row);
 
     static bool Question(PendingPermissionRequest request) => request.IsQuestion || request.ToolName == ClaudeElicitation.ToolName;
 
@@ -202,8 +203,8 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
 
     IEnumerable<string> Aliases(PendingPermissionRequest request) {
         yield return request.Key;
-        if (_localOnAppServer && request is { Lane: PermissionLane.Local, ServerRequestId: { Length: > 0 } serverId })
-            yield return PendingPermissionRequest.KeyFor(PermissionLane.Server, serverId);
+        if (_localOnAppServer && request.Lane == PermissionLane.Local)
+            yield return PendingPermissionRequest.KeyFor(PermissionLane.Server, request.ServerTwinId);
     }
 
     bool SameRequest(PendingPermissionRequest left, PendingPermissionRequest right) =>
@@ -231,9 +232,8 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
         }
     }
 
-    /// Only an attached session's own terminal can answer its prompts.
     static IReadOnlyList<DesktopNotificationAction> Actions(PendingPermissionRequest? request, AgentRow row) {
-        if (request is null || row.IsAttached) return [new("open", "Open agent")];
+        if (request is null || WaitsAtTerminal(request, row)) return [new("open", "Open agent")];
         if (Question(request)) return [new("open", "Respond in app")];
         var actions = new List<DesktopNotificationAction>();
         foreach (var (id, label) in new[] { ("allow", "Allow"), ("always", "Always"), ("decline", "Decline") }) {
@@ -247,6 +247,9 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
         return actions;
     }
 
+    static bool WaitsAtTerminal(PendingPermissionRequest request, AgentRow row) =>
+        (AgentViewerAccess.Unrestricted with { AtTerminal = row.IsAttached }).WaitsAtTerminal(request);
+
     static string? OptionFor(PendingPermissionRequest request, string action) {
         var kind = action switch { "allow" => "allow_once", "always" => "allow_always", "decline" => "reject_once", _ => null };
         if (kind is null || request.Options is not { } options) return null;
@@ -255,7 +258,13 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
             options.Count(option => option.OptionId == selected.OptionId) == 1 ? selected.OptionId : null;
     }
 
+    /// A hosted Codex's MCP call may carry a server's own question, environment and arguments, which only the card
+    /// shows, so a yes is given there. A request read back from the server names no vendor.
+    static bool NeedsCard(PendingPermissionRequest request) =>
+        request.Vendor != "claude" && request.ToolName.StartsWith("mcp__", StringComparison.Ordinal);
+
     static bool CanAnswer(PendingPermissionRequest request, string action) => !Question(request) &&
+        (action == "decline" || !NeedsCard(request)) &&
         (request.Options is not null ? OptionFor(request, action) is { Length: > 0 }
             : action == "decline" || action == "allow" && request.CanAllowOnce || action == "always" && request.CanAllowAlways);
 
@@ -266,12 +275,13 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
             var live = _pendingCache.Lookup(pending.Key);
             if (!live.HasValue || !ReferenceEquals(live.Value, pending)) { Close(id); return; }
         }
-        if (action is null or "open") {
+        // A prompt can come to wait at its terminal after the notice was posted with answers, which then open the agent.
+        if (action is null or "open" || notice.Request is { } held && WaitsAtTerminal(held, row)) {
             Close(id);
             _openAgent(row);
             return;
         }
-        if (notice.Request is not { } request || row.IsAttached || !CanAnswer(request, action)) return;
+        if (notice.Request is not { } request || !CanAnswer(request, action)) return;
         notice.Busy = true;
         try {
             var outcome = request.Options is not null

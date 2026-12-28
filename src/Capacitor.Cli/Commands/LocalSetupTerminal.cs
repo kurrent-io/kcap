@@ -1,5 +1,6 @@
 using System.Globalization;
 using Capacitor.Cli.Core.LocalEdition;
+using Capacitor.Cli.Core.Setup.Intelligence;
 using Capacitor.Cli.LocalEdition;
 using Spectre.Console;
 
@@ -13,6 +14,9 @@ sealed class LocalSetupTerminal(ILocalInstallerFactory factory, LocalSetupArgs a
     Func<IProgress<LocalInstallEvent>, Task>? beforeInstall = null) {
     public const string SingleUserNotice =
         "This first version is for a machine with one user: on a shared machine, other users can open the web UI and act as its admin.";
+
+    public const string CohereChoice  = "Cohere, with the key and endpoint background intelligence uses";
+    public const string KeywordChoice = "Keyword search only";
 
     public const string EmbeddingModelNotice =
         "The embedding model fixes the width of the stored vectors, so changing it later means embedding everything again.";
@@ -150,25 +154,21 @@ sealed class LocalSetupTerminal(ILocalInstallerFactory factory, LocalSetupArgs a
         var ollama  = installer.Ollama ?? throw new InvalidOperationException("The installer has no Ollama client.");
         var running = await ollama.VersionAsync(CancellationToken.None) is not null;
 
-        if (!running && builtin is null) return given;
-
-        const string keyword = "Keyword search only";
-        var withOllama  = $"Ollama on {Url(ollama.BaseUrl)}";
+        var withOllama  = running ? $"Ollama on {Url(ollama.BaseUrl)}" : null;
         var withBuiltin = builtin is null ? null : $"The built-in model ({Megabytes(builtin.TotalSize)} MB download)";
+        var choices     = SearchChoices(withOllama, withBuiltin, args);
+
+        if (choices.Count == 1) return given;
 
         AnsiConsole.MarkupLine($"  {Markup.Escape("Search can find sessions and memories by meaning as well as by keyword.")}");
         AnsiConsole.MarkupLine($"  {Markup.Escape(EmbeddingModelNotice)}");
 
-        var choices = new List<string>();
-        if (running) choices.Add(withOllama);
-        if (withBuiltin is not null) choices.Add(withBuiltin);
-        choices.Add(keyword);
-
         var picked = WizardChoice.Ask(AnsiConsole.Console,
             new SelectionPrompt<string>().Title("Search by meaning with:").UseConverter(Markup.Escape).AddChoices(choices), c => c);
 
-        if (picked == keyword) return new LocalEmbeddingAnswer.Skip();
+        if (picked == KeywordChoice) return new LocalEmbeddingAnswer.Skip();
         if (picked == withBuiltin) return new LocalEmbeddingAnswer.Builtin();
+        if (picked == CohereChoice) return new LocalEmbeddingAnswer.Cohere();
 
         var chosen = AnsiConsole.Prompt(new TextPrompt<string>("Embedding model:")
             .DefaultValue(OllamaClient.DefaultModel)
@@ -176,6 +176,13 @@ sealed class LocalSetupTerminal(ILocalInstallerFactory factory, LocalSetupArgs a
 
         return new LocalEmbeddingAnswer.Ollama(chosen);
     }
+
+    /// <summary>What the search question offers, keyword search last. Cohere only when <c>--intelligence cohere</c> sets
+    /// up the connection it embeds through, since that question is asked only once the server runs.</summary>
+    internal static IReadOnlyList<string> SearchChoices(string? withOllama, string? withBuiltin, LocalSetupArgs args) => [
+        .. new[] { withOllama, withBuiltin, args.Intelligence?.Vendor == IntelligenceVendor.Cohere ? CohereChoice : null }.OfType<string>(),
+        KeywordChoice,
+    ];
 
     static string Url(Uri uri) => uri.ToString().TrimEnd('/');
 
@@ -252,6 +259,9 @@ sealed class LocalSetupTerminal(ILocalInstallerFactory factory, LocalSetupArgs a
             LocalInstallEvent.EmbeddingBuiltinConfigured { Replaced: { } old } =>
                 $"Semantic search uses the built-in model; everything embedded with {old} is embedded again in the background",
             LocalInstallEvent.EmbeddingBuiltinConfigured    => "Semantic search uses the built-in model",
+            LocalInstallEvent.EmbeddingCohereConfigured { Replaced: { } old } =>
+                $"Semantic search uses Cohere; everything embedded with {old} is embedded again in the background",
+            LocalInstallEvent.EmbeddingCohereConfigured     => "Semantic search uses Cohere",
             LocalInstallEvent.EmbeddingBuiltinRemoved r     => r.Message,
             LocalInstallEvent.EmbeddingsSkipped k      => k.Message,
             LocalInstallEvent.WindowsServiceDeclined   => $"The administrator prompt was declined; {TaskFallback}",

@@ -9,4 +9,7 @@ public enum QueuedDiscard {
     /// The agent already has it, so the server keeps it to credit its transcript line, and the row only stops being
     /// tracked here. Unlike a withdrawn retry, it takes the attempts it replaced with it.
     Taken,
+    /// An attached agent's session already has it. The row stays for its later delivery state, and asking again
+    /// changes nothing.
+    Held,
 }

@@ -3,6 +3,7 @@ using System.Reactive;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Telemetry.Catalog;
 using Capacitor.App.Services.LocalSetup;
 using Capacitor.App.Services.Mutation;
 using Capacitor.App.ViewModels;
@@ -232,14 +233,14 @@ internal static class WizardComposition {
         return new LocalInstallController(
             () => cli, options.LocalRoot, () => IsCommittedLocal(options), options.Bridges.Post,
             options.Bridges.Telemetry.Funnel, options.Prefetch,
-            settlesUnpublished: options.ExplainsUnpublishedBundle ?? OperatingSystem.IsWindows());
+            settlesUnpublished: options.ExplainsUnpublishedBundle ?? OperatingSystem.IsWindows(), time: options.Time);
     }
 
     /// <summary>A current service already running kcap takes the local server without being asked for, so the
     /// option is left out. Otherwise it starts unticked: the service needs an administrator, and the default install
     /// must not raise that prompt. An unknown status still offers it.</summary>
     internal static async Task<WindowsServiceOffer> WindowsServiceOfferAsync(IKcapCli cli, CancellationToken ct) =>
-        await cli.ServiceStatusAsync(ct).ConfigureAwait(false) is { Supervisor: "windows_service", ServiceUpgradeAvailable: not true }
+        await cli.ServiceStatusAsync(ct).ConfigureAwait(false) is { Supervisor: DaemonSupervisors.WindowsService, ServiceUpgradeAvailable: not true }
             ? WindowsServiceOffer.Hidden
             : WindowsServiceOffer.Off;
 
@@ -362,7 +363,7 @@ internal static class WizardComposition {
             claims,
             options.ResolveConsentFlipIdentity, options.Surface, options.Probe.TerminalPathAsync, options.Time,
             machineName,
-            ct => PickDaemonNameAsync(options.ConfiguredDaemonName?.Invoke(), options.HeldDaemonNames, ct));
+            ct => PickDaemonNameAsync(options.ConfiguredDaemonName?.Invoke(), options.HeldDaemonNames, ct, (name, c) => DaemonPresentAsync(cli.ServiceStatusAsync, name, c)));
 
         // Not a question: the daemon is part of setup, and enabled the moment there is an identity to enable.
         signIn.WhenAnyValue(x => x.Satisfied)
@@ -372,15 +373,28 @@ internal static class WizardComposition {
         // command is part of a local install, harnesses or not; the harness step joins this run.
         void OnInstallSettled(LocalInstallOutcome outcome) {
             if (outcome is not LocalInstallOutcome.Installed) return;
-            _ = daemon.EnsureAsync(options.ShutdownToken);
+            _ = EnableDaemonAsync();
             _ = pathFix?.LinkAsync(options.ShutdownToken);
+
+            // A ticked Windows-service install registers a supervisor the enabler's earlier read did not
+            // see, and EnsureAsync answers at once when satisfied; the Done page reads the word again.
+            // Nothing awaits this run, so a shutdown that cancels it must not leave a faulted task behind.
+            async Task EnableDaemonAsync() {
+                try {
+                    await daemon.EnsureAsync(options.ShutdownToken);
+                    if (OperatingSystem.IsWindows()) await daemon.RefreshSupervisorAsync(options.ShutdownToken);
+                } catch (OperationCanceledException) when (options.ShutdownToken.IsCancellationRequested) {
+                    // The wizard is closing; no page is left to read the word.
+                }
+            }
         }
         install.Settled += OnInstallSettled;
         if (committedLocalAtStart) _ = daemon.EnsureAsync(options.ShutdownToken);
 
         OnboardingViewModel? shell = null;
         // The daemon and its outcome lines change while Done is open; the page re-reads its facts on each.
-        var serviceChanged = daemon.WhenAnyValue(x => x.Satisfied, x => x.Busy, x => x.Status, x => x.Message, (_, _, _, _) => Unit.Default)
+        var serviceChanged = daemon.WhenAnyValue(x => x.Satisfied, x => x.Busy, x => x.Status, x => x.Message, x => x.Supervisor,
+                (_, _, _, _, _) => Unit.Default)
             .Merge(options.Surface.WhenAnyValue(x => x.StatusText, x => x.AttentionText, (_, _) => Unit.Default));
         // Read on every entry, so a Back-then-forward re-render sees each step's current state.
         var done = new DoneStepViewModel(() => {
@@ -403,7 +417,8 @@ internal static class WizardComposition {
                 options.Surface.AttentionText ?? options.Surface.StatusText,
                 harnesses.PathResolved,
                 recording.Any(r => r.Id == HarnessId.Copilot),
-                harnesses.Rows.Any(r => r is { Id: HarnessId.Copilot, Tools: true, Succeeded: true }));
+                harnesses.Rows.Any(r => r is { Id: HarnessId.Copilot, Tools: true, Succeeded: true }),
+                DaemonSupervisors.IsScheduledTask(daemon.Supervisor));
         }, options.UrlOpener, PrepareWorkspaceAsync, serviceChanged,
             // The same page Help and support → Set up kcap leads through to connect an agent.
             addAgent: () => shell?.TryGoTo(WizardStepId.Harnesses));
@@ -425,11 +440,20 @@ internal static class WizardComposition {
             .Merge(install.WhenAnyValue(x => x.Outcome).Select(_ => Unit.Default))
             .Merge(durable.Select(_ => Unit.Default))
             .Select(_ => Connected());
+        // The facade started before any server was chosen. The telemetry host is fixed for the process.
+        var retarget = canFinishLater.Where(connected => connected).Subscribe(connected => {
+            if (options.ResolveIdentity() is not { } id) return;
+
+            _ = DesktopTelemetryLogin.RetargetAsync(
+                options.Bridges.Telemetry, options.TokenStore, id.Profile, id.Server, ServerEditions.For(id.Server, LocalEndpoints.Read(root)));
+        });
         // Someone coming back from kcap.ai's sign-up already has a workspace; everyone else chooses first.
         var startAt = options.ResumeWebSignUp && !signedInAtStart && !OnLocalPath() && !Installed()
             ? WizardStepId.SignIn
             : (WizardStepId?)null;
         if (startAt == WizardStepId.SignIn) SettleUsageData(local: false);
+        // Ahead of the shell: building it enters the first page, which reports its own events.
+        options.Bridges.Telemetry.Funnel.Started();
         var wizard = shell = new OnboardingViewModel(
             steps, options.ShutdownToken, options.Surface, startAt, canFinishLater,
             preflight: new HarnessPreflight(detect), restate: durable.Select(_ => Unit.Default), counted: Counted);
@@ -439,7 +463,9 @@ internal static class WizardComposition {
         };
         installStep.OtherEditionRequested += () => wizard.TryGoTo(WizardStepId.Edition);
         var funnel = WizardFunnel.Attach(wizard, options.Bridges.Telemetry.Funnel,
-            daemon.WhenAnyValue(x => x.Satisfied, x => x.Row, (satisfied, row) => (satisfied, row == DaemonRow.AlreadyEnabled)));
+            daemon.WhenAnyValue(x => x.Satisfied, x => x.Busy, x => x.Row, (satisfied, busy, row) => new WizardDaemonState(satisfied, busy, row)),
+            () => (Connected() ? ServerEditions.For(options.ResolveIdentity()?.Server, LocalEndpoints.Read(root)) : TelemetryEdition.None,
+                   harnesses.Rows.Count(r => r is { Record: true, Succeeded: true })));
         wizard.CloseRequested += signIn.EndSignUpWait;
         // The controller outlives this graph: a later wizard over it must not drive this one's enabler.
         wizard.CloseRequested += () => {
@@ -448,6 +474,7 @@ internal static class WizardComposition {
             if (options.Prefetch is not null) options.Prefetch.NotPublishedFound -= OnNotPublishedFound;
             installStep.Detach();
             funnel.Dispose();
+            retarget.Dispose();
         };
 
         return new WizardGraph(wizard, auth, steps, history, connect, daemon, install, pathFix);
@@ -479,19 +506,32 @@ internal static class WizardComposition {
             : null;
     }
 
-    /// The configured name, or this machine's, moved to the first free numbered variant when another
-    /// machine already holds it. Null when the configured name can stay.
+    /// The configured name, or the one setup offers a profile without one, moved to the first free
+    /// numbered variant when another machine already holds it. Null when the configured name can stay.
     internal static async Task<string?> PickDaemonNameAsync(
             string? configured,
             Func<CancellationToken, Task<IReadOnlyDictionary<string, DaemonNameHolding>>>? heldDaemonNames,
-            CancellationToken ct) {
+            CancellationToken ct,
+            Func<string, CancellationToken, Task<bool>>? daemonPresent = null) {
         var held = heldDaemonNames is null
             ? FrozenDictionary<string, DaemonNameHolding>.Empty
             : await heldDaemonNames(ct).ConfigureAwait(true);
         var name = DaemonNameHolder.FirstFree(
-            string.IsNullOrWhiteSpace(configured) ? DaemonNameHolder.MachineDefault() : configured, held);
+            string.IsNullOrWhiteSpace(configured) ? await DaemonNameHolder.SetupDefaultAsync(daemonPresent, ct).ConfigureAwait(true) : configured,
+            held);
 
         return name == configured ? null : name;
+    }
+
+    /// An unknown status, or a status read that fails, counts as absent, which leaves the offer at this machine's name.
+    internal static async Task<bool> DaemonPresentAsync(
+            Func<string, CancellationToken, Task<ServiceSnapshot?>> status, string daemonName, CancellationToken ct) {
+        try {
+            return await status(daemonName, ct).ConfigureAwait(true) is { UnitPresent: true } or { DaemonPid: not null };
+        } catch (Exception ex) when (ex is not OperationCanceledException) {
+            Console.Error.WriteLine($"kcap: daemon status for '{daemonName}' failed, offering this machine's name: {ex.Message}");
+            return false;
+        }
     }
 
     internal const string UnnamedMachine = "this machine";

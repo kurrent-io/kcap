@@ -46,7 +46,9 @@ sealed class McpPlansServer(ConfigRoot config, ProfileContext profiles, TokenSto
         "handed a plan, spec or design document, declare it with declare_plan_document. When a plan has " +
         "discrete steps, declare them with set_plan_tasks and record every status change with " +
         "update_plan_task; after context compaction, get_plan returns the list with its ids. Keep whatever " +
-        "ledger your own workflow asks for as well — these tools replace the harness's task list, not your notes.";
+        "ledger your own workflow asks for as well. A kcap plan is for mid- to long-horizon work: a spec or " +
+        "plan whose tasks take hours or span sessions. Don't record the short list of what you're doing in " +
+        "the next few minutes.";
 
     /// <summary>A session outside the capture scope is never sent to the server, so it has no plan to declare against.</summary>
     internal const string OutOfScopeInstructions =

@@ -33,6 +33,7 @@
                     </Grid>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <views:SessionUsageChip x:Name="UsageChip" DataContext="{Binding WorkContext}" />
                     <Border x:Name="SurfaceSwitch" Classes="kcapSegment workspaceSegment" IsVisible="{Binding ShowsSurfaceSwitch}">
                         <StackPanel Orientation="Horizontal" Spacing="2">
                             <Button x:Name="ChatTabButton" Content="Chat" Classes="kcapSegmentItem"
@@ -108,7 +109,7 @@
                     </DataTemplate>
                 </ContentControl.ContentTemplate>
             </ContentControl>
-            <ContentControl x:Name="PullRequestHost" IsVisible="{Binding IsPullRequestActive}" />
+            <views:PullRequestReaderHost x:Name="PullRequestHost" IsVisible="{Binding IsPullRequestActive}" />
             <ContentControl x:Name="ArtefactsHost" IsVisible="{Binding IsArtefactsActive}" />
 
             <!-- Over the (still empty) chat host while the daemon is starting the runtime: the
@@ -122,8 +123,8 @@
     </Border>
     <views:WorkContextView x:Name="WorkContextHost" Grid.Column="1" DataContext="{Binding WorkContext}" />
     <!-- Last child so it hit-tests above the workspace column it overhangs. -->
-    <GridSplitter x:Name="ContextSplitter" Grid.Column="1" HorizontalAlignment="Left" Classes="sidebarSplitter"
+    <GridSplitter x:Name="ContextSplitter" Grid.Column="1" HorizontalAlignment="Left" Classes="sidebarSplitter contextSplitter"
                   AutomationProperties.Name="Resize work details"
-                  Margin="-6,0,0,0" ResizeDirection="Columns" />
+                  ResizeDirection="Columns" />
     </Grid>
 </UserControl>

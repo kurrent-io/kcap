@@ -10,9 +10,7 @@ public static class MuseExtension {
 
     /// On a tool call: the run that issued it. A spawned child nests through its own start hook, not through this.
     public static Struct ToolCall(string? runId) {
-        var block = new Struct();
-        block.Fields["run_id"] = runId is null ? Value.ForNull() : Value.ForString(runId);
-        return block;
+        return new Struct { Fields = { ["run_id"] = runId is null ? Value.ForNull() : Value.ForString(runId) } };
     }
 
     /// On a tool result: its outcome, read from the result text. A refusal prefix is a failure; a JSON object with
@@ -36,10 +34,12 @@ public static class MuseExtension {
     }
 
     static Struct Outcome(bool success, int? exitCode, string? reason) {
-        var block = new Struct();
-        block.Fields["success"]   = Value.ForBool(success);
-        block.Fields["exit_code"] = exitCode is { } code ? Value.ForNumber(code) : Value.ForNull();
-        block.Fields["reason"]    = reason is null ? Value.ForNull() : Value.ForString(reason);
-        return block;
+        return new Struct {
+            Fields = {
+                ["success"]   = Value.ForBool(success),
+                ["exit_code"] = exitCode is { } code ? Value.ForNumber(code) : Value.ForNull(),
+                ["reason"]    = reason is null ? Value.ForNull() : Value.ForString(reason),
+            },
+        };
     }
 }

@@ -39,6 +39,15 @@ public class KiroWatchContextUsageTests {
         await Assert.That(outLines[0]).Contains("5.2612");
     }
 
+    /// <summary>The turn's backfill line carries its credits, so a reply carrying them too would count them twice.</summary>
+    [Test]
+    public async Task A_live_reply_leaves_its_credits_to_the_backfill() {
+        using var tmp = new TempDir();
+        var transcriptPath = SeedSibling(tmp, Meta);
+        var outLines = KiroLiveUsage.EnrichKiroContextUsage([AnchorLine], transcriptPath);
+        await Assert.That(outLines[0]).DoesNotContain("credits");
+    }
+
     [Test]
     public async Task Leaves_non_anchor_and_non_assistant_lines_untouched() {
         using var tmp = new TempDir();

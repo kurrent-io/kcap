@@ -4,7 +4,7 @@ using Capacitor.Cli.Core;
 namespace Capacitor.App.Tests.Unit.ViewModels;
 
 sealed class ChatPromptFeed : IChatTranscriptFeed {
-    readonly object _gate = new();
+    readonly Lock _gate = new();
     readonly List<ProjectedLine> _lines = [];
     long _offset;
     bool _reset;

@@ -23,7 +23,6 @@ public sealed class BrowserFirstRunFlow(
         IFirstRunMachineActions? actions   = null,
         IFirstRunImportLane?     importing = null,
         IFirstRunInterrupts?     interrupts = null) {
-    readonly TimeProvider _clock = clock;
     readonly IKeyWatcher  _keys  = keys ?? ConsoleKeyWatcher.Instance;
 
     readonly IFirstRunInterrupts _interrupts = interrupts ?? FirstRunInterruptRelinquish.Process;
@@ -129,7 +128,7 @@ public sealed class BrowserFirstRunFlow(
 
         // Says this machine is still here on its own timer, so a death that sends nothing — a kill, a
         // lost network, a shut lid — is still something the browser can see.
-        using var beat = FirstRunHeartbeat.Start(channel, serverUrl, flowId, _clock);
+        using var beat = FirstRunHeartbeat.Start(channel, serverUrl, flowId, clock);
 
         // Stopped from BOTH interrupt callbacks, which is what makes the ordering hold on that path:
         // Environment.Exit runs no `using` at all, so a beat scheduled by the timer could otherwise post
@@ -218,7 +217,7 @@ public sealed class BrowserFirstRunFlow(
     async Task<FirstRunFlowResult> PollAsync(
             string serverUrl, string flowId, FirstRunMachineReport report, CancellationToken ct) {
         var interval = PollInterval;
-        var deadline = _clock.GetUtcNow() + PollBudget;
+        var deadline = clock.GetUtcNow() + PollBudget;
         var first    = true;
 
         FirstRunFlowResponse? last = null;
@@ -236,7 +235,7 @@ public sealed class BrowserFirstRunFlow(
         // naming an answer since abandoned would be the only word on what gets installed.
         var announced = new Dictionary<FirstRunFlowStep, (FirstRunStepOutcome Outcome, DateTimeOffset? Stamp)>();
 
-        while (_clock.GetUtcNow() < deadline) {
+        while (clock.GetUtcNow() < deadline) {
             // Polled before the first sleep: a flow the browser has already finished — a resumed link,
             // or a tab that was quicker than this process — should not wait out an interval to be noticed.
             if (!first) {
@@ -244,7 +243,7 @@ public sealed class BrowserFirstRunFlow(
 
                 // The sleep crossed the budget's deadline — the backstop has been reached, and polling
                 // once more would extend it by the backoff plus the HTTP timeout.
-                if (_clock.GetUtcNow() >= deadline) break;
+                if (clock.GetUtcNow() >= deadline) break;
             }
 
             first = false;
@@ -389,7 +388,7 @@ public sealed class BrowserFirstRunFlow(
             CancellationToken     ct) {
         if (importing is null || state.Delivered) return TimeSpan.Zero;
 
-        var began = _clock.GetUtcNow();
+        var began = clock.GetUtcNow();
 
         if (!state.Scanned && FirstRunFlowOutcomes.IsSettled(view, FirstRunFlowStep.Agents)) {
             state.Scanned = true;
@@ -402,7 +401,7 @@ public sealed class BrowserFirstRunFlow(
             // learned about this disk, and claiming an empty one would be a failure reported as a result.
             // Stamped before the scan, and reused when the decision is acted on: the counts the
             // screen shows and the import that follows them have to mean the same window.
-            state.DiscoveredAsOf = _clock.GetUtcNow();
+            state.DiscoveredAsOf = clock.GetUtcNow();
 
             try {
                 state.Discovered = await importing.DiscoverAsync(vendors, state.DiscoveredAsOf.Value, ct);
@@ -417,7 +416,7 @@ public sealed class BrowserFirstRunFlow(
             state.Delivered = (await channel.ReportImportAsync(serverUrl, flowId, found, ct)).Recorded;
         }
 
-        return _clock.GetUtcNow() - began;
+        return clock.GetUtcNow() - began;
     }
 
     /// <summary>
@@ -490,7 +489,7 @@ public sealed class BrowserFirstRunFlow(
             return TimeSpan.Zero;
         }
 
-        var began = _clock.GetUtcNow();
+        var began = clock.GetUtcNow();
 
         progress.Importing(answer.Choices.Count, SessionsInScope(state.Discovered, answer));
 
@@ -498,7 +497,7 @@ public sealed class BrowserFirstRunFlow(
 
         try {
             moved = await importing.ImportAsync(
-                answer, state.WindowsAsOf(_clock), ct, FirstRunFlowOutcomes.Agents(view));
+                answer, state.WindowsAsOf(clock), ct, FirstRunFlowOutcomes.Agents(view));
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             throw;
         } catch (Exception) {
@@ -517,7 +516,7 @@ public sealed class BrowserFirstRunFlow(
 
         await DeliverOutcomeAsync(serverUrl, flowId, state, ct);
 
-        return _clock.GetUtcNow() - began;
+        return clock.GetUtcNow() - began;
     }
 
     /// <summary>The outcome as the route takes it.</summary>
@@ -695,7 +694,7 @@ public sealed class BrowserFirstRunFlow(
 
             // Always gapped, including the first: this runs immediately after the tick's own attempt
             // failed, and an instant re-POST at the same server answers the same way.
-            await Task.Delay(PollInterval, _clock, ct);
+            await Task.Delay(PollInterval, clock, ct);
 
             foreach (var (request, result) in outstanding)
                 await ReportAsync(serverUrl, flowId, request, result, reported, ct);
@@ -735,7 +734,7 @@ public sealed class BrowserFirstRunFlow(
     /// true when a keypress ended the wait early (it has been drained). Capped at what remains of the
     /// budget: a server Retry-After longer than the backstop must not extend the flow past its deadline.</summary>
     async Task<bool> WaitForIntervalAsync(TimeSpan interval, DateTimeOffset deadline, FirstRunFlowResponse? last, CancellationToken ct) {
-        var remaining = deadline - _clock.GetUtcNow();
+        var remaining = deadline - clock.GetUtcNow();
 
         if (remaining < interval) interval = remaining;
 
@@ -745,7 +744,7 @@ public sealed class BrowserFirstRunFlow(
             if (DismissIfHandoverKeyDown(last) is not null) return true;
 
             var slice = interval - waited < KeyPollSlice ? interval - waited : KeyPollSlice;
-            await Task.Delay(slice, _clock, ct);
+            await Task.Delay(slice, clock, ct);
             waited += slice;
         }
 

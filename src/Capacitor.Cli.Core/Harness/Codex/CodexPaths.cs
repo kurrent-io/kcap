@@ -57,15 +57,18 @@ public sealed class CodexPaths {
     /// </summary>
     /// <param name="sessionsDir">The <c>~/.codex/sessions</c> root to walk.</param>
     /// <param name="since">Inclusive lower bound — files in date directories before this are skipped.</param>
-    public static List<(string SessionId, string FilePath, string EncodedCwd)> Discover(string sessionsDir, DateOnly? since = null) {
+    /// <param name="onUnreadable">When given, a directory that cannot be read is reported to it and passed over, and the
+    /// walk goes on; when null, the failure throws.</param>
+    public static List<(string SessionId, string FilePath, string EncodedCwd)> Discover(
+            string sessionsDir, DateOnly? since = null, Action<string, Exception>? onUnreadable = null) {
         var results = new List<(string, string, string)>();
 
         if (!Directory.Exists(sessionsDir)) return results;
 
-        foreach (var year in EnumerateNumericDirs(sessionsDir, since?.Year)) {
-            foreach (var month in EnumerateNumericDirs(year.Path, MonthBound(since, year.Value))) {
-                foreach (var day in EnumerateNumericDirs(month.Path, DayBound(since, year.Value, month.Value))) {
-                    foreach (var jsonl in Directory.GetFiles(day.Path, "rollout-*.jsonl")) {
+        foreach (var year in EnumerateNumericDirs(sessionsDir, since?.Year, onUnreadable)) {
+            foreach (var month in EnumerateNumericDirs(year.Path, MonthBound(since, year.Value), onUnreadable)) {
+                foreach (var day in EnumerateNumericDirs(month.Path, DayBound(since, year.Value, month.Value), onUnreadable)) {
+                    foreach (var jsonl in Read(day.Path, () => Directory.GetFiles(day.Path, "rollout-*.jsonl"), onUnreadable)) {
                         var sid = ExtractSessionIdFromFileName(jsonl);
 
                         if (sid is null) continue;
@@ -86,10 +89,22 @@ public sealed class CodexPaths {
         return results;
     }
 
-    static IEnumerable<(string Path, int Value)> EnumerateNumericDirs(string parent, int? minInclusive) {
+    static string[] Read(string dir, Func<string[]> list, Action<string, Exception>? onUnreadable) {
+        if (onUnreadable is null) return list();
+
+        try {
+            return list();
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            onUnreadable(dir, e);
+
+            return [];
+        }
+    }
+
+    static IEnumerable<(string Path, int Value)> EnumerateNumericDirs(string parent, int? minInclusive, Action<string, Exception>? onUnreadable) {
         if (!Directory.Exists(parent)) yield break;
 
-        foreach (var dir in Directory.GetDirectories(parent)) {
+        foreach (var dir in Read(parent, () => Directory.GetDirectories(parent), onUnreadable)) {
             var name = Path.GetFileName(dir);
 
             if (!int.TryParse(name, out var value)) continue;

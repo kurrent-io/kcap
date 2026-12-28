@@ -73,15 +73,15 @@ public class AcpVendorDescriptorTests {
         await Assert.That(descriptor.UnattendedTrustArgv.IsEmpty).IsTrue();
         await Assert.That(descriptor.UnattendedTrustArgvBuilder).IsNotNull();
 
-        // AllowlistedAutoApprove, measured rather than preferred. Fail's premise -- a scoped-trust
-        // reviewer raises no frame -- is false on kiro-cli 2.16.0: a live round raised one for the
-        // result tool that IS in this launch's trust list. AutoApprove is not the alternative, since
-        // it does not inspect the tool at all.
+        // Kiro asks permission for its own trusted tools now and then, and for a shell command whenever
+        // the model prefers one to its read tool. Ending the review on either would lose it.
         await Assert.That(descriptor.UnattendedInteractionPolicy)
-            .IsEqualTo(AcpUnattendedInteractionPolicy.AllowlistedAutoApprove);
-        await Assert.That(descriptor.SupportsBorrowedReviewFlow).IsFalse();
+            .IsEqualTo(AcpUnattendedInteractionPolicy.RejectAndContinue);
+
+        // A reviewer is handed a copy of the requester's working tree, never the tree itself.
+        await Assert.That(descriptor.SupportsBorrowedReviewFlow).IsTrue();
         await Assert.That(descriptor.BorrowedReviewContainment)
-            .IsEqualTo(AcpBorrowedReviewContainment.None);
+            .IsEqualTo(AcpBorrowedReviewContainment.IndependentSnapshot);
 
         // TRUE here while Copilot is FALSE, on the same advertised ACP mcpCapabilities shape
         // ({http, sse} — no stdio). Not a contradiction: Copilot's false is an empirical finding about
@@ -236,6 +236,26 @@ public class AcpVendorDescriptorTests {
             ReviewFlowMcpTransport: AcpReviewFlowMcpTransport.SessionNew,
             UnattendedInteractionPolicy: AcpUnattendedInteractionPolicy.AutoApprove
         )).Throws<ArgumentException>();
+    }
+
+    /// <summary>Rejecting without either would refuse every call: nothing would name the kcap tools, or
+    /// nothing would say what a request is for.</summary>
+    [Test]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    public async Task RejectAndContinue_needs_an_admitter_and_announced_calls(bool admitter, bool announced) {
+        await Assert.That(() => new AcpVendorDescriptor(
+            Harness:                HarnessId.Pi,
+            Argv:                   ["acp"],
+            UnattendedTrustArgv:    [],
+            SupportsUnattended:     true,
+            ModelSelector:          NoOpModelSelector.Instance,
+            SupportsMcpServers:     true,
+            ReviewFlowMcpTransport: AcpReviewFlowMcpTransport.SessionNew,
+            UnattendedInteractionPolicy: AcpUnattendedInteractionPolicy.RejectAndContinue,
+            ToolAdmitter:           admitter ? AcpVendorDescriptors.MistralVibe.ToolAdmitter : null,
+            CompletesPermissionToolCall: announced
+        )).Throws<ArgumentException>().WithMessageContaining(nameof(AcpUnattendedInteractionPolicy.RejectAndContinue));
     }
 
     /// <summary>The zero-configuration case, for the same reason Kiro needs one: an override test passes
@@ -394,13 +414,13 @@ public class AcpVendorDescriptorTests {
 
     /// <summary>Reconnect eligibility is a probe-verified per-vendor fact
     /// (docs/probes/2026-08-04-acp-reconnect-c0/), never inferred from the advertised loadSession
-    /// capability: Kiro advertises it and cannot honour it across a crashed owner. Flipping a vendor
+    /// capability, which a vendor can make and still fail across a crashed owner. Flipping a vendor
     /// requires a passing probe run.</summary>
     [Test]
     public async Task Reconnect_resume_is_probe_verified_per_vendor() {
         await Assert.That(AcpVendorDescriptors.Cursor.SupportsReconnectResume).IsTrue();
         await Assert.That(AcpVendorDescriptors.Copilot.SupportsReconnectResume).IsTrue();
-        await Assert.That(AcpVendorDescriptors.Kiro.SupportsReconnectResume).IsFalse();
+        await Assert.That(AcpVendorDescriptors.Kiro.SupportsReconnectResume).IsTrue();
         await Assert.That(AcpVendorDescriptors.Gemini.SupportsReconnectResume).IsTrue();
         await Assert.That(AcpVendorDescriptors.Grok.SupportsReconnectResume).IsFalse();
         await Assert.That(AcpVendorDescriptors.MistralVibe.SupportsReconnectResume).IsTrue();
@@ -414,7 +434,7 @@ public class AcpVendorDescriptorTests {
         await Assert.That(AcpVendorDescriptors.Cursor.SupportsRestartResume).IsTrue();
         await Assert.That(AcpVendorDescriptors.Copilot.SupportsRestartResume).IsTrue();
         await Assert.That(AcpVendorDescriptors.OpenCode.SupportsRestartResume).IsTrue();
-        await Assert.That(AcpVendorDescriptors.Kiro.SupportsRestartResume).IsFalse();
+        await Assert.That(AcpVendorDescriptors.Kiro.SupportsRestartResume).IsTrue();
         await Assert.That(AcpVendorDescriptors.Gemini.SupportsRestartResume).IsFalse();
         await Assert.That(AcpVendorDescriptors.Grok.SupportsRestartResume).IsFalse();
         await Assert.That(AcpVendorDescriptors.MistralVibe.SupportsRestartResume).IsTrue();

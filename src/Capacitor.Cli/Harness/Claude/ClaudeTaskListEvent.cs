@@ -4,11 +4,11 @@ using Capacitor.Cli.Core.Plans;
 
 namespace Capacitor.Cli.Harness.Claude;
 
-/// <summary>A Claude PostToolUse that moves the agent's own record of plan progress — the native task
-/// tools, a subagent dispatched for a task, or a workflow ledger file such as the Superpowers
-/// <c>progress.md</c> — or writes kcap plan tasks. Before the session has plan tasks these are the moments
-/// it is reminded to declare them; after, a ledger line or dispatch the plan does not reflect yet is the
-/// moment it is reminded to update one.</summary>
+/// <summary>A Claude PostToolUse that moves the agent's record of plan progress — a subagent dispatched for
+/// a task, or a workflow ledger file such as the Superpowers <c>progress.md</c> — or writes kcap plan
+/// tasks. Before the session has plan tasks a ledger write is the moment it is reminded to declare them;
+/// after, a ledger line or dispatch the plan does not reflect yet is the moment it is reminded to update
+/// one.</summary>
 sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.Moment Kind, bool FromLedger = false) {
     public enum Moment { Created, Completed, PlanWritten }
 
@@ -17,7 +17,7 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
     public sealed record TaskMove(string Task, string Status);
 
     /// <summary>Superpowers' executing-plans and subagent-driven-development keep their ledger under this
-    /// name, usually appended from the same Bash call as the commit.</summary>
+    /// name, usually appended from the same shell call as the commit.</summary>
     internal const string LedgerFileName = "progress.md";
 
     public IReadOnlyList<TaskMove> Moves { get; init; } = [];
@@ -53,42 +53,25 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
                 ? new(sessionId, Moment.Created) { Moves = [new(m.Groups[1].Value, PlanTaskState.InProgress)] }
                 : null;
 
-        if (WritesTasks(tool)) {
-            var (tasks, whole) = PlanTaskState.FromResult(hook["tool_response"]);
-            return new(sessionId, Moment.PlanWritten) { PlanTasks = tasks, PlanTasksAreWhole = whole };
-        }
+        if (!WritesTasks(tool)) return null;
 
-        Moment? native = tool switch {
-            "TaskCreate" => Moment.Created,
-            "TaskUpdate" => Text(input?["status"]) == "completed" ? Moment.Completed : null,
-            "TodoWrite"  => AnyCompleted(input?["todos"]) ? Moment.Completed : Moment.Created,
-            _            => null
-        };
-
-        return native is { } k ? new(sessionId, k) : null;
+        var (tasks, whole) = PlanTaskState.FromResult(hook["tool_response"]);
+        return new(sessionId, Moment.PlanWritten) { PlanTasks = tasks, PlanTasksAreWhole = whole };
     }
 
-    /// <summary>The reminder for a session with no plan tasks. Null for a dispatch, which says nothing
-    /// about a plan the session never declared, and when the session id cannot be rendered safely
-    /// inside a code span.</summary>
+    /// <summary>The reminder for a session with no plan tasks. Null for anything but a ledger write (a
+    /// dispatch says nothing about a plan the session never declared), and when the session id cannot be
+    /// rendered safely inside a code span.</summary>
     public string? Nudge() {
-        if (!Guid.TryParseExact(SessionId, "N", out _)) return null;
-        if (!FromLedger && Moves.Count > 0) return null;
+        if (!FromLedger || !Guid.TryParseExact(SessionId, "N", out _)) return null;
 
-        var opening = (Kind, FromLedger) switch {
-            (Moment.Completed, true) => "You recorded a finished task in your ledger, but this session has recorded no kcap plan, so its progress is invisible in kcap. ",
-            (Moment.Completed, _)    => "You marked a task complete, but this session has recorded no kcap plan, so its progress is invisible in kcap. ",
-            (_, true)                => "You are keeping a plan ledger; kcap does not see it. ",
-            _                        => "You started a task list; kcap does not see it. "
-        };
-
-        var declare = FromLedger
-            ? "`declare_plan_document` (kind `plan`) for the plan file your ledger's first line names, then `set_plan_tasks` with its whole ordered task list and current statuses, "
-            : "`set_plan_tasks` with the whole ordered list and current statuses (after `declare_plan_document` when the tasks come from a plan, spec or design file), ";
+        var opening = Kind == Moment.Completed
+            ? "You recorded a finished task in your ledger, but this session has recorded no kcap plan, so its progress is invisible in kcap. "
+            : "You are keeping a plan ledger; kcap does not see it. ";
 
         return opening +
-            "Mirror it through the kcap-plans MCP tools: " + declare +
-            $"then `update_plan_task` in the same turn as every status change you make to your own {(FromLedger ? "ledger" : "list")}. " +
+            "Mirror it through the kcap-plans MCP tools: `declare_plan_document` (kind `plan`) for the plan file your ledger's first line names, then `set_plan_tasks` with its whole ordered task list and current statuses, " +
+            "then `update_plan_task` in the same turn as every status change you make to your own ledger. " +
             "If this session already continues a kcap plan, use `update_plan_task` on it rather than declaring another. " +
             $"Pass `session_id` (`{SessionId}`) if a tool cannot resolve the session.";
     }
@@ -124,12 +107,12 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
             }
         }.ToJsonString();
 
-    /// <summary>The text a call wrote into a ledger file, or null when it wrote none. A Bash command counts
-    /// when it redirects or tees into the file; the path before the name usually sits behind a shell
-    /// variable, so only the name is matched.</summary>
+    /// <summary>The text a call wrote into a ledger file, or null when it wrote none. A shell command
+    /// counts when it redirects or tees into the file; the path before the name usually sits behind a
+    /// variable, so only the name is matched. Claude's Windows shell redirects the same way.</summary>
     static string? LedgerWrite(string? tool, JsonObject? input) {
         switch (tool) {
-            case "Bash":
+            case "Bash" or "PowerShell":
                 return Text(input?["command"]) is { } command && BashLedgerWrite().IsMatch(command) ? command : null;
             case "Write" or "Edit":
                 if (Text(input?["file_path"]) is not { } path || !string.Equals(Path.GetFileName(path), LedgerFileName, StringComparison.OrdinalIgnoreCase)) return null;
@@ -166,9 +149,6 @@ sealed partial record ClaudeTaskListEvent(string SessionId, ClaudeTaskListEvent.
 
     static bool IsError(JsonNode? response) =>
         response is JsonObject o && (o["isError"] ?? o["is_error"]) is JsonValue v && v.TryGetValue<bool>(out var error) && error;
-
-    static bool AnyCompleted(JsonNode? todos) =>
-        todos is JsonArray items && items.Any(t => Text(t?["status"]) == "completed");
 
     static string? Text(JsonNode? node) =>
         node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;

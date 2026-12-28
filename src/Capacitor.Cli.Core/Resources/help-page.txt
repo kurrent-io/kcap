@@ -15,7 +15,8 @@ Subcommands:
 Options for publish:
   --title <T>                      Name shown in listings and the browser tab.
                                    Defaults to the file's own name.
-  --description <D>                One line saying what the page is for.
+  --description <D>                One line saying what the page is for. With
+                                   --update, changes the page's description
   --kind <K>                       prd, adr, design, report or other. With
                                    --update, changes the page's kind
   --work-item <key|id>             Links the page to a work item, by issue
@@ -29,8 +30,8 @@ Options for publish:
   --update <pageId>                Publish a new version of an existing
                                    page. The URL does not change, so a link
                                    you already shared stays good. Content,
-                                   --kind and --session only; a title cannot
-                                   be changed after publishing.
+                                   --description, --kind and --session only;
+                                   a title cannot be changed after publishing.
 
 SHARING
 

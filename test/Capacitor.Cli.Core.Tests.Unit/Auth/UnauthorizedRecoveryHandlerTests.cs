@@ -135,7 +135,7 @@ public class UnauthorizedRecoveryHandlerTests {
         using var client = Client(transport, Token("original"));
 
         var response = await client.PostAsync("https://kcap.example.com/api/thing",
-            System.Net.Http.Json.JsonContent.Create(new { hello = "world" }));
+            JsonContent.Create(new { hello = "world" }));
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
         await Assert.That(transport.SentTokens).IsEquivalentTo(["original", "peer-refreshed"]);

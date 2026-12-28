@@ -134,10 +134,9 @@ sealed class CodexHookCommand(
     /// documents). Codex's payload cwd — and the git root derived from it — are the only
     /// authoritative roots; with neither, injection is skipped entirely.</para>
     ///
-    /// <para><b>Once per session:</b> no lifecycle <c>source</c> exists on Codex's SessionStart
-    /// payload, so the reason is reported as <see cref="SessionLifecycleReason.New"/>. Re-injection
-    /// on a resume of the SAME session id is prevented by the shared lease keyed on
-    /// (harness, session id) rather than by a reason we cannot observe.</para>
+    /// <para><b>Once per session, and after each compaction:</b> every other <c>source</c> is reported as
+    /// <see cref="SessionLifecycleReason.New"/>, and the lease keyed on (harness, session id) keeps a resume
+    /// from injecting again.</para>
     /// </summary>
     async Task<string?> StartMemoryIndexTask(
             string?    sessionId,
@@ -145,6 +144,7 @@ sealed class CodexHookCommand(
             bool       disabled,
             bool       guidelinesDisabled,
             bool       flowsDisabled,
+            string?    source,
             TimeSpan   budget) {
         if ((disabled && guidelinesDisabled && flowsDisabled) || string.IsNullOrWhiteSpace(sessionId) || string.IsNullOrWhiteSpace(scopeRoot)
          || budget <= TimeSpan.Zero)
@@ -162,10 +162,11 @@ sealed class CodexHookCommand(
 
             return await new SessionStartMemoryOrchestrator(store, provider, clock.Time).GetFragmentAsync(
                 new SessionMemoryLifecycle(HarnessId.Codex, sessionId, LifecycleInstanceId: null,
-                    IsTopLevel: true, ClassificationAuthoritative: true, SessionLifecycleReason.New,
+                    IsTopLevel: true, ClassificationAuthoritative: true,
+                    source == "compact" ? SessionLifecycleReason.Compact : SessionLifecycleReason.New,
                     CallbackMayRepeat: false),
                 new SessionStartMemoryContextRequest(Url, scopeRoot, disabled, budget, CancellationToken.None,
-                    GuidelinesDisabled: guidelinesDisabled, Vendor: HarnessId.Codex.VendorId, WakeUpsWanted: hosted.IsHosted, FlowsDisabled: flowsDisabled));
+                    GuidelinesDisabled: guidelinesDisabled, Vendor: HarnessId.Codex.VendorId, WakeUpsWanted: audience.GetsWakeUps, FlowsDisabled: flowsDisabled));
         } catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException) {
             return null;
         }
@@ -247,8 +248,8 @@ sealed class CodexHookCommand(
         // state, not recording.
         await NotifyToolSettledAsync(node, eventName);
 
-        // A child's tool calls share the parent's session and agent. They are relayed, as before, as a hint the parent is
-        // busy, but named as the child's, so the daemon does not read them as the parent starting a turn or taking a prompt.
+        // A child's hooks share the parent's session and agent, so they go named as the child's: the daemon holds a restart
+        // off the parent while the child works, without reading the parent as busy.
         if (eventName switch { "Stop" => true, "UserPromptSubmit" or "PreToolUse" => false, _ => (bool?) null } is { } waiting)
             await DaemonBridgeRelay.NotifyInputWaitAsync(hosted, "codex", TryGetString(node, "session_id"), TryGetString(node, "cwd"), waiting, clock.Budget(Ceiling),
                 subagentId: SubagentIdOf(node));
@@ -432,6 +433,7 @@ sealed class CodexHookCommand(
             activeProfile?.DisableMemoryIndex is true || !audience.GetsDriverGuidance,
             activeProfile?.DisableSessionGuidelines is true,
             SessionStartMemoryHookSupport.FlowsLaneDisabled(HarnessId.Codex, harnesses, audience: audience),
+            TryGetString(node, "source"),
             // Remaining already reserves Safety — subtracting it again here halved the window.
             budget.Remaining);
 

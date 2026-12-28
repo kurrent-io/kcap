@@ -3,6 +3,7 @@ using Avalonia.Media;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using NSubstitute;
+using TUnit.Assertions.Enums;
 
 namespace Capacitor.App.Tests.Unit.ViewModels;
 
@@ -86,4 +87,25 @@ public class DesktopAppearanceSettingsTests {
         await Assert.That(await store.UpdateAsync(state => state with { UiScale = 1.25 })).IsTrue();
         await Assert.That((await store.LoadAsync()).UiScale).IsEqualTo(1.25);
     }
+
+    /// A write that fails saves nothing, so it reports nothing; its retry does.
+    [Test]
+    public Task A_saved_change_reports_each_preference_it_changed() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var probe = new UsageProbe();
+        var store = Substitute.For<IAppStateStore>();
+        store.UpdateAsync(Arg.Any<Func<AppState, AppState>>()).Returns(Task.FromResult(false), Task.FromResult(true));
+        using var settings = new DesktopAppearanceSettings(store, null, _ => { }, probe.Usage);
+
+        settings.Density = DesktopDensity.Compact;
+        await settings.PendingSave;
+        await Assert.That(probe.Sent("settings_changed")).IsEmpty();
+        settings.Density = DesktopDensity.Compact;
+        await settings.PendingSave;
+        settings.HighContrast = true;
+        await settings.PendingSave;
+
+        await Assert.That(probe.Values("settings_changed", "setting")).IsEquivalentTo(["density", "high_contrast"], CollectionOrdering.Matching);
+        await Assert.That(probe.Values("settings_changed", "value")).IsEquivalentTo(["compact", "on"], CollectionOrdering.Matching);
+    });
 }
+

@@ -26,7 +26,7 @@ public sealed class HistoryImportBannerViewModel : ReactiveObject {
 
     public bool IsVisible => !_run.BannerDismissed;
     public bool Running => _run.Running;
-    public bool CanCancel => _run.Running && !_run.CancelRequested;
+    public bool CanCancel => _run is { Running: true, CancelRequested: false };
     /// Hiding a running import must not read as stopping it.
     public string DismissLabel => Running ? "Hide" : "Dismiss";
     public string DismissAccessibleName => Running ? "Hide history import status" : "Dismiss history import status";

@@ -191,4 +191,69 @@ public class KiroCrewParentResolverTests {
         await Assert.That(ParentOf(Child)).IsNull();
         await Assert.That(KiroCrewParentResolver.AllParents(Crew, SessionsDir)[Guid.Parse(Child)]).IsEqualTo(Parent);
     }
+
+    void SeedKasSession(string sessionId, DateTimeOffset createdAt) {
+        Tmp.CreateFile(["sessions", "3cf6183eec465fec", $"sess_{sessionId}", "session.json"],
+            string.Create(CultureInfo.InvariantCulture, $"{{\"id\": \"sess_{sessionId}\", \"createdAt\": \"{createdAt.UtcDateTime:yyyy-MM-ddTHH:mm:ss.fffZ}\"}}"));
+    }
+
+    /// <summary>On KAS, Crew records every session as <c>sess_&lt;uuid&gt;</c> and Kiro keeps its metadata in the
+    /// session's own directory.</summary>
+    [Test]
+    public async Task A_kas_sub_agent_resolves_to_its_kas_parent() {
+        SeedSessionMap(sid: $"sess_{Parent}");
+        SeedKasSession(Parent, ChildStartedAt.AddMinutes(-5));
+        SeedSubagent("state.json", sessionId: $"sess_{Child}");
+
+        await Assert.That(ParentOf($"sess_{Child}")).IsEqualTo(Parent);
+        await Assert.That(ParentOf(Child)).IsEqualTo(Parent);
+        await Assert.That(KiroCrewParentResolver.ChildrenOf(Crew, SessionsDir, $"sess_{Parent}")).IsEquivalentTo([Child]);
+    }
+
+    /// <summary>A KAS chat that replaced a Kiro CLI session names it, whichever form each id is in.</summary>
+    [Test]
+    public async Task A_kas_chat_names_the_kiro_cli_session_it_discarded() {
+        SeedSessionMap(sid: $"sess_{Parent}", discarded: Earlier);
+
+        await Assert.That(KiroCrewParentResolver.PreviousOf(Crew, $"sess_{Parent}")).IsEqualTo(Earlier);
+        await Assert.That(KiroCrewParentResolver.NextOf(Crew, Earlier)).IsEqualTo(Parent);
+        await Assert.That(KiroCrewParentResolver.IsChatSession(Crew, $"sess_{Parent}")).IsTrue();
+    }
+
+    /// <summary>The chat named in a KAS hook payload is enough: no sub-agent record is read.</summary>
+    [Test]
+    public async Task A_child_whose_chat_is_named_resolves_without_a_sub_agent_record() {
+        SeedSessionMap(sid: $"sess_{Parent}", discarded: Earlier);
+        SeedKasSession(Parent, ChildStartedAt.AddMinutes(-5));
+        SeedKiroSession(Earlier, ChildStartedAt.AddMinutes(-60));
+        SeedKasSession(Child, ChildStartedAt);
+
+        await Assert.That(KiroCrewParentResolver.ParentOfChat(Crew, SessionsDir, Chat, $"sess_{Child}", DateTimeOffset.UtcNow)).IsEqualTo(Parent);
+        await Assert.That(KiroCrewParentResolver.ParentOfChat(Crew, SessionsDir, "dashboard:chat-9", $"sess_{Child}", DateTimeOffset.UtcNow)).IsNull();
+    }
+
+    /// <summary>The newest chat session created before the child, so a chat that moved on after spawning it still
+    /// names the session that did.</summary>
+    [Test]
+    public async Task A_child_whose_chat_is_named_resolves_to_the_session_that_spawned_it() {
+        SeedSessionMap(sid: $"sess_{Parent}", discarded: Earlier);
+        SeedKasSession(Parent, ChildStartedAt.AddMinutes(5));
+        SeedKiroSession(Earlier, ChildStartedAt.AddMinutes(-60));
+        SeedKasSession(Child, ChildStartedAt);
+
+        await Assert.That(KiroCrewParentResolver.ParentOfChat(Crew, SessionsDir, Chat, $"sess_{Child}", DateTimeOffset.UtcNow)).IsEqualTo(Earlier);
+    }
+
+    /// <summary>A later prompt's time would let the chat's newer session pass for the parent; the child's directory
+    /// dates it when its metadata cannot be read.</summary>
+    [Test]
+    public async Task A_child_without_readable_metadata_is_dated_by_its_directory_not_the_prompt() {
+        var now = DateTimeOffset.UtcNow;
+        SeedSessionMap(sid: $"sess_{Parent}", discarded: Earlier);
+        SeedKasSession(Parent, now.AddMinutes(5));
+        SeedKiroSession(Earlier, now.AddMinutes(-60));
+        Tmp.CreateFile(["sessions", "3cf6183eec465fec", $"sess_{Child}", "session.json"], "not json");
+
+        await Assert.That(KiroCrewParentResolver.ParentOfChat(Crew, SessionsDir, Chat, $"sess_{Child}", now.AddHours(1))).IsEqualTo(Earlier);
+    }
 }

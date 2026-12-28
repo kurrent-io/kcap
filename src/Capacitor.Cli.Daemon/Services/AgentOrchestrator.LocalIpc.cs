@@ -12,6 +12,7 @@ using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
 using Capacitor.Cli.Daemon.Harness.Claude;
 using Capacitor.Cli.Daemon.Harness.Cursor;
+using Capacitor.Cli.Recording.History;
 using Microsoft.Extensions.Logging;
 
 namespace Capacitor.Cli.Daemon.Services;
@@ -24,7 +25,7 @@ internal partial class AgentOrchestrator {
         withTitles |= withState;
 
         var lines = _agents.Values.Select(a => ListRow(
-            a.Id, a.Status, a.RepoPath, KindText(a.Kind), a.FlowRunId, a.FlowRole, withTitles ? a.ResolvedTitle ?? a.Title : null,
+            a.Id, a.ShownStatus, a.RepoPath, KindText(a.Kind), a.FlowRunId, a.FlowRole, withTitles ? a.ResolvedTitle ?? a.Title : null,
             withState ? (_resumeCandidates.ContainsKey(a.Id) ? "resuming" : "running") : null));
 
         if (withState) {
@@ -85,7 +86,7 @@ internal partial class AgentOrchestrator {
             .OrderBy(p => p.CreatedAt)
             .ThenBy(p => p.Id, StringComparer.Ordinal)
             .Select(p => new PendingLaunchDto(
-                p.Id, p.Vendor ?? "", p.RepoPath, p.Title, p.CreatedAt, p.ActivityClock.LaunchStage, KindText(p.Kind)))];
+                p.Id, p.Vendor ?? "", p.RepoPath, p.Title, p.CreatedAt, p.ActivityClock.LaunchStage, KindText(p.Kind), p.KcapSessionId))];
 
     /// <summary>Whether any agent is running or starting, as one observation: an admitted launch still before its
     /// runtime starts (consent, worktree, attachments), a pending one, or a published one. A launch is admitted before
@@ -109,14 +110,15 @@ internal partial class AgentOrchestrator {
 
         return [
             .. live, .. ledger.Where(l => !listed.Contains(l.Entry.AgentId)).Select(l => LedgerStatusRow(l.Entry, l.Status)),
-            .. (_attachments?.Live ?? []).Select(AttachedStatusRow)
+            .. (_attachments?.Live ?? []).Select(a => AttachedStatusRow(a, _attachments!.RuntimeOf(a.AgentId)?.AwaitingInput))
         ];
     }
 
     /// <summary>No repository, worktree or terminal: the daemon knows the session and nothing it would host.</summary>
-    static AgentStatusDto AttachedStatusRow(ModAttachmentRecord attached) => new(
+    static AgentStatusDto AttachedStatusRow(ModAttachmentRecord attached, bool? awaitingInput) => new(
         attached.AgentId, AttachedKind, "claude", null, "Running", null, null, null, attached.AttachedAt.UtcDateTime, null, null,
-        HasTerminal: false, SessionId: SessionIds.Canonical(attached.SessionId), TranscriptFormat: TranscriptFormats.Vendor);
+        HasTerminal: false, SessionId: SessionIds.Canonical(attached.SessionId), AwaitingInput: awaitingInput,
+        TranscriptFormat: TranscriptFormats.Vendor);
 
     /// <summary>The session the server files the agent under: the one it was launched or resumed into, else
     /// the ACP session its runtime opened. Null until the agent has one.</summary>
@@ -172,7 +174,7 @@ internal partial class AgentOrchestrator {
             .OrderBy(a => a.CreatedAt)
             .ThenBy(a => a.Id, StringComparer.Ordinal)
             .Select(a => new AgentStatusDto(
-                a.Id, KindText(a.Kind), a.Vendor, a.Checkout.Repository, a.Status,
+                a.Id, KindText(a.Kind), a.Vendor, a.Checkout.Repository, a.ShownStatus,
                 a.FlowRunId, a.FlowRole, a.RequesterUserId, a.CreatedAt,
                 // Local spawns store "" for "no model" (HandleLocalSpawnAsync's LauncherContext),
                 // and a server-driven launch with a blank requested model can retain "" too
@@ -195,12 +197,15 @@ internal partial class AgentOrchestrator {
                 LiveSubagents: a.ActivityClock.LiveSubagents is { } live ? (a.Status == "Running" ? live : 0) : null,
                 UsageLimit: a.Status == "Running" ? a.UsageLimit : null,
                 TerminalDialog: a.Status == "Running" ? a.TerminalDialog : null,
+                SignInRequired: a.Status == "Running" && a.SignInRequired,
                 WorkingSince: a is { Status: "Running", ActivityClock.WorkingFor: { } working }
                     ? (_time.GetUtcNow() - working).UtcDateTime : null,
                 AccountDirectory: a.Account?.Directory, AccountId: a.Account?.AccountId, AccountLabel: CurrentAccountLabel(a.Account?.AccountId, a.Account?.Label),
                 TurnAttested: a is { Status: "Running", ActivityClock.TurnAttested: true },
                 IsPrivate: a.IsPrivate,
-                LaunchPromptUnconfirmed: a is { Status: "Running", Runtime.LaunchPromptUnconfirmed: true }))];
+                LaunchPromptUnconfirmed: a is { Status: "Running", Runtime.LaunchPromptUnconfirmed: true },
+                KcapSessionId: a.KcapSessionId,
+                NothingInFlight: a is { Status: "Running", ActivityClock.NothingInFlight: true }))];
 
     /// The checkout is resolved as the live agent's is, so a row keeps its rail group across the handoff.
     AgentStatusDto LedgerStatusRow(ResumeLedgerEntry entry, string status) {
@@ -219,7 +224,8 @@ internal partial class AgentOrchestrator {
             TranscriptFormat: entry.TranscriptFormat,
             TranscriptPath: entry.TranscriptPath,
             Interruption: entry.State == ResumeState.Interrupted ? entry.LastError : null,
-            AccountDirectory: entry.Launch.AccountDirectory, AccountId: entry.Launch.AccountId, AccountLabel: CurrentAccountLabel(entry.Launch.AccountId, entry.Launch.AccountLabel));
+            AccountDirectory: entry.Launch.AccountDirectory, AccountId: entry.Launch.AccountId, AccountLabel: CurrentAccountLabel(entry.Launch.AccountId, entry.Launch.AccountLabel),
+            KcapSessionId: entry.KcapSessionId);
     }
 
     /// <summary>
@@ -636,6 +642,33 @@ internal partial class AgentOrchestrator {
 
     static SendTextAckDto Refuse(string reason, string? error) => new(false, reason, error);
 
+    /// <summary>The owner's request to compact an agent, through the gate the server's request passes: refused while a
+    /// prompt is open or an earlier compaction runs, and acknowledged once the runtime has it.</summary>
+    public Task HandleLocalCompactAsync(string agentId, Stream stream, CancellationToken ct) =>
+        WriteSendTextAckAsync(AnswerCompactAsync(agentId), stream, ct);
+
+    async Task<SendTextAckDto> AnswerCompactAsync(string agentId) {
+        if (!_agents.TryGetValue(agentId, out var agent)) return Refuse(SendTextReasons.NoSuchAgent, $"no agent {agentId}");
+        if (agent.Status is "Completed" or "Failed") return Refuse(SendTextReasons.NotRunning, $"agent is {agent.Status}");
+
+        // The gate's drop reasons are spelled as the wire's.
+        if (StartCompaction(agent, Guid.NewGuid(), out var written) is { } refusal) {
+            LogCompactionRefused(agent.Id, agent.Runtime.Vendor, refusal);
+
+            return Refuse(refusal, null);
+        }
+
+        LogCompactionStarted(agent.Id, agent.Runtime.Vendor);
+
+        try {
+            if (written is not null) await written;
+        } catch (Exception ex) when (ex is not OperationCanceledException) {
+            return Refuse(SendTextReasons.DeliveryFailed, ex.Message);
+        }
+
+        return new SendTextAckDto(true, null, null, SendTextOutcomes.Delivered);
+    }
+
     /// <summary>
     /// Spawn a new agent from a local <c>agent start</c> request, then attach the requesting
     /// client. The agent runs <b>PrivateLocal</b> (no per-agent server calls) in either an
@@ -655,7 +688,7 @@ internal partial class AgentOrchestrator {
         var (vendor, work, isPrivate, cwd, args, cols, rows, startTitle, accountId) = FrameCodec.Spawn(spawn);
 
         if (!_launchers.TryGetValue(vendor, out var launcher)) {
-            await FrameCodec.WriteAsync(stream, LocalFrame.Error($"Unknown vendor: {vendor}"), ct);
+            await StartHostedLocallyAsync(spawn, stream, ct);
             return;
         }
 
@@ -676,7 +709,7 @@ internal partial class AgentOrchestrator {
         DateTime      spawnedAtUtc;
         WorktreeInfo? ownedWorktree = null; // tracked so a failure after creation cleans it up
         string?       permissionMode;
-        RecordedSource? recording   = null;
+        LaunchRecording? recording  = null;
 
         try {
             var worktree = work == WorkLocation.OwnedWorktree
@@ -713,6 +746,8 @@ internal partial class AgentOrchestrator {
                 env[HostedAgent.AgentIdVar]  = agentId;
                 HostedLaunchMarkers.ApplyLocal(env, agentId, _config.Name);
                 if (_permissionBridge.BaseUrl is { } bridgeUrl) env[HostedAgent.BridgeUrlVar] = bridgeUrl;
+            } else {
+                HostedLaunchMarkers.ApplyPrivateLocal(env);
             }
 
             var removeEnv = resolution.Account is { } account
@@ -720,12 +755,11 @@ internal partial class AgentOrchestrator {
                 : FrozenSet<string>.Empty;
 
             // The process's first hook can run before anything after the spawn has, so the claim comes first.
-            recording = await ClaimRecordingAsync(agentId, vendor, built.SessionId, isPrivate, worktree, resolution.Account, skipTitle: false);
-            var inputLog = recording is null ? null : _recorder!.InputLogForNewProcess(recording);
+            recording = await RecordLaunchAsync(agentId, vendor, built.SessionId, isPrivate, worktree, resolution.Account, skipTitle: false);
 
             spawnedAtUtc = _time.GetUtcNow().UtcDateTime;
             var pty     = _ptyFactory.Spawn(launcher.CliPath, built.Args, worktree.Path, env, cols, rows, removeEnv);
-            var runtime = new PtyHostedAgentRuntime(vendor, pty, _time, logger: _logger, inputLog: inputLog, agentId: agentId);
+            var runtime = new PtyHostedAgentRuntime(vendor, pty, _time, logger: _logger, inputLog: recording?.InputLog, agentId: agentId);
 
             var startedAtUtc = _time.GetUtcNow().UtcDateTime;
 
@@ -745,10 +779,11 @@ internal partial class AgentOrchestrator {
                     ? factory.AttachmentPlacementFor(LaunchKind.Default)
                     : AttachmentPlacement.Worktree
             };
+            if (!isPrivate && IsClaude(vendor)) ListClaudeCommands(agent, worktree.Path);
             PublishAgent(agent);
-            if (recording is not null) _recorder!.StartForAgent(recording);
+            if (recording is { Claimed: true }) _recorder!.StartForAgent(recording.Source);
         } catch (Exception ex) {
-            if (recording is not null) _recorder!.ReleaseClaim(recording);
+            if (recording is not null) _recorder!.ReleaseLaunch(recording);
 
             // Don't leak a daemon-created worktree if Prepare / passthrough-arg building /
             // spawn fails after the worktree was created (mirrors the server launch path).
@@ -756,7 +791,7 @@ internal partial class AgentOrchestrator {
                 try { await RemoveOwnedWorktreeAsync(leaked, agentId); } catch { /* best-effort */ }
             }
 
-            await FrameCodec.WriteAsync(stream, LocalFrame.Error($"Launch failed: {ex.Message}"), ct);
+            await FrameCodec.WriteAsync(stream, LocalFrame.Error($"Launch failed: {ex.Message}{(launcher.IsAvailable() ? "" : $"\n{NotInstalled(vendor)}")}"), ct);
             return;
         }
 
@@ -914,7 +949,7 @@ internal partial class AgentOrchestrator {
     string? TerminalTranscript(RecordTerminalSourceDto source, string vendor, string session) =>
         vendor == "claude"
             ? HandedTranscript.Locate(source.TranscriptPath, session, source.SubagentId, new ClaudePaths(_config.Home, source.ClaudeHome).Projects)?.Path
-            : CursorHandedTranscript.Locate(source.TranscriptPath, session, _harnesses.Of<CursorHarness>().Paths.ProjectsDir);
+            : CursorHandedTranscript.Locate(source.TranscriptPath, session, _harnesses.Of<CursorHarness>().Paths);
 
     string? TerminalRefusal(RecordTerminalSourceDto source) {
         if (source.Profile != _config.ProfileNameOrNull) return $"the hook runs under profile {source.Profile}, and this daemon serves {_config.ProfileNameOrNull}";
@@ -970,24 +1005,29 @@ internal partial class AgentOrchestrator {
         // Where this daemon reads it, which a daemon under another config directory doesn't share: a restart would otherwise
         // pick the session up again. The id names a file, and any local process can send the frame.
         var markFailed = false;
+        var isSession  = SessionIds.TryFileName(sessionId, out var session);
 
-        if (Guid.TryParse(sessionId, out var guid) && guid.ToString("N") is var session) {
+        if (isSession) {
             try {
                 DisabledSessions.Mark(session, _config.ConfigRoot);
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
                 LogDisableMarkFailed(ex, session);
                 markFailed = true;
             }
+
+            LocalHistory.NoteDeletion(_config.ConfigRoot, session);
         }
 
         var outcome = _recorder is { } recorder ? await recorder.DisableSessionAsync(sessionId, ct) : RecordingDisable.NotHeld;
+
+        var historyLeft = isSession && !await DeleteHistoryAsync(session);
 
         var answer = new DisableSessionAckDto(outcome switch {
             RecordingDisable.Stopped       => RecordingIpc.Stopped,
             RecordingDisable.SendInFlight  => RecordingIpc.SendInFlight,
             RecordingDisable.StillStopping => RecordingIpc.StillStopping,
             _                              => RecordingIpc.NotHeld,
-        }, HostsLiveOutput(sessionId), _config.ServerUrl, markFailed);
+        }, HostsLiveOutput(sessionId), _config.ServerUrl, HistoryLeft: historyLeft, MarkFailed: markFailed);
 
         try {
             await FrameCodec.WriteAsync(stream, LocalFrame.DisableSessionAck(JsonSerializer.Serialize(answer, RecordingIpcJsonContext.Default.DisableSessionAckDto)), ct);
@@ -995,6 +1035,39 @@ internal partial class AgentOrchestrator {
             // The command's budget ran out first.
         }
     }
+
+    /// <summary>How long a disable waits for the history to go. With <see cref="DaemonRecorder.DisableBound"/> it stays within
+    /// what the command waits, or how the recording stopped would go unsaid.</summary>
+    static readonly TimeSpan HistoryDeleteBound = TimeSpan.FromSeconds(2);
+
+    /// <summary>Whether or not this daemon keeps history now: what is there can be from a run that did. A deletion that
+    /// outlasts <see cref="HistoryDeleteBound"/> goes on, and one the daemon's exit cuts short is finished by the next boot.</summary>
+    /// <returns>False when some of it is, or may still be, there.</returns>
+    async Task<bool> DeleteHistoryAsync(string session) {
+        // Off this thread, because waiting for a store or a lock can block it.
+        var deleting = Task.Run(async () => {
+            var left = await LocalHistory.DeleteAsync(_config.ConfigRoot, session, path => DaemonHistory.Open(path, _time), CancellationToken.None);
+            if (left is not null) LogDisableHistoryLeft(session, left);
+
+            return left is null;
+        });
+
+        try {
+            return await deleting.WaitAsync(HistoryDeleteBound, _time);
+        } catch (TimeoutException) {
+            return false;
+        }
+    }
+
+    /// <summary>Finishes what a disable began and an exit cut short. Beside the boot, which a store can hold up. Never throws.</summary>
+    Task FinishHistoryDeletionsAsync() => Task.Run(async () => {
+        try {
+            foreach (var (session, reason) in await LocalHistory.FinishDeletionsAsync(_config.ConfigRoot, path => DaemonHistory.Open(path, _time), CancellationToken.None))
+                LogDisableHistoryLeft(session, reason);
+        } catch (Exception ex) {
+            LogHistoryDeletionsUnfinished(ex);
+        }
+    });
 
     // A disable leaves a live agent's output going, whichever runtime carries it, so the person has to be told: a PTY's
     // terminal mirror, or an ACP agent's transcript, whose forwarder starts at the bind and sends what came before it.
@@ -1233,4 +1306,10 @@ internal partial class AgentOrchestrator {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Disable: session {SessionId} could not be marked where this daemon reads it")]
     partial void LogDisableMarkFailed(Exception ex, string sessionId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Disable: this daemon may still hold local history of session {SessionId}: {Reason}")]
+    partial void LogDisableHistoryLeft(string sessionId, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The history deletions an earlier run left could not be finished")]
+    partial void LogHistoryDeletionsUnfinished(Exception ex);
 }

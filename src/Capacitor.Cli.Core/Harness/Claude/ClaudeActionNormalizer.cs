@@ -22,8 +22,14 @@ public static class ClaudeActionNormalizer {
 
     static CanonicalAction NormalizeCore(string? toolName, JsonElement? toolInput, string? cwd) {
         switch (toolName) {
-            case "Bash": {
+            case "Bash" or "PowerShell": {
                 if (toolInput?.Str("command") is not { Length: > 0 } command) break;
+                // PowerShell splits its line by its own grammar, where the typographic quotes it also
+                // accepts end a string the ASCII quote opened, so a POSIX read of the line can see one
+                // quoted literal where PowerShell runs two commands. Unanalyzed keeps the call out of
+                // every allow rule's coverage; deny and ask still match the raw command.
+                if (toolName is "PowerShell")
+                    return new() { Kind = ActionKind.Shell, Vendor = Vendor, Cwd = cwd, Command = command };
                 var analysis = ShellCommandAnalyzer.Analyze(command);
                 return new() {
                     Kind = ActionKind.Shell, Vendor = Vendor, Cwd = cwd,

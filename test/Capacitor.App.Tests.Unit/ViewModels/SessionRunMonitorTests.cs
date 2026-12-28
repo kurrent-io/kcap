@@ -1,4 +1,3 @@
-using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using DynamicData;
 using Microsoft.Extensions.Time.Testing;

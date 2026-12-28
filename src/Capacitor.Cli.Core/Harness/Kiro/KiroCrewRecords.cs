@@ -23,10 +23,30 @@ static class KiroCrewRecords {
         }
     }
 
-    /// <summary>When a Kiro session was created, from its <c>{sid}.json</c>.</summary>
+    /// <summary>The first line of a JSONL file Crew may be rewriting, under the same rules as <see cref="Read"/>.</summary>
+    public static JsonObject? ReadFirstLine(string path) {
+        try {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+
+            return reader.ReadLine() is { Length: <= (int)MaxRecordBytes } line ? JsonNode.Parse(line) as JsonObject : null;
+        } catch {
+            return null;
+        }
+    }
+
+    /// <summary>When a Kiro session was created: from its Kiro CLI <c>{sid}.json</c>, else from its KAS
+    /// <c>session.json</c>.</summary>
+    /// <param name="sessionsDir">Kiro CLI's <c>sessions/cli</c>; KAS keeps its sessions beside it.</param>
     public static DateTimeOffset? SessionCreatedAt(string sessionsDir, Guid session) =>
-        Read(Path.Combine(sessionsDir, $"{session:D}.json")) is { } meta
-     && StringOf(meta, "created_at") is { } raw
+        TimeOf(Read(Path.Combine(sessionsDir, $"{session:D}.json")), "created_at")
+     ?? (Path.GetDirectoryName(sessionsDir) is { } root && KiroKasSessions.Find(root, session) is { } kas
+            ? TimeOf(Read(KiroKasSessions.MetadataPath(kas)), "createdAt")
+            : null);
+
+    static DateTimeOffset? TimeOf(JsonObject? meta, string key) =>
+        meta is not null
+     && StringOf(meta, key) is { } raw
      && DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)
             ? at
             : null;
@@ -34,8 +54,8 @@ static class KiroCrewRecords {
     public static string? StringOf(JsonObject obj, string key) =>
         obj[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
-    public static Guid? GuidOf(JsonObject obj, string key) =>
-        Guid.TryParse(StringOf(obj, key), out var g) ? g : null;
+    /// <summary>A session id in either form Crew records: a bare UUID, or KAS's <c>sess_</c> and a UUID.</summary>
+    public static Guid? GuidOf(JsonObject obj, string key) => KiroSessionId.Parse(StringOf(obj, key));
 
     public static DateTimeOffset? EpochOf(JsonObject obj, string key) {
         if (obj[key] is not JsonValue v || !v.TryGetValue<double>(out var seconds) || double.IsNaN(seconds) || double.IsInfinity(seconds)) return null;

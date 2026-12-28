@@ -71,4 +71,23 @@ public class SubagentPaneViewModelTests {
         await Assert.That(closed).IsEqualTo(1);
         await pane.TeardownAsync();
     });
+
+    [Test]
+    public async Task A_find_in_the_pane_reports_like_the_sessions_own() => await RunOnUiAsync(async () => {
+        using var probe = new UsageProbe();
+        var time = new FakeTimeProvider();
+        var runs = new SessionRuns(time);
+        runs.Apply(Signals(new RunSignal.Started("c1", "Explore", "Map", time.GetUtcNow()), new RunSignal.Identified("c1", "s1")));
+        var pane = new SubagentPaneViewModel(
+            runs, runs.Rows.Single(), "Parent", AgentOrigin.Local, "a1", "claude", "key", _ => throw new InvalidOperationException(),
+            new RecordingOpener(), time, new FakePermissionService(), () => { }, probe.Usage);
+
+        pane.Chat.Find.Open(0);
+        pane.Chat.Find.Query = "missing";
+        pane.Chat.Find.Close();
+
+        await Assert.That(probe.Values("transcript_tool_used", "result")).IsEquivalentTo(["empty"]);
+        await pane.TeardownAsync();
+    });
 }
+

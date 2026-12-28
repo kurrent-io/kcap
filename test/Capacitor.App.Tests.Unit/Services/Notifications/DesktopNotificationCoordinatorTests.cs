@@ -105,18 +105,50 @@ public class DesktopNotificationCoordinatorTests {
         await Assert.That(h.Sink.Shown.Count).IsEqualTo(1);
     }
 
-    /// Only its terminal can answer an attached session's prompt, so the notice opens the session and answers nothing.
+    /// After a server restart the reconnect marks a held prompt as one only its terminal answers, but macOS keeps the answers
+    /// the notice was posted with. Pressing one opens the agent where the prompt waits and answers nothing.
     [Test]
-    public async Task An_attached_sessions_permission_only_opens_the_session() {
+    public async Task An_answer_on_a_notice_whose_prompt_came_to_wait_at_the_terminal_opens_the_agent() {
         using var h = new Harness();
         h.Directory.Rows.Clear();
         h.Directory.Rows.AddOrUpdate(Row(kind: "attached"));
-        h.Permissions.Add(PermissionEntries.ServerEntry());
+        var entry = PermissionEntries.ServerEntry();
+        h.Permissions.Add(entry);
+        var notification = h.Sink.Shown.Single();
+
+        entry.Answerable = false;
+        h.Permissions.Cache.AddOrUpdate(entry);
+        h.Sink.Callbacks[notification.Id]("allow");
+
+        await Assert.That(h.Permissions.Resolved).IsEmpty();
+        await Assert.That(h.Opened.Select(r => r.Id)).IsEquivalentTo(["a1"]);
+        await Assert.That(h.Sink.Closed).Contains(notification.Id);
+    }
+
+    public enum Held { Here, OnServer, RecordedOnly }
+
+    /// An attached session's permission a hook waits on kcap for is answered from the notice, as any agent's is. One the
+    /// session only recorded waits in the session, so that notice opens the session and answers nothing.
+    [Test]
+    [Arguments(Held.Here, true)]
+    [Arguments(Held.OnServer, true)]
+    [Arguments(Held.RecordedOnly, false)]
+    public async Task An_attached_sessions_permission_is_answered_from_the_notice_only_while_a_hook_waits(Held held, bool answers) {
+        using var h = new Harness();
+        h.Directory.Rows.Clear();
+        h.Directory.Rows.AddOrUpdate(Row(kind: "attached"));
+        var entry = held switch {
+            Held.Here => PermissionEntries.Entry(),
+            Held.OnServer => PermissionEntries.ServerEntry(),
+            _ => PermissionEntries.Recorded(),
+        };
+        h.Permissions.Add(entry);
 
         var notification = h.Sink.Shown.Single();
-        await Assert.That(notification.Actions.Select(a => a.Id)).IsEquivalentTo(["open"]);
+        await Assert.That(notification.Actions.Select(a => a.Id)).IsEquivalentTo(answers ? new[] { "allow", "always", "decline" } : ["open"]);
+        h.Permissions.Queue(PermissionResolveKind.Applied);
         h.Sink.Callbacks[notification.Id]("allow");
-        await Assert.That(h.Permissions.Resolved).IsEmpty();
+        await Assert.That(h.Permissions.Resolved).IsEquivalentTo(answers ? new[] { (entry.RequestId, PermissionAnswer.Allow) } : []);
     }
 
     [Test]
@@ -261,6 +293,16 @@ public class DesktopNotificationCoordinatorTests {
         await Assert.That(h.Permissions.Resolved.Single().RequestId).IsEqualTo("r1");
     }
 
+    /// <summary>A server copy named by the local prompt's id is the same request before any mapping arrives.</summary>
+    [Test]
+    public async Task A_server_copy_named_by_the_local_id_is_one_notification() {
+        using var h = new Harness();
+        h.Permissions.Add(PermissionEntries.Entry(requestId: "r1"));
+        h.Permissions.Add(PermissionEntries.ServerEntry(requestId: "r1"));
+
+        await Assert.That(h.Sink.Shown.Count(n => !h.Sink.Closed.Contains(n.Id))).IsEqualTo(1);
+    }
+
     [Test]
     public async Task A_handover_keeps_the_existing_notification_and_answers_through_the_surviving_lane() {
         using var h = new Harness();
@@ -338,6 +380,25 @@ public class DesktopNotificationCoordinatorTests {
         h.Permissions.Queue(PermissionResolveKind.Applied);
         h.Sink.Callbacks[notification.Id]("allow");
         await Assert.That(h.Permissions.Picked.Single()).IsEqualTo(("srv-1", "once-42"));
+    }
+
+    /// The notice shows one line, so an MCP call's arguments and environment are read on the card before a yes.
+    [Test]
+    [Arguments("codex", false)]
+    [Arguments("", false)]
+    [Arguments("claude", true)]
+    public async Task An_mcp_call_is_allowed_from_its_notice_only_where_the_server_cannot_word_the_question(string vendor, bool allows) {
+        using var h = new Harness();
+        h.Permissions.Add(new PendingPermissionRequest(new PermissionPendingDto(
+            "mcp-1", "a1", "s1", vendor, "mcp__docs__search", null, null, false, false, "2026-09-19T12:00:00Z",
+            SupportsAllowOnce: true, SupportsAllowAlways: true)));
+        var notification = h.Sink.Shown.Single();
+
+        await Assert.That(notification.Actions.Select(a => a.Id)).IsEquivalentTo(allows ? new[] { "allow", "always", "decline" } : ["open", "decline"]);
+
+        if (allows) return;
+        h.Sink.Callbacks[notification.Id]("allow");
+        await Assert.That(h.Permissions.Resolved).IsEmpty();
     }
 
     [Test]
@@ -514,8 +575,25 @@ public class DesktopNotificationCoordinatorTests {
         await Assert.That(h.Sink.Closed).IsEquivalentTo([localIdle.Id, remoteIdle.Id]);
     }
 
+    /// The server's registry turns a remote agent's status to Idle a while after its turn ended: the agent still waits, so
+    /// the notice for that turn stays.
     [Test]
-    public async Task Unknown_initial_idle_pending_requests_and_running_subagents_do_not_notify_idle() {
+    public async Task A_remote_idle_notice_outlasts_the_servers_idle_status() {
+        using var h = new Harness();
+        h.Directory.Rows.Clear();
+        var remote = Row() with { Key = "remote:a1", Origin = AgentOrigin.Remote };
+        h.Directory.Rows.AddOrUpdate(remote);
+        h.Directory.Rows.AddOrUpdate(remote with { AwaitingInput = true });
+        var idle = h.Sink.Shown.Single();
+
+        h.Directory.Rows.AddOrUpdate(remote with { AwaitingInput = true, Status = "Idle" });
+
+        await Assert.That(h.Sink.Closed).IsEmpty();
+        await Assert.That(h.Sink.Shown).IsEquivalentTo([idle]);
+    }
+
+    [Test]
+    public async Task Unknown_initial_idle_and_pending_requests_do_not_notify_idle() {
         using var h = new Harness();
         h.Directory.Rows.Clear();
         h.Directory.Rows.AddOrUpdate(Row(true));
@@ -528,10 +606,23 @@ public class DesktopNotificationCoordinatorTests {
         await Assert.That(h.Sink.Shown.Count).IsEqualTo(1);
         h.Permissions.Remove("r1");
         h.Directory.Rows.AddOrUpdate(Row(false));
-        h.Directory.Rows.AddOrUpdate(Row(true, subagents: 1));
-        await Assert.That(h.Sink.Shown.Count).IsEqualTo(1);
         h.Directory.Rows.AddOrUpdate(Row(true));
         await Assert.That(h.Sink.Shown.Count).IsEqualTo(2);
+    }
+
+    /// The agent's prompt takes a message while its subagents run, so the turn ending is the notice;
+    /// the subagents finishing later is not a second one.
+    [Test]
+    public async Task A_turn_ending_with_subagents_running_notifies_idle_once() {
+        using var h = new Harness();
+        h.Directory.Rows.Clear();
+        h.Directory.Rows.AddOrUpdate(Row(false, subagents: 1));
+        h.Directory.Rows.AddOrUpdate(Row(true, subagents: 1));
+        var idle = h.Sink.Shown.Single();
+
+        h.Directory.Rows.AddOrUpdate(Row(true));
+        await Assert.That(h.Sink.Shown).IsEquivalentTo([idle]);
+        await Assert.That(h.Sink.Closed).IsEmpty();
     }
 
     [Test]

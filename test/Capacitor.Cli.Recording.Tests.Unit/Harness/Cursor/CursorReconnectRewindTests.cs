@@ -537,6 +537,46 @@ public class CursorReconnectRewindTests {
         await Assert.That(state.CursorByteOffset).IsEqualTo(7L);
     }
 
+    /// <summary>A rewind still owed at shutdown leaves lines the server never took below the cursor. An import resumes after
+    /// the server's highest line, so a tail spooled from the cursor would lose them for good.</summary>
+    [Test]
+    public async Task A_rewind_still_owed_at_shutdown_spools_from_the_servers_position() {
+        var sid = NewSessionId();
+        using var tmp = new TempDir();
+        var transcriptPath = tmp.PathTo("t.jsonl");
+        string[] lines = [..new[] { "a", "b", "c", "d", "e" }.Select(text => $$$"""{"role":"user","message":{"content":[{"type":"text","text":"{{{text}}}"}]}}""")];
+        await File.WriteAllTextAsync(transcriptPath, string.Concat(lines.Select(line => line + "\n")));
+
+        var source   = new RecordingSource(sid, null, transcriptPath, "cursor", null);
+        var recorder = Recorders.For(sid, transcriptPath, null, vendor: "cursor");
+        recorder.State.LinesProcessed   = 4;
+        recorder.State.CursorByteOffset = System.Text.Encoding.UTF8.GetByteCount(string.Concat(lines[..4].Select(line => line + "\n")));
+        recorder.State.ThresholdReached = true;
+        Recorders.Transport.IsConnected = true;
+        Recorders.Transport.ResumeFrom  = 2;
+
+        var readable = Unreadable(transcriptPath);
+
+        try {
+            await Assert.That(async () => await recorder.GatedReregisterAsync(new SemaphoreSlim(1, 1), recorder.State,
+                ct => Recorders.Transport.ConnectAsync(source, ct), new CursorRewriteGuard(Config.Root, sid, TimeProvider.System), CancellationToken.None)).Throws<Exception>();
+        } finally {
+            readable();
+        }
+
+        await recorder.FinishAsync(CancellationToken.None);
+
+        var spooled = new List<string>();
+        await new TranscriptSpool(Config.Root, TimeProvider.System, "http://127.0.0.1:1").DrainAsync(sid, body => {
+            spooled.AddRange(System.Text.Json.Nodes.JsonNode.Parse(body)!["lines"]!.AsArray().Select(line => line!.GetValue<string>()));
+
+            return Task.FromResult(DrainOutcome.Delivered);
+        }, () => false, CancellationToken.None);
+
+        await Assert.That(Recorders.Transport.Batches).IsEmpty();
+        await Assert.That(spooled).IsEquivalentTo(lines[2..]);
+    }
+
     // Unreadable until the returned action runs: no permission bits on Unix, a handle that shares nothing on Windows, as a
     // writer holding the transcript can.
     static Action Unreadable(string path) {

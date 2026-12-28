@@ -11,6 +11,8 @@ public class LooseEndClaimGuidanceTests {
         await Assert.That(text).Contains("claim_id");
         await Assert.That(text).Contains("claimed_session_id");
         await Assert.That(text).Contains("recorded_catching_up");
+        await Assert.That(text).Contains("ownership_lost");
+        await Assert.That(text).Contains("schedule_wakeup");
     }
 
     [Test]

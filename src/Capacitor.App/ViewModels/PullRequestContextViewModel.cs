@@ -55,7 +55,8 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     long _accessStarted;
     int _accessSeconds;
     bool _grace;
-    string? _staleReason;
+    /// Why the overview on show is an earlier snapshot, when the reader knows.
+    internal string? StaleReason { get; private set; }
     bool _hasDisplayed;
     bool _foreground;
     bool _readerVisible;
@@ -108,7 +109,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     public bool CanDisplay => _foreground && !_masked && (Remaining > 0
         || (_grace || RenewingSnapshot) && SnapshotDisplayRemaining > 0);
     public bool CanNavigate => CanDisplay && !_legacy;
-    bool CanDisplayReader => _readerVisible && CanDisplay && (CanReveal || !ReadsRows || _sections.ContainsKey(SectionKey));
+    bool CanDisplayReader => !_usesUnifiedReader && _readerVisible && CanDisplay && (CanReveal || !ReadsRows || _sections.ContainsKey(SectionKey));
     double Remaining => Math.Max(0, _accessSeconds - _time.GetElapsedTime(_accessStarted).TotalSeconds);
     bool RenewingSnapshot => _hasDisplayed && _accessSeconds > 0 && _overviewPending;
     // Both in-flight renewal and failed-renewal grace end at the same access-based deadline.
@@ -116,7 +117,12 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     DateTime? HostRateLimitRetryAt => _selected is { } choice && _rateLimits.TryGetValue(RateLimitKey(choice.Subject), out var rateLimit) ? rateLimit : null;
     DateTime? ReadRetryAt => HostRateLimitRetryAt is { } rateLimit && (_retryAt is null || rateLimit > _retryAt) ? rateLimit : _retryAt;
     static string RateLimitKey(PullRequestSubjectDto subject) => (subject.Provider + "|" + subject.Host).ToLowerInvariant();
-    string SectionKey => _section == "thread_comments" ? _section + ":" + _thread : _section == "threads" ? _section + ":" + _resolved : _section;
+    string SectionKey => PageKey(_section, _resolved, _thread);
+    internal static string PageKey(string section, string? resolved, string? thread) => section switch {
+        "thread_comments" => section + ":" + thread,
+        "threads" => section + ":" + resolved,
+        _ => section,
+    };
     string _resolved = "unresolved";
     public bool IncludeResolved {
         get => _resolved == "all";
@@ -161,7 +167,10 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         _readers = source as IPullRequestReaders;
         RefreshCommand = ReactiveCommand.Create(Refresh);
         OpenReaderCommand = ReactiveCommand.Create(OpenReader);
-        ShowSectionCommand = ReactiveCommand.Create<string>(ShowSection);
+        ShowSectionCommand = ReactiveCommand.Create<string>(section => {
+            if (CanNavigate) _unifiedPage?.RememberShortcut(section);
+            ShowSection(section);
+        });
         LoadMoreCommand = ReactiveCommand.Create(() => { if (CurrentSection?.Next is { } cursor) RequestPage(cursor); });
         ReloadEarlierCommand = ReactiveCommand.Create(() => { if (CurrentSection?.Evicted is { } cursor) RequestPage(cursor, earlier: true); });
         ExpandThreadCommand = ReactiveCommand.Create<PullRequestRow>(row => {
@@ -170,10 +179,10 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
             ShowSection("thread_comments");
         });
         OpenRowCommand = ReactiveCommand.Create<PullRequestRow>(row => {
-            if (CanDisplayReader) LinkPolicy.Open(_opener, row.IsCheck ? PullRequestWire.CheckLink(row.Url) : _selected is null ? null : PrLink(row.Url, _selected.Subject));
+            if (CanDisplayReader || UnifiedCanDisplay) LinkPolicy.Open(_opener, row.IsCheck ? PullRequestWire.CheckLink(row.Url) : _selected is null ? null : PrLink(row.Url, _selected.Subject));
         });
         OpenGitHubCommand = ReactiveCommand.Create(OpenSource);
-        OpenBodyLinkCommand = ReactiveCommand.Create<string>(url => { if (CanDisplayReader) LinkPolicy.Open(_opener, PullRequestWire.BodyLink(url)); });
+        OpenBodyLinkCommand = ReactiveCommand.Create<string>(url => { if (CanDisplayReader || UnifiedCanDisplay) LinkPolicy.Open(_opener, PullRequestWire.BodyLink(url)); });
         SignInCommand = ReactiveCommand.Create(() => signIn?.Invoke());
         LinkGitHubCommand = ReactiveCommand.Create(() => linkGitHub?.Invoke());
         InstallToolCommand = ReactiveCommand.Create(() => LinkPolicy.Open(_opener, _readerNote?.InstallUrl));
@@ -202,7 +211,8 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
             _explicitSelection = false;
             _restoredPick = null;
             _positions.Clear();
-            _lifecycles.Clear();
+            ResetUnifiedReader();
+            ForgetLifecycles();
             ClearProtected();
             _stopped = false;
             _retryAt = null;
@@ -219,8 +229,11 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         }).DisposeWith(_subscriptions);
         signInCompleted?.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(_ => {
             if (_session is null || _disposed) return;
-            // Lifecycles came from the previous account's reads; kept, the next snapshot would hand them to this one.
-            _lifecycles.Clear();
+            // Lifecycles came from the previous account's reads; kept, the next snapshot would hand them to this one,
+            // and the choices still showing would go on showing them.
+            ForgetLifecycles();
+            RefreshChoiceLifecycles();
+            ResetUnifiedReader();
             CancelReads(); ClearProtected(); _source.ResetSession(_session); _stopped = false; _lastRefresh = null; RequestRefresh(manual: true);
         }).DisposeWith(_subscriptions);
     }
@@ -236,7 +249,8 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         _explicitSelection = false;
         _restoredPick = null;
         _positions.Clear();
-        _lifecycles.Clear();
+        ResetUnifiedReader();
+        ForgetLifecycles();
         _hasListed = true;
         _queuedRefresh = false;
         _userRefresh = false;
@@ -255,7 +269,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         _accessSeconds = 0;
         _masked = true;
         _grace = false;
-        _staleReason = null;
+        StaleReason = null;
         Notify();
         // Nothing polls in the background, and the return lists afresh anyway.
         if (!foreground) { _queuedRefresh = false; return; }
@@ -265,10 +279,16 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         if (_lastRefresh is not null) _refreshDiscovery = true;
         _lastRefresh = null; _lastOverview = null; RequestRefresh();
     }
-    /// The backoff a failed discovery or list set was waiting for a server that was not there; it is back, so the
-    /// reads run now through the same path and checks as any refresh, and whatever is shown stays until they answer.
-    /// Retries the server stopped stay stopped until the user asks: a queued refresh there would never run and would
-    /// leave the panel reading forever. A read already in flight gets one follow-up instead.
+    /// The app's server came back, which is what a failed discovery's backoff was waiting for.
+    public void ServerReconnected() {
+        if (_disposed) return;
+        _source.ForgetDiscoveryFailure();
+        Reconnected();
+    }
+    /// A connection came back, the daemon's included, so the reads run now through the same path and checks as any
+    /// refresh, and whatever is shown stays until they answer. Retries the server stopped stay stopped until the user
+    /// asks: a queued refresh there would never run and would leave the panel reading forever. A read already in
+    /// flight gets one follow-up instead.
     public void Reconnected() {
         if (_disposed) return;
         _refreshDiscovery = true;
@@ -296,6 +316,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     /// Title opens Overview; checks/reviews rows use <see cref="ShowSection"/> for their tabs.
     public void OpenReader() {
         if (_disposed || !CanOpenReader) return;
+        _unifiedPage?.RememberShortcut("overview");
         if (CanReveal) { ShowSection("overview"); return; }
         _section = "overview";
         _thread = null;
@@ -311,7 +332,8 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         if (_readerVisible == visible) return;
         _readerVisible = visible;
         Notify();
-        if (visible && CanReveal && ReadsRows) LoadOrRefreshSection();
+        if (visible && CanReveal && ReadsRows && !_usesUnifiedReader) LoadOrRefreshSection();
+        if (visible && _usesUnifiedReader) ReloadUnifiedVisited(renewStaleSinglePages: true);
     }
     public void SelectSubject(PullRequestSubjectDto subject) {
         if (_disposed) return;
@@ -359,16 +381,18 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
             if (_positions.Count >= 20 && !_positions.ContainsKey(_selected.Subject)) _positions.Remove(_positions.MinBy(x => x.Value.Touched).Key);
             _positions[_selected.Subject] = new(_section, _thread, _resolved, ScrollOffset, _time.GetTimestamp());
         }
+        SaveUnifiedPages();
         CancelReads();
         _selected = choice;
         ClearProtected();
         _retryAt = null;
+        RestoreUnifiedPages();
         _section = "overview"; _thread = null; _resolved = "unresolved"; ScrollOffset = 0;
         if (choice is not null && _positions.TryGetValue(choice.Subject, out var position)) {
             _section = position.Section; _thread = position.Thread; _resolved = position.Resolved; ScrollOffset = position.Scroll;
         }
         if (choice is not null) _notice = ReadRetryAt > _time.GetUtcNow().UtcDateTime
-            ? "GitHub reads are paused temporarily. Retry after the cooldown." : "";
+            ? CooldownNote : "";
         this.RaisePropertyChanged(nameof(Selected));
         RememberPick();
         Notify();
@@ -381,6 +405,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         _openReader();
         _readerVisible = true;
         Notify();
+        if (_usesUnifiedReader) return;
         if (!ReadsRows) return;
         if (CanReveal) LoadOrRefreshSection();
         else if (CurrentSection is null && !(ReadRetryAt > _time.GetUtcNow().UtcDateTime)) { _lastOverview = null; RequestOverview(); }
@@ -396,20 +421,25 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         if (_disposed) return;
         var next = double.PositiveInfinity;
         if (_foreground && _session is not null) {
+            var now = _time.GetUtcNow().UtcDateTime;
             if (!_stopped && !_refreshing) {
                 var pollGap = _queuedRefresh ? 3 : Math.Max(30, _pollAfter);
                 next = _lastRefresh is { } last ? pollGap - _time.GetElapsedTime(last).TotalSeconds : 1;
-                if (HostRateLimitRetryAt is { } retry && retry > _time.GetUtcNow().UtcDateTime)
-                    next = Math.Max(next, (retry - _time.GetUtcNow().UtcDateTime).TotalSeconds);
-                if (_listRetryAt is { } listRetry && listRetry > _time.GetUtcNow().UtcDateTime)
-                    next = Math.Max(next, (listRetry - _time.GetUtcNow().UtcDateTime).TotalSeconds);
+                if (HostRateLimitRetryAt is { } retry && retry > now)
+                    next = Math.Max(next, (retry - now).TotalSeconds);
+                if (_listRetryAt is { } listRetry && listRetry > now)
+                    next = Math.Max(next, (listRetry - now).TotalSeconds);
             }
+            if (ReadRetryAt is { } readRetry && readRetry > now)
+                next = Math.Min(next, (readRetry - now).TotalSeconds);
+            else if (_usesUnifiedReader && _unifiedCoolingDown)
+                next = 0;
             if (!_masked && _accessSeconds > 0)
                 next = Math.Min(next, _grace ? SnapshotDisplayRemaining : Remaining > 0 ? Remaining : RenewingSnapshot ? SnapshotDisplayRemaining : 0);
             if (!_masked && !_grace && _accessSeconds > 0 && !_legacy && !_stopped && !_overviewPending && _selected is { IsAvailable: true }) {
                 var overviewGap = _lastOverview is { } last ? 15 - _time.GetElapsedTime(last).TotalSeconds : 0;
                 var overviewDue = Math.Max(Remaining - 5, overviewGap);
-                if (ReadRetryAt is { } retry) overviewDue = Math.Max(overviewDue, (retry - _time.GetUtcNow().UtcDateTime).TotalSeconds);
+                if (ReadRetryAt is { } retry) overviewDue = Math.Max(overviewDue, (retry - now).TotalSeconds);
                 next = Math.Min(next, overviewDue);
             }
         }
@@ -424,8 +454,9 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
 
     void TickCore() {
         if (_disposed || !_foreground) return;
+        var wasUnifiedCoolingDown = _usesUnifiedReader && (_unifiedCoolingDown || _unifiedPage is { CoolingDown: true });
         if (!_masked && _accessSeconds > 0 && SnapshotDisplayRemaining <= 0) {
-            _masked = true; _grace = false; _staleReason = null; Notify();
+            _masked = true; _grace = false; StaleReason = null; Notify();
         }
         if (!_masked && !_grace && _accessSeconds > 0 && Remaining <= 5 && !_legacy && !_stopped && !_overviewPending
             && !(ReadRetryAt > _time.GetUtcNow().UtcDateTime)) RequestOverview();
@@ -435,20 +466,33 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
             if (!RenewingSnapshot) EnterGrace();
             else Notify();
         }
+        if (wasUnifiedCoolingDown && !UnifiedCoolingDown) {
+            _unifiedCoolingDown = false;
+            if (_unifiedPage is { CoolingDown: true }) Notify();
+            ReloadUnifiedVisited(renewStaleSinglePages: true);
+        }
     }
     void EnterGrace(string? reason = null) {
         if (!_hasDisplayed || !_foreground || _masked || SnapshotDisplayRemaining <= 0) { _masked = true; Notify(); return; }
         _grace = true;
-        if (reason is not null) _staleReason = reason;
+        if (reason is not null) StaleReason = reason;
         SetNotice("");
     }
-    bool AcceptAccess<T>(PullRequestRead<T> read) where T : class {
+    /// <param name="startedUnified">The page was requested by the unified reader, which may since have
+    /// switched back to tabs: its result is still a peer of the overview, not a grant of its own.</param>
+    bool AcceptAccess<T>(PullRequestRead<T> read, bool fromPage = false, bool startedUnified = false) where T : class {
         if (!read.CanReveal(_time) || read.Subject != _selected?.Subject) return false;
+        // An older peer response can supply rows, but cannot replace a current access grant.
+        if ((_usesUnifiedReader || startedUnified) && fromPage && _hasDisplayed
+            && (read.RequestStarted < _accessStarted || read.Kind == PullRequestReadKind.Stale)) {
+            RememberRetry(read);
+            return CanReveal;
+        }
         _accessStarted = read.RequestStarted;
         _accessSeconds = read.AccessValidForSeconds;
         _masked = false;
         _grace = false;
-        _staleReason = read.Kind == PullRequestReadKind.Stale ? Reason(read) : null;
+        StaleReason = read.Kind == PullRequestReadKind.Stale ? Reason(read) : null;
         _hasDisplayed = true;
         RememberRetry(read);
         _pollAfter = Math.Max(15, read.PollAfterSeconds);
@@ -457,15 +501,20 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
     void RememberRetry<T>(PullRequestRead<T> read) where T : class {
         var retry = read.RetryAt;
         if (_retryAt is null || _retryAt <= _time.GetUtcNow().UtcDateTime || retry > _retryAt) _retryAt = retry;
-        if (retry is not { } until || read.Reason is not ("rate_limited" or "budget_exhausted") || read.Subject is not { } subject) return;
+        RememberHostRateLimit(read);
+        if (_usesUnifiedReader && UnifiedCoolingDown) _unifiedCoolingDown = true;
+    }
+    void RememberHostRateLimit<T>(PullRequestRead<T> read) where T : class {
+        if (read is not { RetryAt: { } until, Reason: "rate_limited" or "budget_exhausted", Subject: { } subject }) return;
         foreach (var expired in _rateLimits.Where(pair => pair.Value <= _time.GetUtcNow().UtcDateTime).Select(pair => pair.Key).ToArray()) _rateLimits.Remove(expired);
         var key = RateLimitKey(subject);
         if (!_rateLimits.TryGetValue(key, out var previous) || until > previous) _rateLimits[key] = until;
     }
     void ClearProtected() {
-        _overview = null; _overviewRead = null; _sections.Clear(); _accessSeconds = 0;
+        _overview = null; _overviewRead = null; _sections.Clear(); _restoredUnchecked = false; _accessSeconds = 0;
+        ClearUnifiedPending();
         _reviewerRows.Clear(); _checkRows.Clear(); _discussionRows.Clear();
-        _masked = true; _grace = false; _staleReason = null; _hasDisplayed = false;
+        _masked = true; _grace = false; StaleReason = null; _hasDisplayed = false;
         Notify();
     }
     void CancelReads() {
@@ -474,10 +523,11 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         if (_tasks.Count == 0) _cancel.Dispose();
         else _retired.Add(_cancel);
         _cancel = new();
-        _refreshing = false; _overviewPending = false; _pageRequests.Clear(); _lastOverview = null;
+        _refreshing = false; _overviewPending = false; _probing = false; _pageRequests.Clear(); _lastOverview = null;
         // The once-only head recovery belongs to the read just cancelled. A later subject
         // has to be allowed its own, or its section stops instead of reloading.
         _headRestartSection = null;
+        _unifiedHeadRestarts?.Clear();
     }
     void Start(Func<CancellationToken, Task<Action>> operation, Action settled) {
         var generation = _generation;
@@ -513,7 +563,7 @@ public sealed partial class PullRequestContextViewModel : ReactiveObject {
         _timer.Dispose(); _subscriptions.Dispose(); _cancel.Cancel();
         try { await Task.WhenAll(_tasks.ToArray()); } catch (OperationCanceledException) { }
         _cancel.Dispose(); foreach (var retired in _retired) retired.Dispose();
-        _tasks.Clear(); _retired.Clear(); _positions.Clear(); _choices.Clear(); ClearProtected();
+        _tasks.Clear(); _retired.Clear(); _positions.Clear(); _choices.Clear(); ResetUnifiedReader(); ClearProtected();
         _hasPullRequest.Dispose();
         _notified.Clear();
     }

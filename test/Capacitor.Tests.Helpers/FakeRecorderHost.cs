@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Core.Harness.Titles;
 using Capacitor.Cli.Recording;
 
@@ -62,6 +63,11 @@ public sealed class FakeRecorderHost : IRecorderHost {
     public IHarnessTitleStore? OpenSqliteTitleStore(string vendor, string transcriptPath) => SqliteTitleStore(vendor, transcriptPath);
 
     public IReadOnlyList<(long Idx, string Line)> ReadAntigravityUsage(string dbPath, long afterIdx, string? createdAt) => [];
+
+    /// <summary>What <see cref="ReadAntigravityLineage"/> answers for a database path; none by default.</summary>
+    public Func<string, AntigravityLineage?> AntigravityLineage { get; set; } = _ => null;
+
+    public AntigravityLineage? ReadAntigravityLineage(string dbPath) => AntigravityLineage(dbPath);
 
     public Task<CommitObservation> ObserveCommitsAsync(string sessionId, string? agentId, string? cwd) =>
         Task.FromResult<CommitObservation>(new CommitObservation.Uncovered());

@@ -19,6 +19,7 @@ namespace Capacitor.Models.Transcripts.Harness.Kiro;
 ///   <item><c>KiroUsageBackfilled</c>: written by the recorder with a turn's credits when Kiro's sidecar
 ///   records them after the turn was sent.</item>
 /// </list>
+/// A session on Kiro's KAS backend writes <see cref="KiroKasLine"/>s instead, each timed by its own timestamp.
 /// The session's start, directory and model reach the server from Kiro's spawn hook, not from this log.
 /// </summary>
 public sealed class KiroTranscriptEvents : ITranscriptProjection {
@@ -31,26 +32,20 @@ public sealed class KiroTranscriptEvents : ITranscriptProjection {
 
     /// The receive time goes unused: a reply or result takes its turn's prompt time, and an event with no prompt
     /// time takes the earliest instant, which is what the server stores for one.
-    public ProjectionResult Project(string line, int lineNumber, DateTimeOffset receivedAt, TranscriptContext context) {
-        var ctx = (KiroContext)context;
-        if (string.IsNullOrWhiteSpace(line)) return ProjectionResult.Reject("empty line");
+    public ProjectionResult Project(string line, int lineNumber, DateTimeOffset receivedAt, TranscriptContext context) =>
+        TranscriptLine.Read(line, root => Project(root, line, (KiroContext)context));
 
-        JsonDocument doc;
-        try { doc = JsonDocument.Parse(line); } catch (JsonException ex) { return ProjectionResult.Reject($"not JSON: {ex.Message}"); }
+    internal static ProjectionResult Project(JsonElement root, string line, KiroContext ctx) {
+        if (KiroKasLine.Payload(root) is { } payload) return Kas(root, payload, line, ctx);
+        if (root.Str("kind") is not { } kind || root.Obj("data") is not { } data) return ProjectionResult.Empty;
 
-        using (doc) {
-            var root = doc.RootElement;
-            if (!root.IsObject) return ProjectionResult.Reject("not a JSON object");
-            if (root.Str("kind") is not { } kind || root.Obj("data") is not { } data) return ProjectionResult.Empty;
-
-            return kind switch {
-                "Prompt"              => Prompt(data, line, ctx),
-                "AssistantMessage"    => Assistant(data, line, ctx),
-                "ToolResults"         => ToolResults(data, line, ctx),
-                "KiroUsageBackfilled" => UsageBackfill(data, ctx),
-                _                     => ProjectionResult.Empty,
-            };
-        }
+        return kind switch {
+            "Prompt"              => Prompt(data, line, ctx),
+            "AssistantMessage"    => Assistant(data, line, ctx),
+            "ToolResults"         => ToolResults(data, line, ctx),
+            "KiroUsageBackfilled" => UsageBackfill(data, ctx),
+            _                     => ProjectionResult.Empty,
+        };
     }
 
     static readonly long MinSeconds = DateTimeOffset.MinValue.ToUnixTimeSeconds();
@@ -136,6 +131,59 @@ public sealed class KiroTranscriptEvents : ITranscriptProjection {
 
         return ProjectionResult.Of(events);
     }
+
+    /// A tool call is keyed by its call id and a usage summary by its turn, never by the line: KAS may log one call
+    /// more than once as it is approved.
+    static ProjectionResult Kas(JsonElement root, JsonElement payload, string line, KiroContext ctx) {
+        // A line whose time is missing or unreadable takes its turn's prompt time, as a Kiro CLI reply does.
+        DateTimeOffset? stamped = DateTimeOffset.TryParse(root.Str("timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var parsed)
+            ? parsed
+            : null;
+
+        var at       = stamped ?? ctx.LastPromptAt ?? DateTimeOffset.MinValue;
+        var recordTs = Format(stamped ?? ctx.LastPromptAt);
+        var lineId   = root.Str("id");
+
+        switch (payload.Str("type")) {
+            case "user" when KiroKasLine.UserText(payload) is { } text: {
+                if (stamped is not null) ctx.LastPromptAt = stamped;
+
+                var message = new UserMessageReceived { Content = KiroCrewPromptEnvelope.Unwrap(text), Timestamp = Timestamp.FromDateTimeOffset(at) };
+                return ProjectionResult.Of([Event(message, Id(ctx, lineId, "user", line), at, recordTs)]);
+            }
+            case "assistant" when KiroKasLine.ReplyText(payload) is { } text: {
+                var reply = new AssistantTextGenerated { Content = text, Timestamp = Timestamp.FromDateTimeOffset(at) };
+                return ProjectionResult.Of([Event(reply, Id(ctx, lineId, "text:0", line), at, recordTs)]);
+            }
+            case "tool_call" when payload.Str("toolCallId") is { Length: > 0 } callId && payload.Str("toolName") is { Length: > 0 } name: {
+                var call = new ToolCallInfo { CallId = callId, ToolName = name, ToolKind = KiroToolKinds.Of(name) };
+                if (payload.Obj("args") is { } args) call.Arguments = StructOf(args);
+
+                var calls = new AssistantToolCallsGenerated { Timestamp = Timestamp.FromDateTimeOffset(at) };
+                calls.ToolCalls.Add(call);
+                return ProjectionResult.Of([Event(calls, Id(ctx, callId, "tool:" + callId, line), at, recordTs)]);
+            }
+            case "tool_result" when payload.Str("toolCallId") is { Length: > 0 } callId: {
+                var received = new ToolResultReceived { CallId = callId, Timestamp = Timestamp.FromDateTimeOffset(at) };
+                if (KasResultText(payload) is { } text) received.Result = text;
+                if (payload.Bool("success") is { } success) received.Extensions[KiroExtension.Slug] = KiroExtension.ToolResult(success ? "success" : "error");
+
+                return ProjectionResult.Of([Event(received, Id(ctx, callId, "result", line), at, recordTs)]);
+            }
+            case "usage_summary" when KiroKasLine.TurnId(payload) is { Length: > 0 } turnId && ctx.IdScope.Length > 0
+                                   && KiroKasLine.TurnUsage(payload) is { } usage:
+                return ProjectionResult.Of([Event(usage, TranscriptIds.KiroUsage(ctx.IdScope, turnId), at, recordTs)]);
+            default:
+                return ProjectionResult.Empty;
+        }
+    }
+
+    /// A KAS result is usually text; any other shape is kept as its JSON.
+    static string? KasResultText(JsonElement payload) => payload.Prop("content") switch {
+        { ValueKind: JsonValueKind.String } text                                 => text.GetString() is { Length: > 0 } s ? s : null,
+        { ValueKind: not (JsonValueKind.Null or JsonValueKind.Undefined) } other => other.GetRawText(),
+        _                                                                        => null,
+    };
 
     /// Keyed by the turn's anchor message, never by the line: a re-sent backfill on a new id would count the
     /// turn's credits twice, so a line with no anchor is dropped.

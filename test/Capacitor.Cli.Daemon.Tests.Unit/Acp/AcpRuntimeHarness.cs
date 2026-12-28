@@ -16,10 +16,12 @@ sealed class AcpRuntimeHarness : IAsyncDisposable {
 
     Task _fakeRunTask = Task.CompletedTask;
 
-    public AcpRuntimeHarness(Func<AcpNotification, IReadOnlyList<AcpEventEnvelope>>? turnUsageReader = null) {
+    public AcpRuntimeHarness(Func<AcpNotification, IReadOnlyList<AcpEventEnvelope>>? turnUsageReader = null, AcpFailedCommandReader? failedCommandReader = null,
+            string? requiredSessionMode = null, bool promptUsageIsRunningTotal = false) {
         var conn = new AcpConnection(Fake.ClientWriteStream, Fake.ClientReadStream, NullLogger.Instance);
         Runtime = new AcpHostedAgentRuntime(conn, new FakeAcpProcess(), NullLogger.Instance, TimeProvider.System,
-            turnUsageReader: turnUsageReader);
+            turnUsageReader: turnUsageReader, failedCommandReader: failedCommandReader, requiredSessionMode: requiredSessionMode,
+            promptUsageIsRunningTotal: promptUsageIsRunningTotal);
     }
 
     public async Task StartAsync() {
@@ -43,7 +45,7 @@ sealed class AcpRuntimeHarness : IAsyncDisposable {
     }
 
     sealed class FakeAcpProcess : IAcpProcess {
-        public int  Pid       { get; } = 4242;
+        public int  Pid       => 4242;
         public bool HasExited { get; private set; }
         public int? ExitCode  { get; private set; }
         public Task WaitForExitAsync(TimeSpan? timeout = null) => timeout is { } t ? Task.Delay(t) : Task.Delay(Timeout.InfiniteTimeSpan);

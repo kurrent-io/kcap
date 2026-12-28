@@ -217,6 +217,7 @@ sealed class CaptureServerConnection : ServerConnection {
 
     /// <summary>The start title echoed on each registration, in call order.</summary>
     public List<(string AgentId, AgentStartTitle? Title)> AgentRegisteredTitles { get; } = [];
+    public List<(string AgentId, string? KcapSessionId)> AgentRegisteredKcapSessionIds { get; } = [];
 
     /// <summary>The agent each registration says it continues, in call order.</summary>
     public List<(string AgentId, string? ContinuesAgentId)> AgentRegisteredContinues { get; } = [];
@@ -232,12 +233,13 @@ sealed class CaptureServerConnection : ServerConnection {
         string? sandboxPolicy = null, string? approvalPolicy = null, string? permissionPreset = null,
         string? runtimeTransport = null, string? vendor = null, AgentStartTitle? title = null, string? continuesAgentId = null,
         string? accountDirectory = null, string? accountId = null, string? accountLabel = null,
-        string? resumedSessionId = null, bool resumeFirstAnnounce = false) {
+        string? resumedSessionId = null, bool resumeFirstAnnounce = false, string? kcapSessionId = null) {
         AgentRegisteredCallCount++;
         lock (AgentRegisteredRepoPaths) AgentRegisteredRepoPaths.Add((agentId, repoPath));
         lock (AgentRegisteredContinues) AgentRegisteredContinues.Add((agentId, continuesAgentId));
         lock (AgentRegisteredResumes) AgentRegisteredResumes.Add((agentId, resumedSessionId, resumeFirstAnnounce));
         lock (AgentRegisteredTitles) AgentRegisteredTitles.Add((agentId, title));
+        lock (AgentRegisteredKcapSessionIds) AgentRegisteredKcapSessionIds.Add((agentId, kcapSessionId));
         lock (AcpCallOrder) AcpCallOrder.Add($"register:{agentId}");
         lock (AgentRegisteredCalls) AgentRegisteredCalls.Add((agentId, model));
         lock (AgentRegisteredPostures) AgentRegisteredPostures.Add((agentId, sandboxPolicy, approvalPolicy));

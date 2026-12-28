@@ -44,7 +44,8 @@ public static class CapacitorHttpServices {
         // per request, so reading the profile inside it would re-read config on every send.
         services.AddTransient(sp => new ObservationHeaderHandler(
             ObservationHeaderHandler.ProcessVersion,
-            sp.GetRequiredService<ProfileContext>().Effective?.UpdateCheck == false));
+            sp.GetRequiredService<ProfileContext>().Effective?.UpdateCheck == false,
+            ClientAgent.Process));
         services.AddTransient(sp => new UnauthorizedRecoveryHandler(sp.GetRequiredService<ICredentialSource>()));
         services.AddTransient(sp => new LocalDestinationHandler(sp.GetRequiredService<CapacitorServer>()));
 

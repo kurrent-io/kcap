@@ -46,10 +46,12 @@ public static class ChatTranscriptKeyboard {
         return null;
     }
 
-    static Control? FocusFirst(Control container) {
+    internal static Control? FocusFirst(Control container) => FocusFirst(container, InputModality.Method(NavigationMethod.Directional));
+
+    internal static Control? FocusFirst(Control container, NavigationMethod method) {
         foreach (var control in container.GetSelfAndVisualDescendants().OfType<Control>()) {
             if (control is not { Focusable: true, IsEffectivelyVisible: true, IsEffectivelyEnabled: true } or TextBox
-                || !control.Focus(NavigationMethod.Directional)) continue;
+                || !control.Focus(method)) continue;
             return control;
         }
         return null;

@@ -24,10 +24,10 @@ public class ChatDeliveryStateTests {
     [Arguments("rejected", null, SendAgain)]
     [Arguments("unconfirmed", null, "Delivery unknown, check the session before sending again")]
     [Arguments("unconfirmed", "attachment_lapsed", "Delivery unknown, check the session before sending again")]
-    [Arguments("rejected", "stopped", "Not delivered, the session was stopped at the terminal")]
-    [Arguments("rejected", "command", "Not delivered, commands can only be run at the terminal")]
+    [Arguments("rejected", "stopped", "Not delivered, the session was interrupted")]
+    [Arguments("rejected", "command", "Not delivered, commands can only be run in the session itself")]
     [Arguments("rejected", "unconfirmed", "Not delivered, an earlier message's delivery is still unknown")]
-    [Arguments("rejected", "attachments_unsupported", "Not delivered, files can't be sent to a terminal session")]
+    [Arguments("rejected", "attachments_unsupported", "Not delivered, files can't be sent to a steered session")]
     [Arguments("rejected", "session_changed", SendAgain)]
     [Arguments("rejected", "not_held_by_mod", SendAgain)]
     [Arguments("rejected", "dropped", SendAgain)]
@@ -137,7 +137,7 @@ public class ChatDeliveryStateTests {
             await Assert.That(h.Chat.QueuedMessages).IsEmpty();
             await Assert.That(h.Chat.DeliveryNotices).Count().IsEqualTo(1);
             await Assert.That(h.Chat.DeliveryNotices[0]).IsSameReferenceAs(own);
-            await Assert.That(own.DeliveryNote).IsEqualTo("Not delivered, the session was stopped at the terminal");
+            await Assert.That(own.DeliveryNote).IsEqualTo("Not delivered, the session was interrupted");
             await Assert.That(own.CanSendNow).IsFalse();
 
             h.Queue.OnNext([]);
@@ -241,7 +241,7 @@ public class ChatDeliveryStateTests {
         } finally { await h.Chat.TeardownAsync(); }
     });
 
-    /// The server refuses an attached agent's Escape, so the button stays in place but disabled, pointing at the terminal.
+    /// The server refuses an attached agent's Escape, so the button stays in place but disabled, pointing at where the session runs.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task An_attached_sessions_interrupt_is_disabled_and_points_at_its_terminal() => RunOnUiAsync(async () => {
@@ -250,7 +250,7 @@ public class ChatDeliveryStateTests {
             await h.SeededAsync();
 
             await Assert.That(h.Chat.ShowsInterrupt).IsTrue();
-            await Assert.That(h.Chat.InterruptTip).IsEqualTo("Interrupt it in its terminal");
+            await Assert.That(h.Chat.InterruptTip).IsEqualTo("Interrupt it where it runs");
             await Assert.That(await h.Chat.InterruptCommand.CanExecute.FirstAsync()).IsFalse();
             await Assert.That(h.Chat.CanInterruptWithEscape).IsFalse();
         } finally { await h.Chat.TeardownAsync(); }
@@ -265,7 +265,7 @@ public class ChatDeliveryStateTests {
             await h.SeededAsync();
 
             await Assert.That(h.Chat.Attachments.CanAttach).IsFalse();
-            await Assert.That(h.Chat.Attachments.AttachHint).IsEqualTo("files can't be sent to a terminal session");
+            await Assert.That(h.Chat.Attachments.AttachHint).IsEqualTo("files can't be sent to a steered session");
         } finally { await h.Chat.TeardownAsync(); }
     });
 

@@ -23,9 +23,9 @@ public class CopilotSessionEndHookTests : IDisposable {
 
     public void Dispose() => _server.Stop();
 
-    CopilotHookCommand Hook(WatcherManager watchers, FixedCapacitorHttpClient client) =>
+    CopilotHookCommand Hook(WatcherManager watchers, FixedCapacitorHttpClient client, HostedAgent? hosted = null) =>
         new(Config.Root, Resolutions.At(_server.Url!, Config.Root), new HookClock(TimeProvider.System), Home, TestHarnesses.Under(Home),
-            HostedAgent.Terminal, client, watchers, new GitProviderRouter(), new WorkingDirectory(AppContext.BaseDirectory));
+            hosted ?? HostedAgent.Terminal, client, watchers, new GitProviderRouter(), new WorkingDirectory(AppContext.BaseDirectory));
 
     WatcherManager Watchers(FakeProcessStarter starter, FixedCapacitorHttpClient client) =>
         new(Config.Root, Resolutions.At(_server.Url!, Config.Root), client, starter, WatcherPaths.FromEnvironment(Config.Root), new FakeWatcherSpawner(), TimeProvider.System);
@@ -60,6 +60,22 @@ public class CopilotSessionEndHookTests : IDisposable {
         await Assert.That(starter.Seen!.ArgumentList.Count).IsEqualTo(3);
     }
 
+    /// <summary>Over ACP Copilot fires sessionEnd after every prompt while the agent lives on, so a hosted Copilot's end
+    /// is left to its daemon and watcher: the hook neither sends, spools nor finalizes it.</summary>
+    [Test]
+    public async Task a_hosted_copilots_end_is_left_to_its_daemon() {
+        var client  = new FixedCapacitorHttpClient();
+        var starter = FakeProcessStarter.Running(_ => Process.GetCurrentProcess());
+        var hosted  = HostedAgent.Terminal with { Kind = HostedSessionKind.HostedAgent };
+
+        var exit = await Hook(Watchers(starter, client), client, hosted).Handle(EndPayload(), ["--event", "sessionEnd"]);
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(_server.LogEntries).IsEmpty();
+        await Assert.That(SpooledEnds()).IsEmpty();
+        await Assert.That(starter.Seen).IsNull();
+    }
+
     [Test]
     public async Task a_finalizer_that_cannot_start_leaves_the_hook_to_post_the_end_itself() {
         _server.Given(Request.Create().WithPath("/hooks/session-end/copilot").UsingPost())
@@ -75,7 +91,7 @@ public class CopilotSessionEndHookTests : IDisposable {
 
     /// <summary>The end and the span close it owes are durable together: a close that cannot be recorded leaves the end
     /// out of the spool, and the finalizer carries it instead and closes the span itself.</summary>
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
     public async Task an_end_whose_span_close_cannot_be_recorded_is_not_spooled() {
         var paths = WatcherPaths.FromEnvironment(Config.Root);
@@ -139,7 +155,7 @@ public class CopilotSessionEndHookTests : IDisposable {
 
     /// <summary>The hook asks the watcher to stop and leaves its going to the finalizer. One that ignores the request is
     /// still running when the hook returns: a hook that waited would have killed it.</summary>
-    [Test, RunOn(OS.Linux | OS.MacOs)]
+    [Test, RunOn(OS.Linux | OS.MacOS)]
     public async Task the_hook_asks_the_watcher_to_stop_without_waiting_for_it() {
         var paths  = WatcherPaths.FromEnvironment(Config.Root);
         var marker = Config.PathTo("asked");

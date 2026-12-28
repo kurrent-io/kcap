@@ -5,10 +5,13 @@ using System.Reactive.Subjects;
 using System.Runtime.CompilerServices;
 using System.Net.WebSockets;
 using System.Text.Json;
+using System.Text.Json.Serialization.Metadata;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Core.Files;
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Models.Transcripts;
 using Capacitor.Remote.Models;
 using Eventuous.SignalR;
@@ -44,6 +47,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
     Task? _redial;
     readonly BehaviorSubject<ServerLaneStatus> _status = new(new(ServerLaneState.Dormant));
     readonly Subject<Unit> _agentsChanged = new();
+    readonly Subject<Unit> _agentActivity = new();
     readonly Subject<Unit> _daemonsChanged = new();
     readonly Subject<Unit> _daemonAccountsChanged = new();
     readonly Subject<LaunchFailure> _launchFailures = new();
@@ -131,6 +135,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
 
     public IObservable<ServerLaneStatus> Status => _status.AsObservable();
     public IObservable<Unit> AgentInstancesChanged => _agentsChanged.AsObservable();
+    public IObservable<Unit> AgentActivityChanged => _agentActivity.AsObservable();
     public IObservable<Unit> DaemonsChanged => _daemonsChanged.AsObservable();
     public IObservable<Unit> DaemonAccountsChanged => _daemonAccountsChanged.AsObservable();
     public IObservable<LaunchFailure> LaunchFailures => _launchFailures.AsObservable();
@@ -251,6 +256,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
                 hub.Reconnected += async _ => {
                     spans.Up();
                     EndTails(capturedHub);
+                    WatchAgentActivity(generation, capturedHub, ct);
                     var subject = await ReadSubjectAsync().ConfigureAwait(false);
                     PublishConnected(generation, capturedHub, subject);
                 };
@@ -263,6 +269,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
                     _hub = hub;
                     _streams = streams;
                 }
+                WatchAgentActivity(generation, capturedHub, ct);
                 var connectedSubject = await ReadSubjectAsync().ConfigureAwait(false);
                 PublishConnected(generation, capturedHub, connectedSubject);
 
@@ -408,7 +415,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
                 };
                 o.WebSocketFactory = ConnectWebSocketAsync;
             });
-        if (_hubLogging is { } logging) builder.ConfigureLogging(logging);
+        if (_hubLogging is not null) builder.ConfigureLogging(_hubLogging);
         var retry = new HubRetryPolicy(ex => {
             if (!IsUnauthorized(ex)) return false;
 
@@ -425,6 +432,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
             .Build();
         hub.KeepAliveInterval = HubRetryPolicy.KeepAliveInterval;
         hub.On(HubBroadcasts.AgentInstancesChanged, () => Push(generation, _agentsChanged, Unit.Default));
+        hub.On(HubBroadcasts.AgentActivityChanged, () => Push(generation, _agentActivity, Unit.Default));
         hub.On(HubBroadcasts.DaemonsChanged, () => Push(generation, _daemonsChanged, Unit.Default));
         hub.On(HubBroadcasts.DaemonAccountsChanged, () => Push(generation, _daemonAccountsChanged, Unit.Default));
         hub.On<string, string>(HubBroadcasts.LaunchFailed, (agentId, reason) => Push(generation, _launchFailures, new(agentId, reason)));
@@ -465,6 +473,42 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
         options.TypeInfoResolverChain.Insert(0, RemoteModelsJsonContext.Default);
         options.TypeInfoResolverChain.Insert(1, ClientHubJsonContext.Default);
     }
+
+    /// The server sends activity nudges only to a connection that asked, and forgets the ask with the connection. A move
+    /// before the watch held was sent to no one, so the lane nudges once itself.
+    void WatchAgentActivity(int generation, HubConnection hub, CancellationToken ct) {
+        var connection = hub.ConnectionId;
+        _ = WatchAsync();
+
+        async Task WatchAsync() {
+            var failures = 0;
+            while (true) {
+                try {
+                    await hub.InvokeAsync(HubMethods.WatchAgentActivity, ct).ConfigureAwait(false);
+                    break;
+                } catch (HubException ex) when (IsMissingMethod(ex, HubMethods.WatchAgentActivity)) {
+                    // An older server: the agent list still follows AgentInstancesChanged.
+                    return;
+                } catch (Exception) when (ct.IsCancellationRequested) {
+                    return;
+                } catch (Exception ex) {
+                    // A dropped connection asks again on its reconnect or redial.
+                    if (!Watching(hub, connection)) return;
+                    Log("server_activity_watch_failed", ("exception_type", ex.GetType().Name), ("detail", ex.Message));
+                    if (++failures == ActivityWatchAttempts) return;
+                }
+                try { await Task.Delay(_retry.Delay(failures - 1), _time, ct).ConfigureAwait(false); } catch (OperationCanceledException) { return; }
+                if (!Watching(hub, connection)) return;
+            }
+            Push(generation, _agentActivity, Unit.Default);
+        }
+
+        static bool Watching(HubConnection hub, string? connection) =>
+            hub.State == HubConnectionState.Connected && hub.ConnectionId == connection;
+    }
+
+    /// A server that keeps refusing the watch is asked again by the next connect.
+    const int ActivityWatchAttempts = 5;
 
     /// Checked and delivered under the lock that advances the generation, so a push from a retired
     /// hub cannot pass the check and then land after a restart has connected another account.
@@ -661,6 +705,66 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
     // missing trailing one.
     public Task<HubCallOutcome> SendUserInputAsync(string agentId, string text, IReadOnlyList<string> attachmentIds, CancellationToken ct) =>
         InvokeAsync(HubMethods.SendUserInput, ct, agentId, text, attachmentIds.Count > 0 ? attachmentIds.ToArray() : null);
+    public async Task<(HubCallOutcome Outcome, SendUserInputReceiptDto? Receipt)> SendUserInputWithReceiptAsync(
+            string agentId, string text, CancellationToken ct) {
+        var hub = _hub;
+        if (hub is not { State: HubConnectionState.Connected }) return (HubCallOutcome.NotConnected, null);
+        try {
+            var receipt = await hub.InvokeCoreAsync<JsonElement?>(HubMethods.SendUserInputWithReceipt, [agentId, text, null], ct).ConfigureAwait(false);
+            // The server took the call, so an unreadable receipt may stand for text it sent or held.
+            return ParseReceipt(receipt) is { Outcome.Length: > 0 } read
+                ? (HubCallOutcome.Ok, read)
+                : (HubCallOutcome.Failed("the server's receipt could not be read"), null);
+        } catch (OperationCanceledException) {
+            throw;
+        } catch (HubException ex) when (IsMissingMethod(ex, HubMethods.SendUserInputWithReceipt)) {
+            // For a server older than kcap-server 1.4.3, which sends the same way and does not say whether it held the text.
+            return (await SendUserInputAsync(agentId, text, [], ct).ConfigureAwait(false), null);
+        } catch (HubException ex) when (ex.Message.Contains(WireTokens.SessionNotVisible, StringComparison.Ordinal)) {
+            return (HubCallOutcome.Denied(ex.Message), null);
+        } catch (Exception ex) {
+            return (HubCallOutcome.Failed(ex.Message), null);
+        }
+    }
+
+    /// A probe on the daemon starts the coding tool.
+    static readonly TimeSpan LookupTimeout = TimeSpan.FromSeconds(45);
+
+    public async Task<CommandsQueryReplyDto?> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) {
+        var argument = JsonSerializer.SerializeToElement(query, AgentLookupIpcJsonContext.Default.CommandsQueryDto);
+        return await LookupAsync(HubMethods.QueryAgentCommands, argument, AgentLookupIpcJsonContext.Default.CommandsQueryReplyDto,
+            new CommandsQueryReplyDto([], AgentLookupIpc.ServerOutdated), ct).ConfigureAwait(false);
+    }
+
+    public async Task<FileSearchResult?> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) {
+        var argument = JsonSerializer.SerializeToElement(query, AgentLookupIpcJsonContext.Default.FilesQueryDto);
+        return await LookupAsync(HubMethods.QueryAgentFiles, argument, AgentLookupIpcJsonContext.Default.FileSearchResult,
+            new FileSearchResult([], AgentLookupIpc.ServerOutdated), ct).ConfigureAwait(false);
+    }
+
+    async Task<T?> LookupAsync<T>(string method, JsonElement argument, JsonTypeInfo<T> reply, T outdated, CancellationToken ct) where T : class {
+        var hub = _hub;
+        if (hub is not { State: HubConnectionState.Connected }) return null;
+        using var timeout = new CancellationTokenSource(LookupTimeout, _time);
+        using var call = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+        try {
+            var answer = await hub.InvokeCoreAsync<JsonElement?>(method, [argument], call.Token).ConfigureAwait(false);
+            return answer is { ValueKind: JsonValueKind.Object } value ? value.Deserialize(reply) : null;
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+            throw;
+        } catch (HubException ex) when (IsMissingMethod(ex, method)) {
+            return outdated;
+        } catch (Exception) {
+            return null;
+        }
+    }
+
+    static SendUserInputReceiptDto? ParseReceipt(JsonElement? receipt) {
+        if (receipt is not { ValueKind: JsonValueKind.Object } value) return null;
+        try { return value.Deserialize(RemoteModelsJsonContext.Default.SendUserInputReceiptDto); }
+        catch (JsonException) { return null; }
+    }
+
     public Task<HubCallOutcome> DiscardQueuedInputAsync(string agentId, Guid dispatchId, CancellationToken ct) =>
         InvokeAsync(HubMethods.DiscardQueuedInput, ct, new DiscardQueuedInputRequest(agentId, dispatchId));
     public Task<HubCallOutcome> SendSpecialKeyAsync(string agentId, string key, CancellationToken ct) => InvokeAsync(HubMethods.SendSpecialKey, ct, agentId, key);
@@ -718,19 +822,22 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
     public async Task<LaunchOutcome> StartAsync(LaunchRequest request, CancellationToken ct) {
         if (_status.Value.State == ServerLaneState.SignedOut)
             return new LaunchOutcome(false, null, "Not signed in to the server.", Unauthorized: true);
+        var invoked = false;
         try {
             var hub = _hub is { State: HubConnectionState.Connected } live ? live : await RedialAsync(ct).ConfigureAwait(false);
             if (hub is null)
                 return _status.Value.State == ServerLaneState.SignedOut
                     ? new LaunchOutcome(false, null, "Not signed in to the server.", Unauthorized: true)
                     : new LaunchOutcome(false, null, "Not connected to the server.");
+            invoked = true;
             var agentId = await hub.InvokeAsync<string>(
                 HubMethods.RequestLaunchAgentV2, LaunchPayload.For(request), ct).ConfigureAwait(false);
             return new LaunchOutcome(Started: true, AgentId: agentId, Error: null);
         } catch (Exception ex) {
             if (ex is not OperationCanceledException || !ct.IsCancellationRequested)
                 Log("server_launch_failed", ("exception_type", ex.GetType().Name), ("detail", ex.Message));
-            return new LaunchOutcome(false, null, ex.Message, IsUnauthorized(ex));
+            // A HubException is the server's refusal; anything else after the invoke began may have lost an acceptance.
+            return new LaunchOutcome(false, null, ex.Message, IsUnauthorized(ex), Unconfirmed: invoked && ex is not HubException && !IsUnauthorized(ex));
         }
     }
 
@@ -801,6 +908,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
         }
         _status.Dispose();
         _agentsChanged.Dispose();
+        _agentActivity.Dispose();
         _daemonsChanged.Dispose();
         _daemonAccountsChanged.Dispose();
         _launchFailures.Dispose();

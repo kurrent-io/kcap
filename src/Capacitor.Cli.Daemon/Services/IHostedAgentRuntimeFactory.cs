@@ -55,8 +55,8 @@ internal interface IHostedAgentRuntimeFactory {
     /// <see cref="CliPath"/>; a factory whose binary is not a CLI answers without running it.</summary>
     string? AdvertisedCliVersion(Func<string, string?> probeCli) => CliPath is { Length: > 0 } path ? probeCli(path) : null;
 
-    /// <summary>Whether a <see cref="LaunchKind.Review"/> launch gets the <c>kcap mcp review</c> tools and
-    /// review prompt here. A runtime without them would host a PR reviewer with no review surface.</summary>
+    /// <summary>Whether a <see cref="LaunchKind.Review"/> launch gets the <c>kcap mcp review</c> tools here.
+    /// A runtime without them would host a PR reviewer with no review surface.</summary>
     bool SupportsPrReview => false;
 
     /// <summary>Whether this runtime has a certified containment strategy for review flows that
@@ -107,7 +107,7 @@ internal interface IHostedAgentRuntimeFactory {
     void ReleaseResumeState(string agentId) { }
 
     /// <summary>Whether a restart resume of an agent that was waiting for input can start with no prompt at all.
-    /// Only a runtime that judges the resume by its process, not by a first turn, may say so.</summary>
+    /// Only a runtime that judges the resume without a first turn may say so.</summary>
     bool ResumesIdleWithoutPrompt(string? runtimeTransport) => false;
 
     /// <summary>Whether the vendor recorded background work that did not survive a restart, with no turn on it since.
@@ -137,6 +137,10 @@ internal interface IHostedAgentRuntimeFactory {
     /// A file several builds of the vendor share is rewritten by each in turn, and another build's write
     /// says nothing about what this one launches, so it keeps the last fingerprint.</summary>
     bool CatalogWrittenByProbedCli(string path, byte[] content) => true;
+
+    /// <summary>Whether this runtime refuses to start anywhere but a worktree or snapshot the daemon owns, having no
+    /// containment for the user's own directory.</summary>
+    bool RequiresOwnedWorktree => false;
 
     /// <summary>Where this runtime's attachments land for a launch of <paramref name="kind"/>. The
     /// question is whether the process can be running, write-contained, while a fetch for it happens:
@@ -256,5 +260,7 @@ internal sealed record RuntimeStartContext(
         // runtime writes its entries; every other runtime ignores it.
         InputLog?           InputLog = null,
         // The dispatch the server minted for the prompt a PTY runtime pastes; null for the daemon's own text
-        Guid?               LaunchDispatchId = null
+        Guid?               LaunchDispatchId = null,
+        // The daemon's owner chose this repository for the launch, which a vendor's workspace trust prompt would ask.
+        bool                StartedByOwner = false
     );

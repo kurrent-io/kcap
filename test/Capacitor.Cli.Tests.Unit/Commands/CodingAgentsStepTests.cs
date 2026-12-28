@@ -1997,6 +1997,19 @@ public class CodingAgentsStepTests {
         await Assert.That(sink.Lines).Contains(l => l.Contains("restart any running kiro session"));
     }
 
+    [Test]
+    public async Task Kiro_agent_that_cannot_be_set_up_says_to_sign_in() {
+        var sink       = new Sink();
+        var installers = new InstallerCalls().AsInstallers() with { InstallKiroHooks = _ => SettingsEdit.Failed };
+        var options    = new Options(SkipClaude: true, SkipCodex: true, SkipCursor: true, SkipCopilot: true, NoPrompt: false, SkipKiro: false);
+        var detected   = new DetectedAgents(Claude: false, Codex: false, Cursor: false, Copilot: false, Kiro: true, KiroCli: true);
+
+        var result = await RunAsync(options, detected, TestPaths(), installers, prompt: _ => true, writeLine: sink.Write);
+
+        await Assert.That(result.KiroHooksInstalled).IsFalse();
+        await Assert.That(sink.Lines).Contains(l => l.Contains("run `kiro-cli login`, then `kcap plugin install --kiro`"));
+    }
+
     /// <summary>Kiro found by its IDE or its data, with no kiro-cli to clone the default agent: the clone is not tried, the
     /// reason is said once, and the MCP servers still register.</summary>
     [Test]
@@ -2017,6 +2030,20 @@ public class CodingAgentsStepTests {
         await Assert.That(sink.Lines).DoesNotContain(l => l.Contains("Kiro CLI detected"));
         await Assert.That(calls.RegisterKiroMcpCalled).IsTrue();
         await Assert.That(result.KiroMcpRegistered).IsTrue();
+    }
+
+    [Test]
+    public async Task Kiro_without_kiro_cli_but_with_crew_leaves_crews_outcome_to_its_own_line() {
+        var sink       = new Sink();
+        var options    = new Options(SkipClaude: true, SkipCodex: true, SkipCursor: true, SkipCopilot: true, NoPrompt: true);
+        var detected   = new DetectedAgents(Claude: false, Codex: false, Cursor: false, Copilot: false, Kiro: true, KiroCli: false);
+        var installers = new InstallerCalls().AsInstallers() with { InstallKiroCrewHook = () => KiroCrewHookInstaller.Outcome.Failed };
+
+        await RunAsync(options, detected, WithCrew(TestPaths()), installers, prompt: _ => true, writeLine: sink.Write);
+
+        var line = sink.Lines.Single(l => l.Contains("kiro-cli is not on PATH"));
+        await Assert.That(line).Contains("If you install it later, run: kcap plugin install --kiro");
+        await Assert.That(line).DoesNotContain("Crew");
     }
 
     /// <summary>The missing-kiro-cli line names only what setup will still install, never a part a flag skips.</summary>
@@ -2186,6 +2213,21 @@ public class CodingAgentsStepTests {
         await Assert.That(result.AnyHooksInstalled).IsTrue();
         await Assert.That(calls.AgentSkillsInstalls.Select(x => x.Dst)).Contains("/fake/.kiro/crew/skills");
         await Assert.That(result.KiroCrewSkillsInstalled).IsTrue();
+    }
+
+    [Test]
+    [Arguments(KiroCrewHookInstaller.Outcome.Written, true)]
+    [Arguments(KiroCrewHookInstaller.Outcome.Unchanged, false)]
+    public async Task Kiro_crew_hook_already_current_still_counts_as_installed(KiroCrewHookInstaller.Outcome outcome, bool listed) {
+        var options    = new Options(SkipClaude: true, SkipCodex: true, SkipCursor: true, SkipCopilot: true, NoPrompt: true, SkipKiro: false);
+        var detected   = new DetectedAgents(Claude: false, Codex: false, Cursor: false, Copilot: false, Kiro: true, KiroCli: false);
+        var paths      = WithCrew(TestPaths());
+        var installers = new InstallerCalls().AsInstallers() with { InstallKiroCrewHook = () => outcome };
+
+        var result = await RunAsync(options, detected, paths, installers, prompt: _ => true, writeLine: new Sink().Write);
+
+        await Assert.That(SetupCommand.InstalledHarnesses(result)).Contains(HarnessId.Kiro.VendorId);
+        await Assert.That(CodingAgentsStep.InstalledPaths(result, paths).Contains(paths.KiroCrewHookScript)).IsEqualTo(listed);
     }
 
     [Test]
@@ -2991,7 +3033,7 @@ public class CodingAgentsStepTests {
 
         public bool    LegacyCleanupCalled  { get; private set; }
         public string? LegacyCleanupArg     { get; private set; }
-        bool    LegacyCleanupReturns { get; } = true;
+        static bool    LegacyCleanupReturns => true;
 
         public bool                   EnableCodexNetworkCalled  { get; private set; }
         public CodexConfigToml.Change EnableCodexNetworkReturns { get; init; } = CodexConfigToml.Change.Updated;
@@ -3009,7 +3051,7 @@ public class CodingAgentsStepTests {
         public AgentInstructionsWriter.Change InstallCopilotInstructionsReturns { get; init; } = AgentInstructionsWriter.Change.Updated;
 
         public bool         EnableCopilotToolSearchCalled  { get; private set; }
-        SettingsEdit EnableCopilotToolSearchReturns { get; } = SettingsEdit.Changed;
+        static SettingsEdit EnableCopilotToolSearchReturns => SettingsEdit.Changed;
 
         public bool                     RegisterGeminiMcpCalled  { get; private set; }
         public JsonMcpConfigWriter.Change RegisterGeminiMcpReturns { get; init; } = JsonMcpConfigWriter.Change.Updated;
@@ -3018,10 +3060,10 @@ public class CodingAgentsStepTests {
         public AgentInstructionsWriter.Change InstallGeminiInstructionsReturns { get; init; } = AgentInstructionsWriter.Change.Updated;
 
         public bool                     RegisterAntigravityMcpCalled  { get; private set; }
-        JsonMcpConfigWriter.Change RegisterAntigravityMcpReturns { get; } = JsonMcpConfigWriter.Change.Updated;
+        static JsonMcpConfigWriter.Change RegisterAntigravityMcpReturns => JsonMcpConfigWriter.Change.Updated;
 
         public bool                          InstallAntigravityInstructionsCalled  { get; private set; }
-        AgentInstructionsWriter.Change InstallAntigravityInstructionsReturns { get; } = AgentInstructionsWriter.Change.Updated;
+        static AgentInstructionsWriter.Change InstallAntigravityInstructionsReturns => AgentInstructionsWriter.Change.Updated;
 
         // Every InstallAgentSkills(src,dst) call (the single AgentSkillsArgs only keeps the last) — so
         // tests can assert WHICH skills dirs got written (e.g. ~/.gemini/skills vs ~/.agents/skills).
@@ -3031,7 +3073,7 @@ public class CodingAgentsStepTests {
         public JsonMcpConfigWriter.Change RegisterOpenCodeMcpReturns { get; init; } = JsonMcpConfigWriter.Change.Updated;
 
         public bool                          InstallOpenCodeInstructionsCalled  { get; private set; }
-        AgentInstructionsWriter.Change InstallOpenCodeInstructionsReturns { get; } = AgentInstructionsWriter.Change.Updated;
+        static AgentInstructionsWriter.Change InstallOpenCodeInstructionsReturns => AgentInstructionsWriter.Change.Updated;
 
         public bool                     RegisterKiroMcpCalled  { get; private set; }
         public JsonMcpConfigWriter.Change RegisterKiroMcpReturns { get; init; } = JsonMcpConfigWriter.Change.Updated;

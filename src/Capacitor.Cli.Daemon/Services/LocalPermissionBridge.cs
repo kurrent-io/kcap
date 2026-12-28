@@ -73,13 +73,12 @@ internal sealed partial class LocalPermissionBridge(
     static TimeSpan BindRetryGap() => TimeSpan.FromMilliseconds(Random.Shared.Next(10, 60));
 
     readonly PermissionPromptBroker _broker      = broker ?? new();
-    readonly PermissionDecisionLog? _decisionLog = decisionLog;
     readonly PermissionRefusalLedger _refusals   = new();
     int _serverLegsInFlight;
 
     // One gate owns admission and the in-flight count together, so a snapshot taken under it
     // is exact: nothing admitted after it, nothing admitted before it invisible.
-    readonly object _admission = new();
+    readonly Lock _admission = new();
     bool _admitting = true;
     int  _inFlight;
 
@@ -95,7 +94,7 @@ internal sealed partial class LocalPermissionBridge(
     internal TimeSpan ReviewerSessionWait { get; init; } = TimeSpan.FromSeconds(15);
 
     internal PermissionPromptBroker BrokerForTest => _broker;
-    internal PermissionDecisionLog? DecisionLogForTest => _decisionLog;
+    internal PermissionDecisionLog? DecisionLogForTest => decisionLog;
 
     /// Assigned by the orchestrator after construction (it takes this bridge in its own
     /// constructor, so the dependency cannot point the other way). Null = every request is
@@ -105,8 +104,12 @@ internal sealed partial class LocalPermissionBridge(
     /// Assigned by the orchestrator like <see cref="AttributeHandler"/>: receives the attributed
     /// agent id and whether a PTY vendor's hook just reported its turn ended (true) or a new one
     /// began (false). Null = relays are acknowledged and dropped.
-    /// <summary>The attributed agent, the verdict, and whether a child's hook gave it rather than the agent's own.</summary>
-    internal Action<string, bool, bool>? InputWaitHandler { get; set; }
+    internal Action<string, bool>? InputWaitHandler { get; set; }
+
+    /// Assigned by the orchestrator like <see cref="AttributeHandler"/>: receives the attributed
+    /// agent id when a subagent's hook, which names the subagent, reports a tool call or prompt.
+    /// Null = relays are acknowledged and dropped.
+    internal Action<string>? SubagentWorkHandler { get; set; }
 
     /// Assigned by the orchestrator like <see cref="AttributeHandler"/>: receives the attributed
     /// agent id when its hook reports the session started. Null = relays are acknowledged and dropped.
@@ -140,7 +143,7 @@ internal sealed partial class LocalPermissionBridge(
     /// envelope (session_id, tool_name, agent_id, cwd).</summary>
     internal const int MaxPermissionRequestBodyBytes = PermissionWire.MaxElementBytes * 2 + 4096;
 
-    static readonly object       PortClaimsLock = new();
+    static readonly Lock         PortClaimsLock = new();
     static readonly HashSet<int>  ClaimedPorts   = [];
 
     HttpListener?            _listener;
@@ -170,7 +173,7 @@ internal sealed partial class LocalPermissionBridge(
     // interactive prompt path. The token is a secret only the reviewer process holds, so an
     // interactive agent (which has only the shared token) can't reach the unattended path.
     readonly ConcurrentDictionary<string, ReviewerGrant> _reviewerTokens = new(StringComparer.Ordinal);
-    readonly object                                 _prefixLock     = new();
+    readonly Lock                                   _prefixLock     = new();
 
     /// <summary>
     /// Full URL the spawned CLI hook command should POST to. Includes the random per-run
@@ -761,7 +764,7 @@ internal sealed partial class LocalPermissionBridge(
                             var behavior = decided.Outcome == PolicyOutcome.Allow
                                 ? PermissionSettlements.Allow
                                 : PermissionSettlements.Deny;
-                            _decisionLog?.Record(new PermissionDecisionRecord(
+                            decisionLog?.Record(new PermissionDecisionRecord(
                                 time.GetUtcNow().ToString("O"), governed.AgentId, canonicalSessionId!, vendor,
                                 toolName ?? "", behavior, PermissionSettlements.SourcePolicy));
                             _ = server.AppendAgentRunEventAsync(governed.AgentId, decided.Event);
@@ -814,7 +817,7 @@ internal sealed partial class LocalPermissionBridge(
                     } catch (TimeoutException) {
                         if (_broker.TrySettle(pending.RequestId, PermissionSettlements.DenyDecision,
                                 PermissionSettlements.Deny, PermissionSettlements.SourceTimeout)) {
-                            _decisionLog?.Record(new PermissionDecisionRecord(
+                            decisionLog?.Record(new PermissionDecisionRecord(
                                 time.GetUtcNow().ToString("O"), pending.AgentId, pending.SessionId, pending.Vendor,
                                 pending.ToolName, PermissionSettlements.Deny, PermissionSettlements.SourceTimeout));
                             RecordRefusal(vendor, attributed, canonicalSessionId, node, toolName, toolInput, PermissionSettlements.Deny);
@@ -832,7 +835,7 @@ internal sealed partial class LocalPermissionBridge(
                         settlement = await settlementTask;
                     }
 
-                    _decisionLog?.Record(new PermissionDecisionRecord(
+                    decisionLog?.Record(new PermissionDecisionRecord(
                         time.GetUtcNow().ToString("O"), pending.AgentId, pending.SessionId, pending.Vendor,
                         pending.ToolName, settlement.Outcome, settlement.Source));
                     RecordRefusal(vendor, attributed, canonicalSessionId, node, toolName, toolInput, settlement.Decision.Behavior);
@@ -888,7 +891,7 @@ internal sealed partial class LocalPermissionBridge(
         var (input, inputOmitted)   = Bound(toolInput);
         var (sugg,  suggOmitted)    = Bound(suggestions);
         // Over-cap is dropped, not refused: the id only decorates a chat row.
-        var id = toolUseId is { Length: > 0 } t && Encoding.UTF8.GetByteCount(t) <= PermissionWire.MaxToolUseIdBytes ? t : null;
+        var id = toolUseId is { Length: > 0 } && Encoding.UTF8.GetByteCount(toolUseId) <= PermissionWire.MaxToolUseIdBytes ? toolUseId : null;
         return new PermissionPendingDto(requestId, agentId, sessionId, vendor, name, input, sugg, inputOmitted, suggOmitted, requestedAt, id,
             SupportsAllowOnce: vendor is "claude" or "codex", SupportsAllowAlways: vendor == "claude");
 
@@ -896,13 +899,67 @@ internal sealed partial class LocalPermissionBridge(
             el is { } e && Encoding.UTF8.GetByteCount(e.GetRawText()) > PermissionWire.MaxElementBytes ? (null, true) : (el, false);
     }
 
+    static readonly PermissionDecision InterruptDecision = PermissionSettlements.DenyDecision with { Message = "Interrupted in kcap" };
+
+    /// <summary>Holds a steered session's prompt, which its terminal shows as well, until a person answers it through kcap
+    /// or the terminal does. <c>Taken</c> false hands the prompt back to the terminal alone; a null <c>Output</c> leaves
+    /// it there, with nothing for the hook to print.</summary>
+    /// <param name="node">The hook's request, in the hosted bridge's shape.</param>
+    /// <param name="stillSteered">False once the attachment has ended or its owner may no longer answer remotely; read as
+    /// the prompt is registered.</param>
+    /// <param name="stillAttached">False once the attachment has ended; read once the hook has gone, when false means the
+    /// terminal answered nothing.</param>
+    /// <param name="hookGone">Cancelled when the hook's connection closes.</param>
+    internal async Task<(bool Taken, string? Output)> HoldSteeredAsync(
+            string agentId, string sessionId, JsonNode node, Func<bool> stillSteered, Func<bool> stillAttached,
+            CancellationToken hookGone, CancellationToken stopping) {
+        var toolName    = node["tool_name"] is JsonValue name && name.TryGetValue<string>(out var n) ? n : null;
+        var toolInput   = ExtractElement(node, "tool_input");
+        var suggestions = ExtractElement(node, "permission_suggestions");
+        var pending = BuildPending(Guid.NewGuid().ToString("N"), agentId, sessionId, "claude", toolName, toolInput, suggestions,
+            time.GetUtcNow().ToString("O"), ToolUseIdOf(node));
+        if (pending is null) return (false, null);
+
+        var settlementTask = _broker.Register(pending, SubagentIdOf(node));
+        // An attachment or a grant that ended before the prompt was registered withdrew nothing of it.
+        if (stillSteered()) _ = RunServerLegAsync(pending, toolName, toolInput, suggestions, settlementTask, stopping, steered: true);
+        else _broker.TrySettle(pending.RequestId, PermissionSettlements.DenyDecision, PermissionSettlements.Withdrawn, PermissionSettlements.SourceNoUi);
+
+        PermissionSettlement settlement;
+        using (var waiting = CancellationTokenSource.CreateLinkedTokenSource(hookGone, stopping)) {
+            try {
+                settlement = await settlementTask.WaitAsync(waiting.Token);
+            } catch (OperationCanceledException) {
+                var source = stopping.IsCancellationRequested ? PermissionSettlements.SourceDaemonShutdown
+                    : stillAttached()                         ? PermissionSettlements.SourceHookGone
+                    : PermissionSettlements.SourceAgentGone;
+                _broker.TrySettle(pending.RequestId, PermissionSettlements.DenyDecision, PermissionSettlements.Withdrawn, source, owesCall: false);
+                settlement = await settlementTask;
+            }
+        }
+
+        decisionLog?.Record(new PermissionDecisionRecord(
+            time.GetUtcNow().ToString("O"), pending.AgentId, pending.SessionId, pending.Vendor,
+            pending.ToolName, settlement.Outcome, settlement.Source));
+
+        return settlement switch {
+            { Source: PermissionSettlements.SourceApp or PermissionSettlements.SourceServer, Decision.Behavior: PermissionSettlements.Allow or PermissionSettlements.Deny }
+                => (true, BuildClaudeResponse(settlement.Decision, suggestions, toolName)),
+            { Source: PermissionSettlements.SourceInterrupted } => (true, BuildClaudeResponse(InterruptDecision, null, toolName, interrupt: true)),
+            { Source: PermissionSettlements.SourceNoUi or PermissionSettlements.SourceDaemonShutdown } => (false, null),
+            _ => (true, null),
+        };
+    }
+
     /// Everything that touches the server for one request. Total: every exit returns normally
     /// and the bridge never awaits it. The settlement continuation only WAKES a wait — the
     /// broker's TCS runs continuations asynchronously — while the `abandoned` predicate, read
     /// synchronously before the hub invoke, is what keeps a settled request off the wire.
+    /// <param name="steered">A steered prompt is never denied here: one nobody can answer through kcap goes back to its
+    /// terminal.</param>
     async Task RunServerLegAsync(
             PermissionPendingDto pending, string? toolName, JsonElement? toolInput, JsonElement? suggestions,
-            Task<PermissionSettlement> settlement, CancellationToken daemonToken) {
+            Task<PermissionSettlement> settlement, CancellationToken daemonToken, bool steered = false) {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(daemonToken);
         _ = settlement.ContinueWith(_ => { try { cts.Cancel(); } catch (ObjectDisposedException) { } }, TaskScheduler.Default);
         try {
@@ -910,7 +967,7 @@ internal sealed partial class LocalPermissionBridge(
             string serverRequestId;
             try {
                 serverRequestId = await server.BeginPermissionRequestAsync(
-                    pending.SessionId, toolName, toolInput, suggestions, cts.Token, () => settlement.IsCompleted);
+                    pending.SessionId, toolName, toolInput, suggestions, cts.Token, () => settlement.IsCompleted, pending.RequestId);
             } catch (OperationCanceledException) {
                 return; // shutdown, or the settlement woke the readiness wait: no server request exists
             } catch (PermissionRequestAbandonedException) {
@@ -918,7 +975,7 @@ internal sealed partial class LocalPermissionBridge(
             } catch (Exception ex) {
                 LogServerLegBeginFailed(logger, ex, pending.RequestId);
                 _broker.TrySettleIfNoSubscriber(pending.RequestId, PermissionSettlements.DenyDecision,
-                    PermissionSettlements.Deny, PermissionSettlements.SourceNoUi);
+                    steered ? PermissionSettlements.Withdrawn : PermissionSettlements.Deny, PermissionSettlements.SourceNoUi);
                 return;
             }
 
@@ -947,11 +1004,28 @@ internal sealed partial class LocalPermissionBridge(
         }
     }
 
+    /// A withdrawal is relayed only as what it proves. A finished call was allowed at the terminal, and a steered hook
+    /// that went away was denied there; the end of a turn, or the call's result in the transcript, proves neither, so
+    /// the server settles those from the transcript. A server too old to take a terminal's answer does the same. An
+    /// interrupt answers no prompt, so its card is cancelled, as when the agent goes away.
     async Task RelaySettlementAsync(PermissionPendingDto pending, string serverRequestId, PermissionSettlement settlement) {
-        if (settlement.Source == PermissionSettlements.SourceServer) return;
+        switch (settlement.Source) {
+            case PermissionSettlements.SourceServer or PermissionSettlements.SourceTurnEnded or PermissionSettlements.SourceTranscript:
+                return;
+            case PermissionSettlements.SourceToolSettled or PermissionSettlements.SourceHookGone:
+                var behavior = settlement.Source == PermissionSettlements.SourceToolSettled ? PermissionSettlements.Allow : PermissionSettlements.Deny;
+                if (await server.PermissionAnsweredAtTerminalAsync(pending.SessionId, serverRequestId, behavior) == ServerConnection.TerminalAnswerOutcome.NotSettled)
+                    LogTerminalAnswerNotSettled(logger, pending.RequestId, behavior);
+                return;
+        }
+
+        var decision = settlement.Source is PermissionSettlements.SourceAgentGone or PermissionSettlements.SourceDaemonShutdown
+                                         or PermissionSettlements.SourceInterrupted
+            ? new PermissionDecision(ServerConnection.AbandonedInteractionOutcome, null, null)
+            : settlement.Decision;
         var outcome = settlement.Source == PermissionSettlements.SourceApp
-            ? await server.RespondToPermissionAsync(pending.SessionId, serverRequestId, settlement.Decision)
-            : await server.SettleAsync(pending.SessionId, serverRequestId, settlement.Decision, settlement.Source);
+            ? await server.RespondToPermissionAsync(pending.SessionId, serverRequestId, decision)
+            : await server.SettleAsync(pending.SessionId, serverRequestId, decision, settlement.Source);
         switch (outcome.Kind) {
             case ServerConnection.RespondOutcomeKind.NotPending:
                 LogServerNoLongerHeld(logger, pending.RequestId, settlement.Decision.Behavior);
@@ -1151,7 +1225,7 @@ internal sealed partial class LocalPermissionBridge(
     /// a body it cannot read a session and a verdict from.
     /// </summary>
     async Task HandleInputWaitAsync(HttpListenerContext context, string path) {
-        if (await ReadRelayAsync(context, path, InputWaitSuffix, reviewerAllowed: true) is not (var node, var sessionId, _)) return;
+        if (await ReadRelayAsync(context, path, InputWaitSuffix, reviewerAllowed: true) is not var (node, sessionId, _)) return;
 
         var waiting = node["waiting"] is JsonValue verdict && verdict.TryGetValue<bool>(out var w) ? w : (bool?) null;
 
@@ -1161,8 +1235,14 @@ internal sealed partial class LocalPermissionBridge(
             return;
         }
 
+        // A Codex child's hooks name it in subagent_id. They are no turn of the agent's: a background child must not make a
+        // waiting agent read busy, and its stop is not the agent's turn end.
+        var child      = Str(node, "subagent_id") is { Length: > 0 };
         var attributed = AttributeHandler?.Invoke(new PermissionAttribution(Str(node, "agent_id"), sessionId, Str(node, "cwd")));
-        if (attributed is { } agent) InputWaitHandler?.Invoke(agent.AgentId, waiting.Value, Str(node, "subagent_id") is { Length: > 0 });
+        if (attributed is { } agent) {
+            if (!child) InputWaitHandler?.Invoke(agent.AgentId, waiting.Value);
+            else if (!waiting.Value) SubagentWorkHandler?.Invoke(agent.AgentId);
+        }
 
         Close(context, 204);
     }
@@ -1172,7 +1252,7 @@ internal sealed partial class LocalPermissionBridge(
     /// only, which is what a Claude reviewer holds too. Answers 204 whether or not the ladder placed
     /// the agent.
     async Task HandleSessionStartAsync(HttpListenerContext context, string path, CancellationToken ct) {
-        if (await ReadRelayAsync(context, path, SessionStartSuffix, reviewerAllowed: false) is not (var node, var sessionId, _)) return;
+        if (await ReadRelayAsync(context, path, SessionStartSuffix, reviewerAllowed: false) is not var (node, sessionId, _)) return;
 
         var query      = new PermissionAttribution(Str(node, "agent_id"), sessionId, Str(node, "cwd"));
         var attributed = AttributeHandler?.Invoke(query);
@@ -1191,14 +1271,25 @@ internal sealed partial class LocalPermissionBridge(
     /// Shared token only: an unattended reviewer has no prompt a human could have answered, so
     /// its token buys it no say over the interactive agents' prompts.
     async Task HandleToolSettledAsync(HttpListenerContext context, string path) {
-        if (await ReadRelayAsync(context, path, ToolSettledSuffix, reviewerAllowed: false) is not (var node, var sessionId, _)) return;
+        if (await ReadRelayAsync(context, path, ToolSettledSuffix, reviewerAllowed: false) is not var (node, sessionId, _)) return;
 
-        if (!TryScope(node, "tool_use_id", PermissionWire.MaxToolUseIdBytes, out var toolUseId)
-         || !TryScope(node, "subagent_id", PermissionWire.MaxAgentIdBytes, out var subagentId)) {
+        if (ReadToolSettled(node, sessionId) is not { } notice) {
             Close(context, 400);
 
             return;
         }
+
+        var attributed = AttributeHandler?.Invoke(new PermissionAttribution(Str(node, "agent_id"), sessionId, Str(node, "cwd")));
+        if (attributed is { } agent) ToolSettledHandler?.Invoke(agent.AgentId, notice);
+
+        Close(context, 204);
+    }
+
+    /// <summary>A hook's tool-settled body, or null when an id in it is not one a prompt could have been held under.</summary>
+    internal static ToolSettledNotice? ReadToolSettled(JsonObject node, string sessionId) {
+        if (!TryScope(node, "tool_use_id", PermissionWire.MaxToolUseIdBytes, out var toolUseId)
+         || !TryScope(node, "subagent_id", PermissionWire.MaxAgentIdBytes, out var subagentId))
+            return null;
 
         // Only a match key, never a scope: a name or input past the prompt's own caps was never
         // held, so it is dropped and the notice still retires by id.
@@ -1210,12 +1301,11 @@ internal sealed partial class LocalPermissionBridge(
         var sentAt = node["sent_at"] is JsonValue stamp && stamp.TryGetValue<long>(out var ms) && ms > 0
             ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : (DateTimeOffset?)null;
 
-        var attributed = AttributeHandler?.Invoke(new PermissionAttribution(Str(node, "agent_id"), sessionId, Str(node, "cwd")));
-        if (attributed is { } agent)
-            ToolSettledHandler?.Invoke(agent.AgentId, new ToolSettledNotice(sessionId, toolUseId, subagentId, toolName, toolInput, sentAt));
-
-        Close(context, 204);
+        return new ToolSettledNotice(sessionId, toolUseId, subagentId, toolName, toolInput, sentAt);
     }
+
+    /// <summary>A steered session's hook reported a finished call or turn under the attached agent.</summary>
+    internal void SettleSteered(string agentId, ToolSettledNotice notice) => _broker.WithdrawSettled(agentId, notice);
 
     /// A Claude subagent's hook reporting the subagent alive or gone: <c>/{token}/claude/subagent</c>
     /// with <c>session_id</c>, <c>subagent_id</c>, <c>live</c>, and the <c>agent_id</c>/<c>cwd</c> the
@@ -1224,7 +1314,7 @@ internal sealed partial class LocalPermissionBridge(
     /// report subagents. A missing or non-integer <c>sent_at</c> is stamped on arrival. Answers 204
     /// whether or not the ladder placed the agent.
     async Task HandleSubagentAsync(HttpListenerContext context, string path) {
-        if (await ReadRelayAsync(context, path, SubagentSuffix, reviewerAllowed: false) is not (var node, var sessionId, var vendor)) return;
+        if (await ReadRelayAsync(context, path, SubagentSuffix, reviewerAllowed: false) is not var (node, sessionId, vendor)) return;
 
         if (vendor is not "claude") {
             Close(context, 404);
@@ -1375,7 +1465,9 @@ internal sealed partial class LocalPermissionBridge(
             _        => throw new InvalidOperationException($"Unsupported vendor: {vendor}")
         };
 
-    static string BuildClaudeResponse(PermissionDecision decision, JsonElement? suggestions, string? toolName) {
+    /// <param name="interrupt">A deny that also ends the turn; for an interrupt only, since a late one stops a call the
+    /// terminal has just allowed.</param>
+    static string BuildClaudeResponse(PermissionDecision decision, JsonElement? suggestions, string? toolName, bool interrupt = false) {
         // Mirrors the server-side BuildHookResponse. The camelCase keys are Claude's own hook contract, outside kcap's
         // snake_case convention.
         var decisionNode = new JsonObject { ["behavior"] = decision.Behavior };
@@ -1384,6 +1476,7 @@ internal sealed partial class LocalPermissionBridge(
             decisionNode["updatedPermissions"] = updates;
         if (decision.UpdatedInput is { } ui) decisionNode["updatedInput"]         = JsonNode.Parse(ui.GetRawText());
         AddDenyMessage(decisionNode, decision);
+        if (interrupt) decisionNode["interrupt"] = true;
 
         var payload = new JsonObject {
             ["hookSpecificOutput"] = new JsonObject {
@@ -1474,4 +1567,7 @@ internal sealed partial class LocalPermissionBridge(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Relaying the local decision for permission request {RequestId} to the server failed: {Reason}")]
     static partial void LogRespondFailed(ILogger logger, string requestId, string reason);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "The server did not settle permission request {RequestId} as answered at the terminal ({Behavior}); it had already settled, or it no longer held the prompt")]
+    static partial void LogTerminalAnswerNotSettled(ILogger logger, string requestId, string behavior);
 }

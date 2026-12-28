@@ -442,8 +442,10 @@ public class MuseTranscriptEventsTests {
     /// <summary>A caller that starts projecting partway through a run hands the context what an earlier reader held.</summary>
     [Test]
     public async Task A_seeded_context_carries_its_pending_usage_onto_the_run() {
-        var ctx = new MuseContext { CurrentModel = "muse-spark-2" };
-        ctx.PendingUsage[Run] = new MusePendingUsage(10, 2, 3, 1, null, new HashSet<string>(StringComparer.Ordinal) { "earlier" });
+        var ctx = new MuseContext {
+            CurrentModel = "muse-spark-2",
+            PendingUsage = { [Run] = new MusePendingUsage(10, 2, 3, 1, null, new HashSet<string>(StringComparer.Ordinal) { "earlier" }) },
+        };
 
         await Assert.That(Usage(Events(ToolCalls, ctx).Single())).IsEqualTo((10, 2, 3, 1, ""));
     }
@@ -480,10 +482,12 @@ public class MuseTranscriptEventsTests {
         await Assert.That(TranscriptProjection.For("muse")).IsSameReferenceAs(MuseTranscriptEvents.Instance);
 
     static Struct Block(bool success, int? exitCode, string? reason) {
-        var block = new Struct();
-        block.Fields["success"]   = Value.ForBool(success);
-        block.Fields["exit_code"] = exitCode is { } code ? Value.ForNumber(code) : Value.ForNull();
-        block.Fields["reason"]    = reason is null ? Value.ForNull() : Value.ForString(reason);
-        return block;
+        return new Struct {
+            Fields = {
+                ["success"]   = Value.ForBool(success),
+                ["exit_code"] = exitCode is { } code ? Value.ForNumber(code) : Value.ForNull(),
+                ["reason"]    = reason is null ? Value.ForNull() : Value.ForString(reason),
+            },
+        };
     }
 }

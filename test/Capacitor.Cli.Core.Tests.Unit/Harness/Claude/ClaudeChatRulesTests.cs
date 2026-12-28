@@ -417,6 +417,19 @@ public class ClaudeChatRulesTests {
         await Assert.That(started.At).IsEqualTo(new DateTimeOffset(2026, 9, 17, 10, 0, 0, TimeSpan.Zero));
     }
 
+    /// Claude Code's shell on Windows is `PowerShell`, with its command in the same key: the call
+    /// opens the same shell run row, or the runs view shows no command at all for that session.
+    [Test]
+    public async Task A_PowerShell_call_starts_the_same_shell_run() {
+        const string call = """{"type":"assistant","timestamp":"2026-09-17T10:00:00Z","message":{"content":[{"type":"tool_use","id":"toolu_P","name":"PowerShell","input":{"command":"git status --short","description":"Show changes"}}]}}""";
+        var started = (RunSignal.Started)R(call).Runs.Single();
+        await Assert.That(started.CallId).IsEqualTo("toolu_P");
+        await Assert.That(started.Kind).IsEqualTo(RunKind.Shell);
+        await Assert.That(started.Provisional).IsTrue();
+        await Assert.That(started.Name).IsEqualTo("Show changes");
+        await Assert.That(started.Description).IsEqualTo("git status --short");
+    }
+
     /// A call without the flag still starts provisionally: a foreground command that hits its
     /// timeout is moved to the background, and only its result says so.
     [Test]

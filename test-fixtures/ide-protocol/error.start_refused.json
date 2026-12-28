@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 9,
+  "error": {
+    "code": -32005,
+    "message": "start_refused",
+    "data": {
+      "code": "denied_by_owner",
+      "reason": "launch_denied_by_owner: prompt_timeout"
+    }
+  }
+}

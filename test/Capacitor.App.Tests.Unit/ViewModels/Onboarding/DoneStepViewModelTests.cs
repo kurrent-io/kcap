@@ -222,7 +222,9 @@ public class DoneStepViewModelTests {
     [Test]
     [NotInParallel("AvaloniaSession")]
     [Arguments(true, false, null, "Ready", "Running", false)]
+    // A supervisor that is not a Scheduled Task reports "Installing…" until a problem or the readiness check says otherwise.
     [Arguments(false, false, null, "Finishing up", "Installing…", false)]
+    [Arguments(false, true, null, "Finishing up", "Installing…", false)]
     [Arguments(false, true, "The daemon service is not installed.", "Finishing up", "Installing…", false)]
     [Arguments(false, false, "The daemon install failed (verify_viability).", "One thing left", "Not running", true)]
     public async Task The_eyebrow_and_pill_follow_the_service(
@@ -237,6 +239,57 @@ public class DoneStepViewModelTests {
         await Assert.That(vm.ServiceStatus).IsEqualTo(pill);
         await Assert.That(vm.OffersFinishLater).IsEqualTo(finishLater);
         await Assert.That(vm.ServiceFailed).IsEqualTo(finishLater);
+    }
+
+    /// A Scheduled Task whose enabler reported nothing has no install to show, so its pill reads
+    /// "Checking…" rather than claiming one.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(false, false, null, "Checking…")]
+    [Arguments(false, true, null, "Installing…")]
+    [Arguments(false, false, "The daemon install failed (verify_viability).", "Not running")]
+    public async Task The_task_supervised_card_reads_checking_until_something_reports(
+            bool running, bool busy, string? problem, string pill) {
+        var vm = await AvaloniaSession.DispatchAsync(async () => {
+            var vm = new DoneStepViewModel(
+                () => Facts() with { DaemonRunning = running, DaemonBusy = busy, DaemonProblem = problem, ServiceRunsAsTask = true },
+                new RecordingUrlOpener());
+            await vm.OnEnterAsync(CancellationToken.None);
+            return vm;
+        });
+
+        await Assert.That(vm.ServiceStatus).IsEqualTo(pill);
+    }
+
+    /// A machine run by a Scheduled Task is told so, whichever way the daemon's own status read went.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_card_names_the_scheduled_task_that_runs_the_daemon(bool runsAsTask) {
+        var (titles, supervision, supervisionVisible, problemTitles) = await AvaloniaSession.DispatchAsync(async () => {
+            async Task<(string Title, string? Note, bool NoteVisible, string ProblemTitle)> For(bool running) {
+                var vm = new DoneStepViewModel(() => Facts() with { DaemonRunning = running, ServiceRunsAsTask = runsAsTask });
+                await vm.OnEnterAsync(CancellationToken.None);
+                return (vm.ServiceTitle, vm.ServiceSupervision, vm.ServiceSupervisionVisible, vm.ServiceProblemTitle);
+            }
+
+            var waiting = await For(false);
+            var running = await For(true);
+            return (new[] { waiting.Title, running.Title },
+                new[] { waiting.Note, running.Note },
+                new[] { waiting.NoteVisible, running.NoteVisible },
+                new[] { waiting.ProblemTitle, running.ProblemTitle });
+        });
+
+        var word     = runsAsTask ? "task" : "service";
+        var expected = $"Background {word}";
+        foreach (var title in titles) await Assert.That(title).IsEqualTo(expected);
+        foreach (var title in problemTitles) await Assert.That(title).IsEqualTo($"kcap couldn't start the background {word} on test-mac");
+
+        var note = runsAsTask ? DoneStepViewModel.ScheduledTaskNote : null;
+        foreach (var text in supervision) await Assert.That(text).IsEqualTo(note);
+        foreach (var visible in supervisionVisible) await Assert.That(visible).IsEqualTo(runsAsTask);
     }
 
     /// The problem is the card's, with the daemon's own account behind See details; Retry runs the enable

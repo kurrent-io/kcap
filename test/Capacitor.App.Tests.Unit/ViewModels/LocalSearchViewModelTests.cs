@@ -36,6 +36,8 @@ public class LocalSearchViewModelTests {
         /// What the server's embeddings report answers; asked again on every reconnect.
         public EmbeddingHealthAnswer? Health;
         public int HealthReads;
+        /// The vendor the server's background intelligence runs on; read whenever the built-in offer is looked up.
+        public string? IntelligenceVendor;
 
         public Harness(LocalEmbeddingSetting? setting, bool offered = true, TaskCompletionSource<LocalEmbeddingModelManifest?>? lookup = null,
                 EmbeddingHealthAnswer? health = null, IScheduler? reads = null, bool shown = true) {
@@ -54,7 +56,7 @@ public class LocalSearchViewModelTests {
             }, CancellationToken.None, reads ?? ImmediateScheduler.Instance, openSettings: OpenSettings, readHealth: _ => {
                 HealthReads++;
                 return Task.FromResult(Health);
-            });
+            }, readIntelligenceVendor: _ => Task.FromResult(IntelligenceVendor));
             if (shown) Vm.Shown();
         }
 
@@ -356,6 +358,33 @@ public class LocalSearchViewModelTests {
             h.Vm.Choice.UseKeyword = true;
 
             await Assert.That(h.Vm.CanApply).IsTrue();
+        });
+    }
+
+    /// <summary>Cohere is offered once a showing or a reconnect finds background intelligence on Cohere, applies with its
+    /// flag, and then reads as search by meaning with Cohere.</summary>
+    [Test]
+    public async Task Cohere_is_offered_while_intelligence_runs_on_cohere_and_applies_with_its_flag() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var h = new Harness(LocalEmbeddingSetting.Declined);
+
+            await Assert.That(h.Vm.Choice.CohereEnabled).IsFalse();
+
+            h.IntelligenceVendor = "cohere";
+            h.Status.OnNext(new(ServerLaneState.Retrying));
+            h.Status.OnNext(new(ServerLaneState.Connected));
+
+            await Assert.That(h.Vm.Choice.CohereEnabled).IsTrue();
+
+            h.Vm.Choice.UseCohere = true;
+            h.Setting = LocalEmbeddingSetting.Cohere;
+            await h.ApplyAsync(0, """{"v":1,"event":"embeddings_configured","provider":"cohere"}""", Reused, LocalSetupScript.Committed);
+
+            await Assert.That(h.Cli.SetupLocalEmbeddings).IsEquivalentTo([LocalEmbeddingChoice.Cohere], CollectionOrdering.Matching);
+            await Assert.That(h.Vm.Summary).IsEqualTo("Search by meaning with Cohere.");
+            await Assert.That(h.Vm.StateText).IsEqualTo("search by meaning");
+            await Assert.That(h.Vm.CurrentText).IsEqualTo("Searches by meaning with Cohere.");
+            await Assert.That(h.Vm.CanApply).IsFalse();
         });
     }
 

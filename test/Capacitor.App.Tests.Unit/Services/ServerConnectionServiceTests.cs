@@ -88,9 +88,43 @@ public class ServerConnectionServiceTests {
         await Assert.That(f.Reason).Contains("launch_denied_by_owner");
     }
 
+    /// The server sends activity nudges only to a connection that asked for them, and forgets the ask with the
+    /// connection. Once a watch holds, the lane nudges once itself: a move before it was sent to no one.
+    [Test]
+    public async Task Every_connection_watches_agent_activity_and_relays_its_nudges() {
+        await using var host = await HubTestHost.StartAsync();
+        await using var lane = Lane(host, [TimeSpan.FromMilliseconds(20)]);
+        var held = lane.AgentActivityChanged.Take(1).ToTask();
+        lane.Start();
+        await Next(lane.Status, s => s.State == ServerLaneState.Connected);
+        await held.WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.That(HubTestHost.ActivityWatches).IsEqualTo(1);
+
+        var nudge = lane.AgentActivityChanged.Take(1).ToTask();
+        await host.BroadcastAsync(HubBroadcasts.AgentActivityChanged);
+        await nudge.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await HubTestHost.DropConnectionsAsync();
+        await WaitUntilAsync(() => HubTestHost.ActivityWatches == 2, what: "a watch on the reconnected connection");
+    }
+
+    /// A watch the server fails to take on a connection that holds is asked for again; only the watch that holds
+    /// nudges the lane.
+    [Test]
+    public async Task A_watch_the_server_fails_to_take_is_asked_for_again() {
+        await using var host = await HubTestHost.StartAsync();
+        HubTestHost.ActivityWatchFailures = 2;
+        await using var lane = Lane(host, [TimeSpan.FromMilliseconds(20)]);
+        var held = lane.AgentActivityChanged.Take(1).ToTask();
+        lane.Start();
+        await held.WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.That(HubTestHost.ActivityWatches).IsEqualTo(3);
+    }
+
     /// Each push as the server sends it, one entry per HubBroadcasts name.
     static readonly Dictionary<string, object?[]> WirePushes = new() {
         [HubBroadcasts.AgentInstancesChanged]   = [],
+        [HubBroadcasts.AgentActivityChanged]    = [],
         [HubBroadcasts.DaemonsChanged]          = [],
         [HubBroadcasts.DaemonAccountsChanged]   = [],
         [HubBroadcasts.LaunchFailed]            = ["a1", "reason"],
@@ -276,7 +310,7 @@ public class ServerConnectionServiceTests {
         var hung = 0;
         var gate = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         var gateEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var host = await HubTestHost.StartAsync();
+        await using var host = await HubTestHost.StartAsync(admissionDelay: TimeSpan.FromMilliseconds(200));
         await using var lane = new ServerConnectionService(TimeProvider.System, host.Url, () => {
             if (Interlocked.Increment(ref attemptCallIndex) <= 2 || Interlocked.Exchange(ref hung, 1) == 1)
                 return Task.FromResult<string?>(null);
@@ -292,11 +326,14 @@ public class ServerConnectionServiceTests {
         await lane.RestartAsync().WaitAsync(TimeSpan.FromSeconds(5));
         await Next(lane.Status, s => s.State == ServerLaneState.Connected);
 
-        // Both hubs are connected here; only the live one's push may reach subscribers.
+        // Both hubs are connected here; only the live one's push may reach subscribers. The broadcast itself waits
+        // for one connection, which the retired hub already is, so it could go out before the live one is admitted.
+        await WaitUntilAsync(() => HubTestHost.AdmittedCount == 2, what: "both hubs admitted");
         var pings = 0;
         using (lane.AgentInstancesChanged.Subscribe(_ => Interlocked.Increment(ref pings))) {
             await host.BroadcastAsync(HubBroadcasts.AgentInstancesChanged);
-            await Task.Delay(500);
+            await WaitUntilAsync(() => Volatile.Read(ref pings) > 0, what: "the live hub's push");
+            await Task.Delay(300);
         }
         await Assert.That(Volatile.Read(ref pings)).IsEqualTo(1);
 

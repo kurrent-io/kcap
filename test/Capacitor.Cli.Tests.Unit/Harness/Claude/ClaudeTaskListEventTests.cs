@@ -15,33 +15,12 @@ public class ClaudeTaskListEventTests {
         return hook.ToJsonString();
     }
 
-    static JsonObject Todos(params string[] statuses) =>
-        new() { ["todos"] = new JsonArray(statuses.Select(s => (JsonNode) new JsonObject { ["content"] = "x", ["status"] = s }).ToArray()) };
-
     [Test]
-    public async Task TaskCreate_starts_the_list() {
-        var evt = ClaudeTaskListEvent.Parse(Payload("TaskCreate", new JsonObject { ["subject"] = "one" }));
-
-        await Assert.That(evt?.SessionId).IsEqualTo(Sid.Replace("-", ""));
-        await Assert.That(evt?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Created);
-        await Assert.That(evt?.FromLedger).IsFalse();
-    }
-
-    [Test]
-    public async Task Only_a_TaskUpdate_to_completed_counts() {
-        var completed = ClaudeTaskListEvent.Parse(Payload("TaskUpdate", new JsonObject { ["taskId"] = "1", ["status"] = "completed" }));
-        var started   = ClaudeTaskListEvent.Parse(Payload("TaskUpdate", new JsonObject { ["taskId"] = "1", ["status"] = "in_progress" }));
-
-        await Assert.That(completed?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
-        await Assert.That(started).IsNull();
-    }
-
-    [Test]
-    public async Task TodoWrite_completes_when_any_item_is_completed() {
-        await Assert.That(ClaudeTaskListEvent.Parse(Payload("TodoWrite", Todos("pending", "in_progress")))?.Kind)
-            .IsEqualTo(ClaudeTaskListEvent.Moment.Created);
-        await Assert.That(ClaudeTaskListEvent.Parse(Payload("TodoWrite", Todos("completed", "pending")))?.Kind)
-            .IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
+    [Arguments("TaskCreate")]
+    [Arguments("TaskUpdate")]
+    [Arguments("TodoWrite")]
+    public async Task The_harness_task_list_is_not_a_plan_moment(string tool) {
+        await Assert.That(ClaudeTaskListEvent.Parse(Payload(tool, new JsonObject { ["status"] = "completed" }))).IsNull();
     }
 
     [Test]
@@ -60,7 +39,7 @@ public class ClaudeTaskListEventTests {
 
     [Test]
     public async Task A_subagent_call_is_ignored() {
-        await Assert.That(ClaudeTaskListEvent.Parse(Payload("TaskCreate", agentId: "a1"))).IsNull();
+        await Assert.That(ClaudeTaskListEvent.Parse(Payload("mcp__kcap-plans__set_plan_tasks", agentId: "a1"))).IsNull();
     }
 
     [Test]
@@ -110,6 +89,18 @@ public class ClaudeTaskListEventTests {
             .IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
     }
 
+    /// Claude Code's shell on Windows is `PowerShell`, where `>>` appends a ledger line as it does in
+    /// Bash: a ledger written from one is still a plan moment.
+    [Test]
+    public async Task A_PowerShell_append_to_the_ledger_is_a_ledger_moment() {
+        var evt = ClaudeTaskListEvent.Parse(Payload("PowerShell", new JsonObject {
+            ["command"] = "git commit -q -m \"Add CI\"; echo \"Task 4: complete\" >> progress.md"
+        }));
+
+        await Assert.That(evt?.Kind).IsEqualTo(ClaudeTaskListEvent.Moment.Completed);
+        await Assert.That(evt?.FromLedger).IsTrue();
+    }
+
     [Test]
     [Arguments("mcp__kcap-plans__set_plan_tasks", "")]
     [Arguments("Bash", "echo 'Task 1: complete' >> progress.md")]
@@ -121,8 +112,10 @@ public class ClaudeTaskListEventTests {
     }
 
     [Test]
-    public async Task A_Bash_command_that_never_names_the_ledger_is_ignored() {
-        await Assert.That(ClaudeTaskListEvent.Parse(Payload("Bash", new JsonObject { ["command"] = "git commit -m complete" }))).IsNull();
+    [Arguments("Bash")]
+    [Arguments("PowerShell")]
+    public async Task A_shell_command_that_never_names_the_ledger_is_ignored(string tool) {
+        await Assert.That(ClaudeTaskListEvent.Parse(Payload(tool, new JsonObject { ["command"] = "git commit -m complete" }))).IsNull();
     }
 
     [Test]
@@ -189,7 +182,7 @@ public class ClaudeTaskListEventTests {
 
     [Test]
     public async Task The_nudge_names_the_tools_and_the_session() {
-        var nudge = new ClaudeTaskListEvent(Sid.Replace("-", ""), ClaudeTaskListEvent.Moment.Created).Nudge();
+        var nudge = new ClaudeTaskListEvent(Sid.Replace("-", ""), ClaudeTaskListEvent.Moment.Created, FromLedger: true).Nudge();
 
         await Assert.That(nudge).Contains("`set_plan_tasks`");
         await Assert.That(nudge).Contains("`update_plan_task`");
@@ -198,6 +191,6 @@ public class ClaudeTaskListEventTests {
 
     [Test]
     public async Task A_session_id_that_is_not_a_guid_suppresses_the_nudge() {
-        await Assert.That(new ClaudeTaskListEvent("ab`cd", ClaudeTaskListEvent.Moment.Created).Nudge()).IsNull();
+        await Assert.That(new ClaudeTaskListEvent("ab`cd", ClaudeTaskListEvent.Moment.Created, FromLedger: true).Nudge()).IsNull();
     }
 }

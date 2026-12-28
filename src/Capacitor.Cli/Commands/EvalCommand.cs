@@ -80,7 +80,7 @@ class EvalCommand(ProfileContext profiles, HarnessRegistry harnesses, ICapacitor
         }
 
         var result = await EvalService.RunAsync(
-            baseUrl, httpClient, profiles.Resolution.Profile, harnesses, sessionId, model, chain, thresholdBytes,
+            baseUrl, httpClient, profiles.Effective, harnesses, sessionId, model, chain, thresholdBytes,
             observer, time, questions: questions, repoContext: RepoEvalContextSource.For(config, time)
         );
 

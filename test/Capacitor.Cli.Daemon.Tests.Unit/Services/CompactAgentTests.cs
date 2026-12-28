@@ -163,4 +163,48 @@ public class CompactAgentTests {
         await Assert.That(server.InputRejections)
             .IsEquivalentTo([(cmd.DispatchId, "nobody", AgentOrchestrator.SendInputDropReason.UnknownAgent)]);
     }
+
+    static async Task<SendTextAckDto> CompactLocally(AgentOrchestrator orch, string agentId) {
+        using var ms = new MemoryStream();
+        await orch.HandleLocalCompactAsync(agentId, ms, CancellationToken.None);
+        ms.Position = 0;
+        var frame = await FrameCodec.ReadAsync(ms, CancellationToken.None);
+        await Assert.That(frame!.Type).IsEqualTo(FrameType.SendTextAck);
+
+        return System.Text.Json.JsonSerializer.Deserialize(frame.Text, InputIpcJsonContext.Default.SendTextAckDto)!;
+    }
+
+    /// <summary>The owner's local request goes through the same gate as the server's.</summary>
+    [Test]
+    public async Task A_local_request_has_the_command_typed_once_and_a_second_while_it_runs_refused() {
+        var server = new CaptureServerConnection();
+        var pty    = new RecordingPtyProcess();
+        await using var orch = Build(server);
+        var agent = orch.SeedAgentForTest("compact-local", pty: pty, vendor: "claude");
+
+        var first  = await CompactLocally(orch, agent.Id);
+        var second = await CompactLocally(orch, agent.Id);
+
+        await Assert.That(first).IsEqualTo(new SendTextAckDto(true, null, null, SendTextOutcomes.Delivered));
+        await Assert.That(second.Reason).IsEqualTo(SendTextReasons.CompactionRunning);
+        await Assert.That(Typed(pty)).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_local_request_meeting_a_dialog_is_refused() {
+        var pty = new RecordingPtyProcess();
+        await using var orch = Build(new CaptureServerConnection());
+        var agent = orch.SeedAgentForTest("compact-local-dialog", pty: pty, vendor: "claude");
+        agent.TerminalDialog = new TerminalDialogDto("Allow?", "", ["No", "Yes"], 0, "");
+
+        await Assert.That((await CompactLocally(orch, agent.Id)).Reason).IsEqualTo(SendTextReasons.PromptOpen);
+        await Assert.That(Typed(pty)).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_local_request_for_an_unknown_agent_is_refused() {
+        await using var orch = Build(new CaptureServerConnection());
+
+        await Assert.That((await CompactLocally(orch, "nobody")).Reason).IsEqualTo(SendTextReasons.NoSuchAgent);
+    }
 }

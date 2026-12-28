@@ -24,7 +24,7 @@ public class RailRowAccessibilitySmokeTests {
         rail.State = RailState.All;
         var now = DateTimeOffset.UtcNow;
         directory.Rows.AddOrUpdate(AgentRow.FromServer(new RepoSessionDto {
-            SessionId = "s1", Status = "active", AccessLevel = "full", Vendor = "claude", Title = "Quiet session",
+            SessionId = "s1", Status = "active", Vendor = "claude", Title = "Quiet session",
             StartedAt = now.AddHours(-3), LastActivityAt = now.AddHours(-2), Stale = true,
             Repo = new() { Hash = "h", Owner = "acme", Name = "alpha" },
         }, hostedPresentation: false));

@@ -43,11 +43,10 @@ public partial class SessionTitleEditor : UserControl {
                 SyncRenameHelp();
                 break;
             case nameof(SessionTitleEditorViewModel.IsEditing) when model.IsEditing:
-                _endedByKey = false;
                 FocusInput(model, selectAll: true);
                 break;
             case nameof(SessionTitleEditorViewModel.IsEditing) when EditHoldsFocus():
-                var method = _endedByKey ? NavigationMethod.Tab : NavigationMethod.Unspecified;
+                var method = InputModality.Method();
                 Dispatcher.UIThread.Post(() => {
                     if (ReferenceEquals(model, _model) && TitleText.Focusable) TitleText.Focus(method);
                 }, DispatcherPriority.Loaded);
@@ -64,9 +63,6 @@ public partial class SessionTitleEditor : UserControl {
             TitleInput.Focus();
             if (selectAll) TitleInput.SelectAll();
         }, DispatcherPriority.Loaded);
-
-    // Set when Enter or Escape ends the edit, so the title it returns to shows keyboard focus.
-    bool _endedByKey;
 
     // A save disables the field, which drops its focus to nothing; focus somewhere else was the user's choice.
     bool EditHoldsFocus() =>
@@ -95,7 +91,6 @@ public partial class SessionTitleEditor : UserControl {
         };
         if (command is null) return;
         e.Handled = true;
-        _endedByKey = true;
         Run(command);
     }
 

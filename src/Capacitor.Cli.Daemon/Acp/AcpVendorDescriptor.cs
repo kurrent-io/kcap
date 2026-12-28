@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Daemon.Harness.Grok;
 using Capacitor.Cli.Daemon.Harness.Kiro;
+using Capacitor.Cli.Daemon.Harness.MistralVibe;
 using Capacitor.Cli.Daemon.Harness.OpenCode;
 
 namespace Capacitor.Cli.Daemon.Acp;
@@ -28,9 +29,12 @@ internal enum AcpUnattendedInteractionPolicy {
     Fail,
 
     /// <summary>Approve a frame that names only tools this launch injected; fail every other frame.
-    /// For a vendor that prompts for a trusted tool anyway, as Kiro intermittently does. See
-    /// <see cref="UnattendedToolAdmission"/>.</summary>
-    AllowlistedAutoApprove
+    /// For a vendor that prompts for a trusted tool anyway.</summary>
+    AllowlistedAutoApprove,
+
+    /// <summary>Approve a call for a tool this launch trusts and refuse every other request without ending the
+    /// reviewer. For a vendor that carries on after a refusal, as Mistral Vibe and Kiro do.</summary>
+    RejectAndContinue
 }
 
 /// <summary>The security boundary used to serve borrowed-checkout context without exposing the
@@ -70,6 +74,10 @@ internal sealed record AcpVendorDescriptor {
     public ImmutableArray<string>      Argv                   { get; }
     public ImmutableArray<string>      UnattendedTrustArgv    { get; }
 
+    /// <summary>Trusts the workspace of an interactive launch the daemon's owner started, for a vendor that refuses a
+    /// session in an untrusted folder. Never passed for a PR review, whose checkout the owner did not write.</summary>
+    public ImmutableArray<string>      OwnerTrustArgv         { get; }
+
     /// <summary>Builds the unattended trust argv from the launch's own injected MCP specs, for a vendor
     /// whose trust list must name each injected server's per-launch wire name (Kiro). Mutually exclusive
     /// with <see cref="UnattendedTrustArgv"/>.</summary>
@@ -103,6 +111,11 @@ internal sealed record AcpVendorDescriptor {
     /// graceful stop than on a crash, so this is decided apart from <see cref="SupportsReconnectResume"/>.</summary>
     public bool                        SupportsRestartResume { get; }
 
+    /// <summary>Whether an agent that was waiting when the daemon restarted comes back waiting, with no turn. The
+    /// answer to <c>session/load</c> is then the only proof of the reopen, and the agent is not told that a process it
+    /// left in the background died.</summary>
+    public bool                        ResumesIdleWithoutPrompt { get; }
+
     /// <summary>Builds the <c>_meta</c> sent on <c>session/new</c> for an interactive (false) or review
     /// (true) launch, fresh per launch so no launch can alter another's. Null sends none.</summary>
     public Func<bool, JsonObject>?      SessionNewMeta { get; }
@@ -111,9 +124,13 @@ internal sealed record AcpVendorDescriptor {
     /// required by that policy and unused by every other.</summary>
     public UnattendedToolAdmitter?      ToolAdmitter { get; }
 
-    /// <summary>Reads a turn's token usage from a notification other than <c>session/update</c>, for a
+    /// <summary>Reads a turn's usage from a notification other than <c>session/update</c>, for a
     /// vendor that reports it on its own extension method. Null for every vendor that does not.</summary>
     public Func<Core.Acp.AcpNotification, IReadOnlyList<Core.AcpEventEnvelope>>? TurnUsageReader { get; }
+
+    /// <summary>Whether the <c>usage</c> on this vendor's <c>session/prompt</c> response is the total for its
+    /// process so far rather than the turn's own. A probe needs two turns to tell them apart.</summary>
+    public bool PromptUsageIsRunningTotal { get; }
 
     /// <summary>Reads a subagent's start or finish from a vendor notification, for a vendor that runs
     /// subagents as child sessions on the same connection. Null for every vendor that does not, whose
@@ -129,6 +146,14 @@ internal sealed record AcpVendorDescriptor {
     /// </summary>
     public bool                         CompletesPermissionToolCall { get; }
 
+    /// <summary>Builds the check for a command the vendor reports as completed whatever it exited with. Null for a
+    /// vendor whose own report says the command failed.</summary>
+    public Func<Core.UserHome, AcpFailedCommandReader>? FailedCommandReader { get; }
+
+    /// <summary>The mode <c>session/new</c> must report before an unattended launch is prompted; null when
+    /// the launch doesn't depend on one.</summary>
+    public string? UnattendedSessionMode { get; }
+
     public AcpVendorDescriptor(
             HarnessId                   Harness,
             ImmutableArray<string>      Argv,
@@ -142,17 +167,23 @@ internal sealed record AcpVendorDescriptor {
             AcpBorrowedReviewContainment BorrowedReviewContainment = AcpBorrowedReviewContainment.None,
             bool                        SupportsReconnectResume = false,
             bool                        SupportsRestartResume = false,
+            bool                        ResumesIdleWithoutPrompt = false,
             Func<IReadOnlyList<Core.Acp.AcpMcpServerSpec>, LaunchIdentity, ImmutableArray<string>>?
                                         UnattendedTrustArgvBuilder = null,
             Func<bool, JsonObject>?     SessionNewMeta = null,
             UnattendedToolAdmitter?     ToolAdmitter = null,
             Func<Core.Acp.AcpNotification, IReadOnlyList<Core.AcpEventEnvelope>>?
                                         TurnUsageReader = null,
+            bool                        PromptUsageIsRunningTotal = false,
             Func<Core.Acp.AcpNotification, AcpSubagentSignal?>?
                                         SubagentReader = null,
             AcpQuestionProtocol?        QuestionProtocol = null,
             bool                        CompletesPermissionToolCall = false,
-            bool                        InjectsKcapMcpServers = false
+            bool                        InjectsKcapMcpServers = false,
+            Func<Core.UserHome, AcpFailedCommandReader>?
+                                        FailedCommandReader = null,
+            string?                     UnattendedSessionMode = null,
+            ImmutableArray<string>      OwnerTrustArgv = default
         ) {
         // Set first: every check below names {Vendor}, which derives from this.
         this.Harness = Harness;
@@ -206,17 +237,29 @@ internal sealed record AcpVendorDescriptor {
         this.BorrowedReviewContainment = BorrowedReviewContainment;
         this.SupportsReconnectResume = SupportsReconnectResume;
         this.SupportsRestartResume   = SupportsRestartResume;
+        this.ResumesIdleWithoutPrompt = ResumesIdleWithoutPrompt;
         this.SessionNewMeta = SessionNewMeta;
         this.ToolAdmitter   = ToolAdmitter;
         this.TurnUsageReader = TurnUsageReader;
+        this.PromptUsageIsRunningTotal = PromptUsageIsRunningTotal;
         this.SubagentReader  = SubagentReader;
         this.QuestionProtocol = QuestionProtocol;
         this.CompletesPermissionToolCall = CompletesPermissionToolCall;
+        this.FailedCommandReader = FailedCommandReader;
+        this.UnattendedSessionMode = UnattendedSessionMode;
+        this.OwnerTrustArgv        = OwnerTrustArgv.IsDefault ? ImmutableArray<string>.Empty : OwnerTrustArgv;
 
         if (UnattendedInteractionPolicy == AcpUnattendedInteractionPolicy.AllowlistedAutoApprove && ToolAdmitter is null)
             throw new ArgumentException(
                 $"{nameof(AcpUnattendedInteractionPolicy.AllowlistedAutoApprove)} requires a {nameof(ToolAdmitter)} (vendor: {Vendor}).",
                 nameof(ToolAdmitter));
+
+        if (UnattendedInteractionPolicy == AcpUnattendedInteractionPolicy.RejectAndContinue
+         && (ToolAdmitter is null || (ToolAdmitter.IsAdmitted is null && !CompletesPermissionToolCall)))
+            throw new ArgumentException(
+                $"{nameof(AcpUnattendedInteractionPolicy.RejectAndContinue)} requires a {nameof(ToolAdmitter)} that reads the request, or {nameof(CompletesPermissionToolCall)} with one that does not (vendor: {Vendor}).",
+                nameof(UnattendedInteractionPolicy));
+
         this.ReviewFlowMcpTransport = ReviewFlowMcpTransport switch {
             AcpReviewFlowMcpTransport.Default when SupportsMcpServers => AcpReviewFlowMcpTransport.SessionNew,
             AcpReviewFlowMcpTransport.Default                         => AcpReviewFlowMcpTransport.Unsupported,
@@ -245,6 +288,8 @@ internal static class AcpVendorDescriptors {
         Harness:             HarnessId.Cursor,
         Argv:                ["acp"],
         UnattendedTrustArgv: ["--force", "--approve-mcps", "--trust"],
+        // Cursor stores the trust for this exact folder, so a resume there needs no flag.
+        OwnerTrustArgv:      ["--trust"],
         SupportsUnattended:  true,
         ModelSelector:       ConfigOptionModelSelector.Instance,
         SupportsMcpServers:  true,
@@ -269,6 +314,7 @@ internal static class AcpVendorDescriptors {
         Argv:                ["--acp", "--stdio"],
         UnattendedTrustArgv: ["--allow-all-tools", "--no-ask-user", "--no-custom-instructions", "--disable-builtin-mcps"],
         SupportsUnattended:  true,
+        PromptUsageIsRunningTotal: true,
         ModelSelector:       ConfigOptionModelSelector.Instance,
         SupportsMcpServers:  false,
         ReviewFlowMcpTransport: AcpReviewFlowMcpTransport.CopilotAdditionalConfig,
@@ -301,17 +347,21 @@ internal static class AcpVendorDescriptors {
         UnattendedTrustArgv:        [],
         UnattendedTrustArgvBuilder: KiroReviewerTrustList.BuildArgv,
         SupportsUnattended:  true,
-        // kiro-cli 2.16.0 intermittently asks permission for a tool in its own --trust-tools, so Fail would
-        // reap the reviewer on the call that delivers its result, and AutoApprove would approve
-        // out-of-surface requests too.
-        UnattendedInteractionPolicy: AcpUnattendedInteractionPolicy.AllowlistedAutoApprove,
+        SupportsBorrowedReviewFlow: true,
+        BorrowedReviewContainment: AcpBorrowedReviewContainment.IndependentSnapshot,
+        // kiro-cli asks permission for a tool in its own --trust-tools now and then, and for a shell command
+        // whenever the model prefers one to fs_read. Told no, it reads the file with fs_read instead.
+        UnattendedInteractionPolicy: AcpUnattendedInteractionPolicy.RejectAndContinue,
         ToolAdmitter:        UnattendedToolAdmitter.Kiro,
         ModelSelector:       SetModelSelector.Instance,
         SupportsMcpServers:  true,
         ReviewFlowMcpTransport: AcpReviewFlowMcpTransport.SessionNew,
-        // Ineligible: after a SIGKILLed owner, session/load fails on a durable stale-owner lock ("Session is
-        // active in another process") that no retry clears.
-        SupportsReconnectResume: false
+        // `kiro-cli acp` runs the agent in a child process. Before 3.12.0 that child outlives it holding the
+        // session lock, and session/load is refused until a tree kill ends it.
+        SupportsReconnectResume: true,
+        SupportsRestartResume:   true,
+        ResumesIdleWithoutPrompt: true,
+        TurnUsageReader:     KiroAcpUsage.ReadMetadata
     );
 
     /// <summary>SST OpenCode as an ACP hosted agent (<c>opencode acp</c>), interactive and as an
@@ -407,18 +457,22 @@ internal static class AcpVendorDescriptors {
         SupportsReconnectResume: true
     );
 
-    /// <summary>Mistral Vibe through <c>vibe-acp</c>, which takes no arguments. Interactive hosting only:
-    /// no unattended reviewer has been measured, so none is offered. Its model is a standard
-    /// <c>category: "model"</c> config option.</summary>
+    /// <summary>Mistral Vibe through <c>vibe-acp</c>, which takes no arguments. A review launch is shaped by its
+    /// environment (<see cref="MistralVibeReviewerLaunch"/>) and runs in a daemon-owned worktree only. Its
+    /// model is a standard <c>category: "model"</c> config option.</summary>
     public static readonly AcpVendorDescriptor MistralVibe = new(
         Harness:             HarnessId.MistralVibe,
         Argv:                [],
         UnattendedTrustArgv: [],
-        SupportsUnattended:  false,
+        SupportsUnattended:  true,
+        UnattendedInteractionPolicy: AcpUnattendedInteractionPolicy.RejectAndContinue,
+        ToolAdmitter:          MistralVibeReviewerLaunch.Admitter,
+        UnattendedSessionMode: MistralVibeReviewerLaunch.Mode,
         ModelSelector:       ConfigOptionModelSelector.Instance,
         SupportsMcpServers:  true,
         // vibe-acp 3.0.1 sends a permission request's toolCall as {toolCallId} alone.
         CompletesPermissionToolCall: true,
+        FailedCommandReader: MistralVibeCommandOutcome.For,
         // Both resume probes pass on vibe-acp 3.0.1: session/load replays before its response after a
         // tree kill mid-turn and after a graceful stop, and the reloaded session recalls its history.
         SupportsReconnectResume: true,

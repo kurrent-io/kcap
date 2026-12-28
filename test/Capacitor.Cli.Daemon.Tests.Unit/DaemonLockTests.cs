@@ -40,15 +40,19 @@ public class DaemonLockTests {
         await Assert.That(reacquired!.InstanceId).IsNotEqualTo(expected);
     }
 
+    /// <summary>A contended acquire is not a successor, so it must leave the live daemon's queued restart alone:
+    /// the clear belongs to the holder that wins the name, not to an attempt that fails.</summary>
     [Test]
     public async Task TryAcquire_OnSameName_WhileHeld_Fails() {
         using var daemons = new TempDaemonStore();
 
         using var first = DaemonLock.TryAcquire(daemons.Store, "alpha");
         await Assert.That(first).IsNotNull();
+        DaemonRestartMarker.Write(daemons.Store, "alpha", new DaemonRestartMarker("0.4.11", DaemonRestartMarker.Requested, DateTimeOffset.UnixEpoch));
 
         var second = DaemonLock.TryAcquire(daemons.Store, "alpha");
         await Assert.That(second).IsNull();
+        await Assert.That(DaemonRestartMarker.TryRead(daemons.Store, "alpha")).IsNotNull();
     }
 
     [Test]
@@ -162,6 +166,39 @@ public class DaemonLockTests {
         await Assert.That(l).IsNotNull();
 
         await Assert.That(DaemonVersionMarker.TryRead(daemons.Store, "alpha")).IsEqualTo("0.4.11+sha.abc1234");
+    }
+
+    /// <summary>Holding the name proves the predecessor is gone, so a restart it queued has fired and its marker goes
+    /// with the acquire — otherwise <c>kcap daemon status</c> reports one pending against the new pid for its whole
+    /// startup.</summary>
+    [Test]
+    public async Task TryAcquire_ClearsTheRestartMarkerItFinds() {
+        using var daemons = new TempDaemonStore();
+        DaemonRestartMarker.Write(daemons.Store, "alpha", new DaemonRestartMarker("0.4.10", DaemonRestartMarker.Requested, DateTimeOffset.UnixEpoch));
+
+        using var l = DaemonLock.TryAcquire(daemons.Store, "alpha", "0.4.11");
+
+        await Assert.That(l).IsNotNull();
+        await Assert.That(DaemonRestartMarker.TryRead(daemons.Store, "alpha")).IsNull();
+    }
+
+    /// <summary>A restart queued after the acquire is a live request for this daemon, so only the next acquire ends
+    /// it.</summary>
+    [Test]
+    public async Task TryAcquire_LeavesARestartMarkerQueuedAfterwards() {
+        using var daemons = new TempDaemonStore();
+
+        var first = DaemonLock.TryAcquire(daemons.Store, "alpha", "0.4.11");
+        await Assert.That(first).IsNotNull();
+        DaemonRestartMarker.Write(daemons.Store, "alpha", new DaemonRestartMarker("0.4.11", DaemonRestartMarker.TurnBoundary, DateTimeOffset.UnixEpoch));
+
+        await Assert.That(DaemonRestartMarker.TryRead(daemons.Store, "alpha")).IsNotNull();
+
+        first!.Dispose();
+        using var second = DaemonLock.TryAcquire(daemons.Store, "alpha", "0.4.11");
+
+        await Assert.That(second).IsNotNull();
+        await Assert.That(DaemonRestartMarker.TryRead(daemons.Store, "alpha")).IsNull();
     }
 
     /// <summary>A clean stop takes the recording marker with it, so terminal hooks open no socket to a daemon that has gone.</summary>

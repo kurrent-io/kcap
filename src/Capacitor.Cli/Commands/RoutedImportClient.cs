@@ -3,10 +3,12 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Recording;
 
 namespace Capacitor.Cli.Commands;
 
-/// <summary>The two server calls every routed import source makes: the transcript watermark probe and a synthetic hook post.</summary>
+/// <summary>The server calls the routed import sources share: the transcript watermark probe and the synthetic hook posts.</summary>
 internal sealed class RoutedImportClient(HttpClient http, TimeProvider time, string baseUrl) {
     /// <summary>The highest line the server holds for the session, or for one agent's stream within it; null when it holds none.</summary>
     /// <exception cref="SessionDeletedException">The server deleted the session.</exception>
@@ -35,6 +37,17 @@ internal sealed class RoutedImportClient(HttpClient http, TimeProvider time, str
             ? ln.GetInt32()
             : null;
     }
+
+    /// <summary>Names the session's repository on a transcript batch that carries nothing else, for a vendor whose
+    /// session-start route takes none; true only on a success status.</summary>
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled.</exception>
+    public Task<bool> PostRepositoryAsync(string sessionId, HarnessId vendor, RepositoryPayload repository, CancellationToken ct) =>
+        PostSyntheticHookAsync("transcript", new JsonObject {
+            ["session_id"] = sessionId,
+            ["lines"]      = new JsonArray(),
+            ["vendor"]     = vendor.VendorId,
+            ["repository"] = RepositoryDetection.BuildRepositoryNode(repository),
+        }, ct);
 
     /// <summary>Posts <paramref name="payload"/> to <c>/hooks/{route}</c>; true only on a success status.</summary>
     /// <exception cref="OperationCanceledException"><paramref name="ct"/> was cancelled: a cancelled import, not a failed post.</exception>

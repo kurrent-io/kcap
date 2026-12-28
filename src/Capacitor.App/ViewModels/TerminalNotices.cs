@@ -34,7 +34,7 @@ public static class TerminalNotices {
     /// A session a daemon restart stopped and did not resume: it has no process, so neither its
     /// terminal nor its chat has anything to wait for.
     public static SessionConnectionPresentation NotResumed(string? reason) =>
-        new("This session wasn’t resumed", InterruptedDetail(reason), false);
+        new("This session wasn’t resumed", InterruptedDetail(reason), false) { IsInterrupted = true };
 
     public static string InterruptedDetail(string? reason) =>
         (InterruptionReasons.Describe(reason) ?? "The daemon restarted without resuming this session") +

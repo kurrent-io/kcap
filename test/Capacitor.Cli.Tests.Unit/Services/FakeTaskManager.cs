@@ -12,6 +12,10 @@ sealed class FakeTaskManager : IServiceManager {
     public bool RefuseUninstall;
     public bool RefuseInstall;
     public bool DaemonStopFails;
+    /// <summary>What <see cref="CaptureUnit"/> answers for an installed task; null stands for one that cannot be read.</summary>
+    public IUnitCapture? Capture;
+    public bool RefusePutBack;
+    public bool StartThrows;
 
     public string Describe() => "fake task";
     public string UnitDirectory => "";
@@ -34,6 +38,19 @@ sealed class FakeTaskManager : IServiceManager {
         return true;
     }
 
+    public IUnitCapture? CaptureUnit(string serviceId) => Installed.Contains(serviceId) ? Capture : null;
+
+    public bool PutBackUnit(string serviceId, IUnitCapture capture, out string? error) {
+        Calls.Add($"put back {serviceId}");
+        if (RefusePutBack || !ReferenceEquals(capture, Capture)) {
+            error = "access is denied";
+            return false;
+        }
+        Installed.Add(serviceId);
+        error = null;
+        return true;
+    }
+
     public void WriteAndBootstrap(ServiceSpec spec) => Install(spec, true, out _);
 
     public bool Uninstall(string serviceId, out string? error) {
@@ -45,6 +62,7 @@ sealed class FakeTaskManager : IServiceManager {
 
     public bool Start(string serviceId, out string? error) {
         Calls.Add($"start {serviceId}");
+        if (StartThrows) throw new InvalidOperationException("schtasks /Run failed (exit 1): access is denied");
         error = null;
         return true;
     }

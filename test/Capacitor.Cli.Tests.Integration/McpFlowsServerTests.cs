@@ -275,8 +275,8 @@ public class McpFlowsServerTests : IAsyncDisposable {
             await Assert.That(result).IsNotNull();
             await Assert.That(result!["serverInfo"]?["name"]?.GetValue<string>()).IsEqualTo("kcap-flows");
             await Assert.That(result["protocolVersion"]?.GetValue<string>()).IsEqualTo("2024-11-05");
-            // flows deliberately omits server-level instructions — no routing to a paid
-            // hosted reviewer — so the field must be omitted, not empty.
+            // A terminal session gets no instructions: only a hosted agent is told how to wait, and nothing
+            // here routes to a paid hosted reviewer. The field must be omitted, not empty.
             await Assert.That(result["instructions"]).IsNull();
         } finally {
             await ShutdownAsync(proc);

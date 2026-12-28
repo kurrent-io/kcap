@@ -1,0 +1,119 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="clr-namespace:Capacitor.App.Views"
+             x:Class="Capacitor.App.Views.CommandPalette">
+    <!-- Session search's interaction: the query box keeps focus, rows are not focusable, and the
+         highlight alone paints a row. The card is opaque: it floats over the whole window, where
+         glass would pick up whichever pane lies beneath it. -->
+    <UserControl.Styles>
+        <Style Selector="Border.paletteCard">
+            <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="BoxShadow" Value="0 12 32 0 #33000000" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Border.paletteCard">
+            <Setter Property="CornerRadius" Value="14" />
+            <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerShadow}" />
+        </Style>
+        <Style Selector="Border.paletteFooter">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+            <Setter Property="BorderThickness" Value="0,1,0,0" />
+        </Style>
+
+        <Style Selector="Button.paletteResult">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="MinHeight" Value="{StaticResource KcapMinTargetSize}" />
+            <Setter Property="Focusable" Value="False" />
+        </Style>
+        <!-- The rim is reserved at rest so selecting a row does not shift it; selection is fill, rim and ink. -->
+        <Style Selector="Button.paletteResult /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.paletteResult:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.paletteResult.highlighted /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.paletteResult.highlighted:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.paletteResult">
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.paletteResult.highlighted TextBlock.paletteTitle">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="Button.paletteResult views|AppIcon.paletteIcon">
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+        </Style>
+        <Style Selector="Button.paletteResult.highlighted views|AppIcon.paletteIcon">
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector="TextBlock.paletteTitle">
+            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+        <Style Selector="TextBlock.paletteShortcut">
+            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.paletteResult.highlighted TextBlock.paletteShortcut">
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector="TextBlock.paletteHeadingDetail">
+            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+        <Style Selector="Border.paletteDivider">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Background" Value="{StaticResource KcapBorderBrush}" />
+            <Setter Property="Margin" Value="10,6,10,4" />
+        </Style>
+    </UserControl.Styles>
+
+    <Panel>
+        <Border x:Name="Backdrop" Background="{DynamicResource KcapModernBackdropScrimBrush}" PointerPressed="OnBackdropPressed" />
+        <Border Classes="paletteCard" VerticalAlignment="Top" MaxWidth="600" Margin="24,44,24,44"
+                AutomationProperties.Name="Command palette" AutomationProperties.LandmarkType="Search">
+            <Border CornerRadius="{Binding $parent[Border].CornerRadius}" ClipToBounds="True">
+                <Grid RowDefinitions="Auto,Auto,*,Auto">
+                    <Grid Height="52" ColumnDefinitions="Auto,*,Auto" Margin="14,0">
+                        <views:AppIcon Kind="Search" Size="16" Foreground="{StaticResource KcapMutedBrush}" />
+                        <TextBox x:Name="Query" Grid.Column="1" Classes="kcapEmbedded" Margin="8,0"
+                                 VerticalAlignment="Center" PlaceholderText="Search commands…"
+                                 AutomationProperties.Name="Search commands"
+                                 AutomationProperties.HelpText="Type to filter the commands. Up and Down choose one, Enter runs it, and Escape closes the palette."
+                                 TextChanged="OnQueryChanged" />
+                        <Button x:Name="EscapeChip" Grid.Column="2" Classes="kcapChip" Content="esc"
+                                Padding="6,2" MinHeight="{StaticResource KcapMinTargetSize}" VerticalContentAlignment="Center" FontSize="{StaticResource KcapFontSizeCaption}" CornerRadius="5" Focusable="False"
+                                VerticalAlignment="Center" AutomationProperties.Name="Close command palette" Click="OnCloseClick" />
+                    </Grid>
+                    <Border Grid.Row="1" Height="1" Background="{StaticResource KcapBorderBrush}" />
+                    <ScrollViewer x:Name="ResultsScroll" Grid.Row="2" Padding="6,4,6,6"
+                                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" AllowAutoHide="False">
+                        <Panel>
+                            <StackPanel x:Name="Results" Spacing="1" />
+                            <TextBlock x:Name="EmptyResults" Text="No matching commands" Margin="10,10" IsVisible="False"
+                                       FontSize="{StaticResource KcapFontSizeBody}" Foreground="{StaticResource KcapMutedBrush}" />
+                        </Panel>
+                    </ScrollViewer>
+                    <Border Grid.Row="3" Classes="paletteFooter" Padding="14,7">
+                        <TextBlock Text="↑↓ move · ↵ run · esc close" HorizontalAlignment="Center"
+                                   FontSize="{StaticResource KcapFontSizeCaption}" Foreground="{StaticResource KcapFaintBrush}"
+                                   AutomationProperties.AccessibilityView="Raw" />
+                    </Border>
+                </Grid>
+            </Border>
+        </Border>
+    </Panel>
+</UserControl>

@@ -2,14 +2,18 @@
 name: plans
 description: >-
   This skill should be used whenever you write or read a plan, spec or design
-  document, when you start executing a plan, and whenever a task list, todo
-  list or checklist comes up — yours or the user's. It says how to record the
+  document, when you start executing a plan, and when that plan's task list or
+  checklist comes up. It says how to record the
   plan and its tasks in kcap through the `kcap mcp plans` MCP
   tools, so progress shows in the session view and survives context
   compaction.
 ---
 
 # Plans — declaring the document and its tasks
+
+A kcap plan is for mid- to long-horizon work: a spec or plan whose tasks take
+hours or span sessions. Don't record the short list of what you're doing in the
+next few minutes.
 
 kcap keeps its own record of the plan a session executes: the document,
 the ordered task list, and each task's status. It is written only by you,
@@ -38,7 +42,7 @@ through the `kcap-plans` MCP tools; nothing infers it. Three rules:
    on it for any reason — the list would be rebuilt from a view that is
    missing tasks.
 3. **Keep whatever ledger your own workflow asks for as well, and move both
-   together.** These tools replace the harness's task list, not your notes or
+   together.** A kcap plan does not replace your notes or
    any file another workflow tells you to maintain — a subagent-driven
    development `progress.md`, an executing-plans checklist. Pair every write to
    that ledger with an `update_plan_task` in the same turn: `in_progress` when

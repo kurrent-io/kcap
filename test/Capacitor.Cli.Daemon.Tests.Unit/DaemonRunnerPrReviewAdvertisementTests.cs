@@ -45,7 +45,7 @@ public class DaemonRunnerPrReviewAdvertisementTests {
     }
 
     [Test]
-    public async Task Acp_runtimes_do_not_host_a_pr_review() {
+    public async Task Acp_runtimes_host_a_pr_review() {
         var connection = new ServerConnection(
             LauncherCfg(), new FixedCredentialSource(), NullLoggerFactory.Instance,
             NullLogger<ServerConnection>.Instance, TimeProvider.System);
@@ -54,6 +54,6 @@ public class DaemonRunnerPrReviewAdvertisementTests {
             AcpVendorDescriptors.Cursor, new DaemonConfig { CursorPath = "cursor-agent" },
             NullLoggerFactory.Instance, connection, TimeProvider.System);
 
-        await Assert.That(cursor.SupportsPrReview).IsFalse();
+        await Assert.That(cursor.SupportsPrReview).IsTrue();
     }
 }

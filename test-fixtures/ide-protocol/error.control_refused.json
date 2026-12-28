@@ -1,0 +1,12 @@
+{
+  "jsonrpc": "2.0",
+  "id": 21,
+  "error": {
+    "code": -32006,
+    "message": "control_refused",
+    "data": {
+      "code": "denied",
+      "reason": "not_owner"
+    }
+  }
+}

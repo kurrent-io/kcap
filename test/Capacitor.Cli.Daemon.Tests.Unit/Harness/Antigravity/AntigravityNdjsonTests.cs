@@ -122,6 +122,81 @@ public class AntigravityNdjsonTests {
         var usage = envelopes.Single(e => e.Kind == AcpEventKind.Usage);
         await Assert.That(usage.Model).IsEqualTo("gemini-3.5-flash");
         await Assert.That(usage.ContextUsedTokens).IsEqualTo(16392L);
+
+        var tokens = envelopes.Single(e => e.Kind == AcpEventKind.TokenUsage);
+        await Assert.That(tokens.Model).IsEqualTo("gemini-3.5-flash");
+        await Assert.That(tokens.UsageInputTokens).IsEqualTo(16392L);
+        await Assert.That(tokens.UsageOutputTokens).IsEqualTo(46L);
+        await Assert.That(tokens.UsageReasoningTokens).IsEqualTo(42L);
+    }
+
+    /// <summary>Captured live on a conversation's second generation: agy's input leaves out the cached reads, so the
+    /// context reading and the input the server prices both add them back.</summary>
+    [Test]
+    public async Task A_cached_generation_counts_its_cached_reads_as_input() {
+        var acc = new AntigravityStepAccumulator();
+        acc.Add(AntigravityNdjson.TryParseLine(
+            """{"event":"step_update","step_update":{"conversation_id":"8fd8071d-fe3d-46b6-aeb2-e5ccf8b7eb48","step_index":3,"state":"DONE","step_type":"agent_response","text_delta":"\n","duration_seconds":5.953189,"usage":{"input_tokens":2448,"output_tokens":147,"thinking_tokens":104,"cache_read_tokens":13431,"total_tokens":2595}}}""")!);
+
+        var envelopes = acc.Flush(model: "gemini-4-neon");
+
+        await Assert.That(envelopes.Single(e => e.Kind == AcpEventKind.Usage).ContextUsedTokens).IsEqualTo(15879L);
+
+        var tokens = envelopes.Single(e => e.Kind == AcpEventKind.TokenUsage);
+        await Assert.That(tokens.UsageInputTokens).IsEqualTo(15879L);
+        await Assert.That(tokens.UsageCachedInputTokens).IsEqualTo(13431L);
+        await Assert.That(tokens.UsageOutputTokens).IsEqualTo(147L);
+        await Assert.That(tokens.UsageReasoningTokens).IsEqualTo(104L);
+    }
+
+    const string DefaultModelGeneration =
+        """{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"agent_response","usage":{"input_tokens":16392,"output_tokens":46,"thinking_tokens":42,"cache_read_tokens":0,"total_tokens":16438}}}""";
+
+    /// <summary>A launch on agy's default model has no model to attribute tokens to yet, and the server drops a token
+    /// count without one, so the context reading goes out and the tokens wait for a model.</summary>
+    [Test]
+    public async Task A_launch_with_no_model_reports_context_and_holds_its_tokens_for_a_model() {
+        var acc = new AntigravityStepAccumulator();
+        acc.Add(AntigravityNdjson.TryParseLine(DefaultModelGeneration)!);
+
+        await Assert.That(acc.Flush(model: null).Select(e => e.Kind)).IsEquivalentTo([AcpEventKind.Usage]);
+
+        var tokens = acc.PriceHeld("gemini-4-carbon").Single();
+        await Assert.That((tokens.Kind, tokens.Model, tokens.UsageInputTokens, tokens.UsageOutputTokens, tokens.UsageReasoningTokens))
+            .IsEqualTo((AcpEventKind.TokenUsage, "gemini-4-carbon", 16392L, 46L, 42L));
+        await Assert.That(acc.HoldsTokens).IsFalse();
+        await Assert.That(acc.PriceHeld("gemini-4-carbon")).IsEmpty();
+    }
+
+    [Test]
+    public async Task Held_tokens_priced_without_a_model_are_dropped() {
+        var acc = new AntigravityStepAccumulator();
+        acc.Add(AntigravityNdjson.TryParseLine(DefaultModelGeneration)!);
+        acc.Flush(model: null);
+
+        await Assert.That(acc.PriceHeld(null)).IsEmpty();
+        await Assert.That(acc.HoldsTokens).IsFalse();
+    }
+
+    [Test]
+    public async Task A_launch_with_a_model_holds_no_tokens() {
+        var acc = new AntigravityStepAccumulator();
+        acc.Add(AntigravityNdjson.TryParseLine(DefaultModelGeneration)!);
+
+        await Assert.That(acc.Flush(model: "gemini-4-neon").Select(e => e.Kind))
+            .IsEquivalentTo([AcpEventKind.Usage, AcpEventKind.TokenUsage], CollectionOrdering.Matching);
+        await Assert.That(acc.HoldsTokens).IsFalse();
+    }
+
+    /// <summary>Captured live from a resumed conversation's second turn: the result's usage repeats the first turn's,
+    /// so counting it on top of the steps would count every earlier turn again.</summary>
+    [Test]
+    public async Task A_result_lines_usage_is_never_counted() {
+        var acc = new AntigravityStepAccumulator();
+        acc.Add(AntigravityNdjson.TryParseLine(
+            """{"event":"result","result":{"conversation_id":"8fd8071d-fe3d-46b6-aeb2-e5ccf8b7eb48","status":"SUCCESS","response":"","duration_seconds":75.686002,"num_turns":2,"usage":{"input_tokens":22950,"output_tokens":1263,"thinking_tokens":907,"cache_read_tokens":41529,"total_tokens":24213}}}""")!);
+
+        await Assert.That(acc.Flush(model: "gemini-4-neon")).IsEmpty();
     }
 
     [Test]
@@ -177,6 +252,9 @@ public class AntigravityNdjsonTests {
     const string ReadDoneLine =
         """{"event":"step_update","step_update":{"conversation_id":"f9647d5e-af22-4821-adff-cda42be4ddd4","step_index":3,"state":"DONE","step_type":"tool","tool_name":"read_file","duration_seconds":0.242563,"tool_info":{"name":"read_file","parameters":{"Path":"/w/notes.txt"},"output":"2 lines, 12 bytes"}}}""";
 
+    const string WebSearchDoneLine =
+        """{"event":"step_update","step_update":{"conversation_id":"f9647d5e-af22-4821-adff-cda42be4ddd4","step_index":12,"state":"DONE","step_type":"tool","tool_name":"search_web","tool_info":{"name":"search_web","parameters":{"query":"SQLite write-ahead logging"}}}}""";
+
     const string EditDoneLine =
         """{"event":"step_update","step_update":{"conversation_id":"f9647d5e-af22-4821-adff-cda42be4ddd4","step_index":6,"state":"DONE","step_type":"tool","tool_name":"edit_file","duration_seconds":0.202708,"tool_info":{"name":"edit_file","parameters":{"Path":"/w/notes.txt"}}}}""";
 
@@ -219,6 +297,73 @@ public class AntigravityNdjsonTests {
         await Assert.That(result.ToolCallId).IsEqualTo("3");
         await Assert.That(result.ToolIsError).IsFalse();
         await Assert.That(result.ToolResult).IsEqualTo("2 lines, 12 bytes");
+    }
+
+    /// <summary>agy reports a read by its size alone; the text the model got is in agy's own store, by step index.</summary>
+    [Test]
+    public async Task A_done_read_records_the_text_agy_stored_rather_than_its_size() {
+        var asked = new List<long>();
+        var acc   = new AntigravityStepAccumulator(index => {
+            asked.Add(index);
+            return "Showing lines 1-2 of 2\n1: b1\n2: b2";
+        });
+        acc.Add(AntigravityNdjson.TryParseLine(ReadActiveLine)!);
+        acc.Flush(model: null);
+        acc.Add(AntigravityNdjson.TryParseLine(ReadDoneLine)!);
+
+        var result = acc.Flush(model: null).Single(e => e.Kind == AcpEventKind.ToolResult);
+
+        await Assert.That((result.ToolResult, result.ToolIsError)).IsEqualTo(("Showing lines 1-2 of 2\n1: b1\n2: b2", false));
+        await Assert.That(asked).IsEquivalentTo([3L]);
+    }
+
+    /// <summary>agy streams nothing for a web search; the summary the model got is in agy's own store.</summary>
+    [Test]
+    public async Task A_done_web_search_records_the_text_agy_stored() {
+        var acc = new AntigravityStepAccumulator(index => index == 12 ? "**Write-Ahead Logging (WAL)** is a journal mode" : null);
+        acc.Add(AntigravityNdjson.TryParseLine(WebSearchDoneLine)!);
+
+        var result = acc.Flush(model: null).Single(e => e.Kind == AcpEventKind.ToolResult);
+
+        await Assert.That((result.ToolResult, result.ToolIsError)).IsEqualTo(("**Write-Ahead Logging (WAL)** is a journal mode", false));
+    }
+
+    /// <summary>agy can open the stored text with its own timestamp lines; the text itself starts on the line after them.</summary>
+    [Test]
+    public async Task A_stored_result_drops_agys_timestamp_header() {
+        var acc = new AntigravityStepAccumulator(_ =>
+            "Created At: 2026-11-24T18:46:10+01:00\nCompleted At: 2026-11-24T18:46:14+01:00\nThe search for \"wal\" returned the following summary:\nWAL is a journal mode");
+        acc.Add(AntigravityNdjson.TryParseLine(WebSearchDoneLine)!);
+
+        var result = acc.Flush(model: null).Single(e => e.Kind == AcpEventKind.ToolResult);
+
+        await Assert.That(result.ToolResult).IsEqualTo("The search for \"wal\" returned the following summary:\nWAL is a journal mode");
+    }
+
+    [Test]
+    public async Task A_done_read_the_store_has_no_text_for_keeps_agys_own_output() {
+        var acc = new AntigravityStepAccumulator(_ => null);
+        acc.Add(AntigravityNdjson.TryParseLine(ReadDoneLine)!);
+
+        await Assert.That(acc.Flush(model: null).Single(e => e.Kind == AcpEventKind.ToolResult).ToolResult).IsEqualTo("2 lines, 12 bytes");
+    }
+
+    /// <summary>Every other tool keeps the result agy streamed, and a failed one its error.</summary>
+    [Test]
+    public async Task Only_a_finished_read_or_web_search_asks_the_store() {
+        var asked = 0;
+        var acc   = new AntigravityStepAccumulator(_ => {
+            asked++;
+            return "stored";
+        });
+        acc.Add(AntigravityNdjson.TryParseLine(RunCommandDoneLine("Command completed.\nok"))!);
+        acc.Add(AntigravityNdjson.TryParseLine(EditDoneLine)!);
+        acc.Add(AntigravityNdjson.TryParseLine(ToolErrorLine)!);
+
+        var results = acc.Flush(model: null).Where(e => e.Kind == AcpEventKind.ToolResult).Select(e => e.ToolResult).ToList();
+
+        await Assert.That(results).DoesNotContain("stored");
+        await Assert.That(asked).IsEqualTo(0);
     }
 
     /// <summary>agy finishes an <c>edit_file</c> with no output at all; without a result the call reads as

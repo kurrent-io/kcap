@@ -1,6 +1,7 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Telemetry.Catalog;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.Services.LocalSetup;
@@ -17,10 +18,13 @@ namespace Capacitor.App.Services.LocalSetup;
 /// </param>
 public sealed class LocalInstallController(
         Func<IKcapCli> cli, LocalRoot root, Func<bool> committedLocal, Action<Action> post, SetupFunnel funnel,
-        LocalBundlePrefetch? prefetch = null, bool settlesUnpublished = false)
+        LocalBundlePrefetch? prefetch = null, bool settlesUnpublished = false, TimeProvider? time = null)
     : ReactiveObject {
+    readonly TimeProvider _time = time ?? TimeProvider.System;
     CancellationTokenSource? _interrupt;
     TaskCompletionSource  _exited = CompletedSource();
+    int  _attempts;
+    long _attemptStartedAt;
 
     public LocalSetupProgress Progress {
         get;
@@ -65,7 +69,7 @@ public sealed class LocalInstallController(
         Outcome    = null;
         Running    = true;
 
-        funnel.LocalInstallStarted();
+        BeginAttempt();
         _ = RunAsync(embeddings, windowsService, progress, interrupt.Token, _exited, ct);
 
         return Task.CompletedTask;
@@ -74,7 +78,6 @@ public sealed class LocalInstallController(
     public Task RetryAsync(CancellationToken ct) {
         if (Running) return Task.CompletedTask;
 
-        funnel.LocalInstallRetried();
         return StartAsync(Embeddings ?? LocalEmbeddingChoice.Recommended(LocalEmbeddingChoice.Builtin), ct, WindowsService);
     }
 
@@ -82,6 +85,7 @@ public sealed class LocalInstallController(
     public void Refuse(string code, string message) {
         if (Running) return;
 
+        BeginAttempt();
         var durable = Durable();
         Publish(new LocalInstallOutcome.Failed(code, message, LocalInstallAffordance.Permanent, durable.Pending || durable.CommittedLocal),
             durable, code, quitting: false, _exited);
@@ -191,14 +195,21 @@ public sealed class LocalInstallController(
         Outcome    = outcome;
         Running    = false;
 
+        var elapsed = _time.GetElapsedTime(_attemptStartedAt);
         switch (outcome) {
             case LocalInstallOutcome.Installed installed:
-                funnel.LocalInstallCommitted(installed.Plan);
+                funnel.LocalInstallFinished(
+                    EventResult.Success, LocalInstallPlans.From(installed.Plan), null,
+                    durable.Pending || durable.CommittedLocal, _attempts, elapsed);
                 break;
             // A run the app's own quit stopped is not an install failure.
             case LocalInstallOutcome.Failed f when !quitting:
                 Console.Error.WriteLine($"kcap: local installation failed ({f.Code}): {f.Message}");
-                funnel.LocalInstallFailed(f.Code ?? unexplained, f.LockedToLocal);
+                var code      = f.Code ?? unexplained;
+                var cancelled = code == LocalInstallFailureCode.Cancelled.Wire();
+                funnel.LocalInstallFinished(
+                    cancelled ? EventResult.Cancelled : EventResult.Error,
+                    null, cancelled ? null : LocalInstallErrors.From(code), f.LockedToLocal, _attempts, elapsed);
                 break;
         }
 
@@ -210,6 +221,11 @@ public sealed class LocalInstallController(
     }
 
     LocalSetupSnapshot Durable() => new(LocalSetupState.Pending(root), committedLocal());
+
+    void BeginAttempt() {
+        _attempts++;
+        _attemptStartedAt = _time.GetTimestamp();
+    }
 
     static TaskCompletionSource CompletedSource() {
         var source = new TaskCompletionSource();

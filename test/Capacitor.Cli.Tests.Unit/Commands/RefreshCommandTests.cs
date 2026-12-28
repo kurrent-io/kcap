@@ -65,15 +65,60 @@ public class RefreshCommandTests {
     }
 
     [Test]
-    public async Task App_migration_refresh_reports_errors_without_restarting_daemon_services() {
+    public async Task App_migration_refresh_reports_errors_without_reloading_a_daemon_service() {
         var runner = new RecordingRunner(args => args.Contains("--mistral-vibe")
             ? new ProcessResult(1, "", "MCP write failed", false) : new ProcessResult(0, "", "", false));
         var stderr = new StringWriter();
         var exit = await new RefreshCommand(runner).RunAsync("/app/kcap", InstallKind.Unknown, () => null,
             TextWriter.Null, stderr, appMigration: true);
         await Assert.That(exit).IsEqualTo(1);
-        await Assert.That(runner.Calls.All(c => c.Args.Contains("--strict-refresh") && c.Args[0] == "plugin")).IsTrue();
+        await Assert.That(runner.Calls.Where(c => c.Args[0] == "plugin").All(c => c.Args.Contains("--strict-refresh"))).IsTrue();
         await Assert.That(stderr.ToString()).Contains("MCP write failed");
+    }
+
+    /// <summary>A Windows unit refresh reloads nothing and is the only repair of a task an update moved, so
+    /// the app's migration pass runs it; every other platform's daemon waits for the app's own lane.</summary>
+    [Test]
+    public async Task App_migration_refresh_runs_the_daemon_step_only_on_windows() {
+        var runner = new RecordingRunner();
+
+        await new RefreshCommand(runner).RunAsync("/app/kcap", InstallKind.Unknown, () => null,
+            TextWriter.Null, TextWriter.Null, appMigration: true);
+
+        var expected = OperatingSystem.IsWindows() ? new[] { "daemon service refresh" } : Array.Empty<string>();
+        var daemon = runner.Calls.Where(c => c.Args[0] == "daemon").Select(c => string.Join(' ', c.Args)).ToArray();
+        await Assert.That(daemon).IsEquivalentTo(expected);
+    }
+
+    /// <summary>The app's own run shows what the refresh wrote to stdout, so a clean run leaves it empty rather
+    /// than carrying the human success line.</summary>
+    [Test]
+    public async Task App_migration_stdout_leaves_out_the_success_line() {
+        var stdout = new StringWriter();
+
+        var exit = await new RefreshCommand(new RecordingRunner())
+            .RunAsync("/app/kcap", InstallKind.Unknown, () => null, stdout, TextWriter.Null, appMigration: true);
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(stdout.ToString()).IsEmpty();
+    }
+
+    /// <summary>A daemon unit waiting for its busy daemon is not a failed step: it names what waits on stdout,
+    /// where the app reads its notices, and the run reports a deferral rather than a failure.</summary>
+    [Test]
+    public async Task A_busy_daemon_defers_without_failing_the_refresh() {
+        const string waiting = "Daemon 'a' is busy, so it still runs /gone/kcap, which this update removed; the next refresh repoints it.";
+        var runner = new RecordingRunner(args => args[0] == "daemon"
+            ? new ProcessResult(RefreshCommand.DeferredExit, "", waiting + "\n", false)
+            : new ProcessResult(0, "", "", false));
+        var (stdout, stderr) = (new StringWriter(), new StringWriter());
+
+        var exit = await new RefreshCommand(runner).RunAsync("/x/bin/kcap", InstallKind.Unknown, () => null,
+            stdout, stderr);
+
+        await Assert.That(exit).IsEqualTo(RefreshCommand.DeferredExit);
+        await Assert.That(stderr.ToString()).IsEqualTo("");
+        await Assert.That(stdout.ToString()).Contains(waiting);
     }
 
     [Test]

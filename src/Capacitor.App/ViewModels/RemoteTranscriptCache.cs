@@ -1,6 +1,5 @@
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
-using Capacitor.App.Services;
 
 namespace Capacitor.App.ViewModels;
 

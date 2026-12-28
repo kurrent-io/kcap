@@ -13,6 +13,7 @@ namespace Capacitor.App.ViewModels.Onboarding;
 /// <param name="PathAdded">This setup put kcap on the terminal's PATH, which only terminals opened afterwards see.</param>
 /// <param name="CopilotRecording">Copilot's hooks installed.</param>
 /// <param name="CopilotTools">kcap's tools installed for Copilot, with or without its hooks; a VS Code already running loads them only once it restarts.</param>
+/// <param name="ServiceRunsAsTask">The daemon is supervised by a Scheduled Task rather than a Windows service.</param>
 public sealed record DoneFacts(
     IReadOnlyList<string> Recording,
     bool                  CodexRecording,
@@ -28,6 +29,7 @@ public sealed record DoneFacts(
     string?               ServiceDetail = null,
     bool                  PathAdded = false,
     bool                  CopilotRecording = false,
-    bool                  CopilotTools = false) {
+    bool                  CopilotTools = false,
+    bool                  ServiceRunsAsTask = false) {
     public static readonly DoneFacts Empty = new([], false, false, null, false, "this machine", null);
 }

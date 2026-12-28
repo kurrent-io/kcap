@@ -37,15 +37,18 @@ public class LocalServerUnitTests {
         await Assert.That(LocalServerSystemdUnit.Unit(unit)).Contains("Environment=Embedding__Ollama__Model=mxbai-embed-large\n");
     }
 
+    /// <summary>The built-in model and Cohere leave the model and its width to the server's own defaults.</summary>
     [Test]
-    public async Task Unit_environment_for_builtin_is_provider_only() {
-        var root = new LocalRoot(Tmp.CreateDir("builtin"));
-        LocalEmbeddingFile.Write(root, LocalEmbeddingSetting.Builtin(new string('a', 64)));
+    [Arguments(LocalEmbeddingProvider.Builtin, "builtin")]
+    [Arguments(LocalEmbeddingProvider.Cohere, "cohere")]
+    public async Task Unit_environment_names_only_the_provider(LocalEmbeddingProvider provider, string wire) {
+        var root = new LocalRoot(Tmp.CreateDir("embedded"));
+        LocalEmbeddingFile.Write(root, provider == LocalEmbeddingProvider.Builtin ? LocalEmbeddingSetting.Builtin(new string('a', 64)) : LocalEmbeddingSetting.Cohere);
 
         var unit = LocalServerUnit.ForInstallation(root, 51234);
 
         await Assert.That(unit.Environment.Where(e => e.Key.StartsWith("Embedding__", StringComparison.Ordinal)))
-            .IsEquivalentTo([new KeyValuePair<string, string>("Embedding__Provider", "builtin")]);
+            .IsEquivalentTo([new KeyValuePair<string, string>("Embedding__Provider", wire)]);
     }
 
     [Test]
@@ -54,7 +57,7 @@ public class LocalServerUnitTests {
         LocalEmbeddingFile.Write(declined, LocalEmbeddingSetting.Declined);
         var unknown = new LocalRoot(Tmp.CreateDir("unknown"));
         Directory.CreateDirectory(Path.GetDirectoryName(LocalEmbeddingFile.PathFor(unknown))!);
-        File.WriteAllText(LocalEmbeddingFile.PathFor(unknown), """{"provider":"cohere"}""");
+        File.WriteAllText(LocalEmbeddingFile.PathFor(unknown), """{"provider":"voyage"}""");
 
         await Assert.That(LocalServerUnit.ForInstallation(declined, 51234).Environment.Select(e => e.Key)).IsEquivalentTo([LocalRoot.EnvVar, "Local__Port"]);
         await Assert.That(LocalServerUnit.ForInstallation(unknown, 51234).Environment.Select(e => e.Key)).IsEquivalentTo([LocalRoot.EnvVar, "Local__Port"]);

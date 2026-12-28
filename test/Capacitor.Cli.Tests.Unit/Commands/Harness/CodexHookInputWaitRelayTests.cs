@@ -39,8 +39,8 @@ public class CodexHookInputWaitRelayTests {
         await Assert.That(body.GetProperty("session_id").GetString()).IsEqualTo("019e032205fc7570be6575719c3ea861");
     }
 
-    /// A child's tool call shares the parent's session and agent: it is relayed, so the parent reads busy, and names the
-    /// child, so the daemon does not take it for the parent starting a turn.
+    /// A child's tool call shares the parent's session and agent, so it is relayed named as the child's: the daemon holds a
+    /// restart off the parent without reading it as the parent starting a turn.
     [Test]
     public async Task A_child_tool_call_relays_its_verdict_as_the_childs() {
         using var bridge = WireMockServer.Start();

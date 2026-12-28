@@ -15,8 +15,8 @@ public class CodexSkillsTests {
         var commands = CodexSkills.Extract(result);
 
         await Assert.That(commands.Count).IsEqualTo(2);
-        await Assert.That(commands[0]).IsEqualTo(new HostedAgentCommand("review", "Review a PR", null));
-        await Assert.That(commands[1]).IsEqualTo(new HostedAgentCommand("plan", null, null));
+        await Assert.That(commands[0]).IsEqualTo(new HostedAgentCommand("review", "Review a PR", null, BuiltIn: false));
+        await Assert.That(commands[1]).IsEqualTo(new HostedAgentCommand("plan", null, null, BuiltIn: false));
     }
 
     [Test]
@@ -26,7 +26,7 @@ public class CodexSkillsTests {
         var commands = CodexSkills.Extract(result);
 
         await Assert.That(commands.Count).IsEqualTo(2);
-        await Assert.That(commands[1]).IsEqualTo(new HostedAgentCommand("b", "B", null));
+        await Assert.That(commands[1]).IsEqualTo(new HostedAgentCommand("b", "B", null, BuiltIn: false));
     }
 
     [Test]
@@ -34,6 +34,13 @@ public class CodexSkillsTests {
         var result = Parse("""{ "data": [ { "skills": [ { "name": "on", "enabled": true }, { "name": "off", "enabled": false } ] } ] }""");
 
         await Assert.That(CodexSkills.Extract(result).Select(c => c.Name)).IsEquivalentTo(["on"]);
+    }
+
+    [Test]
+    public async Task Errors_are_reported_only_where_a_folder_lists_some() {
+        await Assert.That(CodexSkills.ReportsErrors(Parse("""{ "data": [ { "skills": [], "errors": [ { "message": "bad SKILL.md" } ] } ] }"""))).IsTrue();
+        await Assert.That(CodexSkills.ReportsErrors(Parse("""{ "data": [ { "skills": [], "errors": [] } ] }"""))).IsFalse();
+        await Assert.That(CodexSkills.ReportsErrors(Parse("""{ "data": [ { "name": "review" } ] }"""))).IsFalse();
     }
 
     [Test]

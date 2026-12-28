@@ -1,6 +1,7 @@
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
 
@@ -75,5 +76,18 @@ public class UsageDataEditionTests {
         Config.Manage("""{"profiles":{"acme":{"server_url":"https://acme.kcap.ai"}}}""");
 
         await Assert.That(UsageDataEdition.ForDesktop(Config.Root, Root, localEditionSupported: true)).IsEqualTo(UnsavedConsent.Share);
+    }
+
+    [Test]
+    [Arguments(null, "none")]
+    [Arguments("http://localhost:51234", "local")]
+    [Arguments("http://localhost:6000", "self_hosted")]
+    [Arguments("https://acme.kcap.ai", "cloud")]
+    [Arguments("https://kcap.corp.example", "self_hosted")]
+    public async Task A_run_reports_the_edition_its_server_belongs_to(string? serverUrl, string wire) {
+        var local = new LocalEndpoints(new StateRead<InstallRegistry>.Present(new InstallRegistry(
+            new LocalInstallation("inst-1", 51234, "http://localhost:51234", "1.0.0"), [])));
+
+        await Assert.That(ServerEditions.For(serverUrl, local).Wire()).IsEqualTo(wire);
     }
 }

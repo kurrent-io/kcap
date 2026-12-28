@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Models.Transcripts.Harness.Codex;
 using Microsoft.Extensions.Logging;
 
@@ -19,13 +20,16 @@ namespace Capacitor.Cli.Daemon.Harness.Codex;
 /// <item><description><b>Canonical</b>: only terminal facts become sequenced envelopes —
 /// <c>item/completed</c> snapshots (the one authoritative event for an item's content), the tool-call
 /// OPEN on <c>item/started</c> for executions, <c>turn/plan/updated</c> full snapshots, and the
-/// per-event token DELTA. Append-only: a completed item is the single event for its content, and its
+/// per-event token DELTA with the context it left in use. Append-only: a completed item is the single event for its content, and its
 /// <see cref="AcpEventEnvelope.ItemId"/> lets a viewer finalize the item's transient ephemeral state.</description></item>
 /// <item><description><b>Ephemeral</b>: delta notifications become <see cref="AcpEventEnvelope.Ephemeral"/>
 /// envelopes carrying the item's ACCUMULATED content-so-far (idempotent replacement at the viewer; no
 /// seq, never persisted). A dropped/duplicated ephemeral is harmless and the completed snapshot converges
 /// the viewer.</description></item>
 /// </list>
+/// <para>Every thread of the session reports over the one connection, and each notification names its thread. What a
+/// subagent's thread reports carries its <see cref="AcpEventEnvelope.AgentId"/>, except its usage; what a thread not
+/// known to be a subagent's reports is left out, except its usage.</para>
 /// Every emitted envelope carries a placeholder <see cref="AcpEventEnvelope.Seq"/> of <c>0</c> — the
 /// forwarder assigns the real monotonic seq to canonical envelopes and leaves ephemeral ones unsequenced.
 /// An unrecognised item type surfaces as a generic-labeled tool call and bumps
@@ -36,13 +40,21 @@ internal sealed partial class CodexNotificationMapper {
 
     readonly CodexEphemeralAccumulator _ephemeral = new();
     readonly CodexUsageDeltaConverter  _usage     = new();
+    // A subagent's notifications share the connection, and each thread reports its own running total.
+    readonly Dictionary<string, CodexUsageDeltaConverter> _subagentUsage = new(StringComparer.Ordinal);
+    readonly CodexSubagentThreads      _subagents;
+    readonly HashSet<string>           _seenActivities = new(StringComparer.Ordinal);
     readonly Func<string?>             _modelAtInstant;
+    readonly Func<string?>             _ownThreadId;
     readonly ILogger                   _logger;
-    readonly HashSet<string>           _loggedUnknownTypes = new(StringComparer.Ordinal);
+    readonly HashSet<string>           _loggedUnknownTypes   = new(StringComparer.Ordinal);
+    readonly HashSet<string>           _loggedUnknownThreads = new(StringComparer.Ordinal);
 
-    public CodexNotificationMapper(Func<string?> modelAtInstant, ILogger logger) {
+    public CodexNotificationMapper(Func<string?> modelAtInstant, Func<string?> ownThreadId, ILogger logger, TimeProvider time) {
         _modelAtInstant = modelAtInstant;
+        _ownThreadId    = ownThreadId;
         _logger         = logger;
+        _subagents      = new(time);
     }
 
     /// <summary>Count of <c>item/completed</c> notifications whose item type this mapper did not
@@ -63,11 +75,30 @@ internal sealed partial class CodexNotificationMapper {
     /// an empty result rather than bubbling out and taking down the notification pump.</summary>
     public IReadOnlyList<AcpEventEnvelope> Map(string method, JsonElement? @params) {
         var p = @params ?? default;
+        if (method == "thread/tokenUsage/updated") return MapTokenUsage(p);
+        if (OtherThread(p) is not { } thread) return MapContent(method, p);
+
+        if (_subagents.AgentIdOf(thread) is not { } agentId) {
+            if (method.StartsWith("item/", StringComparison.Ordinal) && _loggedUnknownThreads.Add(thread))
+                LogUnknownThread(_logger, thread);
+            return None;
+        }
+
+        if (method == "model/rerouted") _subagents.Name(thread, agentPath: null, p.Str("toModel"));
+
+        return method switch {
+            "turn/started"   => _subagents.Start(thread),
+            "turn/completed" => _subagents.Finish(thread, p.Obj("turn")?.Str("status")),
+            // A subagent it started itself already carries its own id.
+            _ => [.. MapContent(method, p).Select(e => e.AgentId is null ? e with { AgentId = agentId } : e)],
+        };
+    }
+
+    IReadOnlyList<AcpEventEnvelope> MapContent(string method, JsonElement p) {
         switch (method) {
             case "item/completed":            return MapItemCompleted(p);
             case "item/started":              return MapItemStarted(p);
             case "turn/plan/updated":         return MapPlanUpdated(p);
-            case "thread/tokenUsage/updated": return MapTokenUsage(p);
 
             // Ephemeral live lane — incremental deltas accumulate into content-so-far.
             case "item/agentMessage/delta":           return EphemeralText(AcpEventKind.AssistantText, p);
@@ -155,13 +186,19 @@ internal sealed partial class CodexNotificationMapper {
                     ToolResult: RenderMcpResult(item), ToolIsError: IsMcpError(item),
                     ItemId: id, TimestampIso: ts));
 
+            case "subAgentActivity":
+                return MapSubagentActivity(item, id, ts);
+
+            case "collabAgentToolCall":
+                return MapCollaborationCompleted(item, id, ts);
+
             default:
                 return Unmapped(type, id, item, ts);
         }
     }
 
     // ── Canonical: tool-call OPEN for executions (the only item/started that carries a canonical row) ──
-    static IReadOnlyList<AcpEventEnvelope> MapItemStarted(JsonElement p) {
+    IReadOnlyList<AcpEventEnvelope> MapItemStarted(JsonElement p) {
         if (p.Obj("item") is not { } item) return None;
         var id   = item.Str("id");
         var type = item.Str("type");
@@ -172,7 +209,7 @@ internal sealed partial class CodexNotificationMapper {
                 var command = item.Str("command") is { } line ? CodexShellCommand.Script(line) : null;
                 return One(new AcpEventEnvelope(
                     Kind: AcpEventKind.ToolCall, ToolCallId: id, ToolName: "shell",
-                    ToolInputJson: RenderCommandOpen(command, item.Str("cwd")), ToolKind: CodexToolKinds.Shell(command),
+                    ToolInputJson: RenderObject(("command", command), ("cwd", item.Str("cwd"))), ToolKind: CodexToolKinds.Shell(command),
                     ItemId: id, TimestampIso: ts));
 
             case "mcpToolCall":
@@ -181,12 +218,80 @@ internal sealed partial class CodexNotificationMapper {
                     ToolInputJson: McpArguments(item), ToolKind: AcpToolKind.Other,
                     ItemId: id, TimestampIso: ts));
 
+            case "subAgentActivity":
+                return MapSubagentActivity(item, id, ts);
+
+            case "collabAgentToolCall":
+                NameReceivers(item);
+                return One(new AcpEventEnvelope(
+                    Kind: AcpEventKind.ToolCall, ToolCallId: id, ToolName: CollaborationToolName(item),
+                    ToolInputJson: RenderObject(("prompt", item.Str("prompt"))), ToolKind: AcpToolKind.Other,
+                    ItemId: id, TimestampIso: ts));
+
             // Text/reasoning/plan/userMessage/fileChange have no separate "open" row — their content
             // arrives via deltas + the completed snapshot. An unknown type is counted once at completion,
             // not here (a start+complete pair would otherwise double-count).
             default: return None;
         }
     }
+
+    // ── Canonical: subagents ──────────────────────────────────────────────────────────────────────
+
+    /// <summary>One thing that happened to a subagent. Codex reports it as an item that starts and completes at once, so it
+    /// is read from whichever notification comes first: the second can arrive after the subagent's next run has
+    /// started.</summary>
+    IReadOnlyList<AcpEventEnvelope> MapSubagentActivity(JsonElement item, string? id, string? ts) {
+        if (id is null || item.Str("agentThreadId") is not { } thread || !_seenActivities.Add(id)) return None;
+
+        var path = item.Str("agentPath");
+        NameSubagent(thread, path, item.Str("model"));
+
+        switch (item.Str("kind")) {
+            case "started":     return [.. Call("spawn_agent"), .. _subagents.Start(thread)];
+            case "interacted":  return Call("send_message");
+            // The end of the run is the interrupted turn, which follows with what the subagent was still doing.
+            case "interrupted": return Call("interrupt_agent");
+            case "completed":   return _subagents.Finish(thread);
+            default:            return Unmapped("subAgentActivity", id, item, ts);
+        }
+
+        // The tool call itself is not reported, so the activity stands for it under its name in a rollout.
+        IReadOnlyList<AcpEventEnvelope> Call(string toolName) => Closed(
+            toolName, id, RenderObject(("description", CodexSubagentDiscovery.AgentTypeFrom(path, null)), ("agent_path", path)), ts);
+    }
+
+    IReadOnlyList<AcpEventEnvelope> MapCollaborationCompleted(JsonElement item, string? id, string? ts) {
+        NameReceivers(item);
+        var result = new AcpEventEnvelope(
+            Kind: AcpEventKind.ToolResult, ToolCallId: id,
+            ToolResult: item.Obj("agentsStates") is { } states && states.EnumerateObject().Any() ? states.GetRawText() : "",
+            ToolIsError: item.Str("status") == "failed", ItemId: id, TimestampIso: ts);
+
+        return item.Str("tool") == "spawnAgent"
+            ? [result, .. Receivers(item).SelectMany(_subagents.Start)]
+            : One(result);
+    }
+
+    void NameReceivers(JsonElement item) {
+        foreach (var thread in Receivers(item)) NameSubagent(thread, agentPath: null, item.Str("model"));
+    }
+
+    // A subagent's message to the agent that started it names the hosted agent's own thread.
+    void NameSubagent(string thread, string? agentPath, string? model) {
+        if (thread != _ownThreadId()) _subagents.Name(thread, agentPath, model);
+    }
+
+    static IEnumerable<string> Receivers(JsonElement item) =>
+        item.Arr("receiverThreadIds") is { } threads
+            ? threads.EnumerateArray().Where(t => t.IsString).Select(t => t.GetString()!)
+            : [];
+
+    // The app-server's camel-case tool, as the rollout names the same call.
+    static string CollaborationToolName(JsonElement item) => item.Str("tool") switch {
+        null     => "unknown",
+        "wait"   => "wait_agent",
+        var tool => JsonNamingPolicy.SnakeCaseLower.ConvertName(tool),
+    };
 
     // ── Canonical: turn-level full plan snapshot → the NEW Plan kind (latest-wins server-side) ────
     static IReadOnlyList<AcpEventEnvelope> MapPlanUpdated(JsonElement p) {
@@ -198,16 +303,51 @@ internal sealed partial class CodexNotificationMapper {
     IReadOnlyList<AcpEventEnvelope> MapTokenUsage(JsonElement p) {
         if (p.Obj("tokenUsage") is not { } tu || tu.Obj("total") is not { } total) return None;
 
-        var delta = _usage.Convert(CodexTokenUsage.FromTotal(total));
-        if (delta is not { } d || d.IsZero) return None; // baseline consumed, or a no-op reading
+        var subagent  = OtherThread(p);
+        var envelopes = new List<AcpEventEnvelope>(2);
 
-        return One(new AcpEventEnvelope(
-            Kind: AcpEventKind.TokenUsage, Model: _modelAtInstant(),
-            UsageInputTokens:           d.InputTokens,
-            UsageCachedInputTokens:     d.CachedInputTokens,
-            UsageCacheWriteInputTokens: d.CacheWriteInputTokens,
-            UsageOutputTokens:          d.OutputTokens,
-            UsageReasoningTokens:       d.ReasoningOutputTokens));
+        // A delta can span several model calls, so the context in use comes from the last call alone.
+        if (subagent is null && ContextInUse(tu) is { } context) envelopes.Add(context);
+
+        // Null when the snapshot was consumed as a resume baseline. A subagent's is never stamped with its agent id: the
+        // server adds a subagent's own usage to the session only when it first finishes, which loses a later run's and
+        // an unfinished one's.
+        if (UsageOf(subagent, tu).Convert(CodexTokenUsage.FromTotal(total)) is { IsZero: false } d)
+            envelopes.Add(new AcpEventEnvelope(
+                Kind: AcpEventKind.TokenUsage, Model: (subagent is null ? null : _subagents.ModelOf(subagent)) ?? _modelAtInstant(),
+                UsageInputTokens:           d.InputTokens,
+                UsageCachedInputTokens:     d.CachedInputTokens,
+                UsageCacheWriteInputTokens: d.CacheWriteInputTokens,
+                UsageOutputTokens:          d.OutputTokens,
+                UsageReasoningTokens:       d.ReasoningOutputTokens));
+
+        return envelopes;
+    }
+
+    string? OtherThread(JsonElement p) =>
+        p.Str("threadId") is { } thread && _ownThreadId() is { } own && thread != own ? thread : null;
+
+    CodexUsageDeltaConverter UsageOf(string? subagent, JsonElement tokenUsage) {
+        if (subagent is null) return _usage;
+        if (_subagentUsage.TryGetValue(subagent, out var usage)) return usage;
+
+        _subagentUsage[subagent] = usage = new();
+        // A subagent from before a resume reports all it ever used, and Codex replays no reading to baseline it by.
+        if (tokenUsage.Obj("last") is { } last && tokenUsage.Obj("total") is { } total)
+            usage.SetBaselineBefore(CodexTokenUsage.FromTotal(last), CodexTokenUsage.FromTotal(total));
+        return usage;
+    }
+
+    /// <summary>Null without a window, which the server requires of a reading. After a compaction Codex reports no
+    /// input, and its estimate of the remaining context as the total.</summary>
+    AcpEventEnvelope? ContextInUse(JsonElement tokenUsage) {
+        if (tokenUsage.Obj("last") is not { } last || tokenUsage.Num("modelContextWindow") is not (> 0 and var window)) return null;
+
+        var used = last.Num("inputTokens") is > 0 and var input ? input : last.Num("totalTokens");
+        return used is > 0
+            ? new AcpEventEnvelope(
+                Kind: AcpEventKind.Usage, Model: _modelAtInstant(), ContextUsedTokens: used, ContextWindowTokens: window)
+            : null;
     }
 
     // ── Ephemeral lane ───────────────────────────────────────────────────────────────────────────
@@ -250,11 +390,15 @@ internal sealed partial class CodexNotificationMapper {
 
         // Surface the unknown item's content as a generic tool call rather than dropping it — the raw
         // item is a JSON object, so it rides as the tool's arguments for a viewer to inspect.
-        return One(new AcpEventEnvelope(
-            Kind: AcpEventKind.ToolCall, ToolCallId: id, ToolName: type ?? "unknown",
-            ToolInputJson: item.GetRawText(), ToolKind: AcpToolKind.Other,
-            ItemId: id, TimestampIso: ts));
+        return Closed(type ?? "unknown", id, item.GetRawText(), ts);
     }
+
+    // An item nothing more will arrive for: its result closes the call, which would otherwise read as running for good.
+    static IReadOnlyList<AcpEventEnvelope> Closed(string toolName, string? id, string inputJson, string? ts) => Two(
+        new AcpEventEnvelope(
+            Kind: AcpEventKind.ToolCall, ToolCallId: id, ToolName: toolName, ToolInputJson: inputJson, ToolKind: AcpToolKind.Other,
+            ItemId: id, TimestampIso: ts),
+        new AcpEventEnvelope(Kind: AcpEventKind.ToolResult, ToolCallId: id, ToolResult: "", ItemId: id, TimestampIso: ts));
 
     // ── Rendering helpers (pure) ──────────────────────────────────────────────────────────────────
     static IReadOnlyList<AcpEventEnvelope> One(AcpEventEnvelope e) => [e];
@@ -326,12 +470,11 @@ internal sealed partial class CodexNotificationMapper {
         return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
-    static string RenderCommandOpen(string? command, string? cwd) {
+    static string RenderObject(params ReadOnlySpan<(string Name, string? Value)> properties) {
         using var buffer = new MemoryStream();
         using (var w = new Utf8JsonWriter(buffer)) {
             w.WriteStartObject();
-            WriteNullable(w, "command", command);
-            WriteNullable(w, "cwd", cwd);
+            foreach (var (name, value) in properties) if (value is not null) w.WriteString(name, value);
             w.WriteEndObject();
         }
         return Encoding.UTF8.GetString(buffer.ToArray());
@@ -384,4 +527,8 @@ internal sealed partial class CodexNotificationMapper {
     [LoggerMessage(Level = LogLevel.Warning,
         Message = "codex app-server: unmapped item type '{ItemType}' surfaced as a generic tool call")]
     static partial void LogUnknownItemType(ILogger logger, string itemType);
+
+    [LoggerMessage(Level = LogLevel.Warning,
+        Message = "codex app-server: items on thread {ThreadId}, which no subagent activity named, are left out of the transcript")]
+    static partial void LogUnknownThread(ILogger logger, string threadId);
 }
