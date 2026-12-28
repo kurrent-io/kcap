@@ -217,6 +217,12 @@ jobs:
       - name: Stage e_sqlite3 native release asset
         run: bash scripts/stage-sqlite-native.sh ${{ matrix.rid }} publish/cli sqlite-native
 
+      # After signing: on macOS the signature decides which SQLite engine each binary may load.
+      - name: Verify local history on the published binaries
+        env:
+          DO_NOT_TRACK: "1"
+        run: bash scripts/verify-local-history.sh ${{ matrix.rid }} sqlite-native
+
       - name: Package the CLI
         run: bash scripts/package-cli.sh ${{ matrix.rid }} "$VERSION" ${{ matrix.npm-package }} ${{ steps.daemon-digest.outputs.DIGEST }}
 
