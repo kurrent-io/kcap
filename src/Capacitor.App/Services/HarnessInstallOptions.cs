@@ -8,9 +8,7 @@ public static class HarnessInstallOptions {
     /// Claude Code and Codex install their tools with capture; the two cannot be answered apart.
     public static bool ToolsBundled(HarnessId id) => id is HarnessId.Claude or HarnessId.Codex;
 
-    /// Whether tools can be answered for this harness on their own. Grok loads the tools set up for Claude Code,
-    /// and kcap refuses a tools-only install for it, so its recording answer decides alone.
-    public static bool OffersTools(HarnessId id) => !ToolsBundled(id) && id != HarnessId.Grok;
+    public static bool OffersTools(HarnessId id) => !ToolsBundled(id);
 
     public static IReadOnlyList<string> For(HarnessId id, bool record, bool tools) =>
         ToolsBundled(id)    ? []
@@ -21,7 +19,6 @@ public static class HarnessInstallOptions {
     // The skip flags each vendor's install takes; one it does not take is ignored, not refused, so a
     // wrong name would leave that part installed without a word.
     static IEnumerable<string> ToolParts(HarnessId id) =>
-        id == HarnessId.Grok ? ["skills"]
-        : id is HarnessId.Cursor or HarnessId.Kiro or HarnessId.MistralVibe or HarnessId.Muse ? ["mcp", "skills"]
+        id is HarnessId.Cursor or HarnessId.Grok or HarnessId.Kiro or HarnessId.MistralVibe or HarnessId.Muse ? ["mcp", "skills"]
         : ["mcp", "skills", "instructions"];
 }

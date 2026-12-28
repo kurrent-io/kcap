@@ -60,11 +60,8 @@ public sealed class ProcessWatcherSpawner(
                 psi.Environment[HostedAgent.DaemonEpochVar] = run.DaemonEpoch ?? "";
             }
 
-            // The watcher outlives the hook that spawns it, so it must carry none of the
-            // agent's handles with it — an inherited hook-stdout pipe would stay open for the
-            // watcher's whole lifetime and the agent's read would never reach EOF. For the same
-            // reason it leaves a job that kills its members when the hook ends, as Grok's does.
-            if (starter.StartDetached(psi, outliveJob: true) is not { } pid) {
+            // Grok's hook job ends with the hook. Hosted PTY jobs instead own the watcher lifetime.
+            if (starter.StartDetached(psi, outliveJob: vendor == "grok") is not { } pid) {
                 await (request.Stderr ?? Console.Error).WriteLineAsync($"Failed to spawn watcher for {key}");
 
                 return;

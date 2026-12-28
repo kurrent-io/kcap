@@ -400,8 +400,8 @@ internal static class AcpVendorDescriptors {
 
     /// <summary>Grok Build over <c>grok agent stdio</c>. MCP servers go through <c>session/new</c> and the
     /// model through <c>configOptions</c>.
-    /// <para>An interactive launch is given no kcap server: Grok's first turn stalls once it starts eight or
-    /// more stdio servers, and kcap's set alone is past that. Setup turns the ones Grok imports off too.</para>
+    /// <para>A session-supplied server replaces a same-named imported registration, so hosted sessions use
+    /// the daemon's kcap binary and server URL.</para>
     /// <para><c>yoloMode: false</c> is required: otherwise Grok applies the user's
     /// <c>permission_mode = "always-approve"</c> and never sends <c>session/request_permission</c>.</para>
     /// <para>As a reviewer it declares no containment and reviews owned worktrees only. The admitter and
@@ -419,6 +419,7 @@ internal static class AcpVendorDescriptors {
         SupportsMcpServers:  true,
         ReviewFlowMcpTransport: AcpReviewFlowMcpTransport.SessionNew,
         SupportsReconnectResume: false,
+        InjectsKcapMcpServers: true,
         SessionNewMeta:      GrokReviewerLaunch.SessionNewMeta,
         TurnUsageReader:     GrokTurnUsage.Read,
         SubagentReader:      GrokSubagentSignals.Read,

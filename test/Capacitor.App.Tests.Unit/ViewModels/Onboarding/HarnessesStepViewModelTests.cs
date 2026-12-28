@@ -313,11 +313,9 @@ public class HarnessesStepViewModelTests {
         await Assert.That(stamped).IsEquivalentTo([HarnessId.Grok, HarnessId.Cursor]);
     }
 
-    /// Grok takes no tools of its own and kcap refuses a tools-only install for it, so tools without recording
-    /// install Cursor alone.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Tools_without_recording_leave_grok_out_of_the_merged_row() {
+    public async Task Tools_without_recording_install_both_members_tools_only() {
         var (flags, options, succeeded) = await AvaloniaSession.DispatchAsync(async () => {
             var h = new Harness(Config.Root, new Dictionary<HarnessId, DetectedAgent> {
                 [HarnessId.Cursor] = new(true, true),
@@ -332,8 +330,8 @@ public class HarnessesStepViewModelTests {
             return (h.Cli.PluginInstallCalls.ToList(), h.Cli.PluginInstallOptions.ToList(), h.Row("Cursor/Grok Build").Succeeded);
         });
 
-        await Assert.That(flags).IsEquivalentTo(new string?[] { "--cursor" });
-        await Assert.That(options.Single()).Contains("--tools-only");
+        await Assert.That(flags).IsEquivalentTo(new string?[] { "--grok", "--cursor" });
+        await Assert.That(options.All(o => o.Contains("--tools-only"))).IsTrue();
         await Assert.That(succeeded).IsTrue();
     }
 
@@ -394,11 +392,9 @@ public class HarnessesStepViewModelTests {
         await Assert.That(succeeded).IsTrue();
     }
 
-    /// Grok takes no tools of its own, so a Grok-only row with recording off has nothing to install and is not
-    /// turned on, whatever its Tools answer says.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_grok_only_row_without_recording_is_not_turned_on() {
+    public async Task A_grok_only_row_can_select_tools_without_recording() {
         var (selected, tools) = await AvaloniaSession.DispatchAsync(async () => {
             var h = new Harness(Config.Root, new Dictionary<HarnessId, DetectedAgent> {
                 [HarnessId.Grok] = new(true, true),
@@ -410,7 +406,7 @@ public class HarnessesStepViewModelTests {
         });
 
         await Assert.That(tools).IsTrue();
-        await Assert.That(selected).IsFalse();
+        await Assert.That(selected).IsTrue();
     }
 
     /// Turning harnesses on is confirmed on the page that did it: the wizard stays with the rows'

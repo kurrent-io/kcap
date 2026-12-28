@@ -108,6 +108,7 @@ internal static class SetupDecisions {
             SkipOpenCodeMcp    = Tools(HarnessId.OpenCode, options.SkipOpenCode || options.SkipOpenCodeMcp),
             SkipAntigravityMcp = Tools(HarnessId.Antigravity, options.SkipAntigravity || options.SkipAntigravityMcp),
             SkipMistralVibeMcp = Tools(HarnessId.MistralVibe, options.SkipMistralVibe || options.SkipMistralVibeMcp),
+            SkipGrokMcp        = Tools(HarnessId.Grok, options.SkipGrok || options.SkipGrokMcp),
             SkipMuseMcp        = Tools(HarnessId.Muse, options.SkipMuse || options.SkipMuseMcp),
 
             // Kiro is the exception, and stays one. `--skip-kiro-hooks` opts out of only the invasive

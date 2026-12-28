@@ -36,7 +36,7 @@ internal static class CodingAgentsStep {
             // skip flag into something that writes MCP config would be a silent reversal.
             bool ToolsIndependentOfCapture = false,
             bool SkipMistralVibe = false, bool SkipMistralVibeMcp = false, bool SkipGrok = false,
-            bool SkipMuse = false, bool SkipCopilotToolSearch = false, bool SkipMuseMcp = false);
+            bool SkipMuse = false, bool SkipCopilotToolSearch = false, bool SkipGrokMcp = false, bool SkipMuseMcp = false);
 
     /// <param name="ClaudeHooksViaPowerShell">Windows with no Git Bash Claude can find: Claude then starts every shell-form
     /// hook through PowerShell, whose start-up alone can spend a short hook's whole time limit.</param>
@@ -80,6 +80,7 @@ internal static class CodingAgentsStep {
             string  VibeConfigPath = "",
             string  GrokHooksPath = "",
             string  CopilotSettingsPath = "",
+            string  GrokConfigPath = "",
             string  MuseSettingsPath = ""
         );
 
@@ -121,6 +122,7 @@ internal static class CodingAgentsStep {
             Func<string /*skillsDir*/, IReadOnlySet<string>>?        ReadAgentSkillsConsumers = null,
             Func<SettingsEdit>?                                      EnableCopilotToolSearch = null,
             Action<string /*skillsDir*/, IEnumerable<string>>?       WriteAgentSkillsConsumers = null,
+            Func<TomlConfigFile.Outcome>?                            RegisterGrokMcp = null,
             Func<string?>?                                           OpenCodeVersion = null
         );
 
@@ -158,6 +160,7 @@ internal static class CodingAgentsStep {
             bool GrokHooksInstalled = false,
             bool MuseHooksInstalled = false,
             bool CopilotToolSearchEnabled = false,
+            bool GrokMcpRegistered = false,
             bool MuseMcpRegistered = false
         ) {
         /// <summary>Files an installer found already current. Their harness still counts as installed; the files are
@@ -223,6 +226,7 @@ internal static class CodingAgentsStep {
         Add(Wrote(r.VibeHooksInstalled, p.VibeHooksPath), p.VibeHooksPath);
         Add(r.VibeMcpRegistered, p.VibeConfigPath);
         Add(Wrote(r.GrokHooksInstalled, p.GrokHooksPath), p.GrokHooksPath);
+        Add(r.GrokMcpRegistered, p.GrokConfigPath);
         Add(Wrote(r.MuseHooksInstalled, p.MuseSettingsPath) || r.MuseMcpRegistered, p.MuseSettingsPath);
 
         return paths;
@@ -305,6 +309,7 @@ internal static class CodingAgentsStep {
         var vibeHooksInstalled    = HandleVibeHooks(options, detected, paths, installers, writeLine, out var vibeTools);
         var vibeMcpRegistered     = HandleVibeMcp(options, paths, installers, writeLine, vibeTools);
         var grokHooksInstalled    = HandleGrokHooks(options, detected, paths, installers, writeLine);
+        var grokMcpRegistered      = HandleGrokMcp(options, detected, paths, installers, writeLine);
         var museHooksInstalled    = HandleMuseHooks(options, detected, paths, installers, writeLine, out var museTools);
         var museMcpRegistered     = HandleMuseMcp(options, paths, installers, writeLine, museTools);
 
@@ -355,6 +360,7 @@ internal static class CodingAgentsStep {
                 VibeHooksInstalled: vibeHooksInstalled,
                 VibeMcpRegistered: vibeMcpRegistered,
                 GrokHooksInstalled: grokHooksInstalled,
+                GrokMcpRegistered: grokMcpRegistered,
                 MuseHooksInstalled: museHooksInstalled,
                 MuseMcpRegistered: museMcpRegistered
             ) { UnchangedPaths = unchanged }
@@ -912,6 +918,23 @@ internal static class CodingAgentsStep {
         }
     }
 
+    static bool HandleGrokMcp(Options options, DetectedAgents detected, Paths paths, Installers installers, Action<string> writeLine) {
+        if (!detected.Grok || options.SkipGrokMcp || (options.SkipGrok && !options.ToolsIndependentOfCapture)
+            || installers.RegisterGrokMcp is not { } register) return false;
+
+        var configPath = Markup.Escape(paths.GrokConfigPath);
+        switch (register()) {
+            case TomlConfigFile.Outcome.Updated:
+                writeLine($"  [green]✓[/] Grok Build MCP servers registered ([dim]{configPath}[/]). Restart Grok Build to load them.");
+                return true;
+            case TomlConfigFile.Outcome.Failed:
+                writeLine($"  [yellow]⚠[/] Could not register Grok Build MCP servers in {configPath}.");
+                return false;
+            default:
+                return false;
+        }
+    }
+
     static bool HandleMuseHooks(
             Options            options,
             DetectedAgents     detected,
@@ -1408,7 +1431,7 @@ internal static class CodingAgentsStep {
             Pi       = detected.Pi && !options.SkipPiMcp,
             OpenCode = detected.OpenCode && !options.SkipOpenCodeMcp,
             Vibe     = detected.Vibe && !options.SkipMistralVibeMcp,
-            Grok     = detected.Grok && !options.SkipGrok,
+            Grok     = detected.Grok && !options.SkipGrokMcp,
             Muse     = detected.Muse && !options.SkipMuseMcp
         };
     }

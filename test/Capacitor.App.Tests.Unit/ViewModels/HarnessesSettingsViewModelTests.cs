@@ -365,8 +365,7 @@ public class HarnessesSettingsViewModelTests {
         await Assert.That(reopened.Rows[0].Tools).IsFalse();
     });
 
-    /// <summary>Cursor and Grok found together are one Cursor/Grok Build row: it records only once both do, and its
-    /// switch sets up both, Grok without tools of its own.</summary>
+    /// <summary>The combined row reports recording once both members record.</summary>
     [Test]
     public Task One_row_for_cursor_and_grok_switches_both() => AvaloniaSession.RunOnUiAsync(async () => {
         var wired = new HashSet<HarnessId> { HarnessId.Grok };
@@ -394,12 +393,24 @@ public class HarnessesSettingsViewModelTests {
         await Assert.That(row.ConnectionLabel).IsEqualTo("Recording");
     });
 
-    static HarnessesSettingsViewModel CursorAndGrok(SettingsProfileStore store, FakeKcapCli cli, HashSet<HarnessId> wired) =>
+    static HarnessesSettingsViewModel CursorAndGrok(SettingsProfileStore store, FakeKcapCli cli, HashSet<HarnessId> wired,
+            Func<bool>? grokMcpEnabled = null) =>
         new(store, cli,
             _ => Task.FromResult<IReadOnlyDictionary<HarnessId, DetectedAgent>>(new Dictionary<HarnessId, DetectedAgent> {
                 [HarnessId.Cursor] = new(true, true), [HarnessId.Grok] = new(true, true),
             }),
-            isWired: id => wired.Contains(id));
+            isWired: id => wired.Contains(id), grokMcpEnabled: grokMcpEnabled);
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public Task Combined_row_checks_Grok_mcp_independently_of_recording(bool grokMcpEnabled) => AvaloniaSession.RunOnUiAsync(async () => {
+        var wired = new HashSet<HarnessId> { HarnessId.Cursor, HarnessId.Grok };
+        using var vm = CursorAndGrok(Seed(), Tracking(wired), wired, () => grokMcpEnabled);
+        await vm.RescanAsync();
+
+        await Assert.That(vm.Rows.Single().Tools).IsEqualTo(grokMcpEnabled);
+    });
 
     static FakeKcapCli Tracking(HashSet<HarnessId> wired, HarnessId? keptOnRemove = null) => new() {
         PluginInstallBehavior = (flag, _) => {
@@ -427,12 +438,16 @@ public class HarnessesSettingsViewModelTests {
         await Assert.That(row.ConnectionTip!).Contains("not Grok Build's");
     });
 
-    /// <summary>Only Cursor records, so the merged row reads as not recording; changing its tools must neither stop
-    /// Cursor recording nor touch Grok, which takes no tools.</summary>
+    /// <summary>Changing tools preserves each member's recording state.</summary>
     [Test]
     public Task A_tools_change_on_the_merged_row_keeps_each_members_recording() => AvaloniaSession.RunOnUiAsync(async () => {
         var wired = new HashSet<HarnessId> { HarnessId.Cursor };
         var cli = Tracking(wired);
+        cli.PluginInstallBehavior = (flag, _) => {
+            if (!cli.PluginInstallOptions[^1].Contains("--tools-only"))
+                wired.Add(flag == "--grok" ? HarnessId.Grok : HarnessId.Cursor);
+            return Task.FromResult(new ProcessResult(0, "", "", false));
+        };
         using var vm = CursorAndGrok(Seed(), cli, wired);
         await vm.RescanAsync();
         var row = vm.Rows.Single();
@@ -440,8 +455,11 @@ public class HarnessesSettingsViewModelTests {
         await vm.ToggleToolsAsync(row);
 
         await Assert.That(wired).IsEquivalentTo([HarnessId.Cursor]);
-        await Assert.That(cli.PluginInstallCalls).IsEquivalentTo(new string?[] { "--cursor" });
-        await Assert.That(cli.PluginInstallOptions.Single()).DoesNotContain("--tools-only");
+        await Assert.That(cli.PluginInstallCalls).IsEquivalentTo(new string?[] { "--grok", "--cursor" });
+        var grok = cli.PluginInstallCalls.IndexOf("--grok");
+        var cursor = cli.PluginInstallCalls.IndexOf("--cursor");
+        await Assert.That(cli.PluginInstallOptions[grok]).Contains("--tools-only");
+        await Assert.That(cli.PluginInstallOptions[cursor]).DoesNotContain("--tools-only");
         await Assert.That(row.ErrorTitle).IsNull();
         await Assert.That(row.Message!).DoesNotContain("Disconnected");
     });

@@ -92,9 +92,7 @@ public sealed class HarnessRowViewModel : ReactiveObject {
 
     public ReactiveCommand<Unit, Unit> RetryCommand { get; }
 
-    /// The members this row's answers install: one that takes no tools of its own follows Record alone.
-    internal IReadOnlyList<HarnessId> ToInstall =>
-        [.. Members.Where(m => Record || Tools && (HarnessInstallOptions.ToolsBundled(m) || HarnessInstallOptions.OffersTools(m)))];
+    internal IReadOnlyList<HarnessId> ToInstall => Record || Tools ? Members : [];
 
     /// Each member installed so far, with the options it was installed with. A failed attempt leaves earlier
     /// installs in place, so a retry skips a member whose answers have not changed rather than forgetting it.

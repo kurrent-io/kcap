@@ -22,6 +22,7 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
     readonly Action<HistoryImportRun>? _showImport;
     readonly Action<Action> _post;
     readonly Func<bool>? _grokBotFound;
+    readonly Func<bool>? _grokMcpEnabled;
     readonly DesktopUsage _usage;
     readonly CancellationTokenSource _lifetime;
 
@@ -31,7 +32,7 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
             Func<CancellationToken, Task<string?>>? ensureTerminalCommand = null, IAppStateStore? toolsMemory = null,
             Func<HarnessId, bool, bool>? isUntrusted = null, Action<HistoryImportRun>? showImport = null,
             Func<bool>? grokBotFound = null,
-            Action<Action>? post = null, DesktopUsage? usage = null) {
+            Action<Action>? post = null, Func<bool>? grokMcpEnabled = null, DesktopUsage? usage = null) {
         _store = store;
         _usage = usage ?? DesktopUsage.Off;
         _cli = cli;
@@ -43,6 +44,7 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
         _showImport = showImport;
         _post = post ?? (action => action());
         _grokBotFound = grokBotFound;
+        _grokMcpEnabled = grokMcpEnabled;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(appLifetime);
         var idle = this.WhenAnyValue(x => x.Busy, x => x.Scanning, (busy, scanning) => !busy && !scanning);
         RescanCommand = ReactiveCommand.CreateFromTask(RescanAsync, idle);
@@ -102,10 +104,11 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
                     .Where(e => e.Found.Count > 0)
                     .Select(e => {
                         var members = e.Found.Select(id => (Id: id, Detected: detected[id], Wired: _isWired?.Invoke(id))).ToList();
-                        // With no answer on record, assume the default install: tools went in with the hooks.
                         var withTools = members.Where(m => HarnessSettingsRow.OffersToolsFor(m.Id)).ToList();
                         var tools = (withTools.Count > 0 ? withTools : members).All(m =>
-                            remembered?.TryGetValue(m.Id.VendorId, out var t) == true ? t : m.Wired == true);
+                            remembered?.TryGetValue(m.Id.VendorId, out var t) == true ? t
+                            : m.Id == HarnessId.Grok && _grokMcpEnabled is { } enabled ? enabled()
+                            : m.Wired == true);
                         return new HarnessSettingsRow(e.Label, members, tools,
                             setupUnverified: e.Found.Any(id => state?.UnverifiedHarnessSetups?.Contains(id.VendorId) == true),
                             untrusted: members.Any(m => Untrusted(m.Id, m.Wired)));

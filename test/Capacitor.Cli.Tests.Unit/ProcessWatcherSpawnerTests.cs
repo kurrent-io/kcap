@@ -3,8 +3,6 @@ using Capacitor.Cli.Core.Config;
 
 namespace Capacitor.Cli.Tests.Unit;
 
-/// <summary>Only the watcher leaves a Windows job that would kill it with the hook; every other detached
-/// child stays inside the agent's containment.</summary>
 public class ProcessWatcherSpawnerTests {
     const string Sid = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
@@ -14,16 +12,19 @@ public class ProcessWatcherSpawnerTests {
     ProfileContext Usable => field ??= Resolutions.At("https://kcap.test", Config.Root);
 
     [Test]
-    public async Task The_watcher_asks_to_outlive_the_hooks_job() {
+    [Arguments("grok", true)]
+    [Arguments("claude", false)]
+    [Arguments("codex", false)]
+    public async Task Only_a_Grok_watcher_asks_to_outlive_the_hooks_job(string vendor, bool outlivesJob) {
         var starter = FakeProcessStarter.Refusing();
         var spawner = new ProcessWatcherSpawner(Config.Root, Usable, WatcherPaths.FromEnvironment(Config.Root), starter, TimeProvider.System);
 
-        await spawner.SpawnAsync(new WatcherSpawnRequest(Sid, Tmp.PathTo("t.jsonl"), AgentId: null, Vendor: "grok", ParentPid: Environment.ProcessId) {
+        await spawner.SpawnAsync(new WatcherSpawnRequest(Sid, Tmp.PathTo("t.jsonl"), AgentId: null, Vendor: vendor, ParentPid: Environment.ProcessId) {
             Stderr = TextWriter.Null,
         });
 
         await Assert.That(starter.Starts).IsEqualTo(1);
-        await Assert.That(starter.OutlivesJob).IsTrue();
+        await Assert.That(starter.OutlivesJob).IsEqualTo(outlivesJob);
     }
 
     [Test]

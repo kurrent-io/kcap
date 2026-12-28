@@ -5,6 +5,7 @@ using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Harness.Cursor;
+using Capacitor.Cli.Core.Harness.Grok;
 using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.Harness.MistralVibe;
 using Capacitor.Cli.Core.Harness.Muse;
@@ -47,6 +48,17 @@ public class PluginCommandToolsOnlyTests {
         new PluginCommand(env, workdir: new WorkingDirectory(AppContext.BaseDirectory)).HandleAsync(args);
 
     string GitConfig => Path.Combine(Home.Path, ".gitconfig");
+
+    [Test]
+    public async Task Grok_tools_only_registers_native_mcp_without_recording_hooks() {
+        var env = Env();
+        var grok = env.Harnesses.Of<GrokHarness>().Paths;
+
+        await Assert.That(await Run(env, "plugin", "install", "--grok", "--tools-only")).IsEqualTo(0);
+
+        await Assert.That(GrokConfigToml.OwnsAnything(grok)).IsTrue();
+        await Assert.That(File.Exists(grok.KcapHooksJson)).IsFalse();
+    }
 
     [Test]
     public async Task Cursor_tools_only_writes_mcp_and_skills_but_no_hooks() {
@@ -93,7 +105,7 @@ public class PluginCommandToolsOnlyTests {
 
         await Assert.That(await Run(Env(stdout: stdout), "plugin", "install", "--cursor", "--tools-only")).IsEqualTo(0);
 
-        await Assert.That(stdout.ToString()).Contains("Cursor/Grok Build capture unchanged (--tools-only)");
+        await Assert.That(stdout.ToString()).Contains("Cursor capture unchanged (--tools-only)");
         await Assert.That(stdout.ToString()).DoesNotContain("hooks installed");
     }
 

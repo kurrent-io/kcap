@@ -2068,7 +2068,9 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     internal static string? HarnessErrorFor(string[]? advertised, string vendor, string? remoteMachine) {
         var options = HostedHarnessCatalog.Build(advertised);
         var harness = HostedHarnessCatalog.OptionFor(options, vendor);
-        if (harness is { Available: true } && (advertised is null || advertised.Contains(vendor, StringComparer.OrdinalIgnoreCase))) return null;
+        if (harness is { Available: true } && (advertised is null
+                ? string.Equals(harness.Vendor, vendor, StringComparison.OrdinalIgnoreCase)
+                : advertised.Contains(vendor, StringComparer.OrdinalIgnoreCase))) return null;
         return options.Any(o => o.Available)
             ? HarnessUnavailableMessage(harness?.Label ?? vendor, remoteMachine)
             : NoHarnessesNotice(remoteMachine);

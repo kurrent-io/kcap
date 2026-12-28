@@ -3,6 +3,7 @@ using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Instructions;
 using Capacitor.Cli.Core.Mcp;
+using Capacitor.Cli.Core.Toml;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core.FirstRun;
 using static Capacitor.Cli.Commands.CodingAgentsStep;
@@ -11,6 +12,31 @@ using Capacitor.Cli.Core.Harness;
 namespace Capacitor.Cli.Tests.Unit.Commands;
 
 public class CodingAgentsStepTests {
+    [Test]
+    [Arguments(true, false, false, true, false)]
+    [Arguments(false, true, false, false, true)]
+    [Arguments(true, true, true, false, false)]
+    public async Task Grok_setup_honours_the_browser_choices_and_cli_opt_out(
+            bool record, bool tools, bool skipGrok, bool installsHooks, bool registersMcp) {
+        var options = new Options(false, false, false, false, NoPrompt: true, SkipGrok: skipGrok);
+        var answer = new FirstRunAgentsAnswer([new FirstRunAgentsChoice(HarnessId.Grok, Record: record, Tools: tools)],
+            DateTimeOffset.UnixEpoch, Unrecognised: 0);
+        var detected = new DetectedAgents(false, false, false, false, Grok: true);
+        var paths = TestPaths() with { GrokConfigPath = "/fake/.grok/config.toml" };
+        var installers = new InstallerCalls().AsInstallers() with {
+            CapacitorOnPath = () => installsHooks,
+            InstallGrokHooks = _ => SettingsEdit.Changed,
+            RegisterGrokMcp = () => TomlConfigFile.Outcome.Updated,
+        };
+
+        var result = await RunAsync(SetupDecisions.WithBrowserAnswer(options, answer), detected, paths,
+            installers, prompt: _ => true, writeLine: new Sink().Write);
+
+        await Assert.That(result.GrokHooksInstalled).IsEqualTo(installsHooks);
+        await Assert.That(result.GrokMcpRegistered).IsEqualTo(registersMcp);
+        await Assert.That(InstalledPaths(result, paths).Contains(paths.GrokConfigPath)).IsEqualTo(registersMcp);
+    }
+
     [Test]
     public async Task Claude_detected_and_accepted_calls_installer_with_settings_path() {
         var sink     = new Sink();

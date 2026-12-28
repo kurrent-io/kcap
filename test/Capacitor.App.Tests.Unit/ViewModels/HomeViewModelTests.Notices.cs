@@ -244,7 +244,9 @@ public partial class HomeViewModelTests {
     [Arguments(new[] { "grok" }, "cursor", false)]
     [Arguments(new[] { "cursor" }, "grok", false)]
     [Arguments(new[] { "grok" }, "grok", true)]
-    public async Task A_draft_launches_only_when_its_own_vendor_is_advertised(string[] advertised, string vendor, bool launches) {
+    [Arguments(null, "grok", false)]
+    [Arguments(null, "cursor", true)]
+    public async Task A_draft_launches_only_when_its_own_vendor_is_available(string[]? advertised, string vendor, bool launches) {
         var error = HomeViewModel.HarnessErrorFor(advertised, vendor, null);
 
         await Assert.That(error is null).IsEqualTo(launches);

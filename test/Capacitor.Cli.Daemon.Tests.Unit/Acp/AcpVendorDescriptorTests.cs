@@ -198,17 +198,16 @@ public class AcpVendorDescriptorTests {
     }
 
     /// <summary>Injection is declared only where a <c>session/new</c> server was measured to replace the
-    /// vendor's own same-named one; elsewhere it could start every kcap server twice. Grok, the one vendor
-    /// measured, stalls once it starts eight or more stdio servers, so it is handed none either.</summary>
+    /// vendor's own same-named one; elsewhere it could start every kcap server twice.</summary>
     [Test]
-    public async Task No_vendor_is_handed_kcaps_servers_on_an_interactive_launch() {
+    public async Task Only_Grok_is_handed_kcaps_servers_on_an_interactive_launch() {
         AcpVendorDescriptor[] all = [
             AcpVendorDescriptors.Cursor, AcpVendorDescriptors.Copilot, AcpVendorDescriptors.Kiro,
             AcpVendorDescriptors.OpenCode, AcpVendorDescriptors.Grok, AcpVendorDescriptors.Gemini,
             AcpVendorDescriptors.MistralVibe,
         ];
 
-        await Assert.That(all.Where(d => d.InjectsKcapMcpServers).Select(d => d.Vendor)).IsEmpty();
+        await Assert.That(all.Where(d => d.InjectsKcapMcpServers).Select(d => d.Vendor)).IsEquivalentTo(["grok"]);
     }
 
     /// <summary>Filling a request from an earlier announcement gives a kind-less frame a kind its preset can match,

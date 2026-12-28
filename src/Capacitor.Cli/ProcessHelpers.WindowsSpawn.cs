@@ -60,10 +60,10 @@ static partial class ProcessHelpers {
             if (!CreateProcessW(
                     startInfo.FileName, commandLinePtr, 0, 0, bInheritHandles: false,
                     flags, environmentPtr, workingDirectory, &startup, &created)) {
-                // Read the error before any other interop call can overwrite it. Callers log
-                // inside a catch-all, so this exception is the only route by which the OS's
-                // reason — bad image, missing working directory, access denied — reaches them.
-                throw new Win32Exception(Marshal.GetLastPInvokeError());
+                var error = Marshal.GetLastPInvokeError();
+                // An outer job can forbid breakaway even when the immediate job allows it.
+                if (breakaway && error == ERROR_ACCESS_DENIED) return StartDetachedWindows(startInfo);
+                throw new Win32Exception(error);
             }
         }
 

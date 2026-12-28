@@ -119,7 +119,12 @@ public static partial class DaemonRunner {
         CaptureBootCarriers(config, Environment.GetEnvironmentVariable, k => Environment.SetEnvironmentVariable(k, null));
 
         // Shell startup can spawn children too, so ask only after scrubbing the boot-only carriers.
-        if (agentEnvironment is not null) await agentEnvironment.RefreshAsync(CancellationToken.None);
+        try {
+            if (agentEnvironment is not null) await agentEnvironment.RefreshAsync(CancellationToken.None);
+        } catch (Exception ex) when (OperatingSystem.IsWindows()
+                                      && ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) {
+            await Console.Error.WriteLineAsync($"Warning: could not refresh the Windows PATH. Using the startup PATH. {ex.Message}");
+        }
 
         // Below the carrier scrub: this reads every vendor's override variable, and the scrub above
         // must run before anything reads the environment.

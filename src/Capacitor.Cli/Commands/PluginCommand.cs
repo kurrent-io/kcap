@@ -104,9 +104,6 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             if (args.Contains("--codex"))
                 return RefuseToolsOnlyAsync("Codex", "its hooks and skills install as one unit");
 
-            if (args.Contains("--grok"))
-                return RefuseToolsOnlyAsync("Grok", "kcap installs no tools for it, and turns its own MCP servers off there: Grok stalls when it starts eight or more");
-
             if (!ExclusiveTargetFlags.Any(args.Contains))
                 return RefuseToolsOnlyAsync("Claude Code", "its MCP servers and skills ship inside the plugin that records sessions");
         }
@@ -997,7 +994,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
         await SharedSkillsAsync(HarnessId.Cursor, args, refreshOnly);
 
-        if (toolsOnly && !refreshOnly) await NoteCaptureSkippedAsync(CursorHarness.Label);
+        if (toolsOnly && !refreshOnly) await NoteCaptureSkippedAsync(CursorHarness.Name);
 
         return 0;
     }
@@ -2779,40 +2776,47 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
     }
 
     async Task<int> InstallGrok(string[] args) {
-        var hooksPath   = GetArg(args, "--grok-hooks-path") ?? env.Harnesses.Of<GrokHarness>().Paths.KcapHooksJson;
+        var grok        = env.Harnesses.Of<GrokHarness>().Paths;
+        var hooksPath   = GetArg(args, "--grok-hooks-path") ?? grok.KcapHooksJson;
         var refreshOnly = args.Contains("--if-installed");
+        var hooksInstalled = GrokHooksInstaller.IsInstalled(hooksPath);
+        var toolsOnly = ToolsOnly(args, refreshOnly, hooksInstalled);
 
-        if (refreshOnly && !GrokHooksInstaller.IsInstalled(hooksPath)) return 0;
+        var mcpInstalled = GrokConfigToml.OwnsAnything(grok) || GrokKcapMcp.HasLedger(grok);
+        if (refreshOnly && !hooksInstalled && !mcpInstalled) return 0;
 
-        // The hook file names the bare `kcap hook --grok` command, so Grok must find kcap on PATH.
-        if (!refreshOnly && !KcapOnPath) {
+        if (!toolsOnly && !refreshOnly && !KcapOnPath) {
             await env.Stderr.WriteLineAsync(
                 "Cannot install Grok Build hooks: 'kcap' is not on PATH. " + InstallProvenance.NotOnPathHint());
             return 1;
         }
 
-        if (!GrokHooksInstaller.Install(hooksPath)) {
+        if (!toolsOnly && !GrokHooksInstaller.Install(hooksPath)) {
             _refreshFailed = true;
             await env.Stderr.WriteLineAsync($"Could not write Grok Build hooks to {hooksPath}.");
             return refreshOnly ? 0 : 1;
         }
 
-        await env.Stdout.WriteLineAsync(refreshOnly ? $"Grok Build hooks refreshed ({hooksPath})" : $"Grok Build hooks installed ({hooksPath})");
+        if (!toolsOnly)
+            await env.Stdout.WriteLineAsync(refreshOnly ? $"Grok Build hooks refreshed ({hooksPath})" : $"Grok Build hooks installed ({hooksPath})");
 
-        var grok = env.Harnesses.Of<GrokHarness>().Paths;
-        switch (GrokKcapMcp.Disable(grok)) {
-            case TomlConfigFile.Outcome.Updated:
-                await env.Stdout.WriteLineAsync($"kcap's MCP servers turned off for Grok ({grok.ConfigToml}): Grok stalls when it starts eight or more.");
-                break;
-            case TomlConfigFile.Outcome.Failed:
-                await env.Stderr.WriteLineAsync(GrokMcpNotDisabled(grok));
-                _refreshFailed = true;
-                break;
+        var mcp = TomlConfigFile.Outcome.Unchanged;
+        if (args.Contains("--skip-grok-mcp")) {
+            if (!refreshOnly) mcp = GrokConfigToml.UnregisterKcapMcpServers(grok);
+        } else if (!refreshOnly || mcpInstalled) {
+            mcp = GrokConfigToml.RegisterKcapMcpServers(grok, env.ResolveMcpBinaryPath);
+        }
+        if (mcp == TomlConfigFile.Outcome.Updated)
+            await env.Stdout.WriteLineAsync($"Grok Build MCP configuration updated ({grok.ConfigToml}).");
+        if (mcp == TomlConfigFile.Outcome.Failed) {
+            await env.Stderr.WriteLineAsync($"Could not update Grok Build MCP servers in {grok.ConfigToml}.");
+            _refreshFailed = true;
         }
 
+        if (toolsOnly && !refreshOnly) await NoteCaptureSkippedAsync("Grok Build");
         await SharedSkillsAsync(HarnessId.Grok, args, refreshOnly);
 
-        return 0;
+        return mcp == TomlConfigFile.Outcome.Failed && !refreshOnly ? 1 : 0;
     }
 
     async Task<int> RemoveGrok(string[] args) {
@@ -2830,24 +2834,24 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
         var grok      = env.Harnesses.Of<GrokHarness>().Paths;
         var mcpFailed = false;
-        switch (GrokKcapMcp.Restore(grok)) {
+        switch (GrokConfigToml.UnregisterKcapMcpServers(grok)) {
             case TomlConfigFile.Outcome.Updated:
-                await env.Stdout.WriteLineAsync($"kcap's MCP servers turned back on for Grok ({grok.ConfigToml}).");
+                await env.Stdout.WriteLineAsync($"Grok Build MCP servers removed ({grok.ConfigToml}).");
                 break;
             case TomlConfigFile.Outcome.Failed:
-                await env.Stderr.WriteLineAsync($"Could not update {grok.ConfigToml} to turn kcap's MCP servers back on for Grok.");
+                await env.Stderr.WriteLineAsync($"Could not remove Grok Build MCP servers from {grok.ConfigToml}.");
                 mcpFailed = true;
                 break;
+        }
+        if (GrokKcapMcp.Restore(grok) == TomlConfigFile.Outcome.Failed) {
+            await env.Stderr.WriteLineAsync($"Could not restore the Grok Build MCP servers kcap disabled in {grok.ConfigToml}.");
+            mcpFailed = true;
         }
 
         var skills = await ReleaseSharedSkillsAsync(HarnessId.Grok);
 
         return hooksFailed || mcpFailed || skills.HadErrors ? 1 : 0;
     }
-
-    internal static string GrokMcpNotDisabled(GrokPaths grok) =>
-        $"Could not turn kcap's MCP servers off for Grok in {grok.ConfigToml}. Grok stalls when it starts eight or more; "
-      + "run `grok mcp disable <name>` for kcap's servers until a few are left.";
 
     async Task<int> InstallVibe(string[] args) {
         var vibe        = env.Harnesses.Of<MistralVibeHarness>().Paths;

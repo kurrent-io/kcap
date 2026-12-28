@@ -264,7 +264,7 @@ public static class HostedHarnessCatalog {
     /// Display name for a vendor token with no option list in hand. An unknown token stays as given.
     public static string LabelFor(string vendor) =>
         HarnessRegistry.Identities.FirstOrDefault(i =>
-            string.Equals(i.VendorId, vendor, StringComparison.OrdinalIgnoreCase))?.Label ?? vendor;
+            string.Equals(i.VendorId, vendor, StringComparison.OrdinalIgnoreCase))?.Name ?? vendor;
 
     public static string DescriptionFor(HarnessOption option) => option.TransportFamily switch {
         "pty" => "PTY · terminal + chat",

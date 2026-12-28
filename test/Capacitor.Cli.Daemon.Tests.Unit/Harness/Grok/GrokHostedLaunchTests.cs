@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness.Grok;
+using Capacitor.Cli.Core.Mcp;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Services;
@@ -98,13 +99,17 @@ public class GrokHostedLaunchTests {
         return servers;
     }
 
-    /// <summary>Grok stalls on its first turn once it starts eight or more stdio servers, so an interactive
-    /// launch is handed no kcap server.</summary>
     [Test]
-    public async Task An_interactive_launch_brings_no_kcap_server() {
+    public async Task An_interactive_launch_brings_every_kcap_server() {
         var servers = await SessionNewMcpServersAsync(Ctx() with { ServerUrl = "https://kcap.example" });
 
-        await Assert.That(servers.GetRawText()).IsEqualTo("[]");
+        var expected = KcapMcpServers.ForHarness("grok").Select(server => JsonSerializer.Serialize(new {
+            name = server.Name,
+            command = "/usr/local/bin/kcap",
+            args = server.Args,
+            env = new[] { new { name = "KCAP_URL", value = "https://kcap.example" } },
+        }));
+        await Assert.That(servers.EnumerateArray().Select(server => server.GetRawText())).IsEquivalentTo(expected);
     }
 
     /// <summary>A review keeps exactly its own surface: the result channel it reports through.</summary>
