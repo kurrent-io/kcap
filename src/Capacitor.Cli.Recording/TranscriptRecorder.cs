@@ -447,6 +447,10 @@ public sealed class TranscriptRecorder(
         }
 
         if (agentId is null && !State.ThresholdReached) {
+            if (copiedSourceComplete is false) {
+                LeftLines = true;
+                MarkForImport(_spool, "shutdown before first complete turn: Grok transcript refresh was incomplete");
+            }
             // No turn means no lines to send. The session still ends, through its host or the vendor's own end hook.
             log($"Session ended with no real turn ({State.BufferedLines.Count} line(s) buffered); not sending its lines");
         } else {
