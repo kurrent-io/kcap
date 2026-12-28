@@ -37,7 +37,8 @@ public class HarnessRegistryTests {
         var labels = HarnessRegistry.FromEnvironment(Home).Select(h => h.Label).ToList();
 
         await Assert.That(labels.Any(string.IsNullOrWhiteSpace)).IsFalse();
-        await Assert.That(labels.Distinct().Count()).IsEqualTo(labels.Count);
+        // A shared label makes one product of its harnesses, so labels are as many as products.
+        await Assert.That(labels.Distinct().Count()).IsEqualTo(HarnessRegistry.Entries.Count);
     }
 
     /// <summary>A vendor that answers the launch question at all answers it for the command it
@@ -279,6 +280,21 @@ public class HarnessRegistryTests {
         await Assert.That(error.Message).Contains(nameof(HarnessId.Claude));
         await Assert.That(error.Message).Contains(nameof(ClaudeHarness));
     }
+
+    /// <summary>Cursor's agent is Grok Build, so a user picks one product; Grok, the one still shipping,
+    /// is the member launched when both are found.</summary>
+    [Test]
+    public async Task Cursor_and_Grok_are_one_product_that_prefers_Grok() {
+        var entry = HarnessRegistry.EntryOf(HarnessId.Cursor);
+
+        await Assert.That(entry.Members).IsEquivalentTo([HarnessId.Grok, HarnessId.Cursor]);
+        await Assert.That(entry.Preferred).IsEqualTo(HarnessId.Grok);
+        await Assert.That(HarnessRegistry.EntryOf(HarnessId.Grok)).IsSameReferenceAs(entry);
+    }
+
+    [Test]
+    public async Task Every_other_harness_is_a_product_of_its_own() =>
+        await Assert.That(HarnessRegistry.Entries.Where(e => !e.Contains(HarnessId.Cursor)).All(e => e.Members.Count == 1)).IsTrue();
 
     /// <summary>Kiro has two paths, kiro-cli and Kiro Crew, each wired on its own: Kiro is wired only when
     /// every path installed here is, so a Crew whose chats go unstored is never hidden behind kiro-cli.</summary>

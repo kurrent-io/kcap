@@ -32,7 +32,7 @@ public static class CommandEvents {
     // Verbs whose args[1] is a known literal rather than user data; every other verb reports no subcommand.
     static readonly Dictionary<string, HashSet<string>> Subcommands = new(StringComparer.Ordinal) {
         ["daemon"]  = new(StringComparer.Ordinal) { "start", "stop", "status", "restart", "logs", "consent", "reviewer" },
-        ["plugin"]  = new(StringComparer.Ordinal) { "install", "remove", "status" },
+        ["plugin"]  = new(StringComparer.Ordinal) { "install", "remove", "install-recording", "remove-recording", "status" },
         ["config"]  = new(StringComparer.Ordinal) { "show", "set", "unset" },
         ["profile"] = new(StringComparer.Ordinal) { "list", "add", "remove", "show" },
         ["curate"]  = new(StringComparer.Ordinal) { "apply" },

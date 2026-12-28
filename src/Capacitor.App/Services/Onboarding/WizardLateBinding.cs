@@ -111,6 +111,8 @@ public sealed class LateBoundKcapCli(Func<IKcapCli> bind, string? cliPath) : IKc
         bind().PluginInstallAsync(vendorFlag, ct, options);
 
     public Task<ProcessResult> PluginRemoveAsync(string? vendorFlag, CancellationToken ct) => bind().PluginRemoveAsync(vendorFlag, ct);
+    public Task<ProcessResult> PluginRecordingAsync(string vendorFlag, bool enabled, CancellationToken ct) =>
+        bind().PluginRecordingAsync(vendorFlag, enabled, ct);
 
     public Task<ProcessResult> AccountsAsync(MutationVerb verb, AccountArgs args, CancellationToken ct) =>
         bind().AccountsAsync(verb, args, ct);

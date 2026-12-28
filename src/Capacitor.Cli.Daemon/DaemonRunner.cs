@@ -88,9 +88,12 @@ public static partial class DaemonRunner {
          && CliDirectoryOnPath.Appended(Environment.GetEnvironmentVariable("PATH"), Path.Combine(userHome.Path, ".local", "bin"), ':') is { } withVendors)
             Environment.SetEnvironmentVariable("PATH", withVendors);
 
-        // launchd may carry a restricted PATH captured during setup. A live probe shares the
-        // refreshed environment with child processes; other platforms keep their startup snapshot.
-        var agentEnvironment = OperatingSystem.IsMacOS() ? new AgentPathEnvironment(new ProcessRunner(time), time) : null;
+        // A service unit carries the PATH captured when it was installed. Refreshing it live shares
+        // the user's current one with child processes; Linux keeps its startup snapshot.
+        IAgentPathEnvironment? agentEnvironment =
+            OperatingSystem.IsMacOS()   ? new AgentPathEnvironment(new ProcessRunner(time), time)
+          : OperatingSystem.IsWindows() ? new WindowsAgentPathEnvironment(new WindowsPathProbe(), Environment.GetEnvironmentVariable("PATH"))
+          : null;
         var binaries = agentEnvironment is null ? BinaryProbe.FromEnvironment()
             : BinaryProbe.Tracking(() => Environment.GetEnvironmentVariable("PATH"));
 
@@ -116,7 +119,12 @@ public static partial class DaemonRunner {
         CaptureBootCarriers(config, Environment.GetEnvironmentVariable, k => Environment.SetEnvironmentVariable(k, null));
 
         // Shell startup can spawn children too, so ask only after scrubbing the boot-only carriers.
-        if (agentEnvironment is not null) await agentEnvironment.RefreshAsync(CancellationToken.None);
+        try {
+            if (agentEnvironment is not null) await agentEnvironment.RefreshAsync(CancellationToken.None);
+        } catch (Exception ex) when (OperatingSystem.IsWindows()
+                                      && ex is IOException or UnauthorizedAccessException or System.Security.SecurityException) {
+            await Console.Error.WriteLineAsync($"Warning: could not refresh the Windows PATH. Using the startup PATH. {ex.Message}");
+        }
 
         // Below the carrier scrub: this reads every vendor's override variable, and the scrub above
         // must run before anything reads the environment.
