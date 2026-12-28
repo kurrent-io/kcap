@@ -108,6 +108,27 @@ public class GrokHookCommandTests : IDisposable {
         await Assert.That(_server.FindLogEntries(Request.Create().WithPath("/hooks/session-end/grok").UsingPost())).IsEmpty();
     }
 
+    [Test, NotInParallel]
+    public async Task Stop_uses_the_copy_when_the_hook_names_a_unified_transcript() {
+        Home.CreateDir(".grok", "agent-host", "sessions", DashedSessionId);
+        var named = Home.CreateFile([".grok", "agent-host", "projects", "workspace", "agent-transcripts", DashedSessionId, $"{DashedSessionId}.jsonl"], "");
+
+        await RunAsync(Payload("stop", "/repo/demo", named));
+
+        await Assert.That(_spawner.Spawned.Single().TranscriptPath)
+            .IsEqualTo(GrokLiveTranscript.PathFor(Config.Root, Guid.Parse(DashedSessionId)));
+    }
+
+    [Test, NotInParallel]
+    public async Task Unified_session_end_keeps_an_existing_legacy_transcript_cursor() {
+        Home.CreateDir(".grok", "agent-host", "sessions", DashedSessionId);
+        var legacy = Home.CreateFile([".grok", "sessions", "%2Frepo%2Fdemo", DashedSessionId, "updates.jsonl"], "");
+
+        await RunAsync(Payload("session_end", "/repo/demo"));
+
+        await Assert.That(_spawner.Spawned.Single().TranscriptPath).IsEqualTo(legacy);
+    }
+
     /// <summary>The marker alone does not stand the hook down: every process a hosted Grok starts inherits
     /// it, and this hook has no daemon-spawned grok above it.</summary>
     [Test, NotInParallel]

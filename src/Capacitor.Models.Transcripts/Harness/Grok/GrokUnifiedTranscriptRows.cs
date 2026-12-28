@@ -44,17 +44,33 @@ public static class GrokUnifiedTranscriptRows {
             ["title"] = block.Str("name"),
             ["rawInput"] = Node(block, "input"),
         },
-        ("user", "tool_result") when block.Str("tool_use_id") is { Length: > 0 } id => new JsonObject {
-            ["sessionUpdate"] = "tool_call_update",
-            ["toolCallId"] = id,
-            ["status"] = block.Prop("is_error") is { ValueKind: JsonValueKind.True } ? "failed" : "completed",
-            ["rawOutput"] = Node(block, "content"),
-        },
+        ("user", "tool_result") when block.Str("tool_use_id") is { Length: > 0 } id => ToolResultUpdate(block, id),
         _ => null,
     };
 
     static JsonNode? Node(JsonElement block, string name) =>
         block.Prop(name) is { } value ? JsonNode.Parse(value.GetRawText()) : null;
+
+    static JsonObject ToolResultUpdate(JsonElement block, string id) {
+        var update = new JsonObject {
+            ["sessionUpdate"] = "tool_call_update",
+            ["toolCallId"] = id,
+            ["status"] = block.Prop("is_error") is { ValueKind: JsonValueKind.True } ? "failed" : "completed",
+        };
+        string[] texts = block.Str("content") is { } text ? [text]
+            : block.Arr("content") is { } content ? content.EnumerateArray()
+                .Where(b => b.IsObject && b.Str("type") == "text").Select(b => b.Str("text")).OfType<string>().ToArray()
+            : [];
+
+        if (texts.Length == 0) {
+            update["rawOutput"] = Node(block, "content");
+        } else {
+            update["content"] = new JsonArray(texts.Select(t => (JsonNode)new JsonObject {
+                ["type"] = "content", ["content"] = new JsonObject { ["type"] = "text", ["text"] = t },
+            }).ToArray());
+        }
+        return update;
+    }
 
     static JsonObject? TextUpdate(string kind, string? text) => string.IsNullOrEmpty(text) ? null : new() {
         ["sessionUpdate"] = kind,

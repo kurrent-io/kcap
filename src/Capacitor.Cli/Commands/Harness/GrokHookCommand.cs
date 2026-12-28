@@ -60,6 +60,10 @@ sealed class GrokHookCommand(
         if (PathExclusion.IsOutOfScope(cwd, activeProfile?.AllowedPaths, activeProfile?.ExcludedPaths, home)) return;
 
         var paths = harnesses.Of<GrokHarness>().Paths;
+        var named = Str(node, "transcriptPath");
+        var legacy = named is not null && GrokLiveTranscript.IsLegacy(named) ? named
+            : cwd is null ? null : paths.UpdatesJsonl(cwd, dashedSessionId);
+        var transcript = GrokLiveTranscript.Select(config, paths, session, legacy);
 
         switch (Str(node, "hookEventName")) {
             // Session start carries no transcript path, and a cwd too long to encode resolves only once
@@ -67,15 +71,13 @@ sealed class GrokHookCommand(
             case "session_start":
                 if (Str(node, "source") is "load" or "resume")
                     HandedSessionEndRequest.DiscardForResume(WatcherPaths.FromEnvironment(config), sessionId, Url);
-                var legacy = cwd is null ? null : paths.UpdatesJsonl(cwd, dashedSessionId);
-                await StartRecording(node, sessionId, cwd, activeProfile, GrokLiveTranscript.Select(config, paths, session, legacy));
+                await StartRecording(node, sessionId, cwd, activeProfile, transcript);
                 break;
-            case "stop" when !watchers.IsWatcherAlive(sessionId):
-                if (GrokLiveTranscript.Select(config, paths, session, Str(node, "transcriptPath")) is { } transcript)
-                    await EnsureWatcher(sessionId, transcript, cwd, skipTitle: true);
+            case "stop" when transcript is not null && !watchers.IsWatcherAlive(sessionId):
+                await EnsureWatcher(sessionId, transcript, cwd, skipTitle: true);
                 break;
-            case "session_end" when paths.HasUnifiedSession(session):
-                await HandOffEnd(node, sessionId, cwd, GrokLiveTranscript.PathFor(config, session));
+            case "session_end" when paths.HasUnifiedSession(session) && transcript is not null:
+                await HandOffEnd(node, sessionId, cwd, transcript);
                 break;
         }
     }

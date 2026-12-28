@@ -429,6 +429,9 @@ public sealed class TranscriptRecorder(
 
         FollowMovedTranscript();
 
+        if (State.LinesProcessed == 0) TranscriptPath = context.Housekeeping.ResolveTranscript(TranscriptPath);
+        var copiedSourceComplete = await context.Housekeeping.RefreshFinalTranscriptAsync(TranscriptPath, ct);
+
         // The turn may have landed after the last poll, so the unsent lines are read again here.
         if (agentId is null && !State.ThresholdReached
          && TranscriptLineText.UnsentLinesHoldRealTurn(TranscriptPath, State.LineMap?.ToFile(State.LinesProcessed) ?? State.LinesProcessed, vendor, _parseErrors)) {
@@ -451,7 +454,7 @@ public sealed class TranscriptRecorder(
 
             // Give the writer up to 2s to finish its last record. That is best-effort: the drain below re-decides
             // completeness on the exact bytes it consumes, so a line that resumed growing is still held.
-            var lastLineComplete = await TranscriptReader.WaitForFinalLineCompletionAsync(TranscriptPath, time, ct: ct);
+            var lastLineComplete = copiedSourceComplete ?? await TranscriptReader.WaitForFinalLineCompletionAsync(TranscriptPath, time, ct: ct);
             FollowMovedTranscript();
 
             IReadOnlyList<string> finalDrained = [];
@@ -470,7 +473,7 @@ public sealed class TranscriptRecorder(
             }
 
             // A drain cut off before its read can't say, and the tail spool below leaves such a line out.
-            if (State.FinalDrainHeldIncompleteLine || (ct.IsCancellationRequested && !lastLineComplete)) {
+            if (State.FinalDrainHeldIncompleteLine || copiedSourceComplete is false || (ct.IsCancellationRequested && !lastLineComplete)) {
                 // Keyed on the session even for a subagent: the spool and `kcap import` work at session level.
                 log("Final transcript line still incomplete at consume time; held back and flagging needs-import");
                 LeftLines = true;

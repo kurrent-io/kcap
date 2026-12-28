@@ -170,9 +170,16 @@ public sealed class RecorderHousekeeping(
         return GrokLiveTranscript.Select(config, harnesses.Of<GrokHarness>().Paths, session, transcriptPath) ?? transcriptPath;
     }
 
+    public async Task<bool?> RefreshFinalTranscriptAsync(string transcriptPath, CancellationToken ct) {
+        if (GrokCopySession(transcriptPath) is not { } session) return null;
+        return await (_grokLive ??= new()).RefreshFinalAsync(harnesses.Of<GrokHarness>().Paths, session, transcriptPath, time, ct);
+    }
+
+    Guid? GrokCopySession(string path) => source is { Vendor: "grok", AgentId: null }
+        && Guid.TryParse(source.SessionId, out var session) && path == GrokLiveTranscript.PathFor(config, session) ? session : null;
+
     public void RefreshTranscript(string transcriptPath) {
-        if (source is { Vendor: "grok", AgentId: null } && Guid.TryParse(source.SessionId, out var grokSession)
-            && transcriptPath == GrokLiveTranscript.PathFor(config, grokSession)) {
+        if (GrokCopySession(transcriptPath) is { } grokSession) {
             (_grokLive ??= new()).Refresh(harnesses.Of<GrokHarness>().Paths, grokSession, transcriptPath);
             return;
         }

@@ -547,6 +547,8 @@ class WatchCommand(
                 watchers.RemoveOwnPidFile(sessionId, Environment.ProcessId);
 
                 if (HandedSessionEndRequest.ClaimHandedEnd(_paths, sessionId, Url, time) is { } handed) {
+                    transcriptPath = housekeeping.ResolveTranscript(transcriptPath);
+                    await housekeeping.RefreshFinalTranscriptAsync(transcriptPath, CancellationToken.None);
                     await watchers.InlineDrainAsync(sessionId, transcriptPath, agentId: null, vendor: vendor);
                     await SettleHandedEndsAsync(sessionId, transcriptPath, cwd, vendor, repository: null, earlyRun, handed);
                 }

@@ -14,8 +14,22 @@ public sealed class GrokLiveTranscript {
     public static string? Select(ConfigRoot config, GrokPaths paths, Guid sessionId, string? legacy) {
         var copy = PathFor(config, sessionId);
         if (File.Exists(copy)) return copy;
+        // An established source keeps its line cursor, even when both Grok stores exist.
+        if (legacy is not null && !IsLegacy(legacy)) legacy = null;
         if (legacy is not null && File.Exists(legacy)) return legacy;
         return paths.HasUnifiedSession(sessionId) ? copy : legacy;
+    }
+
+    public static bool IsLegacy(string path) => Path.GetFileName(path).Equals("updates.jsonl", StringComparison.OrdinalIgnoreCase);
+
+    public async Task<bool> RefreshFinalAsync(GrokPaths paths, Guid sessionId, string output, TimeProvider time, CancellationToken ct) {
+        string? input;
+        try { input = paths.UnifiedTranscript(sessionId); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+        if (input is null) return true;
+        var complete = await TranscriptReader.WaitForFinalLineCompletionAsync(input, time, ct: ct);
+        Refresh(paths, sessionId, output);
+        return complete;
     }
 
     public void Refresh(GrokPaths paths, Guid sessionId, string output) {

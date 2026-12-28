@@ -69,4 +69,24 @@ public class GrokWatchExtractorTests {
         await Assert.That(TranscriptLineText.TryExtractUserText(rows[2], "grok")).IsEqualTo("ask");
         await Assert.That(TranscriptLineText.TryExtractAssistantText(rows[3], "grok")).IsEqualTo("answer");
     }
+
+    [Test]
+    public async Task The_unified_final_drain_waits_on_the_native_file_and_refreshes_the_copy() {
+        using var tmp = new TempDir();
+        var id = Guid.NewGuid();
+        var paths = new GrokPaths(new UserHome(tmp.Path), tmp.Path);
+        const string reply = """{"role":"assistant","message":{"content":[{"type":"text","text":"last reply"}]}}""";
+        var input = tmp.CreateFile(["agent-host", "projects", "workspace", "agent-transcripts", $"{id:D}", $"{id:D}.jsonl"], reply[..^1]);
+        var output = tmp.PathTo("copy.jsonl");
+        var live = new GrokLiveTranscript();
+
+        live.Refresh(paths, id, output);
+        var finishing = live.RefreshFinalAsync(paths, id, output, TimeProvider.System, CancellationToken.None);
+        await Assert.That(finishing.IsCompleted).IsFalse();
+        File.AppendAllText(input, "}\n");
+
+        await Assert.That(await finishing).IsTrue();
+        await Assert.That(TranscriptLineText.TryExtractAssistantText(File.ReadAllLines(output).Single(), "grok"))
+            .IsEqualTo("last reply");
+    }
 }

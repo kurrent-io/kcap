@@ -21,6 +21,8 @@ public interface IRecorderHousekeeping {
 
     string ResolveTranscript(string transcriptPath) => transcriptPath;
 
+    Task<bool?> RefreshFinalTranscriptAsync(string transcriptPath, CancellationToken ct) => Task.FromResult<bool?>(null);
+
     Task BeforeDrainAsync(WatchState state, CancellationToken ct);
 
     Task AfterDrainAsync(WatchState state, string transcriptPath, IReadOnlyList<string> drained, CancellationToken ct);
