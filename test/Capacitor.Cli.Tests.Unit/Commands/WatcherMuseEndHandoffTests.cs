@@ -13,8 +13,10 @@ public class WatcherMuseEndHandoffTests {
     [Arguments("muse", "agent-1", false)]
     [Arguments("codex", null, true)]
     [Arguments("codex", "agent-1", false)]
+    [Arguments("grok", null, true)]
+    [Arguments("grok", "agent-1", false)]
     [Arguments("claude", null, false)]
-    public async Task Only_a_muse_or_codex_session_watcher_takes_a_handed_end(string vendor, string? agentId, bool expected) =>
+    public async Task Only_a_supported_session_watcher_takes_a_handed_end(string vendor, string? agentId, bool expected) =>
         await Assert.That(WatchCommand.TakesHandedEnd(vendor, agentId)).IsEqualTo(expected);
 
     /// <summary>A live process claimed for the session means its exit is not the session's; without one, or

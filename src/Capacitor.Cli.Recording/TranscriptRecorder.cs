@@ -429,6 +429,9 @@ public sealed class TranscriptRecorder(
 
         FollowMovedTranscript();
 
+        if (State.LinesProcessed == 0) TranscriptPath = context.Housekeeping.ResolveTranscript(TranscriptPath);
+        var copiedSourceComplete = await context.Housekeeping.RefreshFinalTranscriptAsync(TranscriptPath, ct);
+
         // The turn may have landed after the last poll, so the unsent lines are read again here.
         if (agentId is null && !State.ThresholdReached
          && TranscriptLineText.UnsentLinesHoldRealTurn(TranscriptPath, State.LineMap?.ToFile(State.LinesProcessed) ?? State.LinesProcessed, vendor, _parseErrors)) {
@@ -444,6 +447,10 @@ public sealed class TranscriptRecorder(
         }
 
         if (agentId is null && !State.ThresholdReached) {
+            if (copiedSourceComplete is false) {
+                LeftLines = true;
+                MarkForImport(_spool, "shutdown before first complete turn: Grok transcript refresh was incomplete");
+            }
             // No turn means no lines to send. The session still ends, through its host or the vendor's own end hook.
             log($"Session ended with no real turn ({State.BufferedLines.Count} line(s) buffered); not sending its lines");
         } else {
@@ -451,7 +458,7 @@ public sealed class TranscriptRecorder(
 
             // Give the writer up to 2s to finish its last record. That is best-effort: the drain below re-decides
             // completeness on the exact bytes it consumes, so a line that resumed growing is still held.
-            var lastLineComplete = await TranscriptReader.WaitForFinalLineCompletionAsync(TranscriptPath, time, ct: ct);
+            var lastLineComplete = copiedSourceComplete ?? await TranscriptReader.WaitForFinalLineCompletionAsync(TranscriptPath, time, ct: ct);
             FollowMovedTranscript();
 
             IReadOnlyList<string> finalDrained = [];
@@ -470,7 +477,7 @@ public sealed class TranscriptRecorder(
             }
 
             // A drain cut off before its read can't say, and the tail spool below leaves such a line out.
-            if (State.FinalDrainHeldIncompleteLine || (ct.IsCancellationRequested && !lastLineComplete)) {
+            if (State.FinalDrainHeldIncompleteLine || copiedSourceComplete is false || (ct.IsCancellationRequested && !lastLineComplete)) {
                 // Keyed on the session even for a subagent: the spool and `kcap import` work at session level.
                 log("Final transcript line still incomplete at consume time; held back and flagging needs-import");
                 LeftLines = true;
@@ -774,6 +781,7 @@ public sealed class TranscriptRecorder(
         // A recorder woken from housekeeping its host gave up on would otherwise read, title and capture for nobody.
         if (Abandoned?.Invoke() == true && HasLostClaim()) return Task.FromResult<IReadOnlyList<string>>([]);
 
+        if (State.LinesProcessed == 0) TranscriptPath = context.Housekeeping.ResolveTranscript(TranscriptPath);
         context.Housekeeping.RefreshTranscript(TranscriptPath);
 
         return GatedDrainNewLinesAsync(_rewindGate, State, ct, isFinalDrain, _cursorGuard, OnCursorRewriteDetected);
