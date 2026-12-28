@@ -33,9 +33,6 @@ public static class KcapProcess {
             .First(a => a.Key == "KcapBinaryDir").Value!,
         "kcap");
 
-    /// <summary>The built one sits beside the test binary, in a suite that references the daemon.</summary>
-    public static string DaemonPath { get; } = Executable(Published ?? AppContext.BaseDirectory, "kcap-daemon");
-
     static string Executable(string directory, string name) => Path.Combine(directory, OperatingSystem.IsWindows() ? $"{name}.exe" : name);
 
     /// <summary>The caller adds its own working directory and environment.</summary>
@@ -43,8 +40,10 @@ public static class KcapProcess {
         Pinned(BinaryPath, store, config, args);
 
     /// <summary>As <see cref="StartInfo"/>, for <c>kcap-daemon</c>.</summary>
-    public static ProcessStartInfo DaemonStartInfo(DaemonStore store, ConfigRoot config, params ReadOnlySpan<string> args) =>
-        Pinned(DaemonPath, store, config, args);
+    /// <param name="built">The daemon's own output directory, which the calling suite stamps in: a test project's output
+    /// leaves out what the daemon needs and the test host's framework has.</param>
+    public static ProcessStartInfo DaemonStartInfo(string built, DaemonStore store, ConfigRoot config, params ReadOnlySpan<string> args) =>
+        Pinned(Executable(Published ?? built, "kcap-daemon"), store, config, args);
 
     static ProcessStartInfo Pinned(string binary, DaemonStore store, ConfigRoot config, ReadOnlySpan<string> args) {
         var psi = new ProcessStartInfo(binary) {

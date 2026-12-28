@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Reflection;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.History;
 using Capacitor.Cli.Recording.History;
@@ -10,6 +11,10 @@ namespace Capacitor.Cli.Tests.Integration;
 /// macOS.</summary>
 public class DaemonHistoryTests {
     const string Session = "b1b2c3d4e5f60718293a4b5c6d7e8f90";
+
+    static readonly string BuiltDaemon = typeof(DaemonHistoryTests).Assembly
+        .GetCustomAttributes<AssemblyMetadataAttribute>()
+        .First(a => a.Key == "KcapDaemonDir").Value!;
 
     [TempDir]         public required TempDir         Tmp     { get; init; }
     [TempDaemonPaths] public required TempDaemonStore Daemons { get; init; }
@@ -29,13 +34,14 @@ public class DaemonHistoryTests {
             await watcher.KillAsync();
         }
 
-        await Assert.That(LocalHistory.NoteDeletion(config.Root, Session)).IsNotNull();
+        var unfinished = LocalHistory.NoteDeletion(config.Root, Session);
+        await Assert.That(unfinished).IsNotNull();
 
         // The daemon opens its store only once a server has taken it.
         await using var server = await DaemonHubHost.StartAsync();
         using var       _      = await OfflineSignIn.OpenHistoryAsync(config, server.Url);
 
-        var psi = KcapProcess.DaemonStartInfo(Daemons.Store, config.Root, "--name", "history");
+        var psi = KcapProcess.DaemonStartInfo(BuiltDaemon, Daemons.Store, config.Root, "--name", "history");
         psi.Environment["HOME"]                  = Home.Path;
         psi.Environment[ProfileOverrides.UrlVar] = server.Url;
         psi.Environment[LocalHistory.EnvVar]     = "1";
@@ -50,7 +56,7 @@ public class DaemonHistoryTests {
         daemon.StandardInput.Close();
 
         try {
-            await WaitAsync(async () => await CountAsync(store) == 0, "the daemon to delete the session", () => string.Join('\n', output));
+            await WaitAsync(async () => await CountAsync(store) == 0 && !File.Exists(unfinished), "the daemon to finish the deletion", () => string.Join('\n', output));
         } finally {
             daemon.Kill();
             await daemon.WaitForExitAsync();
