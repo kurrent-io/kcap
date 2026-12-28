@@ -535,13 +535,18 @@ class WatchCommand(
             var earlyRun = RunCutoff();
             await hubConnection.DisposeAsync();
 
-            // A watcher stopped before it connected is still the one a SessionEnd hook may have handed an
-            // end to: it was alive when the hook looked. Nothing has been streamed yet, so the log is
-            // drained inline ahead of the end, as the hook would have.
+            // A SessionEnd hook can hand off to a watcher that has yet to connect. Drain its transcript before posting the end.
             if (TakesHandedEnd(vendor, agentId)) {
                 watchers.RemoveOwnPidFile(sessionId, Environment.ProcessId);
 
                 if (HandedSessionEndRequest.ClaimHandedEnd(_paths, sessionId, Url, time) is { } handed) {
+                    transcriptPath = housekeeping.ResolveTranscript(transcriptPath);
+                    if (await housekeeping.RefreshFinalTranscriptAsync(transcriptPath, CancellationToken.None) is false) {
+                        var spool = new TranscriptSpool(config, time, Url);
+                        if (!spool.MarkNeedsImport(sessionId, "shutdown before connection: Grok transcript refresh was incomplete")) {
+                            Log(time, $"Could not mark {sessionId} for import: the marker was not written");
+                        }
+                    }
                     await watchers.InlineDrainAsync(sessionId, transcriptPath, agentId: null, vendor: vendor);
                     await SettleHandedEndsAsync(sessionId, transcriptPath, cwd, vendor, repository: null, earlyRun, handed);
                 }

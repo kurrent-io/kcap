@@ -1,4 +1,7 @@
 using System.Text.Json.Nodes;
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Grok;
+using Capacitor.Cli.Recording.Harness.Grok;
 
 namespace Capacitor.Cli.Recording.Tests.Unit.Harness.Grok;
 
@@ -42,5 +45,48 @@ public class GrokWatchExtractorTests {
         await Assert.That(TranscriptLineText.IsEvent(Update("agent_message_chunk", "ok"), "grok")).IsTrue();
         await Assert.That(TranscriptLineText.IsEvent(ToolCall, "grok")).IsFalse();
         await Assert.That(TranscriptLineText.IsEvent(Update("agent_message_chunk", "ok", "_x.ai/session/update"), "grok")).IsFalse();
+    }
+
+    [Test]
+    public async Task Unified_rows_keep_their_positions_when_the_watcher_restarts() {
+        using var tmp = new TempDir();
+        var id = Guid.NewGuid();
+        var paths = new GrokPaths(new UserHome(tmp.Path), tmp.Path);
+        const string prompt = """{"role":"user","message":{"content":[{"type":"text","text":"<user_query>\nask\n</user_query>"}]}}""";
+        const string reply = """{"role":"assistant","message":{"content":[{"type":"text","text":"answer"}]}}""";
+        var input = tmp.CreateFile(["agent-host", "projects", "workspace", "agent-transcripts", $"{id:D}", $"{id:D}.jsonl"], prompt + "\n" + reply + "\n");
+        var output = tmp.PathTo("copy.jsonl");
+
+        new GrokLiveTranscript().Refresh(paths, id, output);
+        var first = File.ReadAllLines(output);
+        File.AppendAllText(input, prompt + "\n" + reply + "\n");
+        new GrokLiveTranscript().Refresh(paths, id, output);
+        var rows = File.ReadAllLines(output);
+
+        await Assert.That(rows.Length).IsEqualTo(4);
+        await Assert.That(rows.Take(2).SequenceEqual(first)).IsTrue();
+        await Assert.That(rows[0]).IsNotEqualTo(rows[2]);
+        await Assert.That(TranscriptLineText.TryExtractUserText(rows[2], "grok")).IsEqualTo("ask");
+        await Assert.That(TranscriptLineText.TryExtractAssistantText(rows[3], "grok")).IsEqualTo("answer");
+    }
+
+    [Test]
+    public async Task The_unified_final_drain_waits_on_the_native_file_and_refreshes_the_copy() {
+        using var tmp = new TempDir();
+        var id = Guid.NewGuid();
+        var paths = new GrokPaths(new UserHome(tmp.Path), tmp.Path);
+        const string reply = """{"role":"assistant","message":{"content":[{"type":"text","text":"last reply"}]}}""";
+        var input = tmp.CreateFile(["agent-host", "projects", "workspace", "agent-transcripts", $"{id:D}", $"{id:D}.jsonl"], reply[..^1]);
+        var output = tmp.PathTo("copy.jsonl");
+        var live = new GrokLiveTranscript();
+
+        live.Refresh(paths, id, output);
+        var finishing = live.RefreshFinalAsync(paths, id, output, TimeProvider.System, CancellationToken.None);
+        await Assert.That(finishing.IsCompleted).IsFalse();
+        File.AppendAllText(input, "}\n");
+
+        await Assert.That(await finishing).IsTrue();
+        await Assert.That(TranscriptLineText.TryExtractAssistantText(File.ReadAllLines(output).Single(), "grok"))
+            .IsEqualTo("last reply");
     }
 }
