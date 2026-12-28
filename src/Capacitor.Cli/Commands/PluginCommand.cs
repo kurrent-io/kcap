@@ -48,7 +48,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         var exit = args[1] switch {
             "install" => await Install(args),
             "remove"  => await Remove(args),
-            "install-recording" when RecordingTarget(args) => await InstallHarness(args),
+            "install-recording" when RecordingTarget(args) => await Install(args),
             "remove-recording" when RecordingTarget(args)  => await Remove(args),
             _         => PrintUsage()
         };

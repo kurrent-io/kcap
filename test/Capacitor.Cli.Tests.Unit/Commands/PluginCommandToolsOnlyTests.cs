@@ -22,6 +22,7 @@ namespace Capacitor.Cli.Tests.Unit.Commands;
 /// hooks, extension or agent that record sessions. kcap is off PATH unless a test says otherwise, so a
 /// pass also proves the tools need no PATH check.
 /// </summary>
+[ParallelLimiter<SubprocessLimit>]
 public class PluginCommandToolsOnlyTests {
     [TempHome] public required TempHome Home   { get; init; }
     [TempDir]  public required TempDir  BinDir { get; init; }
@@ -78,11 +79,27 @@ public class PluginCommandToolsOnlyTests {
 
         await Assert.That(await Run(env, "plugin", "install-recording", vendor)).IsEqualTo(0);
         await Assert.That(vendor == "--grok" ? GrokHooksInstaller.IsInstalled(hooks) : CursorHooksInstaller.IsInstalled(hooks)).IsTrue();
+        var gitHook = new GitHookInstaller(env.Home, gitTimeout: TimeSpan.FromMinutes(1));
+        await Assert.That(gitHook.IsInstalled()).IsTrue();
         await Assert.That(await Run(env, "plugin", "remove-recording", vendor)).IsEqualTo(0);
 
+        await Assert.That(gitHook.IsInstalled()).IsTrue();
         await Assert.That(await File.ReadAllTextAsync(config)).IsEqualTo(mcp);
         await Assert.That(AgentsSkillsInstaller.IsInstalled(env.Agents.UserSkillsDir)).IsTrue();
         await Assert.That(vendor == "--grok" ? GrokHooksInstaller.IsInstalled(hooks) : CursorHooksInstaller.IsInstalled(hooks)).IsFalse();
+    }
+
+    [Test]
+    public async Task Installing_recording_respects_the_git_hook_opt_out() {
+        var env = Env(kcapOnPath: true) with {
+            Profiles = new ProfileConfig { Profiles = new() { [ProfileConfig.DefaultName] = new Profile { GitHook = false } } },
+        };
+        var gitHook = new GitHookInstaller(env.Home, () => TestBinaryPath, gitTimeout: TimeSpan.FromMinutes(1));
+        await Assert.That(gitHook.Install()).IsTrue();
+
+        await Assert.That(await Run(env, "plugin", "install-recording", "--grok")).IsEqualTo(0);
+
+        await Assert.That(gitHook.IsInstalled()).IsFalse();
     }
 
     [Test]
