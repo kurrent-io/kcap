@@ -28,13 +28,16 @@ public class CodingAgentsStepTests {
             InstallGrokHooks = _ => SettingsEdit.Changed,
             RegisterGrokMcp = () => TomlConfigFile.Outcome.Updated,
         };
+        var sink = new Sink();
 
         var result = await RunAsync(SetupDecisions.WithBrowserAnswer(options, answer), detected, paths,
-            installers, prompt: _ => true, writeLine: new Sink().Write);
+            installers, prompt: _ => true, writeLine: sink.Write);
 
         await Assert.That(result.GrokHooksInstalled).IsEqualTo(installsHooks);
         await Assert.That(result.GrokMcpRegistered).IsEqualTo(registersMcp);
         await Assert.That(InstalledPaths(result, paths).Contains(paths.GrokConfigPath)).IsEqualTo(registersMcp);
+        if (registersMcp && !installsHooks)
+            await Assert.That(sink.Lines).Contains(line => line.Contains("Grok Build capture declined"));
     }
 
     [Test]

@@ -5,6 +5,9 @@ Usage: kcap plugin <subcommand> [options]
 Subcommands:
   install             Register the plugin / hooks / skills
   remove              Remove the plugin / hooks / skills
+  install-recording   Install recording hooks for --cursor or --grok.
+  remove-recording    Remove recording hooks for --cursor or --grok.
+                      Both commands preserve the MCP configuration and skills.
 
 Options:
   --project           Apply hooks to current project only (default: user-wide).
@@ -195,7 +198,7 @@ Options:
   --skip-muse-skills  With --muse: skip installing the kcap skills into
                       ~/.agents/skills.
   --tools-only        With --cursor, --copilot, --gemini, --kiro, --pi, --opencode,
-                      --antigravity, --mistral-vibe or --muse: install only the tools (MCP
+                      --antigravity, --mistral-vibe, --grok or --muse: install only the tools (MCP
                       servers, skills, steering instructions; the
                       --skip-<vendor>-* flags still apply) and nothing that
                       records sessions: no hooks, no Pi or

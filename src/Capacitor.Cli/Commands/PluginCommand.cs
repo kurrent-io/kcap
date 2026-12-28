@@ -48,6 +48,8 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         var exit = args[1] switch {
             "install" => await Install(args),
             "remove"  => await Remove(args),
+            "install-recording" when RecordingTarget(args) => await InstallHarness(args),
+            "remove-recording" when RecordingTarget(args)  => await Remove(args),
             _         => PrintUsage()
         };
         return args.Contains("--strict-refresh") && _refreshFailed ? 1 : exit;
@@ -99,6 +101,8 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
     const string ToolsOnlyFlag = "--tools-only";
 
+    static bool RecordingTarget(string[] args) => args is [_, _, "--cursor" or "--grok"];
+
     Task<int> InstallHarness(string[] args) {
         if (args.Contains(ToolsOnlyFlag)) {
             if (args.Contains("--codex"))
@@ -126,7 +130,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
     async Task<int> RefuseToolsOnlyAsync(string vendor, string reason) {
         await env.Stderr.WriteLineAsync(
             $"--tools-only is not supported for {vendor}: {reason}. "
-          + "It applies to --cursor, --copilot, --gemini, --kiro, --pi, --opencode, --antigravity, --mistral-vibe and --muse."
+          + "It applies to --cursor, --copilot, --gemini, --kiro, --pi, --opencode, --antigravity, --mistral-vibe, --grok and --muse."
         );
 
         return 1;
@@ -989,6 +993,8 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             );
         }
 
+        if (args[1] == "install-recording") return 0;
+
         if (!args.Contains("--skip-cursor-mcp"))
             await RegisterCursorMcpServersAsync();
 
@@ -1046,9 +1052,8 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             }
         }
 
-        // Cursor is user-scope only (no --project split like Codex), so the kcap MCP
-        // entries are always unregistered here, independent of whether hooks.json
-        // existed — the two files are unrelated on disk.
+        if (args[1] == "remove-recording") return hooksFailed ? 1 : 0;
+
         var mcpChange = HarnessMcpProjections.Cursor.Unregister(cursor.UserMcpJson, env.Home);
         var mcpFailed = mcpChange == JsonMcpConfigWriter.Change.Failed;
 
@@ -2800,6 +2805,8 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         if (!toolsOnly)
             await env.Stdout.WriteLineAsync(refreshOnly ? $"Grok Build hooks refreshed ({hooksPath})" : $"Grok Build hooks installed ({hooksPath})");
 
+        if (args[1] == "install-recording") return 0;
+
         var mcp = TomlConfigFile.Outcome.Unchanged;
         if (args.Contains("--skip-grok-mcp")) {
             if (!refreshOnly) mcp = GrokConfigToml.UnregisterKcapMcpServers(grok);
@@ -2831,6 +2838,8 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             await env.Stderr.WriteLineAsync($"Could not remove Grok Build hooks at {hooksPath}: {ex.Message}");
             hooksFailed = true;
         }
+
+        if (args[1] == "remove-recording") return hooksFailed ? 1 : 0;
 
         var grok      = env.Harnesses.Of<GrokHarness>().Paths;
         var mcpFailed = false;
@@ -3162,6 +3171,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         env.Stderr.WriteLine(
             "Usage: kcap plugin <install|remove> [--project] [--codex|--cursor|--copilot|--gemini|--kiro|--pi|--opencode|--antigravity|--skills] [--tools-only] [--if-installed]"
         );
+        env.Stderr.WriteLine("       kcap plugin <install-recording|remove-recording> <--cursor|--grok>");
 
         return 1;
     }

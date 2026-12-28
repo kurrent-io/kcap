@@ -61,6 +61,31 @@ public class PluginCommandToolsOnlyTests {
     }
 
     [Test]
+    [Arguments("--cursor")]
+    [Arguments("--grok")]
+    public async Task Recording_commands_preserve_mcp_and_skills(string vendor) {
+        var env = Env(kcapOnPath: true);
+        var cursor = env.Harnesses.Of<CursorHarness>().Paths;
+        var grok = env.Harnesses.Of<GrokHarness>().Paths;
+        var config = vendor == "--grok" ? grok.ConfigToml : cursor.UserMcpJson;
+        var hooks = vendor == "--grok" ? grok.KcapHooksJson : cursor.UserHooksJson;
+        await Assert.That(await Run(env, "plugin", "install", vendor, "--tools-only")).IsEqualTo(0);
+        var mcp = await File.ReadAllTextAsync(config);
+        if (vendor == "--grok") {
+            mcp = "disabled_mcp_servers = [\"kcap-review\"]\n" + mcp;
+            await File.WriteAllTextAsync(config, mcp);
+        }
+
+        await Assert.That(await Run(env, "plugin", "install-recording", vendor)).IsEqualTo(0);
+        await Assert.That(vendor == "--grok" ? GrokHooksInstaller.IsInstalled(hooks) : CursorHooksInstaller.IsInstalled(hooks)).IsTrue();
+        await Assert.That(await Run(env, "plugin", "remove-recording", vendor)).IsEqualTo(0);
+
+        await Assert.That(await File.ReadAllTextAsync(config)).IsEqualTo(mcp);
+        await Assert.That(AgentsSkillsInstaller.IsInstalled(env.Agents.UserSkillsDir)).IsTrue();
+        await Assert.That(vendor == "--grok" ? GrokHooksInstaller.IsInstalled(hooks) : CursorHooksInstaller.IsInstalled(hooks)).IsFalse();
+    }
+
+    [Test]
     public async Task Cursor_tools_only_writes_mcp_and_skills_but_no_hooks() {
         var env    = Env();
         var cursor = env.Harnesses.Of<CursorHarness>().Paths;

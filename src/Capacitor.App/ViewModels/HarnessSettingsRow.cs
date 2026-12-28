@@ -9,21 +9,21 @@ namespace Capacitor.App.ViewModels;
 /// One coding tool as Settings shows it. What kcap set up for it is the computer's, not a profile's:
 /// the hooks it installs carry no profile, and each session picks one when it starts.
 public sealed class HarnessSettingsRow : ReactiveObject {
-    bool _tools;
     bool _untrusted;
     int _importLookup;
 
     readonly Dictionary<HarnessId, bool?> _wired;
+    readonly Dictionary<HarnessId, bool> _tools;
 
     internal HarnessSettingsRow(HarnessIdentity identity, DetectedAgent detected, bool? wired, bool tools, bool setupUnverified = false,
             bool untrusted = false)
-        : this(identity.Label, [(identity.Id, detected, wired)], tools, setupUnverified, untrusted) { }
+        : this(identity.Label, [(identity.Id, detected, wired, tools)], setupUnverified, untrusted) { }
 
     /// One row for the detected members of an entry; its switches apply to every one of them.
-    internal HarnessSettingsRow(string label, IReadOnlyList<(HarnessId Id, DetectedAgent Detected, bool? Wired)> members, bool tools,
+    internal HarnessSettingsRow(string label, IReadOnlyList<(HarnessId Id, DetectedAgent Detected, bool? Wired, bool Tools)> members,
             bool setupUnverified = false, bool untrusted = false) {
         _wired = members.ToDictionary(m => m.Id, m => m.Wired);
-        _tools = tools;
+        _tools = members.Where(m => OffersToolsFor(m.Id)).ToDictionary(m => m.Id, m => m.Tools);
         SetupUnverified = setupUnverified;
         _untrusted = untrusted;
         Members = [.. members.Select(m => m.Id)];
@@ -64,11 +64,12 @@ public sealed class HarnessSettingsRow : ReactiveObject {
     /// Some members record and others do not; the row's switch turns recording on for all of them.
     public bool PartlyRecording => !SetupUnverified && Wired == false && _wired.Values.Any(w => w == true);
     /// Tools installed for a tool kcap does not record.
-    public bool ToolsOnly => !SetupUnverified && Wired == false && !PartlyRecording && _tools && OffersTools;
+    public bool ToolsOnly => !SetupUnverified && Wired == false && !PartlyRecording && _tools.Values.Any(tools => tools);
     public bool HasStatus => IsConfigured || NeedsAttention || PartlyRecording || ToolsOnly;
 
     /// Whether kcap's tools are installed, as far as Settings last set them.
-    public bool Tools => ToolsBundled ? IsConfigured : _tools;
+    public bool Tools => ToolsBundled ? IsConfigured : _tools.Count > 0 && _tools.Values.All(tools => tools);
+    internal bool ToolsOf(HarnessId id) => _tools.GetValueOrDefault(id);
     public bool? ToolsSelection => SetupUnverified ? null : Tools;
 
     public string? ConnectionLabel => SetupUnverified ? "Setup unverified" : AwaitingTrust ? $"Needs approval in {Label}" : Wired switch {
@@ -112,8 +113,8 @@ public sealed class HarnessSettingsRow : ReactiveObject {
 
     internal void Refresh() => Raise();
 
-    internal void SetTools(bool tools) {
-        _tools = tools;
+    internal void SetTools(IReadOnlyDictionary<HarnessId, bool> tools) {
+        foreach (var (id, value) in tools) _tools[id] = value;
         Raise();
     }
 

@@ -388,18 +388,19 @@ public class HarnessesSettingsViewModelTests {
 
         await vm.ToggleConnectionAsync(row);
 
-        await Assert.That(cli.PluginInstallCalls).IsEquivalentTo(new string?[] { "--grok", "--cursor" });
+        await Assert.That(cli.PluginRecordingCalls).IsEquivalentTo([("--grok", true), ("--cursor", true)]);
+        await Assert.That(cli.PluginInstallCalls).IsEmpty();
         await Assert.That(row.IsConfigured).IsTrue();
         await Assert.That(row.ConnectionLabel).IsEqualTo("Recording");
     });
 
     static HarnessesSettingsViewModel CursorAndGrok(SettingsProfileStore store, FakeKcapCli cli, HashSet<HarnessId> wired,
-            Func<bool>? grokMcpEnabled = null) =>
+            Func<bool>? grokMcpEnabled = null, IAppStateStore? toolsMemory = null) =>
         new(store, cli,
             _ => Task.FromResult<IReadOnlyDictionary<HarnessId, DetectedAgent>>(new Dictionary<HarnessId, DetectedAgent> {
                 [HarnessId.Cursor] = new(true, true), [HarnessId.Grok] = new(true, true),
             }),
-            isWired: id => wired.Contains(id), grokMcpEnabled: grokMcpEnabled);
+            isWired: id => wired.Contains(id), toolsMemory: toolsMemory, grokMcpEnabled: grokMcpEnabled);
 
     [Test]
     [Arguments(false)]
@@ -410,6 +411,44 @@ public class HarnessesSettingsViewModelTests {
         await vm.RescanAsync();
 
         await Assert.That(vm.Rows.Single().Tools).IsEqualTo(grokMcpEnabled);
+    });
+
+    [Test]
+    public Task Turning_recording_off_preserves_each_members_existing_tools() => AvaloniaSession.RunOnUiAsync(async () => {
+        var wired = new HashSet<HarnessId> { HarnessId.Cursor, HarnessId.Grok };
+        var cli = Tracking(wired);
+        var memory = new AppStateStore(Config.PathTo("app-state.json"));
+        using var vm = CursorAndGrok(Seed(), cli, wired, () => false, memory);
+        await vm.RescanAsync();
+        var row = vm.Rows.Single();
+
+        await vm.ToggleConnectionAsync(row);
+
+        await Assert.That(cli.PluginRecordingCalls).IsEquivalentTo([("--grok", false), ("--cursor", false)]);
+        await Assert.That(cli.PluginRemoveCalls).IsEmpty();
+        await Assert.That(cli.PluginInstallCalls).IsEmpty();
+        await Assert.That(row.ErrorTitle).IsNull();
+        await vm.RescanAsync();
+        row = vm.Rows.Single();
+        await Assert.That(row.ToolsOf(HarnessId.Cursor)).IsTrue();
+        await Assert.That(row.ToolsOf(HarnessId.Grok)).IsFalse();
+    });
+
+    [Test]
+    public Task Repairing_Grok_recording_leaves_partially_enabled_tools_alone() => AvaloniaSession.RunOnUiAsync(async () => {
+        var wired = new HashSet<HarnessId>();
+        var cli = Tracking(wired);
+        using var vm = new HarnessesSettingsViewModel(Seed(), cli,
+            _ => Task.FromResult<IReadOnlyDictionary<HarnessId, DetectedAgent>>(
+                new Dictionary<HarnessId, DetectedAgent> { [HarnessId.Grok] = new(true, true) }),
+            isWired: wired.Contains, grokMcpEnabled: () => false);
+        await vm.RescanAsync();
+
+        await vm.ConnectAsync(vm.Rows.Single());
+
+        await Assert.That(cli.PluginRecordingCalls).IsEquivalentTo([("--grok", true)]);
+        await Assert.That(cli.PluginInstallCalls).IsEmpty();
+        await Assert.That(vm.Rows.Single().IsConfigured).IsTrue();
     });
 
     static FakeKcapCli Tracking(HashSet<HarnessId> wired, HarnessId? keptOnRemove = null) => new() {
@@ -554,8 +593,6 @@ public class HarnessesSettingsViewModelTests {
             new Dictionary<HarnessId, DetectedAgent> { [HarnessId.Cursor] = new(true, true) }), isWired: _ => true);
         await vm.RescanAsync();
         var row = vm.Rows[0];
-        row.SetTools(true);
-
         await vm.ToggleToolsAsync(row);
 
         await Assert.That(row.Tools).IsFalse();

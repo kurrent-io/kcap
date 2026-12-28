@@ -860,7 +860,9 @@ internal static class CodingAgentsStep {
         writeLine("  [green]✓[/] Grok Build detected");
 
         if (options.SkipGrok) {
-            writeLine("  [dim]· Grok Build hooks skipped by flag[/]");
+            writeLine(options.ToolsIndependentOfCapture && !options.SkipGrokMcp
+                ? "  [dim]· Grok Build capture declined — registering the MCP servers only[/]"
+                : "  [dim]· Grok Build hooks skipped[/]");
 
             return false;
         }
