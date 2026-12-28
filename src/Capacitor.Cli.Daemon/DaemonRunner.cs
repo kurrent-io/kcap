@@ -1952,16 +1952,14 @@ public static partial class DaemonRunner {
     /// descendant that inherited the pipe is holding it open.</summary>
     const int DrainGraceMs = 1_500;
 
+    internal static ProcessStartInfo NewVersionProbeStartInfo(string cliPath) =>
+        ProcessRunner.StartInfo(cliPath, ["--version"], new RunOptions());
+
     static string? ProbeCliVersionOnce(string cliPath, int timeoutMs) {
         Process? process = null;
         try {
-            process = Process.Start(WindowsLaunchCommand.Apply(new ProcessStartInfo {
-                FileName = cliPath,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                ArgumentList = { "--version" }
-            }, BinaryProbe.FromEnvironment()));
+            process = Process.Start(WindowsLaunchCommand.Apply(
+                NewVersionProbeStartInfo(cliPath), BinaryProbe.FromEnvironment()));
             if (process is null) return null;
 
             // Drain both pipes WHILE the child runs. A --version that writes more than the OS pipe
