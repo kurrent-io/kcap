@@ -1,41 +1,45 @@
-using Capacitor.Cli.Core;
+using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Services;
+using Capacitor.Cli.Daemon.Tests.Unit.Harness.Codex;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
-/// <summary>A watcher sees the message being written, from the text so far, and never holds up the writer.</summary>
+/// <summary>A reply's whole way through the daemon: Codex's app-server writes it, and the desktop's client reads it
+/// off the control socket.</summary>
 public class LiveRepliesTests {
-    static AcpEventEnvelope Piece(string itemId, string text) =>
-        new(Kind: AcpEventKind.AssistantText, Text: text, Ephemeral: true, ItemId: itemId);
+    [TempConfigRoot] public required TempConfigRoot Config { get; init; }
+    [TempHome]       public required TempHome       Home   { get; init; }
+    [TempDir]        public required TempDir        Tmp    { get; init; }
 
     [Test]
-    public async Task A_watch_opened_mid_reply_starts_from_the_text_so_far() {
-        var replies = new LiveReplies();
-        replies.Observe(Piece("m1", "It has"));
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        await using var watch = replies.WatchAsync(cts.Token).GetAsyncEnumerator(cts.Token);
+    public async Task A_reply_reaches_the_desktop_while_codex_writes_it_and_never_shows_a_secret() {
+        await using var codex = new FakeCodexAppServer();
+        using var journal = TranscriptJournal.ForAgent(Tmp.Path, "a1", NullLogger.Instance, TimeProvider.System);
+        journal.Open("/repo", null);
 
-        await Assert.That(await watch.MoveNextAsync()).IsTrue();
-        await Assert.That(watch.Current).IsEqualTo(new LiveReply("m1", "It has"));
+        await new OrchestratorFixture(Config, Home, "live-reply").ServeAsync(async (daemon, ct) => {
+            var (runtime, _, _) = CodexAppServerHostedAgentRuntimeTests.Build(
+                _ => codex, CodexAppServerHostedAgentRuntimeTests.Launch(), emitEnvelopes: true);
+            AgentOrchestratorHarness.SeedAcpAgent(daemon.Orchestrator, "a1", runtime, journal: journal);
+            await runtime.StartAsync(ct);
 
-        replies.Observe(Piece("m1", "It has three parts"));
-        await Assert.That(await watch.MoveNextAsync()).IsTrue();
-        await Assert.That(watch.Current).IsEqualTo(new LiveReply("m1", "It has three parts"));
-    }
+            var desktop = new LocalControlOps(daemon.Config.Store, daemon.Config.Name, TimeProvider.System);
+            await using var shown = desktop.WatchReplyAsync("a1", ct).GetAsyncEnumerator(ct);
 
-    [Test]
-    public async Task A_watcher_that_falls_behind_gets_the_newest_piece_and_never_blocks_the_writer() {
-        var replies = new LiveReplies();
-        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        await using var watch = replies.WatchAsync(cts.Token).GetAsyncEnumerator(cts.Token);
-        var first = watch.MoveNextAsync().AsTask();
-        replies.Observe(Piece("m1", "a"));
-        await Assert.That(await first).IsTrue();
+            async Task<string> ShownAfterCodexWrites(string delta) {
+                await codex.SendNotificationAsync("item/agentMessage/delta", new JsonObject {
+                    ["threadId"] = codex.ThreadId, ["turnId"] = "t1", ["itemId"] = "m1", ["delta"] = delta,
+                });
+                await Assert.That(await shown.MoveNextAsync()).IsTrue();
+                return shown.Current.Text;
+            }
 
-        for (var i = 0; i < 1000; i++) replies.Observe(Piece("m1", new string('a', i + 2)));
-
-        await Assert.That(await watch.MoveNextAsync()).IsTrue();
-        await Assert.That(watch.Current.Text.Length).IsEqualTo(1001);
+            await Assert.That(await ShownAfterCodexWrites("Push with ghp_0123")).IsEqualTo("Push with ");
+            await Assert.That(await ShownAfterCodexWrites("456789abcdefghij or ")).IsEqualTo("Push with [REDACTED] or ");
+            await Assert.That(await ShownAfterCodexWrites("this:\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\n")).IsEqualTo("Push with [REDACTED] or this:\n");
+            await Assert.That(await ShownAfterCodexWrites("-----END RSA PRIVATE KEY-----\n")).IsEqualTo("Push with [REDACTED] or this:\n[REDACTED]\n");
+        });
     }
 }

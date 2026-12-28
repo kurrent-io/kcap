@@ -3611,7 +3611,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
             if (start.Transcript is { } source)
                 transcriptStage = new TranscriptRedactionStage(source.Envelopes, source.EnvelopesAreLossless, journal, _logger, _time,
-                    droppedUpstream: () => source.DroppedCanonicalEnvelopes, redact: TranscriptRedaction);
+                    droppedUpstream: () => source.DroppedCanonicalEnvelopes,
+                    liveReplies: runtime.LiveReplies,
+                    redact: TranscriptRedaction);
 
             var agent = new AgentInstance(agentId, prompt, registeredModel, effort, repoPath, cmd.Vendor, runtime, worktree, cts, account) {
                 CreatedAt = startedAtUtc, LastOutputAt = startedAtUtc, KcapSessionId = kcapSessionId,

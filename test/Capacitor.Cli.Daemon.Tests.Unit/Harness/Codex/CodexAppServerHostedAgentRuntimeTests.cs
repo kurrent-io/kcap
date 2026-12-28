@@ -27,7 +27,7 @@ public class CodexAppServerHostedAgentRuntimeTests {
         public ValueTask DisposeAsync() { HasExited = true; return ValueTask.CompletedTask; }
     }
 
-    static CodexAppServerLaunch Launch(string? model = null, string? prompt = null, string sandbox = "read-only",
+    internal static CodexAppServerLaunch Launch(string? model = null, string? prompt = null, string sandbox = "read-only",
             string? effort = null, string approval = "never", string? resumeSessionId = null) =>
         new(Cwd: "/tmp/wt", Model: model, Effort: effort, InitialPrompt: prompt, Sandbox: sandbox,
             Approval: approval, WritableRoots: ["/tmp/wt"], ClientVersion: "0.146.0",
@@ -35,7 +35,7 @@ public class CodexAppServerHostedAgentRuntimeTests {
 
     /// <summary>Builds a spawn delegate that hands each spawn a fresh fake (indexed), recording the
     /// seed passed on each call so the restart path is assertable.</summary>
-    static (CodexAppServerHostedAgentRuntime Runtime, List<string?> Seeds, Func<int, FakeCodexAppServer> Fake)
+    internal static (CodexAppServerHostedAgentRuntime Runtime, List<string?> Seeds, Func<int, FakeCodexAppServer> Fake)
             Build(Func<int, FakeCodexAppServer> fakeFor, CodexAppServerLaunch launch,
                   bool emitEnvelopes = false, bool deferFirstTurn = false,
                   Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null,

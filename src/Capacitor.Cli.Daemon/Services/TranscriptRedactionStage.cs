@@ -7,8 +7,8 @@ namespace Capacitor.Cli.Daemon.Services;
 
 /// <summary>
 /// The one place a hosted runtime's envelopes are redacted. It reads the runtime's channel in order, redacts each
-/// envelope once, records it in the journal and hands it to the forwarder through <see cref="Envelopes"/>, so the
-/// local record and the server see the same redacted stream.
+/// envelope once, records it in the journal, shows it to the live replies and hands it to the forwarder through
+/// <see cref="Envelopes"/>, so the local record, the local chat and the server see the same redacted stream.
 /// </summary>
 /// <remarks>
 /// A canonical envelope whose redaction runs out of time is held and retried under a longer budget, and nothing
@@ -27,6 +27,7 @@ internal sealed class TranscriptRedactionStage {
     readonly TimeProvider                    _time;
     readonly Func<AcpEventEnvelope, RedactionBudget, AcpEventEnvelope?> _redact;
     readonly Func<int>                       _droppedUpstream;
+    readonly LiveReplies?                    _liveReplies;
     readonly TaskCompletionSource            _stopHolding   = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly TaskCompletionSource            _forwarderGone = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly Lock                            _journalGate   = new();
@@ -53,6 +54,7 @@ internal sealed class TranscriptRedactionStage {
             TimeProvider                    time,
             Func<int>?                      droppedUpstream = null,
             int                             capacity = Capacity,
+            LiveReplies?                    liveReplies = null,
             Func<AcpEventEnvelope, RedactionBudget, AcpEventEnvelope?>? redact = null) {
         _source   = source;
         _lossless = lossless;
@@ -61,6 +63,7 @@ internal sealed class TranscriptRedactionStage {
         _time     = time;
         _redact   = redact ?? AcpEnvelopeRedaction.TryRedact;
         _droppedUpstream = droppedUpstream ?? (() => 0);
+        _liveReplies     = liveReplies;
         _output   = Channel.CreateBounded<AcpEventEnvelope>(
             new BoundedChannelOptions(capacity) {
                 SingleReader = true, SingleWriter = true,
@@ -161,7 +164,9 @@ internal sealed class TranscriptRedactionStage {
                         RecordLocalUpTo(_handled);
                     }
 
-                    if (redacted is { } envelope) await DeliverAsync(envelope).ConfigureAwait(false);
+                    if (redacted is not { } envelope) continue;
+                    _liveReplies?.Observe(envelope);
+                    await DeliverAsync(envelope).ConfigureAwait(false);
                 }
             }
 

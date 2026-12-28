@@ -638,10 +638,7 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
             foreach (var mapped in _mapper.Map(n.Method, n.Params)) {
                 // A subagent's prompt is neither the user's input nor a turn of theirs, whatever its text.
                 var env = mapped.AgentId is null ? _submitted.Stamp(mapped) : mapped;
-                if (env.AgentId is null) {
-                    _policy?.Turns.Observe(env);
-                    LiveReplies.Observe(env);
-                }
+                if (env.AgentId is null) _policy?.Turns.Observe(env);
                 _forwardBuffer.Emit(env);
             }
     }
