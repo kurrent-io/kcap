@@ -1,8 +1,5 @@
 using System.Text.Json;
-using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.History;
-using Capacitor.Cli.Sqlite;
-using Capacitor.Cli.Sqlite.History;
 using TUnit.Assertions.Enums;
 
 namespace Capacitor.Cli.Tests.Integration;
@@ -24,7 +21,7 @@ public class WatcherHistoryKillTests {
         using var left       = new TempConfigRoot("left");
         var       rollout    = new CodexRollout();
         var       transcript = Tmp.CreateFile("t.jsonl");
-        using var store      = await SignInAsync(killed, server.Url);
+        using var store      = await OfflineSignIn.OpenHistoryAsync(killed, server.Url);
 
         // A turn at a time with its last record cut in half, so a kill can also fall between a record's two halves.
         using var writing = new CancellationTokenSource();
@@ -79,7 +76,7 @@ public class WatcherHistoryKillTests {
         using var silent     = new SilentHost();
         var       url        = hangs ? silent.HttpsUrl : refusing.Url;
         using var config     = new TempConfigRoot("stopped");
-        using var store      = await SignInAsync(config, url);
+        using var store      = await OfflineSignIn.OpenHistoryAsync(config, url);
         var       transcript = Tmp.CreateFile("t.jsonl", string.Concat(new CodexRollout().NextTurn().Select(line => line + "\n")));
 
         await using var watcher = await StartAsync(config, url, transcript);
@@ -93,7 +90,7 @@ public class WatcherHistoryKillTests {
     }
 
     async Task<List<string>> UndisturbedAsync(TempConfigRoot config, string url, string transcript) {
-        using var store = await SignInAsync(config, url);
+        using var store = await OfflineSignIn.OpenHistoryAsync(config, url);
         var lines = File.ReadLines(transcript).Count();
 
         await using var watcher = await StartAsync(config, url, transcript);
@@ -109,20 +106,6 @@ public class WatcherHistoryKillTests {
 
     Task<WatchedProcess> StartAsync(TempConfigRoot config, string url, string transcript) =>
         WatchedProcess.StartAsync(Daemons, config, Home, Tmp.PathTo($"watchers-{Path.GetFileName(config.Directory)}"), url, Session, transcript, "codex", history: true);
-
-    /// <summary>Signs the machine in without a server, and opens the store that identity records into.</summary>
-    static async Task<SqliteSessionHistory> SignInAsync(TempConfigRoot config, string url) {
-        var tokens = new StoredTokens {
-            AccessToken = AccessTokens.ForSubject("user-1"), ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), GitHubUsername = "someone", ServerUrl = ServerIdentity.Canonicalize(url),
-        };
-        await AuthFixtures.NewTokenStore(config.Root).SaveAsync("default", tokens);
-
-        return new SqliteSessionHistory(new HistoryLocation(config.Root).Database(HistoryIdentity.Of("default", url, tokens)!), () => {
-            SqliteNativeResolver.Register();
-
-            return true;
-        }, TimeProvider.System);
-    }
 
     static async Task WaitAsync(Func<Task<bool>> done, string step, WatchedProcess watcher) {
         using var deadline = new CancellationTokenSource(BoundedWait.Deadline);
