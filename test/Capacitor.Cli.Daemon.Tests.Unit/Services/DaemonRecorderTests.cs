@@ -7,7 +7,6 @@ using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Recording;
 using Capacitor.Cli.Recording.History;
-using Capacitor.Cli.Sqlite;
 using Capacitor.Cli.Sqlite.History;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -1203,7 +1202,7 @@ public class DaemonRecorderTests {
     /// it.</summary>
     [Test]
     public async Task A_launched_agents_history_says_who_sent_each_message() {
-        using var store   = new SqliteSessionHistory(Tmp.PathTo("history", "history.db"), () => SqliteEngine.TryUsePlatformLibrary(TimeProvider.System), TimeProvider.System);
+        using var store   = new SqliteSessionHistory(Tmp.PathTo("history", "history.db"), TimeProvider.System);
         using var history = new LocalHistory(Config.Root, () => Task.FromResult<HistoryIdentity?>(new("default", Url, "GitHubApp:1")), _ => store);
         await using var recorder = NewRecorder(history: history);
         var source   = Source(Transcript());
@@ -1222,7 +1221,7 @@ public class DaemonRecorderTests {
         await Assert.That(events.Select(e => (e.Event.Line, e.Event.Stamp?.DispatchId))).IsEquivalentTo([(0, (Guid?)dispatch), (1, default(Guid?))]);
     }
 
-    SqliteSessionHistory Store() => new(Tmp.PathTo("history", "history.db"), () => SqliteEngine.TryUsePlatformLibrary(TimeProvider.System), TimeProvider.System);
+    SqliteSessionHistory Store() => new(Tmp.PathTo("history", "history.db"), TimeProvider.System);
 
     /// <summary>The server has the lines, and only the log still knows who sent them, so it outlives the agent until history
     /// has them too.</summary>

@@ -7,8 +7,7 @@ using Capacitor.Cli.Recording.History;
 
 namespace Capacitor.Cli.Tests.Integration;
 
-/// <summary>The real <c>kcap-daemon</c> on a store the real <c>kcap watch</c> made. The two run different SQLite engines on
-/// macOS.</summary>
+/// <summary>The real <c>kcap-daemon</c> on a store the real <c>kcap watch</c> made.</summary>
 public class DaemonHistoryTests {
     const string Session = "b1b2c3d4e5f60718293a4b5c6d7e8f90";
 
@@ -22,8 +21,6 @@ public class DaemonHistoryTests {
 
     [Test]
     public async Task A_starting_daemon_finishes_deleting_what_a_watcher_recorded() {
-        Skip.When(!OperatingSystem.IsMacOS() && !KcapProcess.RunsPublished, "the built daemon would download its SQLite engine");
-
         using var offline    = new RefusingPort();
         using var config     = new TempConfigRoot("daemon");
         using var store      = await OfflineSignIn.OpenHistoryAsync(config, offline.Url);

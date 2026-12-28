@@ -1,6 +1,6 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Http;
-using Capacitor.Cli.History;
+using Capacitor.Cli.Sqlite.History;
 using Capacitor.Cli.Recording.History;
 
 namespace Capacitor.Cli.Commands;
@@ -40,7 +40,7 @@ class DisableCommand(ConfigRoot config, WatcherManager watchers, HostedAgent hos
         var exit    = 0;
 
         // The local copy needs no server, so it goes whatever the server answers.
-        if (await LocalHistory.DeleteAsync(config, sessionId, path => KcapHistory.Open(path, time), CancellationToken.None) is { } left)
+        if (await LocalHistory.DeleteAsync(config, sessionId, path => new SqliteSessionHistory(path, time), CancellationToken.None) is { } left)
             caveats.Add($"This machine may still hold history of this session ({left}). Run kcap disable again to delete it.");
 
         foreach (var other in stopped.OtherServers) {

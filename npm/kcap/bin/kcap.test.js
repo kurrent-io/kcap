@@ -11,6 +11,7 @@ const {
   trashDirFromLauncher,
   filterKcapProcesses,
   describeRole,
+  renameAsideBinaries,
   restoreMoved,
   localUpgradeArgs,
   localRegistryPath,
@@ -104,6 +105,26 @@ assert.strictEqual(describeRole("C:\\x\\kcap-daemon.exe run --name main"), "daem
 assert.strictEqual(describeRole("kcap.exe daemon status"), "daemon");
 assert.strictEqual(describeRole("kcap.exe mcp memory"), "MCP server — open Claude Code/agent session");
 assert.strictEqual(describeRole("kcap.exe watch"), "kcap process");
+
+// renameAsideBinaries: everything a running kcap or daemon holds open leaves the install tree, and
+// restoreMoved puts it back.
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kcap-aside-test-"));
+  try {
+    const bin = path.join(dir, "bin");
+    const names = ["e_sqlite3.dll", "kcap-daemon.exe", "kcap.exe"];
+    fs.mkdirSync(bin);
+    for (const name of names) fs.writeFileSync(path.join(bin, name), name);
+
+    const moved = renameAsideBinaries(bin, path.join(dir, ".kcap-trash"));
+    assert.deepStrictEqual(fs.readdirSync(bin), []);
+
+    assert.deepStrictEqual(restoreMoved(moved), []);
+    assert.deepStrictEqual(fs.readdirSync(bin).sort(), names);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
 
 // restoreMoved: successful restores are reported as no failures; restore
 // failures are surfaced so users can recover files left in trash manually.

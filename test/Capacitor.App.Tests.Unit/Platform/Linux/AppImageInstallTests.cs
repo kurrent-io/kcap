@@ -54,6 +54,7 @@ public class AppImageInstallTests {
     public async Task The_cli_and_plugin_are_copied_out_of_the_mount_and_refreshed_when_they_change() {
         Tmp.CreateFile("mount/bin/kcap", "cli v1");
         Tmp.CreateFile("mount/bin/kcap-daemon", "daemon v1");
+        Tmp.CreateFile("mount/bin/libe_sqlite3.so", "engine v1");
         Tmp.CreateFile("mount/kcap/.claude-plugin/plugin.json", "v1");
         Tmp.CreateFile("mount/kcap/hooks/old.json", "old");
         var staged = Tmp.PathTo("home", ".local", "share", "kcap", "desktop", "bin");
@@ -61,6 +62,7 @@ public class AppImageInstallTests {
 
         await Assert.That(TakeCliOutOfMount()).IsEqualTo(staged);
         await Assert.That(File.ReadAllText(Path.Combine(staged, "kcap-daemon"))).IsEqualTo("daemon v1");
+        await Assert.That(File.ReadAllText(Path.Combine(staged, "libe_sqlite3.so"))).IsEqualTo("engine v1");
         await Assert.That(File.Exists(Path.Combine(staged, "libpty_shim.so"))).IsFalse();
         await Assert.That(File.ReadAllText(Path.Combine(plugin, ".claude-plugin", "plugin.json"))).IsEqualTo("v1");
 
@@ -70,7 +72,7 @@ public class AppImageInstallTests {
         TakeCliOutOfMount();
 
         await Assert.That(File.ReadAllText(Path.Combine(staged, "kcap-daemon"))).IsEqualTo("daemon v2");
-        await Assert.That(Directory.GetFiles(staged).Length).IsEqualTo(2);
+        await Assert.That(Directory.GetFiles(staged).Length).IsEqualTo(3);
         await Assert.That(File.ReadAllText(Path.Combine(plugin, ".claude-plugin", "plugin.json"))).IsEqualTo("v2");
         await Assert.That(File.Exists(Path.Combine(plugin, "hooks", "old.json"))).IsFalse();
         await Assert.That(Directory.GetDirectories(Path.GetDirectoryName(plugin)!).Length).IsEqualTo(2);

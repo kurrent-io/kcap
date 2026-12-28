@@ -10,6 +10,7 @@ using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 using Capacitor.Cli.Recording;
 using Capacitor.Cli.Recording.History;
+using Capacitor.Cli.Sqlite.History;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
@@ -530,12 +531,12 @@ public class AgentOrchestratorRecordingTests {
         await using var f = new Fixture(Tmp, new StartingFactory());
         var identity = new HistoryIdentity("default", f.Config.ServerUrl, "GitHubApp:1");
         var path     = Tmp.CreateFile("kept.jsonl", $$$$"""{"type":"user","uuid":"{{{{Guid.NewGuid()}}}}","timestamp":"2026-09-04T10:00:00Z","message":{"role":"user","content":"keep this"}}""" + "\n");
-        using var history = new LocalHistory(f.Config.ConfigRoot, () => Task.FromResult<HistoryIdentity?>(identity), file => DaemonHistory.Open(file, TimeProvider.System));
+        using var history = new LocalHistory(f.Config.ConfigRoot, () => Task.FromResult<HistoryIdentity?>(identity), file => new SqliteSessionHistory(file, TimeProvider.System));
         using var stop    = new CancellationTokenSource();
         var keeping = history.KeepAsync(
             new RecordingSource(Moved, null, path, "claude", null), new NoStamps(), TimeProvider.System,
             new CapacitorServer(f.Config.ServerUrl, f.Config.ConfigRoot, Resolutions.None(f.Config.ConfigRoot)), _ => { }, () => true, stop.Token);
-        var store = DaemonHistory.Open(new HistoryLocation(f.Config.ConfigRoot).Database(identity), TimeProvider.System);
+        var store = new SqliteSessionHistory(new HistoryLocation(f.Config.ConfigRoot).Database(identity), TimeProvider.System);
         using var disposing = store as IDisposable;
         await WaitHarness.PollUntilAsync(async () => await store.ReadAsync(Moved, 0, CancellationToken.None).AnyAsync(), "history to be kept");
 

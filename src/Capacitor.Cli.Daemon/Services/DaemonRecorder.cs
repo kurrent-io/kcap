@@ -1,3 +1,4 @@
+using Capacitor.Cli.Sqlite.History;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text.Json.Nodes;
@@ -188,7 +189,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
                 .PostAsync(source.SessionId, source.Vendor, end, repository: null, "Process-exit"),
             history: LocalHistory.IsOn
                 ? new(config.ConfigRoot, () => HistoryIdentity.CurrentAsync(server, tokens),
-                    path => DaemonHistory.Open(path, time))
+                    path => new SqliteSessionHistory(path, time))
                 : null);
 
         return recorder;

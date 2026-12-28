@@ -465,7 +465,7 @@ public class SqliteSessionHistoryTests {
 
     [Test]
     public async Task without_an_engine_nothing_is_created(CancellationToken ct) {
-        using var history = new Sqlite.History.SqliteSessionHistory(Database, () => false, TimeProvider.System);
+        using var history = new Sqlite.History.SqliteSessionHistory(Database, () => throw new DllNotFoundException(), TimeProvider.System, null);
         var       error   = await Assert.That(async () => await history.OpenAsync(Root, ct)).Throws<HistoryException>();
 
         await Assert.That(error!.Reason).IsEqualTo(HistoryBlockReason.StorageUnavailable);

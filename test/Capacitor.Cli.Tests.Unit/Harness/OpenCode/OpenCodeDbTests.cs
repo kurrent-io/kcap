@@ -442,6 +442,28 @@ public class OpenCodeDbTests {
         await Assert.That(roots.Select(r => r.Id)).Contains("ses_live");
     }
 
+    /// <summary>OpenCode's exit removes its <c>-wal</c> and <c>-shm</c>, and macOS's own SQLite refuses a plain read-only
+    /// open of the WAL database that leaves.</summary>
+    [Test]
+    public async Task reads_a_wal_database_without_its_sidecars() {
+        using var tmp = new TempDir();
+        var db = BuildDb(tmp.Path);
+        InsertSession(db, "ses_closed", null, "/w", "Closed", 100);
+
+        using (var writer = new SqliteConnection($"Data Source={db};Pooling=False")) {
+            writer.Open();
+            Exec(writer, "PRAGMA journal_mode=WAL;");
+        }
+
+        SqliteConnection.ClearAllPools();
+        File.Delete(db + "-wal");
+        File.Delete(db + "-shm");
+
+        using var ocdb = new OpenCodeDb(db);
+
+        await Assert.That(ocdb.QueryRoots().Select(r => r.Id)).Contains("ses_closed");
+    }
+
     [Test]
     public async Task SynthesizeLines_merges_ids_onto_info_and_parts() {
         using var tmp = new TempDir();

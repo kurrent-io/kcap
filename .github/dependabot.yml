@@ -40,7 +40,7 @@ updates:
         patterns:
           - "Microsoft.AspNetCore.*"
           - "Microsoft.Extensions.*"
-          - "Microsoft.Data.Sqlite"
+          - "Microsoft.Data.Sqlite*"
           - "SQLitePCLRaw.*"
           - "System.*"
         update-types: [minor, patch]

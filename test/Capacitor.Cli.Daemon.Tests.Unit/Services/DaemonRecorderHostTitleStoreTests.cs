@@ -9,9 +9,8 @@ using TUnit.Core.Enums;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
-/// <summary>The daemon reads a vendor's SQLite title store through the engine it may load: macOS's own library, which
-/// its signature admits, and e_sqlite3 elsewhere. This suite carries no e_sqlite3 bundle, so nothing but the daemon's
-/// own choice sets the engine.</summary>
+/// <summary>The daemon reads a vendor's SQLite title store through the engine its signature admits: macOS's own library
+/// there, and e_sqlite3 elsewhere.</summary>
 public class DaemonRecorderHostTitleStoreTests {
     const string Session = "5cdc4fcc-ff9e-4fdc-8d93-cf47ff5a140a";
 
@@ -23,9 +22,8 @@ public class DaemonRecorderHostTitleStoreTests {
     DaemonRecorderHost Host() =>
         new(Config.Root, Cursor, null, GitHookProbe.FileIn(new UserHome(Home.Path)), TimeProvider.System, () => { }, (_, _, _) => { }, _ => { });
 
-    // The stores are written through the engine the daemon chose, the one the reads below go through.
     [Before(Test)]
-    public async Task ChooseTheEngine() => await Assert.That(SqliteEngine.TryUsePlatformLibrary(TimeProvider.System)).IsTrue();
+    public void ChooseTheEngine() => SqliteEngine.Use();
 
     [Test]
     public async Task The_engine_is_the_operating_systems_on_macOS_and_e_sqlite3_elsewhere() =>
