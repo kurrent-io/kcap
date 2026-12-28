@@ -21,11 +21,12 @@ public class ProcessHelpersJobEscapeTests {
     }
 
     [Test]
-    [Arguments(ProcessHelpers.JOB_OBJECT_LIMIT_BREAKAWAY_OK)]
-    [Arguments(ProcessHelpers.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK)]
-    public async Task A_killing_job_that_allows_breakaway_breaks_away(uint breakaway) =>
+    [Arguments(ProcessHelpers.JOB_OBJECT_LIMIT_BREAKAWAY_OK, true)]
+    [Arguments(ProcessHelpers.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, false)]
+    [Arguments(ProcessHelpers.JOB_OBJECT_LIMIT_BREAKAWAY_OK | ProcessHelpers.JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK, false)]
+    public async Task A_killing_job_uses_the_flag_only_for_explicit_breakaway(uint breakaway, bool explicitBreakaway) =>
         await Assert.That(ProcessHelpers.JobEscapeFor(ProcessHelpers.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | breakaway, () => 10))
-            .IsEqualTo((true, (int?)null));
+            .IsEqualTo((explicitBreakaway, (int?)null));
 
     [Test]
     public async Task A_killing_job_that_forbids_breakaway_is_left_through_an_adopter() =>

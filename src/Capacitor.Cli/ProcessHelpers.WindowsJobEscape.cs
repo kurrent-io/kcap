@@ -33,11 +33,13 @@ static partial class ProcessHelpers {
         }
     }
 
-    /// <summary>Breakaway when the job allows it, else an adopter outside it; nothing for a job that never kills.</summary>
-    internal static (bool Breakaway, int? Adopter) JobEscapeFor(uint limitFlags, Func<int?> adopter) =>
-        (limitFlags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) == 0                                       ? (false, null)
-      : (limitFlags & (JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK)) != 0 ? (true, null)
-      :                                                                                               (false, adopter());
+    internal static (bool Breakaway, int? Adopter) JobEscapeFor(uint limitFlags, Func<int?> adopter) {
+        // A silent-breakaway job already starts children outside the job on a plain spawn.
+        if ((limitFlags & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) == 0
+            || (limitFlags & JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK) != 0) return (false, null);
+        if ((limitFlags & JOB_OBJECT_LIMIT_BREAKAWAY_OK) != 0) return (true, null);
+        return (false, adopter());
+    }
 
     /// <summary>The first process from <paramref name="startPid"/> up that is not in the job, or null when the chain
     /// breaks first. By membership, not by name: the job's creator is the agent, whatever its executable is called.</summary>
