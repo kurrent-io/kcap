@@ -58,8 +58,4 @@ internal sealed class LiveReplies {
             foreach (var watcher in _watchers) watcher.Writer.TryComplete();
         }
     }
-
-    internal int WatcherCountForTest {
-        get { lock (_lock) return _watchers.Count; }
-    }
 }
