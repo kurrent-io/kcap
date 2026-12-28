@@ -22,6 +22,11 @@ else
   tar xzf "$archives/kcap-$rid.tar.gz" -C "$shipped"
 fi
 
-KCAP_TEST_BINARIES="$(absolute "$shipped/bin")" KCAP_SQLITE_NATIVE_BASE_URL="$(absolute "$native")" \
-  dotnet run --project test/Capacitor.Cli.Tests.Integration -- \
+# Assigned on their own lines, so a missing directory stops here: with KCAP_TEST_BINARIES empty the tests run
+# the built binaries, and pass.
+KCAP_TEST_BINARIES="$(absolute "$shipped/bin")"
+KCAP_SQLITE_NATIVE_BASE_URL="$(absolute "$native")"
+export KCAP_TEST_BINARIES KCAP_SQLITE_NATIVE_BASE_URL
+
+dotnet run --project test/Capacitor.Cli.Tests.Integration -- \
   --treenode-filter "/*/*/(DaemonHistoryTests)|(WatcherHistoryKillTests)/*"
