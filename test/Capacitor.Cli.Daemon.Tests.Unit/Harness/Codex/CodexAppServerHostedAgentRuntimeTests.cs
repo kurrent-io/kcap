@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Policy;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Harness.Codex;
 using Capacitor.Cli.Daemon.Services;
@@ -552,6 +553,31 @@ public class CodexAppServerHostedAgentRuntimeTests {
 
         await runtime.SendUserInputAsync("second").WaitAsync(HangGuard);
         await Assert.That(fake.LastSteerExpectedTurnId).IsEqualTo("turn-1");
+
+        await runtime.DisposeAsync();
+    }
+
+    /// <summary>The clock's change publishes the status row, so the notice must already be right when it fires.</summary>
+    [Test]
+    public async Task A_usage_limit_that_stops_a_turn_is_reported_until_the_next_turn_starts() {
+        const string message = "You’ve hit your usage limit. Try again at Mar 4th, 2030 9:30 AM.";
+        var fake      = new FakeCodexAppServer { HoldTurnOpen = true };
+        var clock     = new AgentActivityClock(TimeProvider.System);
+        var published = new List<UsageLimitNoticeDto?>();
+        var (runtime, _, _) = Build(_ => fake, Launch(), clock: clock);
+        clock.OnAwaitingInputChanged = _ => published.Add(runtime.UsageLimit);
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+        await runtime.SendUserInputAsync("first").WaitAsync(HangGuard);
+
+        var failed = TurnOf(fake.ThreadId, "turn-1", "failed");
+        failed["turn"]!["error"] = new JsonObject { ["message"] = message, ["codexErrorInfo"] = "usageLimitExceeded" };
+        await fake.SendNotificationAsync("turn/completed", failed);
+        await runtime.WaitForTurnIdleAsync(CancellationToken.None).WaitAsync(HangGuard);
+        await runtime.SendUserInputAsync("second").WaitAsync(HangGuard);
+
+        await Assert.That(published).Count().IsEqualTo(2);
+        await Assert.That(published[0]).IsEqualTo(new UsageLimitNoticeDto(UsageLimitKinds.Failed, message, "", null));
+        await Assert.That(published[1]).IsNull();
 
         await runtime.DisposeAsync();
     }

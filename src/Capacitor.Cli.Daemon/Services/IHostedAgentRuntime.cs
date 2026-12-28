@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.LocalIpc;
 
 namespace Capacitor.Cli.Daemon.Services;
 
@@ -77,6 +78,10 @@ internal interface IHostedAgentRuntime : IAsyncDisposable {
     /// <summary>Completes when a launch prompt held for SessionStart has waited past the time a start
     /// should take. Null for a prompt that is not held.</summary>
     Task? LaunchPromptOverdue => null;
+
+    /// <summary>The usage limit that stopped the agent's last turn, or null once another turn starts. Only a
+    /// runtime whose protocol says why a turn failed reports one.</summary>
+    UsageLimitNoticeDto? UsageLimit => null;
 
     /// <summary>Terminal byte stream for the orchestrator's read loop; empty for a runtime whose stdout
     /// is protocol traffic.</summary>

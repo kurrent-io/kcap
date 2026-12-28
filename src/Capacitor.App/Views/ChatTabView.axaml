@@ -822,9 +822,24 @@
                 <ScrollViewer x:Name="ComposerActivity" Classes="composerOverflow composerBleed" ScrollChanged="OnComposerOverflowChanged"
                               AutomationProperties.Name="Session activity and queued messages">
                 <Grid Classes="composerBleed" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+                <StackPanel Grid.Row="0">
+                <Border x:Name="UsageLimitBanner" Classes="composerTrayCard" Margin="0,0,0,8" Padding="13,10"
+                        Background="{StaticResource KcapWarningDimBrush}" BorderBrush="{StaticResource KcapWarningBrush}"
+                        IsVisible="{Binding UsageLimitNotice, Converter={x:Static ObjectConverters.IsNotNull}}">
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                        <views:AppIcon Kind="CircleAlert" Size="14" Margin="0,2,0,0" VerticalAlignment="Top"
+                                       Foreground="{StaticResource KcapWarningBrush}" />
+                        <StackPanel Grid.Column="1" Spacing="2">
+                            <TextBlock Text="Usage limit reached" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
+                                       Foreground="{StaticResource KcapWarningBrush}" />
+                            <views:ComposerLiveText Text="{Binding UsageLimitNotice.Summary}" AutomationProperties.LiveSetting="Polite"
+                                                    FontSize="{StaticResource KcapFontSizeBody}" TextWrapping="Wrap"
+                                                    Foreground="{StaticResource KcapTextBrush}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
                 <!-- The subagents and commands that outlive the turn, folded to a count until opened. 5px
                      here plus the toggle's 8px puts the title where the queue banner puts its text. -->
-                <StackPanel Grid.Row="0">
                 <Panel>
                 <Panel Margin="0,0,0,8" IsVisible="{Binding Tasks.HasRows}" IsHitTestVisible="False">
                     <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.82" />
