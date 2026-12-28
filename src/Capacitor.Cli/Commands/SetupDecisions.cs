@@ -1,6 +1,7 @@
 using Capacitor.Cli.Core.FirstRun;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Cursor;
+using Capacitor.Cli.Core.Harness.Grok;
 
 namespace Capacitor.Cli.Commands;
 
@@ -22,7 +23,7 @@ internal static class SetupDecisions {
 
         if (d.Claude)      names.Add("Claude Code");
         if (d.Codex)       names.Add("Codex");
-        if (d.Cursor || d.Grok) names.Add(CursorHarness.Label);
+        if (d.Cursor)      names.Add(CursorHarness.Name);
         if (d.Copilot)     names.Add("Copilot");
         if (d.Gemini)      names.Add("Gemini");
         if (d.Kiro)        names.Add(d.KiroCli || d.KiroAgentCloned ? "Kiro (installing sets kcap as your default Kiro agent)" : "Kiro");
@@ -30,6 +31,7 @@ internal static class SetupDecisions {
         if (d.OpenCode)    names.Add("OpenCode");
         if (d.Antigravity) names.Add("Antigravity");
         if (d.Vibe)        names.Add("Mistral Vibe");
+        if (d.Grok)        names.Add(GrokHarness.Name);
         if (d.Muse)        names.Add("Muse Code");
 
         return names.Count == 0 ? null : string.Join(", ", names);
