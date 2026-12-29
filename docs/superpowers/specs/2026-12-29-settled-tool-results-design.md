@@ -2,7 +2,7 @@
 
 **Status** · Proposed for review, 29 December 2026. Part of [kurrent-io/kcap#3647](https://github.com/kurrent-io/kcap/issues/3647). Covers the Codex fact projection and server admission of `ToolResultAmended`.
 
-[Canonical tool use](2026-12-15-canonical-tool-use-design.md) · [Recording-mode pin](2026-12-27-recording-mode-pin-design.md)
+[Canonical tool use](2026-12-15-canonical-tool-use-design.md) · [Usage on its events](2026-12-29-usage-on-its-events-design.md)
 
 ## The problem
 
@@ -89,7 +89,7 @@ was on in a test deployment.
 2. Server: admission refuses `ToolResultAmended` with tool facts on.
 
 The ingest stamp and the reader changes for late corrections are not needed. `Ingest:ToolFactsEnabled` stays off until
-both land, together with the [recording-mode pin](2026-12-27-recording-mode-pin-design.md).
+both land, together with [usage on its events](2026-12-29-usage-on-its-events-design.md).
 
 ## Not in scope
 
