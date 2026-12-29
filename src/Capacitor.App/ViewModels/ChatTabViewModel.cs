@@ -915,7 +915,16 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     public string AccountVendor { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
 
-    public bool ShowsAccountStrip { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
+    public bool ShowsAccountStrip {
+        get;
+        private set {
+            this.RaiseAndSetIfChanged(ref field, value);
+            this.RaisePropertyChanged(nameof(ShowsLimitsBar));
+        }
+    }
+
+    /// The limits describe the next message, so the bar goes once none can be sent.
+    public bool ShowsLimitsBar => ShowsAccountStrip && ShowsComposer;
 
     readonly bool _tracksAccountReadings;
 
@@ -933,6 +942,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         this.RaisePropertyChanged(nameof(AccountLabel));
         this.RaisePropertyChanged(nameof(AccountStripUsage));
         this.RaisePropertyChanged(nameof(AccountLimitsSummary));
+        this.RaisePropertyChanged(nameof(AccountLimitsStatus));
         this.RaisePropertyChanged(nameof(AccountLimitsHelp));
         this.RaisePropertyChanged(nameof(ShowsAccountUsage));
         this.RaisePropertyChanged(nameof(ShowsAccountDirectory));
@@ -941,7 +951,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     public bool ShowsAccountUsage => _accountStrip.Usage is { } usage && usage.LineText != AccountUsage.NoReading;
 
-    /// The Limits panel's summary line: the reading's own state, or why there is none to show.
+    /// The limits panel's summary line: the reading's own state, or why there is none to show.
     public string? AccountLimitsSummary => AccountStripUsage switch {
         { AwaitingReading: true } => null,
         { } usage => usage.LineText,
@@ -950,8 +960,22 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     internal const string NoUsageReading = "No usage reading available";
 
-    /// What the Limits button announces beside its mark: the account-wide hit, or that one model hit its own.
-    public string? AccountLimitsHelp => AccountStripUsage is { LimitHit: true } usage ? usage.BlockedText ?? ModelLimitHit : null;
+    /// What the bar says in place of usage bars, or null when it has bars to draw.
+    public string? AccountLimitsStatus => AccountStripUsage is { } usage ? usage.LineText : NoUsageReading;
+
+    /// The bar's content as one sentence list, since its accessible name replaces what it draws.
+    public string AccountLimitsHelp {
+        get {
+            var usage = AccountStripUsage;
+            string?[] parts = [
+                AccountLabel,
+                AccountLimitsStatus,
+                usage is { Bars.Count: > 0 } ? string.Join(", ", usage.Bars.Select(b => $"{b.Label} {b.PercentText}")) : null,
+                usage is { LimitHit: true } ? usage.BlockedText ?? ModelLimitHit : usage?.NextResetText,
+            ];
+            return string.Join(". ", parts.Where(p => !string.IsNullOrEmpty(p)));
+        }
+    }
 
     internal const string ModelLimitHit = "A model’s limit is hit";
 
@@ -1462,7 +1486,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 initialValue: !IsReadOnlyParticipant && _input.Availability != SendAvailability.Ended && Handoff is null)
             .DisposeWith(_disposables);
         this.WhenAnyValue(x => x.ShowsComposer)
-            .Subscribe(_ => this.RaisePropertyChanged(nameof(ShowsComposerInput)))
+            .Subscribe(_ => {
+                this.RaisePropertyChanged(nameof(ShowsComposerInput));
+                this.RaisePropertyChanged(nameof(ShowsLimitsBar));
+            })
             .DisposeWith(_disposables);
         Observable.CombineLatest(
                 _input.WhenAnyValue(i => i.Availability, i => i.CanAcceptText),
