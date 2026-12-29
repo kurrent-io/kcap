@@ -373,10 +373,10 @@ public sealed class PullRequestToneCache : IDisposable {
     }
 
     /// A read in flight when another session was refused sends nothing more until the hold lapses,
-    /// and goes again whole after it.
+    /// and goes again whole after it. One whose session is not the viewer's to read any more stops too.
     bool Held(string session, long version) {
         lock (_lock) {
-            if (_time.GetUtcNow().UtcDateTime >= _heldUntil) return false;
+            if (_time.GetUtcNow().UtcDateTime >= _heldUntil && _kept.Contains(session)) return false;
             if (LiveEntry(session, version) is { } entry) entry.ReadAt = null;
             return true;
         }

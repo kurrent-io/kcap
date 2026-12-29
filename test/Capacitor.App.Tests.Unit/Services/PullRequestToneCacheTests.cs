@@ -395,6 +395,30 @@ public class PullRequestToneCacheTests {
         await Assert.That(LifecycleOf(cache, 9)).IsEqualTo("Unknown");
     }
 
+    /// A daemon row is presumed the viewer's own until the server names its owner, which can happen mid-read.
+    [Test]
+    public async Task A_read_stops_once_the_session_turns_out_to_be_a_teammates() {
+        var (directory, source, _, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        var held = new TaskCompletionSource<PullRequestRead<PullRequestOverviewDto>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        PullRequestSubjectDto? asked = null;
+        source.OverviewResponses.Enqueue((subject, ct) => { asked = subject; return held.Task.WaitAsync(ct); });
+        var row = ListedRow(ListedPr(9, null), ListedPr(10, null));
+        directory.Rows.AddOrUpdate(row);
+        await WaitUntilAsync(() => source.Overviews == 1, "read started");
+
+        directory.Rows.AddOrUpdate(row with { OwnerIsViewer = false });
+        held.SetResult(source.Overview(asked!));
+
+        await WaitUntilAsync(() => LifecycleOf(cache, 9) == "Open", "the read in flight landed");
+        await Task.Delay(50);
+        await Assert.That(source.Overviews).IsEqualTo(1);
+
+        directory.Rows.AddOrUpdate(row with { OwnerIsViewer = true });
+        await WaitUntilAsync(() => LifecycleOf(cache, 10) == "Open", "read again once it is the viewer's");
+    }
+
     /// A merge is final, so once it is filled in nothing is left to read, while any other state is
     /// read again on the session's cadence.
     [Test]
