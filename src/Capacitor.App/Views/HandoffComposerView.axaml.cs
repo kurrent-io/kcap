@@ -1,3 +1,4 @@
+using System.Windows.Input;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -5,15 +6,14 @@ using Capacitor.App.ViewModels;
 
 namespace Capacitor.App.Views;
 
-/// The ended session's composer. Enter is the text box's own newline: a resume or a hand-off starts
-/// only from its button, never from a key typed into a prompt. Esc closes the hand-off settings the
-/// user opened over Resume. DataContext is supplied by the host.
+/// The ended session's composer, which reads and types like a live session's. DataContext is supplied by the host.
 public partial class HandoffComposerView : UserControl {
     readonly Composer _composer;
 
     public HandoffComposerView() {
         InitializeComponent();
         _composer = Composer.Attach(HandoffCard, HandoffInput, HandoffAttachButton);
+        HandoffInput.AddHandler(KeyDownEvent, OnInputKeyDown, RoutingStrategies.Tunnel);
     }
 
     internal Task? PendingIntakeForTesting => _composer.PendingIntakeForTesting;
@@ -22,16 +22,21 @@ public partial class HandoffComposerView : UserControl {
 
     void OnComposerOverflowChanged(object? sender, ScrollChangedEventArgs e) => ComposerOverflow.Update(sender, e);
 
-    /// A launch keeps the caret in the prompt, so a failure's reason reads beside the text to fix.
-    void OnLaunchClick(object? sender, RoutedEventArgs e) => FocusComposer();
+    /// A send keeps the caret in the prompt, so a failure's reason reads beside the text to fix.
+    void OnSendClick(object? sender, RoutedEventArgs e) => FocusComposer();
 
-    protected override void OnKeyDown(KeyEventArgs e) {
-        // Escape during preedit cancels the candidate, never the hand-off settings.
-        if (!e.Handled && !_composer.IsComposing && e.Key == Key.Escape && DataContext is HandoffComposerViewModel { CanCloseStrip: true } vm) {
-            vm.CloseStrip();
+    /// A bare Enter is always consumed: it sends when the composer can send, and otherwise leaves the text and the
+    /// line that says why. Shift+Enter falls through to the TextBox's own newline.
+    void OnInputKeyDown(object? sender, KeyEventArgs e) {
+        if (e.Key != Key.Enter) return;
+        if (_composer.IsComposing) {
+            // The input method owns Enter during preedit: it commits the candidate, never the draft.
             e.Handled = true;
             return;
         }
-        base.OnKeyDown(e);
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) return;
+        e.Handled = true;
+        // Through ICommand, which routes a fault to ThrownExceptions; a bare subscription would rethrow it.
+        if (DataContext is HandoffComposerViewModel { SendCommand: ICommand send } && send.CanExecute(null)) send.Execute(null);
     }
 }

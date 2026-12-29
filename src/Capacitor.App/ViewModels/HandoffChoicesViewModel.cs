@@ -12,7 +12,7 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
 
-/// The hand-off strip's chips. A hand-off always launches on this machine's daemon, so the agents,
+/// The hand-off's chips. A hand-off always launches on this machine's daemon, so the agents,
 /// models and accounts are the local daemon's. An account picked here is remembered beside the
 /// launcher's, under the checkout the hand-off starts in.
 public sealed class HandoffChoicesViewModel : ReactiveObject, ILaunchChoices, IDisposable {
