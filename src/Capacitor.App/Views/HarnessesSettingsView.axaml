@@ -35,7 +35,7 @@
                                                 <StackPanel Orientation="Horizontal" Spacing="5">
                                                     <views:AppIcon Kind="CircleCheck" Size="12" IsVisible="{Binding ShowRecordingStatus}" />
                                                     <views:AppIcon Kind="Wrench" Size="12" IsVisible="{Binding ToolsOnly}" />
-                                                    <views:AppIcon Kind="TriangleAlert" Size="12" IsVisible="{Binding NeedsAttention}" />
+                                                    <views:AppIcon Kind="TriangleExclamationPoint" Size="12" IsVisible="{Binding NeedsAttention}" />
                                                     <TextBlock Classes="kcapStatusWord" Text="{Binding ConnectionLabel}" />
                                                 </StackPanel>
                                             </Border>
@@ -88,9 +88,9 @@
                                                         IsVisible="{Binding ErrorTitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                                                     <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
                                                         <Panel VerticalAlignment="Top" Margin="0,2,0,0">
-                                                            <views:AppIcon Kind="CircleAlert" Size="14" Foreground="{StaticResource KcapDangerBrush}"
+                                                            <views:AppIcon Kind="CircleExclamationPoint" Size="14" Foreground="{StaticResource KcapDangerBrush}"
                                                                            IsVisible="{Binding !IsWarning}" />
-                                                            <views:AppIcon Kind="TriangleAlert" Size="14" Foreground="{StaticResource KcapWarningBrush}"
+                                                            <views:AppIcon Kind="TriangleExclamationPoint" Size="14" Foreground="{StaticResource KcapWarningBrush}"
                                                                            IsVisible="{Binding IsWarning}" />
                                                         </Panel>
                                                         <StackPanel Grid.Column="1" Spacing="2">

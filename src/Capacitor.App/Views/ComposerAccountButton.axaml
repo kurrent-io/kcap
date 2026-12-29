@@ -12,7 +12,7 @@
             <ContentControl VerticalAlignment="Center"
                             Content="{Binding AccountVendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=12}" />
             <!-- A hit limit shows on the button, so it is seen without opening the panel. -->
-            <views:AppIcon x:Name="AccountLimitHitMark" Kind="CircleAlert" Size="12" VerticalAlignment="Center" Foreground="{StaticResource KcapDangerBrush}"
+            <views:AppIcon x:Name="AccountLimitHitMark" Kind="CircleExclamationPoint" Size="12" VerticalAlignment="Center" Foreground="{StaticResource KcapDangerBrush}"
                            IsVisible="{Binding AccountStripUsage.LimitHit, FallbackValue=False}" />
             <TextBlock Text="Limits" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
             <views:AppIcon Kind="ChevronDown" Size="12" Foreground="{StaticResource KcapMutedBrush}" />

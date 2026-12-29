@@ -11,7 +11,7 @@ public class GrokKcapMcpTests {
     [TempDir]
     public required TempDir Tmp { get; init; }
 
-    GrokPaths Paths => new(new UserHome(Tmp.Path), Tmp.Path);
+    GrokPaths Paths => new(new UserHome(Tmp.GetResolvedPath()), Tmp.GetResolvedPath());
 
     [Test]
     public async Task Install_registers_each_native_server_and_is_idempotent() {
