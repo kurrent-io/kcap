@@ -83,6 +83,17 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     KcapTip SinglePullRequestTip(RailPullRequestMenuItem item) => KcapTip.PullRequest(
         item.Subject.Number, item.Title, item.Status, item.Repository, KcapTipDetail.Field("Linked session", Primary));
 
+    public KcapTip PullRequestTip(RailPullRequestMenuItem item) => KcapTip.PullRequest(
+        item.Subject.Number, item.Title, item.Status, item.Repository, KcapTipDetail.Field("Linked session", Primary));
+
+    public string PullRequestChipName(RailPullRequestMenuItem item) =>
+        $"Open PR {item.NumberLabel}, {item.Lifecycle}{(string.IsNullOrWhiteSpace(item.Title) ? "" : $": {item.Title}")}, for {Primary ?? Vendor}";
+
+    public string AllPullRequestsName => $"Show all {PullRequest?.Count ?? 0} pull requests for {Primary ?? Vendor}";
+
+    public KcapTip? AllPullRequestsTip => PullRequest is { } summary
+        ? new($"{summary.Count} pull requests", Details: KcapTipDetail.Present(KcapTipDetail.Field("Linked session", Primary))) : null;
+
     public bool HasPullRequest => PullRequest is not null;
     public string PullRequestAccessibleName => $"{(HasMultiplePullRequests ? "Choose from" : "Open")} {PullRequestLabel}{(HasPullRequestLifecycle ? $", {PullRequest?.Lifecycle}" : "")} for {Primary ?? Vendor}";
     /// The right-click menu's items; each disables itself on a row it cannot act on.

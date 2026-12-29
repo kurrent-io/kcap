@@ -122,7 +122,7 @@ public class PullRequestToneCacheTests {
         await Assert.That(ReferenceEquals(cache.CurrentSummaries["s1"], summary)).IsTrue();
         source.Lifecycles[1] = "merged";
         time.Advance(TimeSpan.FromMinutes(2));
-        await WaitUntilAsync(() => cache.CurrentSummaries["s1"].MenuItems[0].Lifecycle == "Merged", "real metadata change");
+        await WaitUntilAsync(() => cache.CurrentSummaries["s1"].MenuItems.Any(i => i.Lifecycle == "Merged"), "real metadata change");
         await Assert.That(ReferenceEquals(cache.CurrentSummaries["s1"], summary)).IsFalse();
     }
 

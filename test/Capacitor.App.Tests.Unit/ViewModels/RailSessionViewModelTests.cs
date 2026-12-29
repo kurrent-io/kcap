@@ -41,6 +41,44 @@ public class RailSessionViewModelTests {
         });
     }
 
+    /// Each PR is named in full, since a chip shows only its number and an icon.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Each_pr_is_named_with_its_state_title_and_session() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var row = new RailSessionViewModel(Row() with { SessionId = "s1" },
+                new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System,
+                pullRequests: new BehaviorSubject<IReadOnlyDictionary<string, RailPullRequestSummary>>(new Dictionary<string, RailPullRequestSummary> {
+                    ["s1"] = new([.. Enumerable.Range(1, 5).Select(n => new RailPullRequestMenuItem(PullRequestWire.Subject(FakePullRequestSource.Link(n)), "Retry the upload", "Merged"))]),
+                }));
+            var item = row.PullRequest!.MenuItems[0];
+
+            await Assert.That(row.PullRequestChipName(item)).IsEqualTo("Open PR #5, Merged: Retry the upload, for Fix the flaky test");
+            await Assert.That(row.PullRequestChipName(item with { Title = null })).IsEqualTo("Open PR #5, Merged, for Fix the flaky test");
+            await Assert.That(row.AllPullRequestsName).IsEqualTo("Show all 5 pull requests for Fix the flaky test");
+            await Assert.That(row.PullRequestTip(item).Description).Contains("Merged").And.Contains("Linked session · Fix the flaky test");
+            await Assert.That(row.AllPullRequestsTip!.Description).Contains("5 pull requests").And.Contains("Linked session · Fix the flaky test");
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Two_prs_with_one_number_open_their_own_repository() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var opened = new List<PullRequestSubjectDto?>();
+            using var row = new RailSessionViewModel(Row() with { SessionId = "s1" },
+                new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System,
+                pullRequests: new BehaviorSubject<IReadOnlyDictionary<string, RailPullRequestSummary>>(new Dictionary<string, RailPullRequestSummary> {
+                    ["s1"] = new([.. new[] { "web", "api" }.Select(repo => new RailPullRequestMenuItem(
+                        PullRequestWire.Subject(FakePullRequestSource.Link(5) with { RepoName = repo }), null, "Open"))]),
+                }), openPullRequest: (_, _, subject) => opened.Add(subject));
+
+            foreach (var item in row.PullRequest!.MenuItems) row.OpenPullRequestChoiceCommand.Execute(item).Subscribe();
+
+            await Assert.That(opened.Select(s => s!.RepoName)).IsEquivalentTo(new[] { "api", "web" }, CollectionOrdering.Matching);
+        });
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Pr_metadata_updates_and_its_action_is_separate_from_session_opening() {
