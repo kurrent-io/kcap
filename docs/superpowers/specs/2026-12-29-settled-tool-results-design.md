@@ -52,6 +52,8 @@ This is a snapshot, not an invariant: another Codex version or configuration can
   give a correction live and a merged result on import.
 - **Order:** the held result keeps its own id and timestamp, and lands later in the stream than its line. Readers pair
   a result with its call by call id, not by position, and the turn bound keeps it in its turn.
+- **Line:** it goes out under the line of the record that releases it. The server drops an event whose line is at or
+  below one it has already taken, and the held result's own line has usually gone out by then.
 - **Restart:** a held result is part of the projection's saved state, so a restarted recorder still holds it.
 
 An end record that comes after the bound is dropped from the facts. For a result that already has an outcome, that
