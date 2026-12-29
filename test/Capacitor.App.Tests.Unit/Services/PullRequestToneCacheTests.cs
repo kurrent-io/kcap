@@ -435,9 +435,29 @@ public class PullRequestToneCacheTests {
         await Assert.That(source.Overviews).IsEqualTo(1);
     }
 
+    /// The next PR is asked for only when the one before has answered, and the listing can supply its state meanwhile.
+    [Test]
+    public async Task A_state_the_listing_supplies_during_a_read_is_not_asked_for() {
+        var (directory, source, _, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        var held = new TaskCompletionSource<PullRequestRead<PullRequestOverviewDto>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        PullRequestSubjectDto? asked = null;
+        source.OverviewResponses.Enqueue((subject, ct) => { asked = subject; return held.Task.WaitAsync(ct); });
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null), ListedPr(10, null), ListedPr(11, null)));
+        await WaitUntilAsync(() => source.Overviews == 1, "read started");
+
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null), ListedPr(10, "merged"), ListedPr(11, null)));
+        await WaitUntilAsync(() => LifecycleOf(cache, 10) == "Merged", "listed state shown");
+        held.SetResult(source.Overview(asked!));
+
+        await WaitUntilAsync(() => LifecycleOf(cache, 11) == "Open", "last state filled in");
+        await Assert.That(source.OverviewNumbers).IsEquivalentTo(new[] { 9, 11 });
+    }
+
     [Test]
     public async Task A_pr_listed_later_without_a_state_is_read_at_once() {
-        var (directory, source, _, cache) = Build();
+        var (directory, _, _, cache) = Build();
         using var _c = cache;
         using var _d = directory;
         directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null)));

@@ -450,6 +450,11 @@ public sealed class PullRequestToneCache : IDisposable {
         var missed = false;
         foreach (var subject in missing) {
             if (Held(session, version)) return;
+            lock (_lock) {
+                if (LiveEntry(session, version) is not { } live) return;
+                // The listing may have gained the state while the PRs before this one were read.
+                if (!live.Missing.Contains(subject)) continue;
+            }
             var read = await _source.OverviewAsync(session, subject, ct).ConfigureAwait(false);
             if (Refused(read) is { } until) {
                 Hold(session, version, until);
