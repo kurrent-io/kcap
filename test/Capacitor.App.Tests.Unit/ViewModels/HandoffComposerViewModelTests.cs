@@ -633,6 +633,48 @@ public class HandoffComposerViewModelTests {
         await Assert.That((vm.Notice, vm.ShowsChoices)).IsEqualTo((reason, false));
     });
 
+    /// <summary>An offer already made does not outlive the session starting again: Send holds with and without files,
+    /// which would otherwise start a second session beside the running one.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(ResumeInPlaceRefusals.SourceActive, HandoffComposerViewModel.StillActive)]
+    [Arguments("resume_source_reserved", HandoffComposerViewModel.ContinuedElsewhere)]
+    public Task Send_waits_once_an_offered_session_is_taken_up_again(string refusal, string reason) => Run(async rig => {
+        OfferResume(rig);
+        var vm = await rig.ReadyAsync();
+        await Assert.That(await CanSendAsync(vm)).IsTrue();
+
+        rig.Ops.ResumeNext = new(refusal);
+        await ReconnectAsync(rig, vm);
+
+        await Assert.That((await CanSendAsync(vm), vm.Notice)).IsEqualTo((false, reason));
+
+        vm.Tray.AddAll([Chip("a.png")]);
+
+        await Assert.That((await CanSendAsync(vm), vm.Notice)).IsEqualTo((false, reason));
+    });
+
+    /// <summary>The composer's own resume is what makes the session active, so it is not reported as a problem.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_resume_under_way_does_not_say_the_session_is_still_active() => Run(async rig => {
+        OfferResume(rig);
+        var vm = await rig.ReadyAsync();
+        vm.Text = "carry on";
+        await vm.SendCommand.Execute().ToTask();
+
+        rig.Ops.ResumeNext = new(ResumeInPlaceRefusals.SourceActive);
+        await ReconnectAsync(rig, vm);
+
+        await Assert.That((vm.Notice, vm.Progress)).IsEqualTo((null, HandoffComposerViewModel.Starting));
+    });
+
+    static Task ReconnectAsync(Rig rig, HandoffComposerViewModel vm) {
+        rig.Lane.OnNext(new ServerLaneStatus(ServerLaneState.Retrying));
+        rig.Lane.OnNext(new ServerLaneStatus(ServerLaneState.Connected));
+        return vm.PendingEvaluationForTesting;
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task A_resume_failure_keeps_the_text_says_why_and_the_next_send_hands_off() => Run(async rig => {

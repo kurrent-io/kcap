@@ -312,11 +312,12 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         this.RaisePropertyChanged(nameof(WorkWarning));
     }
 
-    /// Why Send cannot run. A resume needs only the server, so what stops a hand-off is not shown for one.
+    /// Why Send cannot run. A resume needs only the server, so what stops a hand-off is not shown for one. A resume under
+    /// way makes the session read as active, which is no reason to show either.
     public string? Notice {
         get {
             if (DisabledReason is null || !IsServerConnected) return DisabledReason;
-            if (ResumesSession) return null;
+            if (ResumesSession || IsResuming) return null;
             return ResumeOffered ? FilesNotAccepted : DisabledReason;
         }
     }
@@ -332,6 +333,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
             if (field == value) return;
             field = value;
             this.RaisePropertyChanged(nameof(IsResuming));
+            this.RaisePropertyChanged(nameof(Notice));
             this.RaisePropertyChanged(nameof(Progress));
         }
     }
@@ -429,9 +431,10 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         try {
             (var offered, undecided) = await CheckResumeAsync(cts.Token);
             if (_disposed || cts.IsCancellationRequested || !ReferenceEquals(cts, _evaluation)) return;
-            // Undecided, such as with the server out of reach, keeps the last answer.
-            if (undecided is null) ResumeOffered = offered;
-            result = await EvaluateAsync(cts.Token);
+            // No answer, such as with the server out of reach, keeps the last one.
+            if (undecided is not ProbeFailed) ResumeOffered = offered;
+            // A session that is running or held elsewhere holds Send on both routes: a hand-off would launch beside it.
+            result = undecided is StillActive or ContinuedElsewhere ? new(undecided) : await EvaluateAsync(cts.Token);
             // Send must not start a new session while resuming this one may still turn out to work.
             if (undecided is not null && !ResumeOffered && result is { Reason: null, Waiting: false }) result = new(undecided);
         } catch (OperationCanceledException) when (cts.IsCancellationRequested) {
