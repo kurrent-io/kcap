@@ -10,7 +10,7 @@ using Capacitor.Cli.Sqlite.Harness.Antigravity;
 namespace Capacitor.Cli.Daemon.Services;
 
 /// <summary>What one recorder asks of the daemon. The sessions it records have no child scan, so the members for one
-/// answer in kind. A SQLite store is read through <see cref="SqliteEngine"/>, which loads nothing until the first read.</summary>
+/// answer in kind.</summary>
 /// <param name="cursor">Where Cursor keeps the store its composer titles are read from.</param>
 /// <param name="kcapCli">The CLI beside this binary, which kcap's git hook runs; null when there is none, so no
 /// commit counts as covered.</param>
@@ -40,13 +40,13 @@ internal sealed class DaemonRecorderHost(
     public Task<bool> FinishGrokChildAsync(string sessionId, string parentTranscript, string childSessionId, string? agentType) => Task.FromResult(true);
 
     public IHarnessTitleStore? OpenSqliteTitleStore(string vendor, string transcriptPath) =>
-        SqliteTitleStores.For(vendor, transcriptPath, cursor) is { } store ? new EngineFirst(store, time) : null;
+        SqliteTitleStores.For(vendor, transcriptPath, cursor);
 
     public IReadOnlyList<(long Idx, string Line)> ReadAntigravityUsage(string dbPath, long afterIdx, string? createdAt) =>
-        SqliteEngine.TryUsePlatformLibrary(time) ? AntigravityGenMetadataDb.ReadUsageLines(dbPath, afterIdx, createdAt) : [];
+        AntigravityGenMetadataDb.ReadUsageLines(dbPath, afterIdx, createdAt);
 
     public AntigravityLineage? ReadAntigravityLineage(string dbPath) =>
-        SqliteEngine.TryUsePlatformLibrary(time) ? AgyConversationDb.Lineage(dbPath) : null;
+        AgyConversationDb.Lineage(dbPath);
 
     public Task<CommitObservation> ObserveCommitsAsync(string sessionId, string? agentId, string? cwd) =>
         kcapCli is null
@@ -62,10 +62,4 @@ internal sealed class DaemonRecorderHost(
     // A hosted session runs under the agent process this daemon started, whatever its hooks have got round to claiming,
     // and a terminal session is handed over only by a hook that found its Claude process, which it claims first.
     static bool Claimed(SessionId session) => true;
-
-    sealed class EngineFirst(IHarnessTitleStore store, TimeProvider time) : IHarnessTitleStore {
-        public bool RecordsChangeTime => store.RecordsChangeTime;
-
-        public StoreTitle? Read() => SqliteEngine.TryUsePlatformLibrary(time) ? store.Read() : null;
-    }
 }

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Runs the tests of local history that spawn kcap and kcap-daemon against the binaries in a release archive.
-# It ships no e_sqlite3 beside them, so each loads the engine it would load on a user's machine, under its
-# own signature. Run from the repository root.
-# Usage: verify-local-history.sh <rid> <archive-dir> <sqlite-native-dir>
+# Each loads the SQLite engine it would load on a user's machine, under its own signature: the system's on macOS,
+# the archive's own elsewhere. Run from the repository root.
+# Usage: verify-local-history.sh <rid> <archive-dir>
 set -euo pipefail
-usage="usage: verify-local-history.sh <rid> <archive-dir> <sqlite-native-dir>"
-rid="${1:?$usage}"; archives="${2:?$usage}"; native="${3:?$usage}"
+usage="usage: verify-local-history.sh <rid> <archive-dir>"
+rid="${1:?$usage}"; archives="${2:?$usage}"
 
 if [[ "$rid" == *musl* && ! -f /etc/alpine-release ]]; then
   echo "Skipping: musl build output cannot execute on a glibc host"
@@ -22,11 +22,10 @@ else
   tar xzf "$archives/kcap-$rid.tar.gz" -C "$shipped"
 fi
 
-# Assigned on their own lines, so a missing directory stops here: with KCAP_TEST_BINARIES empty the tests run
+# Assigned on its own line, so a missing directory stops here: with KCAP_TEST_BINARIES empty the tests run
 # the built binaries, and pass.
 KCAP_TEST_BINARIES="$(absolute "$shipped/bin")"
-KCAP_SQLITE_NATIVE_BASE_URL="$(absolute "$native")"
-export KCAP_TEST_BINARIES KCAP_SQLITE_NATIVE_BASE_URL
+export KCAP_TEST_BINARIES
 
 dotnet run --project test/Capacitor.Cli.Tests.Integration -- \
   --treenode-filter "/*/*/(DaemonHistoryTests)|(WatcherHistoryKillTests)/*"

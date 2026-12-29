@@ -4,7 +4,6 @@ using Capacitor.Cli.Core.History;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Recording;
 using Capacitor.Cli.Recording.History;
-using Capacitor.Cli.Sqlite;
 using Capacitor.Cli.Sqlite.History;
 using Microsoft.Extensions.Time.Testing;
 
@@ -100,13 +99,7 @@ sealed class HistoryMachine : IDisposable {
         _config.Dispose();
     }
 
-    static SqliteSessionHistory Open(string path, TimeProvider time) => new(path, Engine, time);
-
-    static bool Engine() {
-        SqliteNativeResolver.Register();
-
-        return true;
-    }
+    static SqliteSessionHistory Open(string path, TimeProvider time) => new(path, time);
 
     void Write(string message) {
         Logging();

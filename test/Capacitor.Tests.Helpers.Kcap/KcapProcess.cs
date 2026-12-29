@@ -25,8 +25,6 @@ public static class KcapProcess {
 
     static readonly string? Published = Environment.GetEnvironmentVariable(BinariesVar) is { Length: > 0 } directory ? directory : null;
 
-    public static bool RunsPublished => Published is not null;
-
     public static string BinaryPath { get; } = Executable(
         Published ?? typeof(KcapProcess).Assembly
             .GetCustomAttributes<AssemblyMetadataAttribute>()

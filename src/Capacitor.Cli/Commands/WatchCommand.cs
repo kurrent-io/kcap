@@ -18,7 +18,7 @@ using Capacitor.Cli.Harness.Codex;
 using Capacitor.Cli.Harness.Gemini;
 using Capacitor.Cli.Harness.Grok;
 using Capacitor.Cli.Harness.OpenCode;
-using Capacitor.Cli.History;
+using Capacitor.Cli.Sqlite.History;
 using Capacitor.Cli.Recording.Harness.Claude;
 using Capacitor.Cli.Recording.History;
 using Capacitor.Cli.Recording.PrDetection;
@@ -283,7 +283,7 @@ class WatchCommand(
 
         using var recorder = new TranscriptRecorder(source, transport, new NoStamps(), time, new RecorderContext(
             server, housekeeping, time, message => Log(time, message), TouchHeartbeat) {
-            History = LocalHistory.IsOn ? new(config, () => HistoryIdentity.CurrentAsync(server, tokens), path => KcapHistory.Open(path, time)) : null,
+            History = LocalHistory.IsOn ? new(config, () => HistoryIdentity.CurrentAsync(server, tokens), path => new SqliteSessionHistory(path, time)) : null,
         });
 
         var state = recorder.State;

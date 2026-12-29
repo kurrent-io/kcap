@@ -1,6 +1,5 @@
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.History;
-using Capacitor.Cli.Sqlite;
 using Capacitor.Cli.Sqlite.History;
 
 namespace Capacitor.Cli.Tests.Integration;
@@ -13,10 +12,6 @@ static class OfflineSignIn {
         };
         await AuthFixtures.NewTokenStore(config.Root).SaveAsync("default", tokens);
 
-        return new SqliteSessionHistory(new HistoryLocation(config.Root).Database(HistoryIdentity.Of("default", url, tokens)!), () => {
-            SqliteNativeResolver.Register();
-
-            return true;
-        }, TimeProvider.System);
+        return new SqliteSessionHistory(new HistoryLocation(config.Root).Database(HistoryIdentity.Of("default", url, tokens)!), TimeProvider.System);
     }
 }

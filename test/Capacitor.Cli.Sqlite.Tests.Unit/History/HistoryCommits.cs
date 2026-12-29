@@ -12,13 +12,7 @@ static class HistoryCommits {
     public static HistorySource Agent(string id) => Root with { AgentId = id };
 
     public static SqliteSessionHistory Store(string path, Action<CommitPoint>? reached = null, long? maxPages = null) =>
-        new(path, Engine, TimeProvider.System, reached, maxPages);
-
-    public static bool Engine() {
-        SqliteNativeResolver.Register();
-
-        return true;
-    }
+        new(path, SqliteEngine.Use, TimeProvider.System, reached, maxPages);
 
     /// <summary>Opens for a writer nobody else took the source from.</summary>
     public static Task<SourceCheckpoint?> OpenAsync(this ISessionHistory history, HistorySource source, CancellationToken ct) =>

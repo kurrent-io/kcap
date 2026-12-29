@@ -1,3 +1,4 @@
+using Capacitor.Cli.Sqlite.History;
 using System.Collections.Frozen;
 using System.Text;
 using System.Text.Json;
@@ -1046,7 +1047,7 @@ internal partial class AgentOrchestrator {
     async Task<bool> DeleteHistoryAsync(string session) {
         // Off this thread, because waiting for a store or a lock can block it.
         var deleting = Task.Run(async () => {
-            var left = await LocalHistory.DeleteAsync(_config.ConfigRoot, session, path => DaemonHistory.Open(path, _time), CancellationToken.None);
+            var left = await LocalHistory.DeleteAsync(_config.ConfigRoot, session, path => new SqliteSessionHistory(path, _time), CancellationToken.None);
             if (left is not null) LogDisableHistoryLeft(session, left);
 
             return left is null;
@@ -1062,7 +1063,7 @@ internal partial class AgentOrchestrator {
     /// <summary>Finishes what a disable began and an exit cut short. Beside the boot, which a store can hold up. Never throws.</summary>
     Task FinishHistoryDeletionsAsync() => Task.Run(async () => {
         try {
-            foreach (var (session, reason) in await LocalHistory.FinishDeletionsAsync(_config.ConfigRoot, path => DaemonHistory.Open(path, _time), CancellationToken.None))
+            foreach (var (session, reason) in await LocalHistory.FinishDeletionsAsync(_config.ConfigRoot, path => new SqliteSessionHistory(path, _time), CancellationToken.None))
                 LogDisableHistoryLeft(session, reason);
         } catch (Exception ex) {
             LogHistoryDeletionsUnfinished(ex);

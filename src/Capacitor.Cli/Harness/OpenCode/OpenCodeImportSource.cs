@@ -84,7 +84,7 @@ internal sealed class OpenCodeImportSource : IImportSource {
         } catch (OperationCanceledException) {
             throw;
         } catch (Exception ex) {
-            (filters.Stderr ?? Console.Error).WriteLine($"[kcap] OpenCode discovery skipped ({_dbPath}): {SurfaceCause(ex)}");
+            (filters.Stderr ?? Console.Error).WriteLine($"[kcap] OpenCode discovery skipped ({_dbPath}): {ex.GetBaseException().Message}");
             return Task.FromResult<IReadOnlyList<DiscoveredSession>>([]);
         }
         return Task.FromResult<IReadOnlyList<DiscoveredSession>>(result);
@@ -105,7 +105,7 @@ internal sealed class OpenCodeImportSource : IImportSource {
         try {
             opened = new OpenCodeDb(_dbPath);
         } catch (Exception ex) {
-            var reason = $"opencode.db open failed: {SurfaceCause(ex)}";
+            var reason = $"opencode.db open failed: {ex.GetBaseException().Message}";
             return [.. sessions.Select(s =>
                 Make(s, MetaFor(s), ImportCommand.ClassificationStatus.ProbeError, 0, reason))];
         }
@@ -397,20 +397,6 @@ internal sealed class OpenCodeImportSource : IImportSource {
         LastTimestamp  = s.SourceMeta.TryGetValue("TimeUpdated", out var tu) && tu is long tums
             ? FromEpoch(tums) : null,
     };
-
-    /// <summary>
-    /// Surface the actionable cause of a SQLite open failure, not "a type initializer threw
-    /// an exception". Prefer the on-demand native-lib failure (SqliteNativeResolver throws a
-    /// DllNotFoundException with download/mirror guidance) anywhere in the chain; otherwise the
-    /// base exception (e.g. a genuinely corrupt db's SQLite error — GetBaseException would
-    /// otherwise over-unwrap a download failure to its inner DNS/socket error).
-    /// </summary>
-    static string SurfaceCause(Exception ex) {
-        Exception cause = ex.GetBaseException();
-        for (var e = ex; e is not null; e = e.InnerException)
-            if (e is DllNotFoundException) { cause = e; break; }
-        return cause.Message;
-    }
 
     static ImportCommand.SessionClassification Make(
         DiscoveredSession s, SessionMetadata meta, ImportCommand.ClassificationStatus status,

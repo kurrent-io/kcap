@@ -35,7 +35,7 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
 
     readonly string            _path;
     readonly string            _connectionString;
-    readonly Func<bool>        _loadEngine;
+    readonly Action            _loadEngine;
     readonly TimeProvider      _time;
     readonly HistoryEventStore _store;
     readonly SemaphoreSlim     _opening = new(1, 1);
@@ -43,11 +43,9 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
     volatile bool _ready;
 
     /// <param name="path">The database; its directory is made owner-only, and refused if others can read it.</param>
-    /// <param name="loadEngine">Loads the process's SQLite engine, which differs between <c>kcap</c> and its daemon. False
-    /// when it cannot be loaded now.</param>
-    public SqliteSessionHistory(string path, Func<bool> loadEngine, TimeProvider time) : this(path, loadEngine, time, null) { }
+    public SqliteSessionHistory(string path, TimeProvider time) : this(path, SqliteEngine.Use, time, null) { }
 
-    internal SqliteSessionHistory(string path, Func<bool> loadEngine, TimeProvider time, Action<CommitPoint>? reached, long? maxPages = null) {
+    internal SqliteSessionHistory(string path, Action loadEngine, TimeProvider time, Action<CommitPoint>? reached, long? maxPages = null) {
         _path             = path;
         _loadEngine       = loadEngine;
         _time             = time;
@@ -583,7 +581,7 @@ public sealed class SqliteSessionHistory : ISessionHistory, IDisposable {
 
         try {
             if (_ready) return;
-            if (!_loadEngine()) throw new DllNotFoundException("The SQLite engine could not be loaded");
+            _loadEngine();
 
             OwnerOnlyDirectory.CreateVerified(Path.GetDirectoryName(_path)!);
 
