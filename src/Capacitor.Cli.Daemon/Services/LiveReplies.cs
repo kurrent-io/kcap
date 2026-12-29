@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Capacitor.Cli.Core;
@@ -25,27 +24,36 @@ internal sealed class LiveReplies {
                 if (_current?.ItemId == itemId) _current = null;
                 return;
             }
-            _current = new LiveReply(itemId, WithoutUnfinishedSecret(envelope.Text ?? ""));
+            _current = new LiveReply(itemId, envelope.Text ?? "");
             foreach (var watcher in _watchers) watcher.Writer.TryWrite(_current);
         }
     }
 
-    /// <summary>The redactor recognizes a secret only once enough of it is written, so the word still being written
-    /// is held back, and a PEM block from its first line until its last one is complete.</summary>
-    static string WithoutUnfinishedSecret(string text) {
+    /// <summary>The redactor recognizes a secret only once enough of it is written, so a piece loses the word still
+    /// being written, and a PEM block from its first line until its last one is complete. Cut before redaction: a
+    /// key's name in front of the block has the redactor mask the block's opening and leave its body.</summary>
+    public static AcpEventEnvelope WithoutUnfinishedSecret(AcpEventEnvelope envelope) {
+        if (envelope is not { Kind: AcpEventKind.AssistantText, Ephemeral: true, Text: { } text }) return envelope;
+
         const string begin = "-----BEGIN", end = "-----END", dashes = "-----";
+
+        // The word goes first: taking it off a block's last line afterwards would leave the block open again.
+        text = text[..WordStart(text, text.Length)];
 
         for (var from = 0; text.IndexOf(begin, from, StringComparison.Ordinal) is >= 0 and var block;) {
             var footer = text.IndexOf(end, block, StringComparison.Ordinal);
-            var closed = footer < 0 ? -1 : text.IndexOf(dashes, footer + end.Length, StringComparison.Ordinal);
-            if (closed < 0) return text[..block];
-            from = closed + dashes.Length;
+            from = footer < 0 ? -1 : text.IndexOf(dashes, footer + end.Length, StringComparison.Ordinal);
+            if (from >= 0) continue;
+            text = text[..WordStart(text, block)];
+            break;
         }
 
-        // Chinese and Japanese put no spaces between words, so waiting for one would hold back a whole paragraph.
-        var length = text.Length;
-        while (length > 0 && !char.IsWhiteSpace(text[length - 1]) && char.GetUnicodeCategory(text[length - 1]) != UnicodeCategory.OtherLetter) length--;
-        return text[..length];
+        return envelope with { Text = text };
+    }
+
+    static int WordStart(string text, int end) {
+        while (end > 0 && !char.IsWhiteSpace(text[end - 1])) end--;
+        return end;
     }
 
     /// <summary>The reply so far at once, if one is being written, then each newer piece, until

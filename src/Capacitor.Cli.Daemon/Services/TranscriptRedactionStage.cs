@@ -147,8 +147,8 @@ internal sealed class TranscriptRedactionStage {
                 var superseded = AcpTranscriptForwarder.SupersededEphemerals(available);
 
                 for (var i = 0; i < available.Count; i++) {
-                    var raw      = available[i];
-                    var redacted = superseded[i] || (raw.Ephemeral && AcpTranscriptForwarder.EstimateBytes(raw) > AcpTranscriptForwarder.DefaultMaxBatchBytes)
+                    var raw      = _liveReplies is null ? available[i] : LiveReplies.WithoutUnfinishedSecret(available[i]);
+                    var redacted = superseded[i] || raw is { Ephemeral: true, Text: "" } || (raw.Ephemeral && AcpTranscriptForwarder.EstimateBytes(raw) > AcpTranscriptForwarder.DefaultMaxBatchBytes)
                         ? null
                         : await RedactAsync(raw).ConfigureAwait(false);
 

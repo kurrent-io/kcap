@@ -38,8 +38,9 @@ public class LiveRepliesTests {
 
             await Assert.That(await ShownAfterCodexWrites("Push with ghp_0123")).IsEqualTo("Push with ");
             await Assert.That(await ShownAfterCodexWrites("456789abcdefghij or ")).IsEqualTo("Push with [REDACTED] or ");
-            await Assert.That(await ShownAfterCodexWrites("this:\n-----BEGIN RSA PRIVATE KEY-----\nMIIE\n")).IsEqualTo("Push with [REDACTED] or this:\n");
-            await Assert.That(await ShownAfterCodexWrites("-----END RSA PRIVATE KEY-----\n")).IsEqualTo("Push with [REDACTED] or this:\n[REDACTED]\n");
+            await Assert.That(await ShownAfterCodexWrites("this:\nPRIVATE_KEY=-----BEGIN RSA PRIVATE KEY-----\nMIIE\n")).IsEqualTo("Push with [REDACTED] or this:\n");
+            await Assert.That(await ShownAfterCodexWrites("-----END RSA PRIVATE KEY-----")).IsEqualTo("Push with [REDACTED] or this:\n");
+            await Assert.That(await ShownAfterCodexWrites("\n")).IsEqualTo("Push with [REDACTED] or this:\nPRIVATE_KEY=[REDACTED]\n");
         });
     }
 }
