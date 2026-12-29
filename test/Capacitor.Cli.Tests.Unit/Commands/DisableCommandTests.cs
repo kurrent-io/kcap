@@ -24,6 +24,8 @@ public class DisableCommandTests : IDisposable {
 
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
+    [TempDaemonPaths] public required TempDaemonStore Daemons { get; init; }
+
     readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 11, 7, 12, 0, 0, TimeSpan.Zero));
     readonly FakeDaemon _daemon = new();
     readonly FakeWatcherSpawner _spawner = new();
@@ -48,7 +50,7 @@ public class DisableCommandTests : IDisposable {
     Task<int> Run(TimeProvider? time = null) => RunOn(Session, time);
 
     Task<int> RunOn(string session, TimeProvider? time = null, HostedAgent? hosted = null, Func<string, string?>? getEnv = null, TextWriter? stdout = null) =>
-        new DisableCommand(Config.Root, Manager(time ?? _time), hosted ?? HostedAgent.Terminal, _time) { GetEnv = getEnv ?? (_ => null) }.Handle(session, Api, stdout ?? _out, _err);
+        new DisableCommand(Config.Root, Manager(time ?? _time), hosted ?? HostedAgent.Terminal, new(Daemons.Store), _time) { GetEnv = getEnv ?? (_ => null) }.Handle(session, Api, stdout ?? _out, _err);
 
     ISessionsApi Api() => _sessions.Unusable is { } unusable ? throw unusable : _sessions;
 
@@ -123,7 +125,7 @@ public class DisableCommandTests : IDisposable {
             new CapacitorServer(unreachable, Config.Root, Resolutions.At(unreachable, Config.Root)),
             new FakeTimeProvider { AutoAdvanceAmount = TimeSpan.FromSeconds(20) });
 
-        var exit = await new DisableCommand(Config.Root, Manager(_time), HostedAgent.Terminal, _time) { GetEnv = _ => null }
+        var exit = await new DisableCommand(Config.Root, Manager(_time), HostedAgent.Terminal, new(Daemons.Store), _time) { GetEnv = _ => null }
             .Handle(Session, () => api, _out, _err);
 
         await Assert.That(exit).IsEqualTo(0);
@@ -923,7 +925,7 @@ public class DisableCommandTests : IDisposable {
         File.SetUnixFileMode(watchers, UnixFileMode.None);
 
         try {
-            var code = await new DisableCommand(Config.Root, manager, HostedAgent.Terminal, _time) { GetEnv = _ => null }.Handle(Session, () => _sessions, _out, _err);
+            var code = await new DisableCommand(Config.Root, manager, HostedAgent.Terminal, new(Daemons.Store), _time) { GetEnv = _ => null }.Handle(Session, () => _sessions, _out, _err);
 
             await Assert.That(code).IsEqualTo(1);
             await Assert.That(Printed).DoesNotContain("Recording stopped");

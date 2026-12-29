@@ -1,5 +1,6 @@
 using Capacitor.Cli.Commands.Harness;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.History;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Auth;
@@ -59,6 +60,7 @@ public static class CommandServices {
             sp.GetRequiredService<UserHome>(), sp.GetRequiredService<BinaryProbe>()));
         services.AddSingleton(sp => LegacySkillsRoots.FromEnvironment(sp.GetRequiredService<UserHome>()));
         services.AddSingleton(sp => AccountStore.Beside(sp.GetRequiredService<DaemonStore>()));
+        services.AddSingleton<HistoryWhereabouts>();
         services.AddSingleton<SteeringSocketClient>();
         // Transient, so each command reads the console as it stands when it is built.
         services.AddTransient(_ => StandardStreams.FromProcess());

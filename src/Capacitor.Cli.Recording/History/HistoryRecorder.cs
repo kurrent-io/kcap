@@ -166,6 +166,8 @@ sealed class HistoryRecorder(
 
         if (!IsOurs()) return await EndAsync(NotOurs).ConfigureAwait(false);
 
+        if (_history is null) local.NoteWhereabouts(_source);
+
         if (_checkpoint is { } at && !final && Unchanged(at.Cursor)) return false;
 
         if (await local.IdentityAsync().ConfigureAwait(false) is not { } identity) throw new HistoryException(HistoryBlockReason.SignedOut, "Nobody is signed in to this profile");
