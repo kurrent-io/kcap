@@ -2,7 +2,7 @@
 
 **Status** · Proposed for review, 27 December 2026. Part of [kurrent-io/kcap#3647](https://github.com/kurrent-io/kcap/issues/3647). Covers the canonical batch route as it exists today: server admission and folds, and the CLI's choice of mode.
 
-[Canonical tool use](2026-12-15-canonical-tool-use-design.md) · [Local recording and replication](2026-12-15-local-session-history-design.md) · [Late tool-result corrections](2026-12-27-late-tool-result-corrections-design.md)
+[Canonical tool use](2026-12-15-canonical-tool-use-design.md) · [Local recording and replication](2026-12-15-local-session-history-design.md) · [Settled tool results](2026-12-29-settled-tool-results-design.md)
 
 ## Problem
 
