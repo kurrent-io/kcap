@@ -31,8 +31,6 @@ public class RailSessionViewModelTests {
             using var row = new RailSessionViewModel((remote ? RemoteRow("a1") : Row()) with { SessionId = "s1" },
                 new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, TimeProvider.System,
                 pullRequests: summaries, openPullRequest: (id, origin, subject) => opened.Add((id, origin, subject)));
-            row.OpenPullRequestCommand.Execute().Subscribe();
-            await Assert.That(opened).IsEmpty();
             row.OpenPullRequestChoiceCommand.Execute(items[0]).Subscribe();
             await Assert.That(opened).IsEquivalentTo(new[] { ("a1", remote ? AgentOrigin.Remote : AgentOrigin.Local, (PullRequestSubjectDto?)items[0].Subject) });
             summaries.OnNext(new Dictionary<string, RailPullRequestSummary>());
@@ -98,24 +96,23 @@ public class RailSessionViewModelTests {
             summaries.OnNext(new Dictionary<string, RailPullRequestSummary> {
                 ["s1"] = new([new(PullRequestWire.Subject(FakePullRequestSource.Link(142)), null, "Draft")]),
             });
-            await Assert.That(row.PullRequestLabel).IsEqualTo("PR #142");
-            await Assert.That(row.PullRequestStatus!.Text).IsEqualTo("Draft");
-            await Assert.That(row.LinkedPullRequestTip!.Description).Contains("Linked session · Fix the flaky test");
+            var draft = row.PullRequest!.MenuItems.Single();
+            await Assert.That(draft.Subject.Number).IsEqualTo(142);
+            await Assert.That(draft.Lifecycle).IsEqualTo("Draft");
             await Assert.That(row.Primary).IsEqualTo("Fix the flaky test");
-            await Assert.That(changes).Contains(nameof(RailSessionViewModel.PullRequestLabel));
-            row.OpenPullRequestCommand.Execute().Subscribe();
-            await Assert.That(openedPrs).IsEquivalentTo(new[] { ("a1", AgentOrigin.Local, row.PullRequest!.Subject) });
+            await Assert.That(changes).Contains(nameof(RailSessionViewModel.PullRequest));
+            row.OpenPullRequestChoiceCommand.Execute(draft).Subscribe();
+            await Assert.That(openedPrs).IsEquivalentTo(new[] { ("a1", AgentOrigin.Local, (PullRequestSubjectDto?)draft.Subject) });
             await Assert.That(openedSessions).IsEmpty();
             summaries.OnNext(new Dictionary<string, RailPullRequestSummary> { ["s1"] = new([
                     new(PullRequestWire.Subject(FakePullRequestSource.Link(1)), null, "Open"),
                     new(PullRequestWire.Subject(FakePullRequestSource.Link(2)), null, "Open"),
                     new(PullRequestWire.Subject(FakePullRequestSource.Link(3)), null, "Open"),
                 ]) });
-            await Assert.That(row.PullRequestLabel).IsEqualTo("3 PRs");
-            await Assert.That(row.HasPullRequestLifecycle).IsFalse();
+            var open = row.PullRequest!.MenuItems[0];
             localReadable.OnNext(false);
             await Assert.That(row.HasPullRequest).IsFalse();
-            row.OpenPullRequestCommand.Execute().Subscribe();
+            row.OpenPullRequestChoiceCommand.Execute(open).Subscribe();
             await Assert.That(openedPrs).Count().IsEqualTo(1);
         });
     }
@@ -131,7 +128,7 @@ public class RailSessionViewModelTests {
                 pullRequests: new BehaviorSubject<IReadOnlyDictionary<string, RailPullRequestSummary>>(
                     new Dictionary<string, RailPullRequestSummary> { ["s1"] = new([new(PullRequestWire.Subject(FakePullRequestSource.Link(142)), null, "Unknown")]) }),
                 localOnAppServer: new BehaviorSubject<bool>(false), openPullRequest: (_, origin, subject) => { opened = origin; openedSubject = subject; });
-            row.OpenPullRequestCommand.Execute().Subscribe();
+            row.OpenPullRequestChoiceCommand.Execute(row.PullRequest!.MenuItems[0]).Subscribe();
             await Assert.That(opened).IsEqualTo(AgentOrigin.Remote);
             await Assert.That(openedSubject).IsEqualTo(row.PullRequest!.Subject);
         });

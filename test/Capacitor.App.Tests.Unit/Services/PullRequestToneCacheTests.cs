@@ -79,7 +79,7 @@ public class PullRequestToneCacheTests {
 
         time.Advance(TimeSpan.FromSeconds(26));
         await WaitUntilAsync(() => cache.CurrentSummaries["s1"].MenuItems[0].Title is null, "titles dropped");
-        await Assert.That(cache.CurrentSummaries["s1"].Label).IsEqualTo("PR #142");
+        await Assert.That(cache.CurrentSummaries["s1"].Subject!.Number).IsEqualTo(142);
         await Assert.That(cache.CurrentSummaries["s1"].Lifecycle).IsEqualTo("Draft");
         await Assert.That(cache.Current["s1"]).IsEqualTo(PullRequestTone.Draft);
         time.Advance(TimeSpan.FromSeconds(60));
@@ -127,7 +127,7 @@ public class PullRequestToneCacheTests {
     }
 
     [Test]
-    public async Task Summary_uses_lifecycle_for_one_pr_and_count_for_several() {
+    public async Task Summary_follows_a_prs_lifecycle_and_the_prs_linked_later() {
         var (directory, source, time, cache) = Build();
         using var _c = cache;
         using var _d = directory;
@@ -135,7 +135,7 @@ public class PullRequestToneCacheTests {
         source.Lifecycles[142] = "draft";
         directory.Rows.AddOrUpdate(Row("a1", "s1"));
         await WaitUntilAsync(() => cache.CurrentSummaries.ContainsKey("s1"), "summary");
-        await Assert.That(cache.CurrentSummaries["s1"].Label).IsEqualTo("PR #142");
+        await Assert.That(cache.CurrentSummaries["s1"].Subject!.Number).IsEqualTo(142);
         await Assert.That(cache.CurrentSummaries["s1"].Status.Text).IsEqualTo("Draft");
         source.Lifecycles[142] = "merged";
         time.Advance(TimeSpan.FromMinutes(2));
@@ -143,7 +143,6 @@ public class PullRequestToneCacheTests {
         source.Links = [FakePullRequestSource.Link(142), FakePullRequestSource.Link(143), FakePullRequestSource.Link(143)];
         time.Advance(TimeSpan.FromMinutes(2));
         await WaitUntilAsync(() => cache.CurrentSummaries["s1"].Count == 2, "multiple summary");
-        await Assert.That(cache.CurrentSummaries["s1"].Label).IsEqualTo("2 PRs");
         await Assert.That(cache.CurrentSummaries["s1"].MenuItems.Select(i => i.Subject.Number)).IsEquivalentTo([142, 143]);
         await Assert.That(cache.CurrentSummaries["s1"].MenuItems.Single(i => i.Subject.Number == 142).Lifecycle).IsEqualTo("Merged");
     }
