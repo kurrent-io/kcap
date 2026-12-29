@@ -15,8 +15,10 @@ namespace Capacitor.Cli.Recording.History;
 /// outside any store.</summary>
 /// <param name="identity">Who is signed in now, or null. Asked again as recording goes on, because that can change
 /// under a running session.</param>
+/// <param name="whereabouts">Where every session recorded here is noted first.</param>
 /// <param name="open">Opens the store at a path, with the process's own SQLite engine.</param>
-public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>> identity, Func<string, ISessionHistory> open) : IDisposable {
+public sealed class LocalHistory(
+        ConfigRoot config, Func<Task<HistoryIdentity?>> identity, HistoryWhereabouts whereabouts, Func<string, ISessionHistory> open) : IDisposable {
     /// <summary>Turns local history on for this process. It runs beside the recording that sends to the server.</summary>
     public const string EnvVar = "KCAP_LOCAL_HISTORY";
 
@@ -189,6 +191,16 @@ public sealed class LocalHistory(ConfigRoot config, Func<Task<HistoryIdentity?>>
         new(source, this, new SharedRowStamper(stamper), time, server, time, log, () => mayRecord() && !stop.IsCancellationRequested);
 
     internal Task<HistoryIdentity?> IdentityAsync() => identity();
+
+    /// <summary>Has a <c>kcap disable</c> under any configuration directory find the session here. What it could not find, it
+    /// would call deleted, so nothing is recorded until this is said.</summary>
+    internal void NoteWhereabouts(HistorySource source) {
+        try {
+            whereabouts.Note(source.SessionId, config);
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException) {
+            throw new HistoryException(HistoryBlockReason.StorageUnavailable, $"Where this session's history is kept cannot be noted: {e.Message}", e);
+        }
+    }
 
     // PublicationOnly, so that one failure to open is not the answer for good.
     internal ISessionHistory Store(HistoryIdentity owner) =>

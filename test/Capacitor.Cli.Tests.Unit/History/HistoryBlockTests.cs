@@ -358,7 +358,7 @@ public class HistoryBlockTests {
         using var machine = new HistoryMachine();
         var asked    = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var identity = new TaskCompletionSource<HistoryIdentity?>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var local = new LocalHistory(machine.Config.Root, () => { asked.TrySetResult(); return identity.Task; }, _ => throw new InvalidOperationException());
+        using var local = new LocalHistory(machine.Config.Root, () => { asked.TrySetResult(); return identity.Task; }, machine.Whereabouts, _ => throw new InvalidOperationException());
         using var stop  = new CancellationTokenSource();
 
         var keeping = local.KeepAsync(new(HistoryMachine.Session, null, path, "codex", null), new NoStamps(), machine.Time, machine.Context().Server, _ => { }, () => true, stop.Token);

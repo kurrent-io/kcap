@@ -110,11 +110,20 @@ public class WatcherHistoryKillTests {
     static async Task WaitAsync(Func<Task<bool>> done, string step, WatchedProcess watcher) {
         using var deadline = new CancellationTokenSource(BoundedWait.Deadline);
 
-        while (!await done()) {
+        while (!await DoneAsync()) {
             try {
                 await Task.Delay(20, deadline.Token);
             } catch (OperationCanceledException) {
-                throw new TimeoutException($"Stalled waiting for {step}.\n--- watcher log ---\n{watcher.Log()}");
+                throw watcher.Stalled(step);
+            }
+        }
+
+        // A disk that stalls keeps the watcher's write lock longer than a reader waits for it.
+        async Task<bool> DoneAsync() {
+            try {
+                return await done();
+            } catch (HistoryException e) when (e.Reason == HistoryBlockReason.StorageUnavailable) {
+                return false;
             }
         }
     }

@@ -115,6 +115,7 @@ public sealed class WatchedProcess : IAsyncDisposable {
         _process.Dispose();
     }
 
-    TimeoutException Stalled(string step) =>
-        new($"Stalled waiting for {step}: not done within {BoundedWait.DeadlineSeconds}s.\n--- watcher log ---\n{Log()}\n--- stderr ---\n{(_stderr.IsCompletedSuccessfully ? _stderr.Result : "(still open)")}");
+    /// <summary>What a test that gave up on the watcher reports: how far it got, and whether it is still there.</summary>
+    public TimeoutException Stalled(string step) =>
+        new($"Stalled waiting for {step}: not done within {BoundedWait.DeadlineSeconds}s, and the watcher {(_process.HasExited ? $"exited {_process.ExitCode}" : "is running")}.\n--- watcher log ---\n{Log()}\n--- stderr ---\n{(_stderr.IsCompletedSuccessfully ? _stderr.Result : "(still open)")}");
 }

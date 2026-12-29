@@ -194,6 +194,8 @@ The proposed default is to retain local history after sync until explicit deleti
 * `kcap hide` changes server visibility. `kcap disable` sets a durable, content-free fence first, cancels capture and delivery without a final drain, and removes the local session, its children, attachments, derived views, checkpoints and pending transfers. Preserve the existing cross-daemon and in-flight warnings. An unreachable server leaves deletion unconfirmed. Keep the fence and allow the user to retry deletion. No import, late callback or restored queue may bypass it.
 * On connection, periodically while online and before uploading after an outage, reconcile the owner's recording IDs with the server, including idle, fully synced sessions. Page this check independently of event delivery. Only an explicit deletion for the matching identity and recording triggers a local purge. An explicit revocation blocks reads and sync until resolved. An outage, missing response or expired credential implies neither. An offline machine learns about a deletion only when it reconnects.
 
+Before recording a session, note its configuration directory in the shared daemons directory. `kcap disable` marks the session and deletes its history in every noted directory, so a stopped daemon under another `KCAP_CONFIG_DIR` keeps none. Record nothing while the note cannot be written, and name a noted directory that is missing.
+
 Keep the permanent user disable marker separate from a per-run exclusion. Check the marker on startup and before each upload, including after restoring a database. Report interrupted cleanup and resume it on startup. Logical deletion does not promise forensic erasure of disk pages or backups.
 
 ## Compatibility and rollout

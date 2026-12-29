@@ -188,7 +188,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
                     (session, _) => StartCli(config, logger, session, GenerateWhatsDone, session))
                 .PostAsync(source.SessionId, source.Vendor, end, repository: null, "Process-exit"),
             history: LocalHistory.IsOn
-                ? new(config.ConfigRoot, () => HistoryIdentity.CurrentAsync(server, tokens),
+                ? new(config.ConfigRoot, () => HistoryIdentity.CurrentAsync(server, tokens), new(config.Store),
                     path => new SqliteSessionHistory(path, time))
                 : null);
 

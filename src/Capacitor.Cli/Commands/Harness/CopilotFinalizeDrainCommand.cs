@@ -42,17 +42,8 @@ sealed class CopilotFinalizeDrainCommand(
     /// </summary>
     public async Task<int> Run(string sessionId, string transcriptPath, string? endBody) {
         // The spawning hook closes our redirected std streams the instant it
-        // starts us; writing to the dead pipe would fault. Redirect to a
-        // per-session log file, mirroring WatchCommand.
-        try {
-            var logDir = config.Path("logs");
-            Directory.CreateDirectory(logDir);
-            var logWriter = new StreamWriter(Path.Combine(logDir, $"{sessionId}-finalize.log"), append: true) { AutoFlush = true };
-            Console.SetOut(logWriter);
-            Console.SetError(logWriter);
-        } catch {
-            // Logging is best-effort; never fail the drain because of it.
-        }
+        // starts us; writing to the dead pipe would fault.
+        SessionLog.Redirect(config, $"{sessionId}-finalize");
 
         // Detach from the controlling terminal so closing the terminal right
         // after the session ends does not deliver SIGHUP before the tail lands.

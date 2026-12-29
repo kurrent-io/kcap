@@ -531,7 +531,7 @@ public class AgentOrchestratorRecordingTests {
         await using var f = new Fixture(Tmp, new StartingFactory());
         var identity = new HistoryIdentity("default", f.Config.ServerUrl, "GitHubApp:1");
         var path     = Tmp.CreateFile("kept.jsonl", $$$$"""{"type":"user","uuid":"{{{{Guid.NewGuid()}}}}","timestamp":"2026-09-04T10:00:00Z","message":{"role":"user","content":"keep this"}}""" + "\n");
-        using var history = new LocalHistory(f.Config.ConfigRoot, () => Task.FromResult<HistoryIdentity?>(identity), file => new SqliteSessionHistory(file, TimeProvider.System));
+        using var history = new LocalHistory(f.Config.ConfigRoot, () => Task.FromResult<HistoryIdentity?>(identity), new(f.Config.Store), file => new SqliteSessionHistory(file, TimeProvider.System));
         using var stop    = new CancellationTokenSource();
         var keeping = history.KeepAsync(
             new RecordingSource(Moved, null, path, "claude", null), new NoStamps(), TimeProvider.System,
