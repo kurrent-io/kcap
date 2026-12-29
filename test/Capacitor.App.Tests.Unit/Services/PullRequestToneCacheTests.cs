@@ -330,7 +330,7 @@ public class PullRequestToneCacheTests {
         using var _d = directory;
         directory.Rows.AddOrUpdate(ServerRow("theirs", "active") with {
             OwnerIsViewer = false, ListedPullRequests = new([ListedPr(7, "draft"), ListedPr(8, "merged")]) });
-        directory.Rows.AddOrUpdate(Row("a1", "mine") with { ListedPullRequests = new([ListedPr(9, null)]) });
+        directory.Rows.AddOrUpdate(Row("a1", "mine") with { ListedPullRequests = new([ListedPr(9, "closed")]) });
 
         await WaitUntilAsync(() => cache.CurrentSummaries.Count == 2, "both rows marked");
         var theirs = cache.CurrentSummaries["theirs"];
@@ -338,14 +338,212 @@ public class PullRequestToneCacheTests {
         await Assert.That(theirs.MenuItems[0].Subject).IsEqualTo(new PullRequestSubjectDto {
             Provider = "github", Host = "github.com", RepoHash = "h", Owner = "kurrent-io", RepoName = "kcap-cli", Number = 7 });
         await Assert.That(cache.Current["theirs"]).IsEqualTo(PullRequestTone.Draft);
-        // No lifecycle recorded, as on a tenant without enrichment: a neutral mark, no tone.
-        await Assert.That(cache.CurrentSummaries["mine"].Status.Text).IsEqualTo("Unknown");
-        await Assert.That(cache.Current.ContainsKey("mine")).IsFalse();
 
         time.Advance(TimeSpan.FromMinutes(15));
         await Task.Delay(50);
         await Assert.That(source.Lists).IsEqualTo(0);
         await Assert.That(source.Overviews).IsEqualTo(0);
+    }
+
+    static AgentRow ListedRow(params RepoSessionPullRequestDto[] prs) => Row("a1", "s1") with { ListedPullRequests = new(prs) };
+
+    static string LifecycleOf(PullRequestToneCache cache, int number, string session = "s1") =>
+        cache.CurrentSummaries[session].MenuItems.Single(i => i.Subject.Number == number).Lifecycle;
+
+    /// The server records no state for some PRs it lists; only those are read, and the rest of the
+    /// listing stands.
+    [Test]
+    public async Task A_listed_pr_without_a_state_is_read_for_the_viewers_own_session() {
+        var (directory, source, _, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        source.Lifecycles[9] = "merged";
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(7, "closed"), ListedPr(9, null)));
+
+        await WaitUntilAsync(() => LifecycleOf(cache, 9) == "Merged", "state filled in");
+        await Assert.That(LifecycleOf(cache, 7)).IsEqualTo("Closed");
+        await Assert.That(cache.CurrentSummaries["s1"].MenuItems.Single(i => i.Subject.Number == 9).Title).IsEqualTo("PR 9");
+        await Assert.That(cache.Current.ContainsKey("s1")).IsTrue();
+        await Assert.That(source.OverviewNumbers).IsEquivalentTo(new[] { 9 });
+        await Assert.That(source.Lists).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_draft_read_as_an_open_pr_is_filled_in_as_a_draft() {
+        var (directory, source, _, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(source.Overview(subject) with {
+            Data = new PullRequestOverviewDto { Lifecycle = "open", IsDraft = true } }));
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null)));
+
+        await WaitUntilAsync(() => LifecycleOf(cache, 9) == "Draft", "draft filled in");
+        await Assert.That(cache.Current["s1"]).IsEqualTo(PullRequestTone.Draft);
+    }
+
+    [Test]
+    public async Task A_teammates_listed_pr_without_a_state_is_not_read() {
+        var (directory, source, time, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null)) with { OwnerIsViewer = false });
+
+        await WaitUntilAsync(() => cache.CurrentSummaries.ContainsKey("s1"), "row marked");
+        time.Advance(TimeSpan.FromMinutes(15));
+        await Task.Delay(50);
+        await Assert.That(source.Overviews).IsEqualTo(0);
+        await Assert.That(LifecycleOf(cache, 9)).IsEqualTo("Unknown");
+    }
+
+    /// A merge is final, so once it is filled in nothing is left to read, while any other state is
+    /// read again on the session's cadence.
+    [Test]
+    [Arguments("merged", 1)]
+    [Arguments("open", 2)]
+    public async Task Only_a_filled_in_merge_is_not_read_again(string lifecycle, int reads) {
+        var (directory, source, time, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        source.Lifecycles[9] = lifecycle;
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null)));
+        await WaitUntilAsync(() => LifecycleOf(cache, 9) != "Unknown", "state filled in");
+
+        time.Advance(TimeSpan.FromMinutes(2));
+        await WaitUntilAsync(() => source.Overviews >= reads, "the reads due");
+        await Task.Delay(50);
+        await Assert.That(source.Overviews).IsEqualTo(reads);
+    }
+
+    /// Rows re-emit whenever any session changes, far more often than a read takes.
+    [Test]
+    public async Task An_unrelated_row_change_does_not_discard_a_read_in_flight() {
+        var (directory, source, _, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        var held = new TaskCompletionSource<PullRequestRead<PullRequestOverviewDto>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        PullRequestSubjectDto? asked = null;
+        source.OverviewResponses.Enqueue((subject, ct) => { asked = subject; return held.Task.WaitAsync(ct); });
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null)));
+        await WaitUntilAsync(() => source.Overviews == 1, "read started");
+
+        directory.Rows.AddOrUpdate(ServerRow("other", "active") with { ListedPullRequests = new([ListedPr(7, "open")]) });
+        // The same listing fetched again is a new object with the same content.
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null)));
+        held.SetResult(source.Overview(asked!));
+
+        await WaitUntilAsync(() => LifecycleOf(cache, 9) == "Open", "state filled in");
+        await Assert.That(source.Overviews).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_pr_listed_later_without_a_state_is_read_at_once() {
+        var (directory, source, _, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null)));
+        await WaitUntilAsync(() => LifecycleOf(cache, 9) == "Open", "first state filled in");
+
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null), ListedPr(10, null)));
+
+        await WaitUntilAsync(() => LifecycleOf(cache, 10) == "Open", "new PR's state filled in");
+    }
+
+    [Test]
+    public async Task A_listed_state_replaces_a_filled_in_one() {
+        var (directory, source, time, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null)));
+        await WaitUntilAsync(() => LifecycleOf(cache, 9) == "Open", "state filled in");
+
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, "merged")));
+        await WaitUntilAsync(() => LifecycleOf(cache, 9) == "Merged", "listed state shown");
+        await Assert.That(cache.Current["s1"]).IsEqualTo(PullRequestTone.Merged);
+        time.Advance(TimeSpan.FromMinutes(15));
+        await Task.Delay(50);
+        await Assert.That(source.Overviews).IsEqualTo(1);
+    }
+
+    [Test]
+    [Arguments("transient")]
+    [Arguments("denied")]
+    [Arguments("unsupported")]
+    public async Task A_failed_or_denied_read_leaves_the_pr_listed_as_unknown(string outcome) {
+        var (directory, source, _, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        if (outcome == "unsupported") source.Capability = PullRequestCapabilityKind.Unsupported;
+        else source.Failure = outcome;
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(7, "closed"), ListedPr(9, null)));
+
+        await WaitUntilAsync(() => source.Discoveries > 0 && (outcome == "unsupported" || source.Overviews > 0), "read attempted");
+        await Task.Delay(50);
+        await Assert.That(LifecycleOf(cache, 9)).IsEqualTo("Unknown");
+        await Assert.That(LifecycleOf(cache, 7)).IsEqualTo("Closed");
+        await Assert.That(cache.Current["s1"]).IsEqualTo(PullRequestTone.Closed);
+    }
+
+    /// A state read earlier outlasts a read that merely failed, and goes once access is denied.
+    [Test]
+    [Arguments("transient", "Open")]
+    [Arguments("denied", "Unknown")]
+    public async Task A_filled_in_state_outlasts_a_failure_but_not_a_denial(string failure, string expected) {
+        var (directory, source, time, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null)));
+        await WaitUntilAsync(() => LifecycleOf(cache, 9) == "Open", "state filled in");
+
+        source.Failure = failure;
+        time.Advance(TimeSpan.FromMinutes(2));
+        await WaitUntilAsync(() => source.Overviews == 2, "second read");
+        await WaitUntilAsync(() => LifecycleOf(cache, 9) == expected, "state after the second read");
+    }
+
+    [Test]
+    public async Task A_refused_read_of_a_listed_pr_waits_for_the_servers_retry_time() {
+        var (directory, source, time, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        source.OverviewResponses.Enqueue((subject, _) => Task.FromResult(RateLimited(subject, time.GetUtcNow().UtcDateTime.AddSeconds(30))));
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null)));
+        await WaitUntilAsync(() => source.Overviews == 1, "the refused read");
+
+        time.Advance(TimeSpan.FromSeconds(29));
+        await Task.Delay(50);
+        await Assert.That(source.Overviews).IsEqualTo(1);
+        time.Advance(TimeSpan.FromSeconds(2));
+        await WaitUntilAsync(() => LifecycleOf(cache, 9) == "Open", "state filled in after the hold");
+    }
+
+    [Test]
+    public async Task A_hidden_row_is_not_read_for_missing_states() {
+        using var directory = new FakeAgentDirectory();
+        var time = new FakeTimeProvider();
+        var source = new FakePullRequestSource(time) { AccessSeconds = 300 };
+        var shown = new System.Reactive.Subjects.BehaviorSubject<Func<AgentRow, bool>>(_ => false);
+        using var cache = new PullRequestToneCache(directory, source, time, shown);
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null)));
+        await WaitUntilAsync(() => cache.CurrentSummaries.ContainsKey("s1"), "row marked");
+        time.Advance(TimeSpan.FromMinutes(15));
+        await Task.Delay(50);
+        await Assert.That(source.Overviews).IsEqualTo(0);
+
+        shown.OnNext(_ => true);
+        await WaitUntilAsync(() => LifecycleOf(cache, 9) == "Open", "read once shown");
+    }
+
+    /// The listing names no provider for a PR without a link, so no reader could answer for it.
+    [Test]
+    public async Task A_listed_pr_without_a_link_is_not_read() {
+        var (directory, source, time, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null) with { Url = null }));
+        await WaitUntilAsync(() => cache.CurrentSummaries.ContainsKey("s1"), "row marked");
+        time.Advance(TimeSpan.FromMinutes(15));
+        await Task.Delay(50);
+        await Assert.That(source.Discoveries).IsEqualTo(0);
     }
 
     /// Withheld, or listed with none: no mark, and no fall back to the PR routes.
