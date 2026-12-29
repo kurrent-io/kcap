@@ -36,22 +36,19 @@ class DisableCommand(ConfigRoot config, WatcherManager watchers, HostedAgent hos
         var stopped   = await watchers.StopRecordingAsync(sessionId, stderr);
         var live      = stopped.AgentLive || RunsHostedAgent(sessionId);
 
-        // Again, for what began recording since, and for what could not be marked then.
-        var unfenced  = FenceElsewhere(sessionId);
-        var confirmed = marked && unfenced.Count == 0 && stopped.Confirmed;
+        var (fenced, left) = await DeleteElsewhereAsync(sessionId);
+        var confirmed      = marked && fenced && stopped.Confirmed;
 
         // "Recording stopped" is earned: everything that could record answered, nothing's output goes on, and no other
         // server holds what this deletion can't reach.
         var sure    = confirmed && !live && stopped.OtherServers.Count == 0;
         var caveats = Caveats(stopped, markFailed);
-        caveats.AddRange(unfenced);
+        caveats.AddRange(left);
         var exit    = 0;
 
         // The local copy needs no server, so it goes whatever the server answers.
-        if (await DeleteHistoryAsync(sessionId, config) is { } left)
-            caveats.Add($"This machine may still hold history of this session ({left}). Run kcap disable again to delete it.");
-
-        caveats.AddRange(await DeleteElsewhereAsync(sessionId));
+        if (await DeleteHistoryAsync(sessionId, config, marked) is { } reason)
+            caveats.Add($"This machine may still hold history of this session ({reason}). Run kcap disable again to delete it.");
 
         foreach (var other in stopped.OtherServers) {
             if (Failure(() => DisabledSessions.MarkOnOtherServer(sessionId, other, config)) is { } unkept)
@@ -116,54 +113,62 @@ class DisableCommand(ConfigRoot config, WatcherManager watchers, HostedAgent hos
     }
 
     /// <summary>Marks the session disabled under every other configuration directory that holds its history, whose processes
-    /// read their own markers alone.</summary>
-    /// <returns>A line for each that could not be marked. One that cannot be looked for is <see cref="DeleteElsewhereAsync"/>'s
-    /// to say.</returns>
-    List<string> FenceElsewhere(string sessionId) {
-        var unfenced = new List<string>();
-
-        foreach (var directory in Elsewhere(sessionId, out _)) {
-            var there = new ConfigRoot(directory, config.Managed);
-
-            if (Failure(() => {
-                    if (!HistoryLocation.IsThere(directory)) return;
-
-                    DisabledSessions.Mark(sessionId, there);
-                    LocalHistory.NoteDeletion(there, sessionId);
-                }) is { } failed)
-                unfenced.Add($"kcap could not mark this session disabled in {directory} ({failed}), so it can be recorded there again.");
-        }
-
-        return unfenced;
+    /// read their own markers alone. What fails here <see cref="DeleteElsewhereAsync"/> tries again, and says.</summary>
+    void FenceElsewhere(string sessionId) {
+        foreach (var directory in Elsewhere(sessionId, out _)) Fence(sessionId, directory);
     }
 
-    /// <summary>Deletes the history kept under other configuration directories, whose daemons may not be running to do it.</summary>
-    /// <returns>A line for each that may still hold some.</returns>
-    async Task<List<string>> DeleteElsewhereAsync(string sessionId) {
-        var left = new List<string>();
-        var kept = Elsewhere(sessionId, out var unread);
+    /// <returns>Why the session is not marked in <paramref name="directory"/>, or null. One that is gone has nothing to mark.</returns>
+    string? Fence(string sessionId, string directory) => Failure(() => {
+        if (!HistoryLocation.IsThere(directory)) return;
+
+        var there = new ConfigRoot(directory, config.Managed);
+        DisabledSessions.Mark(sessionId, there);
+        LocalHistory.NoteDeletion(there, sessionId);
+    });
+
+    /// <summary>Deletes the history kept under other configuration directories, whose daemons may not be running to do it.
+    /// Each is marked first: a recorder that noted its directory only now has yet to open its store, and asks before it
+    /// writes.</summary>
+    /// <returns>Whether every one is marked, and a line for each that isn't or may still hold some.</returns>
+    async Task<(bool Fenced, List<string> Left)> DeleteElsewhereAsync(string sessionId) {
+        var left   = new List<string>();
+        var fenced = true;
+        var kept   = Elsewhere(sessionId, out var unread);
 
         foreach (var directory in kept) {
             var there = true;
 
             if (Failure(() => there = HistoryLocation.IsThere(directory)) is null && !there) {
                 left.Add($"History of this session was kept in {directory}, which isn't there now. If it comes back, run kcap disable again to delete it.");
-            } else if (await DeleteHistoryAsync(sessionId, new ConfigRoot(directory, config.Managed)) is { } reason) {
-                left.Add($"{directory} may still hold history of this session ({reason}). Run kcap disable again to delete it.");
+
+                continue;
             }
+
+            var unmarked = Fence(sessionId, directory);
+
+            if (unmarked is not null) {
+                fenced = false;
+                left.Add($"kcap could not mark this session disabled in {directory} ({unmarked}), so it can be recorded there again.");
+            }
+
+            if (await DeleteHistoryAsync(sessionId, new ConfigRoot(directory, config.Managed), unmarked is null) is { } reason)
+                left.Add($"{directory} may still hold history of this session ({reason}). Run kcap disable again to delete it.");
         }
 
         if (unread is not null) left.Add($"kcap could not read where else history of this session is kept ({unread}), so this machine may still hold some.");
 
-        return left;
+        return (fenced, left);
     }
 
+    /// <param name="marked">Whether nothing records the session there again. Until then its note stays, for a later run to
+    /// find.</param>
     /// <returns>Why some of it may still be there, or null.</returns>
-    async Task<string?> DeleteHistoryAsync(string sessionId, ConfigRoot root) {
+    async Task<string?> DeleteHistoryAsync(string sessionId, ConfigRoot root, bool marked) {
         var left = await LocalHistory.DeleteAsync(root, sessionId, path => new SqliteSessionHistory(path, time), CancellationToken.None);
 
         // A note left behind only has the next run look again.
-        if (left is null) _ = Failure(() => whereabouts.Forget(sessionId, root));
+        if (left is null && marked) _ = Failure(() => whereabouts.Forget(sessionId, root));
 
         return left;
     }

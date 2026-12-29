@@ -2,6 +2,7 @@ using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.History;
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Recording;
 using Capacitor.Cli.Recording.History;
 using NSubstitute;
@@ -190,6 +191,40 @@ public class DisableHistoryTests {
         await Assert.That(machine.Whereabouts.Of(HistoryMachine.Session)).IsNotEmpty();
     }
 
+    /// <summary>Forgotten, no later run would mark it, and what starts there would record the session again.</summary>
+    [Test]
+    public async Task A_configuration_directory_that_cannot_be_marked_is_found_again_by_the_next_run() {
+        using var elsewhere = new TempConfigRoot("other");
+        using var machine   = new HistoryMachine();
+        machine.Whereabouts.Note(HistoryMachine.Session, machine.Config.Root);
+        var inTheWay = machine.Config.CreateFile("disabled");
+
+        var (exit, printed) = await Disable(machine, elsewhere.Root);
+
+        await Assert.That(exit).IsEqualTo(1);
+        await Assert.That(printed).Contains("could not mark this session disabled in");
+
+        File.Delete(inTheWay);
+
+        await Assert.That((await Disable(machine, elsewhere.Root)).Exit).IsEqualTo(0);
+        await Assert.That(DisabledSessions.IsDisabledByPerson(HistoryMachine.Session, machine.Config.Root)).IsTrue();
+    }
+
+    /// <summary>Its note can come after the marking that precedes the stop.</summary>
+    [Test]
+    public async Task A_recorder_that_starts_elsewhere_during_the_disable_keeps_nothing() {
+        const string said = "Summarise the plan nobody should keep";
+        var path = Transcript(said);
+        using var elsewhere = new TempConfigRoot("other");
+        using var machine   = new HistoryMachine();
+
+        await Disable(machine, elsewhere.Root, whileStopping: () => machine.Whereabouts.Note(HistoryMachine.Session, machine.Config.Root));
+
+        await machine.RecordAsync(path);
+
+        await Assert.That(machine.FilesHolding(said)).IsEmpty();
+    }
+
     /// <summary>It can be on a disk that isn't mounted.</summary>
     [Test]
     public async Task A_configuration_directory_that_is_gone_is_named_until_it_is_back() {
@@ -246,14 +281,22 @@ public class DisableHistoryTests {
     static bool HoldsLine(HistoryMachine machine) =>
         machine.FilesHolding(HistoryMachine.Session).Any(name => name.StartsWith("history-", StringComparison.Ordinal));
 
-    static async Task<(int Exit, string Printed)> Disable(HistoryMachine machine, ConfigRoot? under = null) {
+    static async Task<(int Exit, string Printed)> Disable(HistoryMachine machine, ConfigRoot? under = null, Action? whileStopping = null) {
         using var printed = new StringWriter();
         var config   = under ?? machine.Config.Root;
         var profiles = Resolutions.None(config);
         var sessions = Substitute.For<ISessionsApi>();
         sessions.DeleteSessionAsync(HistoryMachine.Session).Returns(Task.FromException<DeleteSessionResponse>(new CapacitorApiException(null, "The server could not be reached.")));
 
-        var exit = await new DisableCommand(config, TestWatchers.For(config, profiles, new FixedCapacitorHttpClient()), HostedAgent.Terminal, machine.Whereabouts, machine.Time) { GetEnv = _ => null }
+        var daemon = Substitute.For<IDaemonRecordingClient>();
+        daemon.Daemons().Returns([]);
+        daemon.DisableSessionAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(_ => {
+            whileStopping?.Invoke();
+
+            return Task.FromResult(new RecordingDisableAnswer(RecordingDisable.NoSocket));
+        });
+
+        var exit = await new DisableCommand(config, TestWatchers.For(config, profiles, new FixedCapacitorHttpClient(), daemon), HostedAgent.Terminal, machine.Whereabouts, machine.Time) { GetEnv = _ => null }
             .Handle(HistoryMachine.Session, () => sessions, printed, TextWriter.Null);
 
         return (exit, printed.ToString());
