@@ -593,10 +593,10 @@ public class AcpHostedAgentRuntimeReconnectTests {
         h.CrashOriginal();
         await Harness.PollUntilAsync(() => h.EnvelopeSnapshot().Any(e => e.Kind == AcpEventKind.SystemNote));
 
-        // The note goes out before the runtime reopens, and a crash in between chains into the same incident instead of
-        // starting a next one. Only a written turn shows the incident is over.
-        await h.Runtime.SendUserInputAndWaitForWriteAsync("after-resume").WaitAsync(HangGuard);
-        await Assert.That(h.CandidateSpawns).IsEqualTo(1);
+        // The note precedes the reopen, and a crash between the two joins the first incident without counting
+        // against the cap. Only a reopened runtime delivers a prompt.
+        await h.Runtime.SendUserInputAsync("after-resume").WaitAsync(HangGuard);
+        await Harness.PollUntilAsync(() => h.Incarnations[1].Fake.ReceivedCalls.Any(c => c.Method == "session/prompt"));
 
         var terminal = h.RuntimeTerminalAsync();
 

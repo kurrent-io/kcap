@@ -328,7 +328,7 @@
                     </Button>
                 </Grid>
                 <Grid x:Name="HandoffOutcomeNote" ColumnDefinitions="Auto,*" ColumnSpacing="8" IsVisible="{Binding HasNote}">
-                    <views:AppIcon Kind="CircleAlert" Size="12" VerticalAlignment="Center" IsVisible="{Binding NoteNeedsAttention}"
+                    <views:AppIcon Kind="CircleExclamationPoint" Size="12" VerticalAlignment="Center" IsVisible="{Binding NoteNeedsAttention}"
                                    Foreground="{StaticResource KcapWarningBrush}" />
                     <TextBlock Grid.Column="1" Text="{Binding Note}" FontSize="{StaticResource KcapFontSizeBody}" Foreground="{StaticResource KcapMutedBrush}"
                                TextWrapping="Wrap" VerticalAlignment="Center" />
@@ -340,7 +340,7 @@
                             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="0,2,0,0">
                                 <views:AppIcon Kind="Check" Size="12" VerticalAlignment="Center" IsVisible="{Binding IsCarried}"
                                                Foreground="{StaticResource KcapSuccessBrush}" />
-                                <views:AppIcon Kind="CircleAlert" Size="12" VerticalAlignment="Center" IsVisible="{Binding NeedsAttention}"
+                                <views:AppIcon Kind="CircleExclamationPoint" Size="12" VerticalAlignment="Center" IsVisible="{Binding NeedsAttention}"
                                                Foreground="{StaticResource KcapWarningBrush}" />
                                 <views:AppIcon Kind="Minus" Size="12" VerticalAlignment="Center" IsVisible="{Binding IsNeutral}"
                                                Foreground="{StaticResource KcapMutedBrush}" />
@@ -1034,7 +1034,7 @@
                                     <DockPanel>
                                         <Panel DockPanel.Dock="Left" Width="12" Height="12" Margin="0,0,8,0" VerticalAlignment="Center">
                                             <views:AppIcon Kind="Check" Size="12" Foreground="{StaticResource KcapSuccessBrush}" IsVisible="{Binding IsDelivered}" />
-                                            <views:AppIcon Kind="CircleAlert" Size="12" Foreground="{StaticResource KcapWarningBrush}" IsVisible="{Binding DeliveryNeedsSender}" />
+                                            <views:AppIcon Kind="CircleExclamationPoint" Size="12" Foreground="{StaticResource KcapWarningBrush}" IsVisible="{Binding DeliveryNeedsSender}" />
                                         </Panel>
                                         <views:ComposerLiveText DockPanel.Dock="Right" Text="{Binding DeliveryNote}" Classes="deliveryNote"
                                                    AutomationProperties.LiveSetting="Assertive"
@@ -1293,7 +1293,7 @@
                             <ContentControl.ContentTemplate>
                                 <DataTemplate x:DataType="vm:SessionConnectionPresentation">
                                     <Grid ColumnDefinitions="Auto,*,Auto" Margin="5,0">
-                                        <views:AppIcon Kind="CircleAlert" Size="14" IsVisible="{Binding ShowsAlert}"
+                                        <views:AppIcon Kind="CircleExclamationPoint" Size="14" IsVisible="{Binding ShowsAlert}"
                                                        Foreground="{StaticResource KcapWarningBrush}" Margin="0,0,6,0" VerticalAlignment="Center" />
                                         <views:ComposerLiveText Grid.Column="1" x:Name="ComposerFeedbackText" Text="{Binding Title}"
                                                                 TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxLines="2"

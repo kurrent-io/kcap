@@ -14,7 +14,7 @@
             <DockPanel x:Name="LimitsAccount" ClipToBounds="True" HorizontalSpacing="6">
                 <ContentControl DockPanel.Dock="Left" VerticalAlignment="Center"
                                 Content="{Binding AccountVendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=12}" />
-                <views:AppIcon x:Name="AccountLimitHitMark" DockPanel.Dock="Left" Kind="CircleAlert" Size="12" VerticalAlignment="Center"
+                <views:AppIcon x:Name="AccountLimitHitMark" DockPanel.Dock="Left" Kind="CircleExclamationPoint" Size="12" VerticalAlignment="Center"
                                Foreground="{StaticResource KcapDangerBrush}"
                                IsVisible="{Binding AccountStripUsage.LimitHit, FallbackValue=False}" />
                 <TextBlock Text="{Binding AccountLabel}" FontSize="{StaticResource KcapFontSizeSmall}" VerticalAlignment="Center"
