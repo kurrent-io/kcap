@@ -201,6 +201,28 @@ public class PtyHostedAgentRuntimeTests {
         await Assert.That(pty.ByteWrites[0][0]).IsEqualTo((byte)0x0d);
     }
 
+    /// <summary>Claude puts a message it had not started answering back in its composer when Escape interrupts it, whether
+    /// from a key button or typed at the terminal, so the next message clears it first instead of being joined to it,
+    /// unless someone typed at the terminal since.</summary>
+    [Test]
+    [Arguments("claude", false, false, true)]
+    [Arguments("claude", true, false, true)]
+    [Arguments("claude", false, true, false)]
+    [Arguments("codex", false, false, false)]
+    public async Task A_message_after_an_interrupt_clears_the_restored_one_first(string vendor, bool typedEscape, bool typedSince, bool clears) {
+        var pty     = new RecordingPty();
+        var runtime = new PtyHostedAgentRuntime(vendor, pty, TimeProvider.System, approvalsDisabled: true);
+
+        await runtime.SendUserInputAsync("Run the tests.");
+        if (typedEscape) await runtime.SendRawInputAsync([0x1b]);
+        else await runtime.SendSpecialKeyAsync("Escape");
+        if (typedSince) await runtime.SendRawInputAsync("x"u8.ToArray());
+        pty.ByteWrites.Clear();
+        await runtime.SendUserInputAsync("List the files.");
+
+        await Assert.That(pty.ByteWrites).IsEquivalentTo(clears ? [PtyHostedAgentRuntime.ComposerClearKeys("Run the tests.")] : Array.Empty<byte[]>());
+    }
+
     [Test]
     public async Task SendSpecialKey_unknown_key_writes_nothing() {
         var pty     = new RecordingPty();
@@ -1794,14 +1816,14 @@ public class PtyHostedAgentRuntimeTests {
         pty.Exit();
     }
 
-    /// <summary>Running out of time proves nothing about the terminal, so the message is refused, as a
-    /// launch prompt's follow-up is; and with no launch prompt there is no first message to report
-    /// unconfirmed.</summary>
+    /// <summary>Running out of time proves nothing about the terminal, so with no sign the agent is up the message is refused,
+    /// even to a resumed agent, as a launch prompt's follow-up is; and with no launch prompt there is no first message to
+    /// report unconfirmed.</summary>
     [Test]
     public async Task Input_held_too_long_for_session_start_is_refused_without_reading_as_an_unconfirmed_prompt() {
         var time    = new FakeTimeProvider();
         var pty     = new RecordingScriptedPtyProcess();
-        var runtime = new PtyHostedAgentRuntime("claude", pty, time, approvalsDisabled: false, awaitsSessionStart: true);
+        var runtime = new PtyHostedAgentRuntime("claude", pty, time, approvalsDisabled: false, awaitsSessionStart: true, resumed: true);
 
         runtime.HoldInputUntilReady();
         _ = PumpAsync(runtime);
@@ -1814,6 +1836,59 @@ public class PtyHostedAgentRuntimeTests {
         await Assert.That(refusal!.Message).Contains("terminal");
         await Assert.That(pty.Writes).IsEmpty();
         await Assert.That(runtime.LaunchPromptUnconfirmed).IsFalse();
+        pty.Exit();
+    }
+
+    /// <summary>A resumed Claude whose SessionStart notice never arrives, as on a starved CPU, is taken as up once its prompt
+    /// box has stood through the quiet window, so the message waiting on it is typed: after the resume's nudge, or alone.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_resumed_agents_prompt_box_releases_the_hold_its_lost_session_start_would_have(bool nudged) {
+        var time    = new FakeTimeProvider();
+        var pty     = new RecordingScriptedPtyProcess();
+        var runtime = new PtyHostedAgentRuntime("claude", pty, time, approvalsDisabled: false, awaitsSessionStart: true, resumed: true);
+
+        if (nudged) runtime.DeliverLaunchPrompt("continue");
+        else runtime.HoldInputUntilReady();
+        _ = PumpAsync(runtime);
+        pty.Emit("resume screen");
+        var written = runtime.SendUserInputAsync("carry on");
+        await AdvanceAsync(time, TimeSpan.FromSeconds(5));
+        await Assert.That(pty.Writes).IsEmpty();
+
+        runtime.NotePromptShown(true);
+        await StepAsync(time, TimeSpan.FromSeconds(5), () => pty.Writes.Count > 0);
+        // Before any relayed turn, which would itself count as SessionStart: only the box can have let the paste go.
+        await Assert.That(pty.Writes).IsNotEmpty();
+        if (nudged) runtime.NoteTurnRelayed();
+        await StepAsync(time, TimeSpan.FromSeconds(10), () => written.IsCompleted);
+
+        await written.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(string.Join("|", pty.Writes)).EndsWith(FirstMessagePasted);
+        pty.Exit();
+    }
+
+    /// <summary>Only a prompt box that stands shows a resumed agent up; and a fresh launch's first-run screens are kept from
+    /// its paste by SessionStart alone, whatever its screen shows.</summary>
+    [Test]
+    [Arguments("box gone again")]
+    [Arguments("fresh launch")]
+    public async Task A_prompt_box_releases_no_hold_that_is_not_a_resumed_agents_standing_box(string shape) {
+        var time    = new FakeTimeProvider();
+        var pty     = new RecordingScriptedPtyProcess();
+        var runtime = new PtyHostedAgentRuntime("claude", pty, time, approvalsDisabled: false, awaitsSessionStart: true,
+            resumed: shape != "fresh launch");
+
+        runtime.DeliverLaunchPrompt("continue");
+        _ = PumpAsync(runtime);
+        pty.Emit("screen");
+        runtime.NotePromptShown(true);
+        if (shape == "box gone again") runtime.NotePromptShown(false);
+
+        await AdvanceAsync(time, PtyHostedAgentRuntime.LaunchPromptMaxWait * 2);
+
+        await Assert.That(pty.Writes).IsEmpty();
         pty.Exit();
     }
 

@@ -121,7 +121,8 @@ internal sealed record StartAgentResult(string AgentId);
 /// <c>upload_failed</c>, <c>base_ref_unsupported</c> (the server would start from HEAD instead), <c>account_changed</c>
 /// (another account signed in before it was sent; prepare again), <c>unconfirmed</c> (the
 /// reply was lost, so the server may have started it; an agent that started appears on the agents stream), a launch
-/// failure's code: <c>denied_by_owner</c>, <c>at_capacity</c>, <c>missing_base_ref</c> or <c>other</c>, for a resume
+/// failure's code: <c>denied_by_owner</c>, <c>at_capacity</c>, <c>missing_base_ref</c> or <c>other</c>, for a message
+/// naming a command any reason <c>agents/prepare_commands</c> answers but <c>not_reported</c>, for a resume
 /// any refusal <c>agents/prepare_resume</c> answers, or for a next-work start <c>target_not_launchable</c> or the
 /// server's claim refusal, such as <c>already_in_progress</c> or <c>requested_checkout_unavailable</c>, or for a hand-off
 /// any refusal <c>agents/prepare_handoff</c> answers, an origin read that failed (<c>origin_sign_in</c>,

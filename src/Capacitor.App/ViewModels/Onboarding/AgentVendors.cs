@@ -6,5 +6,5 @@ namespace Capacitor.App.ViewModels.Onboarding;
 /// a new harness appears here without an edit.
 internal static class AgentVendors {
     public static readonly IReadOnlyList<AgentVendor> All =
-        [.. HarnessRegistry.Identities.Select(h => new AgentVendor(h.Id, h.Label, h.Id.PluginInstallFlag))];
+        [.. HarnessRegistry.Entries.Select(e => new AgentVendor(e.Label, e.Members))];
 }

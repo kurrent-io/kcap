@@ -44,6 +44,8 @@ public class CommandEventsTests {
     public async Task Known_subcommands_are_reported() {
         await Assert.That(CommandEvents.Subcommand("daemon", ["daemon", "start"])).IsEqualTo("start");
         await Assert.That(CommandEvents.Subcommand("plugin", ["plugin", "install"])).IsEqualTo("install");
+        await Assert.That(CommandEvents.Subcommand("plugin", ["plugin", "install-recording", "--grok"])).IsEqualTo("install-recording");
+        await Assert.That(CommandEvents.Subcommand("plugin", ["plugin", "remove-recording", "--cursor"])).IsEqualTo("remove-recording");
         await Assert.That(CommandEvents.Subcommand("config", ["config", "set", "server_url", "https://acme.kcap.ai"])).IsEqualTo("set");
         await Assert.That(CommandEvents.Subcommand("curate", ["curate", "apply"])).IsEqualTo("apply");
     }

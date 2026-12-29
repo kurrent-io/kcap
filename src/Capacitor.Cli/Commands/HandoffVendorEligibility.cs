@@ -10,14 +10,15 @@ internal static class HandoffVendorEligibility {
 
     /// <param name="installing">Harnesses an install still to run will give the skill — the browser leg
     /// decides before setup installs anything.</param>
+    /// <remarks>One per product: the first eligible member of an entry stands for it.</remarks>
     public static IReadOnlyList<HandoffVendor> Eligible(
             HarnessRegistry harnesses, CodingAgentsStep.Paths paths, Func<HarnessId, bool>? installing = null) => [
-        .. HarnessRegistry.Identities
-            .Where(i => harnesses.Detected(i.Id) && (HasSkill(i.Id, paths) || installing?.Invoke(i.Id) == true))
-            .Select(i => new HandoffVendor(i.Id, i.Label, harnesses.ResolveLaunchable(i.Id)))
+        .. HarnessRegistry.Entries
+            .SelectMany(e => e.Members.Where(id => harnesses.Detected(id) && (HasSkill(id, paths) || installing?.Invoke(id) == true)).Take(1))
+            .Select(id => new HandoffVendor(id, HarnessRegistry.LabelOf(id), harnesses.ResolveLaunchable(id)))
     ];
 
-    public static int Detected(HarnessRegistry harnesses) => HarnessRegistry.Identities.Count(i => harnesses.Detected(i.Id));
+    public static int Detected(HarnessRegistry harnesses) => HarnessRegistry.Entries.Count(e => e.Members.Any(harnesses.Detected));
 
     static bool HasSkill(HarnessId id, CodingAgentsStep.Paths paths) => id switch {
         HarnessId.Claude      => SetupCommand.ClaudeCarriesSkill(paths.ClaudeSettingsPath, paths.PluginDir, SkillName),

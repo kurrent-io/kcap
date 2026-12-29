@@ -16,11 +16,12 @@ public static class InheritedAgentEnvironment {
         "KCAP_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID",
         HostedAgent.AgentIdVar, HostedAgent.RenderedVar, HostedAgent.BridgeUrlVar, HostedAgent.SessionKindVar,
         HostedAgent.FlowRoleVar, HostedAgent.DaemonEpochVar, HostedAgent.DaemonIdVar, HostedAgent.HostedAppServerVar,
-        HostedAgent.CodexAutoReviewVar, HostedAgent.SkipVar, HostedAgent.DaemonAgentIdVar,
+        HostedAgent.CodexAutoReviewVar, HostedAgent.SkipVar, HostedAgent.DaemonAgentIdVar, HostedAgent.PrivateSpawnVar,
     ];
 
     static readonly string[] HostedMarkers = [
         HostedAgent.AgentIdVar, HostedAgent.SessionKindVar, HostedAgent.DaemonIdVar, HostedAgent.DaemonAgentIdVar,
+        HostedAgent.PrivateSpawnVar,
     ];
 
     /// <summary>Overrides a user may export on purpose, so dropped only when a hosted-agent marker shows a daemon set them.</summary>

@@ -2061,6 +2061,7 @@ public partial class App : Application {
             },
             post: action => Dispatcher.UIThread.Post(action), usage: _usage,
             grokBotFound: () => Capacitor.Cli.Core.Harness.GrokBot.GrokBotDesktopPaths.HasChatStore(_userHome),
+            grokMcpEnabled: () => Capacitor.Cli.Core.Harness.Grok.GrokConfigToml.HasEnabledKcapMcpServers(harnesses.Of<Capacitor.Cli.Core.Harness.Grok.GrokHarness>().Paths),
             ensureTerminalCommand: shimInstaller is null ? null : async ct => {
                 // An inconclusive probe never offers an install, as in setup.
                 if (await probe.KcapOnPathAsync(ct) != false) return null;

@@ -12,6 +12,9 @@ internal static class InjectedReviewTools {
         if (server.Name == identity.ResultChannelWireName)
             return [.. KcapMcpRegistry.ReservedResultChannelUnattendedSafeTools.Order(StringComparer.Ordinal)];
 
+        if (server.Name == identity.AllowlistWireName(KcapMcpRegistry.ReviewContextServerId))
+            return [KcapMcpRegistry.ReviewContextTool];
+
         var canonical = KcapMcpRegistry.ReviewFlowUnattendedSafeTools.Keys
             .FirstOrDefault(id => string.Equals(identity.AllowlistWireName(id), server.Name, StringComparison.Ordinal));
 

@@ -68,6 +68,20 @@ public class DaemonConfigProfileTests {
     }
 
     [Test]
+    public async Task An_invalid_max_agents_flag_stops_the_boot() {
+        await Assert.That(DaemonRunner.InvalidMaxAgentsRefusal("many", ManagedProfileKeys.None))
+            .IsEqualTo("Invalid --max-agents value: many (must be 0 for unlimited, or a positive integer)");
+    }
+
+    /// <summary>The flag is ignored under management whatever it holds, so a bad one is no reason to stay down.</summary>
+    [Test]
+    [Arguments("many")]
+    [Arguments(null)]
+    public async Task An_invalid_max_agents_flag_is_passed_over_when_max_agents_is_managed(string? invalid) {
+        await Assert.That(DaemonRunner.InvalidMaxAgentsRefusal(invalid, ManagedProfileKeys.Of(["daemon.max_agents"]))).IsNull();
+    }
+
+    [Test]
     public async Task MaxAgents_NullProfile_KeepsDefault() {
         var config = ApplyProfileSettings(new DaemonConfig(), profileDaemon: null);
 

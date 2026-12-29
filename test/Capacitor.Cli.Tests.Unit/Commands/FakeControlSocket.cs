@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
 
@@ -7,6 +8,10 @@ namespace Capacitor.Cli.Tests.Unit.Commands;
 /// <summary>A daemon control socket that accepts connections one at a time, reads one frame on each and
 /// answers it.</summary>
 static class FakeControlSocket {
+    public static LocalFrame HelloReply(string name, params string[] capabilities) =>
+        LocalFrame.HelloJson(FrameType.HelloReply,
+            JsonSerializer.Serialize(new HelloReplyDto(1, "9.9.9", name, [.. capabilities]), HelloIpcJsonContext.Default.HelloReplyDto));
+
     /// <param name="reply">Null closes the connection without answering, as a daemon that cannot decode the frame does.</param>
     /// <param name="afterReply">Runs once the reply is written, before the connection closes.</param>
     /// <returns>The frame the client sent.</returns>

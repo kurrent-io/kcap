@@ -1,3 +1,5 @@
+using Capacitor.Cli.Core;
+
 namespace Capacitor.Cli.Recording.Tests.Unit.Harness.Kiro;
 
 /// <summary>A KAS session's lines, as the watcher reads them to name the session: the person's request out of
@@ -13,6 +15,18 @@ public class KiroKasLineTextTests {
     [Test]
     public async Task The_first_request_is_the_persons_words() {
         await Assert.That(TranscriptLineText.TryExtractUserText(Prompt, "kiro")).IsEqualTo("Read the README");
+    }
+
+    /// <summary>A Crew 0.15 headless chat, its envelope trimmed: hook output ahead of the envelope, Crew's
+    /// headless-run line ahead of the request.</summary>
+    [Test]
+    public async Task A_recorded_crew_headless_request_titles_by_the_persons_words() {
+        var prompt = File.ReadLines(Path.Combine(AppContext.BaseDirectory, "fixtures", "kiro", "crew-kas-headless-prompt.jsonl")).First();
+        var state  = new WatchState();
+
+        TranscriptLineText.SetFirstUserText(state, TranscriptLineText.TryExtractUserText(prompt, "kiro")!, _ => { });
+
+        await Assert.That(state.FirstUserText).IsEqualTo("Reply with the single word HERON-6896 and nothing else");
     }
 
     [Test]

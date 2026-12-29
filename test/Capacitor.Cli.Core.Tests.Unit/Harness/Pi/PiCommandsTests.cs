@@ -17,7 +17,7 @@ public class PiCommandsTests {
     }
 
     [Test]
-    public async Task Extract_returns_empty_for_a_refused_answer() {
-        await Assert.That(PiCommands.Extract(Parse("""{ "type": "response", "command": "get_commands", "success": false, "error": "nope" }"""))).IsEmpty();
+    public async Task Extract_is_null_for_a_refused_answer() {
+        await Assert.That(PiCommands.Extract(Parse("""{ "type": "response", "command": "get_commands", "success": false, "error": "nope" }"""))).IsNull();
     }
 }

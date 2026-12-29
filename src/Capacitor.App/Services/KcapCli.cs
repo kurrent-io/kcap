@@ -101,6 +101,7 @@ public interface IKcapCli {
     Task<ProcessResult> PluginInstallAsync(string? vendorFlag, CancellationToken ct, IReadOnlyList<string>? options = null);
 
     Task<ProcessResult> PluginRemoveAsync(string? vendorFlag, CancellationToken ct);
+    Task<ProcessResult> PluginRecordingAsync(string vendorFlag, bool enabled, CancellationToken ct);
 
     /// <c>accounts add|remove|rename|rewire … --json</c>, which prints one AccountActionResultDto line.
     /// No server overlay: the account verbs touch nothing on the server.
@@ -391,6 +392,13 @@ public sealed class KcapCli : IKcapCli {
         if (CliPath is not { } cliPath) return await NoCliResult().ConfigureAwait(false);
         string[] args = vendorFlag is null ? ["plugin", "remove"] : ["plugin", "remove", vendorFlag];
         return await Run(cliPath, args,
+            new RunOptions(EnvOverlay: await SpawnEnvAsync(ct).ConfigureAwait(false), Timeout: MutationTimeout), ct).ConfigureAwait(false);
+    }
+
+    public async Task<ProcessResult> PluginRecordingAsync(string vendorFlag, bool enabled, CancellationToken ct) {
+        if (CliPath is not { } cliPath) return await NoCliResult().ConfigureAwait(false);
+
+        return await Run(cliPath, ["plugin", enabled ? "install-recording" : "remove-recording", vendorFlag],
             new RunOptions(EnvOverlay: await SpawnEnvAsync(ct).ConfigureAwait(false), Timeout: MutationTimeout), ct).ConfigureAwait(false);
     }
 

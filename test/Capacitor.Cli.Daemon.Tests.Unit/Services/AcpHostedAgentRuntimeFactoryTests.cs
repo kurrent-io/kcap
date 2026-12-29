@@ -813,8 +813,8 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
     [MethodDataSource(nameof(EveryAcpLaunch))]
     public async Task Every_acp_launch_names_its_agent_and_daemon_and_drops_inherited_sessions(string vendor, bool isReviewFlow) {
         var descriptor = EveryAcpDescriptor[vendor];
-        Skip.When(OperatingSystem.IsWindows() && isReviewFlow && descriptor.Harness is HarnessId.Kiro or HarnessId.OpenCode,
-            "The Kiro and OpenCode reviewers are POSIX-only: their isolated home cannot be created owner-only on Windows.");
+        Skip.When(OperatingSystem.IsWindows() && isReviewFlow && descriptor.Harness is HarnessId.OpenCode,
+            "The OpenCode reviewer is POSIX-only: its isolated config dir cannot be created owner-only on Windows.");
 
         using var claude = EnvScope.Exclusive("CLAUDE_CODE_SESSION_ID", "inherited");
         using var kcap   = EnvScope.Exclusive("KCAP_SESSION_ID", "inherited");
@@ -848,6 +848,20 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
         await Assert.That(psi.ArgumentList.SequenceEqual([
             "acp", "--force", "--approve-mcps", "--trust"
         ])).IsTrue();
+    }
+
+    /// <summary>Cursor refuses a session in a folder it doesn't trust. Only the owner's own start trusts the repository
+    /// for it: never a launch someone or something else started, and never a PR's checkout.</summary>
+    [Test]
+    [Arguments(true, false, new[] { "acp", "--trust" })]
+    [Arguments(false, false, new[] { "acp" })]
+    [Arguments(true, true, new[] { "acp" })]
+    public async Task Cursor_trusts_the_workspace_only_when_the_owner_started_the_agent(bool startedByOwner, bool isReview, string[] argv) {
+        var psi = AcpHostedAgentRuntimeFactory.BuildProcessStartInfo(
+            AcpVendorDescriptors.Cursor, new DaemonConfig(),
+            MakeContext("agent-1") with { StartedByOwner = startedByOwner, IsReview = isReview });
+
+        await Assert.That(psi.ArgumentList).IsEquivalentTo(argv);
     }
 
     /// <summary>Defense-in-depth — even though the orchestrator's
@@ -1724,6 +1738,16 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
                 },
                 AcpVendorDescriptors.Copilot))
             .IsEqualTo(expected);
+    }
+
+    /// <summary>Kiro asks permission now and then for a tool it was already told to trust, so failing on any request
+    /// would end a review at the call that delivers it. Its policy approves only the tools this launch trusts.</summary>
+    [Test]
+    public async Task ReviewFlow_Kiro_BorrowedSnapshot_still_admits_its_own_tools() {
+        await Assert.That(AcpHostedAgentRuntimeFactory.ResolveUnattendedInteractionPolicy(
+                ReviewContext(["kcap-review"]) with { Work = WorkLocation.OwnedWorktree, IsBorrowedSnapshot = true },
+                AcpVendorDescriptors.Kiro))
+            .IsEqualTo(AcpUnattendedInteractionPolicy.RejectAndContinue);
     }
 
     /// <summary>The production WIRING, not the resolver seam: a borrowed-snapshot launch reaches the

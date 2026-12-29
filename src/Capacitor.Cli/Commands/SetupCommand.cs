@@ -774,6 +774,7 @@ sealed class SetupCommand(
         var skipVibeFlag     = args.Contains("--skip-mistral-vibe-hooks");
         var skipVibeMcpFlag  = args.Contains("--skip-mistral-vibe-mcp");
         var skipGrokFlag     = args.Contains("--skip-grok-hooks");
+        var skipGrokMcpFlag  = args.Contains("--skip-grok-mcp");
         var skipMuseFlag     = args.Contains("--skip-muse-hooks");
         var skipMuseMcpFlag  = args.Contains("--skip-muse-mcp");
         var skipImport       = args.Contains("--skip-import") || museAssistant;
@@ -1068,13 +1069,14 @@ sealed class SetupCommand(
             OpenCodeInstructionsPath: opencode.AgentsMd,
             KiroMcpPath:          kiro.SettingsMcpJson,
             KiroSkillsDir:        kiro.SkillsDir,
-            KiroCrewHookScript:   kiroCrew.SpawnHookScript,
+            KiroCrewHookScript:   kiroCrew.SpawnHook,
             KiroCrewSkillsDir:    hasCrew ? kiroCrew.SkillsDir : "",
             PiMcpExtensionPath:   pi.KcapMcpExtension,
             PiAgentsMdPath:       pi.AgentsMd,
             VibeHooksPath:        vibe.HooksToml,
             VibeConfigPath:       vibe.ConfigToml,
             GrokHooksPath:        grok.KcapHooksJson,
+            GrokConfigPath:       grok.ConfigToml,
             MuseSettingsPath:     muse.SettingsJson);
 
         // The browser leg, where the tenant serves one. Unnumbered because it is not a step: the
@@ -1259,6 +1261,7 @@ sealed class SetupCommand(
             SkipMistralVibe: skipVibeFlag,
             SkipMistralVibeMcp: skipVibeMcpFlag,
             SkipGrok: skipGrokFlag,
+            SkipGrokMcp: skipGrokMcpFlag,
             SkipMuse: skipMuseFlag,
             SkipMuseMcp: skipMuseMcpFlag);
 
@@ -1315,9 +1318,9 @@ sealed class SetupCommand(
             InstallOpenCodeInstructions: () => AgentInstructionsWriter.Write(
                 opencode.AgentsMd, KcapAgentInstructions.Body),
             RegisterKiroMcp:          () => HarnessMcpProjections.Kiro.Register(kiro.SettingsMcpJson, home),
-            InstallKiroCrewHook:      hasCrew && !OperatingSystem.IsWindows()
+            InstallKiroCrewHook:      hasCrew
                 ? () => KiroCrewHookInstaller.Install(
-                    kiroCrew.SpawnHookScript, binaries.Resolve("kcap") is { } kcap ? Path.GetDirectoryName(kcap) : null)
+                    kiroCrew.SpawnHook, binaries.Resolve("kcap") is { } kcap ? Path.GetDirectoryName(kcap) : null)
                 : null,
             RegisterGeminiMcp:        () => HarnessMcpProjections.Gemini.Register(gemini.SettingsJson, home),
             InstallGeminiInstructions: () => AgentInstructionsWriter.Write(
@@ -1336,7 +1339,8 @@ sealed class SetupCommand(
                 _                                => SettingsEdit.Failed,
             },
             RegisterVibeMcp:          () => MistralVibeConfigToml.RegisterKcapMcpServers(vibe.ConfigToml),
-            InstallGrokHooks:         path => Edited(GrokHooksInstaller.Install(path)),
+            InstallGrokHooks:        path => Edited(GrokHooksInstaller.Install(path)),
+            RegisterGrokMcp:         () => GrokConfigToml.RegisterKcapMcpServers(grok),
             // Muse's hooks and MCP servers share one JSON settings.json; an unparseable file is a failure, not a success.
             InstallMuseHooks:         p => InstallMuseHooks(p, home, muse, WriteLine),
             RegisterMuseMcp:          () => MuseSettingsJson.RegisterKcapMcpServers(muse.SettingsJson, home),

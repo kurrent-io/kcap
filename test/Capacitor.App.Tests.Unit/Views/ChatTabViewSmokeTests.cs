@@ -137,7 +137,7 @@ public partial class ChatTabViewSmokeTests {
         public Host(bool show = true, IObservable<string?>? sessionId = null, IObservable<Cli.Core.Accounts.AccountsSnapshotDto?>? accountReadings = null,
                 ChatFindMemory? findMemory = null, IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null, PendingWakeUps? wakeUps = null,
                 bool marks = true, ComposerPicker? picker = null,
-                ChatReadingPositions? readingPositions = null, ChatMarks? chatMarks = null) {
+                ChatReadingPositions? readingPositions = null, bool limitsBar = false, ChatMarks? chatMarks = null) {
             Runs = new SessionRuns(Time);
             Terminal = new TerminalTabViewModel("a1", Daemon, Attach.Factory, () => new FakeTerminalSurface(), Time);
             Chat = new ChatTabViewModel(
@@ -147,9 +147,16 @@ public partial class ChatTabViewSmokeTests {
                 handoffOutcome: handoffOutcome, wakeUps: wakeUps, chatMarks: marks ? chatMarks ?? new ChatMarks() : null,
                 readingPositions: readingPositions) { Picker = picker };
             View = new ChatTabView { DataContext = Chat };
-            Window = new Window { Content = View, Width = 800, Height = 600 };
+            Window = new Window { Content = limitsBar ? WithLimitsBar() : View, Width = 800, Height = 600 };
             if (!show) return;
             Show();
+        }
+
+        /// The chat over the limits bar, as the session pane stacks them.
+        Grid WithLimitsBar() {
+            var bar = new SessionLimitsBar { DataContext = Chat, [Grid.RowProperty] = 1 };
+            bar.Bind(Visual.IsVisibleProperty, new Avalonia.Data.Binding(nameof(ChatTabViewModel.ShowsLimitsBar)));
+            return new Grid { RowDefinitions = new RowDefinitions("*,Auto"), Children = { View, bar } };
         }
 
         public void Show() {
@@ -2148,7 +2155,7 @@ public partial class ChatTabViewSmokeTests {
         await RunOnUiAsync(async () => {
             var picker = new ComposerPicker(
                 Observable.Return<ComposerContext?>(new("/repo", HarnessId.Claude)),
-                new CommandCompletion(_ => Task.FromResult<IReadOnlyList<HostedAgentCommand>>([new("simplify", null, null), new("insights", null, null)]), _ => '/'),
+                new CommandCompletion(_ => Task.FromResult<IReadOnlyList<HostedAgentCommand>?>([new("simplify", null, null), new("insights", null, null)]), _ => '/'),
                 new MentionCompletion(_ => Task.FromResult<IReadOnlyList<string>>([]), (_, _) => Task.FromResult<IReadOnlyList<string>>([])));
             var host = new Host(picker: picker);
             var client = await host.AttachAsync(Tmp.CreateFile("pick.jsonl", UserLine));
@@ -2165,6 +2172,28 @@ public partial class ChatTabViewSmokeTests {
             host.PressEnter(RawInputModifiers.None);
             await WaitUntilAsync(() => client.SentInput.Count == 1, what: "paste written");
             await Assert.That(client.SentInput[0]).IsEquivalentTo(TerminalInputEncoder.Paste("/simplify "));
+            await host.CloseAsync();
+        });
+    }
+
+    /// The notice that commands could not be listed is not a pick: Enter sends what was typed.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Enter_on_the_notice_that_commands_could_not_be_listed_sends_the_text_as_typed() {
+        await RunOnUiAsync(async () => {
+            var picker = new ComposerPicker(
+                Observable.Return<ComposerContext?>(new("/repo", HarnessId.Claude)),
+                new CommandCompletion(_ => Task.FromResult<IReadOnlyList<HostedAgentCommand>?>(null), _ => '/'),
+                new MentionCompletion(_ => Task.FromResult<IReadOnlyList<string>>([]), (_, _) => Task.FromResult<IReadOnlyList<string>>([])));
+            var host = new Host(picker: picker);
+            var client = await host.AttachAsync(Tmp.CreateFile("unlisted.jsonl", UserLine));
+            host.Type("/si");
+            host.Settle();
+            await Assert.That(picker.Rows).IsEquivalentTo(new object[] { CommandsUnlisted.Row });
+
+            host.PressEnter(RawInputModifiers.None);
+            await WaitUntilAsync(() => client.SentInput.Count == 1, what: "paste written");
+            await Assert.That(client.SentInput[0]).IsEquivalentTo(TerminalInputEncoder.Paste("/si"));
             await host.CloseAsync();
         });
     }

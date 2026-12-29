@@ -563,11 +563,11 @@ internal partial class AgentOrchestrator {
         }
     }
 
-    /// The entry an admitted server launch records before its runtime starts, from the command and
+    /// The entry an admitted launch records before its runtime starts, from the command and
     /// the resolved worktree; no <see cref="AgentInstance"/> exists yet.
     ResumeLedgerEntry BuildPreStartLedgerEntry(
             LaunchAgentCommand cmd, string? prompt, string? model, string? effort, WorktreeInfo worktree,
-            WorkLocation work, LaunchConsentOutcome consent, string? pinnedSessionId, string? kcapSessionId, ResolvedAccount? account) {
+            WorkLocation work, string origin, LaunchConsentOutcome? consent, string? pinnedSessionId, string? kcapSessionId, ResolvedAccount? account) {
         var launch = new ResumeLaunchDescriptor(
             Prompt:           prompt,
             Model:            model,
@@ -583,11 +583,11 @@ internal partial class AgentOrchestrator {
             Title:            StartTitleOf(cmd)?.Text ?? AgentStartTitle.Shorten(prompt),
             TitleDerived:     StartTitleOf(cmd)?.Derived ?? true,
             IsPrivate:        false,
-            Origin:           "server",
+            Origin:           origin,
             RequesterUserId:  cmd.RequesterUserId,
             RequesterDisplay: cmd.RequesterDisplay,
-            ConsentSource:    consent.Source,
-            ConsentAt:        _time.GetUtcNow().ToString("O"),
+            ConsentSource:    consent?.Source,
+            ConsentAt:        consent is null ? null : _time.GetUtcNow().ToString("O"),
             FlowRunId:        cmd.FlowRunId,
             FlowRole:         cmd.FlowRole,
             WorktreeBranch:       worktree.Branch,
@@ -653,13 +653,13 @@ internal partial class AgentOrchestrator {
 
     void WritePreStartLedger(
             LaunchAgentCommand cmd, string? prompt, string? model, string? effort, WorktreeInfo worktree,
-            WorkLocation work, LaunchConsentOutcome consent, string? pinnedSessionId, string? kcapSessionId, ResolvedAccount? account) {
+            WorkLocation work, string origin, LaunchConsentOutcome? consent, string? pinnedSessionId, string? kcapSessionId, ResolvedAccount? account) {
         if (ResumeLedger is null || cmd.Kind != LaunchKind.Default) return;
 
         lock (_ledgerLock) {
             // A live agent under this id owns the entry; a colliding launch must not overwrite it.
             if (_agents.ContainsKey(cmd.AgentId)) return;
-            TryWriteLedger(cmd.AgentId, () => BuildPreStartLedgerEntry(cmd, prompt, model, effort, worktree, work, consent, pinnedSessionId, kcapSessionId, account));
+            TryWriteLedger(cmd.AgentId, () => BuildPreStartLedgerEntry(cmd, prompt, model, effort, worktree, work, origin, consent, pinnedSessionId, kcapSessionId, account));
         }
     }
 

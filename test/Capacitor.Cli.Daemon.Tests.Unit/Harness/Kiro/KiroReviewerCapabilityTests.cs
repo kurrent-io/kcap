@@ -3,23 +3,18 @@ using Capacitor.Cli.Daemon.Harness.Kiro;
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Kiro;
 
 /// <summary>
-/// The Kiro reviewer gate is fail-closed on three axes: platform, the operator's consent flag, and
-/// whether the installed kiro-cli meets the MINIMUM version this daemon recorded.
+/// The Kiro reviewer gate is fail-closed on two axes: the operator's consent flag, and whether the
+/// installed kiro-cli meets the MINIMUM version this daemon recorded.
 /// </summary>
 public class KiroReviewerCapabilityTests {
-    /// <summary>Pinned, never read from the running host: these arms are about consent and versions,
-    /// and letting the CI leg decide the platform made every one of them fail on Windows for a reason
-    /// unrelated to what they assert.</summary>
-    const bool Posix = true;
-
     [Test]
     public async Task EnabledAndAffirmed_IsTheOnlyPermittedCombination() =>
-        await Assert.That(KiroReviewerCapability.Decide(Posix, true, "2.16.0", "2.16.0"))
+        await Assert.That(KiroReviewerCapability.Decide(true, "2.16.0", "2.16.0"))
             .IsEqualTo(KiroReviewerDecision.Allowed);
 
     [Test]
     public async Task DisabledByTheOperator_IsRefusedEvenOnAnAffirmedVersion() =>
-        await Assert.That(KiroReviewerCapability.Decide(Posix, false, "2.16.0", "2.16.0"))
+        await Assert.That(KiroReviewerCapability.Decide(false, "2.16.0", "2.16.0"))
             .IsEqualTo(KiroReviewerDecision.Disabled);
 
     /// <summary>
@@ -32,7 +27,7 @@ public class KiroReviewerCapabilityTests {
     [Arguments("2.16.1")]
     [Arguments("3.0.0")]
     public async Task ANewerVersion_IsAdmittedWithNoOperatorAction(string installed) =>
-        await Assert.That(KiroReviewerCapability.Decide(Posix, true, installed, "2.16.0"))
+        await Assert.That(KiroReviewerCapability.Decide(true, installed, "2.16.0"))
             .IsEqualTo(KiroReviewerDecision.Allowed);
 
     /// <summary>The other half of "minimum": older than the record is still refused.</summary>
@@ -40,7 +35,7 @@ public class KiroReviewerCapabilityTests {
     [Arguments("2.15.2")]
     [Arguments("1.0.0")]
     public async Task AnOlderVersion_IsRefused(string installed) =>
-        await Assert.That(KiroReviewerCapability.Decide(Posix, true, installed, "2.16.0"))
+        await Assert.That(KiroReviewerCapability.Decide(true, installed, "2.16.0"))
             .IsEqualTo(KiroReviewerDecision.VersionBelowMinimum);
 
     /// <summary>An unorderable pair must reach its OWN arm, never the below-minimum one — refusing an
@@ -49,7 +44,7 @@ public class KiroReviewerCapabilityTests {
     [Arguments("2.0.0", "1.2.3.4.5")]
     [Arguments("1.2.3.4.5", "2.0.0")]
     public async Task AnUnorderablePair_IsIncomparableNotBelowMinimum(string installed, string minimum) =>
-        await Assert.That(KiroReviewerCapability.Decide(Posix, true, installed, minimum))
+        await Assert.That(KiroReviewerCapability.Decide(true, installed, minimum))
             .IsEqualTo(KiroReviewerDecision.VersionIncomparable);
 
     /// <summary>
@@ -61,7 +56,7 @@ public class KiroReviewerCapabilityTests {
     [Arguments("")]
     [Arguments("   ")]
     public async Task NoMinimumOnRecord_IsRefused(string? minimum) =>
-        await Assert.That(KiroReviewerCapability.Decide(Posix, true, "2.16.0", minimum))
+        await Assert.That(KiroReviewerCapability.Decide(true, "2.16.0", minimum))
             .IsEqualTo(KiroReviewerDecision.VersionNoMinimum);
 
     [Test]
@@ -69,13 +64,13 @@ public class KiroReviewerCapabilityTests {
     [Arguments("")]
     [Arguments("   ")]
     public async Task AnUnresolvedVersion_IsRefused(string? installed) =>
-        await Assert.That(KiroReviewerCapability.Decide(Posix, true, installed, "2.16.0"))
+        await Assert.That(KiroReviewerCapability.Decide(true, installed, "2.16.0"))
             .IsEqualTo(KiroReviewerDecision.VersionUnresolved);
 
     /// <summary>Surrounding whitespace is not a version change.</summary>
     [Test]
     public async Task VersionComparisonIgnoresSurroundingWhitespace() =>
-        await Assert.That(KiroReviewerCapability.Decide(Posix, true, " 2.16.0\n", "2.16.0"))
+        await Assert.That(KiroReviewerCapability.Decide(true, " 2.16.0\n", "2.16.0"))
             .IsEqualTo(KiroReviewerDecision.Allowed);
 
     [Test]
@@ -243,26 +238,5 @@ public class KiroReviewerCapabilityTests {
         // And the parse never contradicts the recogniser on a value it DOES understand.
         if (DaemonRunner.RecogniseConsent(value) is { } known)
             await Assert.That(DaemonRunner.ParseConsentFlag(value)).IsEqualTo(known);
-    }
-
-    /// <summary>
-    /// The Windows arm, now assertable from any host. It refuses BEFORE the operator flag and before
-    /// any version comparison — a fully-consented, correctly-affirmed daemon is still refused, because
-    /// the reviewer home holds review context and cannot be created owner-only there.
-    /// </summary>
-    [Test]
-    public async Task AWindowsHost_IsRefusedEvenWhenEnabledAndAffirmed() =>
-        await Assert.That(KiroReviewerCapability.Decide(
-                posixHost: false, operatorEnabled: true,
-                installedVersion: "2.16.0", minimumVersion: "2.16.0"))
-            .IsEqualTo(KiroReviewerDecision.UnsupportedPlatform);
-
-    [Test]
-    public async Task TheUnsupportedPlatformReason_SaysWhyRatherThanJustRefusing() {
-        var reason = KiroReviewerCapability.DenialReason(
-            KiroReviewerDecision.UnsupportedPlatform, null, null);
-
-        await Assert.That(reason).StartsWith("kiro_reviewer_unsupported_platform");
-        await Assert.That(reason).Contains("owner-only");
     }
 }
