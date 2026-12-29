@@ -468,6 +468,29 @@ public class PullRequestToneCacheTests {
         await WaitUntilAsync(() => LifecycleOf(cache, 10) == "Open", "new PR's state filled in");
     }
 
+    /// Only a merge outlives the listing's own state: any other state read before it may be stale by then.
+    [Test]
+    [Arguments("merged", "merged", "Merged", 1)]
+    [Arguments("open", "closed", "Unknown", 2)]
+    public async Task A_state_the_listing_drops_again_is_read_unless_it_was_filled_in_as_merged(
+            string filled, string listed, string shown, int reads) {
+        var (directory, source, _, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        source.Lifecycles[9] = filled;
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null)));
+        await WaitUntilAsync(() => LifecycleOf(cache, 9) != "Unknown", "state filled in");
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, listed)));
+
+        source.Failure = "transient";
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, null)));
+
+        await WaitUntilAsync(() => source.Overviews >= reads, "the reads due");
+        await Task.Delay(50);
+        await Assert.That(source.Overviews).IsEqualTo(reads);
+        await Assert.That(LifecycleOf(cache, 9)).IsEqualTo(shown);
+    }
+
     [Test]
     public async Task A_listed_state_replaces_a_filled_in_one() {
         var (directory, source, time, cache) = Build();

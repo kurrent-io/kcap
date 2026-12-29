@@ -318,7 +318,8 @@ public sealed class PullRequestToneCache : IDisposable {
                 entry.Settled = false;
             }
             entry.Missing = missing;
-            foreach (var subject in entry.Filled.Keys.Except(missing).ToList()) entry.Filled.Remove(subject);
+            foreach (var subject in entry.Filled.Keys.Except(missing).ToList())
+                if (entry.IsUnresolved(subject) || entry.Listed.All(item => item.Subject != subject)) entry.Filled.Remove(subject);
             changed |= Mark(entry, entry.Listed);
         }
         if (!changed) return;
