@@ -21,7 +21,7 @@
             <Panel Height="28" Margin="0,0,0,4" HorizontalAlignment="Center" IsVisible="{Binding !IsPlain}">
                 <views:AppIcon Kind="LoaderCircle" Size="24" IsVisible="{Binding IsBusy}" views:BusyIndicator.IsBusy="{Binding IsBusy}"
                                Foreground="{StaticResource KcapMutedBrush}" />
-                <views:AppIcon Kind="CircleAlert" Size="24" IsVisible="{Binding ShowsAlert}"
+                <views:AppIcon Kind="CircleExclamationPoint" Size="24" IsVisible="{Binding ShowsAlert}"
                                Foreground="{StaticResource KcapWarningBrush}" />
                 <views:AppIcon x:Name="SessionNoticeInterruptedMark" Kind="CirclePause" Size="24" IsVisible="{Binding ShowsInterrupted}"
                                Foreground="{StaticResource KcapWarningBrush}" />
@@ -43,7 +43,7 @@
                 <Grid ColumnDefinitions="Auto,*">
                     <Panel Width="16" Height="16" VerticalAlignment="Top" Margin="0,2,10,0" IsVisible="{Binding !IsPlain}">
                         <views:AppIcon Kind="LoaderCircle" Size="16" IsVisible="{Binding IsBusy}" views:BusyIndicator.IsBusy="{Binding IsBusy}" Foreground="{StaticResource KcapMutedBrush}" />
-                        <views:AppIcon Kind="CircleAlert" Size="16" IsVisible="{Binding ShowsAlert}" Foreground="{StaticResource KcapWarningBrush}" />
+                        <views:AppIcon Kind="CircleExclamationPoint" Size="16" IsVisible="{Binding ShowsAlert}" Foreground="{StaticResource KcapWarningBrush}" />
                         <views:AppIcon Kind="CirclePause" Size="16" IsVisible="{Binding ShowsInterrupted}" Foreground="{StaticResource KcapWarningBrush}" />
                     </Panel>
                     <StackPanel Grid.Column="1" Spacing="4">

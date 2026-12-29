@@ -593,6 +593,11 @@ public class AcpHostedAgentRuntimeReconnectTests {
         h.CrashOriginal();
         await Harness.PollUntilAsync(() => h.EnvelopeSnapshot().Any(e => e.Kind == AcpEventKind.SystemNote));
 
+        // The note precedes the reopen, and a crash between the two joins the first incident without counting
+        // against the cap. Only a reopened runtime delivers a prompt.
+        await h.Runtime.SendUserInputAsync("after-resume").WaitAsync(HangGuard);
+        await Harness.PollUntilAsync(() => h.Incarnations[1].Fake.ReceivedCalls.Any(c => c.Method == "session/prompt"));
+
         var terminal = h.RuntimeTerminalAsync();
 
         // The second crash exceeds the cap: finalize, no second resume.
