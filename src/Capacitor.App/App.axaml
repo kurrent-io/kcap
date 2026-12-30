@@ -38,16 +38,16 @@
             <Setter Property="views:FocusOutline.Brush" Value="{DynamicResource KcapMutedBrush}" />
         </Style>
         <StyleInclude Source="avares://MarkView.Avalonia/Themes/MarkdownTheme.axaml" />
+        <StyleInclude Source="avares://kcap-desktop/Design/Overlays.axaml" />
+        <StyleInclude Source="avares://kcap-desktop/Design/Fields.axaml" />
+        <StyleInclude Source="avares://kcap-desktop/Design/Text.axaml" />
+        <StyleInclude Source="avares://kcap-desktop/Design/Buttons.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/MarkdownStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/PullRequestStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/ChatBubbleStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/Onboarding/OnboardingStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/StatusStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/NoticeStyles.axaml" />
-        <StyleInclude Source="avares://kcap-desktop/Design/Overlays.axaml" />
-        <StyleInclude Source="avares://kcap-desktop/Design/Fields.axaml" />
-        <StyleInclude Source="avares://kcap-desktop/Design/Text.axaml" />
-        <StyleInclude Source="avares://kcap-desktop/Design/Buttons.axaml" />
         <!-- A refresh glyph turning while its read is in flight: the click's only feedback when
              the result is unchanged. Only BusyIndicator.IsBusy applies the class. -->
         <Style Selector="views|AppIcon.kcapSpinning">
@@ -363,6 +363,8 @@
         <Style Selector="Border.composerCard Button.kcapPrimary,
                          Border.composerCard Button.kcapChip,
                          Border.composerCard Button.kcapGhost,
+                         Border.composerCard Button.kcapDanger,
+                         Border.composerCard Button.kcapDangerFill,
                          Button.launchOptionChip">
             <Setter Property="CornerRadius" Value="{DynamicResource KcapComposerInnerRadius}" />
         </Style>

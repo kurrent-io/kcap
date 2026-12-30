@@ -40,7 +40,7 @@
                                                 </StackPanel>
                                             </Border>
                                         </StackPanel>
-                                        <Button Grid.Column="2" Classes="kcapGhost settingsCompact" Content="Repair"
+                                        <Button Grid.Column="2" Classes="kcapGhost kcapCompact" Content="Repair"
                                                 VerticalAlignment="Center"
                                                 AutomationProperties.Name="{Binding Label, StringFormat='Repair {0} connection'}"
                                                 ToolTip.Tip="Reinstall what kcap set up for this tool"
@@ -117,11 +117,11 @@
                                             <WrapPanel x:Name="ImportOfferPanel" IsVisible="{Binding OffersImport}">
                                                 <TextBlock Classes="kcapHint" Text="{Binding ImportOffer}" VerticalAlignment="Center"
                                                            Foreground="{StaticResource KcapTextBrush}" Margin="0,0,12,0" />
-                                                <Button Classes="kcapChip settingsCompact" Content="Import" Margin="0,0,6,0"
+                                                <Button Classes="kcapChip kcapCompact" Content="Import" Margin="0,0,6,0"
                                                         AutomationProperties.Name="{Binding Label, StringFormat='Import earlier {0} chats'}"
                                                         Command="{Binding $parent[ItemsControl].((vm:HarnessesSettingsViewModel)DataContext).ImportEarlierCommand}"
                                                         CommandParameter="{Binding}" />
-                                                <Button Classes="kcapGhost settingsCompact" Content="Not now"
+                                                <Button Classes="kcapGhost kcapCompact" Content="Not now"
                                                         AutomationProperties.Name="{Binding Label, StringFormat='Do not import earlier {0} chats'}"
                                                         Command="{Binding $parent[ItemsControl].((vm:HarnessesSettingsViewModel)DataContext).DeclineImportCommand}"
                                                         CommandParameter="{Binding}" />
@@ -136,7 +136,7 @@
                 <WrapPanel>
                     <TextBlock Classes="settingsFootnote" VerticalAlignment="Center" Margin="0,0,10,0"
                                Text="{Binding RescanPrompt}" />
-                    <Button x:Name="RescanHarnessesButton" Classes="kcapChip settingsCompact"
+                    <Button x:Name="RescanHarnessesButton" Classes="kcapChip kcapCompact"
                             Command="{Binding RescanCommand}" AutomationProperties.Name="Rescan harnesses">
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <views:AppIcon Kind="RefreshCw" Size="14" />

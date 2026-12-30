@@ -8,14 +8,6 @@ public static class ExperimentalFeatures {
         AppliesLive: true,
         OnByDefault: true);
 
-    public static ExperimentalFeature InAppPages { get; } = new(
-        "in-app-pages",
-        "In-app pages",
-        "Open kcap Pages inside the desktop app instead of the browser, where interactive pages can be answered. macOS, and Windows with the WebView2 runtime.",
-        AppliesLive: true,
-        DesktopAppOnly: true,
-        OnByDefault: false);
-
     public static ExperimentalFeature LauncherNextWork { get; } = new(
         "launcher-next-work",
         "What to do next in the launcher",
@@ -48,7 +40,7 @@ public static class ExperimentalFeatures {
         DesktopAppOnly: true,
         OnByDefault: true);
 
-    public static IReadOnlyList<ExperimentalFeature> All { get; } = [CodexAppServer, InAppPages, LauncherNextWork, ChatMarks, SimplifiedSidebar, UnifiedPullRequestReader];
+    public static IReadOnlyList<ExperimentalFeature> All { get; } = [CodexAppServer, LauncherNextWork, ChatMarks, SimplifiedSidebar, UnifiedPullRequestReader];
 
     /// <summary>Ids are matched exactly, case included.</summary>
     public static ExperimentalFeature? Find(string id) =>

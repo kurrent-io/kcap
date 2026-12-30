@@ -72,9 +72,9 @@
                                                             </StackPanel.IsVisible>
                                                             <TextBox Classes="kcapField" Width="200" AutomationProperties.Name="Account label"
                                                                      Text="{Binding $parent[views:AccountsSettingsView].((vm:AccountsSettingsViewModel)DataContext).RenameDraft, Mode=TwoWay}" />
-                                                            <Button Classes="kcapGhost settingsCompact" Content="Cancel" VerticalAlignment="Center"
+                                                            <Button Classes="kcapGhost kcapCompact" Content="Cancel" VerticalAlignment="Center"
                                                                     Command="{Binding $parent[views:AccountsSettingsView].((vm:AccountsSettingsViewModel)DataContext).CancelRenameCommand}" />
-                                                            <Button Classes="kcapPrimary settingsCompact" Content="Save" VerticalAlignment="Center"
+                                                            <Button Classes="kcapPrimary kcapCompact" Content="Save" VerticalAlignment="Center"
                                                                     Command="{Binding $parent[views:AccountsSettingsView].((vm:AccountsSettingsViewModel)DataContext).CommitRenameCommand}" />
                                                         </StackPanel>
                                                         <SelectableTextBlock Text="{Binding Directory}" TextWrapping="Wrap"
@@ -152,7 +152,7 @@
                                                                    IsVisible="{Binding ErrorText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                                     </StackPanel>
                                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Top" Margin="0,-5,0,0">
-                                                        <Button Name="AccountAdd" Classes="kcapChip settingsCompact" Content="Set up" IsVisible="{Binding IsUnregisteredDefault}"
+                                                        <Button Name="AccountAdd" Classes="kcapChip kcapCompact" Content="Set up" IsVisible="{Binding IsUnregisteredDefault}"
                                                                 ToolTip.Tip="Record sessions from this folder"
                                                                 AutomationProperties.Name="{Binding Label, StringFormat='Add {0} account'}"
                                                                 Command="{Binding $parent[views:AccountsSettingsView].((vm:AccountsSettingsViewModel)DataContext).AddDefaultCommand}"
@@ -166,22 +166,14 @@
                                                                 <Flyout Placement="BottomEdgeAlignedRight" VerticalOffset="6"
                                                                         FlyoutPresenterClasses="kcapPanel" Opened="OnMenuOpened">
                                                                     <StackPanel Spacing="2" Margin="6" MinWidth="160">
-                                                                        <Button Classes="kcapGhost" Content="Refresh" Click="OnMenuItemClick" CommandParameter="{Binding}"
-                                                                                Command="{Binding $parent[views:AccountsSettingsView].((vm:AccountsSettingsViewModel)DataContext).RefreshCommand}"
-                                                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                                                Padding="10,8" FontSize="{StaticResource KcapFontSizeBody}" />
-                                                                        <Button Classes="kcapGhost" Content="Rename" Click="OnMenuItemClick" CommandParameter="{Binding}"
-                                                                                Command="{Binding $parent[views:AccountsSettingsView].((vm:AccountsSettingsViewModel)DataContext).BeginRenameCommand}"
-                                                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                                                Padding="10,8" FontSize="{StaticResource KcapFontSizeBody}" />
-                                                                        <Button Classes="kcapGhost" Content="Reconnect" Click="OnMenuItemClick" CommandParameter="{Binding}"
-                                                                                Command="{Binding $parent[views:AccountsSettingsView].((vm:AccountsSettingsViewModel)DataContext).RewireCommand}"
-                                                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                                                Padding="10,8" FontSize="{StaticResource KcapFontSizeBody}" />
-                                                                        <Button Classes="kcapDanger" Content="Remove" Click="OnMenuItemClick" CommandParameter="{Binding}"
-                                                                                Command="{Binding $parent[views:AccountsSettingsView].((vm:AccountsSettingsViewModel)DataContext).RemoveCommand}"
-                                                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                                                Padding="10,8" FontSize="{StaticResource KcapFontSizeBody}" />
+                                                                        <Button Classes="kcapGhost kcapMenuRow" Content="Refresh" Click="OnMenuItemClick" CommandParameter="{Binding}"
+                                                                                Command="{Binding $parent[views:AccountsSettingsView].((vm:AccountsSettingsViewModel)DataContext).RefreshCommand}" />
+                                                                        <Button Classes="kcapGhost kcapMenuRow" Content="Rename" Click="OnMenuItemClick" CommandParameter="{Binding}"
+                                                                                Command="{Binding $parent[views:AccountsSettingsView].((vm:AccountsSettingsViewModel)DataContext).BeginRenameCommand}" />
+                                                                        <Button Classes="kcapGhost kcapMenuRow" Content="Reconnect" Click="OnMenuItemClick" CommandParameter="{Binding}"
+                                                                                Command="{Binding $parent[views:AccountsSettingsView].((vm:AccountsSettingsViewModel)DataContext).RewireCommand}" />
+                                                                        <Button Classes="kcapDanger kcapMenuRow" Content="Remove" Click="OnMenuItemClick" CommandParameter="{Binding}"
+                                                                                Command="{Binding $parent[views:AccountsSettingsView].((vm:AccountsSettingsViewModel)DataContext).RemoveCommand}" />
                                                                     </StackPanel>
                                                                 </Flyout>
                                                             </Button.Flyout>
@@ -249,10 +241,9 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="accounts:AccountCandidate">
-                                        <Button Classes="kcapGhost" Click="OnMenuItemClick"
+                                        <Button Classes="kcapGhost kcapMenuRow" Click="OnMenuItemClick"
                                                 Command="{Binding $parent[views:AccountsSettingsView].((vm:AccountsSettingsViewModel)DataContext).AddCandidateCommand}"
-                                                CommandParameter="{Binding}"
-                                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,8">
+                                                CommandParameter="{Binding}">
                                             <StackPanel Orientation="Horizontal" Spacing="10">
                                                 <ContentControl VerticalAlignment="Center"
                                                                 Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=14}" />
@@ -267,12 +258,10 @@
                             </ItemsControl>
                             <Border Height="1" Margin="8,4" Background="{StaticResource KcapBorderBrush}"
                                     IsVisible="{Binding !!Candidates.Count}" />
-                            <Button Classes="kcapGhost" Content="Choose a Claude Code folder…" Click="OnMenuItemClick"
-                                    Command="{Binding AddFromPickerCommand}" CommandParameter="claude"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,8" FontSize="{StaticResource KcapFontSizeBody}" />
-                            <Button Classes="kcapGhost" Content="Choose a Codex folder…" Click="OnMenuItemClick"
-                                    Command="{Binding AddFromPickerCommand}" CommandParameter="codex"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,8" FontSize="{StaticResource KcapFontSizeBody}" />
+                            <Button Classes="kcapGhost kcapMenuRow" Content="Choose a Claude Code folder…" Click="OnMenuItemClick"
+                                    Command="{Binding AddFromPickerCommand}" CommandParameter="claude" />
+                            <Button Classes="kcapGhost kcapMenuRow" Content="Choose a Codex folder…" Click="OnMenuItemClick"
+                                    Command="{Binding AddFromPickerCommand}" CommandParameter="codex" />
                         </StackPanel>
                     </Flyout>
                 </Button.Flyout>

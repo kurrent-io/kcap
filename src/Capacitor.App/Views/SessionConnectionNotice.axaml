@@ -51,9 +51,10 @@
                                    TextWrapping="Wrap" Foreground="{StaticResource KcapTextBrush}" />
                         <TextBlock views:InlineCodeText.Text="{Binding Detail}" FontSize="{StaticResource KcapFontSizeSmall}" LineHeight="18" TextWrapping="Wrap"
                                    IsVisible="{Binding HasDetail}" Foreground="{StaticResource KcapMutedBrush}" />
-                        <Button x:Name="NoticeAction" Classes.kcapPrimary="{Binding RepairsCause}" Classes.kcapChip="{Binding !RepairsCause}"
+                        <Button x:Name="NoticeAction" Classes="kcapCompact"
+                                Classes.kcapPrimary="{Binding RepairsCause}" Classes.kcapChip="{Binding !RepairsCause}"
                                 Content="{Binding ActionLabel}" Command="{Binding Action}" IsVisible="{Binding HasAction}"
-                                HorizontalAlignment="Left" Margin="0,10,0,0" Padding="12,5" FontSize="{StaticResource KcapFontSizeSmall}" />
+                                HorizontalAlignment="Left" Margin="0,10,0,0" />
                     </StackPanel>
                 </Grid>
             </Border>
