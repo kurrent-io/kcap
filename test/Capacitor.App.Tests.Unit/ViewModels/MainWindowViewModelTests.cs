@@ -3004,6 +3004,36 @@ public class MainWindowViewModelTests {
         });
     }
 
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_unlisted_main_chat_opens_once_pinned_unless_the_window_was_hidden(bool hidden) {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var service = new FakeDaemonClientService();
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            var mainSessions = new WorkItemMainSessions(new AppStateStore(path));
+            mainSessions.Set("w1", "s1");
+            using var directory = new FakeAgentDirectory();
+            using var sessions = new FakeServerSessionsService { PinGate = new() };
+            var vm = NewVm(service, workspaceFactory: id => NewWorkspace(service, id), trackWorkspaceTeardown: teardown => _ = teardown(),
+                directory: directory, sessions: sessions, mainSessions: mainSessions,
+                pages: key => key is PageKey.WorkItem { Id: var id }
+                    ? new WorkItemPageViewModel(id, new FakeWorkItemPageApi(), directory, TimeProvider.System, new HashSet<string>())
+                    : null);
+            await vm.OpenWorkItemCommand.Execute("w1").ToTask();
+            await Assert.That(sessions.PinCalls.Count).IsEqualTo(1);
+
+            if (hidden) vm.ParkWorkspace();
+            directory.SessionRows["s1"] = ("a1", AgentOrigin.Local);
+            sessions.PinGate!.SetResult(PinOutcome.Pinned);
+
+            await Assert.That(vm.CurrentWorkspace?.AgentId).IsEqualTo(hidden ? null : "a1");
+            await Assert.That(sessions.PinnedSessionId).IsEqualTo(hidden ? null : "s1");
+            vm.CloseWorkspace();
+        });
+    }
+
     /// New session leaves a work item page for the launcher, even on a page that could start a session itself.
     [Test]
     [NotInParallel("AvaloniaSession")]

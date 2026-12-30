@@ -581,6 +581,24 @@ public class SessionRailViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public async Task Opening_a_work_item_supersedes_a_session_open_not_yet_run() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var paints = new Queue<Action>();
+            var opened = new List<string>();
+            var (directory, rail) = OpeningRail(paints, opened, refuse: null);
+            using (directory)
+            using (rail) {
+                rail.Groups.Single().Sessions.Single(s => s.Id == "next").OpenCommand.Execute().Subscribe();
+                rail.OpenWorkItemId = "WI-1";
+                paints.Dequeue()();
+
+                await Assert.That(opened).IsEmpty();
+            }
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public async Task A_later_click_supersedes_an_open_not_yet_run() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var paints = new Queue<Action>();
@@ -1576,6 +1594,30 @@ public class SessionRailViewModelTests {
                 await Assert.That(expanded).IsTrue();
                 await WorkspaceFixtures.WaitUntilAsync(() => !Ids(rail.Groups.Single(g => g.WorkItemId == "WI-1")).Contains("loose"),
                     what: "the refused drop moved back");
+            }
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_refused_drop_leaves_a_later_drop_in_place() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var first = new TaskCompletionSource<bool>();
+            var later = new TaskCompletionSource<bool>();
+            var answers = new Queue<Task<bool>>([first.Task, later.Task]);
+            var (directory, sessions, rail) = BuildWithWorkItems((_, _) => answers.Dequeue(), (_, _) => Task.FromResult(true));
+            using (directory) using (sessions) using (rail) {
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)), Tracked("loose", null, Noon.AddHours(-3)));
+                rail.DropOn(["loose"], "WI-1")!();
+                rail.DropOn(["loose"], null)!();
+                rail.DropOn(["loose"], "WI-1")!();
+
+                first.SetResult(false);
+                await Assert.That(Ids(rail.Groups.Single(g => g.WorkItemId == "WI-1"))).Contains("loose");
+
+                later.SetResult(false);
+                await WorkspaceFixtures.WaitUntilAsync(() => !Ids(rail.Groups.Single(g => g.WorkItemId == "WI-1")).Contains("loose"),
+                    what: "the later refused drop moved back");
             }
         });
     }

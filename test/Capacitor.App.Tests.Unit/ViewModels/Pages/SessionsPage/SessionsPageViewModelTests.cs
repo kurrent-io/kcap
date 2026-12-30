@@ -85,6 +85,18 @@ public class SessionsPageViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public Task A_failed_first_page_drops_the_last_scopes_count() => Run(async (sessions, filter, _, page) => {
+        await Assert.That(page.Count).IsEqualTo("49 sessions");
+        sessions.Page = _ => new(null, 0);
+
+        filter.OnNext((RailScope.Team, null));
+
+        await Assert.That(page.Message).IsEqualTo("Couldn't load sessions");
+        await Assert.That(page.Count).IsEmpty();
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public Task A_failed_page_keeps_the_rows_and_show_more_asks_again() => Run(async (sessions, _, _, page) => {
         var answer = sessions.Page;
         sessions.Page = _ => new(null, 0);

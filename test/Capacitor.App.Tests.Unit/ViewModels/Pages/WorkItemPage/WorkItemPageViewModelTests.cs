@@ -190,6 +190,19 @@ public class WorkItemPageViewModelTests {
     /// Open is never set, so links still decide a slice added there.
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public Task Adding_a_slice_from_the_tree_opens_the_list_that_holds_its_field() => AvaloniaSession.WithImmediateRxScheduler(async () => {
+        using var directory = new FakeAgentDirectory();
+        using var page = Page(new FakeWorkItemPageApi(), directory);
+        await page.ShowTreeCommand.Execute();
+
+        await page.ComposeCommand.Execute(WorkStatus.Open);
+
+        await Assert.That(page.IsList).IsTrue();
+        await Assert.That(page.Composing).IsEqualTo(WorkStatus.Open);
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public Task A_slice_is_added_in_the_status_it_was_typed_into() => AvaloniaSession.WithImmediateRxScheduler(async () => {
         var api = new FakeWorkItemPageApi();
         using var directory = new FakeAgentDirectory();

@@ -1133,6 +1133,8 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
             if (row is null && item.MainChat is { } unlisted) _ = DockUnlistedMainChatAsync(item, unlisted);
             return;
         }
+        CurrentWorkspace!.ShowChat();
+        if (!IsSearchOpen) ReleasePinUnless(row is null ? SessionOfOpen() : item.MainChat);
         SetPageDocked(true);
     }
 
@@ -1140,6 +1142,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     /// it from a search does.
     async Task DockUnlistedMainChatAsync(WorkItemPageViewModel item, string sessionId) {
         if (_sessions is null || _directory is null) return;
+        var generation = _navigation.Generation;
         (string Id, PinPresentation Presentation)? restore =
             _sessions.PinnedSessionId is { } held ? (held, _searchPinPresentation) : null;
         var previousPin = _searchPin;
@@ -1148,7 +1151,8 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
             if (_searchPin == sessionId) _searchPin = previousPin;
             return;
         }
-        if (Page != item || !SessionIds.SameSession(item.MainChat, sessionId) || _directory.RowForSession(sessionId) is not { } row) {
+        if (generation != _navigation.Generation || Page != item || !SessionIds.SameSession(item.MainChat, sessionId)
+            || _directory.RowForSession(sessionId) is not { } row) {
             ReleaseUnopenedPin(sessionId, restore);
             return;
         }

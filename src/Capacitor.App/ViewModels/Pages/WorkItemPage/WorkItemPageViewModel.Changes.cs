@@ -135,6 +135,7 @@ public sealed partial class WorkItemPageViewModel {
     }
 
     void Compose(WorkStatus status) {
+        if (!IsList) Show(WorkItemPageLayout.List);
         if (Composing == status && Groups.Any(group => group is WorkItemPageStatusGroup { IsComposing: true, IsExpanded: true })) return;
         Preferences.ExpandStatusGroup(status);
         Composing = status;

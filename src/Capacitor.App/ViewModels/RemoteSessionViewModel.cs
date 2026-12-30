@@ -113,6 +113,8 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
     /// The app's own move to the tab, which reports nothing; the tab commands are the user's.
     public void ShowArtefacts() { if (ShowsArtefactsTab) ActiveTab = RemoteTab.Artefacts; }
 
+    public void ShowChat() => ActiveTab = RemoteTab.Chat;
+
     /// <inheritdoc cref="ShowArtefacts"/>
     public void ShowTerminal() { if (ShowsTerminalTab) ActiveTab = RemoteTab.Terminal; }
 

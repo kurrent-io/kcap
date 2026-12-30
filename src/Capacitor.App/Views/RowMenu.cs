@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -19,7 +20,9 @@ public sealed class RowMenu {
     readonly Control _list;
     readonly string _rowClass;
     readonly Func<object?, IReadOnlyList<RowMenuItem>> _itemsFor;
-    readonly Flyout _flyout = new() { Placement = PlacementMode.Pointer };
+    readonly Flyout _flyout = new() {
+        Placement = PlacementMode.AnchorAndGravity, PlacementAnchor = PopupAnchor.TopLeft, PlacementGravity = PopupGravity.BottomRight,
+    };
     readonly ItemsControl _items = new() { Margin = new(6), MinWidth = 188 };
     Control? _anchor;
 
@@ -51,7 +54,11 @@ public sealed class RowMenu {
         _anchor = row;
         row.Classes.Add(OpenClass);
         _items.ItemsSource = items;
-        _flyout.ShowAt(_list, showAtPointer: true);
+        var fromPointer = e.TryGetPosition(_list, out _);
+        var belowRow = fromPointer ? default : row.TranslatePoint(new Point(0, row.Bounds.Height), _list) ?? default;
+        _flyout.HorizontalOffset = belowRow.X;
+        _flyout.VerticalOffset = belowRow.Y;
+        _flyout.ShowAt(_list, showAtPointer: fromPointer);
     }
 
     static AppIcon Icon(RowMenuItem item) {

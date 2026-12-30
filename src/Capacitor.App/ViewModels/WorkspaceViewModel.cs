@@ -208,6 +208,8 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
     /// The app's own move to the tab, which reports nothing; the tab commands are the user's.
     public void ShowArtefacts() { if (ShowsArtefactsTab) ActiveTab = WorkspaceTab.Artefacts; }
 
+    public void ShowChat() { if (Chat is not null) ActiveTab = WorkspaceTab.Chat; }
+
     /// <inheritdoc cref="ShowArtefacts"/>
     public void ShowTerminal() => ActiveTab = WorkspaceTab.Terminal;
 

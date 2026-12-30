@@ -123,15 +123,15 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
         var group = rows.AsObservableCache().DisposeWith(_disposables);
         IsListed = group.CountChanged.CombineLatest(_workItem, (count, item) => count > 0 || item?.Sessions.Count == 0).DistinctUntilChanged();
         var query = group.Connect().QueryWhenChanged().Replay(1).RefCount();
-        var kept = query.CombineLatest(openSessionKey ?? selectedSessionKey, _workItem, (rows, open, item) => (Keys: KeptOfWorkItem(rows.Items, item!, open), rows.Count))
+        var kept = query.CombineLatest(openSessionKey ?? selectedSessionKey, _workItem, (rows, open, item) => KeptOfWorkItem(rows.Items, item!, open))
             .Replay(1).RefCount();
         _moreText = (workItem is null ? Observable.Return(0)
-                : kept.CombineLatest(_workItem, (k, item) => Math.Max(k.Count, item!.Sessions.Count) - k.Keys.Count))
+                : kept.CombineLatest(_workItem, (rows, item) => HiddenSessionCount(rows, item!)))
             .Select(hidden => hidden > 0 ? $"{hidden} more" : null).DistinctUntilChanged()
             .ToProperty(this, x => x.MoreText, initialValue: null)
             .DisposeWith(_disposables);
         var shown = workItem is null ? group.Connect()
-            : group.Connect().Filter(kept.Select(k => (Func<AgentRow, bool>)(row => k.Keys.Contains(row.Key))));
+            : group.Connect().Filter(kept.Select(k => (Func<AgentRow, bool>)(row => k.ContainsKey(row.Key))));
 
         Sessions = new ReadOnlyObservableCollection<RailSessionViewModel>(_sessionsSource);
         var needsYou = sort.Select(key => key == RailSort.NeedsYou).DistinctUntilChanged().Replay(1).RefCount();
@@ -194,14 +194,18 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
 
     static bool IsEnded(AgentRow row) => row.IsEndedSession || row is { Origin: AgentOrigin.Local, Status: "Completed" };
 
-    // From the work item's own latest sessions, never from the rows the session list happens to have paged in. A row the
-    // server does not list under it yet was dropped there, and a drop shows at once.
-    static HashSet<string> KeptOfWorkItem(IEnumerable<AgentRow> rows, RailWorkItem item, string? openKey) {
+    static int HiddenSessionCount(IReadOnlyDictionary<string, AgentRow> kept, RailWorkItem item) {
+        var shown = kept.Values.Select(row => row.SessionId).ToHashSet(StringComparer.Ordinal);
+        return item.Sessions.Count(session => !shown.Contains(session.SessionId));
+    }
+
+    static Dictionary<string, AgentRow> KeptOfWorkItem(IEnumerable<AgentRow> rows, RailWorkItem item, string? openKey) {
         var latest = item.Latest;
         var listed = item.Sessions.Select(session => session.SessionId).ToHashSet(StringComparer.Ordinal);
-        return rows.Where(row => row.SessionId is { } id && (latest.ContainsKey(id) || !listed.Contains(id))
+        bool WasJustDropped(string id) => !listed.Contains(id);
+        return rows.Where(row => row.SessionId is { } id && (latest.ContainsKey(id) || WasJustDropped(id))
                 || !IsEnded(row) || RailSessionViewModel.SelectionKey(row) == openKey)
-            .Select(row => row.Key).ToHashSet(StringComparer.Ordinal);
+            .ToDictionary(row => row.Key, StringComparer.Ordinal);
     }
 
     // Key's own prefixes ("repo:", "path:", "daemon:{owner}/{daemon}:{path}") are a group identity,

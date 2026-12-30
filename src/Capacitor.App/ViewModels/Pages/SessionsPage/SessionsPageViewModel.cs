@@ -119,6 +119,7 @@ public sealed class SessionsPageViewModel : ReactiveObject, IPage {
         _loadGeneration++;
         _nextOffset = 0;
         _totalCount = 0;
+        Count = "";
         _loadedSessionIds.Clear();
         _loadedRows.Clear();
         DateSections.Clear();

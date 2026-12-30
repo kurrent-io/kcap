@@ -52,6 +52,8 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     // Drops shown ahead of the server: session id → the work item it was dropped on, null when dropped out. Each holds
     // until a read agrees or the server refuses it.
     readonly Dictionary<string, string?> _dropped = new(StringComparer.Ordinal);
+    readonly Dictionary<string, int> _dropNumbers = new(StringComparer.Ordinal);
+    int _drops;
     // A session dropped out → the work item it left: only a read listing that work item can say it is out.
     readonly Dictionary<string, string> _unfiledFrom = new(StringComparer.Ordinal);
     // Renames shown ahead of the server: work item id → its new title, until a read agrees.
@@ -123,6 +125,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         get => _openWorkItemId;
         set {
             if (_disposables.IsDisposed) return;
+            if (value is not null && value != _openWorkItemId) _opening++;
             this.RaiseAndSetIfChanged(ref _openWorkItemId, value);
             ShowOpen();
         }
@@ -1083,20 +1086,22 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     void Drop(IReadOnlyList<string> sessions, string? workItem, Func<string, Task<bool>> send) {
         if (_disposables.IsDisposed) return;
         var workItemOf = WorkItemOf;
+        var drop = ++_drops;
         foreach (var session in sessions) {
+            _dropNumbers[session] = drop;
             _dropped[session] = workItem;
             if (workItem is null && workItemOf.TryGetValue(session, out var left)) _unfiledFrom[session] = left;
             else _unfiledFrom.Remove(session);
         }
         ClearMarks();
         ApplyWorkItems();
-        foreach (var session in sessions) _ = SettleDropAsync(session, workItem, send(session));
+        foreach (var session in sessions) _ = SettleDropAsync(session, workItem, drop, send(session));
     }
 
-    async Task SettleDropAsync(string session, string? workItem, Task<bool> sent) {
+    async Task SettleDropAsync(string session, string? workItem, int drop, Task<bool> sent) {
         if (await sent || _disposables.IsDisposed) return;
         _notifier?.Notify(workItem is null ? "Couldn't remove the session from the work item" : "Couldn't move the session");
-        if (!_dropped.TryGetValue(session, out var shown) || shown != workItem) return;
+        if (_dropNumbers.GetValueOrDefault(session) != drop || !_dropped.ContainsKey(session)) return;
         _dropped.Remove(session);
         _unfiledFrom.Remove(session);
         ApplyWorkItems();
@@ -1114,6 +1119,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             _notifier?.Notify("Couldn't convert the session to a work item");
             return;
         }
+        _dropNumbers.Remove(session);
         _dropped[session] = created;
         _openWorkItems.Add(WorkItemKey(created));
     }
