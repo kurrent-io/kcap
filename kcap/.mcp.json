@@ -27,7 +27,7 @@
       "command": "kcap",
       "args": ["mcp", "workitems"],
       "cwd": "${CLAUDE_PROJECT_DIR}",
-      "description": "Attach the current session to a work item (issue, PR, or a brand-new item) on the kcap server, and list the work items a session is attached to."
+      "description": "Attach the current session to a work item (an existing one by id, or a new one by title) on the kcap server, and list the work items a session is attached to."
     },
     "kcap-plans": {
       "command": "kcap",

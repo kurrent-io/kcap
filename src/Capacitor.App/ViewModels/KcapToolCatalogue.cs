@@ -44,14 +44,15 @@ public static class KcapToolCatalogue {
         new("declare_loose_end",         ToolCategory.Work,     "Left a loose end",         "title"),
         new("close_loose_end",           ToolCategory.Work,     "Closed a loose end",       null),
         new("get_next_work",             ToolCategory.Work,     "Checked what to do next",  null),
-        new("declare_work_breakdown",    ToolCategory.Work,     "Declared work breakdown",  null),
-        new("declare_work_relation",     ToolCategory.Work,     "Declared work relation",   null),
-        new("merge_work_item",           ToolCategory.Work,     "Merged work items",        null),
         new("detach_work_item",          ToolCategory.Work,     "Detached work item",       null),
         new("declare_work_incomplete",   ToolCategory.Work,     "Declared work incomplete", null),
         new("dismiss_next_work",         ToolCategory.Work,     "Dismissed a suggestion",   null),
         new("get_session_work_items",    ToolCategory.Work,     "Read work items",          null),
         new("request_work_item_eval",    ToolCategory.Work,     "Requested an evaluation",  null),
+        // work-item tools recorded transcripts still carry
+        new("declare_work_breakdown",    ToolCategory.Work,     "Declared work breakdown",  null),
+        new("declare_work_relation",     ToolCategory.Work,     "Declared work relation",   null),
+        new("merge_work_item",           ToolCategory.Work,     "Merged work items",        null),
         // memory and knowledge
         new("save_memory",               ToolCategory.Memory,   "Saved memory",             "slug"),
         new("search_memories",           ToolCategory.Memory,   "Searched memory",          "query"),

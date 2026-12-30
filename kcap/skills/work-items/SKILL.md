@@ -1,38 +1,25 @@
 ---
 name: work-items
 description: >-
-  Use when planning a work item's parts or dependencies, correcting a duplicate
-  or wrong attachment, declaring an item a tracker closed still unfinished, or
-  deferring unfinished work as a loose end. Also use
+  Use when attaching a session to its work item, reading an item's parts,
+  handling a duplicate or wrong attachment, declaring an item a tracker closed
+  still unfinished, or deferring unfinished work as a loose end. Also use
   when picking up, releasing or completing a loose end, continuing another
-  session's claimed work, or answering what to work on next. Records declared
-  structure and execution ownership through kcap-workitems. Ordinary attachment
-  alone needs declare_work_item, not a fabricated breakdown.
+  session's claimed work, or answering what to work on next. Records
+  attachments and execution ownership through kcap-workitems.
 ---
 
-# Work items — declaring breakdown and dependencies
+# Work items — attachment, loose ends and next work
 
-A work item's **breakdown** (a parent broken into parts) and its **dependencies**
-(one item blocks / is blocked by another) are things you **declare** through the
-`kcap mcp workitems` tools. The server never infers them — if you don't declare
-the structure, the work item has an empty topology and Home renders no blockers,
-no dependency graph, and no `n/m parts` progress figure for it.
-
-Only declare structure that is **real and you are confident of**. Fabricated or
-speculative parts/relations are worse than none. A single indivisible task needs
-no breakdown.
+The `kcap mcp workitems` tools attach this session to a work item and let you read the
+item's parts. They cannot declare parts or dependencies or merge items: a person does
+that in kcap.
 
 ## When to use these tools
 
-- You've planned a work item as several sub-tasks → create the part items and
-  declare the parent→parts breakdown.
-- You know one item must be finished before another can start → declare the
-  dependency.
-- The structure changed (a part was dropped, a dependency no longer holds) →
-  retract it.
-- You want to see the current structure → read the topology.
-- Two items describe the same work (a title-only item you created and the
-  issue/PR-keyed item the server minted) → merge yours into the keyed one.
+- You start work and the session is not on its work item → attach it.
+- You want to see which parts an item has → read the topology.
+- Two items describe the same work → tell the user, who can merge them in kcap.
 - The session was attached to the wrong item → detach it.
 - You decide to defer something in this session → declare it as a loose end at that
   moment, so it lands in the user's next-work ledger instead of evaporating.
@@ -41,35 +28,21 @@ no breakdown.
   next?" while this session's work is still open asks for that work's next step, not
   for new work.
 
-## The flow
+## Attach the session
 
-1. **Attach the session to its work item** (if it isn't already). `declare_work_item`
-   with exactly one of `issue_key`, `pr_number`, `work_item_id`, or `new_title`.
-   Check `get_session_work_items` first if unsure what the session is attached to.
-   Continuing another session's work? `kcap recap <X> --continue` attaches this session to its work items (and plans) in one step.
-2. **Create the part items.** Each part is itself a work item — create one per
-   sub-task with `declare_work_item` (`new_title`), keeping the id each returns.
-3. **Declare the breakdown.** `declare_work_breakdown` with `parent_id` and the
-   `part_ids`. It is idempotent — re-declaring an existing part is accepted, not
-   an error.
-4. **Declare dependencies** where they exist. `declare_work_relation` with
-   `from_id`, `to_id`, and `relation_kind` `"blocks"` (from_id blocks to_id) or
-   `"blocked_by"` (from_id is blocked by to_id).
-5. **Verify** with `get_work_item_topology` (pass the parent's `work_item_id`) —
-   it returns the parent, parts, and dependencies you can see.
+1. Check `get_session_work_items` first: the session may already be attached.
+2. If it is not, call `declare_work_item` with exactly one of `work_item_id`, to join an
+   existing item or part, or `new_title`, to create an item when none exists for this work.
+   Never invent an id. A new item goes into the project the session's repository belongs to.
+   If the server refuses because the repository is not in exactly one project, or because
+   the item is outside the session's project, tell the user.
+
+Continuing another session's work? `kcap recap <X> --continue` attaches this session to its work items (and plans) in one step.
 
 ## Duplicates and wrong attaches
 
-A `new_title` declare made before a PR or issue existed becomes a duplicate once the
-server mints the keyed item for that work. Do not declare a breakdown to connect the
-two — that records structure that isn't there. Merge instead:
-
-- `merge_work_item` with `work_item_id` = the title-only item and `into_work_item_id` =
-  the keyed item. The keyed item survives; the title item's sessions and links move to
-  it. Repeating a landed merge is a no-op.
-- The server refuses (409) when a user marked either item standalone, rejected the
-  pairing, or the items belong to different tracker hierarchies. Stop and tell the
-  user — they can merge from the dashboard. Do not retry.
+- Two items for the same work: these tools cannot merge them. Tell the user, who can
+  merge them in kcap.
 - `detach_work_item` removes this session from an item it was wrongly attached to. The
   removal is durable for automated correlation; an attachment a user pinned cannot be
   removed by an agent.
@@ -161,7 +134,7 @@ Never present after a step inside work that is still open, and never right after
 declaring loose ends you expect to continue yourself in this session.
 
 While this session's work is still open, "what's next?" asks for the next step of that
-work, not for something else to do. Answer from its plan (`get_plan`), its declared parts
+work, not for something else to do. Answer from its plan (`get_plan`), its parts
 or its PR, and do not call `get_next_work`. While that work stays open, read next work
 only when the user asks for work outside this session's scope ("what else could I pick
 up?") or says they are done with or parking it; once it reaches a terminal state, present
@@ -181,24 +154,15 @@ With presenting switched on:
 
 ## Rules the server enforces
 
-- **Visibility, not repository.** Every item you name must be visible to you.
-  Repository is display only: a part may live in a different repository than its
-  parent, and a relation may cross repositories.
-- **One parent per part.** A part can belong to at most one parent breakdown.
-- **No self-relation.** An item cannot block or be blocked by itself.
-- **Idempotent declares.** Re-declaring an existing part or relation is fine.
+- **Visibility.** Every item you name must be visible to you.
 - **Server-assigned attribution.** These tools take no `source`/`declared_by` —
   the server resolves the caller. Don't look for such arguments.
-- **Retract, don't delete.** Use `retract_work_breakdown` / `retract_work_relation`
-  when the structure changes.
-- **Merges defer to user facts.** A standalone confirmation or a rejected pairing a
-  user recorded blocks an agent merge; only a user can lift it.
 
 ## Tool reference
 
 | Tool | Required args | Purpose |
 |---|---|---|
-| `declare_work_item` | exactly one of `issue_key` \| `pr_number` \| `work_item_id` \| `new_title` | Attach the session to a work item (or create one). `session_id` defaults to the current session. |
+| `declare_work_item` | exactly one of `work_item_id` \| `new_title` | Join an existing item or part, or create an item. `session_id` defaults to the current session. |
 | `get_session_work_items` | — | List what the current session is attached to. |
 | `get_next_work` | — | What the user should work on next, ranked, with because-clauses and evidence. `repo_hash` defaults to the current repository; `limit` defaults to 5 (max 20). |
 | `declare_loose_end` | `text` | Record one unfinished item in the user's next-work ledger. `subject` optionally names the issue it is about; `work_item_id` or `standalone` says which item it belongs under. `session_id` defaults to the current session. |
@@ -207,12 +171,7 @@ With presenting switched on:
 | `release_loose_end` | `claim_id` | Give unfinished work back without closing it; working `session_id` defaults to this session. |
 | `close_loose_end` | `loose_end_id` | Complete work; pass `claim_id` for claimed work. Working `session_id` defaults to this session. `declare_loose_end`'s `declaration_id` also works as `loose_end_id`; if that is refused as `loose_end_not_found`, find the end by its text in `list_loose_ends`. |
 | `reopen_loose_end` | `loose_end_id` | Undo a close. A `declaration_id` also works as `loose_end_id`, with the same fallback (`status` closed). |
-| `declare_work_breakdown` | `parent_id`, `part_ids` | Declare parent → parts. |
-| `retract_work_breakdown` | `parent_id`, `part_ids` | Detach parts from the parent. |
-| `declare_work_relation` | `from_id`, `to_id`, `relation_kind` (`blocks`\|`blocked_by`) | Declare a dependency. |
-| `retract_work_relation` | `from_id`, `to_id`, `relation_kind` | Retract a dependency. |
-| `get_work_item_topology` | `work_item_id` | Read parent, parts, and dependencies (visibility-scoped). |
-| `merge_work_item` | `work_item_id`, `into_work_item_id` | Merge a duplicate into the survivor (prefer the keyed item as survivor). |
+| `get_work_item_topology` | `work_item_id` | Read parent and parts (visibility-scoped). Empty `blocks` and `blocked_by` do not prove there are no dependencies. |
 | `detach_work_item` | `work_item_id` | Detach the session from a wrongly attached item. `session_id` defaults to the current session. |
 | `declare_work_incomplete` | `work_item_id`, optional `reason` | Keep a tracker close from settling an item whose work is unfinished. `session_id` defaults to the current session. |
 | `list_work_item_evals` | `work_item_id` | List the item's evaluation runs you can read, newest first; `cursor` from `next_cursor`. |
