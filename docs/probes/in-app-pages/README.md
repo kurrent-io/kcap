@@ -2,10 +2,9 @@
 
 Checks, on a real machine, that a page shown by the desktop app's in-app viewer cannot reach the network, start WebRTC, or crash the app with a malformed URL. Written for Windows; the page runs unchanged on macOS.
 
-1. `kcap experimental enable in-app-pages` (or Settings → Experimental in the app).
-2. In a PowerShell window at the repository root: `powershell -ExecutionPolicy Bypass -File docs/probes/in-app-pages/listener.ps1`. It prints one `LEAK` line for each TCP connection to `127.0.0.1:8765` and each UDP datagram to `127.0.0.1:8766`.
-3. Publish `probe.html` as a kcap page (ask an agent with the kcap plugin to publish this file with `publish_page`), and open it from the session's **Pages** tab.
-4. Read the page's own lists, then click every item under **Click each one**.
+1. In a PowerShell window at the repository root: `powershell -ExecutionPolicy Bypass -File docs/probes/in-app-pages/listener.ps1`. It prints one `LEAK` line for each TCP connection to `127.0.0.1:8765` and each UDP datagram to `127.0.0.1:8766`.
+2. Publish `probe.html` as a kcap page (ask an agent with the kcap plugin to publish this file with `publish_page`), and open it from the session's **Pages** tab.
+3. Read the page's own lists, then click every item under **Click each one**.
 
 Passing means all of these hold:
 

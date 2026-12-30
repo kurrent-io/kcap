@@ -4,8 +4,7 @@ using Capacitor.Cli.Core.Harness.Cursor;
 namespace Capacitor.Cli.Recording.Harness.Cursor;
 
 /// <summary>
-/// Runtime two-zone rewrite guard for the per-session Cursor tailing watcher (defence-in-depth —
-/// see <c>CursorVerifyAppendOnlyCommand</c>). Cursor's JSONL transcript is expected to be
+/// Runtime two-zone rewrite guard for the per-session Cursor tailing watcher. Cursor's JSONL transcript is expected to be
 /// append-only, but nothing in the IDE's contract guarantees it, and a silent in-place rewrite
 /// would corrupt the server's source-acknowledgement frontier by re-sending stale byte ranges
 /// under line numbers it already disposed of.
@@ -28,7 +27,7 @@ namespace Capacitor.Cli.Recording.Harness.Cursor;
 /// <see cref="CursorMarkers.Quarantine">quarantine marker</see> the moment it detects one, so the
 /// decision survives the process exiting. <see cref="VerifyFullPrefix"/> is the coarser-grained
 /// periodic full-prefix re-hash (every N polls, wired by the watcher), reusing
-/// <see cref="CursorAppendOnlyProbe"/>, the pure core <c>CursorVerifyAppendOnlyCommand</c> runs on too.
+/// <see cref="CursorAppendOnlyProbe"/>.
 /// </summary>
 public sealed class CursorRewriteGuard(ConfigRoot config, string sessionId, TimeProvider time, Action<string>? log = null) {
     readonly CursorMarkers _markers = new(config, time) { FailureLog = log };

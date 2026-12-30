@@ -5,6 +5,7 @@ using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Harness.Cursor;
+using Capacitor.Cli.Core.Harness.Grok;
 using Capacitor.Cli.Core.Harness.Kiro;
 using Capacitor.Cli.Core.Harness.MistralVibe;
 using Capacitor.Cli.Core.Harness.Muse;
@@ -21,6 +22,7 @@ namespace Capacitor.Cli.Tests.Unit.Commands;
 /// hooks, extension or agent that record sessions. kcap is off PATH unless a test says otherwise, so a
 /// pass also proves the tools need no PATH check.
 /// </summary>
+[ParallelLimiter<SubprocessLimit>]
 public class PluginCommandToolsOnlyTests {
     [TempHome] public required TempHome Home   { get; init; }
     [TempDir]  public required TempDir  BinDir { get; init; }
@@ -47,6 +49,58 @@ public class PluginCommandToolsOnlyTests {
         new PluginCommand(env, workdir: new WorkingDirectory(AppContext.BaseDirectory)).HandleAsync(args);
 
     string GitConfig => Path.Combine(Home.Path, ".gitconfig");
+
+    [Test]
+    public async Task Grok_tools_only_registers_native_mcp_without_recording_hooks() {
+        var env = Env();
+        var grok = env.Harnesses.Of<GrokHarness>().Paths;
+
+        await Assert.That(await Run(env, "plugin", "install", "--grok", "--tools-only")).IsEqualTo(0);
+
+        await Assert.That(GrokConfigToml.OwnsAnything(grok)).IsTrue();
+        await Assert.That(File.Exists(grok.KcapHooksJson)).IsFalse();
+    }
+
+    [Test]
+    [Arguments("--cursor")]
+    [Arguments("--grok")]
+    public async Task Recording_commands_preserve_mcp_and_skills(string vendor) {
+        var env = Env(kcapOnPath: true);
+        var cursor = env.Harnesses.Of<CursorHarness>().Paths;
+        var grok = env.Harnesses.Of<GrokHarness>().Paths;
+        var config = vendor == "--grok" ? grok.ConfigToml : cursor.UserMcpJson;
+        var hooks = vendor == "--grok" ? grok.KcapHooksJson : cursor.UserHooksJson;
+        await Assert.That(await Run(env, "plugin", "install", vendor, "--tools-only")).IsEqualTo(0);
+        var mcp = await File.ReadAllTextAsync(config);
+        if (vendor == "--grok") {
+            mcp = "disabled_mcp_servers = [\"kcap-review\"]\n" + mcp;
+            await File.WriteAllTextAsync(config, mcp);
+        }
+
+        await Assert.That(await Run(env, "plugin", "install-recording", vendor)).IsEqualTo(0);
+        await Assert.That(vendor == "--grok" ? GrokHooksInstaller.IsInstalled(hooks) : CursorHooksInstaller.IsInstalled(hooks)).IsTrue();
+        var gitHook = new GitHookInstaller(env.Home, gitTimeout: TimeSpan.FromMinutes(1));
+        await Assert.That(gitHook.IsInstalled()).IsTrue();
+        await Assert.That(await Run(env, "plugin", "remove-recording", vendor)).IsEqualTo(0);
+
+        await Assert.That(gitHook.IsInstalled()).IsTrue();
+        await Assert.That(await File.ReadAllTextAsync(config)).IsEqualTo(mcp);
+        await Assert.That(AgentsSkillsInstaller.IsInstalled(env.Agents.UserSkillsDir)).IsTrue();
+        await Assert.That(vendor == "--grok" ? GrokHooksInstaller.IsInstalled(hooks) : CursorHooksInstaller.IsInstalled(hooks)).IsFalse();
+    }
+
+    [Test]
+    public async Task Installing_recording_respects_the_git_hook_opt_out() {
+        var env = Env(kcapOnPath: true) with {
+            Profiles = new ProfileConfig { Profiles = new() { [ProfileConfig.DefaultName] = new Profile { GitHook = false } } },
+        };
+        var gitHook = new GitHookInstaller(env.Home, () => TestBinaryPath, gitTimeout: TimeSpan.FromMinutes(1));
+        await Assert.That(gitHook.Install()).IsTrue();
+
+        await Assert.That(await Run(env, "plugin", "install-recording", "--grok")).IsEqualTo(0);
+
+        await Assert.That(gitHook.IsInstalled()).IsFalse();
+    }
 
     [Test]
     public async Task Cursor_tools_only_writes_mcp_and_skills_but_no_hooks() {

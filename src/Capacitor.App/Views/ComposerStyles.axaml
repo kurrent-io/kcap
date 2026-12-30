@@ -52,6 +52,23 @@
         <Setter Property="MaxHeight" Value="88" />
     </Style>
 
+    <!-- Action buttons inside the composer bar and tray cards share one height and padding across ranks. -->
+    <Style Selector="Button.composerAction">
+        <Setter Property="Height" Value="28" />
+        <Setter Property="MinHeight" Value="28" />
+        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.composerAction.kcapChip">
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.trayAction">
+        <Setter Property="Height" Value="24" />
+        <Setter Property="Padding" Value="12,0" />
+        <Setter Property="VerticalContentAlignment" Value="Center" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+
     <!-- Interrupt folds into More on a narrow pane, so Send keeps its room. -->
     <Style Selector="Button#InterruptButton" x:DataType="vm:ChatTabViewModel">
         <Setter Property="IsVisible" Value="{Binding ShowsInterrupt}" />

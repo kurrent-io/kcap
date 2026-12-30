@@ -385,6 +385,9 @@ public sealed class DaemonCommands(
     /// <summary>The daemon's own stop fits in about 18 s; past this it is killed.</summary>
     internal static readonly TimeSpan StopExitWait = TimeSpan.FromSeconds(30);
 
+    /// <summary>A daemon writes its pid file as soon as it has the lock, so a holder with none by then is not one.</summary>
+    static readonly TimeSpan SuccessorWait = TimeSpan.FromSeconds(2);
+
     async Task<int> StopAsync(string[] args) {
         string? name;
 
@@ -505,6 +508,7 @@ public sealed class DaemonCommands(
         }
 
         var outcome = ShutdownOutcome.NoAnswer;
+        var owned = new LedgerOwners([], Complete: false);
 
         try {
             // entry is bound ONCE above and reused for both the ownership classification and (on
@@ -541,6 +545,8 @@ public sealed class DaemonCommands(
 
                 return 1;
             }
+
+            owned = ReadLedgerOwners();
 
             // Re-checked after the wait: a daemon that finished its stop just past the bound has left its
             // ledger as it meant to, and its pid may already name another process.
@@ -592,23 +598,53 @@ public sealed class DaemonCommands(
             console.Out.WriteLine($"Daemon '{name}' was not running.");
         }
 
-        MarkLedgerInterrupted(store, name, time, console.Error, KeepsSavedResumes(request, outcome));
+        // At once, so a successor still booting does not resume what the operator ended. It stamps its own instance id on
+        // every entry it takes over, so one still carrying an id from before the stop is not its own.
+        MarkInterrupted(Owned);
 
-        // Clean up the killed daemon's markers. The kill was a SIGKILL, so the
-        // daemon's own Dispose never ran. Do it under the flock: if a `daemon
-        // start` raced in after the kill and took the lock, the fresh PID belongs
-        // to the NEW daemon and TryCleanupMarkersUnderLock (correctly) won't touch
-        // it.
-        TryCleanupMarkersUnderLock(name);
+        // Without the daemon's own id, an entry it first wrote during the stop looks like a successor's, unless the daemon
+        // lock proves that none runs.
+        var deadline = time.GetUtcNow() + SuccessorWait;
+        while (!TryCleanupMarkersUnderLock(name, () => MarkInterrupted(owned.Complete ? Owned : _ => true))) {
+            if (DaemonPidProbe.ValidatedPid(store, name) is { } holder && holder != entry.Pid) break;
+            if (time.GetUtcNow() >= deadline) {
+                if (!owned.Complete)
+                    console.Error.WriteLine($"Daemon '{name}': its lock stayed held, so an agent started during the stop may resume at the next start.");
+                break;
+            }
+            await Task.Delay(TimeSpan.FromMilliseconds(100), time);
+        }
 
         return 0;
+
+        bool Owned(ResumeLedgerEntry e) => owned.Ids.Contains(e.DaemonInstanceId);
+
+        void MarkInterrupted(Func<ResumeLedgerEntry, bool> mine) {
+            var unsaved = KeepsSavedResumes(request, outcome);
+            MarkLedgerInterrupted(store, name, time, console.Error, e => mine(e) && unsaved?.Invoke(e) is not false);
+        }
+
+        LedgerOwners ReadLedgerOwners() {
+            HashSet<string?> own = entry.InstanceId is { } id ? [id] : [];
+            try {
+                HashSet<string?> all = [.. ResumeLedgerStore.For(store, name, time).ReadAll().Select(e => e.DaemonInstanceId), .. own];
+                // The entries read are its own and older ones only while it holds the name, which it gives up before it exits.
+                return DaemonPidProbe.ReadPidFile(store, name) == entry ? new(all, Complete: own.Count > 0) : new(own, Complete: false);
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                return new(own, Complete: false);
+            }
+        }
     }
+
+    /// <summary>The instance ids a daemon and those before it gave their resume entries.</summary>
+    /// <param name="Complete">Whether they include the daemon's own, even when it had written no entry yet.</param>
+    sealed record LedgerOwners(HashSet<string?> Ids, bool Complete);
 
     /// <summary>A killed daemon's agents are not resumed, except those <paramref name="where"/> excludes.
     /// Returns how many entries it marked.</summary>
     internal static int MarkLedgerInterrupted(DaemonStore store, string name, TimeProvider time, TextWriter stderr, Func<ResumeLedgerEntry, bool>? where = null) {
         try {
-            return ResumeLedgerStore.For(store, name, time).MarkInterrupted("stopped_by_operator", where);
+            return ResumeLedgerStore.For(store, name, time).MarkInterrupted(ResumeLedgerStore.StoppedByOperatorReason, where);
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             stderr.WriteLine($"Daemon '{name}': could not mark its resume ledger interrupted ({ex.Message}).");
             return 0;
@@ -633,7 +669,7 @@ public sealed class DaemonCommands(
     /// <c>doctor --clean</c> owns that. Returns false if a live daemon
     /// holds the flock (caller should treat the name as running).
     /// </summary>
-    bool TryCleanupMarkersUnderLock(string name) {
+    bool TryCleanupMarkersUnderLock(string name, Action? alsoUnderLock = null) {
         FileStream held;
 
         try {
@@ -647,6 +683,7 @@ public sealed class DaemonCommands(
             try { File.Delete(store.PidPath(name)); } catch { /* best-effort */ }
             try { File.Delete(store.RestartPendingPath(name)); } catch { /* best-effort */ }
             DaemonVersionMarker.Delete(store, name);
+            alsoUnderLock?.Invoke();
         }
 
         return true;

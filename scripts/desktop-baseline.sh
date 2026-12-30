@@ -18,13 +18,23 @@ if [ "${#pkgs[@]}" -eq 0 ]; then echo "no baseline package; packing full-only"; 
 [ "${#pkgs[@]}" -eq 1 ] || { echo "expected one full package in $dir, found ${#pkgs[@]}" >&2; exit 1; }
 
 pkg="${pkgs[0]}"
-id="$(unzip -p "$pkg" '*.nuspec' | grep -oE '<id>[^<]+</id>' | head -1 | sed -E 's#</?id>##g')"
+# pwsh rather than unzip: the Windows runner image ships no unzip, and every hosted runner has pwsh.
+nuspec="$(NUPKG="$pkg" pwsh -NoProfile -NonInteractive -Command '
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $env:NUPKG).Path)
+  try {
+    $entry = $zip.Entries | Where-Object Name -like "*.nuspec" | Select-Object -First 1
+    if (-not $entry) { throw "no nuspec in $env:NUPKG" }
+    $reader = [IO.StreamReader]::new($entry.Open())
+    try { $reader.ReadToEnd() } finally { $reader.Dispose() }
+  } finally { $zip.Dispose() }')"
+id="$(printf '%s' "$nuspec" | grep -oE '<id>[^<]+</id>' | head -1 | sed -E 's#</?id>##g')"
 if [ "$id" != kcap ]; then
   rm -f "$pkg"
   echo "baseline package id '$id' is not kcap; discarded, packing full-only"
   exit 0
 fi
-base="$(unzip -p "$pkg" '*.nuspec' | grep -oE '<version>[^<]+</version>' | head -1 | sed -E 's#</?version>##g')"
+base="$(printf '%s' "$nuspec" | grep -oE '<version>[^<]+</version>' | head -1 | sed -E 's#</?version>##g')"
 [ -n "$base" ] || { echo "no <version> in the nuspec of $pkg" >&2; exit 1; }
 
 cmp_result="$(semver_cmp "$base" "$candidate")" || exit 1

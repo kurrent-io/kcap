@@ -107,9 +107,10 @@
     <Style Selector="mv|MarkdownViewer ToggleButton.markdown-mermaid-toggle">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
-        <Setter Property="CornerRadius" Value="8" />
-        <Setter Property="Padding" Value="14,8" />
+        <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
+        <Setter Property="Padding" Value="{DynamicResource KcapActionPadding}" />
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
     </Style>
     <Style Selector="mv|MarkdownViewer ToggleButton.markdown-mermaid-toggle /template/ ContentPresenter#PART_ContentPresenter">

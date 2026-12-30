@@ -98,7 +98,22 @@ internal sealed partial class ClaudeLauncher(
 
     /// <summary>The plugin carries Claude's hooks, so a launch without it reports nothing. Read after
     /// <see cref="Prepare"/>, which copies a project-scoped install into the worktree.</summary>
-    public bool HooksWired(LauncherContext ctx) => ClaudePluginInstaller.RunsHooks(PathsFor(ctx.Account).UserSettings, ctx.Worktree.Path);
+    public bool HooksWired(LauncherContext ctx) {
+        var settings = PathsFor(ctx.Account).UserSettings;
+
+        return BundledPlugin(ctx) is not null && ClaudePluginInstaller.RunsSessionPluginHooks(settings, ctx.Worktree.Path)
+            || ClaudePluginInstaller.RunsHooks(settings, ctx.Worktree.Path);
+    }
+
+    /// <summary>The plugin an interactive launch loads with <c>--plugin-dir</c>. For that session it replaces an
+    /// installed kcap plugin rather than running beside it, and settings that turn the installed copy off do not
+    /// stop it; turning off <c>kcap@inline</c> does, and is honoured. Reviewers keep the MCP boundary their own
+    /// flags draw.</summary>
+    string? BundledPlugin(LauncherContext ctx) =>
+        ctx is { IsReview: false, IsReviewFlow: false } && config.KcapPluginPath is { } plugin
+     && File.Exists(Path.Combine(plugin, ".claude-plugin", "plugin.json"))
+            ? plugin
+            : null;
 
     /// <summary>SessionStart fires once the REPL is up, behind onboarding, trust and whatever other
     /// startup screen a release adds.</summary>
@@ -195,6 +210,11 @@ internal sealed partial class ClaudeLauncher(
             } else if (ctx.PermissionMode is { Length: > 0 } permissionMode) {
                 args.Add("--permission-mode");
                 args.Add(permissionMode);
+            }
+
+            if (BundledPlugin(ctx) is { } plugin) {
+                args.Add("--plugin-dir");
+                args.Add(plugin);
             }
 
             if (!string.IsNullOrEmpty(ctx.Effort)) {

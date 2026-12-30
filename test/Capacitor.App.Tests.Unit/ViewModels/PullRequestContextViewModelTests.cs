@@ -49,6 +49,24 @@ public class PullRequestContextViewModelTests {
         }
     });
 
+    /// The rail shows the state the server recorded, so what the card reads for the selected PR and for the other
+    /// choices is what corrects it.
+    [Test]
+    public Task Every_overview_the_card_reads_is_reported_for_the_rail() => RunOnUiAsync(async () => {
+        var reported = new List<(int Number, string? Lifecycle)>();
+        var h = new Harness(overviewRevealed: (subject, overview) => reported.Add((subject.Number, overview.Lifecycle)));
+        try {
+            h.Source.Lifecycles[1] = "merged";
+            h.Push();
+            await h.Show();
+            await Assert.That(reported).IsEquivalentTo(new[] { (2, (string?)"open") });
+
+            h.Vm.ProbeChoices();
+            await WaitUntilAsync(() => !h.Vm.IsProbing, what: "other choices read");
+            await Assert.That(reported).Contains((1, (string?)"merged"));
+        } finally { await h.Dispose(); }
+    });
+
     [Test]
     public Task Link_changes_notify_the_rail_for_initial_discovery_attachments_and_removals() => RunOnUiAsync(async () => {
         var notifications = new List<string>();
@@ -1858,6 +1876,28 @@ public class PullRequestContextViewModelTests {
         }
     });
 
+    /// The page cache can trail a push by longer than the one immediate retry allows.
+    [Test]
+    public Task Unified_checks_stopped_behind_a_new_commit_load_at_a_later_poll() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        try {
+            h.Source.TotalPages = 1;
+            h.Push();
+            await h.Show();
+            h.Vm.SetReaderVisible(true);
+            var page = h.Vm.SetUnifiedReader(true)!;
+            h.Source.PageFailure = _ => (PullRequestReadKind.Restart, null, "head_changed", null);
+            page.Checks.FirstCommand.Execute(null);
+            await WaitUntilAsync(() => h.Vm is { IsReading: false } && h.Vm.UnifiedSection("checks") is { Stopped: true }, what: "checks stopped");
+            await Assert.That(page.Checks.Rows).IsEmpty();
+
+            h.Source.PageFailure = null;
+            h.Time.Advance(TimeSpan.FromSeconds(26));
+            await WaitUntilAsync(() => !h.Vm.IsReading && page.Checks.Rows.Count == 1, what: "checks loaded by the poll");
+            await Assert.That(page.Checks.Note).IsEmpty();
+        } finally { await h.Dispose(); }
+    });
+
     /// Polls and manual refreshes that run while the PR tab is hidden keep their signals so returning
     /// to the page renews stale one-page groups and checks without pulling paged snapshots out from under the reader.
     [Test]
@@ -2694,11 +2734,12 @@ public class PullRequestContextViewModelTests {
         internal readonly List<string> Fixes = [];
         internal bool CanFix = true;
         internal Harness(Func<PullRequestRepository?>? primary = null, Action? onOpen = null, Func<string?, string?>? readBranch = null,
-                LastReads<PullRequestSnapshot>? snapshots = null, Action<string>? linksChanged = null) {
+                LastReads<PullRequestSnapshot>? snapshots = null, Action<string>? linksChanged = null,
+                Action<PullRequestSubjectDto, PullRequestOverviewDto>? overviewRevealed = null) {
             Source = new(Time);
             Clock = new(Time);
             Vm = new(Presence, Source, Clock, Opener, onOpen ?? (() => { }), primaryRepo: primary, signInCompleted: SignIn, readBranch: readBranch,
-                snapshots: snapshots, linksChanged: linksChanged, requestFix: Fixes.Add, canRequestFix: () => CanFix);
+                snapshots: snapshots, linksChanged: linksChanged, overviewRevealed: overviewRevealed, requestFix: Fixes.Add, canRequestFix: () => CanFix);
         }
         internal void Push() => Presence.OnNext(Agent("agent", "claude", hasTerminal: false, sessionId: "session", branch: "feature"));
         /// Returns once the initial reads have settled, not just once the overview is admitted: a read's settle

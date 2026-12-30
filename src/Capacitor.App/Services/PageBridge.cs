@@ -30,6 +30,7 @@ public sealed class PageBridge : IAsyncDisposable {
     readonly int _version;
     readonly string _prefix;
     readonly Func<string, Task> _postToPage;
+    readonly Action<JsonElement> _answerStaged;
     readonly Action _signedOut;
     readonly TimeProvider _time;
     readonly SemaphoreSlim _gate = new(1, 1);
@@ -43,15 +44,18 @@ public sealed class PageBridge : IAsyncDisposable {
     int _ticking;
     int _signedOutRaised;
 
+    /// <param name="answerStaged">Raised with each answer the page asks to send. Script can ask without the viewer doing anything, so nothing
+    /// is posted until <see cref="SendAnswerAsync"/>, which only a click in the app may call.</param>
     /// <param name="signedOut">Raised once, off the UI thread, when a call finds the credential lapsed.</param>
     public PageBridge(IPageContentSource source, ArtefactDto page, int version, PageResultsAccess access, string nonce,
-            Func<string, Task> postToPage, Action signedOut, TimeProvider time) {
+            Func<string, Task> postToPage, Action<JsonElement> answerStaged, Action signedOut, TimeProvider time) {
         _source = source;
         _page = page;
         _version = version;
         _access = access;
         _prefix = $"{{\"nonce\":\"{nonce}\"";
         _postToPage = postToPage;
+        _answerStaged = answerStaged;
         _signedOut = signedOut;
         _time = time;
     }
@@ -122,7 +126,7 @@ public sealed class PageBridge : IAsyncDisposable {
 
     Task HandleAsync(JsonElement data, CancellationToken ct) => data.Str("type") switch {
         "ready"   => ReadyAsync(ct),
-        "submit"  => SubmitAsync(data.Prop("payload") is { IsNull: false } payload ? payload : EmptyObject, ct),
+        "submit"  => Stage(data.Prop("payload") is { IsNull: false } payload ? payload : EmptyObject),
         "refresh" => CanReadResults ? PushResultsAsync(ct) : Task.CompletedTask,
         _         => Task.CompletedTask,
     };
@@ -156,6 +160,28 @@ public sealed class PageBridge : IAsyncDisposable {
         _sentResults = false;
         if (CanReadResults) await PushResultsAsync(ct).ConfigureAwait(false);
     }
+
+    Task Stage(JsonElement payload) {
+        _answerStaged(payload);
+        return Task.CompletedTask;
+    }
+
+    /// Posts an answer the viewer confirmed, and tells the page how that went.
+    public async Task SendAnswerAsync(JsonElement payload) {
+        try {
+            await RunAsync(ct => SubmitAsync(payload, ct)).ConfigureAwait(false);
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap: page answer failed: {ex.Message}");
+        }
+    }
+
+    /// Tells the page its answer was not sent, so it stops waiting for one.
+    public Task DiscardAnswerAsync() => RunAsync(_ => PostAsync(w => {
+        w.WriteString("type", "ack");
+        w.WriteBoolean("accepted", false);
+        w.WriteString("error", "You chose not to send this answer.");
+        w.WriteNumber("code", 0);
+    }));
 
     async Task SubmitAsync(JsonElement payload, CancellationToken ct) {
         var reply = await _source.SubmitAsync(_page.ArtefactId, _version, payload, ct).ConfigureAwait(false);

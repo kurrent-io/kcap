@@ -12,12 +12,19 @@ usage="usage: package-cli.sh <rid> <version> <npm-package> <daemon-digest>"
 rid="${1:?$usage}"; version="${2:?$usage}"; npm_package="${3:?$usage}"; digest="${4:?$usage}"
 exe=""; [[ "$rid" == win-* ]] && exe=".exe"
 cli="publish/cli/kcap$exe"; daemon="publish/daemon/kcap-daemon$exe"
+# The SQLite engine both load from beside them. macOS has its own, and theirs may load no other.
+case "$rid" in
+  osx-*) sqlite="" ;;
+  win-*) sqlite="publish/cli/e_sqlite3.dll" ;;
+  *)     sqlite="publish/cli/libe_sqlite3.so" ;;
+esac
 
 [ "$(sha256_of "$daemon")" = "$digest" ] || { echo "::error::$daemon does not match the digest the CLI embeds"; exit 1; }
+[ -z "$sqlite" ] || [ -f "$sqlite" ] || { echo "::error::$sqlite is missing"; exit 1; }
 
 copy_binaries() { # <dir>
   mkdir -p "$1"
-  cp "$cli" "$daemon" "$1/"
+  cp "$cli" "$daemon" ${sqlite:+"$sqlite"} "$1/"
   for ext in so dylib; do
     if [ -f "publish/daemon/libpty_shim.$ext" ]; then cp "publish/daemon/libpty_shim.$ext" "$1/"; fi
   done

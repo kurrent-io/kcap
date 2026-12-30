@@ -25,6 +25,21 @@ public sealed class GrokPaths {
     /// <summary>One directory per cwd, holding one directory per session.</summary>
     public string SessionsDir => Path.Combine(Home, "sessions");
 
+    string AgentHostDir => Path.Combine(Home, "agent-host");
+
+    public bool HasUnifiedSession(Guid sessionId) => Directory.Exists(Path.Combine(AgentHostDir, "sessions", sessionId.ToString("D")));
+
+    public string? UnifiedTranscript(Guid sessionId) {
+        var projects = Path.Combine(AgentHostDir, "projects");
+        if (!Directory.Exists(projects)) return null;
+
+        var id = sessionId.ToString("D");
+        var candidates = Directory.EnumerateDirectories(projects)
+            .Select(project => Path.Combine(project, "agent-transcripts", id, $"{id}.jsonl"))
+            .Where(File.Exists).Take(2).ToArray();
+        return candidates is [var transcript] ? transcript : null;
+    }
+
     /// <summary>
     /// The session's <c>updates.jsonl</c>, or null when its directory cannot be named. The directory
     /// is the cwd percent-encoded; past <see cref="MaxDirNameBytes"/> Grok uses a slug instead and

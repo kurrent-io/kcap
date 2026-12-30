@@ -19,6 +19,12 @@ public static class TranscriptIds {
         return Hash(input);
     }
 
+    /// One per response, whatever line reports its usage: the id of the response's first event names it.
+    public static Guid UsageAttribution(Guid anchorEventId) => Sibling(anchorEventId, "usage-applied");
+
+    /// One per result a record corrects, under the record's own id.
+    public static Guid ResultAmendment(Guid recordId, string callId) => Sibling(recordId, "amend:" + callId);
+
     public static Guid ClaudeFallback(int lineNumber, string line) => NumberedLine(lineNumber, line);
 
     public static Guid ClaudeBlock(Guid recordId, int blockIndex) =>
@@ -43,11 +49,24 @@ public static class TranscriptIds {
         return Hash(input);
     }
 
+    /// A result the rollout records only as the completion of a call, under the completion's own id.
+    public static Guid CodexCompletion(Guid recordId) => Sibling(recordId, "completion");
+
+    /// One half of an item the Codex app server reports: <c>codex-item:{threadId}:{turnId}:{itemId}:{kind}</c>. Threads
+    /// share a connection and can reuse each other's item ids.
+    public static Guid CodexItem(string threadId, string turnId, string itemId, string kind) =>
+        Hash(Encoding.UTF8.GetBytes($"codex-item:{threadId}:{turnId}:{itemId}:{kind}"));
+
     public static Guid CodexRecord(string line) => Hash(Encoding.UTF8.GetBytes(line));
 
     /// An Antigravity step carries only a per-conversation index, so its id is the hash of its line. Each part
     /// a planner step emits is a <see cref="Sibling"/> of it, and so is the id it gives each tool call.
     public static Guid AntigravityStep(string line) => Hash(Encoding.UTF8.GetBytes(line));
+
+    /// One part of a step the Antigravity engine reports, by the step's place in its trajectory. The engine sends the whole
+    /// trajectory again when a conversation is reopened.
+    public static Guid AntigravityEngineStep(string trajectoryId, long stepIndex, string part) =>
+        Hash(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"antigravity-step:{trajectoryId}:{stepIndex}:{part}")));
 
     /// One per generation row in a stream, whatever line restates it: the recorder re-sends a row with its
     /// tokens corrected or its model renamed, and the row's usage must count once.
@@ -148,6 +167,10 @@ public static class TranscriptIds {
     /// An OpenCode id hashes a key the record carries, unprefixed: a user message's own id (its text
     /// when it has none), or an assistant part's id.
     public static Guid OpenCode(string key) => Hash(Encoding.UTF8.GetBytes(key));
+
+    /// A message's one charge. OpenCode can send a message before all of it is there, so which event came first depends
+    /// on when it was sent, and the message id does not.
+    public static Guid OpenCodeUsage(string messageId) => OpenCode(messageId + ":usage");
 
     public static Guid OpenCodeToolCall(string partId) => OpenCode(partId + ":call");
 

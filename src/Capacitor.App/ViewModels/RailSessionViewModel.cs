@@ -65,26 +65,21 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     public bool IsStarting { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     public AgentRow Row => _row.Value;
     public ReactiveCommand<Unit, Unit> OpenCommand { get; }
-    public ReactiveCommand<Unit, Unit> OpenPullRequestCommand { get; }
     public ReactiveCommand<RailPullRequestMenuItem, Unit> OpenPullRequestChoiceCommand { get; }
     RailPullRequestSummary? _pullRequest;
     public RailPullRequestSummary? PullRequest => _pullRequest;
-    public string PullRequestLabel => PullRequest?.Label ?? "";
-    public string PullRequestShortLabel => PullRequest?.ShortLabel ?? "";
-    public PullRequestStatus? PullRequestStatus => PullRequest?.Status;
-    public bool HasPullRequestLifecycle => PullRequest?.HasLifecycle == true;
-    public bool HasMultiplePullRequests => PullRequest?.Count > 1;
-    public KcapTip? LinkedPullRequestTip => PullRequest switch {
-        { Count: 1 } summary => SinglePullRequestTip(summary.MenuItems[0]),
-        { Count: > 1 } summary => new(summary.Description,
-            Details: KcapTipDetail.Present(KcapTipDetail.Field("Linked session", Primary))),
-        _ => null,
-    };
-    KcapTip SinglePullRequestTip(RailPullRequestMenuItem item) => KcapTip.PullRequest(
+    public KcapTip PullRequestTip(RailPullRequestMenuItem item) => KcapTip.PullRequest(
         item.Subject.Number, item.Title, item.Status, item.Repository, KcapTipDetail.Field("Linked session", Primary));
 
+    public string PullRequestChipName(RailPullRequestMenuItem item) =>
+        $"Open PR {item.NumberLabel}, {item.Lifecycle}{(string.IsNullOrWhiteSpace(item.Title) ? "" : $": {item.Title}")}, for {Primary ?? Vendor}";
+
+    public string AllPullRequestsName => $"Show all {PullRequest?.Count ?? 0} pull requests for {Primary ?? Vendor}";
+
+    public KcapTip? AllPullRequestsTip => PullRequest is { } summary
+        ? new($"{summary.Count} pull requests", Details: KcapTipDetail.Present(KcapTipDetail.Field("Linked session", Primary))) : null;
+
     public bool HasPullRequest => PullRequest is not null;
-    public string PullRequestAccessibleName => $"{(HasMultiplePullRequests ? "Choose from" : "Open")} {PullRequestLabel}{(HasPullRequestLifecycle ? $", {PullRequest?.Lifecycle}" : "")} for {Primary ?? Vendor}";
     /// The right-click menu's items; each disables itself on a row it cannot act on.
     public bool HasMenu { get; private set; }
     public ReactiveCommand<Unit, Unit> RenameCommand { get; private set; } = null!;
@@ -165,16 +160,10 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             .DistinctUntilChanged()
             .Subscribe(summary => {
                 this.RaiseAndSetIfChanged(ref _pullRequest, summary, nameof(PullRequest));
-                this.RaisePropertyChanged(nameof(PullRequestLabel));
-                this.RaisePropertyChanged(nameof(PullRequestShortLabel));
-                this.RaisePropertyChanged(nameof(PullRequestStatus));
-                this.RaisePropertyChanged(nameof(HasPullRequestLifecycle));
-                this.RaisePropertyChanged(nameof(HasMultiplePullRequests));
-                this.RaisePropertyChanged(nameof(LinkedPullRequestTip));
                 this.RaisePropertyChanged(nameof(HasPullRequest));
                 this.RaisePropertyChanged(nameof(HasSimplifiedSubline));
                 this.RaisePropertyChanged(nameof(ShowsInlinePullRequest));
-                this.RaisePropertyChanged(nameof(PullRequestAccessibleName));
+                this.RaisePropertyChanged(nameof(AllPullRequestsName));
             }).DisposeWith(_disposables);
         // Pending launches open a local workspace; publication must keep that row selected.
         var selectionKey = row.Origin == AgentOrigin.Pending ? $"local:{row.Id}" : row.Key;
@@ -242,11 +231,6 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             else (IsRemote ? openRemote : openLocal)(row.Id);
         });
         _disposables.Add(OpenCommand);
-        OpenPullRequestCommand = ReactiveCommand.Create(() => {
-            if (HasPullRequest && !HasMultiplePullRequests)
-                openPullRequest?.Invoke(Id, Origin(), PullRequest!.Subject);
-        });
-        _disposables.Add(OpenPullRequestCommand);
         OpenPullRequestChoiceCommand = ReactiveCommand.Create<RailPullRequestMenuItem>(item => {
             if (PullRequest?.MenuItems.Any(current => current.Subject == item.Subject) == true)
                 openPullRequest?.Invoke(Id, Origin(), item.Subject);
@@ -317,8 +301,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         if (oldPrimary != Primary || oldVendor != Vendor || oldStarting != IsStarting || oldStage != _launchStage) {
             this.RaisePropertyChanged(nameof(DisplayTitle));
             this.RaisePropertyChanged(nameof(SessionAccessibleName));
-            this.RaisePropertyChanged(nameof(LinkedPullRequestTip));
-            this.RaisePropertyChanged(nameof(PullRequestAccessibleName));
+            this.RaisePropertyChanged(nameof(AllPullRequestsName));
         }
         if (oldMachine != MachineBadge) {
             this.RaisePropertyChanged(nameof(MachineLabel));

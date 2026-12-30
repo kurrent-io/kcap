@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Recording.History;
 
 namespace Capacitor.Cli.Tests.Integration;
 
@@ -32,13 +33,16 @@ public sealed class WatchedProcess : IAsyncDisposable {
     public int Pid => _process.Id;
 
     /// <param name="watchersDir">Where the watcher keeps its pid and heartbeat files.</param>
+    /// <param name="history">Whether it keeps the session's history on this machine too.</param>
     public static async Task<WatchedProcess> StartAsync(
             TempDaemonStore daemons, TempConfigRoot config, TempHome home, string watchersDir,
-            string serverUrl, string sessionId, string transcript, string vendor = "claude") {
+            string serverUrl, string sessionId, string transcript, string vendor = "claude", bool history = false) {
         var psi = KcapProcess.StartInfo(daemons.Store, config.Root, "watch", sessionId, transcript, "--skip-title", "--vendor", vendor);
         psi.Environment["HOME"]                  = home.Path;
         psi.Environment[ProfileOverrides.UrlVar] = serverUrl;
         psi.Environment[WatcherPaths.DirEnvVar]  = watchersDir;
+        if (history) psi.Environment[LocalHistory.EnvVar] = "1";
+        else psi.Environment.Remove(LocalHistory.EnvVar);
 
         var process = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start kcap");
         process.StandardInput.Close();
@@ -85,6 +89,12 @@ public sealed class WatchedProcess : IAsyncDisposable {
         kill.WaitForExit();
     }
 
+    /// <summary>Ends it where it stands, as a power button or an out-of-memory killer does.</summary>
+    public async Task KillAsync() {
+        _process.Kill();
+        await _process.WaitForExitAsync();
+    }
+
     /// <summary>The exit code, once the process leaves.</summary>
     public async Task<int> WaitForExitAsync(string step) {
         try {
@@ -105,6 +115,7 @@ public sealed class WatchedProcess : IAsyncDisposable {
         _process.Dispose();
     }
 
-    TimeoutException Stalled(string step) =>
-        new($"Stalled waiting for {step}: not done within {BoundedWait.DeadlineSeconds}s.\n--- watcher log ---\n{Log()}\n--- stderr ---\n{(_stderr.IsCompletedSuccessfully ? _stderr.Result : "(still open)")}");
+    /// <summary>What a test that gave up on the watcher reports: how far it got, and whether it is still there.</summary>
+    public TimeoutException Stalled(string step) =>
+        new($"Stalled waiting for {step}: not done within {BoundedWait.DeadlineSeconds}s, and the watcher {(_process.HasExited ? $"exited {_process.ExitCode}" : "is running")}.\n--- watcher log ---\n{Log()}\n--- stderr ---\n{(_stderr.IsCompletedSuccessfully ? _stderr.Result : "(still open)")}");
 }

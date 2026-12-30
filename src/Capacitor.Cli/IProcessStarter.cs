@@ -17,8 +17,12 @@ public interface IProcessStarter {
     /// hook, those include the pipe the agent reads the hook's output from. The caller gets a
     /// pid rather than a <see cref="Process"/> because there are no redirected streams to
     /// own — that redirection is itself what forces the inheritance.
+    ///
+    /// <para><paramref name="outliveJob"/> lets the child leave a Windows job that would kill it when this
+    /// process ends. Only a child the user expects to survive the hook asks for it: a job's teardown is the
+    /// agent's containment, and leaving it is a decision per spawn.</para>
     /// </summary>
-    int? StartDetached(ProcessStartInfo psi);
+    int? StartDetached(ProcessStartInfo psi, bool outliveJob = false);
 
     /// <summary>
     /// Starts a detached child holding exactly one handle from this process — a pipe on its

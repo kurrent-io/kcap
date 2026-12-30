@@ -124,11 +124,11 @@ public class ExperimentalSettingsStoreTests {
     public async Task The_first_app_wide_save_keeps_the_profiles_other_desktop_only_switches() {
         await File.WriteAllTextAsync(FilePath, """{"work":{"chat-marks":true,"codex-app-server":false}}""");
 
-        await Store.SetAsync("work", "in-app-pages", true, CancellationToken.None);
+        await Store.SetAsync("work", "simplified-sidebar", true, CancellationToken.None);
 
         var home = Store.Load("home");
         await Assert.That(home.IsEnabled("chat-marks")).IsTrue();
-        await Assert.That(home.IsEnabled("in-app-pages")).IsTrue();
+        await Assert.That(home.IsEnabled("simplified-sidebar")).IsTrue();
         await Assert.That(home.IsSet("codex-app-server")).IsFalse();
     }
 
@@ -210,15 +210,6 @@ public class ExperimentalSettingsStoreTests {
         await Assert.That(ExperimentalFeatures.Find("codex-app-server")).IsEqualTo(ExperimentalFeatures.CodexAppServer);
         await Assert.That(ExperimentalFeatures.Find("Codex-App-Server")).IsNull();
         await Assert.That(ExperimentalFeatures.All).Contains(ExperimentalFeatures.CodexAppServer);
-    }
-
-    [Test]
-    public async Task In_app_pages_is_a_desktop_app_feature_off_by_default() {
-        await Assert.That(ExperimentalFeatures.Find("in-app-pages")).IsEqualTo(ExperimentalFeatures.InAppPages);
-        await Assert.That(ExperimentalFeatures.InAppPages.DesktopAppOnly).IsTrue();
-        await Assert.That(ExperimentalFeatures.InAppPages.OnByDefault).IsFalse();
-        await Assert.That(ExperimentalFeatures.CodexAppServer.DesktopAppOnly).IsFalse();
-        await Assert.That(ExperimentalSettingsRead.Empty.IsOn(ExperimentalFeatures.InAppPages)).IsFalse();
     }
 
     [Test]

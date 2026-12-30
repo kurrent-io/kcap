@@ -398,6 +398,8 @@ public class ServerRecorderTransportTests {
         time.Advance(TimeSpan.FromSeconds(1));
 
         await Assert.That(async () => await connect.WithinDeadlineAsync("the connect")).Throws<IOException>();
+        // The client can count itself connected before the hub has seen the connection, and this connect makes no call that would wait for it.
+        await hub.WaitForAsync(h => h.Bearers.Count > 0, "the connection to reach the server");
         await Assert.That(hub.Bearers).IsEquivalentTo(["Bearer first"]);
         await Assert.That(hub.Calls).DoesNotContain($"connect {SessionA}");
     }
