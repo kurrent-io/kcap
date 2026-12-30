@@ -5,9 +5,8 @@
              x:Class="Capacitor.App.Views.PageViewer"
              x:DataType="vm:PageViewerViewModel">
     <Grid RowDefinitions="Auto,Auto,Auto,*">
-        <TextBlock x:Name="Byline" Text="{Binding Byline}" ToolTip.Tip="{Binding Byline}" IsVisible="{Binding IsReady}" Margin="24,8"
-                   FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" MaxLines="1"
-                   TextTrimming="CharacterEllipsis" />
+        <TextBlock x:Name="Byline" Text="{Binding Byline}" IsVisible="{Binding IsReady}" Margin="24,8"
+                   FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap" />
         <Border x:Name="PendingBar" Grid.Row="1" IsVisible="{Binding HasPending}" Padding="24,8"
                 Background="{StaticResource KcapWarningDimBrush}">
             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
