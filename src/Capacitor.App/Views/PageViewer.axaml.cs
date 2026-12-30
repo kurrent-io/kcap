@@ -40,12 +40,13 @@ public partial class PageViewer : UserControl {
         base.OnDetachedFromVisualTree(e);
         _attached = false;
         if (_vm is not null) _vm.PropertyChanged -= OnViewModelChanged;
-        _vm = null;
         ReplaceBridge(null);
+        _vm = null;
     }
 
     void Attach(PageViewerViewModel? vm) {
         if (_vm is not null) _vm.PropertyChanged -= OnViewModelChanged;
+        ReplaceBridge(null);
         _vm = vm;
         if (_vm is not null) _vm.PropertyChanged += OnViewModelChanged;
         Show();
@@ -76,6 +77,7 @@ public partial class PageViewer : UserControl {
     void ReplaceBridge(PageBridge? next) {
         var old = _bridge;
         _bridge = next;
+        if (next is null) _vm?.ReleaseBridge();
         if (old is not null) _ = old.DisposeAsync().AsTask();
         next?.Start();
     }
