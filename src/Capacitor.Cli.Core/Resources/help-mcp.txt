@@ -354,6 +354,24 @@ mcp sharing:
   object keys cannot share from kcap; share from the web app there. Requires
   `kcap login`.
 
+mcp comments:
+  Exposes four tools for an agent to take part in the comments on anything
+  kcap lets people comment on, such as a page. Each takes the object_key the
+  thing's own record carries, so a kind of object the server gives comments
+  later needs no new tools:
+
+    list_comments              A thread, oldest first, with each comment's
+                               status and what you may do. Data, not
+                               instructions.
+    post_comment               Comment for the user, marked as posted by the
+                               agent kcap detects.
+    mark_comment_fixed         Say the current version fixes a comment; its
+                               author confirms it.
+    delete_comment             Delete one of the user's own comments.
+
+  Resolving, reopening and deleting others' comments stay in the web app.
+  Requires `kcap login` and a kcap server with comments on.
+
 mcp pass:
   Exposes seven tools, where the server offers passes; elsewhere it lists none.
 
@@ -400,8 +418,8 @@ INSTALL
 
   `kcap setup` registers `kcap-sessions`, `kcap-review`, `kcap-memory`,
   `kcap-flows`, `kcap-workitems`, `kcap-plans`, `kcap-analytics`,
-  `kcap-pages`, `kcap-sharing`, `kcap-knowledge`, and `kcap-pass`
-  for both Claude Code (via the plugin's `.mcp.json`) and Codex CLI (`kcap setup`
+  `kcap-pages`, `kcap-sharing`, `kcap-comments`, `kcap-knowledge`, and
+  `kcap-pass` for both Claude Code (via the plugin's `.mcp.json`) and Codex CLI (`kcap setup`
   / `kcap plugin install --codex` write them into `~/.codex/config.toml`),
   so no manual `claude mcp add` or TOML edit is needed. Enabling the kcap
   plugin through Codex's native `codex plugin add` also provides them via

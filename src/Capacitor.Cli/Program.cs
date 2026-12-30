@@ -671,6 +671,8 @@ switch (command) {
                 return await Run<McpArtefactsServer>().RunAsync();
             case "sharing":
                 return await Run<McpSharingServer>().RunAsync();
+            case "comments":
+                return await Run<McpCommentsServer>().RunAsync(GetArg(args, "--driver"));
             case "knowledge":
                 return await Run<McpKnowledgeServer>().RunAsync();
             case "pass":

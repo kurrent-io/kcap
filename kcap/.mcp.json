@@ -51,6 +51,11 @@
       "args": ["mcp", "sharing"],
       "description": "Share what kcap shares, such as a page, one grant at a time by the object_key its record carries: find who to share with, give or move a grant, take one away, list who it is shared with."
     },
+    "kcap-comments": {
+      "command": "kcap",
+      "args": ["mcp", "comments"],
+      "description": "Comment for the user on what kcap lets people comment on, such as a page, by the object_key its record carries: read a thread, post (marked as posted by the agent), mark a comment fixed in the current version, delete the user's own."
+    },
     "kcap-analytics": {
       "command": "kcap",
       "args": ["mcp", "analytics"],

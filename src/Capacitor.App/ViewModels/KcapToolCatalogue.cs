@@ -34,6 +34,10 @@ public static class KcapToolCatalogue {
         new("search_sharing_candidates", ToolCategory.Sharing,  "Searched sharing candidates", "query"),
         new("set_sharing_grant",         ToolCategory.Sharing,  "Set a sharing grant",      "relation"),
         new("remove_sharing_grant",      ToolCategory.Sharing,  "Removed a sharing grant",  null),
+        new("list_comments",             ToolCategory.Work,     "Read comments",            null),
+        new("post_comment",              ToolCategory.Work,     "Commented",                null),
+        new("mark_comment_fixed",        ToolCategory.Work,     "Marked comment fixed",     null),
+        new("delete_comment",            ToolCategory.Work,     "Deleted comment",          null),
         // plans
         new("declare_plan_document",     ToolCategory.Plan,     "Declared document",        "path",   ToolCardKind.Document),
         new("set_plan_tasks",            ToolCategory.Plan,     "Set plan tasks",           null),
@@ -110,6 +114,7 @@ public static class KcapToolCatalogue {
         ["kcap-pages"]     = ToolCategory.Artefact,
         ["kcap-artefacts"] = ToolCategory.Artefact,
         ["kcap-sharing"]   = ToolCategory.Sharing,
+        ["kcap-comments"]  = ToolCategory.Work,
         ["kcap-plans"]     = ToolCategory.Plan,
         ["kcap-workitems"] = ToolCategory.Work,
         ["kcap-memory"]    = ToolCategory.Memory,

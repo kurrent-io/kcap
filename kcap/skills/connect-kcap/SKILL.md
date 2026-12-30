@@ -211,6 +211,10 @@ servers:
     transport: stdio
     command: /home/hatch/workspace/kcap/node_modules/.bin/kcap
     args: [mcp, sharing]
+  kcap-comments:
+    transport: stdio
+    command: /home/hatch/workspace/kcap/node_modules/.bin/kcap
+    args: [mcp, comments]
   kcap-flows:
     transport: stdio
     command: /home/hatch/workspace/kcap/node_modules/.bin/kcap
@@ -222,7 +226,7 @@ servers:
 ```markdown
 # kcap
 
-Eight stdio MCP servers over the team's kcap workspace. Call a tool with
+Ten stdio MCP servers over the team's kcap workspace. Call a tool with
 `python3 mcp_call.py <server> <tool> - < args.json`, where `args.json` contains
 the JSON arguments. Pass JSON through stdin rather than shell quoting it.
 List tools with
@@ -237,6 +241,7 @@ List tools with
 | kcap-plans | declared plan documents and tasks |
 | kcap-knowledge | curated facts and skills |
 | kcap-sharing | who a page is shared with and changing it, by its `object_key`: `search_sharing_candidates`, `set_sharing_grant`, `list_sharing_grants`, `remove_sharing_grant` |
+| kcap-comments | the comments on a page, by its `object_key`: `list_comments`, `post_comment`, `mark_comment_fixed`, `delete_comment` |
 | kcap-pages | `publish_page`, `list_my_pages`, `search_pages`; for a page that collects answers, `get_page_results`, `await_page_responses`, `close_page_responses` |
 | kcap-flows | a document review by a separate hosted reviewer: `get_flow_definition` (`doc-review`) first, then `start_flow`, `get_flow_status`, `send_to_participant`, `close_flow` |
 

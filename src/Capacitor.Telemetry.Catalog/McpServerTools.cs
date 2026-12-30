@@ -51,6 +51,9 @@ public static class McpServerTools {
             "await_page_responses", "close_page_responses", "get_page", "get_page_guide", "get_page_results",
             "list_my_pages", "publish_page", "search_pages",
         ],
+        ["kcap-comments"] = [
+            "delete_comment", "list_comments", "mark_comment_fixed", "post_comment",
+        ],
         ["kcap-sharing"] = [
             "list_sharing_grants", "remove_sharing_grant", "search_sharing_candidates", "set_sharing_grant",
         ],

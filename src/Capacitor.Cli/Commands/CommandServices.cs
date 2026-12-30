@@ -193,6 +193,7 @@ public static class CommandServices {
         services.AddTransient<McpAnalyticsServer>();
         services.AddTransient<McpArtefactsServer>();
         services.AddTransient<McpSharingServer>();
+        services.AddTransient<McpCommentsServer>();
         services.AddTransient<McpKnowledgeServer>();
         services.AddTransient(sp => new McpPassServer(
             sp.GetRequiredService<IPassesApi>(), sp.GetRequiredService<CapacitorServer>().Url, sp.GetRequiredService<TimeProvider>(),
