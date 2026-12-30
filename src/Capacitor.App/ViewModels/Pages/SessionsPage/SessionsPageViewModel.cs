@@ -42,6 +42,8 @@ public sealed class SessionsPageViewModel : ReactiveObject, IPage {
         OpenSessionCommand = ReactiveCommand.Create<SessionsPageRow>(row => openSession(row.SessionId)).DisposeWith(_disposables);
         sessions.ViewerIds.Subscribe(ids => _viewerIds = ids).DisposeWith(_disposables);
         filter.DistinctUntilChanged().Subscribe(OnFilterChanged).DisposeWith(_disposables);
+        sessions.ViewerUserId.Where(id => id is not null).DistinctUntilChanged().Skip(1)
+            .ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(_ => OnAccountChanged()).DisposeWith(_disposables);
     }
 
     public PageKey Key => PageKey.Sessions;
@@ -103,16 +105,25 @@ public sealed class SessionsPageViewModel : ReactiveObject, IPage {
     bool IsFiltered => _search.Trim().Length > 0 || _workItem.Key is not null;
 
     void OnFilterChanged((RailScope Scope, RailProject? Project) filter) {
-        if (filter.Project?.Id != _project?.Id) {
-            WorkItems.Clear();
-            WorkItems.Add(AnyWorkItem);
-            WorkItems.Add(NoWorkItem);
-            this.RaiseAndSetIfChanged(ref _workItem, AnyWorkItem, nameof(WorkItem));
-        }
+        if (filter.Project?.Id != _project?.Id) ResetWorkItems();
         _project = filter.Project;
         this.RaiseAndSetIfChanged(ref _owner, filter.Scope == RailScope.Mine ? PageFilterOption.CurrentUser : PageFilterOption.AnyOwner, nameof(Owner));
         Heading = _project is null ? "Sessions" : $"Sessions · {_project.Name}";
         Reload();
+    }
+
+    void OnAccountChanged() {
+        ResetWorkItems();
+        if (_owner != PageFilterOption.CurrentUser) this.RaiseAndSetIfChanged(ref _owner, PageFilterOption.AnyOwner, nameof(Owner));
+        while (Owners.Count > 2) Owners.RemoveAt(Owners.Count - 1);
+        Reload();
+    }
+
+    void ResetWorkItems() {
+        WorkItems.Clear();
+        WorkItems.Add(AnyWorkItem);
+        WorkItems.Add(NoWorkItem);
+        this.RaiseAndSetIfChanged(ref _workItem, AnyWorkItem, nameof(WorkItem));
     }
 
     void Reload() {

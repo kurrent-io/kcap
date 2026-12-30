@@ -772,25 +772,24 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
     }
 
     internal static JsonObject BuildPublishBody(JsonObject? args) {
+        if (args?["result"] is not JsonObject supplied)
+            throw new ArgumentException("'result' must be an object saying what the work produced and what is left. Nothing was published.");
+
         var result = new JsonObject();
+        if (supplied.Select(p => p.Key).FirstOrDefault(key => key is not ("links" or "unfinished")) is { } unknown)
+            throw new ArgumentException($"'result' takes links and unfinished, not '{unknown}'. Nothing was published.");
 
-        if (args?["result"] is { } given) {
-            if (given is not JsonObject supplied) throw new ArgumentException("'result' must be an object.");
-            if (supplied.Select(p => p.Key).FirstOrDefault(key => key is not ("links" or "unfinished")) is { } unknown)
-                throw new ArgumentException($"'result' takes links and unfinished, not '{unknown}'. Nothing was published.");
+        if (supplied.TryGetPropertyValue("links", out var links)) {
+            if (links is null) throw new ArgumentException("'result.links' must be an array of strings, not null.");
 
-            if (supplied.TryGetPropertyValue("links", out var links)) {
-                if (links is null) throw new ArgumentException("'result.links' must be an array of strings, not null.");
+            result["links"] = ReadStringArray(links, "result.links");
+        }
+        // Left out, unfinished reads as done: a present one that says nothing must not mark the item done.
+        if (supplied.ContainsKey("unfinished")) {
+            if (McpToolArguments.OptionalString(supplied, "unfinished") is not { } unfinished)
+                throw new ArgumentException("'result.unfinished' must say what is left; leave it out when nothing is. Nothing was published.");
 
-                result["links"] = ReadStringArray(links, "result.links");
-            }
-            // Left out, unfinished reads as done: a present one that says nothing must not mark the item done.
-            if (supplied.ContainsKey("unfinished")) {
-                if (McpToolArguments.OptionalString(supplied, "unfinished") is not { } unfinished)
-                    throw new ArgumentException("'result.unfinished' must say what is left; leave it out when nothing is. Nothing was published.");
-
-                result["unfinished"] = AotJsonString(unfinished);
-            }
+            result["unfinished"] = AotJsonString(unfinished);
         }
 
         return new JsonObject { ["session_id"] = AotJsonString(McpSessionId.Resolve(args)), ["result"] = result };

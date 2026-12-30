@@ -52,7 +52,7 @@ public static class RailKeyboard {
             Key.Left when strip is not null => strip.Links.TakeWhile(l => !ReferenceEquals(l, focused)).LastOrDefault() ?? row,
             Key.Right when strip is not null => strip.Links.SkipWhile(l => !ReferenceEquals(l, focused)).ElementAtOrDefault(1),
             Key.Left when Fold(list, focused, expand: false) => focused,
-            Key.Left when !IsHeader(focused) && focused.Classes.Contains(Row) => stops.Take(at).LastOrDefault(IsHeader),
+            Key.Left when !IsHeader(focused) && focused.Classes.Contains(Row) => HeaderOf(focused, stops),
             Key.Right when Fold(list, focused, expand: true) => focused,
             Key.Right when focused.Classes.Contains(Row) => StripOf(focused)?.Links.FirstOrDefault(),
             _ => null,
@@ -66,6 +66,10 @@ public static class RailKeyboard {
         target.BringIntoView();
         e.Handled = true;
     }
+
+    static Button? HeaderOf(Button row, List<Button> stops) =>
+        row.GetVisualAncestors().OfType<Control>().Select(c => c.DataContext).OfType<RailGroupViewModel>().FirstOrDefault() is { } group
+            ? stops.FirstOrDefault(b => IsHeader(b) && ReferenceEquals(b.DataContext, group)) : null;
 
     // Folds or unfolds the focused group header; false when it is not a header or already in that state.
     // Folding rebuilds the header, so focus is put back on the group's new header once layout has run.

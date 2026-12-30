@@ -462,6 +462,10 @@ public class RemoteSessionViewModelTests {
             await Assert.That(vm.ShowsChatPane).IsTrue();
 
             vm.WorkContext.OpenRunCommand.Execute(row).Subscribe();
+            vm.ShowChat();
+            await Assert.That(vm.ShowsChatPane).IsTrue();
+
+            vm.WorkContext.OpenRunCommand.Execute(row).Subscribe();
             await Assert.That(vm.Subagent).IsNotNull();
             h.Directory.Rows.AddOrUpdate(agentRow with { SessionId = "s2" });
             await h.UntilAsync(vm, () => vm.Subagent is null, "pane closed on the session change");

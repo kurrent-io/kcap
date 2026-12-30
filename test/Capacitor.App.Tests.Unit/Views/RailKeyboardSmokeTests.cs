@@ -117,6 +117,19 @@ public class RailKeyboardSmokeTests {
     }, new RailWorkItem("WI-1", "Checkout", 0, 0, new Dictionary<string, string>(), [], CreatedBy: "me")));
 
     [Test]
+    public Task Left_from_a_row_without_a_header_stays_on_the_row() => AvaloniaSession.RunOnUiAsync(() => WithRailAsync(async (window, list) => {
+        ((MainWindowViewModel)window.DataContext!).Rail!.Grouping = RailGrouping.None;
+        Pump(window);
+        var row = list.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("railRow") && b.IsEffectivelyVisible);
+        row.Focus(NavigationMethod.Tab);
+        Pump(window);
+        await Assert.That(Describe(Focused(window))).IsEqualTo("row:First");
+
+        Press(window, PhysicalKey.ArrowLeft);
+        await Assert.That(Describe(Focused(window))).IsEqualTo("row:First");
+    }, new RailWorkItem("WI-1", "Checkout", 0, 0, new Dictionary<string, string>(), [], CreatedBy: "me")));
+
+    [Test]
     public Task Tab_leaves_the_list_from_any_row() => AvaloniaSession.RunOnUiAsync(() => WithRailAsync(async (window, list) => {
         var rows = list.GetVisualDescendants().OfType<Button>().Where(b => b.Classes.Contains("railRow")).ToList();
         rows[0].Focus(NavigationMethod.Tab);

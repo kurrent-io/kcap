@@ -699,6 +699,8 @@ public partial class McpWorkItemsServerTests {
     [Test]
     [Arguments("create_work_item", """{"title":"Gift cards","goal":"Pay with a gift card"}""")]
     [Arguments("publish", """{"work_item_id":"p1","session_id":"s1","result":{"link":["acme/web#40"]}}""")]
+    [Arguments("publish", """{"work_item_id":"p1","session_id":"s1"}""")]
+    [Arguments("publish", """{"work_item_id":"p1","session_id":"s1","result":null}""")]
     public async Task A_work_tool_call_it_cannot_send_never_reaches_the_network(string tool, string args) {
         var h = await DispatchAsync(tool, args);
 

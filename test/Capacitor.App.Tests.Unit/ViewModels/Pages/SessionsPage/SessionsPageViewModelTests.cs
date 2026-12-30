@@ -85,6 +85,20 @@ public class SessionsPageViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public Task Only_another_account_signing_in_reads_the_page_again() => Run(async (sessions, _, _, page) => {
+        sessions.ViewerUserIdSubject.OnNext("u1");
+        sessions.ViewerUserIdSubject.OnNext(null);
+        sessions.ViewerUserIdSubject.OnNext("u1");
+        await Assert.That(sessions.PageCalls).Count().IsEqualTo(1);
+
+        sessions.Page = _ => new([], 0);
+        sessions.ViewerUserIdSubject.OnNext("u2");
+        await Assert.That(sessions.PageCalls).Count().IsEqualTo(2);
+        await Assert.That(page.DateSections).IsEmpty();
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public Task A_failed_first_page_drops_the_last_scopes_count() => Run(async (sessions, filter, _, page) => {
         await Assert.That(page.Count).IsEqualTo("49 sessions");
         sessions.Page = _ => new(null, 0);

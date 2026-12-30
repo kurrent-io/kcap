@@ -1138,6 +1138,9 @@ public class WorkspaceViewModelTests {
             await Assert.That(vm.ShowsChat).IsFalse();
             await Assert.That(pane.Chat.Items.OfType<AssistantTextItem>().Single().Text).IsEqualTo("Found the chat surfaces");
             await Assert.That(vm.Chat.Items.OfType<AssistantTextItem>()).IsEmpty();
+
+            vm.ShowChat();
+            await Assert.That(vm.ShowsChat).IsTrue();
             await vm.TeardownAsync();
         });
     }

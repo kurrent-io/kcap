@@ -64,9 +64,6 @@
         <Style Selector="views|LaunchComposerView.compact WrapPanel#ChipsRow">
             <Setter Property="IsVisible" Value="False" />
         </Style>
-        <Style Selector="views|LaunchComposerView.compact Border#GoalCard:focus-within">
-            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
-        </Style>
         <Style Selector="views|LaunchComposerView.compact Border#GoalCard">
             <Setter Property="Padding" Value="14,12,10,10" />
         </Style>

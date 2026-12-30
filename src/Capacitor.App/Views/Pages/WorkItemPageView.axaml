@@ -701,7 +701,7 @@
                 </Canvas>
             </Border>
         </Canvas>
-        <Border Background="#80000000"
+        <Border Background="{DynamicResource KcapModernBackdropScrimBrush}"
                 IsVisible="{Binding DropPrompt, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
             <Border Width="400" Padding="20" CornerRadius="10" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Center"
                     BoxShadow="0 10 28 0 #80000000" Background="{StaticResource KcapSurfaceRaisedBrush}" BorderBrush="{StaticResource KcapBorderStrongBrush}">

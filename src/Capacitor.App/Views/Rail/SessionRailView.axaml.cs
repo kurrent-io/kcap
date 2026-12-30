@@ -23,7 +23,7 @@ public partial class SessionRailView : UserControl, IRowDropSurface {
         KeyboardDismissible(RailHelpButton);
         KeyboardDismissible(RailNewWorkItemButton);
         foreach (var anchor in new[] { RailFilterButton, RailGroupButton, RailSortButton, RailScopeButton, RailStateButton, RailHarnessButton })
-            KeyboardDismissible(anchor, keyboardRing: false);
+            KeyboardDismissible(anchor);
         RailKeyboard.Attach(RailGroups);
         RailGroups.AddHandler(PointerPressedEvent, OnRowsPointerPressed, RoutingStrategies.Tunnel);
         _ = new RowMenu(RailGroups, "railRow", row => (row, RailModel) switch {
@@ -88,12 +88,11 @@ public partial class SessionRailView : UserControl, IRowDropSurface {
         return first >= 0 && Row(first) is { Height: > 0 } candidate && candidate.Intersects(viewport);
     }
 
-    static void KeyboardDismissible(Button anchor, bool keyboardRing = true) {
+    static void KeyboardDismissible(Button anchor) {
         if (anchor.Flyout is not Flyout { Content: Control content } flyout) return;
 
-        NavigationMethod Method() => keyboardRing ? InputModality.Method() : NavigationMethod.Pointer;
-        flyout.Opened += (_, _) => FlyoutKeyboard.FocusFirstItem(content, Method());
-        content.AddHandler(KeyDownEvent, (_, e) => FlyoutKeyboard.DismissOnEscape(flyout, anchor, e, Method()), RoutingStrategies.Bubble);
+        flyout.Opened += (_, _) => FlyoutKeyboard.FocusFirstItem(content, InputModality.Method());
+        content.AddHandler(KeyDownEvent, (_, e) => FlyoutKeyboard.DismissOnEscape(flyout, anchor, e, InputModality.Method()), RoutingStrategies.Bubble);
     }
 
     SessionRailViewModel? RailModel => (DataContext as MainWindowViewModel)?.Rail;

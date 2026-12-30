@@ -1724,6 +1724,27 @@ public class SessionRailViewModelTests {
         });
     }
 
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_refused_drop_goes_back_to_the_last_accepted_one() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var refusal = new TaskCompletionSource<bool>();
+            var answers = new Queue<Task<bool>>([Task.FromResult(true), refusal.Task]);
+            var (directory, sessions, rail) = BuildWithWorkItems((_, _) => answers.Dequeue(), (_, _) => Task.FromResult(true));
+            using (directory) using (sessions) using (rail) {
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)), Tracked("b", "WI-2", Noon.AddHours(-2)), Tracked("loose", null, Noon.AddHours(-3)));
+                bool Holds(string workItem) => Ids(rail.Groups.Single(g => g.WorkItemId == workItem)).Contains("loose");
+                rail.DropOn(["loose"], "WI-1")!();
+                rail.DropOn(["loose"], "WI-2")!();
+                await Assert.That(Holds("WI-2")).IsTrue();
+
+                refusal.SetResult(false);
+                await WorkspaceFixtures.WaitUntilAsync(() => Holds("WI-1"), what: "the refused drop moved back");
+                await Assert.That(Holds("WI-2")).IsFalse();
+            }
+        });
+    }
+
     /// A read that changes a work item but not the order of work items leaves the groups in place rather than rebuilding them.
     [Test]
     [NotInParallel("AvaloniaSession")]

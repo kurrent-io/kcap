@@ -109,6 +109,7 @@ public sealed partial class WorkItemPageViewModel {
         if (IsDisposed || !_pending.IsPendingOrder(order)) return;
         if (!recorded) {
             _pending.ForgetOrder();
+            Message = "Couldn't move that slice";
             Rebuild();
         }
         _rereads.OnNext(Unit.Default);

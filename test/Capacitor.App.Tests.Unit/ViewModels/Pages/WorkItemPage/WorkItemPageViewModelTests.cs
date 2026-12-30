@@ -317,7 +317,7 @@ public class WorkItemPageViewModelTests {
         await Assert.That(OnlyGroup(page).Status).IsEqualTo(WorkStatus.InReview);
     });
 
-    /// A refused order puts the slice back, with no message.
+    /// A refused order puts the slice back and says so.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task A_refused_order_puts_the_slice_back() => AvaloniaSession.WithImmediateRxScheduler(async () => {
@@ -328,7 +328,7 @@ public class WorkItemPageViewModelTests {
         Run(page, OnlyGroup(page).Parts[1], LucideIconKind.ArrowUp);
 
         await Assert.That(Ids(OnlyGroup(page))).IsEquivalentTo(["p1", "p2"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(page.Message).IsNull();
+        await Assert.That(page.Message).IsEqualTo("Couldn't move that slice");
     });
 
     /// What each drop sends: a slice onto another status's group takes that status once confirmed, a session onto
