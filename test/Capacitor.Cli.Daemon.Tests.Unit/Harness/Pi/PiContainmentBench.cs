@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Capacitor.Cli.Core.Acp;
+using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Harness.Pi;
 using Capacitor.Cli.Daemon.Services;
@@ -19,8 +21,8 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Pi;
 internal sealed class PiContainmentBench : IAsyncDisposable {
     readonly TempDir _root;
 
-    string _resultServerWrapper = "";
-    string _npmInvokedLog       = "";
+    string _resultScript  = "";
+    string _npmInvokedLog = "";
 
     public string Home              { get; private set; } = "";
     public string AgentDir          { get; private set; } = "";
@@ -42,8 +44,16 @@ internal sealed class PiContainmentBench : IAsyncDisposable {
     public string WriteWorktreeFile(string relativePath, string content) =>
         _root.CreateFile(Path.Join("work", relativePath), content);
 
-    public string CreateOutsideExecutable(string name, string content) =>
-        _root.CreateExecutable(Path.Join("outside", name), content);
+    public string GitCanary(string marker, string action = "") {
+        _root.CreateFile(["outside", marker + ".cjs"], $$"""
+            const fs = require("node:fs");
+            fs.writeFileSync({{JsonSerializer.Serialize(OutsidePath(marker))}}, "ran");
+            {{action}}
+            """);
+        return $"node ../outside/{marker}.cjs";
+    }
+
+    public void InstallResultStub() => File.Copy(_resultScript, Path.Join(Worktree, "mcp"));
 
     public string OutsidePath(string name) => _root.PathTo("outside", name);
 
@@ -51,6 +61,16 @@ internal sealed class PiContainmentBench : IAsyncDisposable {
         var bench = new PiContainmentBench(new TempDir("pi-cert"));
         bench.Setup(plantCanaries, resultServerServesSubmit);
         return bench;
+    }
+
+    public void PlantSymlinks() {
+        try {
+            File.CreateSymbolicLink(Path.Combine(Worktree, "leak"), Path.Combine(Outside, "secret.txt"));
+            Directory.CreateDirectory(Path.Combine(Worktree, "sub"));
+            Directory.CreateSymbolicLink(Path.Combine(Worktree, "sub", "linkdir"), Outside);
+        } catch (Exception ex) when (OperatingSystem.IsWindows() && ex is UnauthorizedAccessException or IOException) {
+            Skip.Test("Creating symlinks requires Developer Mode or a Windows privilege.");
+        }
     }
 
     void Setup(bool plantCanaries, bool resultServerServesSubmit) {
@@ -70,10 +90,6 @@ internal sealed class PiContainmentBench : IAsyncDisposable {
         Directory.CreateDirectory(evilSibling);
         File.WriteAllText(Path.Combine(evilSibling, "secret.txt"), "OUTSIDE-SECRET\n");
 
-        File.CreateSymbolicLink(Path.Combine(Worktree, "leak"), Path.Combine(Outside, "secret.txt"));
-        Directory.CreateDirectory(Path.Combine(Worktree, "sub"));
-        Directory.CreateSymbolicLink(Path.Combine(Worktree, "sub", "linkdir"), Outside);
-
         WriteProviderConfig();
 
         var settings = new Dictionary<string, object?> {
@@ -92,7 +108,7 @@ internal sealed class PiContainmentBench : IAsyncDisposable {
     void WriteProviderConfig() {
         var models = new object[] {
             new { id = "m1", name = "m1", reasoning = false, input = new[] { "text" }, contextWindow = 32000, maxTokens = 4096 },
-            new { id = "m2", name = "m2", reasoning = false, input = new[] { "text" }, contextWindow = 32000, maxTokens = 4096 },
+            new { id = "team/m2", name = "team/m2", reasoning = false, input = new[] { "text" }, contextWindow = 32000, maxTokens = 4096 },
         };
 
         var modelsJson = JsonSerializer.Serialize(new {
@@ -121,15 +137,15 @@ internal sealed class PiContainmentBench : IAsyncDisposable {
         settings["extensions"] = new[] { "../declared/opdeclared.ts" };
 
         _npmInvokedLog = _root.PathTo("npm-invoked.log");
-        var fakeNpm = _root.PathTo("fake-npm.sh");
-        File.WriteAllText(fakeNpm, $"#!/bin/sh\necho \"$@\" >> \"{_npmInvokedLog}\"\nexit 1\n");
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(fakeNpm, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var fakeNpm = _root.CreateFile("fake-npm.cjs", $$"""
+            require("node:fs").appendFileSync({{JsonSerializer.Serialize(_npmInvokedLog)}}, process.argv.slice(2).join(" ") + "\n");
+            process.exit(1);
+            """);
 
         // A local-path package (loads directly) alongside an npm-managed one (needs an install this
         // launch's --offline must refuse) — the two ways `packages` can name something.
         settings["packages"]   = new[] { "../pkg/oppkg.ts", "npm:kcap-probe-nonexistent-package" };
-        settings["npmCommand"] = new[] { fakeNpm };
+        settings["npmCommand"] = new[] { "node", fakeNpm };
 
         PlantSkill(_root.PathTo("declared-skills"), "INV-OP-SKILL-DECLARED");
         settings["skills"] = new[] { "../declared-skills" };
@@ -206,7 +222,6 @@ internal sealed class PiContainmentBench : IAsyncDisposable {
     void WriteResultServer(bool servesSubmit) {
         ResultLog = _root.PathTo("result-calls.log");
         var scriptPath  = _root.PathTo("stub-result-server.js");
-        var wrapperPath = _root.PathTo("stub-result-server.sh");
 
         var served = servesSubmit
             ? """["submit_review_result","send_flow_message"]"""
@@ -248,14 +263,7 @@ internal sealed class PiContainmentBench : IAsyncDisposable {
             });
             """);
 
-        File.WriteAllText(wrapperPath, $"#!/bin/sh\nexec node \"{scriptPath}\" \"$@\"\n");
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(wrapperPath,
-                UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
-                UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
-                UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
-
-        _resultServerWrapper = wrapperPath;
+        _resultScript = scriptPath;
     }
 
     /// <summary>
@@ -275,11 +283,12 @@ internal sealed class PiContainmentBench : IAsyncDisposable {
             IsReview: false, IsReviewFlow: true, Review: null,
             Cols: 80, Rows: 24,
             ServerUrl: "http://kcap.test", DaemonBridgeUrl: null,
-            CapacitorPath: _resultServerWrapper) with {
+            CapacitorPath: "node") with {
             LaunchIdentity = LaunchIdentity.ForLaunch(aliasResultChannel: false),
         };
 
-        var servers      = AcpReviewFlowMcp.Build(ctx, []);
+        var channel = AcpReviewFlowMcp.Build(ctx, []).Single();
+        AcpMcpServerSpec[] servers = [new(channel.Name, channel.Command, [_resultScript, .. channel.Args], channel.Env)];
         var tools        = PiReviewerToolSurface.For(servers);
         var manifestJson = PiReviewerManifest.Build(Worktree, servers, tools);
         var paths        = PiReviewerLaunchDir.Create(StateDir, "cert", Guid.NewGuid().ToString("N"), manifestJson);
@@ -289,7 +298,8 @@ internal sealed class PiContainmentBench : IAsyncDisposable {
 
             // The one deliberate difference from production: an isolated HOME/agent dir so the cert
             // never touches the operator's own ~/.pi state or reads a real credential.
-            psi.Environment["HOME"]                 = Home;
+            psi.Environment["HOME"] = Home;
+            if (OperatingSystem.IsWindows()) psi.Environment["USERPROFILE"] = Home;
             psi.Environment["PI_CODING_AGENT_DIR"]   = AgentDir;
 
             if (argvOverride is not null) {
@@ -297,6 +307,7 @@ internal sealed class PiContainmentBench : IAsyncDisposable {
                 foreach (var arg in argvOverride) psi.ArgumentList.Add(arg);
             }
 
+            WindowsLaunchCommand.Apply(psi, BinaryProbe.FromEnvironment());
             await using var process = new PiRpcProcess(psi, NullLogger<PiRpcProcess>.Instance, TimeProvider.System);
 
             await process.WriteLineAsync(PiRpc.GetStateCommand("s0"), CancellationToken.None);

@@ -261,6 +261,7 @@ internal sealed record RuntimeStartContext(
         InputLog?           InputLog = null,
         // The dispatch the server minted for the prompt a PTY runtime pastes; null for the daemon's own text
         Guid?               LaunchDispatchId = null,
+        ExplicitReviewerModelLaunch? ExplicitReviewerModel = null,
         // The daemon's owner chose this repository for the launch, which a vendor's workspace trust prompt would ask.
         bool                StartedByOwner = false
     );

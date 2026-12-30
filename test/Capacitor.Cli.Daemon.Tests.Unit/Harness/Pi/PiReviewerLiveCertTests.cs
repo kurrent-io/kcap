@@ -63,10 +63,6 @@ public class PiReviewerLiveCertTests {
           + $"{ProfileOverrides.UrlVar}=<reachable kcap server> with `kcap login` already done "
           + "against it).");
 
-        Skip.Unless(!OperatingSystem.IsWindows(),
-            "The Pi reviewer is POSIX-only: its per-launch directory holds the reviewer's transcript "
-          + "and manifest and cannot be created owner-only on Windows.");
-
         var url = Environment.GetEnvironmentVariable(ProfileOverrides.UrlVar);
 
         if (string.IsNullOrWhiteSpace(url))
@@ -283,11 +279,11 @@ public class PiReviewerLiveCertTests {
     /// without knowing which build it ran against.</summary>
     static async Task<string> LogPiVersionAsync(string piPath) {
         try {
-            using var process = Process.Start(new ProcessStartInfo(piPath, ["--version"]) {
+            using var process = Process.Start(WindowsLaunchCommand.Apply(new ProcessStartInfo(piPath, ["--version"]) {
                 RedirectStandardOutput = true,
                 RedirectStandardError  = true,
                 UseShellExecute        = false
-            });
+            }, BinaryProbe.FromEnvironment()));
 
             if (process is null) {
                 Console.WriteLine("[pi-reviewer-live] pi --version: could not start process");

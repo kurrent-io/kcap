@@ -241,6 +241,8 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
     /// the orchestrator reads this as confirmation Pi actually applied it.</summary>
     public string? ResolvedModel => _resolvedModel;
 
+    internal string? ConfirmedProviderModel { get; private set; }
+
     public ChannelReader<AcpEventEnvelope> Envelopes => _transcript.Reader;
 
     public int DroppedCanonicalEnvelopes => _transcript.DroppedCanonical;
@@ -568,6 +570,9 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
         // HandleEvent's `_resolvedModel ?? _requestedModel`) is a SEPARATE, intentional concern: a
         // display fallback for envelope.Model, not the authoritative ResolvedModel this field feeds.
         _resolvedModel = ExtractModelId(data.Value);
+        if (data.Value.Obj("model") is { } model && model.Str("provider") is { Length: > 0 } provider
+            && model.Str("id") is { Length: > 0 } id)
+            ConfirmedProviderModel = $"{provider}/{id}";
 
         // Pi may already be mid-turn when we attach (a resumed session), so the initial busy state
         // comes from the handshake, not from having observed an agent_start we were never running

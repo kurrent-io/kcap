@@ -114,8 +114,11 @@ mcp flows:
   server rejects a vendor no connected daemon advertises as an unattended reviewer
   with `reviewer_vendor_unavailable`, rather than silently substituting another.
   A `model` override requires a server on the v3 flow-start protocol and a daemon
-  advertising a runtime model resolver for that vendor; otherwise the reviewer runs
-  on the vendor's default model. `default`/`auto` are rejected as model values.
+  advertising a runtime model resolver for that vendor. Omit `model` to use the
+  configured default. `default` and `auto` are rejected as model values.
+  For `vendor: pi`, pass the exact `provider/id` from the daemon's Pi catalog,
+  including any slashes in the id. Pi must confirm the selection before it
+  receives the review prompt.
 
   Claude Code auto-registers `kcap-flows` via the plugin's `.mcp.json`.
   `kcap setup` / `kcap plugin install --codex` register it conservatively

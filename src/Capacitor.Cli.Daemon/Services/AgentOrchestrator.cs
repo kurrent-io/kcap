@@ -3490,6 +3490,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 PersistenceProbe: () => _agents.TryGetValue(agentId, out var bound) ? bound.AcpForwarder?.Forwarder : null,
                 Account: account,
                 LaunchDispatchId: cmd.LaunchDispatchId,
+                ExplicitReviewerModel: cmd.ExplicitReviewerModel,
                 StartedByOwner: cmd.StartedByOwner is true
             );
 
