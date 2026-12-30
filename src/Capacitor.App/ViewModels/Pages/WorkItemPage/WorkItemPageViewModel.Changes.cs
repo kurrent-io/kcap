@@ -20,11 +20,12 @@ public sealed partial class WorkItemPageViewModel {
 
     async Task<SessionRenameResult> SaveAsync(Func<Task<bool>> send, Action showSaved, string saved) {
         Message = null;
-        if (!await send()) return new SessionRenameResult(false, null, null);
-        if (IsDisposed) return new SessionRenameResult(true, saved, null);
-        showSaved();
+        var recorded = await send();
+        var result = recorded ? new SessionRenameResult(true, saved, null) : new SessionRenameResult(false, null, null);
+        if (IsDisposed) return result;
+        if (recorded) showSaved();
         _rereads.OnNext(Unit.Default);
-        return new SessionRenameResult(true, saved, null);
+        return result;
     }
 
     Task MakePartAsync(WorkItemPageLooseEnd looseEnd) =>

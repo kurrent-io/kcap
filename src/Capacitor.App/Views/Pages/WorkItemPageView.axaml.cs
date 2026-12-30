@@ -135,7 +135,7 @@ public partial class WorkItemPageView : UserControl, IRowDropSurface {
         if (sender is not TextBox { DataContext: WorkItemPageStatusGroup { IsComposing: true } } box) return;
         Dispatcher.UIThread.Post(() => {
             if (!box.IsEffectivelyVisible) return;
-            box.Focus();
+            box.Focus(InputModality.Method());
             box.CaretIndex = box.Text?.Length ?? 0;
         }, DispatcherPriority.Loaded);
     }
@@ -163,7 +163,7 @@ public partial class WorkItemPageView : UserControl, IRowDropSurface {
     void OnAddSliceClick(object? sender, RoutedEventArgs e) {
         if (sender is not Button { CommandParameter: WorkStatus status } || status != _page?.Composing) return;
         Dispatcher.UIThread.Post(() => this.GetVisualDescendants().OfType<TextBox>()
-            .FirstOrDefault(box => box.Classes.Contains("composer") && box.IsEffectivelyVisible)?.Focus());
+            .FirstOrDefault(box => box.Classes.Contains("composer") && box.IsEffectivelyVisible)?.Focus(InputModality.Method()));
     }
 
     // Runs before the flyout hides: hiding detaches the row, and a command bound through the page would go with it.
@@ -189,7 +189,7 @@ public partial class WorkItemPageView : UserControl, IRowDropSurface {
     }, DispatcherPriority.Background);
 
     static void OnBlockerSearchAttached(object? sender, VisualTreeAttachmentEventArgs e) {
-        if (sender is TextBox { IsVisible: true } box) Dispatcher.UIThread.Post(() => box.Focus(), DispatcherPriority.Loaded);
+        if (sender is TextBox { IsVisible: true } box) Dispatcher.UIThread.Post(() => box.Focus(InputModality.Method()), DispatcherPriority.Loaded);
     }
 
     void OnBlockerPickerOpened(object? sender, EventArgs e) => _page?.HoldRebuilds(true);

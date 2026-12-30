@@ -63,7 +63,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     public string RepoLabel { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
     readonly ObservableAsPropertyHelper<bool> _showsRepo;
     /// The repository name moves onto the row when the groups no longer say it.
-    public bool ShowsRepo => _showsRepo.Value;
+    public bool ShowsRepo => _showsRepo?.Value ?? false;
     string? _partLabel;
     /// The part of the work item the row sits under, which takes the repository's place on the row.
     public string? PartLabel { get => _partLabel; private set => this.RaiseAndSetIfChanged(ref _partLabel, value); }
@@ -101,7 +101,6 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     readonly ObservableAsPropertyHelper<AgentStatusPresentation> _status;
     public AgentStatusPresentation Status => _status.Value;
 
-    // Held per row in memory, so a restart forgets what was unread.
     readonly ObservableAsPropertyHelper<bool> _isUnread;
     /// A turn finished and left the session waiting on the user since they last opened it.
     public bool IsUnread => _isUnread.Value;
@@ -147,7 +146,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             IObservable<IReadOnlySet<string>>? suggested = null,
             IObservable<IReadOnlySet<string>>? marked = null,
             IObservable<IReadOnlyDictionary<string, SessionWakeUps>>? wakeUps = null,
-            IObservable<SessionModelCatalog>? models = null) {
+            IObservable<SessionModelCatalog>? models = null, ISet<string>? unreadKeys = null) {
         _time = time;
         _row = new BehaviorSubject<AgentRow>(row).DisposeWith(_disposables);
         Id = row.Id;
@@ -206,9 +205,13 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             .ToProperty(this, x => x.Status, initialValue: SessionStatusDots.ForRow(row, pending: false))
             .DisposeWith(_disposables);
         _isUnread = this.WhenAnyValue(x => x.Status, x => x.IsSelected, (status, selected) => (status.Kind, selected))
-            .Scan((Unread: false, Kind: Status.Kind), (last, next) => (NextUnread(last.Unread, last.Kind, next.Kind, next.selected), next.Kind))
+            .Scan((Unread: unreadKeys?.Contains(Key) == true, Kind: Status.Kind), (last, next) => (NextUnread(last.Unread, last.Kind, next.Kind, next.selected), next.Kind))
             .Select(state => state.Unread)
             .DistinctUntilChanged()
+            .Do(unread => {
+                if (unread) unreadKeys?.Add(Key);
+                else unreadKeys?.Remove(Key);
+            })
             .ToProperty(this, x => x.IsUnread, initialValue: false)
             .DisposeWith(_disposables);
 
@@ -234,6 +237,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
                 part is null && mode != RailGrouping.Repository && current.RepoGroupLabel is { Length: > 0 } label && label != RepoIdentity.NoRepository.Label)
             .ToProperty(this, x => x.ShowsRepo, initialValue: false)
             .DisposeWith(_disposables);
+        this.WhenAnyValue(x => x.PartLabel, x => x.ShowsRepo).Subscribe(_ => RefreshMeta()).DisposeWith(_disposables);
 
         OpenCommand = ReactiveCommand.Create(() => {
             if (IsServer) openServer?.Invoke(row.Id);
@@ -265,6 +269,10 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     internal void ShowRenamed(string? title) {
         _renamedTo = title;
         UpdateFields(Row);
+    }
+
+    internal void ForgetRenamed(string? title) {
+        if (_renamedTo == title) ShowRenamed(null);
     }
 
     void UpdateFields(AgentRow row) {
@@ -308,21 +316,21 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
 
     void RefreshMeta() => Meta = MetaFor(_row.Value);
 
-    /// Every row shows the time the rail sorts by, in one format: when the session started under
-    /// Created, when it was last active otherwise. A live row adds its kind and borrow notes, and its
-    /// subagents. A remote registry row's registration time is neither, so it shows no time.
     string MetaFor(AgentRow row) {
         var created = AsUtc(row.CreatedAt);
         if (row.IsEndedSession && row.EndedAt is { } endedRaw)
-            return Since(_sort == RailSort.Created ? created : AsUtc(row.LastActivityAt ?? endedRaw));
+            return Join(Since(_sort == RailSort.Created ? created : AsUtc(row.LastActivityAt ?? endedRaw)), PlaceLabel);
         var kind = row.Kind is "agent" or "session" or AgentActionService.AttachedKind ? null : row.Kind;
         var borrowed = row.WorkLocation == WorkLocationText.Borrowed ? "borrowed" : null;
         var age = row.Origin == AgentOrigin.Remote ? null
             : Since(_sort == RailSort.Created ? created : AsUtc(row.LastActivityAt ?? row.CreatedAt));
         var live = SessionStatusDots.LiveSubagents(row.LiveSubagents, _work);
         var subagents = live > 0 ? $"{live} subagent{(live == 1 ? "" : "s")}" : null;
-        return Join(kind, borrowed, age, subagents);
+        return Join(kind, borrowed, age, subagents, PlaceLabel);
     }
+
+    string? PlaceLabel => PartLabel is { } part ? part == RailWorkItem.NoPart ? null : part
+        : ShowsRepo ? RepoLabel : null;
 
     string Since(DateTime utc) => RelativeTime.Ago(new DateTimeOffset(utc), _time.GetUtcNow(), _time.LocalTimeZone);
 

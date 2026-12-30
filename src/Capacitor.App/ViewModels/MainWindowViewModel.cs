@@ -1127,15 +1127,16 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
 
     /// Opens the work item's main chat with its page beside it; the page stays across the main area when the chat has no
     /// row to open.
-    void DockMainChat(WorkItemPageViewModel item, (string Id, AgentOrigin Origin)? row = null) {
+    bool DockMainChat(WorkItemPageViewModel item, (string Id, AgentOrigin Origin)? row = null) {
         if ((row ?? MainChatRow(item.MainChat)) is not { } open || !OpenSessionCore(open.Id, open.Origin, revealInRail: false)) {
             SetPageDocked(false);
             if (row is null && item.MainChat is { } unlisted) _ = DockUnlistedMainChatAsync(item, unlisted);
-            return;
+            return false;
         }
         CurrentWorkspace!.ShowChat();
         if (!IsSearchOpen) ReleasePinUnless(row is null ? SessionOfOpen() : item.MainChat);
         SetPageDocked(true);
+        return true;
     }
 
     /// A main chat the rail doesn't list, such as an older or a teammate's session, gets a row by pinning it, as opening
@@ -1156,7 +1157,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
             ReleaseUnopenedPin(sessionId, restore);
             return;
         }
-        DockMainChat(item, row);
+        if (!DockMainChat(item, row)) ReleaseUnopenedPin(sessionId, restore);
     }
 
     /// The launcher words a launch failure, and an open workspace covers the launcher. Only a

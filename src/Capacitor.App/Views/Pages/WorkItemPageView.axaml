@@ -33,7 +33,6 @@
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="HorizontalAlignment" Value="Left" />
             <Setter Property="HorizontalContentAlignment" Value="Left" />
-            <Setter Property="Cursor" Value="IBeam" />
         </Style>
         <Style Selector="Button.inlineEdit /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
@@ -62,7 +61,6 @@
             <Setter Property="HorizontalContentAlignment" Value="Left" />
             <Setter Property="Padding" Value="10,6" />
             <Setter Property="CornerRadius" Value="8" />
-            <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="Button.groupHead /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapRowHoverBrush}" />
@@ -76,9 +74,6 @@
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="Padding" Value="4,0,10,0" />
             <Setter Property="CornerRadius" Value="6" />
-        </Style>
-        <Style Selector="Button.partRow">
-            <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="Button.partRow:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.partRow:pressed /template/ ContentPresenter#PART_ContentPresenter,
@@ -167,12 +162,13 @@
         </Style>
         <!-- Geometry mirrors Button.partRow so the status glyph and title line up with the slices above. -->
         <Style Selector="Border.composerRow">
+            <Setter Property="views:FocusVisibleWithin.IsEnabled" Value="True" />
             <Setter Property="Padding" Value="3,0,6,0" />
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
         </Style>
-        <Style Selector="Border.composerRow:focus-within">
+        <Style Selector="Border.composerRow.focusVisibleWithin">
             <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
         </Style>
         <Style Selector="Button.composerStatus">
@@ -385,7 +381,7 @@
                                         AutomationProperties.Name="{Binding Label, StringFormat='Add slice to {0}'}"
                                         Command="{Binding $parent[local:WorkItemPageView].((workItemPage:WorkItemPageViewModel)DataContext).ComposeCommand}"
                                         CommandParameter="{Binding Status}" Click="OnAddSliceClick">
-                                    <views:AppIcon Kind="Plus" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
+                                    <views:AppIcon Kind="Plus" Size="16" Foreground="{StaticResource KcapMutedBrush}" />
                                 </Button>
                             </DataTemplate>
                             <DataTemplate x:DataType="workItemPage:WorkItemPageGroup">
@@ -506,8 +502,8 @@
                         IsVisible="{Binding CanResize}" ToolTip.Tip="{Binding ResizeLabel}"
                         AutomationProperties.Name="{Binding ResizeLabel, StringFormat='{}{0} the work item'}">
                     <Panel>
-                        <views:AppIcon Kind="Maximize2" Size="14" Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding Expands}" />
-                        <views:AppIcon Kind="Minimize2" Size="14" Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding !Expands}" />
+                        <views:AppIcon Kind="Maximize2" Size="16" Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding Expands}" />
+                        <views:AppIcon Kind="Minimize2" Size="16" Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding !Expands}" />
                     </Panel>
                 </Button>
             </Grid>
@@ -654,7 +650,7 @@
                                     <Button x:Name="AddPartButton" Classes="kcapGhost kcapIcon" ToolTip.Tip="Add slice"
                                             AutomationProperties.Name="Add slice" Command="{Binding ComposeCommand}"
                                             CommandParameter="{x:Static vm:WorkStatus.Open}" Click="OnAddSliceClick">
-                                        <views:AppIcon Kind="Plus" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
+                                        <views:AppIcon Kind="Plus" Size="16" Foreground="{StaticResource KcapMutedBrush}" />
                                     </Button>
                                 </StackPanel>
                             </Grid>
@@ -713,7 +709,7 @@
                     <TextBlock Text="{Binding DropPrompt}" TextWrapping="Wrap" FontSize="14" LineHeight="21"
                                Foreground="{StaticResource KcapTextBrush}" />
                     <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-                        <Button Classes="kcapChip" Content="Cancel" Command="{Binding CancelDropCommand}" IsCancel="True" />
+                        <Button Classes="kcapGhost" Content="Cancel" Command="{Binding CancelDropCommand}" IsCancel="True" />
                         <Button Classes="kcapPrimary" Content="Move" Command="{Binding ConfirmDropCommand}" IsDefault="True" />
                     </StackPanel>
                 </StackPanel>

@@ -1312,6 +1312,65 @@ public class SessionRailViewModelTests {
         });
     }
 
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_refused_session_rename_leaves_a_later_one_in_place() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var refusal = new TaskCompletionSource<SessionRenameResult>();
+            var notifier = new RecordingNotifier();
+            var (directory, sessions, rail) = BuildWithWorkItems(notifier: notifier, canRenameSession: _ => true,
+                renameSession: (_, title, _) => title == "First" ? refusal.Task : Task.FromResult(new SessionRenameResult(true, title, null)));
+            using (directory) using (sessions) using (rail) {
+                List(directory, sessions, Tracked("a", null, Noon.AddHours(-1)));
+                RailSessionViewModel Row() => rail.Groups.SelectMany(g => g.Sessions).Single();
+                foreach (var title in new[] { "First", "Second" }) {
+                    rail.MenuFor(Row()).Single(item => item.Label == "Rename").Run();
+                    Row().TitleEditor!.Draft = title;
+                    await Row().TitleEditor!.SaveCommand.Execute();
+                }
+
+                refusal.SetResult(new SessionRenameResult(false, null, null));
+                await WorkspaceFixtures.WaitUntilAsync(() => notifier.Notified.Count > 0, what: "the refusal settled");
+
+                await Assert.That(Row().Primary).IsEqualTo("Second");
+            }
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_work_item_lists_the_viewers_session_from_a_repository_outside_the_project() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var (directory, sessions, rail) = BuildWithWorkItems();
+            using (directory) using (sessions) using (rail) {
+                var elsewhere = new RepoSessionRepositoryDto { Hash = "other", Owner = "kurrent-io", Name = "docs" };
+                List(directory, sessions, Tracked("a", "WI-1", Noon.AddHours(-1)) with { Repo = elsewhere },
+                    Tracked("loose", null, Noon.AddHours(-2)) with { Repo = elsewhere });
+
+                await Assert.That(Ids(rail.WorkItemGroups.Single())).IsEquivalentTo(["a"]);
+                await Assert.That(rail.SessionGroups).IsEmpty();
+            }
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Changing_the_grouping_keeps_a_session_unread() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System);
+            static AgentRow Agent(bool awaitingInput) =>
+                AgentRow.FromLocal(Dto("a", "/repo") with { AwaitingInput = awaitingInput }, new RepoIdentity("path:/repo", "repo"));
+            directory.Rows.AddOrUpdate(Agent(awaitingInput: false));
+            directory.Rows.AddOrUpdate(Agent(awaitingInput: true));
+            await Assert.That(rail.Groups.Single().Sessions.Single().IsUnread).IsTrue();
+
+            rail.Grouping = RailGrouping.Date;
+
+            await Assert.That(rail.Groups.Single().Sessions.Single().IsUnread).IsTrue();
+        });
+    }
+
     /// A work item removed from the sidebar takes its sessions with it, including one filed under it later, and stays
     /// removed across preferences until restored.
     [Test]

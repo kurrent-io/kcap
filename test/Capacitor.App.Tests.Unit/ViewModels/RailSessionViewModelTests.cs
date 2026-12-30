@@ -833,8 +833,10 @@ public class RailSessionViewModelTests {
 
             await Assert.That(row.RepoLabel).IsEqualTo("kurrent-io/kcap-cli");
             await Assert.That(row.ShowsRepo).IsFalse();
+            await Assert.That(row.Meta).DoesNotContain("kurrent-io/kcap-cli");
             grouping.OnNext(RailGrouping.Date);
             await Assert.That(row.ShowsRepo).IsTrue();
+            await Assert.That(row.Meta).EndsWith(" · kurrent-io/kcap-cli");
 
             using var noRepo = new RailSessionViewModel(ServerRow(repoName: null), new BehaviorSubject<string?>(null), NoPending, NotStale,
                 _ => { }, _ => { }, At(Ended), grouping: grouping);

@@ -3017,7 +3017,7 @@ public class MainWindowViewModelTests {
             using var directory = new FakeAgentDirectory();
             using var sessions = new FakeServerSessionsService { PinGate = new() };
             var vm = NewVm(service, workspaceFactory: id => NewWorkspace(service, id), trackWorkspaceTeardown: teardown => _ = teardown(),
-                directory: directory, sessions: sessions, mainSessions: mainSessions,
+                originOf: _ => null, directory: directory, sessions: sessions, mainSessions: mainSessions,
                 pages: key => key is PageKey.WorkItem { Id: var id }
                     ? new WorkItemPageViewModel(id, new FakeWorkItemPageApi(), directory, TimeProvider.System, new HashSet<string>())
                     : null);
@@ -3031,6 +3031,30 @@ public class MainWindowViewModelTests {
             await Assert.That(vm.CurrentWorkspace?.AgentId).IsEqualTo(hidden ? null : "a1");
             await Assert.That(sessions.PinnedSessionId).IsEqualTo(hidden ? null : "s1");
             vm.CloseWorkspace();
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_main_chat_that_cannot_open_is_not_left_pinned() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var service = new FakeDaemonClientService();
+            using var tmp = TempDir.WithPathTo("app-state.json", out var path);
+            var mainSessions = new WorkItemMainSessions(new AppStateStore(path));
+            mainSessions.Set("w1", "s1");
+            using var directory = new FakeAgentDirectory();
+            using var sessions = new FakeServerSessionsService { PinGate = new() };
+            var vm = NewVm(service, originOf: _ => null, remoteWorkspaceFactory: _ => null, directory: directory, sessions: sessions, mainSessions: mainSessions,
+                pages: key => key is PageKey.WorkItem { Id: var id }
+                    ? new WorkItemPageViewModel(id, new FakeWorkItemPageApi(), directory, TimeProvider.System, new HashSet<string>())
+                    : null);
+            await vm.OpenWorkItemCommand.Execute("w1").ToTask();
+
+            directory.SessionRows["s1"] = ("a1", AgentOrigin.Remote);
+            sessions.PinGate!.SetResult(PinOutcome.Pinned);
+
+            await Assert.That(vm.CurrentWorkspace).IsNull();
+            await Assert.That(sessions.PinnedSessionId).IsNull();
         });
     }
 

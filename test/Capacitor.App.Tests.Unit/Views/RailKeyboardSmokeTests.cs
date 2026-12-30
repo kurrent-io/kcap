@@ -28,12 +28,18 @@ public class RailKeyboardSmokeTests {
         _ => control?.Name,
     };
 
-    static async Task WithRailAsync(Func<Window, Control, Task> body) {
+    static async Task WithRailAsync(Func<Window, Control, Task> body, RailWorkItem? workItem = null) {
         var service = new FakeDaemonClientService();
         service.SnapshotsSubject.OnNext(Snap(connection: "connected"));
         service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, null));
         using var directory = new FakeAgentDirectory();
-        using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System);
+        using var sessions = new FakeServerSessionsService();
+        sessions.ViewerIdsSubject.OnNext(new HashSet<string> { "me" });
+        using var rail = workItem is null
+            ? new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System)
+            : new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System, sessions: sessions,
+                preferences: RailPreferences.Default with { Project = new RailProject("p", "P", ["h"]) },
+                readWorkItems: (_, _) => Task.FromResult<RailWorkItems?>(new(true, [workItem])));
         rail.State = RailState.All;
         var now = DateTime.UtcNow;
         AgentRow Row(string id, string title, string repo, int minutesAgo) => AgentRow.FromLocal(
@@ -95,6 +101,20 @@ public class RailKeyboardSmokeTests {
         Press(window, PhysicalKey.ArrowRight);
         await Assert.That(group.IsExpanded).IsTrue();
     }));
+
+    [Test]
+    public Task Right_unfolds_a_work_item_and_left_folds_it() => AvaloniaSession.RunOnUiAsync(() => WithRailAsync(async (window, list) => {
+        var header = list.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "RailWorkItemHeader" && b.IsEffectivelyVisible);
+        header.Focus(NavigationMethod.Tab);
+        Pump(window);
+        var group = (RailGroupViewModel)header.DataContext!;
+
+        Press(window, PhysicalKey.ArrowRight);
+        await Assert.That(group.IsExpanded).IsTrue();
+        Press(window, PhysicalKey.ArrowLeft);
+        await Assert.That(group.IsExpanded).IsFalse();
+        await Assert.That(Describe(Focused(window))).IsEqualTo("header:Checkout");
+    }, new RailWorkItem("WI-1", "Checkout", 0, 0, new Dictionary<string, string>(), [], CreatedBy: "me")));
 
     [Test]
     public Task Tab_leaves_the_list_from_any_row() => AvaloniaSession.RunOnUiAsync(() => WithRailAsync(async (window, list) => {

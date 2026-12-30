@@ -37,10 +37,10 @@ public sealed class RowMenu {
         _flyout.Content = _items;
         // Focused once the items are realized, so Escape reaches the menu; a keyboard-opened menu rings its first item.
         _flyout.Opened += (_, _) => Dispatcher.UIThread.Post(
-            () => FlyoutKeyboard.FocusFirstItem(_items, InputModality.Method(NavigationMethod.Directional)), DispatcherPriority.Loaded);
+            () => FlyoutKeyboard.FocusFirstItem(_items, InputModality.Method()), DispatcherPriority.Loaded);
         _flyout.Closed += (_, _) => _anchor?.Classes.Remove(OpenClass);
         _items.AddHandler(InputElement.KeyDownEvent,
-            (_, e) => FlyoutKeyboard.DismissOnEscape(_flyout, (Control?)_anchor ?? _list, e, InputModality.Method(NavigationMethod.Directional)), RoutingStrategies.Bubble);
+            (_, e) => FlyoutKeyboard.DismissOnEscape(_flyout, (Control?)_anchor ?? _list, e, InputModality.Method()), RoutingStrategies.Bubble);
         list.AddHandler(Control.ContextRequestedEvent, OnContextRequested);
     }
 

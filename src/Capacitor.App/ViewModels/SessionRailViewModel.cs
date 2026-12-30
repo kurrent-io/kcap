@@ -77,8 +77,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     readonly BehaviorSubject<string?> _selectedSessionKeyChanges = new(null);
     readonly BehaviorSubject<string?> _selectedWorkItemChanges = new(null);
     readonly BehaviorSubject<string?> _openSessionKeyChanges = new(null);
-    // Project, removed and open row: what every row passes. Sessions outside work items also pass the Status filter.
-    readonly BehaviorSubject<Func<AgentRow, bool>> _baseFilter;
+    readonly BehaviorSubject<Func<AgentRow, bool>> _workItemRowFilter;
     readonly BehaviorSubject<Func<AgentRow, bool>> _stateFilter;
     readonly BehaviorSubject<RailState> _stateChanges;
     HashSet<string> _hiddenHarnesses;
@@ -94,6 +93,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     readonly BehaviorSubject<IReadOnlyDictionary<string, string>> _workItemOf = new(FrozenDictionary<string, string>.Empty);
     // Work item rows start folded; the ones opened stay open for the life of the app.
     readonly HashSet<string> _openWorkItems = new(StringComparer.Ordinal);
+    readonly HashSet<string> _unreadKeys = new(StringComparer.Ordinal);
     // The last read of a project's open work items, in the server's order.
     IReadOnlyList<RailWorkItem> _read = [];
     string? _readProject;
@@ -620,7 +620,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         ResetFiltersCommand = ReactiveCommand.Create(ResetFilters).DisposeWith(_disposables);
         OpenPreviousSessionCommand = ReactiveCommand.Create(() => { OpenAdjacent(-1); }).DisposeWith(_disposables);
         OpenNextSessionCommand = ReactiveCommand.Create(() => { OpenAdjacent(1); }).DisposeWith(_disposables);
-        _baseFilter = new BehaviorSubject<Func<AgentRow, bool>>(BaseFilter()).DisposeWith(_disposables);
+        _workItemRowFilter = new BehaviorSubject<Func<AgentRow, bool>>(RowFilter(project: null)).DisposeWith(_disposables);
         _stateFilter = new BehaviorSubject<Func<AgentRow, bool>>(StateFilter()).DisposeWith(_disposables);
         _stateChanges = new BehaviorSubject<RailState>(_state).DisposeWith(_disposables);
         _rowComparer = new BehaviorSubject<IComparer<RailSessionViewModel>>(RowComparer(_sort, _descending)).DisposeWith(_disposables);
@@ -633,7 +633,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         _disposables.Add(_workItems);
         _disposables.Add(_workItemOf);
         if (shownRows is not null)
-            _stateFilter.CombineLatest(_baseFilter, _workItemOf, (state, all, workItemOf) => (Func<AgentRow, bool>)(row =>
+            _stateFilter.CombineLatest(_workItemRowFilter, _workItemOf, (state, all, workItemOf) => (Func<AgentRow, bool>)(row =>
                     state(row) || all(row) && row.SessionId is { } id && workItemOf.ContainsKey(id)))
                 .Subscribe(shownRows.OnNext).DisposeWith(_disposables);
         directory.Rows.Connect().Subscribe(NoteArrivals).DisposeWith(_disposables);
@@ -766,7 +766,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
                     if (expanded) _collapsed.Remove(g.Key);
                     else _collapsed.Add(g.Key);
                     Persist();
-                }, ageTicks, openServerSession, _groupingChanges, _rowComparer, _sortChanges, models: models, suggested: suggested, marked: _marked, wakeUps: wakeUpMap))
+                }, ageTicks, openServerSession, _groupingChanges, _rowComparer, _sortChanges, models: models, suggested: suggested, marked: _marked, wakeUps: wakeUpMap, unreadKeys: _unreadKeys))
             .DisposeMany()
             .SortAndBind(_sessionGroupsSource, _groupComparer)
             .Subscribe()
@@ -775,7 +775,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             .TransformWithInlineUpdate(item => {
                 var key = WorkItemKey(item.Id);
                 var rows = directory.Rows.Connect()
-                    .Filter(_baseFilter.CombineLatest(_workItemOf, (all, workItemOf) => (Func<AgentRow, bool>)(row =>
+                    .Filter(_workItemRowFilter.CombineLatest(_workItemOf, (all, workItemOf) => (Func<AgentRow, bool>)(row =>
                         all(row) && row.SessionId is { } id && workItemOf.GetValueOrDefault(id) == item.Id)))
                     .ObserveOn(RxSchedulers.MainThreadScheduler);
                 return new RailGroupViewModel(
@@ -784,7 +784,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
                         if (expanded) _openWorkItems.Add(key);
                         else _openWorkItems.Remove(key);
                     }, ageTicks, openServerSession, Observable.Return(RailGrouping.None), _rowComparer, _sortChanges, item,
-                    models: models, marked: _marked, wakeUps: wakeUpMap, selectedWorkItem: _selectedWorkItemChanges, openSessionKey: _openSessionKeyChanges);
+                    models: models, marked: _marked, wakeUps: wakeUpMap, selectedWorkItem: _selectedWorkItemChanges, openSessionKey: _openSessionKeyChanges, unreadKeys: _unreadKeys);
             }, (group, item) => group.UpdateWorkItem(item))
             .DisposeMany()
             .FilterOnObservable(group => group.IsListed)
@@ -1020,7 +1020,11 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
 
     void BeginRename(AgentRow row) {
         if (_renameSession is not { } rename || Groups.SelectMany(g => g.Sessions).FirstOrDefault(r => r.Key == row.Key) is not { } shown) return;
-        BeginRename(row.Title ?? "", "session", shown.ShowRenamed, title => rename(row, title, CancellationToken.None),
+        string? mine = null;
+        BeginRename(row.Title ?? "", "session", title => {
+            if (title is null) shown.ForgetRenamed(mine);
+            else shown.ShowRenamed(mine = title);
+        }, title => rename(row, title, CancellationToken.None),
             editor => shown.TitleEditor = editor);
     }
 
@@ -1245,13 +1249,12 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         item.CreatedBy is { } creator ? _viewerIds.Contains(creator) : _created.Contains(item.Id);
 
     void Refilter() {
-        _baseFilter.OnNext(BaseFilter());
+        _workItemRowFilter.OnNext(RowFilter(project: null));
         _stateFilter.OnNext(StateFilter());
     }
 
-    Func<AgentRow, bool> BaseFilter() {
+    Func<AgentRow, bool> RowFilter(RailProject? project) {
         var selected = _openSessionKey;
-        var project = _shownProject;
         var removed = _removed.ToFrozenSet(StringComparer.Ordinal);
         var hidden = _hiddenByWorkItem;
         return row => RailSessionViewModel.SelectionKey(row) == selected
@@ -1260,7 +1263,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     }
 
     Func<AgentRow, bool> StateFilter() {
-        var all = BaseFilter();
+        var all = RowFilter(_shownProject);
         var state = _state;
         var selected = _openSessionKey;
         IReadOnlySet<string>? shown = _hiddenHarnesses.Count == 0 ? null

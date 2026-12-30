@@ -13,6 +13,7 @@ namespace Capacitor.App.Views;
 /// Enter and Space are the buttons' own. Tabbing in lands on the open session's row when it shows.
 public static class RailKeyboard {
     const string Header = "railRepoHeader";
+    const string WorkItemHeader = "railWorkItemHeader";
     const string Row = "railRow";
     const string PullRequest = "railPr";
 
@@ -21,9 +22,11 @@ public static class RailKeyboard {
         list.AddHandler(InputElement.GotFocusEvent, (_, e) => OnGotFocus(list, e), RoutingStrategies.Bubble);
     }
 
+    static bool IsHeader(Button button) => button.Classes.Contains(Header) || button.Classes.Contains(WorkItemHeader);
+
     static List<Button> Stops(Control list) => [
         .. list.GetVisualDescendants().OfType<Button>()
-            .Where(b => b is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true } && (b.Classes.Contains(Header) || b.Classes.Contains(Row))),
+            .Where(b => b is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true } && (IsHeader(b) || b.Classes.Contains(Row))),
     ];
 
     static void OnGotFocus(Control list, FocusChangedEventArgs e) {
@@ -49,7 +52,7 @@ public static class RailKeyboard {
             Key.Left when strip is not null => strip.Links.TakeWhile(l => !ReferenceEquals(l, focused)).LastOrDefault() ?? row,
             Key.Right when strip is not null => strip.Links.SkipWhile(l => !ReferenceEquals(l, focused)).ElementAtOrDefault(1),
             Key.Left when Fold(list, focused, expand: false) => focused,
-            Key.Left when focused.Classes.Contains(Row) => stops.Take(at).LastOrDefault(b => b.Classes.Contains(Header)),
+            Key.Left when !IsHeader(focused) && focused.Classes.Contains(Row) => stops.Take(at).LastOrDefault(IsHeader),
             Key.Right when Fold(list, focused, expand: true) => focused,
             Key.Right when focused.Classes.Contains(Row) => StripOf(focused)?.Links.FirstOrDefault(),
             _ => null,
@@ -67,10 +70,10 @@ public static class RailKeyboard {
     // Folds or unfolds the focused group header; false when it is not a header or already in that state.
     // Folding rebuilds the header, so focus is put back on the group's new header once layout has run.
     static bool Fold(Control list, Button focused, bool expand) {
-        if (!focused.Classes.Contains(Header) || focused.DataContext is not RailGroupViewModel group || group.IsExpanded == expand) return false;
+        if (!IsHeader(focused) || focused.DataContext is not RailGroupViewModel group || group.IsExpanded == expand) return false;
         group.ToggleCommand.Execute().Subscribe();
         Dispatcher.UIThread.Post(() => {
-            if (Stops(list).FirstOrDefault(b => b.Classes.Contains(Header) && ReferenceEquals(b.DataContext, group)) is { IsFocused: false } header)
+            if (Stops(list).FirstOrDefault(b => IsHeader(b) && ReferenceEquals(b.DataContext, group)) is { IsFocused: false } header)
                 header.Focus(InputModality.Method(NavigationMethod.Directional));
         }, DispatcherPriority.Loaded);
         return true;

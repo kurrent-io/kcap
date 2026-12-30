@@ -41,7 +41,7 @@
                             Command="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem.NewChatCommand, FallbackValue={x:Null}}"
                             IsVisible="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).DockedWorkItem, Converter={x:Static ObjectConverters.IsNotNull}}"
                             ToolTip.Tip="New chat" AutomationProperties.Name="New chat">
-                        <views:AppIcon Kind="MessageSquarePlus" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
+                        <views:AppIcon Kind="MessageSquarePlus" Size="16" Foreground="{StaticResource KcapMutedBrush}" />
                     </Button>
                     <Border x:Name="SurfaceSwitch" Classes="kcapSegment workspaceSegment" IsVisible="{Binding ShowsSurfaceSwitch}">
                         <StackPanel Orientation="Horizontal" Spacing="2">

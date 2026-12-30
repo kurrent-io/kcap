@@ -335,7 +335,7 @@
             <Border Classes="railGroup" Classes.workItem="{Binding IsWorkItem}" Classes.expanded="{Binding IsExpanded}">
                 <StackPanel>
                     <Panel Classes="railWorkItemHead" Classes.selected="{Binding IsSelected}" IsVisible="{Binding IsWorkItem}">
-                    <Button x:Name="RailWorkItemHeader" Classes="railRow" Classes.selected="{Binding IsSelected}"
+                    <Button x:Name="RailWorkItemHeader" Classes="railRow railWorkItemHeader" Classes.selected="{Binding IsSelected}"
                             Command="{Binding $parent[rail:SessionRailView].((vm:MainWindowViewModel)DataContext).OpenWorkItemCommand, FallbackValue={x:Null}}"
                             CommandParameter="{Binding WorkItemId}"
                             HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
@@ -363,7 +363,7 @@
                             CommandParameter="{Binding}"
                             IsVisible="{Binding $parent[rail:SessionRailView].((vm:MainWindowViewModel)DataContext).Home.NextWork.ServesLaunches, FallbackValue=False}"
                             ToolTip.Tip="New session in this work item" AutomationProperties.Name="New session in this work item">
-                        <views:AppIcon Kind="Plus" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
+                        <views:AppIcon Kind="Plus" Size="16" Foreground="{StaticResource KcapMutedBrush}" />
                     </Button>
                     </Panel>
                     <Grid Classes="railSectionDivider" IsVisible="{Binding ShowsSectionDivider}" ColumnDefinitions="Auto,*">
@@ -743,13 +743,13 @@
                                     DataContext="{Binding Rail}" x:DataType="vm:SessionRailViewModel"
                                     Classes.expanded="{Binding AnyWorkItemExpanded}" Command="{Binding ToggleAllWorkItemsExpandedCommand}"
                                     IsVisible="{Binding !!WorkItemGroups.Count, FallbackValue=False}">
-                                <views:AppIcon Size="14" />
+                                <views:AppIcon Size="16" />
                             </Button>
                             <Button x:Name="RailNewWorkItemButton" Grid.Column="2" Classes="kcapGhost kcapIcon"
                                     DataContext="{Binding Rail}" x:DataType="vm:SessionRailViewModel"
                                     IsVisible="{Binding OffersCreateWorkItem, FallbackValue=False}"
                                     ToolTip.Tip="New work item" AutomationProperties.Name="New work item">
-                                <views:AppIcon Kind="Plus" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
+                                <views:AppIcon Kind="Plus" Size="16" Foreground="{StaticResource KcapMutedBrush}" />
                                 <Button.Flyout>
                                     <Flyout Placement="BottomEdgeAlignedLeft" VerticalOffset="4" FlyoutPresenterClasses="kcapPanel sidePaneFlyout">
                                         <StackPanel Spacing="8" Margin="8" Width="260">
@@ -789,14 +789,14 @@
                                 DataContext="{Binding Rail}" x:DataType="vm:SessionRailViewModel"
                                 Classes.expanded="{Binding AnyExpanded}" Command="{Binding ToggleAllExpandedCommand}"
                                 IsVisible="{Binding !!SessionGroups.Count, FallbackValue=False}">
-                            <views:AppIcon Size="14" />
+                            <views:AppIcon Size="16" />
                         </Button>
                         <Button x:Name="RailFilterButton" Grid.Column="2" Classes="kcapGhost kcapIcon"
                                 DataContext="{Binding Rail}" x:DataType="vm:SessionRailViewModel"
                                 Classes.custom="{Binding FiltersDiffer}"
                                 IsVisible="{Binding Converter={x:Static ObjectConverters.IsNotNull}}"
                                 AutomationProperties.Name="Session list settings">
-                            <views:AppIcon Kind="ListFilter" Size="14" />
+                            <views:AppIcon Kind="ListFilter" Size="16" />
                             <Button.Flyout>
                                 <Flyout Placement="BottomEdgeAlignedLeft" VerticalOffset="4" FlyoutPresenterClasses="kcapPanel sidePaneFlyout">
                                     <StackPanel x:Name="RailControls" Margin="6" Spacing="2" Width="260">

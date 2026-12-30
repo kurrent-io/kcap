@@ -83,7 +83,7 @@ public class RailPullRequestStripSmokeTests {
         var openedPrs = new List<int>();
         var openedSessions = new List<string>();
         using var rail = new SessionRailViewModel(directory, openedSessions.Add, _ => { }, TimeProvider.System, pullRequests: prs,
-            openPullRequest: (_, _, subject) => openedPrs.Add(subject!.Number));
+            openPullRequest: (_, _, subject) => openedPrs.Add(subject!.Number), afterPaint: run => run());
         rail.State = RailState.All;
         directory.Rows.AddOrUpdate(AgentRow.FromLocal(new AgentStatusDto("a1", "agent", "claude", "/src/alpha", "Running", null, null, null,
             DateTime.UtcNow, null, null) { Title = "Retry the upload", SessionId = "s1" }, new RepoIdentity("repo:acme/alpha", "alpha")));

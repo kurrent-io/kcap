@@ -427,10 +427,10 @@
                                            Foreground="{StaticResource KcapMutedBrush}"
                                            IsVisible="{Binding SuggestionReason, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                 <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,4,0,0">
-                                    <Button x:Name="AcceptSuggestionButton" Classes="kcapChip" Content="Add to work item"
-                                            Command="{Binding AcceptSuggestionCommand}" />
-                                    <Button x:Name="DismissSuggestionButton" Classes="kcapChip" Content="Dismiss"
+                                    <Button x:Name="DismissSuggestionButton" Classes="kcapGhost" Content="Dismiss"
                                             Command="{Binding DismissSuggestionCommand}" />
+                                    <Button x:Name="AcceptSuggestionButton" Classes="kcapPrimary" Content="Add to work item"
+                                            Command="{Binding AcceptSuggestionCommand}" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>

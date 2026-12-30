@@ -14,8 +14,11 @@ public sealed record WorkItemPageLink(
     public bool IsMerged => string.Equals(State, "merged", StringComparison.OrdinalIgnoreCase);
 
     public LucideIconKind Icon => !IsPullRequest ? LucideIconKind.CircleDot
-        : IsMerged ? LucideIconKind.GitMerge
-        : LucideIconKind.GitPullRequest;
+        : new PullRequestStatus(DisplayState, DisplayState.ToLowerInvariant()) switch {
+            { IconKind: { } icon } => icon,
+            { IsClosed: true } => LucideIconKind.CircleX,
+            _ => LucideIconKind.GitPullRequest,
+        };
 
     public string DisplayKey => ShortKey.StartsWith('!') ? $"PR#{ShortKey[1..]}" : ShortKey;
 
