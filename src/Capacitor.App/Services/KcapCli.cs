@@ -73,6 +73,8 @@ public interface IKcapCli {
     Task<bool> SupportsServiceInstallFlagsAsync(IReadOnlyList<string> flags, CancellationToken ct);
 
     Task<ProcessResult> ServiceStartVerifiedAsync(CancellationToken ct);
+    Task<Func<Task<ProcessResult>>> PrepareVerifiedStartAsync(CancellationToken ct) =>
+        Task.FromResult<Func<Task<ProcessResult>>>(() => ServiceStartVerifiedAsync(ct));
 
     /// <c>daemon service refresh --name &lt;name&gt; --force</c>: reloads this daemon's launchd job to Standard, ending
     /// whatever it hosts. One <c>refresh_outcome=&lt;token&gt;</c> line on stderr; exit 0 only for reloaded/current.
@@ -311,10 +313,15 @@ public sealed class KcapCli : IKcapCli {
     }
 
     public async Task<ProcessResult> ServiceStartVerifiedAsync(CancellationToken ct) {
-        var env = MutationEnv(); // throws before any spawn if the instance carries no server
-        if (CliPath is not { } cliPath) return await NoCliResult().ConfigureAwait(false);
-        return await Run(cliPath, ["daemon", "service", "start", "--name", _daemonName, "--verify"],
-            new RunOptions(EnvOverlay: await EnvWithTerminalPathAsync(env, ct).ConfigureAwait(false), Timeout: ServiceVerifyTimeout), ct).ConfigureAwait(false);
+        var start = await PrepareVerifiedStartAsync(ct).ConfigureAwait(false);
+        return await start().ConfigureAwait(false);
+    }
+
+    public async Task<Func<Task<ProcessResult>>> PrepareVerifiedStartAsync(CancellationToken ct) {
+        var env = MutationEnv();
+        if (CliPath is not { } cliPath) return NoCliResult;
+        var options = new RunOptions(EnvOverlay: await EnvWithTerminalPathAsync(env, ct).ConfigureAwait(false), Timeout: ServiceVerifyTimeout);
+        return () => Run(cliPath, ["daemon", "service", "start", "--name", _daemonName, "--verify"], options, ct);
     }
 
     public async Task<ProcessResult> ServiceReloadAsync(CancellationToken ct) {

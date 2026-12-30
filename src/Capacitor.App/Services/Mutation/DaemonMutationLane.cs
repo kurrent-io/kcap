@@ -79,6 +79,14 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
         Classify         = ClassifyOutcomeAsync;
     }
 
+    internal const string UpdateStartDeferred = "update_start_deferred";
+
+    internal Task<MutationOutcome> RunUpdateStartAsync(MutationRequest request, ExpectedDaemonRestart restart, CancellationToken ct) {
+        if (request.Verb != MutationVerb.StartVerified) throw new ArgumentException("Expected a verified start", nameof(request));
+        var slot = Admit(new ActionSlot(request) { WaiterCount = 1, UpdateRestart = restart, WaiterToken = ct });
+        return slot.Completion.Task.WaitAsync(ct);
+    }
+
     public async Task<MutationOutcome> RunAsync(MutationRequest request, CancellationToken waiterCt) {
         var slot = AttachOrCreate(request);
         try {
@@ -187,7 +195,8 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
                 return refused;
             }
 
-            var existing = _owned is { Body: null } owned && owned.Request == request ? owned : _queue.Find(s => s.Body is null && s.Request == request);
+            var existing = _owned is { Body: null, UpdateRestart: null } owned && owned.Request == request
+                ? owned : _queue.Find(s => s.Body is null && s.UpdateRestart is null && s.Request == request);
             if (existing is not null) {
                 existing.WaiterCount++;
                 return existing;
@@ -297,7 +306,7 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
 
     void Deliver(ActionSlot slot, MutationOutcome outcome) {
         var isSuccess = outcome is MutationOutcome.Succeeded or MutationOutcome.SucceededAfterTimeout;
-        if (!isSuccess && ReachesChannel(slot)) {
+        if (!isSuccess && ReachesChannel(slot) && outcome is not MutationOutcome.Refused { Reason: UpdateStartDeferred }) {
             _channel.Enqueue(new OutcomeEnvelope(slot.Request, outcome));
             slot.Completion.TrySetResult(outcome);
             return;
@@ -387,6 +396,24 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
         var predecessor = request.Verb is MutationVerb.Reload or MutationVerb.Repoint
             ? await observation.ObserveAsync(request, ct).ConfigureAwait(false)
             : null;
+
+        // A queued automatic start must still be safe after the preceding mutation and CLI probes.
+        if (slot.UpdateRestart is { } restart) {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, slot.WaiterToken);
+            var start = await executor.PrepareVerifiedStartAsync(ct).ConfigureAwait(false);
+            ServiceSnapshot? fresh;
+            try {
+                fresh = await executor.ServiceStatusAsync(linked.Token).ConfigureAwait(false);
+            } catch (Exception ex) when (ex is not OperationCanceledException) {
+                Console.Error.WriteLine($"kcap: cannot confirm the scheduled task is idle: {ex.Message}");
+                fresh = null;
+            }
+            linked.Token.ThrowIfCancellationRequested();
+            var child = DaemonLifecycleController.IsIdleUpdateTask(fresh) ? restart.TryStartAfterUpdate(start) : null;
+            if (child is null) return new MutationOutcome.Refused(UpdateStartDeferred, RecoverySurface.Attention);
+            slot.Dispatched = true;
+            return await Classify(request, await child.ConfigureAwait(false), executor, observation, null, null, ct).ConfigureAwait(false);
+        }
 
         // The runner starts the child before consulting ct, and an already-exited child's own wait
         // can return normally under a cancelled token — this is the last gate before a real spawn.
@@ -767,6 +794,7 @@ public sealed class DaemonMutationLane : IAsyncDisposable {
         public MutationRequest Request { get; } = request;
         /// The request reached the executor's spawn.
         public bool Dispatched;
+        public ExpectedDaemonRestart? UpdateRestart { get; init; }
         public ActivationEvidence Activation = ActivationEvidence.NotActivated;
         public TaskCompletionSource<MutationOutcome> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int WaiterCount;
