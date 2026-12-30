@@ -110,9 +110,10 @@ public class RailPullRequestStripSmokeTests {
         rail.Resize(250);
         await Assert.That(rail.Chips.Length).IsGreaterThanOrEqualTo(1).And.IsLessThan(3);
         await Assert.That(rail.Chips.Length + rail.Hidden).IsEqualTo(5);
-        var status = rail.Card.GetVisualDescendants().OfType<AgentStatusMark>().Single(m => m.IsEffectivelyVisible);
-        var statusRight = status.TranslatePoint(new Point(status.Bounds.Width, 0), rail.Card)!.Value.X;
-        await Assert.That(rail.Chips[0].TranslatePoint(default, rail.Card)!.Value.X).IsGreaterThanOrEqualTo(statusRight);
+        var age = rail.Card.GetVisualDescendants().OfType<RailStatusLinePanel>().Single().GetVisualDescendants().OfType<TextBlock>().Single();
+        await Assert.That(age.Text).IsNotEmpty();
+        var ageRight = age.TranslatePoint(new Point(age.Bounds.Width, 0), rail.Card)!.Value.X;
+        await Assert.That(rail.Chips[0].TranslatePoint(default, rail.Card)!.Value.X).IsGreaterThanOrEqualTo(ageRight);
 
         rail.Resize(420);
         await Assert.That(rail.Chips.Length).IsEqualTo(3);
