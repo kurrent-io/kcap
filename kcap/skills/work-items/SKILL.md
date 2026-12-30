@@ -1,25 +1,20 @@
 ---
 name: work-items
 description: >-
-  Use when attaching a session to its work item, reading an item's parts,
-  handling a duplicate or wrong attachment, declaring an item a tracker closed
+  Use when correcting a wrong attachment, declaring an item a tracker closed
   still unfinished, or deferring unfinished work as a loose end. Also use
   when picking up, releasing or completing a loose end, continuing another
   session's claimed work, or answering what to work on next. Records
-  attachments and execution ownership through kcap-workitems.
+  execution ownership through kcap-workitems. Ordinary attachment alone
+  needs only declare_work_item.
 ---
 
 # Work items — attachment, loose ends and next work
 
-The `kcap mcp workitems` tools attach this session to a work item and let you read the
-item's parts. They cannot declare parts or dependencies or merge items: a person does
-that in kcap.
-
 ## When to use these tools
 
-- You start work and the session is not on its work item → attach it.
-- You want to see which parts an item has → read the topology.
-- Two items describe the same work → tell the user, who can merge them in kcap.
+- You want to see an item's parts → read the topology.
+- Two items describe the same work → tell the user, who can merge them from the dashboard.
 - The session was attached to the wrong item → detach it.
 - You decide to defer something in this session → declare it as a loose end at that
   moment, so it lands in the user's next-work ledger instead of evaporating.
@@ -30,22 +25,16 @@ that in kcap.
 
 ## Attach the session
 
-1. Check `get_session_work_items` first: the session may already be attached.
-2. If it is not, call `declare_work_item` with exactly one of `work_item_id`, to join an
-   existing item or part, or `new_title`, to create an item when none exists for this work.
-   Never invent an id. A new item goes into the project the session's repository belongs to.
-   If the server refuses because the repository is not in exactly one project, or because
-   the item is outside the session's project, tell the user.
-
+Attach the session to its work item if it isn't already: `declare_work_item` with exactly
+one of `work_item_id` or `new_title`.
+Check `get_session_work_items` first if unsure what the session is attached to.
 Continuing another session's work? `kcap recap <X> --continue` attaches this session to its work items (and plans) in one step.
 
-## Duplicates and wrong attaches
+## Wrong attaches
 
-- Two items for the same work: these tools cannot merge them. Tell the user, who can
-  merge them in kcap.
-- `detach_work_item` removes this session from an item it was wrongly attached to. The
-  removal is durable for automated correlation; an attachment a user pinned cannot be
-  removed by an agent.
+`detach_work_item` removes this session from an item it was wrongly attached to. The
+removal is durable for automated correlation; an attachment a user pinned cannot be
+removed by an agent.
 
 ## Work a tracker closed too early
 
@@ -134,7 +123,7 @@ Never present after a step inside work that is still open, and never right after
 declaring loose ends you expect to continue yourself in this session.
 
 While this session's work is still open, "what's next?" asks for the next step of that
-work, not for something else to do. Answer from its plan (`get_plan`), its parts
+work, not for something else to do. Answer from its plan (`get_plan`), its declared parts
 or its PR, and do not call `get_next_work`. While that work stays open, read next work
 only when the user asks for work outside this session's scope ("what else could I pick
 up?") or says they are done with or parking it; once it reaches a terminal state, present
@@ -162,7 +151,7 @@ With presenting switched on:
 
 | Tool | Required args | Purpose |
 |---|---|---|
-| `declare_work_item` | exactly one of `work_item_id` \| `new_title` | Join an existing item or part, or create an item. `session_id` defaults to the current session. |
+| `declare_work_item` | exactly one of `work_item_id` \| `new_title` | Attach the session to a work item (or create one). `session_id` defaults to the current session. |
 | `get_session_work_items` | — | List what the current session is attached to. |
 | `get_next_work` | — | What the user should work on next, ranked, with because-clauses and evidence. `repo_hash` defaults to the current repository; `limit` defaults to 5 (max 20). |
 | `declare_loose_end` | `text` | Record one unfinished item in the user's next-work ledger. `subject` optionally names the issue it is about; `work_item_id` or `standalone` says which item it belongs under. `session_id` defaults to the current session. |
@@ -171,7 +160,7 @@ With presenting switched on:
 | `release_loose_end` | `claim_id` | Give unfinished work back without closing it; working `session_id` defaults to this session. |
 | `close_loose_end` | `loose_end_id` | Complete work; pass `claim_id` for claimed work. Working `session_id` defaults to this session. `declare_loose_end`'s `declaration_id` also works as `loose_end_id`; if that is refused as `loose_end_not_found`, find the end by its text in `list_loose_ends`. |
 | `reopen_loose_end` | `loose_end_id` | Undo a close. A `declaration_id` also works as `loose_end_id`, with the same fallback (`status` closed). |
-| `get_work_item_topology` | `work_item_id` | Read parent and parts (visibility-scoped). Empty `blocks` and `blocked_by` do not prove there are no dependencies. |
+| `get_work_item_topology` | `work_item_id` | Read parent and parts (visibility-scoped). |
 | `detach_work_item` | `work_item_id` | Detach the session from a wrongly attached item. `session_id` defaults to the current session. |
 | `declare_work_incomplete` | `work_item_id`, optional `reason` | Keep a tracker close from settling an item whose work is unfinished. `session_id` defaults to the current session. |
 | `list_work_item_evals` | `work_item_id` | List the item's evaluation runs you can read, newest first; `cursor` from `next_cursor`. |

@@ -364,7 +364,7 @@ public partial class McpWorkItemsServerTests {
         yield return () => ("server instructions", McpWorkItemsServer.ServerInstructions);
         yield return () => ("out-of-scope instructions", McpWorkItemsServer.OutOfScopeInstructions);
         yield return () => ("session-start nudge", WorkItemsNudgeEmitter.Build("s1")!);
-        yield return () => ("tool descriptions", string.Join('\n', McpWorkItemsServer.BuildToolsList().Select(t => t.Description)));
+        yield return () => ("tool descriptions", string.Join('\n', McpWorkItemsServer.BuildToolsList().Select(t => string.Join('\n', [t.Description, .. t.InputSchema.Properties.Values.Select(a => a.Description)]))));
         yield return () => ("work-items skill", Shipped("kcap", "skills", "work-items", "SKILL.md"));
         yield return () => {
             var help = Shipped("src", "Capacitor.Cli.Core", "Resources", "help-mcp.txt");
@@ -373,16 +373,18 @@ public partial class McpWorkItemsServerTests {
         };
     }
 
-    /// <summary>An agent told to call a tool no kcap server offers fails the call. Names are recognised by
-    /// their leading verb, so argument names and outcome codes are not mistaken for tools.</summary>
+    /// <summary>An agent told to call a tool no kcap server offers, or to attach by issue key or PR number, fails
+    /// the call. Tools are recognised by their leading verb.</summary>
     [Test]
     [MethodDataSource(nameof(GuidanceSurfaces))]
-    public async Task Guidance_names_no_tool_the_servers_do_not_offer(string surface, string text) {
+    public async Task Guidance_names_no_tool_or_argument_the_servers_do_not_offer(string surface, string text) {
         var arguments = McpWorkItemsServer.BuildToolsList().SelectMany(t => t.InputSchema.Properties.Keys);
         var named     = ToolName().Matches(text).Select(m => m.Value).Except(arguments).ToList();
 
         await Assert.That(named).IsNotEmpty().Because(surface);
         await Assert.That(named.Except(McpServerTools.Tools)).IsEmpty().Because(surface);
+        await Assert.That(text).DoesNotContain("issue_key").Because(surface);
+        await Assert.That(text).DoesNotContain("pr_number").Because(surface);
     }
 
     [GeneratedRegex(@"\b(?:add|cancel|claim|close|create|declare|detach|dismiss|get|link|list|merge|release|remove|reopen|request|restore|retract|set|start|update)_[a-z_]*")]

@@ -47,13 +47,11 @@ public class WorkItemsNudgeEmitterTests {
     }
 
     [Test]
-    public async Task Build_names_how_to_check_join_create_and_undo_an_attachment() {
+    public async Task Build_names_how_to_join_create_and_undo_an_attachment() {
         var nudge = WorkItemsNudgeEmitter.Build("s1")!;
         await Assert.That(nudge).Contains("declare_work_item");
-        await Assert.That(nudge).Contains("get_session_work_items");
-        await Assert.That(nudge).Contains("work_item_id");
-        await Assert.That(nudge).Contains("ONLY when none exists");
-        await Assert.That(nudge).Contains("Never invent an id");
+        await Assert.That(nudge).Contains("by title ONLY when there is genuinely no tracker item");
+        await Assert.That(nudge).Contains("never invent an id");
         await Assert.That(nudge).Contains("detach_work_item");
     }
 

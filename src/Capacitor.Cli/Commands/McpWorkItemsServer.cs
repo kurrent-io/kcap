@@ -38,12 +38,9 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
     internal const string ServerInstructions = NextWorkEmitter.CompletionInstruction + " " + DeclarationInstructions;
 
     const string DeclarationInstructions =
-        "Attach this session to its work item with declare_work_item: work_item_id joins an existing item or " +
-        "part, new_title creates an item when none exists; get_session_work_items shows what it is already on. " +
-        "get_work_item_topology reads an item's parts. These tools cannot declare parts or dependencies or " +
-        "merge items: a person does that in kcap, so tell the user about a duplicate. A wrong attach: " +
-        "detach_work_item. Work you leave unfinished: declare_loose_end. When the user asks for new work, or " +
-        "you are about to propose some, call get_next_work first and " +
+        "Attach this session to its work item with declare_work_item. A wrong attach: detach_work_item. Work " +
+        "you leave unfinished: declare_loose_end. When the user asks for new work, or you are about to " +
+        "propose some, call get_next_work first and " +
         "answer from it, citing its because-clauses; trackers and memory are context, not a substitute. A " +
         "declined suggestion: dismiss_next_work (restore_next_work undoes it). Before working on a loose end, " +
         "claim_loose_end and keep its claim_id; pass it when you close it with close_loose_end " +
@@ -859,8 +856,8 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
         new("declare_work_item",
             "Attach the CURRENT session to a work item on the kcap server. Provide exactly one of work_item_id or new_title.",
             new("object", new() {
-                ["work_item_id"] = new("string", "Join this existing work item or part."),
-                ["new_title"]    = new("string", "Create a work item with this title, in the project this session's repository belongs to, and attach to it."),
+                ["work_item_id"] = new("string", "Attach directly to this work item id."),
+                ["new_title"]    = new("string", "Create a brand-new work item with this title and attach to it."),
                 ["session_id"]   = new("string", "Session id to attach. Defaults to the session this server runs in when omitted.")
             }, []), McpToolAnnotations.Additive),
         new("get_session_work_items",
