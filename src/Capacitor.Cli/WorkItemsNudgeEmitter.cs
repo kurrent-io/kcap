@@ -5,8 +5,7 @@ namespace Capacitor.Cli;
 
 /// <summary>
 /// Builds the SessionStart "work items" nudge fragment: short standing guidance telling the agent it
-/// is in a recorded kcap session and that it should register the session with its work
-/// item and declare the work's structure (breakdown + dependencies) as it discovers them.
+/// is in a recorded kcap session and that it should register the session with its work item.
 ///
 /// <para>Unlike the team-memory index and judge-fact guidelines, this nudge takes no server round-trip
 /// and no lease of its own: it is a function of the current session id and the entitlements already
@@ -66,15 +65,9 @@ static class WorkItemsNudgeEmitter {
             "## Work items\n" +
             $"You are in a recorded kcap session (id: `{id}`). When you start work on a " +
             "tracked item, register this session with it using the kcap-workitems MCP tool " +
-            "`declare_work_item` — attach by the issue key, PR number, or existing work-item id you are " +
-            "working on; create a new item by title ONLY when there is genuinely no tracker item, and " +
-            "never invent an id for an item that already exists. If you created a title-only item and an " +
-            "issue- or PR-keyed item for the same work now exists, merge yours into the keyed one with " +
-            "`merge_work_item`; undo a wrong attach with `detach_work_item`, never by declaring a breakdown. " +
-            "As you discover structure, declare it: " +
-            "`declare_work_breakdown` when the work splits into a parent and parts, and " +
-            "`declare_work_relation` when you find a dependency (`blocks` = this item blocks the other; " +
-            "`blocked_by` = this item is blocked by the other). If a tool cannot resolve the session " +
+            "`declare_work_item` — attach by the existing work-item id; create a new item by title ONLY when " +
+            "there is genuinely no tracker item, and never invent an id for an item that already exists. " +
+            "Undo a wrong attach with `detach_work_item`. If a tool cannot resolve the session " +
             "automatically, pass `session_id` explicitly.";
     }
 }

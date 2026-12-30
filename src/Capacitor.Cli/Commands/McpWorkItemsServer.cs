@@ -14,8 +14,7 @@ using Capacitor.Cli.Recording.PrDetection;
 
 namespace Capacitor.Cli.Commands;
 
-/// <summary>MCP tools for the work-items correlation surface — attach the
-/// current session (and its continuation chain) to a work item, declare its structure and loose
+/// <summary>MCP tools for work items — attach the current session to one, read its parts, declare loose
 /// ends, and read the user's ranked next work. get_next_work, list_loose_ends and the dismiss/restore
 /// next-work tools need the cwd's repository (when the caller omits repo_hash); it is resolved lazily and
 /// never for the others.</summary>
@@ -39,13 +38,9 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
     internal const string ServerInstructions = NextWorkEmitter.CompletionInstruction + " " + DeclarationInstructions;
 
     const string DeclarationInstructions =
-        "Attach this session to its work item with declare_work_item. When work splits into parts, create " +
-        "them (declare_work_item with new_title) and declare the breakdown (declare_work_breakdown); when " +
-        "one item must land first, declare_work_relation ('blocks'/'blocked_by'). Structure is declared, " +
-        "never inferred; retract_* undoes it. A title-only duplicate of an issue- or PR-keyed item: " +
-        "merge_work_item into it. A wrong attach: detach_work_item, never a breakdown. Work you leave " +
-        "unfinished: declare_loose_end. When the user asks for new work, or you are about to propose some, " +
-        "call get_next_work first and " +
+        "Attach this session to its work item with declare_work_item. A wrong attach: detach_work_item. Work " +
+        "you leave unfinished: declare_loose_end. When the user asks for new work, or you are about to " +
+        "propose some, call get_next_work first and " +
         "answer from it, citing its because-clauses; trackers and memory are context, not a substitute. A " +
         "declined suggestion: dismiss_next_work (restore_next_work undoes it). Before working on a loose end, " +
         "claim_loose_end and keep its claim_id; pass it when you close it with close_loose_end " +
@@ -114,24 +109,9 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
                 "close_loose_end"  => await CloseLooseEndAsync(client, baseUrl, arguments),
                 "reopen_loose_end" => await client.PostAsync($"{baseUrl}/api/loose-ends/reopen", ToJsonContent(BuildReopenLooseEndBody(arguments))),
 
-                // The declared breakdown/relation surface. Every id is a
-                // REQUIRED argument here, unlike session_id: there is no ambient "current work item"
-                // to fall back to, and guessing one would attach the wrong graph edge.
-                "declare_work_breakdown" => await client.PostAsync(
-                    ItemUrl(baseUrl, arguments, "parent_id", "breakdown"), ToJsonContent(BuildBreakdownBody(arguments))),
-                "retract_work_breakdown" => await client.PostAsync(
-                    ItemUrl(baseUrl, arguments, "parent_id", "breakdown/retract"), ToJsonContent(BuildBreakdownBody(arguments))),
-                "declare_work_relation"  => await client.PostAsync(
-                    ItemUrl(baseUrl, arguments, "from_id", "relations"), ToJsonContent(BuildRelationBody(arguments))),
-                "retract_work_relation"  => await client.PostAsync(
-                    ItemUrl(baseUrl, arguments, "from_id", "relations/retract"), ToJsonContent(BuildRelationBody(arguments))),
                 "get_work_item_topology" => await client.GetAsync(
                     ItemUrl(baseUrl, arguments, "work_item_id", "topology")),
 
-                // The corrections: the item they act on is the route, like the topology verbs; the
-                // survivor and the session ride in the body.
-                "merge_work_item"        => await client.PostAsync(
-                    ItemUrl(baseUrl, arguments, "work_item_id", "merge"), ToJsonContent(BuildMergeBody(arguments))),
                 "detach_work_item"       => await client.PostAsync(
                     ItemUrl(baseUrl, arguments, "work_item_id", "detach"), ToJsonContent(BuildDetachBody(arguments))),
                 "declare_work_incomplete" => await client.PostAsync(
@@ -714,17 +694,12 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
     // NOTE: request bodies use snake_case keys — the server's global JSON policy is
     // JsonNamingPolicy.SnakeCaseLower. Responses are passed through as raw
     // text, so only this request-body builder is affected. The server enforces "exactly one of
-    // issue_key/pr_number/work_item_id/new_title" (400 on violation) — this builder passes
-    // through whichever selector(s) were supplied and lets that validation surface as a tool
-    // error via the 4xx-body mapping in HandleToolCallAsync, rather than duplicating the rule
-    // client-side.
+    // work_item_id/new_title" and its 400 surfaces as the tool error.
     internal static JsonObject BuildDeclareBody(JsonObject? args) {
         var body = new JsonObject { ["session_id"] = McpSessionId.Resolve(args) };
 
-        if (args?["issue_key"]?.GetValue<string>() is { Length: > 0 } issueKey) body["issue_key"] = issueKey;
         if (args?["work_item_id"]?.GetValue<string>() is { Length: > 0 } workItemId) body["work_item_id"] = workItemId;
         if (args?["new_title"]?.GetValue<string>() is { Length: > 0 } newTitle) body["new_title"] = newTitle;
-        if (McpToolArguments.TryReadInt(args, "pr_number", out var prNumber)) body["pr_number"] = prNumber;
 
         return body;
     }
@@ -736,7 +711,7 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
     /// Builds a work-item-scoped URL, reading a REQUIRED id from <paramref name="idKey"/>.
     /// Required with no fallback, deliberately: <see cref="McpSessionId.Resolve(JsonObject?)"/> can default to the
     /// ambient session because "the session I am running in" is unambiguous, whereas there is no
-    /// ambient work item — a default here would silently attach the wrong edge of the graph.
+    /// ambient work item — a default here would silently act on the wrong one.
     /// Escaped, so an id containing a slash or a percent cannot walk out of its path segment and hit
     /// a different route.
     /// </summary>
@@ -748,53 +723,6 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
 
         return $"{baseUrl}/api/work-items/{Uri.EscapeDataString(id)}/{suffix}";
     }
-
-    // Server-side validation is NOT duplicated here — same reasoning as BuildDeclareBody's note. The
-    // rules the server owns (cross-repo edges, unknown/deleted ids, a parent listed among its own
-    // parts, self-relations, an empty parts list, the relation_kind vocabulary) all surface as coded
-    // 4xx bodies through HandleToolCallAsync. What IS validated locally is SHAPE: a present-but-
-    // wrong-typed argument must fail loudly rather than be dropped, because a silently omitted
-    // part_ids turns a malformed declare into a differently-shaped request whose rejection reads as
-    // if the caller had sent nothing.
-    internal static JsonObject BuildBreakdownBody(JsonObject? args) {
-        var body = new JsonObject();
-
-        // Presence, not truthiness: `{"part_ids": null}` is a PRESENT wrong shape. Treating it as
-        // absence would silently turn a malformed declare into a differently-shaped request, so an
-        // explicit null fails like any other wrong type.
-        if (args is not null && args.TryGetPropertyValue("part_ids", out var node)) {
-            if (node is null) throw new ArgumentException("'part_ids' must be an array of strings, not null.");
-
-            body["part_ids"] = ReadStringArray(node, "part_ids");
-        }
-
-        return body;
-    }
-
-    internal static JsonObject BuildRelationBody(JsonObject? args) {
-        var body = new JsonObject();
-
-        // to_id and relation_kind are left to the server to require and to interpret: it owns the
-        // vocabulary and the structural rules, and a coded 400 naming the real reason beats a guess
-        // made here. Every SUPPLIED string is forwarded verbatim, including "": dropping an explicit
-        // empty string would get the caller the server's "required" error instead of its more useful
-        // "invalid value" one. Absence stays
-        // absence; a present non-string still fails locally, as shape validation should.
-        CopySuppliedString(args, "to_id", body);
-        CopySuppliedString(args, "relation_kind", body);
-
-        return body;
-    }
-
-    /// <summary>Copies a string argument into the request body if the caller SUPPLIED the key at
-    /// all. An empty string is a supplied value and is forwarded; an explicit null or a non-string is
-    /// a wrong shape and throws; an absent key is left absent so the server's own "required" error
-    /// surfaces rather than a local guess.</summary>
-    /// <summary>The survivor travels under the server's name for it (<c>target_id</c>); the tool
-    /// names it <c>into_work_item_id</c> so the direction reads unambiguously beside
-    /// <c>work_item_id</c>.</summary>
-    internal static JsonObject BuildMergeBody(JsonObject? args) =>
-        new() { ["target_id"] = McpToolArguments.RequireString(args, "into_work_item_id") };
 
     internal static JsonObject BuildDetachBody(JsonObject? args) =>
         new() { ["session_id"] = McpSessionId.Resolve(args) };
@@ -891,17 +819,6 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
 
     static JsonNode AotJsonString(string value) => JsonNode.Parse($"\"{JsonEncodedText.Encode(value)}\"")!;
 
-    static void CopySuppliedString(JsonObject? args, string key, JsonObject body) {
-        if (args is null || !args.TryGetPropertyValue(key, out var node)) return;
-
-        if (node is null) throw new ArgumentException($"'{key}' must be a string, not null.");
-
-        if (node is not JsonValue value || !value.TryGetValue<string>(out var text))
-            throw new ArgumentException($"'{key}' must be a string.");
-
-        body[key] = text;
-    }
-
     /// <summary>Reads a JSON array of non-blank strings. Any other present shape — a bare string, an
     /// object, an array holding a number or a blank — throws, so a malformed argument surfaces as a
     /// validation error instead of being partially dropped.</summary>
@@ -937,10 +854,8 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
 
     internal static McpTool[] BuildToolsList() => [
         new("declare_work_item",
-            "Attach the CURRENT session (and its continuation chain) to a work item on the kcap server. Provide exactly one of issue_key, pr_number, work_item_id, or new_title.",
+            "Attach the CURRENT session to a work item on the kcap server. Provide exactly one of work_item_id or new_title.",
             new("object", new() {
-                ["issue_key"]    = new("string", "Attach to the work item for this issue, creating it if none exists yet. Accepts a tracker key ('PROJ-1234'), an issue number in this session's repository ('#123'), a qualified reference ('owner/repo#123'), or a GitHub issue URL."),
-                ["pr_number"]    = new("integer", "Attach to the work item for this PR number, creating it if none exists yet."),
                 ["work_item_id"] = new("string", "Attach directly to this work item id."),
                 ["new_title"]    = new("string", "Create a brand-new work item with this title and attach to it."),
                 ["session_id"]   = new("string", "Session id to attach. Defaults to the session this server runs in when omitted.")
@@ -979,64 +894,14 @@ sealed class McpWorkItemsServer(ConfigRoot config, ProfileContext profiles, Toke
                 ["session_id"] = new("string", "Session id to declare against. Defaults to the session this server runs in when omitted.")
             }, ["text"]), McpToolAnnotations.Upsert),
 
-        // The declared work-breakdown / relation surface. NOTE: no tool
-        // here accepts `source` or `declared_by`. The server resolves both from the authenticated
-        // caller and rejects a `source` of "user" outright, so exposing either would be an argument
-        // the server ignores at best and a spoofing surface at worst.
-        new("declare_work_breakdown",
-            "Declare that a work item is broken down into parts (sub-items). Idempotent: re-declaring an "
-          + "existing part is accepted and reported as existing rather than created. A part can have at "
-          + "most one parent, and every item must be visible to you — a part may live in a different "
-          + "repository than its parent, where repository is display only.",
-            new("object", new() {
-                ["parent_id"] = new("string", "The work item being broken down."),
-                ["part_ids"]  = new("array", "Work item ids that are parts of the parent.", new("string", "A work item id."))
-            }, ["parent_id", "part_ids"]), McpToolAnnotations.Upsert),
-
-        new("retract_work_breakdown",
-            "Retract a previously declared breakdown, detaching the named parts from the parent.",
-            new("object", new() {
-                ["parent_id"] = new("string", "The work item whose breakdown is being retracted."),
-                ["part_ids"]  = new("array", "Work item ids to detach from the parent.", new("string", "A work item id."))
-            }, ["parent_id", "part_ids"]), McpToolAnnotations.Destructive),
-
-        new("declare_work_relation",
-            "Declare a dependency between two work items: 'blocks' means from_id blocks to_id, "
-          + "'blocked_by' means from_id is blocked by to_id. Both items must be visible to you and may "
-          + "live in different repositories; an item cannot relate to itself.",
-            new("object", new() {
-                ["from_id"]       = new("string", "The work item the relation starts from."),
-                ["to_id"]         = new("string", "The work item on the other end of the relation."),
-                ["relation_kind"] = new("string", "Either 'blocks' or 'blocked_by'.")
-            }, ["from_id", "to_id", "relation_kind"]), McpToolAnnotations.Upsert),
-
-        new("retract_work_relation",
-            "Retract a previously declared dependency between two work items.",
-            new("object", new() {
-                ["from_id"]       = new("string", "The work item the relation starts from."),
-                ["to_id"]         = new("string", "The work item on the other end of the relation."),
-                ["relation_kind"] = new("string", "Either 'blocks' or 'blocked_by'.")
-            }, ["from_id", "to_id", "relation_kind"]), McpToolAnnotations.Destructive),
-
         new("get_work_item_topology",
-            "Read a work item's declared breakdown and relations — its parent, parts, and dependencies. "
+            "Read a work item's parent and parts. "
           + "Scoped to what the caller can see, so items you have no access to are absent rather than hidden "
-          + "placeholders.",
+          + "placeholders. Empty blocks and blocked_by do not prove there are no dependencies: the server may "
+          + "not report them here.",
             new("object", new() {
                 ["work_item_id"] = new("string", "The work item whose topology to read.")
             }, ["work_item_id"]), McpToolAnnotations.Read),
-
-        new("merge_work_item",
-            "Merge a work item INTO another so both read as the survivor: the merged item's sessions and links "
-          + "move to the target and it stops appearing on its own. Use it to collapse a duplicate — typically a "
-          + "title-only item you created into the issue- or PR-keyed item for the same work (keep the keyed item "
-          + "as the target). Repeating a landed merge is a no-op. The server refuses when a user marked either "
-          + "item standalone, rejected the pairing, or the items belong to different tracker hierarchies; then "
-          + "stop and tell the user rather than retrying — they can merge from the dashboard.",
-            new("object", new() {
-                ["work_item_id"]      = new("string", "The work item to merge away (the duplicate)."),
-                ["into_work_item_id"] = new("string", "The work item that survives (prefer the issue- or PR-keyed one).")
-            }, ["work_item_id", "into_work_item_id"]), McpToolAnnotations.Destructive),
 
         new("detach_work_item",
             "Detach a session from a work item it was wrongly attached to. The removal is durable: automated "

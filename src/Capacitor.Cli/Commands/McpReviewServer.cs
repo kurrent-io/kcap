@@ -296,11 +296,8 @@ record McpTool(string Name, string Description, McpInputSchema InputSchema, McpT
 // undeclared argument on every host anyway.
 record McpInputSchema(string Type, Dictionary<string, McpSchemaProperty> Properties, string[] Required);
 
-// Items was added when the work-items server declared the first `array`-typed properties in any of
-// these MCP servers, and an array with no `items` is incomplete JSON Schema — a strict client can
-// reject it, and a model has to guess the element type. Optional and trailing, so every existing
-// `new("string", "…")` call is unchanged, and omitted from the wire entirely when null
-// (DefaultIgnoreCondition = WhenWritingNull below).
+// Set Items on every `array` property: an array with no `items` is incomplete JSON Schema, which a strict
+// client can reject. Omitted from the wire when null.
 record McpSchemaProperty(string Type, string Description, McpSchemaProperty? Items = null);
 
 record McpToolCallResult(McpContentItem[] Content, bool? IsError = null);
