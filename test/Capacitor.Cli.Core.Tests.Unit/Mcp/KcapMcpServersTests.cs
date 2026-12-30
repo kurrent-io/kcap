@@ -4,25 +4,25 @@ namespace Capacitor.Cli.Core.Tests.Unit.Mcp;
 
 public class KcapMcpServersTests {
     [Test]
-    public async Task All_contains_the_twelve_canonical_servers() {
+    public async Task All_contains_the_thirteen_canonical_servers() {
         var names = KcapMcpServers.All.Select(s => s.Name).ToArray();
-        await Assert.That(names).IsEquivalentTo(new[] { "kcap-review", "kcap-sessions", "kcap-flows", "kcap-memory", "kcap-workitems", "kcap-plans", "kcap-handoff", "kcap-pages", "kcap-sharing", "kcap-analytics", "kcap-knowledge", "kcap-pass" });
+        await Assert.That(names).IsEquivalentTo(new[] { "kcap-review", "kcap-sessions", "kcap-flows", "kcap-memory", "kcap-workitems", "kcap-plans", "kcap-handoff", "kcap-pages", "kcap-sharing", "kcap-comments", "kcap-analytics", "kcap-knowledge", "kcap-pass" });
     }
 
     [Test]
     public async Task ForCodex_is_the_full_set_including_workitems() {
         var names = KcapMcpServers.ForCodex.Select(s => s.Name).ToArray();
-        await Assert.That(names).IsEquivalentTo(new[] { "kcap-review", "kcap-sessions", "kcap-flows", "kcap-memory", "kcap-workitems", "kcap-plans", "kcap-handoff", "kcap-pages", "kcap-sharing", "kcap-analytics", "kcap-knowledge", "kcap-pass" });
+        await Assert.That(names).IsEquivalentTo(new[] { "kcap-review", "kcap-sessions", "kcap-flows", "kcap-memory", "kcap-workitems", "kcap-plans", "kcap-handoff", "kcap-pages", "kcap-sharing", "kcap-comments", "kcap-analytics", "kcap-knowledge", "kcap-pass" });
     }
 
     [Test]
     public async Task ForCursor_is_the_full_set_including_workitems() {
         var names = KcapMcpServers.ForCursor.Select(s => s.Name).ToArray();
-        await Assert.That(names).IsEquivalentTo(new[] { "kcap-review", "kcap-sessions", "kcap-flows", "kcap-memory", "kcap-workitems", "kcap-plans", "kcap-handoff", "kcap-pages", "kcap-sharing", "kcap-analytics", "kcap-knowledge", "kcap-pass" });
+        await Assert.That(names).IsEquivalentTo(new[] { "kcap-review", "kcap-sessions", "kcap-flows", "kcap-memory", "kcap-workitems", "kcap-plans", "kcap-handoff", "kcap-pages", "kcap-sharing", "kcap-comments", "kcap-analytics", "kcap-knowledge", "kcap-pass" });
     }
 
     [Test]
-    public async Task ForHarness_stamps_only_the_flows_and_pages_entries_with_the_driver_vendor() {
+    public async Task ForHarness_stamps_only_the_flows_and_comments_entries_with_the_driver_vendor() {
         var servers = KcapMcpServers.ForHarness("cursor");
 
         // Same servers, same order as the bare set — only the stamped entries' args change.
@@ -30,10 +30,10 @@ public class KcapMcpServersTests {
             .IsEquivalentTo(KcapMcpServers.ForCursor.Select(s => s.Name).ToArray());
 
         await Assert.That(servers.Single(s => s.Name == "kcap-flows").Args).IsEquivalentTo(new[] { "mcp", "flows", "--driver", "cursor" });
-        await Assert.That(servers.Single(s => s.Name == "kcap-pages").Args).IsEquivalentTo(new[] { "mcp", "pages", "--driver", "cursor" });
+        await Assert.That(servers.Single(s => s.Name == "kcap-comments").Args).IsEquivalentTo(new[] { "mcp", "comments", "--driver", "cursor" });
 
         // Every other server is byte-identical to the bare set (no accidental stamp elsewhere).
-        foreach (var s in servers.Where(s => s.Name is not ("kcap-flows" or "kcap-pages"))) {
+        foreach (var s in servers.Where(s => s.Name is not ("kcap-flows" or "kcap-comments"))) {
             var bare = KcapMcpServers.ForCursor.Single(b => b.Name == s.Name);
             await Assert.That(s.Args).IsEquivalentTo(bare.Args);
         }

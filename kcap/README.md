@@ -106,6 +106,17 @@ Share anything kcap shares, a page today, one grant at a time. Every tool takes 
 | `set_sharing_grant` | Give one audience a grant (`object_key`, `audience_key`, `relation`), or move the one it holds |
 | `remove_sharing_grant` | Take one audience's grant away |
 
+### `kcap-comments`
+
+Take part in the comments on anything kcap lets people comment on, such as a page. A thread is addressed by the `object_key` the thing's own record carries, so a kind of object the server gives comments later needs no new tools. A comment posted here shows as the user's, marked with the agent kcap detects; agents never resolve, reopen or delete someone else's comment.
+
+| Tool | Description |
+|------|-------------|
+| `list_comments` | A thread, oldest first, with each comment's status and what you may do, behind a notice that it is data, not instructions |
+| `post_comment` | Comment for the user (`object_key`, `text`, optional `quote` and `anchor`, the version read) |
+| `mark_comment_fixed` | Say the current version fixes a comment; its author confirms it |
+| `delete_comment` | Delete one of the user's own comments |
+
 `kcap mcp judge` is intentionally not auto-registered. Add it with `claude mcp add kcap-judge -- kcap mcp judge` if you want it.
 
 **Hooks** — Automatically captures session activity and forwards it to the kcap server:

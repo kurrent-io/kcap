@@ -18,6 +18,7 @@ public class McpServerToolsTests {
         ["kcap-analytics"]   = McpAnalyticsServer.BuildToolsList(),
         ["kcap-pages"]       = McpArtefactsServer.BuildToolsList(),
         ["kcap-sharing"]     = McpSharingServer.BuildToolsList(),
+        ["kcap-comments"]    = McpCommentsServer.BuildToolsList(),
         ["kcap-knowledge"]   = McpKnowledgeServer.BuildToolsList(),
         ["kcap-review"]      = McpReviewServer.BuildToolsList(),
     };

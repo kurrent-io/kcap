@@ -48,9 +48,11 @@ public static class McpServerTools {
             "get_analytics_schema", "query_analytics",
         ],
         ["kcap-pages"] = [
-            "await_page_responses", "close_page_responses", "delete_page_comment", "get_page", "get_page_guide",
-            "get_page_results", "list_my_pages", "list_page_comments", "mark_page_comment_fixed", "post_page_comment",
-            "publish_page", "search_pages",
+            "await_page_responses", "close_page_responses", "get_page", "get_page_guide", "get_page_results",
+            "list_my_pages", "publish_page", "search_pages",
+        ],
+        ["kcap-comments"] = [
+            "delete_comment", "list_comments", "mark_comment_fixed", "post_comment",
         ],
         ["kcap-sharing"] = [
             "list_sharing_grants", "remove_sharing_grant", "search_sharing_candidates", "set_sharing_grant",

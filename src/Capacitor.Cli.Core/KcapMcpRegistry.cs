@@ -35,6 +35,7 @@ public static class KcapMcpRegistry {
         // Stored flow definitions may still name the server `kcap-artefacts`.
         ["kcap-artefacts"] = Pages,
         ["kcap-sharing"]   = new("kcap-sharing",   ["mcp", "sharing"],   false),
+        ["kcap-comments"]  = new("kcap-comments",  ["mcp", "comments"],  false),
         ["kcap-knowledge"] = new("kcap-knowledge", ["mcp", "knowledge"], false),
         ["kcap-pass"]      = new("kcap-pass",      ["mcp", "pass"],      false),
     };

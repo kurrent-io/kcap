@@ -1,11 +1,10 @@
 using System.Text.Json.Nodes;
-using Capacitor.Cli.Core.Pages;
 
 namespace Capacitor.Cli.Commands;
 
-/// <summary>What the page comment tools send: the agent posting, named as the server records vendors, and the routes a
-/// comment id may reach.</summary>
-static class PageCommentRequests {
+/// <summary>What the comment tools send: the agent posting, named as the server records vendors, and the routes an
+/// object key or a comment id may reach.</summary>
+static class CommentRequests {
     /// <summary>The agent above this process, by the name the server records it under: the process names of two vendors
     /// differ from their ids.</summary>
     public static string? AgentOf(CodingAgentAncestor? nearest) => nearest?.Vendor switch {
@@ -21,12 +20,9 @@ static class PageCommentRequests {
     public static string? AgentFor(string? driverArg, Func<string, string?> getEnv, Func<CodingAgentAncestor?> nearestAgent) =>
         DriverVendor.Infer(driverArg, getEnv, nearestAgent) ?? AgentOf(nearestAgent());
 
-    public static string CommentsUrl(string baseUrl, JsonObject? args) {
-        var raw = McpToolArguments.RequireString(args, "page_id");
-        var id  = PageReference.ParseId(raw) ?? throw new ArgumentException("'page_id' is not a page id or a page URL.");
-
-        return $"{baseUrl}/api/artefacts/{Uri.EscapeDataString(id)}/comments";
-    }
+    /// <summary>An object's comments: the key is passed back exactly as its record carried it, never built or parsed.</summary>
+    public static string CommentsUrl(string baseUrl, JsonObject? args) =>
+        $"{baseUrl}/api/comments/{Uri.EscapeDataString(McpToolArguments.RequireString(args, "object_key"))}";
 
     public static string CommentUrl(string baseUrl, JsonObject? args, string suffix = "") {
         var id = McpToolArguments.RequireString(args, "comment_id");
@@ -35,7 +31,7 @@ static class PageCommentRequests {
         if (id is "." or ".." || id.Contains('/') || id.Contains('\\'))
             throw new ArgumentException("'comment_id' is not a valid comment id.");
 
-        return $"{baseUrl}/api/artefacts/comments/{Uri.EscapeDataString(id)}{suffix}";
+        return $"{baseUrl}/api/comments/items/{Uri.EscapeDataString(id)}{suffix}";
     }
 
     public static JsonObject PostBody(JsonObject? args, string agent) {
@@ -43,10 +39,10 @@ static class PageCommentRequests {
 
         if (McpToolArguments.OptionalString(args, "quote") is { Length: > 0 } quote) body["quote"] = quote;
 
-        if (McpToolArguments.TryReadInt(args, "version", out var version)) {
-            if (version < 1) throw new ArgumentException("'version' must be 1 or more.");
+        if (McpToolArguments.TryReadInt(args, "anchor", out var anchor)) {
+            if (anchor < 1) throw new ArgumentException("'anchor' must be 1 or more.");
 
-            body["version"] = version;
+            body["anchor"] = anchor;
         }
 
         return body;
