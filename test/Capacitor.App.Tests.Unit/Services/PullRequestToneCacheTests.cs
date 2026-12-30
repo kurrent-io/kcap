@@ -514,6 +514,67 @@ public class PullRequestToneCacheTests {
         await Assert.That(LifecycleOf(cache, 9)).IsEqualTo(shown);
     }
 
+    static void Observe(PullRequestToneCache cache, int number, string lifecycle, bool isDraft = false) =>
+        cache.Observe(ListedPullRequest.Subject(ListedPr(number, null)), new() { Lifecycle = lifecycle, IsDraft = isDraft });
+
+    /// The server's record of a PR trails GitHub by minutes, while the open session's card reads GitHub's own state.
+    [Test]
+    public async Task A_state_a_card_read_shows_on_every_row_that_still_lists_the_older_one() {
+        var (directory, source, _, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(7, "closed"), ListedPr(9, "open")));
+        directory.Rows.AddOrUpdate(Row("a2", "s2") with { ListedPullRequests = new([ListedPr(9, "open")]) });
+        await WaitUntilAsync(() => cache.CurrentSummaries.Count == 2, "rows marked");
+
+        Observe(cache, 9, "merged");
+
+        await Assert.That(LifecycleOf(cache, 9)).IsEqualTo("Merged");
+        await Assert.That(LifecycleOf(cache, 9, "s2")).IsEqualTo("Merged");
+        await Assert.That(LifecycleOf(cache, 7)).IsEqualTo("Closed");
+        await Assert.That(cache.Current["s2"]).IsEqualTo(PullRequestTone.Merged);
+
+        // The next listing still carries the older state.
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(7, "merged"), ListedPr(9, "open")));
+        await WaitUntilAsync(() => LifecycleOf(cache, 7) == "Merged", "listing applied");
+        await Assert.That(LifecycleOf(cache, 9)).IsEqualTo("Merged");
+        await Assert.That(source.Overviews).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("open", "open", true, "Draft", "closed", "Closed")]
+    [Arguments("draft", "closed", false, "Closed", "open", "Open")]
+    [Arguments("open", "merged", false, "Merged", "closed", "Merged")]
+    public async Task A_state_a_card_read_gives_way_once_the_listing_moves_on_unless_it_was_a_merge(
+            string listed, string lifecycle, bool isDraft, string shown, string relisted, string after) {
+        var (directory, _, _, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, listed), ListedPr(7, "open")));
+        await WaitUntilAsync(() => cache.CurrentSummaries.ContainsKey("s1"), "row marked");
+
+        Observe(cache, 9, lifecycle, isDraft);
+        await Assert.That(LifecycleOf(cache, 9)).IsEqualTo(shown);
+
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, relisted), ListedPr(7, "closed")));
+        await WaitUntilAsync(() => LifecycleOf(cache, 7) == "Closed", "listing applied");
+        await Assert.That(LifecycleOf(cache, 9)).IsEqualTo(after);
+    }
+
+    /// A card's read can begin before the merge and land after the listing has it.
+    [Test]
+    public async Task A_late_card_read_does_not_undo_a_listed_merge() {
+        var (directory, _, _, cache) = Build();
+        using var _c = cache;
+        using var _d = directory;
+        directory.Rows.AddOrUpdate(ListedRow(ListedPr(9, "merged")));
+        await WaitUntilAsync(() => cache.CurrentSummaries.ContainsKey("s1"), "row marked");
+
+        Observe(cache, 9, "open");
+
+        await Assert.That(LifecycleOf(cache, 9)).IsEqualTo("Merged");
+    }
+
     [Test]
     public async Task A_listed_state_replaces_a_filled_in_one() {
         var (directory, source, time, cache) = Build();

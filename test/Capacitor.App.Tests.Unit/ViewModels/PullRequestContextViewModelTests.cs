@@ -49,6 +49,24 @@ public class PullRequestContextViewModelTests {
         }
     });
 
+    /// The rail shows the state the server recorded, so what the card reads for the selected PR and for the other
+    /// choices is what corrects it.
+    [Test]
+    public Task Every_overview_the_card_reads_is_reported_for_the_rail() => RunOnUiAsync(async () => {
+        var reported = new List<(int Number, string? Lifecycle)>();
+        var h = new Harness(overviewRevealed: (subject, overview) => reported.Add((subject.Number, overview.Lifecycle)));
+        try {
+            h.Source.Lifecycles[1] = "merged";
+            h.Push();
+            await h.Show();
+            await Assert.That(reported).IsEquivalentTo(new[] { (2, (string?)"open") });
+
+            h.Vm.ProbeChoices();
+            await WaitUntilAsync(() => !h.Vm.IsProbing, what: "other choices read");
+            await Assert.That(reported).Contains((1, (string?)"merged"));
+        } finally { await h.Dispose(); }
+    });
+
     [Test]
     public Task Link_changes_notify_the_rail_for_initial_discovery_attachments_and_removals() => RunOnUiAsync(async () => {
         var notifications = new List<string>();
@@ -2716,11 +2734,12 @@ public class PullRequestContextViewModelTests {
         internal readonly List<string> Fixes = [];
         internal bool CanFix = true;
         internal Harness(Func<PullRequestRepository?>? primary = null, Action? onOpen = null, Func<string?, string?>? readBranch = null,
-                LastReads<PullRequestSnapshot>? snapshots = null, Action<string>? linksChanged = null) {
+                LastReads<PullRequestSnapshot>? snapshots = null, Action<string>? linksChanged = null,
+                Action<PullRequestSubjectDto, PullRequestOverviewDto>? overviewRevealed = null) {
             Source = new(Time);
             Clock = new(Time);
             Vm = new(Presence, Source, Clock, Opener, onOpen ?? (() => { }), primaryRepo: primary, signInCompleted: SignIn, readBranch: readBranch,
-                snapshots: snapshots, linksChanged: linksChanged, requestFix: Fixes.Add, canRequestFix: () => CanFix);
+                snapshots: snapshots, linksChanged: linksChanged, overviewRevealed: overviewRevealed, requestFix: Fixes.Add, canRequestFix: () => CanFix);
         }
         internal void Push() => Presence.OnNext(Agent("agent", "claude", hasTerminal: false, sessionId: "session", branch: "feature"));
         /// Returns once the initial reads have settled, not just once the overview is admitted: a read's settle

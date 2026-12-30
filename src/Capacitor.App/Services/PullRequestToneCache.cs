@@ -53,7 +53,13 @@ public sealed class PullRequestToneCache : IDisposable {
         /// A merge is final; every other state a listing left out can still change.
         public bool IsUnresolved(PullRequestSubjectDto subject) => Filled.GetValueOrDefault(subject) != "merged";
 
-        public string? StateOf(ListedItem item) => HasState(item) ? item.State : Filled.GetValueOrDefault(item.Subject);
+        /// States a pull request card read, each with the state the listing gave at the time. The server's record
+        /// trails GitHub by minutes, so the card's stands until the listing says something else.
+        public readonly Dictionary<PullRequestSubjectDto, (string State, string? ListedAs)> Observed = [];
+
+        public string? StateOf(ListedItem item) =>
+            item.State != "merged" && Observed.TryGetValue(item.Subject, out var seen) ? seen.State
+            : HasState(item) ? item.State : Filled.GetValueOrDefault(item.Subject);
 
         public void DropSummary() {
             Summary = null;
@@ -168,6 +174,26 @@ public sealed class PullRequestToneCache : IDisposable {
             entry.ReadAt  = null;
         }
         Tick();
+    }
+
+    /// A pull request card read this PR. Every row listing it shows that state at once, without a read of its own.
+    public void Observe(PullRequestSubjectDto subject, PullRequestOverviewDto overview) {
+        var state = StateOf(overview);
+        if (ListedTone(state) == PullRequestTone.None) return;
+        lock (_lock) {
+            if (_disposed) return;
+            var changed = false;
+            foreach (var entry in _entries.Values) {
+                if (entry.Listed is not { } listed || listed.FirstOrDefault(item => item.Subject == subject) is not { } item) continue;
+                // A merge is final, so a read that began before it and lands after cannot undo it.
+                if (entry.StateOf(item) == "merged") continue;
+                entry.Observed[subject] = (state!, item.State);
+                changed |= Mark(entry, listed);
+            }
+            if (!changed) return;
+            Publish();
+            PublishSummaries();
+        }
     }
 
     Entry EntryFor(string session) {
@@ -298,6 +324,7 @@ public sealed class PullRequestToneCache : IDisposable {
             entry.Listed  = null;
             entry.Missing = [];
             entry.Filled.Clear();
+            entry.Observed.Clear();
             entry.ReadAt  = null;
             entry.Settled = false;
         }
@@ -320,6 +347,9 @@ public sealed class PullRequestToneCache : IDisposable {
             entry.Missing = missing;
             foreach (var subject in entry.Filled.Keys.Except(missing).ToList())
                 if (entry.IsUnresolved(subject) || entry.Listed.All(item => item.Subject != subject)) entry.Filled.Remove(subject);
+            foreach (var (subject, seen) in entry.Observed.ToList())
+                if (entry.Listed.FirstOrDefault(item => item.Subject == subject) is not { } item
+                    || seen.State != "merged" && seen.ListedAs != item.State) entry.Observed.Remove(subject);
             changed |= Mark(entry, entry.Listed);
         }
         if (!changed) return;
@@ -341,6 +371,10 @@ public sealed class PullRequestToneCache : IDisposable {
         entry.Summary = summary;
         return true;
     }
+
+    /// The PR's state as a listing words it.
+    static string? StateOf(PullRequestOverviewDto overview) =>
+        overview is { Lifecycle: "open", IsDraft: true } ? "draft" : overview.Lifecycle;
 
     /// The listing carries no checks or mergeability, so an open PR reads as an overview without them does.
     static PullRequestTone ListedTone(string? state) => state switch {
@@ -461,8 +495,7 @@ public sealed class PullRequestToneCache : IDisposable {
                 Hold(session, version, until);
                 return;
             }
-            var state = !read.CanReveal(_time) ? null
-                : read.Data is { Lifecycle: "open", IsDraft: true } ? "draft" : read.Data!.Lifecycle;
+            var state = read.CanReveal(_time) ? StateOf(read.Data!) : null;
             missed |= state is null;
             if (state is not null || Revokes(read)) FillIn(session, version, subject, state);
         }
@@ -476,6 +509,7 @@ public sealed class PullRequestToneCache : IDisposable {
         lock (_lock) {
             // The listing may have gained the state, or dropped the PR, while it was being read.
             if (LiveEntry(session, version) is not { Listed: { } listed } entry || !entry.Missing.Contains(subject)) return;
+            if (entry.Observed.GetValueOrDefault(subject).State != "merged") entry.Observed.Remove(subject);
             if (state is null) entry.Filled.Remove(subject);
             else entry.Filled[subject] = state;
             if (!Mark(entry, listed)) return;
@@ -521,6 +555,7 @@ public sealed class PullRequestToneCache : IDisposable {
             if (entry.Listed is { } listed) {
                 // The listing itself is not in question, only the states read here.
                 entry.Filled.Clear();
+                entry.Observed.Clear();
                 Mark(entry, listed);
             } else {
                 entry.Tone = null;
